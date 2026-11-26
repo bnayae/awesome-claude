@@ -1,0 +1,69 @@
+import { describe, expect, test } from 'vitest';
+import { deriveState, type Agent } from './index.js';
+
+function agent(overrides: Partial<Agent>): Agent {
+  return {
+    id: 's1',
+    kind: 'session',
+    sessionId: 's1',
+    name: 'Fix auth token refresh',
+    repo: { name: 'api', root: '/repos/api' },
+    place: { kind: 'worktree', name: 'wt/auth-fix', path: '/repos/api/.claude/worktrees/auth-fix' },
+    startedAt: 0,
+    lastStepAt: 1_000,
+    toolCalls: 0,
+    errors: 0,
+    recentSteps: [],
+    activity: [],
+    ...overrides,
+  };
+}
+
+const now = 10_000;
+
+describe('deriveState', () => {
+  test('running by default', () => {
+    expect(deriveState(agent({}), now)).toBe('running');
+  });
+  test('needs-you when a question is set', () => {
+    expect(deriveState(agent({ question: 'Allow Bash(npm audit)?', waitingSince: 5_000 }), now)).toBe('needs-you');
+  });
+  test('needs-you wins over quiet', () => {
+    expect(deriveState(agent({ question: 'q', lastStepAt: 0 }), 60_000)).toBe('needs-you');
+  });
+  test('quiet at exactly 25s without a step', () => {
+    expect(deriveState(agent({ lastStepAt: now - 25_000 }), now)).toBe('quiet');
+  });
+  test('not quiet at 24.999s', () => {
+    expect(deriveState(agent({ lastStepAt: now - 24_999 }), now)).toBe('running');
+  });
+  test('near at 75% of tasks', () => {
+    expect(deriveState(agent({ tasks: { done: 3, total: 4 } }), now)).toBe('near');
+  });
+  test('running at 74%', () => {
+    expect(deriveState(agent({ tasks: { done: 74, total: 100 } }), now)).toBe('running');
+  });
+  test('quiet wins over near', () => {
+    expect(deriveState(agent({ tasks: { done: 4, total: 4 }, lastStepAt: 0 }), 30_000)).toBe('quiet');
+  });
+  test('task list with total 0 is not near', () => {
+    expect(deriveState(agent({ tasks: { done: 0, total: 0 } }), now)).toBe('running');
+  });
+  test('lastStepAt in the future is not quiet', () => {
+    expect(deriveState(agent({ lastStepAt: now + 60_000 }), now)).toBe('running');
+  });
+  test('shipped when ended without failReason', () => {
+    expect(deriveState(agent({ endedAt: 9_000 }), now)).toBe('shipped');
+  });
+  test('failed when ended with failReason', () => {
+    expect(deriveState(agent({ endedAt: 9_000, failReason: 'tsc: 4 type errors' }), now)).toBe('failed');
+  });
+  test('ended wins over question', () => {
+    expect(deriveState(agent({ endedAt: 9_000, question: 'q' }), now)).toBe('shipped');
+  });
+  test('custom quiet setting', () => {
+    expect(
+      deriveState(agent({ lastStepAt: now - 5_000 }), now, { quietAfterMs: 5_000, nearDoneRatio: 0.75 }),
+    ).toBe('quiet');
+  });
+});
