@@ -1,0 +1,18 @@
+# Spikes
+
+Short experiments from M0 that answer the open questions in [design section 11](../superpowers/specs/2026-11-26-claude-fleet-design.md). Each file has the question, method, result, and the branch of the design it picks.
+
+| Spike | Answer | Design change |
+|---|---|---|
+| [S1](S1-open-session-other-folder.md) open session in other folder | No | Default opener for other folders: new window on the folder, or terminal `claude --resume`. |
+| [S2](S2-plugin-http-hooks.md) plugin `http` hooks | Partial | `http` works for `UserPromptSubmit`, not `SessionStart`. Keep `command` hooks. |
+| [S3](S3-user-hooks-in-desktop-and-vscode.md) hooks in Desktop and VS Code | VS Code yes, Desktop open | Test Desktop before M1 ends. |
+| [S4](S4-dev-extension-dependencies.md) two dev extensions together | Yes | None. |
+| [S5](S5-mod-opens-vscode.md) mod runs `code --open-url` | Yes | Safety rule: never build an official-extension URI with `prompt=` (it sends the message). |
+| [S6](S6-mod-reaches-local-service.md) mod starts and reaches local service | Yes | Start the service detached, not as a child process. |
+| [S7](S7-answer-from-outside.md) answer for another session | Partial | `PermissionRequest` hook can answer (first answer wins). Questions: "Open chat" only. Prove in M1. |
+| [S8](S8-stop-from-outside.md) stop from outside | No | Stop only for background sessions. |
+| S9 "extension only" coverage | Running | Results after one full day of hook log and `claude agents` snapshots. |
+| [S10](S10-one-plugin-mod-and-hooks.md) one plugin, mod and hooks | Yes | One plugin `fleet`. |
+
+Extra finding: `claude agents --json --all` lists interactive sessions too, not only background ones. This makes "extension only" mode stronger than the design assumed.

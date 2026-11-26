@@ -23,9 +23,11 @@ claude -p "/fleet-spike-open" --model haiku --plugin-dir .dev/spikes/s10 --max-t
 ## Result
 
 - From a terminal session: the mod ran `code`, exit code 0.
-- **Pending owner:** whether VS Code showed the Claude panel with "hello from mod".
-- **Pending owner:** the same command from a Claude Desktop session. Desktop is a GUI app, so its `PATH` may not include the `code` command.
+- Owner run of `/fleet-spike-open` (2026-11-26): exit code 0, VS Code came to the front, and the official extension opened a new chat with "hello from mod". Claude answered it, so `open?prompt=` **sent** the prompt, not only pre-filled it.
+- Which Claude app the owner ran it from is recorded in S3.
 
 ## Decision
 
-Provisional "yes" for terminal sessions. If Desktop cannot find `code`, the mod falls back to `open -b com.microsoft.VSCode <uri>` on macOS (to test), and otherwise shows the command to run (spec 11 S5 "no" branch).
+Spec 11 S5 "yes" branch: the mod can open VS Code through a URI.
+
+Safety rule for M2 and M4: the ⧉ button targets only Fleet's own URI (`vscode://fleet-placeholder.claude-fleet/agents`). Fleet never builds an `anthropic.claude-code/open` URI with `prompt=`, because it can send a message on the user's behalf. "Open chat" uses `session=` only.
