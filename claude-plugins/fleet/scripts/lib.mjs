@@ -26,13 +26,13 @@ export async function readStdin() {
 }
 
 /** POSTs to the service. Resolves with the response, or null on any failure or timeout. */
-export async function post(route, body, timeoutMs) {
+export async function post(route, body, timeoutMs, extraHeaders = {}) {
   const info = readServiceInfo();
   if (info === null) return null;
   try {
     return await fetch(`http://127.0.0.1:${info.port}${route}`, {
       method: 'POST',
-      headers: { 'x-fleet-token': info.token, 'content-type': 'application/json' },
+      headers: { 'x-fleet-token': info.token, 'content-type': 'application/json', ...extraHeaders },
       body,
       signal: AbortSignal.timeout(timeoutMs),
     });

@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -35,8 +36,8 @@ async function start(over: Partial<Parameters<typeof startServer>[0]> = {}): Pro
   return info;
 }
 
-function post(info: ServiceInfo, route: string, body: object, token = info.token): Promise<Response> {
-  return fetch(`http://127.0.0.1:${String(info.port)}${route}`, { method: 'POST', headers: { 'x-fleet-token': token, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+function post(info: ServiceInfo, route: string, body: object, token = info.token, nonce = 'n0'): Promise<Response> {
+  return fetch(`http://127.0.0.1:${String(info.port)}${route}`, { method: 'POST', headers: { 'x-fleet-token': token, 'x-fleet-nonce': nonce, 'content-type': 'application/json' }, body: JSON.stringify(body) });
 }
 
 /** Connects and resolves with the first message that matches. */
@@ -130,7 +131,21 @@ describe('permission wait', () => {
     expect(m.question).toBe('Allow Bash: rm x?');
     client.answer(m.requestId, 'allow');
     client.answer(m.requestId, 'deny');
-    expect(await (await pending).json()).toEqual({ behavior: 'allow' });
+    const sig = createHmac('sha256', info.token).update('n0:allow').digest('hex');
+    expect(await (await pending).json()).toEqual({ behavior: 'allow', sig });
+  });
+
+  test('the view gets the full, uncut tool input', async () => {
+    const info = await start();
+    const { client, message } = waitFor(info, 'view', (m) => m.type === 'permission');
+    await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
+    const long = `rm -rf ${'/very/long/path'.repeat(10)}`;
+    const pending = post(info, '/permission', { ...request, tool_input: { command: long, options: { force: true } } });
+    const m = await message;
+    if (m.type !== 'permission') throw new Error('expected permission');
+    expect(JSON.parse(m.detail)).toEqual({ command: long, options: { force: true } });
+    client.answer(m.requestId, 'deny');
+    await pending;
   });
 
   test('times out with {}', async () => {

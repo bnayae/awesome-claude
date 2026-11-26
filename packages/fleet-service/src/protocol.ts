@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import type { SetupState } from '@fleet/claude-cli';
 import { isRecord, num, str, type FleetState } from '@fleet/model';
 
@@ -11,7 +12,14 @@ export type Behavior = 'allow' | 'deny';
 export type ServerMessage =
   | { readonly type: 'snapshot'; readonly protocol: number; readonly state: FleetState; readonly setup: SetupState | null }
   | { readonly type: 'state'; readonly state: FleetState }
-  | { readonly type: 'permission'; readonly requestId: string; readonly sessionId: string; readonly question: string };
+  | {
+      readonly type: 'permission';
+      readonly requestId: string;
+      readonly sessionId: string;
+      readonly question: string;
+      /** The full tool input as JSON. A view must show it before it offers Allow: the question is a cut summary. */
+      readonly detail: string;
+    };
 
 export type ClientMessage =
   | { readonly type: 'hello'; readonly protocol: number; readonly role: ClientRole }
@@ -70,8 +78,17 @@ export function parseServerMessage(json: unknown): ServerMessage | null {
     const requestId = str(json, 'requestId');
     const sessionId = str(json, 'sessionId');
     const question = str(json, 'question');
-    if (requestId === undefined || sessionId === undefined || question === undefined) return null;
-    return { type, requestId, sessionId, question };
+    const detail = str(json, 'detail');
+    if (requestId === undefined || sessionId === undefined || question === undefined || detail === undefined) return null;
+    return { type, requestId, sessionId, question, detail };
   }
   return null;
+}
+
+/**
+ * Signature of a permission answer: HMAC-SHA256 over `<nonce>:<behavior>` with the service token.
+ * The hook checks it, so a process that took over a dead service's port cannot answer "allow".
+ */
+export function signAnswer(token: string, nonce: string, behavior: Behavior): string {
+  return createHmac('sha256', token).update(`${nonce}:${behavior}`).digest('hex');
 }

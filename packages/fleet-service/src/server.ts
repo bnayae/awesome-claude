@@ -2,11 +2,11 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, listAgents, listPlugins, type Exec, type SetupState } from '@fleet/claude-cli';
 import { resolvePlace, type GitRun } from '@fleet/git';
-import { applyAgentsPoll, applyHookEvent, EMPTY_FLEET, parseHookEvent, pruneStale, summarizeTool, type FleetState, type HookEvent, type Place } from '@fleet/model';
+import { applyAgentsPoll, applyHookEvent, EMPTY_FLEET, isRecord, parseHookEvent, pruneStale, summarizeTool, type FleetState, type HookEvent, type Place } from '@fleet/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { removeServiceInfo, writeServiceInfo } from './discovery.js';
 import { rawText } from './ws-text.js';
-import { parseClientMessage, PROTOCOL_VERSION, type Behavior, type ClientRole, type ServerMessage } from './protocol.js';
+import { parseClientMessage, PROTOCOL_VERSION, signAnswer, type Behavior, type ClientRole, type ServerMessage } from './protocol.js';
 
 export interface ServerOptions {
   readonly home: string;
@@ -121,7 +121,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   const viewConnected = (): boolean => [...clients.values()].includes('view');
 
-  const waitForAnswer = (event: HookEvent & { event: 'PermissionRequest' }): Promise<Behavior | undefined> => {
+  const waitForAnswer = (event: HookEvent & { event: 'PermissionRequest' }, detail: string): Promise<Behavior | undefined> => {
     if (!viewConnected()) return Promise.resolve(undefined);
     const requestId = randomBytes(8).toString('hex');
     return new Promise((done) => {
@@ -134,7 +134,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         done(behavior);
       };
       pending.set(requestId, finish);
-      broadcast({ type: 'permission', requestId, sessionId: event.sessionId, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?` });
+      broadcast({ type: 'permission', requestId, sessionId: event.sessionId, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, detail });
     });
   };
 
@@ -161,14 +161,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return;
       }
       if (route === '/permission') {
-        const event = parseHookEvent(parseJson(body));
-        if (event?.event !== 'PermissionRequest') {
+        const raw = parseJson(body);
+        const event = parseHookEvent(raw);
+        const nonce = req.headers['x-fleet-nonce'];
+        if (event?.event !== 'PermissionRequest' || typeof nonce !== 'string' || nonce === '') {
           send(res, 200, {});
           return;
         }
         emit(event);
-        const behavior = await waitForAnswer(event);
-        send(res, 200, behavior === undefined ? {} : { behavior });
+        const detail = JSON.stringify(isRecord(raw) ? (raw['tool_input'] ?? {}) : {});
+        const behavior = await waitForAnswer(event, detail);
+        send(res, 200, behavior === undefined ? {} : { behavior, sig: signAnswer(token, nonce, behavior) });
         return;
       }
       if (route === '/shutdown') {
