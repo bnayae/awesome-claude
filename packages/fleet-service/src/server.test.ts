@@ -131,7 +131,8 @@ describe('permission wait', () => {
     expect(m.question).toBe('Allow Bash: rm x?');
     client.answer(m.requestId, 'allow');
     client.answer(m.requestId, 'deny');
-    const sig = createHmac('sha256', info.token).update('n0:allow').digest('hex');
+    expect(info.answerKey).not.toBe(info.token);
+    const sig = createHmac('sha256', info.answerKey).update('n0:allow').digest('hex');
     expect(await (await pending).json()).toEqual({ behavior: 'allow', sig });
   });
 

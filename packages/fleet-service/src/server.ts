@@ -83,6 +83,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const log = options.log ?? (() => undefined);
   const token = randomBytes(32).toString('hex');
   const tokenBytes = Buffer.from(token);
+  const answerKey = randomBytes(32).toString('hex');
   const places = new Map<string, Place>();
   const resolve = (cwd: string): Place => {
     const known = places.get(cwd);
@@ -171,7 +172,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         emit(event);
         const detail = JSON.stringify(isRecord(raw) ? (raw['tool_input'] ?? {}) : {});
         const behavior = await waitForAnswer(event, detail);
-        send(res, 200, behavior === undefined ? {} : { behavior, sig: signAnswer(token, nonce, behavior) });
+        send(res, 200, behavior === undefined ? {} : { behavior, sig: signAnswer(answerKey, nonce, behavior) });
         return;
       }
       if (route === '/shutdown') {
@@ -236,7 +237,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const address = http.address();
   if (address === null || typeof address === 'string') throw new Error('no TCP address');
   const port = address.port;
-  writeServiceInfo(options.home, { port, token, pid: process.pid, protocol: PROTOCOL_VERSION });
+  writeServiceInfo(options.home, { port, token, answerKey, pid: process.pid, protocol: PROTOCOL_VERSION });
 
   let polling = false;
   const pollTimer = setInterval(() => {

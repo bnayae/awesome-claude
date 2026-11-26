@@ -6,9 +6,9 @@ import { post, readServiceInfo, readStdin } from './lib.mjs';
 
 const waitMs = Number(process.env.FLEET_PERMISSION_WAIT_MS ?? 120_000);
 
-function signed(token, nonce, behavior, sig) {
+function signed(answerKey, nonce, behavior, sig) {
   if (typeof sig !== 'string') return false;
-  const expected = Buffer.from(createHmac('sha256', token).update(`${nonce}:${behavior}`).digest('hex'));
+  const expected = Buffer.from(createHmac('sha256', answerKey).update(`${nonce}:${behavior}`).digest('hex'));
   const given = Buffer.from(sig);
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
@@ -19,8 +19,9 @@ try {
   const nonce = randomBytes(16).toString('hex');
   const response = await post('/permission', input, waitMs + 2_000, { 'x-fleet-nonce': nonce });
   const body = response?.ok ? await response.json() : {};
-  // Fail closed: only an answer signed with the service token counts (see signAnswer in the service).
-  if ((body.behavior === 'allow' || body.behavior === 'deny') && info !== null && signed(info.token, nonce, body.behavior, body.sig)) {
+  // Fail closed: only an answer signed with the answer key from the 0600 service file counts.
+  // The request token is sent over the wire, so it must not be the signing key (see signAnswer).
+  if ((body.behavior === 'allow' || body.behavior === 'deny') && info !== null && signed(info.answerKey, nonce, body.behavior, body.sig)) {
     const decision = body.behavior === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: 'Denied from Fleet' };
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }));
   }

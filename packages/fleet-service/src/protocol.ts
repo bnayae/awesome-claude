@@ -86,9 +86,10 @@ export function parseServerMessage(json: unknown): ServerMessage | null {
 }
 
 /**
- * Signature of a permission answer: HMAC-SHA256 over `<nonce>:<behavior>` with the service token.
- * The hook checks it, so a process that took over a dead service's port cannot answer "allow".
+ * Signature of a permission answer: HMAC-SHA256 over `<nonce>:<behavior>` with the answer key.
+ * The answer key never goes over the network (the request token does), so a process that took
+ * over a dead service's port sees the token but still cannot sign an "allow".
  */
-export function signAnswer(token: string, nonce: string, behavior: Behavior): string {
-  return createHmac('sha256', token).update(`${nonce}:${behavior}`).digest('hex');
+export function signAnswer(answerKey: string, nonce: string, behavior: Behavior): string {
+  return createHmac('sha256', answerKey).update(`${nonce}:${behavior}`).digest('hex');
 }

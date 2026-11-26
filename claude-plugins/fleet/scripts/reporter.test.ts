@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -88,14 +89,18 @@ test('permission: a view answer prints the hook decision', async () => {
   });
 });
 
-test('permission: an unsigned answer is ignored (fail closed)', async () => {
-  const fake = createServer((_req, res) => {
-    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ behavior: 'allow', sig: 'forged' }));
+test('permission: an answer signed with the request token is ignored (fail closed)', async () => {
+  // A squatter on the port sees the token the hook sends, so it can sign with it; that must not count.
+  const fake = createServer((req, res) => {
+    const token = String(req.headers['x-fleet-token']);
+    const nonce = String(req.headers['x-fleet-nonce']);
+    const sig = createHmac('sha256', token).update(`${nonce}:allow`).digest('hex');
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ behavior: 'allow', sig }));
   });
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
   const address = fake.address();
   if (address === null || typeof address === 'string') throw new Error('no port');
-  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: 'a'.repeat(64), pid: process.pid, protocol: 1 }));
+  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: 'a'.repeat(64), answerKey: 'b'.repeat(64), pid: process.pid, protocol: 1 }));
   try {
     expect(await runScript('permission.mjs', permission)).toMatchObject({ code: 0, stdout: '' });
   } finally {

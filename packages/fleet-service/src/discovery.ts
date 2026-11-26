@@ -11,7 +11,10 @@ export function fleetHome(env: NodeJS.ProcessEnv): string {
 
 export interface ServiceInfo {
   readonly port: number;
+  /** Sent by clients on every request. */
   readonly token: string;
+  /** Signs permission answers. Never sent over the network: only readers of this 0600 file know it. */
+  readonly answerKey: string;
   readonly pid: number;
   readonly protocol: number;
 }
@@ -32,10 +35,11 @@ export function readServiceInfo(home: string): ServiceInfo | null {
     if (!isRecord(json)) return null;
     const port = num(json, 'port');
     const token = str(json, 'token');
+    const answerKey = str(json, 'answerKey');
     const pid = num(json, 'pid');
     const protocol = num(json, 'protocol');
-    if (port === undefined || token === undefined || pid === undefined || protocol === undefined) return null;
-    return { port, token, pid, protocol };
+    if (port === undefined || token === undefined || answerKey === undefined || pid === undefined || protocol === undefined) return null;
+    return { port, token, answerKey, pid, protocol };
   } catch {
     return null;
   }
