@@ -42,6 +42,15 @@ suite('fleet service', () => {
     assert.ok(commands.includes('fleet.checkSetup'), 'fleet.checkSetup');
   });
 
+  test('a workspace cannot set the plugin marketplace source', () => {
+    const ext = vscode.extensions.getExtension('fleet-placeholder.claude-fleet');
+    const manifest: unknown = ext?.packageJSON;
+    const scope = JSON.stringify(manifest).match(/"fleet\.marketplaceSource":\{[^}]*"scope":"(\w+)"/)?.[1];
+    assert.strictEqual(scope, 'machine');
+    const untrusted = JSON.stringify(manifest).includes('"restrictedConfigurations":["fleet.marketplaceSource"]');
+    assert.ok(untrusted, 'fleet.marketplaceSource must be a restricted configuration');
+  });
+
   test('show state runs without error', async () => {
     await vscode.commands.executeCommand('fleet.showState');
   });

@@ -53,9 +53,19 @@
         "fleet.marketplaceSource": {
           "type": "string",
           "default": "bnayae/claude-for-vs-code",
-          "description": "Where \"Fleet: Check setup\" adds the Fleet plugin marketplace from: a GitHub owner/repo, a git URL, or a local folder."
+          "description": "Where \"Fleet: Check setup\" adds the Fleet plugin marketplace from: a GitHub owner/repo, a git URL, or a local folder.",
+          "scope": "machine"
         }
       }
+    }
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Fleet ignores the plugin marketplace source set by a workspace.",
+      "restrictedConfigurations": [
+        "fleet.marketplaceSource"
+      ]
     }
   }
 }

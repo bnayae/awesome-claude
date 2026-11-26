@@ -2,6 +2,7 @@ import { computeSetup, execFileRunner, installCommands, listPlugins, type PartSt
 import * as vscode from 'vscode';
 
 const PLUGIN_VERSION = '0.0.1';
+const DEFAULT_SOURCE = 'bnayae/claude-for-vs-code';
 const ICONS: Readonly<Record<PartState, string>> = {
   ready: '$(check)',
   missing: '$(circle-large-outline)',
@@ -39,11 +40,14 @@ export async function checkSetup(log: (line: string) => void): Promise<void> {
   const picked = await vscode.window.showQuickPick(rows, { title: `Fleet setup: ${String(ready)}/3 ready`, placeHolder: 'Pick a part that is not ready to install it' });
   if (picked === undefined || picked.state === 'ready' || picked.part === 'extension') return;
 
-  const source = vscode.workspace.getConfiguration('fleet').get<string>('marketplaceSource', 'bnayae/claude-for-vs-code');
+  // Only the user's own (global) value counts: a cloned repository's settings must not choose
+  // where a plugin gets installed from. The manifest also scopes this setting to `machine`.
+  const inspected = vscode.workspace.getConfiguration('fleet').inspect<string>('marketplaceSource');
+  const source = inspected?.globalValue ?? inspected?.defaultValue ?? DEFAULT_SOURCE;
   const commands = installCommands(source).map((args) => args.map(shellQuote).join(' '));
   const choice = await vscode.window.showInformationMessage(
     'Install the Fleet plugin for Claude Code?',
-    { modal: true, detail: `This runs, in a terminal:\n\n${commands.join('\n')}\n\nRunning sessions then need /reload-plugins or a restart. Claude Desktop needs a restart.` },
+    { modal: true, detail: `${source === DEFAULT_SOURCE ? '' : `Marketplace source is not the default: ${source}\n\n`}This runs, in a terminal:\n\n${commands.join('\n')}\n\nRunning sessions then need /reload-plugins or a restart. Claude Desktop needs a restart.` },
     'Install',
   );
   if (choice !== 'Install') return;
