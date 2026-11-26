@@ -41,7 +41,8 @@ const sessionStart = { session_id: 's1', cwd: '/r/api', hook_event_name: 'Sessio
 const permission = { session_id: 's1', cwd: '/r/api', hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm x' } };
 
 test('report: no service, exits 0 fast and prints nothing', async () => {
-  const r = await runScript('report.mjs', sessionStart);
+  // Not SessionStart: that one would start the real bundled service from bin/ (tested below with a fake).
+  const r = await runScript('report.mjs', { ...sessionStart, hook_event_name: 'UserPromptSubmit' });
   expect(r).toMatchObject({ code: 0, stdout: '' });
   expect(r.ms).toBeLessThan(1_000);
 });
