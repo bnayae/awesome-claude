@@ -216,6 +216,12 @@ importers:
         specifier: 3.4.0
         version: 3.4.0
 
+  claude-plugins/fleet:
+    devDependencies:
+      '@fleet/fleet-service':
+        specifier: workspace:*
+        version: link:../../packages/fleet-service
+
   extensions/claude-fleet:
     dependencies:
       '@fleet/model':

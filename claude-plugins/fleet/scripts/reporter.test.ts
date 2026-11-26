@@ -1,0 +1,88 @@
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { connect, readServiceInfo, startServer, type FleetClient, type RunningServer } from '@fleet/fleet-service';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+
+const scripts = import.meta.dirname;
+let home: string;
+let server: RunningServer | undefined;
+let client: FleetClient | undefined;
+
+beforeEach(() => {
+  home = mkdtempSync(path.join(tmpdir(), 'fleet-plugin-'));
+});
+afterEach(async () => {
+  client?.close();
+  client = undefined;
+  await server?.stop();
+  server = undefined;
+  rmSync(home, { recursive: true, force: true });
+});
+
+function runScript(name: string, input: object, env: NodeJS.ProcessEnv = {}): Promise<{ code: number | null; stdout: string; ms: number }> {
+  const started = Date.now();
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [path.join(scripts, name)], { env: { ...process.env, FLEET_HOME: home, ...env } });
+    let stdout = '';
+    child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
+    child.on('close', (code) => { resolve({ code, stdout, ms: Date.now() - started }); });
+    child.stdin.end(JSON.stringify(input));
+  });
+}
+
+const startTestServer = async (): Promise<RunningServer> =>
+  startServer({ home, exec: () => Promise.resolve({ stdout: '[]' }), gitRun: () => null, pollMs: 1_000, idleStopMs: 60_000, permissionWaitMs: 2_000 });
+
+const sessionStart = { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' };
+const permission = { session_id: 's1', cwd: '/r/api', hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm x' } };
+
+test('report: no service, exits 0 fast and prints nothing', async () => {
+  const r = await runScript('report.mjs', sessionStart);
+  expect(r).toMatchObject({ code: 0, stdout: '' });
+  expect(r.ms).toBeLessThan(1_000);
+});
+
+test('report: a live service receives the event', async () => {
+  server = await startTestServer();
+  const info = readServiceInfo(home);
+  if (info === null) throw new Error('no info');
+  const r = await runScript('report.mjs', sessionStart);
+  expect(r).toMatchObject({ code: 0, stdout: '' });
+  const seen = await new Promise<boolean>((resolve) => {
+    client = connect(info, 'mod', (m) => { if (m.type === 'snapshot') resolve(m.state.agents['s1'] !== undefined); });
+  });
+  expect(seen).toBe(true);
+});
+
+test('report: bad stdin still exits 0 silently', async () => {
+  server = await startTestServer();
+  const child = spawn(process.execPath, [path.join(scripts, 'report.mjs')], { env: { ...process.env, FLEET_HOME: home } });
+  child.stdin.end('not json');
+  const code = await new Promise<number | null>((resolve) => { child.on('close', resolve); });
+  expect(code).toBe(0);
+});
+
+test('permission: no service prints nothing and exits 0', async () => {
+  expect(await runScript('permission.mjs', permission)).toMatchObject({ code: 0, stdout: '' });
+});
+
+test('permission: a view answer prints the hook decision', async () => {
+  server = await startTestServer();
+  const info = readServiceInfo(home);
+  if (info === null) throw new Error('no info');
+  let ready: () => void = () => undefined;
+  const snapshot = new Promise<void>((r) => { ready = r; });
+  const view = connect(info, 'view', (m) => {
+    if (m.type === 'snapshot') ready();
+    if (m.type === 'permission') view.answer(m.requestId, 'deny');
+  });
+  client = view;
+  await snapshot;
+  const r = await runScript('permission.mjs', permission);
+  expect(r.code).toBe(0);
+  expect(JSON.parse(r.stdout)).toEqual({
+    hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: 'Denied from Fleet' } },
+  });
+});
