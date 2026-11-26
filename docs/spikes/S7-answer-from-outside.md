@@ -19,7 +19,6 @@ Caveat: the hooks page was read from a partial excerpt.
 
 ## Decision
 
-**Unproven.** Nothing was run. The plan's experiment, a hook that waits for a local answer file, is still to do.
+**Permissions: yes, by owner decision, still to be proven.** The owner allowed one bounded exception to spec 5.2: the Fleet `PermissionRequest` hook may wait for an answer from the agent view. Spec 5.2 lists the limits. Nothing was run yet. M1 proves, with an interactive session, that the dialog still works, that a late view answer is dropped safely, and that the hook never holds the session past its limit. Only then does the view show Allow and Deny.
 
-- **Permissions:** a Fleet `PermissionRequest` hook could wait, short and bounded, for an answer from the agent view, while the session's own dialog stays open. The first answer wins. This conflicts with spec 5.2: reporter hooks "must never block or slow the session". **Owner decision needed before M1:** allow this one bounded exception in spec 5.2, or keep needs-you ribbons on "Open chat" only. If allowed, M1 proves it with an interactive session first: the dialog still works, a late view answer is ignored safely, and the hook never holds the session past its own time limit.
-- **Questions (`AskUserQuestion`):** no supported path. Needs-you ribbons for questions show only "Open chat" (spec 11 S7 "no" branch for questions).
+**Questions (`AskUserQuestion`):** no supported path. Needs-you ribbons for questions show only "Open chat" (spec 11 S7 "no" branch for questions).
