@@ -1,0 +1,14 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "packages/model"
+    },
+    {
+      "path": "extensions/claude-fleet"
+    },
+    {
+      "path": "scripts"
+    }
+  ]
+}

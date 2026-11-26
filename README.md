@@ -1,0 +1,25 @@
+# Fleet (working name)
+
+Fleet shows every running Claude Code agent on your machine in one place: across repositories, worktrees, and branches. It tells you at once when an agent waits for your answer, and lets you follow one agent without losing your place.
+
+**Better together, useful alone.** Fleet has two parts: a VS Code extension and a Claude Code plugin with a mod. Each part works on its own. Together they give the best experience.
+
+> **Status: M0, scaffold.** Nothing is usable yet. See the [design](docs/superpowers/specs/2026-11-26-claude-fleet-design.md) for what is coming, and the [research](docs/research/2026-11-26-feature-research.md) for why.
+
+Fleet is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. Nothing leaves your machine.
+
+## Contribute
+
+You need Node 24 or later, pnpm 12, VS Code with the `code` command on your PATH, and git.
+
+```sh
+pnpm install
+pnpm dev      # opens a separate VS Code window with Fleet loaded
+pnpm check    # lint, typecheck, build, and all tests
+```
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) for the layout and the rules.
+
+## License
+
+[MIT](LICENSE)

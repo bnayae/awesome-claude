@@ -1,0 +1,32 @@
+/** One Claude Code agent: a session or a subagent inside it. Fields follow spec section 7. */
+export interface Agent {
+  readonly id: string;
+  readonly kind: 'session' | 'subagent';
+  /** Equals `id` for a session. */
+  readonly sessionId: string;
+  /** Session title, or subagent type. */
+  readonly name: string;
+  /** For example "Explore". Drives the avatar. */
+  readonly agentType?: string;
+  readonly repo: { readonly name: string; readonly root: string };
+  readonly place: { readonly kind: 'worktree' | 'branch'; readonly name: string; readonly path: string };
+  /** Epoch milliseconds. */
+  readonly startedAt: number;
+  readonly endedAt?: number;
+  readonly lastStepAt: number;
+  readonly currentStep?: string;
+  /** Set while Claude waits for the user. */
+  readonly question?: string;
+  readonly waitingSince?: number;
+  readonly tasks?: { readonly done: number; readonly total: number };
+  readonly toolCalls: number;
+  readonly errors: number;
+  /** Only when a source gives it. */
+  readonly tokens?: number;
+  readonly model?: string;
+  /** Newest last, capped at 6. */
+  readonly recentSteps: readonly string[];
+  /** Tool calls per second, last 30 seconds. */
+  readonly activity: readonly number[];
+  readonly failReason?: string;
+}

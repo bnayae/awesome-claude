@@ -1,0 +1,31 @@
+{
+  "name": "fleet-monorepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.ts",
+    "lint": "eslint .",
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "check": "pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm test:ext",
+    "build": "pnpm -r --filter \"./extensions/*\" run build",
+    "test:ext": "pnpm -r --filter \"./extensions/*\" run test",
+    "package": "node scripts/package.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.10",
+    "@types/yauzl": "3.4.0",
+    "@vscode/vsce": "4.1.1",
+    "eslint": "10.15.0",
+    "globals": "17.14.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.1",
+    "yauzl": "3.4.0"
+  }
+}

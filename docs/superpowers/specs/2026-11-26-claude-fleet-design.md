@@ -105,6 +105,13 @@ A small Node process in `packages/fleet-service`. One instance per machine.
 
 The hooks part of the Claude Code plugin in `claude-plugins/fleet` (see 5.3). It installs user-level hooks of type `command`. Each hook runs a small script that posts the hook's JSON input to the fleet service and exits at once. It must never block or slow the session: short timeout, no output, exit code 0 on any error.
 
+One exception, approved by the owner after spike S7: the `PermissionRequest` hook may wait for an Allow or Deny from the agent view. Limits:
+
+- It waits at most a bounded time (default 120 s, a setting), then exits with no decision.
+- The session's own permission dialog stays open and works while the hook waits. Whichever answers first applies; a late answer from the view is dropped.
+- If the fleet service is down or no view is open, it exits at once, like every other hook.
+- M1 proves all three with an interactive session before the view shows Allow and Deny.
+
 Type `http` hooks are documented, but it is not known if a plugin may ship them (spike S2). Use `command` hooks unless the spike shows `http` works from a plugin.
 
 Hook events and what they change:
@@ -324,7 +331,7 @@ The footer is one line: a badge and a "history" link.
 
 ### 6.7 Answering from the view
 
-"Allow", "Deny", and "Open chat" need a way to answer a waiting session. The supported way is to open the session in the official chat (`vscode://anthropic.claude-code/open?session=<id>`) or in a terminal with `claude attach`. Whether Allow and Deny can answer directly depends on spike S7. If they cannot, the view shows only "Open chat" for needs-you ribbons, and the strip says what Claude asks.
+"Allow", "Deny", and "Open chat" need a way to answer a waiting session. The supported way is to open the session in the official chat (`vscode://anthropic.claude-code/open?session=<id>`) or in a terminal with `claude attach`. Allow and Deny answer permission prompts directly through the waiting `PermissionRequest` hook (5.2, spike S7), once M1 proves it. Questions (`AskUserQuestion`) have no supported path: their ribbons show only "Open chat", and the strip says what Claude asks.
 
 ### 6.8 Keyboard
 

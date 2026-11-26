@@ -1,1 +1,8 @@
 .superpowers/
+node_modules/
+dist/
+out/
+.dev/
+*.vsix
+.vscode-test/
+*.tsbuildinfo
