@@ -3,4 +3,5 @@ packages:
   - packages/*
   - claude-plugins/*
 allowBuilds:
+  '@vscode/vsce-sign': false
   esbuild: true
