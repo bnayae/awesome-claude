@@ -12,7 +12,7 @@ Short experiments from M0 that answer the open questions in [design section 11](
 | [S6](S6-mod-reaches-local-service.md) mod starts and reaches local service | Yes | Start the service detached, not as a child process. |
 | [S7](S7-answer-from-outside.md) answer for another session | Partial | `PermissionRequest` hook can answer (first answer wins). Questions: "Open chat" only. Prove in M1. |
 | [S8](S8-stop-from-outside.md) stop from outside | No | Stop only for background sessions. |
-| S9 "extension only" coverage | Running | Results after one full day of hook log and `claude agents` snapshots. |
+| [S9](S9-extension-only-coverage.md) "extension only" coverage | Yes | 9 of 9 sessions with real work shown. Terminal and background sessions: check in M1. |
 | [S10](S10-one-plugin-mod-and-hooks.md) one plugin, mod and hooks | Yes | One plugin `fleet`. |
 
 Extra finding: `claude agents --json --all` lists interactive sessions too, not only background ones. This makes "extension only" mode stronger than the design assumed.
