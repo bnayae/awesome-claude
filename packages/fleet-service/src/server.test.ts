@@ -1,12 +1,13 @@
 import { createHmac } from 'node:crypto';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Exec } from '@fleet/claude-cli';
 import type { FleetState } from '@fleet/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { connect, type FleetClient } from './client.js';
-import { readServiceInfo, type ServiceInfo } from './discovery.js';
+import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import type { ClientRole, ServerMessage } from './protocol.js';
 import { startServer, type RunningServer } from './server.js';
 
@@ -183,5 +184,70 @@ describe('idle stop', () => {
     await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
     await new Promise((r) => setTimeout(r, 200));
     expect(stopped).toBe(false);
+  });
+});
+
+describe('robustness (review fixes)', () => {
+  const health = async (info: ServiceInfo): Promise<number> =>
+    (await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-fleet-token': info.token } })).status;
+
+  test('a tokenless upgrade to // does not crash the service', async () => {
+    const info = await start();
+    await new Promise<void>((done) => {
+      const req = httpRequest({ host: '127.0.0.1', port: info.port, path: '//', headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==' } });
+      req.on('error', () => { done(); });
+      req.on('close', () => { done(); });
+      req.end();
+    });
+    expect(await health(info)).toBe(200);
+  });
+
+  test('a tokenless plain request to // is refused, not a crash', async () => {
+    const info = await start();
+    const status = await new Promise<number>((done) => {
+      const req = httpRequest({ host: '127.0.0.1', port: info.port, path: '//' }, (res) => { done(res.statusCode ?? 0); });
+      req.on('error', () => { done(0); });
+      req.end();
+    });
+    expect(status).toBe(401);
+    expect(await health(info)).toBe(200);
+  });
+
+  test('an oversized client message closes that client only', async () => {
+    const info = await start();
+    const { client } = waitFor(info, 'view', (m) => m.type === 'snapshot');
+    await new Promise((r) => setTimeout(r, 100));
+    const { WebSocket } = await import('ws');
+    const raw = new WebSocket(`ws://127.0.0.1:${String(info.port)}/`, { headers: { 'x-fleet-token': info.token } });
+    await new Promise<void>((r) => { raw.on('open', () => { r(); }); });
+    raw.send('x'.repeat(200_000));
+    await new Promise<void>((r) => { raw.on('close', () => { r(); }); });
+    expect(await health(info)).toBe(200);
+    client.close();
+  });
+
+  test('a second service on the same home refuses to start while the first is alive', async () => {
+    const first = await start();
+    await expect(startServer({ home, exec, gitRun, pollMs: 20, idleStopMs: 60_000, permissionWaitMs: 2_000 })).rejects.toThrow(/already running/);
+    expect(readServiceInfo(home)?.port).toBe(first.port);
+    expect(await health(first)).toBe(200);
+  });
+
+  test('a service whose file was taken over stops itself', async () => {
+    let replaced = false;
+    const info = await start({ onIdleStop: () => { replaced = true; } });
+    writeServiceInfo(home, { ...info, pid: info.pid + 1, port: info.port + 1 });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(replaced).toBe(true);
+  });
+
+  test('setup is checked after the service listens', async () => {
+    let releaseSetup: () => void = () => undefined;
+    const slowExec: Exec = (_file, args) =>
+      args[0] === 'plugin' ? new Promise((r) => { releaseSetup = () => { r({ stdout: '[]' }); }; }) : Promise.resolve({ stdout: '[]' });
+    const started = start({ exec: slowExec });
+    const info = await Promise.race([started, new Promise<null>((r) => setTimeout(() => { r(null); }, 500))]);
+    releaseSetup();
+    expect(info).not.toBeNull();
   });
 });

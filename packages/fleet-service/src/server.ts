@@ -4,7 +4,7 @@ import { computeSetup, listAgents, listPlugins, type Exec, type SetupState } fro
 import { resolvePlace, type GitRun } from '@fleet/git';
 import { applyAgentsPoll, applyHookEvent, EMPTY_FLEET, isRecord, parseHookEvent, pruneStale, summarizeTool, type FleetState, type HookEvent, type Place } from '@fleet/model';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { removeServiceInfo, writeServiceInfo } from './discovery.js';
+import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { rawText } from './ws-text.js';
 import { parseClientMessage, PROTOCOL_VERSION, signAnswer, type Behavior, type ClientRole, type ServerMessage } from './protocol.js';
 
@@ -19,7 +19,7 @@ export interface ServerOptions {
   readonly pluginVersion?: string;
   readonly now?: () => number;
   readonly log?: (line: string) => void;
-  /** Called after an idle stop. `main` exits the process here. */
+  /** Called after the service stops itself: idle, or another service took over the file. `main` exits here. */
   readonly onIdleStop?: () => void;
   /** Extra event source, for example the fake source. Returns a stop function. */
   readonly source?: (emit: (event: HookEvent) => void) => () => void;
@@ -34,6 +34,20 @@ export interface RunningServer {
 
 const SETUP_EVERY_POLLS = 20;
 const MAX_BODY = 1024 * 1024;
+/** Client messages are small (hello, answer). Larger frames close that client. */
+const MAX_CLIENT_MESSAGE = 64 * 1024;
+
+/** True when another service (another port) in the file answers with its own pid. Slow services get 2 s. */
+async function otherServiceAlive(info: ServiceInfo, ownPort: number): Promise<boolean> {
+  if (info.port === ownPort) return false;
+  try {
+    const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-fleet-token': info.token }, signal: AbortSignal.timeout(2_000) });
+    const body: unknown = res.ok ? await res.json() : null;
+    return isRecord(body) && body['pid'] === info.pid;
+  } catch {
+    return false;
+  }
+}
 
 function isAlive(pid: number): boolean {
   try {
@@ -58,6 +72,15 @@ function readBody(req: IncomingMessage): Promise<string> {
     });
     req.on('error', reject);
   });
+}
+
+/** Path of a request URL, or null when it does not parse (for example `//`). */
+function routeOf(url: string | undefined): string | null {
+  try {
+    return new URL(url ?? '/', 'http://x').pathname;
+  } catch {
+    return null;
+  }
 }
 
 function parseJson(text: string): unknown {
@@ -116,7 +139,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   const authorized = (req: IncomingMessage): boolean => {
     const header = req.headers['x-fleet-token'];
-    const given = Buffer.from(typeof header === 'string' ? header : new URL(req.url ?? '/', 'http://x').searchParams.get('token') ?? '');
+    let fromQuery = '';
+    try {
+      fromQuery = new URL(req.url ?? '/', 'http://x').searchParams.get('token') ?? '';
+    } catch {
+      // A path like `//` is not a valid URL: no token.
+    }
+    const given = Buffer.from(typeof header === 'string' ? header : fromQuery);
     return given.length === tokenBytes.length && timingSafeEqual(given, tokenBytes);
   };
 
@@ -145,7 +174,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         send(res, 401);
         return;
       }
-      const route = new URL(req.url ?? '/', 'http://x').pathname;
+      const route = routeOf(req.url);
+      if (route === null) {
+        send(res, 404);
+        return;
+      }
       if (req.method === 'GET' && route === '/health') {
         send(res, 200, { protocol: PROTOCOL_VERSION, pid: process.pid });
         return;
@@ -187,13 +220,27 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     });
   });
 
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_CLIENT_MESSAGE });
   http.on('upgrade', (req, socket, head) => {
-    if (!authorized(req)) {
+    // Any throw here would crash the process: every path ends in a destroyed socket instead.
+    try {
+      if (!authorized(req)) {
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        onClient(ws);
+      });
+    } catch (error) {
+      log(`upgrade failed: ${String(error)}`);
       socket.destroy();
-      return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) => {
+  });
+
+  function onClient(ws: WebSocket): void {
+      ws.on('error', () => {
+        ws.terminate();
+      });
       ws.on('message', (data) => {
         const message = parseClientMessage(parseJson(rawText(data)));
         if (message?.type === 'hello') {
@@ -207,13 +254,20 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ws.on('close', () => {
         clients.delete(ws);
       });
-    });
-  });
+  }
 
   const refreshSetup = async (): Promise<void> => {
     setup = computeSetup(await listPlugins(options.exec), options.pluginVersion ?? '0.0.1');
   };
   const poll = async (): Promise<void> => {
+    // Another service took over the file (a start race): stop, so clients reconnect to it.
+    const owner = readServiceInfo(options.home);
+    if (owner?.pid !== process.pid || owner.port !== port) {
+      log('service file now names another service, stopping');
+      await stop();
+      options.onIdleStop?.();
+      return;
+    }
     polls += 1;
     const polled = await listAgents(options.exec);
     if (polled instanceof Error) {
@@ -227,7 +281,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (polls % SETUP_EVERY_POLLS === 0) await refreshSetup();
   };
 
-  await refreshSetup();
   await new Promise<void>((done, fail) => {
     http.once('error', fail);
     http.listen(0, '127.0.0.1', () => {
@@ -237,7 +290,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const address = http.address();
   if (address === null || typeof address === 'string') throw new Error('no TCP address');
   const port = address.port;
+  // One service per home: when a live one owns the file, this one leaves before writing it.
+  const existing = readServiceInfo(options.home);
+  if (existing !== null && (await otherServiceAlive(existing, port))) {
+    await new Promise<void>((done) => {
+      http.close(() => {
+        done();
+      });
+    });
+    throw new Error(`Fleet service already running (pid ${String(existing.pid)})`);
+  }
   writeServiceInfo(options.home, { port, token, answerKey, pid: process.pid, protocol: PROTOCOL_VERSION });
+  // `claude plugin list` can take seconds; clients must not wait for it.
+  void refreshSetup();
 
   let polling = false;
   const pollTimer = setInterval(() => {

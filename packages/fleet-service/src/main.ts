@@ -1,13 +1,12 @@
 // Entry of the bundled fleet service: `node fleet-service.cjs [--fake]`.
 import { execFileRunner, type Exec } from '@fleet/claude-cli';
 import { gitRunner } from '@fleet/git';
-import { fleetHome, readServiceInfo } from './discovery.js';
+import { fleetHome } from './discovery.js';
 import { startFakeSource } from './fake-source.js';
 import { startServer } from './server.js';
 
-const LOSER_CHECK_MS = 300;
-
 async function main(): Promise<void> {
+  // Another live service owns this home: startServer throws and this process leaves quietly.
   const home = fleetHome(process.env);
   const claude = process.env['FLEET_CLAUDE'] ?? 'claude';
   const exec: Exec = (_file, args) => execFileRunner(claude, args);
@@ -25,10 +24,6 @@ async function main(): Promise<void> {
     onIdleStop: () => process.exit(0),
     ...(fake ? { source: (emit) => startFakeSource(emit, process.env['FLEET_FAKE_ROOT']) } : {}),
   });
-  // Two services that started at once both wrote the file; the last writer wins and the others leave.
-  setTimeout(() => {
-    if (readServiceInfo(home)?.pid !== process.pid) void server.stop().then(() => process.exit(0));
-  }, LOSER_CHECK_MS);
   const stop = (): void => {
     void server.stop().then(() => process.exit(0));
   };
@@ -36,4 +31,7 @@ async function main(): Promise<void> {
   process.on('SIGTERM', stop);
 }
 
-void main();
+main().catch((error: unknown) => {
+  console.error(`[fleet-service] ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(0);
+});
