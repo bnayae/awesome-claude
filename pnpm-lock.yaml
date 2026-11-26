@@ -244,6 +244,18 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
+  packages/claude-cli:
+    dependencies:
+      '@fleet/model':
+        specifier: workspace:*
+        version: link:../model
+
+  packages/git:
+    dependencies:
+      '@fleet/model':
+        specifier: workspace:*
+        version: link:../model
+
   packages/model: {}
 
 packages:
