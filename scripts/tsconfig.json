@@ -1,0 +1,13 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    // Node runs these .ts files directly (type stripping), so only erasable syntax is allowed.
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "emitDeclarationOnly": true,
+    "rootDir": ".",
+    "outDir": "../.dev/types/scripts",
+    "types": ["node"]
+  },
+  "include": ["**/*.ts"]
+}

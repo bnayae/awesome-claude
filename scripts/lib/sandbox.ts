@@ -1,0 +1,41 @@
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+
+const REPOS = ['api', 'web', 'infra'] as const;
+
+// Fixed identity so the sandbox does not depend on the machine's git config.
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 'Fleet Sandbox',
+  GIT_AUTHOR_EMAIL: 'sandbox@fleet.invalid',
+  GIT_COMMITTER_NAME: 'Fleet Sandbox',
+  GIT_COMMITTER_EMAIL: 'sandbox@fleet.invalid',
+};
+
+async function ensureRepo(dir: string, name: string): Promise<void> {
+  if (existsSync(path.join(dir, '.git'))) return;
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'README.md'), `# ${name}\n\nSandbox repository for Fleet development.\n`);
+  const git = (...args: string[]) => run('git', ['-C', dir, ...args], { env: GIT_ENV });
+  await git('init', '--initial-branch=main');
+  await git('add', 'README.md');
+  await git('commit', '-m', 'Initial commit');
+}
+
+/** Creates (once) three small git repos and a multi-root workspace file under `root`. */
+export async function ensureSandbox(root: string): Promise<{ workspaceFile: string; repos: readonly string[] }> {
+  const repos = REPOS.map((name) => path.join(root, name));
+  for (const [i, name] of REPOS.entries()) {
+    const dir = repos[i];
+    if (dir !== undefined) await ensureRepo(dir, name);
+  }
+  const workspaceFile = path.join(root, 'fleet-sandbox.code-workspace');
+  const workspace = { folders: REPOS.map((name) => ({ path: name })) };
+  await writeFile(workspaceFile, `${JSON.stringify(workspace, null, 2)}\n`);
+  return { workspaceFile, repos };
+}

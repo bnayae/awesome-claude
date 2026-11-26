@@ -6,6 +6,9 @@
     },
     {
       "path": "extensions/claude-fleet"
+    },
+    {
+      "path": "scripts"
     }
   ]
 }
