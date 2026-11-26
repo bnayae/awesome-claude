@@ -31,15 +31,19 @@ export interface FleetState {
   readonly sources: Readonly<Record<string, 'hook' | 'poll'>>;
   /** Process ids from the poll, by session id. */
   readonly pids: Readonly<Record<string, number>>;
+  /** Sessions whose turn ended (`Stop`) while subagents still ran. They end when the last subagent stops. */
+  readonly turnEnded: Readonly<Record<string, true>>;
 }
 
-export const EMPTY_FLEET: FleetState = { agents: {}, history: [], today: { day: '', shipped: 0, failed: 0 }, sources: {}, pids: {} };
+export const EMPTY_FLEET: FleetState = { agents: {}, history: [], today: { day: '', shipped: 0, failed: 0 }, sources: {}, pids: {}, turnEnded: {} };
 
 const HISTORY_LIMIT = 50;
 const RECENT_STEPS = 6;
 const QUIET_WITH_DEAD_PROCESS_MS = 10 * 60_000;
 const QUIET_WITHOUT_PROCESS_MS = 60 * 60_000;
 const QUESTION_TYPES: ReadonlySet<string> = new Set(['permission_prompt', 'elicitation_dialog', 'agent_needs_input']);
+/** Events that start new work, so they may bring an ended turn back (spec 5.2). Others leave history alone. */
+const REVIVERS: ReadonlySet<HookEvent['event']> = new Set(['SessionStart', 'UserPromptSubmit', 'PreToolUse']);
 
 function localDay(now: number): string {
   const d = new Date(now);
@@ -70,7 +74,10 @@ function put(state: FleetState, agent: Agent): FleetState {
 /** The running session for an event, created when unknown, or revived from history. */
 function session(state: FleetState, event: HookEvent, now: number, resolve: PlaceResolver): { state: FleetState; agent: Agent } {
   const running = state.agents[event.sessionId];
-  if (running !== undefined) return { state, agent: running };
+  // A hook always takes the session over from the poll (hook data wins, whichever came first).
+  if (running !== undefined) {
+    return { state: state.sources[event.sessionId] === 'hook' ? state : { ...state, sources: { ...state.sources, [event.sessionId]: 'hook' } }, agent: running };
+  }
   const ended = state.history.find((h) => h.id === event.sessionId);
   const title = 'sessionTitle' in event ? event.sessionTitle : undefined;
   const agent: Agent =
@@ -86,16 +93,28 @@ function session(state: FleetState, event: HookEvent, now: number, resolve: Plac
 }
 
 function reopen(ended: Agent, now: number): Agent {
-  const { endedAt: _ended, failReason: _reason, question: _question, waitingSince: _since, ...rest } = ended;
+  const { endedAt: _ended, failReason: _reason, question: _question, waitingSince: _since, currentStep: _step, ...rest } = ended;
   return { ...rest, lastStepAt: now };
 }
 
-function end(state: FleetState, agent: Agent, now: number, failReason?: string): FleetState {
-  const done: Agent = failReason === undefined ? { ...agent, endedAt: now } : { ...agent, endedAt: now, failReason };
+function dropSession(state: FleetState, sessionId: string): FleetState {
+  const ids = new Set(Object.values(state.agents).filter((a) => a.sessionId === sessionId).map((a) => a.id));
   return {
     ...state,
-    agents: withoutKey(state.agents, agent.id),
-    sources: withoutKey(state.sources, agent.id),
+    agents: Object.fromEntries(Object.entries(state.agents).filter(([id]) => !ids.has(id))),
+    sources: Object.fromEntries(Object.entries(state.sources).filter(([id]) => !ids.has(id))),
+    turnEnded: withoutKey(state.turnEnded, sessionId),
+  };
+}
+
+/** Moves an agent to history and counts it. Ending a session also drops its subagents, uncounted. */
+function end(state: FleetState, agent: Agent, now: number, failReason?: string): FleetState {
+  const done: Agent = failReason === undefined ? { ...agent, endedAt: now } : { ...agent, endedAt: now, failReason };
+  const base = agent.kind === 'session' ? dropSession(state, agent.id) : state;
+  return {
+    ...base,
+    agents: withoutKey(base.agents, agent.id),
+    sources: withoutKey(base.sources, agent.id),
     history: [done, ...state.history.filter((h) => h.id !== agent.id)].slice(0, HISTORY_LIMIT),
     today:
       failReason === undefined
@@ -131,20 +150,22 @@ function step(agent: Agent, summary: string, now: number): Agent {
 export function applyHookEvent(input: FleetState, event: HookEvent, now: number, resolve: PlaceResolver): FleetState {
   const rolled = rollDay(input, now);
   if (event.event === 'SessionEnd') {
-    const gone = Object.values(rolled.agents).filter((a) => a.sessionId === event.sessionId).map((a) => a.id);
-    let agents = { ...rolled.agents };
-    let sources = { ...rolled.sources };
-    for (const id of gone) {
-      agents = withoutKey(agents, id);
-      sources = withoutKey(sources, id);
-    }
-    return { ...rolled, agents, sources, pids: withoutKey(rolled.pids, event.sessionId) };
+    return { ...dropSession(rolled, event.sessionId), pids: withoutKey(rolled.pids, event.sessionId) };
   }
+  // Events that change nothing must not create or revive a session.
+  if (event.event === 'Notification' && (event.notificationType === undefined || !QUESTION_TYPES.has(event.notificationType))) return rolled;
+  if (event.event === 'SubagentStop' && (event.agentId === undefined || rolled.agents[subagentId(event.sessionId, event.agentId)] === undefined)) return rolled;
+  const endedTurn = rolled.agents[event.sessionId] === undefined && rolled.history.some((h) => h.id === event.sessionId);
+  if (endedTurn && !REVIVERS.has(event.event)) return rolled;
   const { state, agent } = session(rolled, event, now, resolve);
   switch (event.event) {
     case 'SessionStart':
-    case 'UserPromptSubmit':
       return put(state, { ...agent, lastStepAt: now, ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) });
+    case 'UserPromptSubmit': {
+      // A new prompt means running again: no question, and a pending end of turn is void.
+      const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
+      return put(next, { ...clearQuestion(agent), lastStepAt: now, ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) });
+    }
     case 'PreToolUse': {
       const summary = summarizeTool(event.toolName, event.toolInput);
       if (event.agentId === undefined) return put(state, step(agent, summary, now));
@@ -158,7 +179,6 @@ export function applyHookEvent(input: FleetState, event: HookEvent, now: number,
     case 'PermissionRequest':
       return put(state, { ...agent, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, waitingSince: now });
     case 'Notification':
-      if (event.notificationType === undefined || !QUESTION_TYPES.has(event.notificationType)) return state;
       return put(state, { ...agent, question: event.message ?? 'Claude is waiting for you', waitingSince: agent.waitingSince ?? now });
     case 'PermissionDenied':
       return put(state, clearQuestion(agent));
@@ -169,9 +189,13 @@ export function applyHookEvent(input: FleetState, event: HookEvent, now: number,
       return put(state, event.agentType === undefined ? sub : { ...sub, agentType: event.agentType });
     }
     case 'SubagentStop': {
-      if (event.agentId === undefined) return state;
-      const sub = state.agents[subagentId(event.sessionId, event.agentId)];
-      return sub === undefined ? state : end(state, sub, now);
+      const sub = event.agentId === undefined ? undefined : state.agents[subagentId(event.sessionId, event.agentId)];
+      if (sub === undefined) return state;
+      const next = end(state, sub, now);
+      const session = next.agents[event.sessionId];
+      // The turn already ended and this was its last subagent: the session ends now.
+      if (session !== undefined && next.turnEnded[event.sessionId] && !hasRunningSubagent(next, event.sessionId)) return end(next, session, now);
+      return next;
     }
     case 'TaskCreated': {
       const tasks = agent.tasks ?? { done: 0, total: 0 };
@@ -182,7 +206,8 @@ export function applyHookEvent(input: FleetState, event: HookEvent, now: number,
       return put(state, { ...agent, tasks: { done: tasks.done + 1, total: Math.max(tasks.total, tasks.done + 1) } });
     }
     case 'Stop':
-      return hasRunningSubagent(state, event.sessionId) ? state : end(state, agent, now);
+      if (hasRunningSubagent(state, event.sessionId)) return { ...state, turnEnded: { ...state.turnEnded, [event.sessionId]: true } };
+      return end(state, agent, now);
     case 'StopFailure':
       return end(state, agent, now, event.error ?? 'failed');
   }
@@ -219,12 +244,10 @@ export function pruneStale(state: FleetState, now: number, alive: (pid: number) 
     const pid = state.pids[agent.id];
     const stale = pid === undefined ? quiet >= QUIET_WITHOUT_PROCESS_MS : quiet >= QUIET_WITH_DEAD_PROCESS_MS && !alive(pid);
     if (!stale) continue;
-    for (const a of Object.values(next.agents)) {
-      if (a.sessionId === agent.id) {
-        next = { ...next, agents: withoutKey(next.agents, a.id), sources: withoutKey(next.sources, a.id) };
-      }
-    }
-    next = { ...next, pids: withoutKey(next.pids, agent.id) };
+    next = { ...dropSession(next, agent.id), pids: withoutKey(next.pids, agent.id) };
   }
+  // Subagents whose session is gone can never get their stop event.
+  const orphans = Object.values(next.agents).filter((a) => a.kind === 'subagent' && next.agents[a.sessionId] === undefined);
+  for (const orphan of orphans) next = { ...next, agents: withoutKey(next.agents, orphan.id), sources: withoutKey(next.sources, orphan.id) };
   return next;
 }

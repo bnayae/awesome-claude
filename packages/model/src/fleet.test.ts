@@ -142,6 +142,65 @@ describe('applyAgentsPoll', () => {
   });
 });
 
+describe('review fixes', () => {
+  const polled: PolledAgent = { sessionId: 's1', cwd: '/r/api', name: 'poll-name', status: 'busy', startedAt: T0 - 5000, pid: 42, kind: 'interactive' };
+  test('poll first, then a hook: the hook takes over and an empty poll keeps it', () => {
+    const s1 = applyAgentsPoll(EMPTY_FLEET, [polled], T0, resolve);
+    const s2 = ev({ event: 'UserPromptSubmit', ...b, sessionTitle: 'Hook title' }, s1, T0 + 1000);
+    expect(s2.sources['s1']).toBe('hook');
+    const s3 = applyAgentsPoll(s2, [polled], T0 + 2000, resolve);
+    expect(s3.agents['s1']?.name).toBe('Hook title');
+    expect(applyAgentsPoll(s3, [], T0 + 3000, resolve).agents['s1']).toBeDefined();
+  });
+  test('idle_prompt after a finished turn does not revive it', () => {
+    const s = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
+    const after = ev({ event: 'Notification', ...b, message: 'waiting', notificationType: 'idle_prompt' }, s, T0 + 61_000);
+    expect(after.agents['s1']).toBeUndefined();
+    expect(after.history[0]?.id).toBe('s1');
+  });
+  test('an unknown SubagentStop after a finished turn does not revive it', () => {
+    const s = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }, { event: 'SubagentStop', ...b, agentId: 'zz', agentType: 'X' }]);
+    expect(s.agents['s1']).toBeUndefined();
+  });
+  test('a revived session starts without the old current step', () => {
+    const s = run([{ event: 'PreToolUse', ...b, toolName: 'Bash', toolInput: { command: 'ls' } }, { event: 'Stop', ...b }, { event: 'UserPromptSubmit', ...b }]);
+    expect(s.agents['s1']?.currentStep).toBeUndefined();
+  });
+  test('Stop while a subagent runs ends the session when the last subagent stops', () => {
+    const s = run([
+      { event: 'SessionStart', ...b },
+      { event: 'SubagentStart', ...b, agentId: 'a1', agentType: 'Plan' },
+      { event: 'Stop', ...b },
+      { event: 'SubagentStop', ...b, agentId: 'a1', agentType: 'Plan' },
+    ]);
+    expect(s.agents['s1']).toBeUndefined();
+    expect(s.today.shipped).toBe(2);
+  });
+  test('a new prompt after Stop-with-subagent keeps the session running', () => {
+    const s = run([
+      { event: 'SessionStart', ...b },
+      { event: 'SubagentStart', ...b, agentId: 'a1', agentType: 'Plan' },
+      { event: 'Stop', ...b },
+      { event: 'UserPromptSubmit', ...b },
+      { event: 'SubagentStop', ...b, agentId: 'a1', agentType: 'Plan' },
+    ]);
+    expect(s.agents['s1']).toBeDefined();
+  });
+  test('StopFailure drops the session subagents', () => {
+    const s = run([{ event: 'SessionStart', ...b }, { event: 'SubagentStart', ...b, agentId: 'a1', agentType: 'Plan' }, { event: 'StopFailure', ...b, error: 'x' }]);
+    expect(Object.keys(s.agents)).toEqual([]);
+  });
+  test('pruneStale drops subagents whose session is gone', () => {
+    const s = run([{ event: 'SessionStart', ...b }, { event: 'SubagentStart', ...b, agentId: 'a1', agentType: 'Plan' }]);
+    const orphan: FleetState = { ...s, agents: { 's1/a1': s.agents['s1/a1'] ?? (() => { throw new Error('no sub'); })() } };
+    expect(pruneStale(orphan, T0 + 5000, () => true).agents).toEqual({});
+  });
+  test('a new prompt clears needs-you', () => {
+    const s = run([{ event: 'PermissionRequest', ...b, toolName: 'Bash', toolInput: {} }, { event: 'UserPromptSubmit', ...b }]);
+    expect(s.agents['s1']?.question).toBeUndefined();
+  });
+});
+
 describe('pruneStale', () => {
   test('removes a session quiet 10 minutes whose process is gone', () => {
     const s = applyAgentsPoll(EMPTY_FLEET, [{ sessionId: 'p1', cwd: '/r', name: 'x', status: 'busy', startedAt: T0, pid: 7, kind: 'interactive' }], T0, resolve);
