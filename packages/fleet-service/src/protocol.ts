@@ -4,7 +4,8 @@ import { isRecord, num, str, type FleetState } from '@fleet/model';
 /** Raised on any breaking change to the messages or HTTP routes below. */
 export const PROTOCOL_VERSION = 1;
 
-export type ClientRole = 'view' | 'mod';
+/** `view` can answer permission prompts; `mod` and `status` only watch (spec 5.2: the hook waits only for a view). */
+export type ClientRole = 'view' | 'mod' | 'status';
 export type Behavior = 'allow' | 'deny';
 
 export type ServerMessage =
@@ -22,7 +23,7 @@ export function parseClientMessage(json: unknown): ClientMessage | null {
   if (type === 'hello') {
     const protocol = num(json, 'protocol');
     const role = str(json, 'role');
-    if (protocol === undefined || (role !== 'view' && role !== 'mod')) return null;
+    if (protocol === undefined || (role !== 'view' && role !== 'mod' && role !== 'status')) return null;
     return { type, protocol, role };
   }
   if (type === 'answer') {

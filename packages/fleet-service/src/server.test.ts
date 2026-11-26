@@ -6,7 +6,7 @@ import type { FleetState } from '@fleet/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { connect, type FleetClient } from './client.js';
 import { readServiceInfo, type ServiceInfo } from './discovery.js';
-import type { ServerMessage } from './protocol.js';
+import type { ClientRole, ServerMessage } from './protocol.js';
 import { startServer, type RunningServer } from './server.js';
 
 let home: string;
@@ -40,7 +40,7 @@ function post(info: ServiceInfo, route: string, body: object, token = info.token
 }
 
 /** Connects and resolves with the first message that matches. */
-function waitFor(info: ServiceInfo, role: 'view' | 'mod', match: (m: ServerMessage) => boolean): { client: FleetClient; message: Promise<ServerMessage> } {
+function waitFor(info: ServiceInfo, role: ClientRole, match: (m: ServerMessage) => boolean): { client: FleetClient; message: Promise<ServerMessage> } {
   let resolve: (m: ServerMessage) => void = () => undefined;
   const message = new Promise<ServerMessage>((r) => { resolve = r; });
   const client = connect(info, role, (m) => { if (match(m)) resolve(m); });
@@ -136,6 +136,12 @@ describe('permission wait', () => {
   test('times out with {}', async () => {
     const info = await start({ permissionWaitMs: 50 });
     await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
+    expect(await (await post(info, '/permission', request)).json()).toEqual({});
+  });
+
+  test('a status client alone does not count as a view', async () => {
+    const info = await start();
+    await waitFor(info, 'status', (m) => m.type === 'snapshot').message;
     expect(await (await post(info, '/permission', request)).json()).toEqual({});
   });
 

@@ -1,3 +1,4 @@
+import { copyFileSync, mkdirSync } from 'node:fs';
 import * as esbuild from 'esbuild';
 
 const watch = process.argv.includes('--watch');
@@ -12,7 +13,7 @@ const options = {
   format: 'cjs',
   target: 'node22',
   // Only `vscode` is external: workspace packages are inlined so `vsce --no-dependencies` works with pnpm.
-  external: ['vscode'],
+  external: ['vscode', 'bufferutil', 'utf-8-validate'],
   sourcemap: !production,
   minify: production,
   logLevel: 'info',
@@ -24,3 +25,7 @@ if (watch) {
 } else {
   await esbuild.build(options);
 }
+
+// The VSIX ships its own copy of the bundled fleet service (spec 5.1). Build @fleet/fleet-service first.
+mkdirSync('dist', { recursive: true });
+copyFileSync('../../packages/fleet-service/dist/fleet-service.cjs', 'dist/fleet-service.cjs');

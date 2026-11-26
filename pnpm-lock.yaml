@@ -223,11 +223,16 @@ importers:
         version: link:../../packages/fleet-service
 
   extensions/claude-fleet:
-    dependencies:
+    devDependencies:
+      '@fleet/claude-cli':
+        specifier: workspace:*
+        version: link:../../packages/claude-cli
+      '@fleet/fleet-service':
+        specifier: workspace:*
+        version: link:../../packages/fleet-service
       '@fleet/model':
         specifier: workspace:*
         version: link:../../packages/model
-    devDependencies:
       '@types/mocha':
         specifier: 10.0.10
         version: 10.0.10
