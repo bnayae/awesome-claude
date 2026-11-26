@@ -162,6 +162,19 @@ describe('permission wait', () => {
     expect(await (await post(info, '/permission', request)).json()).toEqual({});
   });
 
+  test('only a view client can answer', async () => {
+    const info = await start({ permissionWaitMs: 300 });
+    const { message } = waitFor(info, 'view', (m) => m.type === 'permission');
+    await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
+    const { client: statusClient } = waitFor(info, 'status', () => false);
+    await new Promise((r) => setTimeout(r, 50));
+    const pending = post(info, '/permission', request);
+    const m = await message;
+    if (m.type !== 'permission') throw new Error('expected permission');
+    statusClient.answer(m.requestId, 'allow');
+    expect(await (await pending).json()).toEqual({});
+  });
+
   test('a mod client alone does not count as a view', async () => {
     const info = await start();
     await waitFor(info, 'mod', (m) => m.type === 'snapshot').message;

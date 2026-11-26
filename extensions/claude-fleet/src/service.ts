@@ -1,9 +1,7 @@
-import { connect, ensureService, fleetHome, type FleetClient, type ServerMessage } from '@fleet/fleet-service';
+import { connect, ensureService, fleetHome, reconnectDelay, type FleetClient, type ServerMessage } from '@fleet/fleet-service';
 import type { SetupState } from '@fleet/claude-cli';
 import type { FleetState } from '@fleet/model';
 import * as vscode from 'vscode';
-
-const RECONNECT_MS = 2_000;
 
 /**
  * Keeps one connection to the fleet service and the latest state. Starts the service when it
@@ -12,6 +10,8 @@ const RECONNECT_MS = 2_000;
 export class FleetConnection implements vscode.Disposable {
   private client: FleetClient | undefined;
   private disposed = false;
+  private attempts = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private latest: { state: FleetState; setup: SetupState | null } | undefined;
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
@@ -34,20 +34,36 @@ export class FleetConnection implements vscode.Disposable {
     const home = fleetHome(process.env);
     try {
       const info = await ensureService(home, this.serviceScript);
+      // dispose() may have run while the service started (a method call, so TS does not keep the earlier narrowing).
+      if (this.isDisposed()) return;
       this.log(`Fleet service on port ${String(info.port)} (pid ${String(info.pid)}).`);
       // `status`: this window watches but cannot answer permission prompts until the agent view exists (M2).
       const client = connect(info, 'status', (message) => {
+        this.attempts = 0;
         this.onMessage(message);
       });
       this.client = client;
       void client.closed.then(() => {
-        if (this.disposed || this.client !== client) return;
-        this.log('Fleet service connection closed. Reconnecting.');
-        setTimeout(() => void this.start(), RECONNECT_MS);
+        if (this.client !== client) return;
+        this.client = undefined;
+        this.retry('Fleet service connection closed.');
       });
     } catch (error) {
-      this.log(`Fleet service not available: ${error instanceof Error ? error.message : String(error)}`);
+      this.retry(`Fleet service not available: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  private isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  /** Tries again later, with a growing wait, until disposed. */
+  private retry(reason: string): void {
+    if (this.disposed) return;
+    const delay = reconnectDelay(this.attempts);
+    this.attempts += 1;
+    this.log(`${reason} Retrying in ${String(delay / 1000)} s.`);
+    this.retryTimer = setTimeout(() => void this.start(), delay);
   }
 
   private onMessage(message: ServerMessage): void {
@@ -64,6 +80,7 @@ export class FleetConnection implements vscode.Disposable {
 
   dispose(): void {
     this.disposed = true;
+    clearTimeout(this.retryTimer);
     this.client?.close();
     this.changed.dispose();
   }

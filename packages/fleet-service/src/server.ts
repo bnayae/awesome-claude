@@ -246,8 +246,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         if (message?.type === 'hello') {
           clients.set(ws, message.role);
           ws.send(JSON.stringify({ type: 'snapshot', protocol: PROTOCOL_VERSION, state, setup } satisfies ServerMessage));
-        } else if (message?.type === 'answer') {
-          // Only the first answer counts; later ones find no pending request.
+        } else if (message?.type === 'answer' && clients.get(ws) === 'view') {
+          // Only views answer, and only the first answer counts; later ones find no pending request.
           pending.get(message.requestId)?.(message.behavior);
         }
       });

@@ -47,3 +47,8 @@ export function connect(info: ServiceInfo, role: ClientRole, onMessage: (message
     closed,
   };
 }
+
+/** Wait before reconnect attempt `attempt` (0-based): 1 s, doubling, at most 30 s. */
+export function reconnectDelay(attempt: number): number {
+  return Math.min(1_000 * 2 ** attempt, 30_000);
+}
