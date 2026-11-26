@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { connect, readServiceInfo, startServer, type FleetClient, type RunningServer } from '@fleet/fleet-service';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 const scripts = import.meta.dirname;
 let home: string;
@@ -106,4 +106,36 @@ test('permission: an answer signed with the request token is ignored (fail close
   } finally {
     fake.close();
   }
+});
+
+describe('auto-start on SessionStart', () => {
+  let plugin: string;
+  beforeEach(() => {
+    // A copy of the plugin with a fake service that only leaves a marker file.
+    plugin = mkdtempSync(path.join(tmpdir(), 'fleet-plugin-copy-'));
+    mkdirSync(path.join(plugin, 'scripts'));
+    mkdirSync(path.join(plugin, 'bin'));
+    for (const f of ['lib.mjs', 'report.mjs']) copyFileSync(path.join(scripts, f), path.join(plugin, 'scripts', f));
+    writeFileSync(path.join(plugin, 'bin', 'fleet-service.cjs'), `require('node:fs').writeFileSync(require('node:path').join(process.env.FLEET_HOME, 'started'), 'x');`);
+  });
+  afterEach(() => {
+    rmSync(plugin, { recursive: true, force: true });
+  });
+
+  async function runCopy(input: object): Promise<void> {
+    const child = spawn(process.execPath, [path.join(plugin, 'scripts', 'report.mjs')], { env: { ...process.env, FLEET_HOME: home } });
+    child.stdin.end(JSON.stringify(input));
+    await new Promise((r) => { child.on('close', r); });
+    await new Promise((r) => setTimeout(r, 300));
+  }
+
+  test('SessionStart with no service starts the bundled service', async () => {
+    await runCopy(sessionStart);
+    expect(existsSync(path.join(home, 'started'))).toBe(true);
+  });
+
+  test('another event whose title is SessionStart does not', async () => {
+    await runCopy({ session_id: 's1', cwd: '/r', hook_event_name: 'UserPromptSubmit', session_title: 'SessionStart' });
+    expect(existsSync(path.join(home, 'started'))).toBe(false);
+  });
 });
