@@ -6,7 +6,7 @@ Short experiments from M0 that answer the open questions in [design section 11](
 |---|---|---|
 | [S1](S1-open-session-other-folder.md) open session in other folder | No | Default opener for other folders: new window on the folder, or terminal `claude --resume`. |
 | [S2](S2-plugin-http-hooks.md) plugin `http` hooks | Partial | `http` works for `UserPromptSubmit`, not `SessionStart`. Keep `command` hooks. |
-| [S3](S3-user-hooks-in-desktop-and-vscode.md) hooks in Desktop and VS Code | VS Code yes, Desktop open | Test Desktop before M1 ends. |
+| [S3](S3-user-hooks-in-desktop-and-vscode.md) hooks in Desktop and VS Code | Yes, both | Desktop needs a restart after plugin install; setup card says so. Entry value gives the surface. |
 | [S4](S4-dev-extension-dependencies.md) two dev extensions together | Yes | None. |
 | [S5](S5-mod-opens-vscode.md) mod runs `code --open-url` | Yes | Safety rule: never build an official-extension URI with `prompt=` (it sends the message). |
 | [S6](S6-mod-reaches-local-service.md) mod starts and reaches local service | Yes | Start the service detached, not as a child process. |
