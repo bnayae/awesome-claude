@@ -10,12 +10,15 @@
     "lint": "eslint .",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "check": "pnpm lint && pnpm typecheck && pnpm test"
+    "check": "pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm test:ext",
+    "build": "pnpm -r --filter \"./extensions/*\" run build",
+    "test:ext": "pnpm -r --filter \"./extensions/*\" run test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "26.6.10",
     "eslint": "10.15.0",
+    "globals": "17.14.0",
     "typescript": "~6.0.3",
     "typescript-eslint": "8.74.0",
     "vitest": "5.1.1"

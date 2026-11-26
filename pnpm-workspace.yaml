@@ -2,3 +2,5 @@ packages:
   - extensions/*
   - packages/*
   - claude-plugins/*
+allowBuilds:
+  esbuild: true
