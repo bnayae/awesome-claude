@@ -23,7 +23,7 @@ async function main(): Promise<void> {
       console.error(`[fleet-service] ${line}`);
     },
     onIdleStop: () => process.exit(0),
-    ...(fake ? { source: startFakeSource } : {}),
+    ...(fake ? { source: (emit) => startFakeSource(emit, process.env['FLEET_FAKE_ROOT']) } : {}),
   });
   // Two services that started at once both wrote the file; the last writer wins and the others leave.
   setTimeout(() => {
