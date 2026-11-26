@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { SetupState } from '@fleet/claude-cli';
 import { isRecord, num, str, type FleetState } from '@fleet/model';
 
@@ -92,4 +92,33 @@ export function parseServerMessage(json: unknown): ServerMessage | null {
  */
 export function signAnswer(answerKey: string, nonce: string, behavior: Behavior): string {
   return createHmac('sha256', answerKey).update(`${nonce}:${behavior}`).digest('hex');
+}
+
+/** Proof that a service knows the answer key: HMAC over `challenge:<challenge>`. */
+export function proveChallenge(answerKey: string, challenge: string): string {
+  return createHmac('sha256', answerKey).update(`challenge:${challenge}`).digest('hex');
+}
+
+/**
+ * Asks the service in `info` for its health with a fresh challenge, and accepts it only when it
+ * proves the answer key from the 0600 file. A process that took over a dead service's port cannot.
+ */
+export async function verifiedHealth(info: { port: number; token: string; answerKey: string; pid: number }, timeoutMs: number): Promise<{ protocol: number; pid: number } | null> {
+  const challenge = randomBytes(16).toString('hex');
+  try {
+    const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, {
+      headers: { 'x-fleet-token': info.token, 'x-fleet-challenge': challenge },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const body: unknown = res.ok ? await res.json() : null;
+    if (!isRecord(body)) return null;
+    const protocol = num(body, 'protocol');
+    const pid = num(body, 'pid');
+    const proof = Buffer.from(str(body, 'proof') ?? '');
+    const expected = Buffer.from(proveChallenge(info.answerKey, challenge));
+    if (protocol === undefined || pid !== info.pid || proof.length !== expected.length || !timingSafeEqual(proof, expected)) return null;
+    return { protocol, pid };
+  } catch {
+    return null;
+  }
 }

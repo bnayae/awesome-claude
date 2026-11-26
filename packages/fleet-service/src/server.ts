@@ -6,7 +6,7 @@ import { applyAgentsPoll, applyHookEvent, EMPTY_FLEET, isRecord, parseHookEvent,
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { rawText } from './ws-text.js';
-import { parseClientMessage, PROTOCOL_VERSION, signAnswer, type Behavior, type ClientRole, type ServerMessage } from './protocol.js';
+import { parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, verifiedHealth, type Behavior, type ClientRole, type ServerMessage } from './protocol.js';
 
 export interface ServerOptions {
   readonly home: string;
@@ -37,16 +37,10 @@ const MAX_BODY = 1024 * 1024;
 /** Client messages are small (hello, answer). Larger frames close that client. */
 const MAX_CLIENT_MESSAGE = 64 * 1024;
 
-/** True when another service (another port) in the file answers with its own pid. Slow services get 2 s. */
+/** True when another service (another port) in the file is alive and proves the answer key. */
 async function otherServiceAlive(info: ServiceInfo, ownPort: number): Promise<boolean> {
   if (info.port === ownPort) return false;
-  try {
-    const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-fleet-token': info.token }, signal: AbortSignal.timeout(2_000) });
-    const body: unknown = res.ok ? await res.json() : null;
-    return isRecord(body) && body['pid'] === info.pid;
-  } catch {
-    return false;
-  }
+  return (await verifiedHealth(info, 2_000)) !== null;
 }
 
 function isAlive(pid: number): boolean {
@@ -180,7 +174,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return;
       }
       if (req.method === 'GET' && route === '/health') {
-        send(res, 200, { protocol: PROTOCOL_VERSION, pid: process.pid });
+        const challenge = req.headers['x-fleet-challenge'];
+        const proof = typeof challenge === 'string' && challenge !== '' ? { proof: proveChallenge(answerKey, challenge) } : {};
+        send(res, 200, { protocol: PROTOCOL_VERSION, pid: process.pid, ...proof });
         return;
       }
       if (req.method !== 'POST') {

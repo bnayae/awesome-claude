@@ -239,6 +239,31 @@ describe('robustness (review fixes)', () => {
     client.close();
   });
 
+  test('health proves the answer key when asked with a challenge', async () => {
+    const info = await start();
+    const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-fleet-token': info.token, 'x-fleet-challenge': 'c1' } });
+    const body: unknown = await res.json();
+    expect(body).toMatchObject({ proof: createHmac('sha256', info.answerKey).update('challenge:c1').digest('hex') });
+  });
+
+  test('a port squatter that answers health with the right pid is not taken for a live service', async () => {
+    const first = await start();
+    // Stop the real service, then put a fake on its port that echoes the pid from the old file.
+    await server?.stop();
+    const { createServer } = await import('node:http');
+    const squatter = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ protocol: 1, pid: first.pid }));
+    });
+    await new Promise<void>((r) => squatter.listen(first.port, '127.0.0.1', r));
+    writeServiceInfo(home, first);
+    try {
+      server = await startServer({ home, exec, gitRun, pollMs: 20, idleStopMs: 60_000, permissionWaitMs: 2_000 });
+      expect(readServiceInfo(home)?.port).toBe(server.port);
+    } finally {
+      squatter.close();
+    }
+  });
+
   test('a second service on the same home refuses to start while the first is alive', async () => {
     const first = await start();
     await expect(startServer({ home, exec, gitRun, pollMs: 20, idleStopMs: 60_000, permissionWaitMs: 2_000 })).rejects.toThrow(/already running/);

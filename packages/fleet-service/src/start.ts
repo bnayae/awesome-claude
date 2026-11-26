@@ -1,19 +1,6 @@
 import { spawn } from 'node:child_process';
-import { PROTOCOL_VERSION } from './protocol.js';
+import { PROTOCOL_VERSION, verifiedHealth } from './protocol.js';
 import { readServiceInfo, type ServiceInfo } from './discovery.js';
-
-async function healthy(info: ServiceInfo): Promise<{ protocol: number; pid: number } | null> {
-  try {
-    const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-fleet-token': info.token }, signal: AbortSignal.timeout(500) });
-    if (!res.ok) return null;
-    const body: unknown = await res.json();
-    if (typeof body !== 'object' || body === null || !('protocol' in body) || !('pid' in body)) return null;
-    const { protocol, pid } = body;
-    return typeof protocol === 'number' && typeof pid === 'number' ? { protocol, pid } : null;
-  } catch {
-    return null;
-  }
-}
 
 const inFlight = new Map<string, Promise<ServiceInfo>>();
 
@@ -34,8 +21,9 @@ async function start(home: string, serviceScript: string, env: NodeJS.ProcessEnv
   let spawned = false;
   for (;;) {
     const info = readServiceInfo(home);
-    const health = info === null ? null : await healthy(info);
-    if (info !== null && health !== null && health.pid === info.pid) {
+    // Verified: only the real service can prove the answer key, so a port squatter is treated as dead.
+    const health = info === null ? null : await verifiedHealth(info, 500);
+    if (info !== null && health !== null) {
       if (health.protocol >= PROTOCOL_VERSION) return info;
       await fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-fleet-token': info.token } }).catch(() => undefined);
     }
