@@ -25,4 +25,4 @@ Spec 11 S10 "yes" branch: ship one plugin, `fleet`, with hooks and mod. Notes fo
 
 - Declare `network.hosts` in `plugin.json` for the local service.
 - Mod events `session.start` and `tool.call` work in headless sessions too, so the mod can report the same data as the tool hooks. Classic hooks stay the base, because the mod pane is optional and can be turned off.
-- This also gives a first answer to S6: a mod can run a process and reach `127.0.0.1`. See S6 for the Desktop part.
+- This also gives a first answer to S6: a mod can run a process and reach `127.0.0.1`. Desktop is not tested yet (see S6).

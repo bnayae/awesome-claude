@@ -10,7 +10,7 @@
         "owner": "esbuild",
         "pattern": { "regexp": "^✘ \\[ERROR\\] (.*)$", "message": 1 },
         "background": {
-          "activatesOn": "^\\[watch\\] build started",
+          "activeAtBeginning": true,
           "beginsPattern": "^\\[watch\\] build started",
           "endsPattern": "^\\[watch\\] build finished"
         }

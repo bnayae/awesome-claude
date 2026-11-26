@@ -1,12 +1,14 @@
 // pnpm dev [--only <extension-folder-name>]
 // Watch-builds the extensions, then opens an isolated VS Code dev window on a sandbox workspace.
 import { type ChildProcess, spawn } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { buildCodeArgs } from './lib/code-args.ts';
 import { findCodeCli } from './lib/find-code.ts';
 import { ensureSandbox } from './lib/sandbox.ts';
+import { waitForFile } from './lib/wait-for-file.ts';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const extensionsRoot = path.join(repoRoot, 'extensions');
@@ -23,14 +25,6 @@ function selectExtensions(only: string | undefined): string[] {
   return [path.join(extensionsRoot, only)];
 }
 
-async function waitForFile(file: string, timeoutMs: number): Promise<void> {
-  const start = Date.now();
-  while (!existsSync(file)) {
-    if (Date.now() - start > timeoutMs) throw new Error(`Timed out waiting for ${file}`);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-}
-
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { only: { type: 'string' } } });
 
@@ -41,21 +35,56 @@ async function main(): Promise<void> {
   }
 
   const extensionDirs = selectExtensions(values.only);
-  const watchers: ChildProcess[] = extensionDirs.map((cwd) =>
-    spawn('pnpm', ['run', 'watch'], { cwd, stdio: 'inherit' }),
-  );
-  const stop = (): void => {
+  // Remove old bundles so the window never opens on a stale or broken build.
+  for (const dir of extensionDirs) rmSync(path.join(dir, 'dist', 'extension.js'), { force: true });
+
+  let stopping = false;
+  const watchers: ChildProcess[] = extensionDirs.map((cwd) => {
+    const watcher = spawn('pnpm', ['run', 'watch'], { cwd, stdio: 'inherit' });
+    watcher.on('error', (error) => {
+      fail(`Could not start the build watcher in ${cwd}: ${error.message}`);
+    });
+    watcher.on('exit', (code) => {
+      if (!stopping) console.error(`Build watcher in ${cwd} exited (code ${String(code)}). Rebuilds stopped.`);
+    });
+    return watcher;
+  });
+  const stopWatchers = (): void => {
+    stopping = true;
     for (const w of watchers) w.kill();
+  };
+  const fail = (message: string): never => {
+    stopWatchers();
+    console.error(message);
+    process.exit(1);
+  };
+  const stop = (): void => {
+    stopWatchers();
     process.exit(0);
   };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 
-  await Promise.all(extensionDirs.map((dir) => waitForFile(path.join(dir, 'dist', 'extension.js'), 60_000)));
-  const { workspaceFile } = await ensureSandbox(path.join(repoRoot, '.dev', 'sandbox'));
-
-  const args = buildCodeArgs({ codeCli, repoRoot, extensionDirs, workspaceFile });
-  spawn(codeCli, args, { stdio: 'inherit' });
+  try {
+    await Promise.all(
+      extensionDirs.map((dir, i) =>
+        waitForFile(path.join(dir, 'dist', 'extension.js'), {
+          timeoutMs: 60_000,
+          intervalMs: 200,
+          exists: existsSync,
+          watcherAlive: () => watchers[i]?.exitCode === null,
+        }),
+      ),
+    );
+    const { workspaceFile } = await ensureSandbox(path.join(repoRoot, '.dev', 'sandbox'));
+    const args = buildCodeArgs({ codeCli, repoRoot, extensionDirs, workspaceFile, tempRoot: tmpdir() });
+    const code = spawn(codeCli, args, { stdio: 'inherit' });
+    code.on('error', (error) => {
+      fail(`Could not start ${codeCli}: ${error.message}`);
+    });
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
   console.log('Dev window opening. After a rebuild, run "Developer: Reload Window" in it. Ctrl+C stops the watchers.');
 }
 

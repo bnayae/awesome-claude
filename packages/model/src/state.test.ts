@@ -48,6 +48,8 @@ describe('deriveState', () => {
   });
   test('task list with total 0 is not near', () => {
     expect(deriveState(agent({ tasks: { done: 0, total: 0 } }), now)).toBe('running');
+    // 1/0 is Infinity: without the total > 0 guard this would be near.
+    expect(deriveState(agent({ tasks: { done: 1, total: 0 } }), now)).toBe('running');
   });
   test('lastStepAt in the future is not quiet', () => {
     expect(deriveState(agent({ lastStepAt: now + 60_000 }), now)).toBe('running');

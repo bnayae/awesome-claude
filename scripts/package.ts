@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import yauzl from 'yauzl';
-import { checkVsixEntries } from './lib/vsix-check.ts';
+import { checkBundle, checkVsixEntries } from './lib/vsix-check.ts';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const extensionsRoot = path.join(repoRoot, 'extensions');
@@ -40,7 +40,9 @@ async function packageExtension(dir: string): Promise<boolean> {
     cwd: dir,
     stdio: 'inherit',
   });
-  const { ok, problems } = checkVsixEntries(await listEntries(vsixFile));
+  const entries = checkVsixEntries(await listEntries(vsixFile));
+  const problems = [...entries.problems, ...checkBundle(readFileSync(path.join(dir, 'dist', 'extension.js'), 'utf8'))];
+  const ok = problems.length === 0;
   for (const p of problems) console.error(`${path.basename(vsixFile)}: ${p}`);
   if (ok) console.log(`${path.basename(vsixFile)}: content check passed`);
   return ok;

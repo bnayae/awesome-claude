@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { checkVsixEntries } from './vsix-check.ts';
+import { checkBundle, checkVsixEntries } from './vsix-check.ts';
 
 test('accepts a clean bundle', () => {
   expect(
@@ -30,4 +30,14 @@ test('rejects sources and source maps', () => {
       'extension/dist/extension.js.map',
     ]).problems,
   ).toHaveLength(2);
+});
+
+test('accepts a bundle with workspace packages inlined', () => {
+  expect(checkBundle('var vscode = require("vscode");\nvar quietAfterMs = 25e3;')).toEqual([]);
+});
+
+test('rejects a bundle that requires a workspace package at runtime', () => {
+  expect(checkBundle('var model = require("@fleet/model");')).toEqual([
+    'bundle requires workspace package @fleet/model at runtime',
+  ]);
 });

@@ -17,3 +17,15 @@ export function checkVsixEntries(entries: readonly string[]): { ok: boolean; pro
   }
   return { ok: problems.length === 0, problems };
 }
+
+const WORKSPACE_REQUIRE = /require\(\s*["'](@fleet\/[^"'/]+)/g;
+
+/**
+ * Checks the production bundle. Workspace packages must be inlined by esbuild: the VSIX ships
+ * no node_modules, so a runtime require of one fails when the installed extension activates.
+ */
+export function checkBundle(code: string): string[] {
+  return [...code.matchAll(WORKSPACE_REQUIRE)].map(
+    (m) => `bundle requires workspace package ${m[1] ?? ''} at runtime`,
+  );
+}

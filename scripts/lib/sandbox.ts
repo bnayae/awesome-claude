@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { devNull } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -8,20 +8,35 @@ const run = promisify(execFile);
 
 const REPOS = ['api', 'web', 'infra'] as const;
 
-// Fixed identity so the sandbox does not depend on the machine's git config.
-const GIT_ENV = {
-  ...process.env,
-  GIT_AUTHOR_NAME: 'Fleet Sandbox',
-  GIT_AUTHOR_EMAIL: 'sandbox@fleet.invalid',
-  GIT_COMMITTER_NAME: 'Fleet Sandbox',
-  GIT_COMMITTER_EMAIL: 'sandbox@fleet.invalid',
-};
+// Fixed identity and no global or system git config, so the machine's signing keys and hooks
+// cannot make the sandbox hang or fail.
+function gitEnv(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: devNull,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Fleet Sandbox',
+    GIT_AUTHOR_EMAIL: 'sandbox@fleet.invalid',
+    GIT_COMMITTER_NAME: 'Fleet Sandbox',
+    GIT_COMMITTER_EMAIL: 'sandbox@fleet.invalid',
+  };
+}
 
+async function hasCommit(dir: string): Promise<boolean> {
+  try {
+    await run('git', ['-C', dir, 'rev-parse', '--verify', 'HEAD'], { env: gitEnv() });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Checks for a commit, not for .git: a run that failed after `git init` must be repaired.
 async function ensureRepo(dir: string, name: string): Promise<void> {
-  if (existsSync(path.join(dir, '.git'))) return;
   await mkdir(dir, { recursive: true });
+  if (await hasCommit(dir)) return;
   await writeFile(path.join(dir, 'README.md'), `# ${name}\n\nSandbox repository for Fleet development.\n`);
-  const git = (...args: string[]) => run('git', ['-C', dir, ...args], { env: GIT_ENV });
+  const git = (...args: string[]) => run('git', ['-C', dir, ...args], { env: gitEnv() });
   await git('init', '--initial-branch=main');
   await git('add', 'README.md');
   await git('commit', '-m', 'Initial commit');
