@@ -11,6 +11,9 @@
       "path": "packages/git"
     },
     {
+      "path": "packages/fleet-service"
+    },
+    {
       "path": "extensions/claude-fleet"
     },
     {

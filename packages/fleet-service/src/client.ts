@@ -1,0 +1,49 @@
+import { WebSocket } from 'ws';
+import type { ServiceInfo } from './discovery.js';
+import { rawText } from './ws-text.js';
+import { parseServerMessage, PROTOCOL_VERSION, type Behavior, type ClientMessage, type ClientRole, type ServerMessage } from './protocol.js';
+
+export interface FleetClient {
+  readonly answer: (requestId: string, behavior: Behavior) => void;
+  readonly close: () => void;
+  /** Resolves when the connection closes, for any reason. */
+  readonly closed: Promise<void>;
+}
+
+/** Connects to the service, says hello, and passes each valid message to `onMessage`. */
+export function connect(info: ServiceInfo, role: ClientRole, onMessage: (message: ServerMessage) => void): FleetClient {
+  const ws = new WebSocket(`ws://127.0.0.1:${String(info.port)}/`, { headers: { 'x-fleet-token': info.token } });
+  const sendMessage = (message: ClientMessage): void => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+  };
+  ws.on('open', () => {
+    sendMessage({ type: 'hello', protocol: PROTOCOL_VERSION, role });
+  });
+  ws.on('message', (data) => {
+    let json: unknown;
+    try {
+      json = JSON.parse(rawText(data));
+    } catch {
+      return;
+    }
+    const message = parseServerMessage(json);
+    if (message !== null) onMessage(message);
+  });
+  const closed = new Promise<void>((done) => {
+    ws.on('close', () => {
+      done();
+    });
+    ws.on('error', () => {
+      done();
+    });
+  });
+  return {
+    answer: (requestId, behavior) => {
+      sendMessage({ type: 'answer', requestId, behavior });
+    },
+    close: () => {
+      ws.close();
+    },
+    closed,
+  };
+}
