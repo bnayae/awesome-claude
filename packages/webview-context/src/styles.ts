@@ -80,6 +80,7 @@ button:disabled { cursor:default; }
 .notes { padding:4px 10px; font-size:11px; color:var(--dim); border-bottom:1px dashed var(--line); }
 .more { display:block; margin:8px auto; }
 .hint { padding:5px 10px; color:var(--dim); font-size:11px; }
-.l1:focus-visible { outline:1px solid var(--focus); outline-offset:-1px; }
+.tgl { display:flex; gap:8px; align-items:center; flex:1; min-width:0; }
+.tgl:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
 .empty { color:var(--dim); text-align:center; padding:20px 0; }
 `;

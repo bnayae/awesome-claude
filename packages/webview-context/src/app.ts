@@ -337,17 +337,19 @@ export class CatalogView extends LitElement {
       fn();
     };
     return html`<div class="row ${u.installed && u.effective !== true ? 'inactive' : ''} ${this.busy.has(u.id) ? 'busy' : ''}" data-id=${u.id}>
-      <div class="l1" tabindex="0" role="button" aria-expanded=${expanded ? 'true' : 'false'} @click=${() => { this.setUi({ expanded: expanded ? null : u.id }); }} @keydown=${(e: KeyboardEvent) => {
-        if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
-        e.preventDefault();
-        this.setUi({ expanded: expanded ? null : u.id });
-      }}>
+      <div class="l1" @click=${() => { this.setUi({ expanded: expanded ? null : u.id }); }}>
         <button class="star ${u.favorite ? '' : 'off'}" title="Favorite" @click=${stop(() => { this.post({ type: 'favorite', unitId: u.id }); })}>${u.favorite ? '★' : '☆'}</button>
         <span class="kind k-${u.kind}">${u.kind}</span>
-        <span class="name">${u.name}</span>
-        <span class="via">${viaOf(u)}</span>
-        <span class="sp"></span>
-        <span class="metric">${row.metric}</span>
+        <span class="tgl" tabindex="0" role="button" aria-expanded=${expanded ? 'true' : 'false'} @keydown=${(e: KeyboardEvent) => {
+          if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+          e.preventDefault();
+          this.setUi({ expanded: expanded ? null : u.id });
+        }}>
+          <span class="name">${u.name}</span>
+          <span class="via">${viaOf(u)}</span>
+          <span class="sp"></span>
+          <span class="metric">${row.metric}</span>
+        </span>
         <span class="cost">${u.cost !== undefined ? formatTokens(u.cost) : u.installed ? '—' : ''}</span>
         ${this.renderControl(u, stop)}
       </div>

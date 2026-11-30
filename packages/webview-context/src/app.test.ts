@@ -396,10 +396,13 @@ describe('catalog view', () => {
   });
 
   test('a host ui echo does not overwrite the line while the input has focus', async () => {
+    vi.useFakeTimers();
     await show(dataMsg());
     await type('abc');
-    vi.useFakeTimers();
+    vi.advanceTimersByTime(150);
+    expect(lastUi()?.ui.line).toBe('abc');
     el('input.q').focus();
+    expect(document.activeElement).toBe(el('input.q'));
     await show({ type: 'ui', ui: { line: 'ab', sort: null, favoritesOpen: true, expanded: null } });
     expect(el('input.q')).toHaveProperty('value', 'abc');
   });
@@ -413,19 +416,42 @@ describe('catalog view', () => {
     expect(el('input.q')).toHaveProperty('value', '');
   });
 
-  test('row line is a keyboard button: Enter and Space toggle expand', async () => {
+  test('row toggle element is a keyboard button: Enter and Space toggle expand', async () => {
     await show(dataMsg());
-    const l1 = el('.row[data-id="plugin:caveman@mk"] .l1');
-    expect(l1.getAttribute('tabindex')).toBe('0');
-    expect(l1.getAttribute('role')).toBe('button');
-    expect(l1.getAttribute('aria-expanded')).toBe('false');
-    l1.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const row = '.row[data-id="plugin:caveman@mk"]';
+    const l1 = el(`${row} .l1`);
+    expect(l1.getAttribute('role')).toBeNull();
+    expect(l1.getAttribute('tabindex')).toBeNull();
+    const toggle = el(`${row} .tgl`);
+    expect(toggle.getAttribute('tabindex')).toBe('0');
+    expect(toggle.getAttribute('role')).toBe('button');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    toggle.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await view.updateComplete;
     expect(lastUi()?.ui.expanded).toBe('plugin:caveman@mk');
-    expect(el('.row[data-id="plugin:caveman@mk"] .l1').getAttribute('aria-expanded')).toBe('true');
-    el('.row[data-id="plugin:caveman@mk"] .l1').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(el(`${row} .tgl`).getAttribute('aria-expanded')).toBe('true');
+    el(`${row} .tgl`).dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
     await view.updateComplete;
     expect(lastUi()?.ui.expanded).toBeNull();
+  });
+
+  test('toggle element wraps name, via and metric; the star stays a separate button outside it', async () => {
+    await show(dataMsg());
+    const row = '.row[data-id="skill:own/user/pr"]';
+    const toggle = el(`${row} .tgl`);
+    expect(toggle.querySelector('.name')).not.toBeNull();
+    expect(toggle.querySelector('.via')).not.toBeNull();
+    expect(toggle.querySelector('.metric')).not.toBeNull();
+    const star = el(`${row} .star`);
+    expect(star.tagName).toBe('BUTTON');
+    expect(toggle.contains(star)).toBe(false);
+    expect(toggle.querySelector('button')).toBeNull();
+  });
+
+  test('clicking the row outside the toggle still expands it', async () => {
+    await show(dataMsg());
+    await click('.row[data-id="skill:own/user/pr"] .cost');
+    expect(lastUi()?.ui.expanded).toBe('skill:own/user/pr');
   });
 
   test('keys on inner buttons do not expand the row', async () => {
