@@ -115,9 +115,9 @@ describe('header', () => {
 
 describe('footer', () => {
   test('failed part hidden at 0, shown above 0', async () => {
-    await show(stateMsg(fleet([agent('a')], { today: { day: 'd', shipped: 2, failed: 0 } })));
+    await show(stateMsg(fleet([agent('a')], { today: { day: 'd', shipped: 2, failed: 0, agentMs: 0 } })));
     expect(qa('.badge .bf')).toHaveLength(0);
-    await show(stateMsg(fleet([agent('a')], { today: { day: 'd', shipped: 2, failed: 1 } })));
+    await show(stateMsg(fleet([agent('a')], { today: { day: 'd', shipped: 2, failed: 1, agentMs: 0 } })));
     expect(qa('.badge .bf')).toHaveLength(1);
   });
 
@@ -212,7 +212,7 @@ describe('review fixes', () => {
       }
     };
     try {
-      await show(stateMsg(fleet([agent('a', { tasks: { done: 1, total: 4 } })], { today: { day: 'd', shipped: 12, failed: 0 } })), { type: 'ui', ui: { mode: 'sessions', grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: ['a'], collapsedRepos: [] } });
+      await show(stateMsg(fleet([agent('a', { tasks: { done: 1, total: 4 } })], { today: { day: 'd', shipped: 12, failed: 0, agentMs: 0 } })), { type: 'ui', ui: { mode: 'sessions', grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: ['a'], collapsedRepos: [] } });
     } finally {
       Element.prototype.setAttribute = original;
       CSSStyleDeclaration.prototype.setProperty = originalSet;

@@ -131,7 +131,7 @@ describe('avatarFor', () => {
 });
 
 test('counts and success percent', () => {
-  const s = fleet([agent('w', { question: 'q?' }), agent('r')], { today: { day: 'd', shipped: 3, failed: 1 } });
+  const s = fleet([agent('w', { question: 'q?' }), agent('r')], { today: { day: 'd', shipped: 3, failed: 1, agentMs: 0 } });
   expect(buildView(s, opts(), NOW).counts).toEqual({ running: 2, needsYou: 1, shipped: 3, failed: 1, successPercent: 75 });
   expect(buildView(fleet([]), opts(), NOW).counts.successPercent).toBeNull();
 });
