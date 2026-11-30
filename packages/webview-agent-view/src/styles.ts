@@ -108,4 +108,11 @@ fleet-agent-view { display:flex; flex-direction:column; height:100vh; }
 .dr .dm { color:var(--dim); margin-left:auto; white-space:nowrap; }
 .dr .lnk { color: var(--vscode-textLink-foreground, #6cb6ff); cursor:pointer; background:none; border:none; font:inherit; padding:0; }
 .why { color:#ffaba5; font-size:10.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.card { border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin-bottom:8px; background:var(--rib); font-size:12px; }
+.card-h { display:flex; align-items:center; margin-bottom:6px; }
+.part { display:flex; gap:8px; align-items:flex-start; padding:4px 0; }
+.part .ps { width:14px; color:var(--dim); } .part .ps.ok { color:var(--green); }
+.part .pt { flex:1; min-width:0; }
+.dim { color:var(--dim); font-size:11px; }
+.cmds { font-family:var(--mono); font-size:11px; background: var(--vscode-textCodeBlock-background, #1b1b1b); border-radius:4px; padding:4px 6px; white-space:pre-wrap; word-break:break-all; margin:4px 0; }
 `;

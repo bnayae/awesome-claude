@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
+import type { SetupState } from '@fleet/claude-cli';
 import type { StateSettings } from '@fleet/model';
-import { parseViewMessage, type HostMessage, type KeyAction, type ViewMessage } from '@fleet/webview-agent-view';
+import { parseViewMessage, type HostMessage, type KeyAction } from '@fleet/webview-agent-view';
 import * as vscode from 'vscode';
 import { openChat } from './openers.js';
+import { installCommandLines, readSetup, runInstall } from './setup.js';
 import { FleetConnection } from './service.js';
 import type { UiStore } from './ui-store.js';
 
@@ -15,11 +17,18 @@ export interface PanelDeps {
   /** The window's `status` connection: the source of state. */
   readonly status: FleetConnection;
   readonly ui: UiStore;
+  /** Remembered across windows: where the setup chip was hidden, and whether "✓ ready" was seen. */
+  readonly global: vscode.Memento;
+  /** True when "✓ ready" was already shown in an earlier session (read once at activation). */
+  readonly readyAcknowledged: boolean;
   readonly log: (line: string) => void;
   readonly settings: () => StateSettings;
-  /** Extra handling for messages this file does not own (setup card, Task 5). */
-  readonly onOther?: (message: ViewMessage) => void;
 }
+
+const HIDDEN_KEY = 'fleet.setup.hiddenAt';
+const READY_KEY = 'fleet.setup.readyShown';
+const SETUP_POLL_MS = 5_000;
+const SETUP_POLL_LIMIT_MS = 120_000;
 
 function answerFromView(): boolean {
   return vscode.workspace.getConfiguration('fleet').get<boolean>('experimental.answerFromView', false);
@@ -52,6 +61,9 @@ export class AgentViewPanel implements vscode.Disposable {
   private answering: FleetConnection | undefined;
   private ready = false;
   private timer: ReturnType<typeof setInterval> | undefined;
+  /** A fresher setup than the service's, read right after an install (the service re-checks every minute). */
+  private localSetup: SetupState | undefined;
+  private setupPoll: ReturnType<typeof setInterval> | undefined;
 
   private constructor(private readonly deps: PanelDeps) {
     const webviewRoot = vscode.Uri.joinPath(deps.extensionUri, 'dist', 'webview');
@@ -92,6 +104,15 @@ export class AgentViewPanel implements vscode.Disposable {
     this.post({ type: 'focus-agent', id });
   }
 
+  /** "Fleet: Check setup" opens the card (spec 5.5 step 6). */
+  openSetup(): void {
+    void readSetup().then((setup) => {
+      this.localSetup = setup;
+      this.pushState();
+      this.post({ type: 'open-setup' });
+    });
+  }
+
   private post(message: HostMessage): void {
     if (this.ready) void this.panel.webview.postMessage(message);
   }
@@ -99,7 +120,19 @@ export class AgentViewPanel implements vscode.Disposable {
   private pushState(): void {
     const state = this.deps.status.state;
     if (state === undefined) return;
-    this.post({ type: 'state', state, setup: this.deps.status.setup, connected: this.deps.status.connected, answerFromView: this.answering !== undefined, nowMs: Date.now() });
+    const setup = this.localSetup ?? this.deps.status.setup;
+    if (setup !== null && setup.extension === 'ready' && setup.reporter === 'ready' && setup.mod === 'ready') void this.deps.global.update(READY_KEY, true);
+    this.post({
+      type: 'state',
+      state,
+      setup,
+      connected: this.deps.status.connected,
+      answerFromView: this.answering !== undefined,
+      nowMs: Date.now(),
+      setupHiddenAt: this.deps.global.get<SetupState>(HIDDEN_KEY) ?? null,
+      readyAcknowledged: this.deps.readyAcknowledged,
+      setupCommands: installCommandLines(),
+    });
   }
 
   /** Elapsed times and quiet states move with the clock, so redraw every second while visible. */
@@ -155,10 +188,29 @@ export class AgentViewPanel implements vscode.Disposable {
         void vscode.env.clipboard.writeText(message.text);
         break;
       case 'setup-install':
-      case 'setup-hide':
-        this.deps.onOther?.(message);
+        // The click in the card is the consent (spec 5.5 step 7).
+        runInstall(this.deps.log);
+        this.watchSetup();
         break;
+      case 'setup-hide': {
+        const setup = this.localSetup ?? this.deps.status.setup;
+        if (setup !== null) void this.deps.global.update(HIDDEN_KEY, setup);
+        break;
+      }
     }
+  }
+
+  /** After an install, re-read the plugin state for two minutes so the card updates on its own. */
+  private watchSetup(): void {
+    clearInterval(this.setupPoll);
+    const until = Date.now() + SETUP_POLL_LIMIT_MS;
+    this.setupPoll = setInterval(() => {
+      if (Date.now() > until) clearInterval(this.setupPoll);
+      void readSetup().then((setup) => {
+        this.localSetup = setup;
+        this.pushState();
+      });
+    }, SETUP_POLL_MS);
   }
 
   private html(root: vscode.Uri): string {
@@ -184,6 +236,7 @@ export class AgentViewPanel implements vscode.Disposable {
   dispose(): void {
     if (AgentViewPanel.current === this) AgentViewPanel.current = undefined;
     clearInterval(this.timer);
+    clearInterval(this.setupPoll);
     this.answering?.dispose();
     for (const d of this.disposables.splice(0)) d.dispose();
     this.panel.dispose();

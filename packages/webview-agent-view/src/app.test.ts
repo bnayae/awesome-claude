@@ -15,7 +15,7 @@ function agent(id: string, over: Partial<Agent> = {}): Agent {
 function fleet(agents: Agent[], extra: Partial<FleetState> = {}): FleetState {
   return { ...EMPTY_FLEET, agents: Object.fromEntries(agents.map((a) => [a.id, a])), sources: Object.fromEntries(agents.map((a) => [a.id, 'hook' as const])), ...extra };
 }
-const stateMsg = (state: FleetState, over: Partial<Extract<HostMessage, { type: 'state' }>> = {}): HostMessage => ({ type: 'state', state, setup: null, connected: true, answerFromView: false, nowMs: NOW, ...over });
+const stateMsg = (state: FleetState, over: Partial<Extract<HostMessage, { type: 'state' }>> = {}): HostMessage => ({ type: 'state', state, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], ...over });
 
 let view: AgentView;
 let sent: ViewMessage[];

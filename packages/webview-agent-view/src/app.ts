@@ -1,6 +1,7 @@
 import { avatarFor, buildView, formatElapsed, ORDERS, type Avatar, type FleetState, type RibbonModel, type ViewModel } from '@fleet/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { styleMap } from 'lit/directives/style-map.js';
+import { chipLabel, readyCount, setupCard, setupVisible } from './setup-card.js';
 import { DEFAULT_UI, parseHostMessage, type KeyAction, type SetupState, type UiState, type ViewMessage } from './messages.js';
 
 interface Permission {
@@ -37,6 +38,10 @@ export class AgentView extends LitElement {
 
   private fleet: FleetState | undefined;
   private setup: SetupState | null = null;
+  private setupHiddenAt: SetupState | null = null;
+  private readyAcknowledged = false;
+  private setupCommands: readonly string[] = [];
+  private cardOpen = false;
   private connected = true;
   private answerFromView = false;
   private nowMs = 0;
@@ -73,6 +78,9 @@ export class AgentView extends LitElement {
         this.connected = message.connected;
         this.answerFromView = message.answerFromView;
         this.nowMs = message.nowMs;
+        this.setupHiddenAt = message.setupHiddenAt;
+        this.readyAcknowledged = message.readyAcknowledged;
+        this.setupCommands = message.setupCommands;
         break;
       case 'ui':
         this.ui = message.ui;
@@ -85,6 +93,9 @@ export class AgentView extends LitElement {
         break;
       case 'key':
         this.key(message.action);
+        break;
+      case 'open-setup':
+        this.cardOpen = true;
         break;
       case 'focus-agent':
         this.focusId = message.id;
@@ -204,6 +215,10 @@ export class AgentView extends LitElement {
       ${this.header()} ${this.filterOpen || this.ui.filter !== '' ? this.filterBox() : nothing}
       <div class="vl ${this.connected ? '' : 'stale'}">
         ${this.connected ? nothing : html`<div class="offline">Fleet service not connected. Retrying…</div>`}
+        ${this.cardOpen && this.setup !== null
+          ? setupCard(this.setup, this.setupCommands, () => { this.post({ type: 'setup-install' }); }, () => { this.cardOpen = false; this.requestUpdate(); })
+          : nothing}
+        ${this.note()}
         ${view === undefined ? html`<div class="empty">Waiting for the Fleet service…</div>` : this.list(view)}
       </div>
       ${this.historyOpen ? this.history() : nothing} ${view === undefined ? nothing : this.footer(view)}
@@ -223,8 +238,39 @@ export class AgentView extends LitElement {
         >${seg(this.ui.grouping === 'repo', 'By repo', () => { this.setUi({ ...this.ui, grouping: 'repo' }); })}${seg(this.ui.grouping === 'flat', 'Flat', () => { this.setUi({ ...this.ui, grouping: 'flat' }); })}</span
       >
       <span class="sp"></span>
+      ${this.chip()}
       <button class="sortb" data-act="order" title="Change order (o)" @click=${() => { this.cycleOrder(); }}>⇅ ${order}</button>
       <button class="ib" data-act="filter" title="Filter (/)" @click=${() => { this.key('filter'); this.requestUpdate(); }}>⌕</button>
+    </div>`;
+  }
+
+  private setupShown(): boolean {
+    return this.setup !== null && setupVisible(this.setup, this.setupHiddenAt);
+  }
+
+  private hideSetup(): void {
+    this.setupHiddenAt = this.setup;
+    this.post({ type: 'setup-hide' });
+    this.requestUpdate();
+  }
+
+  /** Setup chip (spec 5.5 steps 2, 5, 6): calm, no blinking. */
+  private chip(): TemplateResult | typeof nothing {
+    const setup = this.setup;
+    if (setup === null || !this.setupShown()) return nothing;
+    if (readyCount(setup) === 3 && this.readyAcknowledged) return nothing;
+    return html`<button class="chip" title="Fleet setup" @click=${() => { this.cardOpen = !this.cardOpen; this.requestUpdate(); }}>${chipLabel(setup)}</button>`;
+  }
+
+  /** The missing-parts line (spec 5.5 step 3), in the user's own numbers. */
+  private note(): TemplateResult | typeof nothing {
+    if (this.setup === null || this.setup.reporter === 'ready' || this.setup.reporter === 'unknown' || !this.setupShown()) return nothing;
+    const polled = Object.values(this.fleet?.sources ?? {}).filter((s) => s === 'poll').length;
+    return html`<div class="note">
+      <span>Showing ${polled} ${polled === 1 ? 'session' : 'sessions'} from claude agents. Install the Claude plugin for live status of every session.</span>
+      <span class="sp"></span>
+      <button class="btn" @click=${() => { this.cardOpen = true; this.requestUpdate(); }}>Set up</button>
+      <button class="ib" data-act="setup-hide" title="Hide" @click=${() => { this.hideSetup(); }}>✕</button>
     </div>`;
   }
 

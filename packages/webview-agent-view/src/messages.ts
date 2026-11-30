@@ -28,12 +28,26 @@ export interface UiState {
 export const DEFAULT_UI: UiState = { mode: 'sessions', grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: [], collapsedRepos: [] };
 
 export type HostMessage =
-  | { readonly type: 'state'; readonly state: FleetState; readonly setup: SetupState | null; readonly connected: boolean; readonly answerFromView: boolean; readonly nowMs: number }
+  | {
+      readonly type: 'state';
+      readonly state: FleetState;
+      readonly setup: SetupState | null;
+      readonly connected: boolean;
+      readonly answerFromView: boolean;
+      readonly nowMs: number;
+      /** The setup the user hid the chip at, or null (spec 5.5 step 7). */
+      readonly setupHiddenAt: SetupState | null;
+      /** True once "✓ ready" was shown in an earlier session (spec 5.5 step 6). */
+      readonly readyAcknowledged: boolean;
+      /** The exact install commands, for the setup card. */
+      readonly setupCommands: readonly string[];
+    }
   | { readonly type: 'ui'; readonly ui: UiState }
   | { readonly type: 'permission'; readonly requestId: string; readonly sessionId: string; readonly question: string; readonly detail: string }
   | { readonly type: 'permission-cancel'; readonly requestId: string }
   | { readonly type: 'key'; readonly action: KeyAction }
-  | { readonly type: 'focus-agent'; readonly id: string };
+  | { readonly type: 'focus-agent'; readonly id: string }
+  | { readonly type: 'open-setup' };
 
 export type ViewMessage =
   | { readonly type: 'ready' }
@@ -80,7 +94,18 @@ export function parseHostMessage(json: unknown): HostMessage | null {
       const answerFromView = json['answerFromView'];
       const nowMs = num(json, 'nowMs');
       if (!isFleetState(state) || typeof connected !== 'boolean' || typeof answerFromView !== 'boolean' || nowMs === undefined) return null;
-      return { type: 'state', state, setup: isSetup(setup) ? setup : null, connected, answerFromView, nowMs };
+      const hiddenAt = json['setupHiddenAt'];
+      return {
+        type: 'state',
+        state,
+        setup: isSetup(setup) ? setup : null,
+        connected,
+        answerFromView,
+        nowMs,
+        setupHiddenAt: isSetup(hiddenAt) ? hiddenAt : null,
+        readyAcknowledged: json['readyAcknowledged'] === true,
+        setupCommands: strings(json['setupCommands']) ?? [],
+      };
     }
     case 'ui': {
       const ui = parseUi(json['ui']);
@@ -102,6 +127,8 @@ export function parseHostMessage(json: unknown): HostMessage | null {
       const action = str(json, 'action');
       return action !== undefined && isKeyAction(action) ? { type: 'key', action } : null;
     }
+    case 'open-setup':
+      return { type: 'open-setup' };
     case 'focus-agent': {
       const id = str(json, 'id');
       return id === undefined ? null : { type: 'focus-agent', id };

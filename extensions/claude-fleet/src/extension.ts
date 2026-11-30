@@ -4,7 +4,6 @@ import * as vscode from 'vscode';
 import { AgentViewPanel, type PanelDeps } from './agent-view-panel.js';
 import { openChat } from './openers.js';
 import { FleetConnection } from './service.js';
-import { checkSetup } from './setup.js';
 import { FleetStatusBar } from './status-bar.js';
 import { UiStore } from './ui-store.js';
 
@@ -41,7 +40,16 @@ export function activate(context: vscode.ExtensionContext): FleetTestProbe {
   const serviceScript = context.asAbsolutePath('dist/fleet-service.cjs');
   const connection = new FleetConnection(serviceScript, log);
   const statusBar = new FleetStatusBar(connection, stateSettings);
-  const deps: PanelDeps = { extensionUri: context.extensionUri, serviceScript, status: connection, ui: new UiStore(context.workspaceState), log, settings: stateSettings };
+  const deps: PanelDeps = {
+    extensionUri: context.extensionUri,
+    serviceScript,
+    status: connection,
+    ui: new UiStore(context.workspaceState),
+    global: context.globalState,
+    readyAcknowledged: context.globalState.get<boolean>('fleet.setup.readyShown') === true,
+    log,
+    settings: stateSettings,
+  };
   const openView = (): AgentViewPanel => AgentViewPanel.show(deps);
   // Counts change with the clock too (quiet after 25 s), not only with events.
   const refresh = setInterval(() => {
@@ -56,7 +64,9 @@ export function activate(context: vscode.ExtensionContext): FleetTestProbe {
     vscode.commands.registerCommand('fleet.showState', () => {
       showState(connection, output);
     }),
-    vscode.commands.registerCommand('fleet.checkSetup', () => checkSetup(log)),
+    vscode.commands.registerCommand('fleet.checkSetup', () => {
+      openView().openSetup();
+    }),
     vscode.commands.registerCommand('fleet.openAgentView', () => {
       openView();
     }),
