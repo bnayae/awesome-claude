@@ -364,6 +364,25 @@ importers:
         specifier: 8.3.8
         version: 8.3.8(@types/node@26.6.10)(esbuild@0.28.2)
 
+  packages/webview-context:
+    dependencies:
+      '@fleet/context-model':
+        specifier: workspace:*
+        version: link:../context-model
+      '@fleet/model':
+        specifier: workspace:*
+        version: link:../model
+      lit:
+        specifier: 3.3.3
+        version: 3.3.3
+    devDependencies:
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
+      vite:
+        specifier: 8.3.8
+        version: 8.3.8(@types/node@26.6.10)(esbuild@0.28.2)
+
 packages:
 
   '@azure/abort-controller@2.2.0':

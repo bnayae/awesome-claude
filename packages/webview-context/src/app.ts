@@ -1,0 +1,409 @@
+import { defaultStates, formatQuery, listView, parseQuery, type Kind, type Query, type Row, type ScopeName, type SortId, type StateChip, type Unit, type Usage } from '@fleet/context-model';
+import { html, LitElement, nothing, type TemplateResult } from 'lit';
+import { DEFAULT_UI, parseToWebview, type CatalogUi, type FromWebview } from './messages.js';
+
+const SCOPES: readonly ScopeName[] = ['user', 'project', 'local'];
+const SPECIFIC_FIRST: readonly ScopeName[] = ['local', 'project', 'user'];
+const LETTER: Readonly<Record<ScopeName, string>> = { user: 'U', project: 'P', local: 'L' };
+const SCOPE_FILE: Readonly<Record<ScopeName, string>> = { user: '~/.claude/settings.json', project: '.claude/settings.json', local: '.claude/settings.local.json' };
+const SCOPE_NAME: Readonly<Record<ScopeName, string>> = { user: 'user (everywhere)', project: 'project (this repository, everyone)', local: 'local (this repository, just me)' };
+const ADD_CHOICE: Readonly<Record<ScopeName, string>> = { user: 'User (everywhere)', project: 'This repository, for everyone', local: 'This repository, just for me' };
+const NO_REPO = 'Open a folder to use project and local scopes';
+const NEEDS_USAGE = 'needs Fleet or an import';
+
+const SORTS: readonly { readonly id: SortId; readonly label: string; readonly needsUsage: boolean }[] = [
+  { id: 'best', label: 'Best match', needsUsage: false },
+  { id: 'az', label: 'A–Z', needsUsage: false },
+  { id: 'popularity', label: 'Popularity', needsUsage: false },
+  { id: 'most-used', label: 'Most used', needsUsage: true },
+  { id: 'cost', label: 'Context cost', needsUsage: false },
+  { id: 'least-used', label: 'Least used', needsUsage: true },
+  { id: 'recent', label: 'Recently added or updated', needsUsage: false },
+];
+const KIND_CHIPS: readonly { readonly kind: Kind | 'all'; readonly label: string }[] = [
+  { kind: 'all', label: 'All' },
+  { kind: 'plugin', label: 'Plugins' },
+  { kind: 'skill', label: 'Skills' },
+  { kind: 'mcp', label: 'MCP' },
+  { kind: 'agent', label: 'Agents' },
+];
+const STATE_CHIPS: readonly { readonly state: StateChip; readonly label: string }[] = [
+  { state: 'active', label: 'Active' },
+  { state: 'inactive', label: 'Inactive' },
+  { state: 'not-installed', label: 'Not installed' },
+];
+
+type PickerKey = 'plugin' | 'marketplace' | 'scope';
+interface Filters {
+  plugin: string | undefined;
+  marketplace: string | undefined;
+  scope: ScopeName | undefined;
+}
+
+interface Pending {
+  readonly unitId: string;
+  readonly scope: ScopeName;
+}
+
+function formatTokens(n: number): string {
+  if (n < 1000) return `~${String(Math.round(n))} tok`;
+  return `~${(n / 1000).toFixed(1).replace(/\.0$/, '')}k tok`;
+}
+
+function withFilters(q: Query, filters: Filters): Query {
+  return {
+    text: q.text,
+    kinds: q.kinds,
+    states: q.states,
+    favOnly: q.favOnly,
+    ...(filters.plugin === undefined ? {} : { plugin: filters.plugin }),
+    ...(filters.marketplace === undefined ? {} : { marketplace: filters.marketplace }),
+    ...(filters.scope === undefined ? {} : { scope: filters.scope }),
+  };
+}
+
+function deciding(unit: Unit): ScopeName | undefined {
+  return SPECIFIC_FIRST.find((s) => {
+    const seg = unit.segments[s];
+    return seg !== undefined && seg !== 'unset';
+  });
+}
+
+function viaOf(unit: Unit): string {
+  if (unit.plugin !== undefined) return `in ${unit.plugin}`;
+  if (unit.kind === 'plugin') return unit.marketplace ?? '';
+  return `your ${unit.kind === 'mcp' ? 'server' : unit.kind}`;
+}
+
+/** Calls in 30 days; a plugin adds up its parts. */
+function callsFor(unit: Unit, units: readonly Unit[], usage: Usage): number {
+  const own = usage.counts[unit.usageKey] ?? 0;
+  if (unit.kind !== 'plugin') return own;
+  return units.reduce((sum, u) => (u.plugin === unit.name ? sum + (usage.counts[u.usageKey] ?? 0) : sum), own);
+}
+
+/**
+ * The context catalog (spec 6). Light DOM, so the stylesheet and VS Code theme variables apply.
+ * State is kept in private fields and redrawn with `requestUpdate`. The host stores `ui`.
+ */
+export class CatalogView extends LitElement {
+  /** Sends a message to the extension. Set by `main.ts` (or a test). */
+  post: (message: FromWebview) => void = () => undefined;
+
+  private units: readonly Unit[] = [];
+  private usage: Usage | null = null;
+  private repos: readonly string[] = [];
+  private repo: string | null = null;
+  private notes: readonly string[] = [];
+  private refreshedAt = 0;
+  private ui: CatalogUi = DEFAULT_UI;
+  private readonly busy = new Set<string>();
+  private sortOpen = false;
+  private picker: PickerKey | null = null;
+  private pickerText = '';
+  private pending: Pending | null = null;
+  private lineTimer: number | undefined;
+
+  protected override createRenderRoot(): HTMLElement {
+    return this;
+  }
+
+  override disconnectedCallback(): void {
+    window.clearTimeout(this.lineTimer);
+    super.disconnectedCallback();
+  }
+
+  /** Handles a message from the extension. Malformed messages are ignored. */
+  receive(json: unknown): void {
+    const message = parseToWebview(json);
+    if (message === null) return;
+    switch (message.type) {
+      case 'data':
+        this.units = message.units;
+        this.usage = message.usage;
+        this.repos = message.repos;
+        this.repo = message.repo;
+        this.notes = message.notes;
+        this.refreshedAt = message.refreshedAt;
+        break;
+      case 'ui':
+        this.ui = message.ui;
+        break;
+      case 'busy':
+        if (message.busy) this.busy.add(message.unitId);
+        else this.busy.delete(message.unitId);
+        break;
+    }
+    this.requestUpdate();
+  }
+
+  // ---- ui state ----
+
+  private postUi(): void {
+    window.clearTimeout(this.lineTimer);
+    this.lineTimer = undefined;
+    this.post({ type: 'ui', ui: this.ui });
+  }
+
+  private setUi(change: Partial<CatalogUi>): void {
+    this.ui = { ...this.ui, ...change };
+    this.postUi();
+    this.requestUpdate();
+  }
+
+  private onLineInput(line: string): void {
+    this.ui = { ...this.ui, line };
+    window.clearTimeout(this.lineTimer);
+    this.lineTimer = window.setTimeout(() => {
+      this.postUi();
+    }, 150);
+    this.requestUpdate();
+  }
+
+  private get query(): Query {
+    return parseQuery(this.ui.line);
+  }
+
+  /** Chips show the default states as on when the line names none. */
+  private shownStates(q: Query): readonly StateChip[] {
+    return q.states.length > 0 ? q.states : defaultStates(this.units, q.text);
+  }
+
+  private writeQuery(q: Query): void {
+    this.setUi({ line: formatQuery(q) });
+  }
+
+  private toggleKind(kind: Kind | 'all'): void {
+    const q = this.query;
+    const kinds = kind === 'all' ? [] : q.kinds.includes(kind) ? q.kinds.filter((k) => k !== kind) : [...q.kinds, kind];
+    this.writeQuery({ ...q, kinds });
+  }
+
+  private toggleState(state: StateChip): void {
+    const q = this.query;
+    const shown = this.shownStates(q);
+    const states = shown.includes(state) ? shown.filter((s) => s !== state) : [...shown, state];
+    this.writeQuery({ ...q, states });
+  }
+
+  private setFilter(key: PickerKey, value: string | undefined): void {
+    const q = this.query;
+    const current: Filters = { plugin: q.plugin, marketplace: q.marketplace, scope: q.scope };
+    const next = { ...current };
+    if (key === 'scope') next.scope = SCOPES.find((s) => s === value);
+    else next[key] = value;
+    this.picker = null;
+    this.pickerText = '';
+    this.writeQuery(withFilters(q, next));
+  }
+
+  // ---- render ----
+
+  protected override render(): TemplateResult {
+    const q = this.query;
+    const shown = this.shownStates(q);
+    const view = listView(this.units, { ...q, states: shown }, this.ui.sort, this.usage);
+    return html`
+      ${this.renderHead()}
+      ${this.notes.length > 0 ? html`<div class="notes">${this.notes.map((n) => html`<div>${n}</div>`)}</div>` : nothing}
+      <div class="bar">
+        <input class="q" type="text" placeholder="Search, or type:skill is:active plugin:name" .value=${this.ui.line} @input=${(e: Event) => {
+          if (e.target instanceof HTMLInputElement) this.onLineInput(e.target.value);
+        }} />
+        <button class="sortb" @click=${() => {
+          this.sortOpen = !this.sortOpen;
+          this.requestUpdate();
+        }}>⇅ ${SORTS.find((s) => s.id === view.sort)?.label ?? ''} ▾</button>
+        ${this.sortOpen ? this.renderSortMenu() : nothing}
+      </div>
+      <div class="bar">
+        ${KIND_CHIPS.map((c) => {
+          const on = c.kind === 'all' ? q.kinds.length === 0 : q.kinds.includes(c.kind);
+          return html`<button class="chip ${on ? 'on' : ''}" data-chip="kind:${c.kind}" @click=${() => { this.toggleKind(c.kind); }}>${c.label} <span class="n">${view.counts.kinds[c.kind]}</span></button>`;
+        })}
+        <span class="sep">|</span>
+        ${STATE_CHIPS.map((c) => html`<button class="chip ${shown.includes(c.state) ? 'on' : ''}" data-chip="state:${c.state}" @click=${() => { this.toggleState(c.state); }}>${c.label} <span class="n">${view.counts.states[c.state]}</span></button>`)}
+        <span class="sep">|</span>
+        ${this.renderPickerChip('plugin', 'plugin', q.plugin)} ${this.renderPickerChip('marketplace', 'marketplace', q.marketplace)} ${this.renderPickerChip('scope', 'scope', q.scope)}
+        ${this.picker === null ? nothing : this.renderPicker(this.picker)}
+      </div>
+      ${view.favorites.length > 0 ? this.renderShelf(view.favorites) : nothing}
+      ${view.favorites.length > 0 && view.rest.length > 0 ? html`<div class="grp">Everything else</div>` : nothing}
+      ${view.rest.map((row) => this.renderRow(row))}
+      ${view.favorites.length === 0 && view.rest.length === 0 ? html`<div class="empty">Nothing matches.</div>` : nothing}
+    `;
+  }
+
+  private renderHead(): TemplateResult {
+    return html`<div class="head">
+      <span>Repository</span>
+      <select class="repo" @change=${(e: Event) => {
+        if (e.target instanceof HTMLSelectElement) this.post({ type: 'repo', repo: e.target.value === '' ? null : e.target.value });
+      }}>
+        <option value="" ?selected=${this.repo === null}>No repository</option>
+        ${this.repos.map((r) => html`<option value=${r} ?selected=${r === this.repo}>${r}</option>`)}
+      </select>
+      <button class="btn" data-act="add-repo" @click=${() => { this.post({ type: 'add-repo' }); }}>Add folder…</button>
+      <button class="btn" data-act="refresh" @click=${() => { this.post({ type: 'refresh' }); }}>Refresh</button>
+      ${this.refreshedAt > 0 ? html`<span>refreshed ${new Date(this.refreshedAt).toLocaleTimeString()}</span>` : nothing}
+      ${this.usage === null ? html`<button class="btn" data-act="import-usage" @click=${() => { this.post({ type: 'import-usage' }); }}>Import usage</button>` : this.usage.partial ? html`<span>usage: partial</span>` : nothing}
+    </div>`;
+  }
+
+  private renderSortMenu(): TemplateResult {
+    return html`<div class="menu sortmenu">
+      ${SORTS.map((s) => html`<button class="opt ${s.id === this.currentSort() ? 'sel' : ''}" data-sort=${s.id} @click=${() => {
+        this.sortOpen = false;
+        this.setUi({ sort: s.id });
+      }}>${s.label} ${s.needsUsage && this.usage === null ? html`<small>${NEEDS_USAGE}</small>` : nothing}</button>`)}
+    </div>`;
+  }
+
+  private currentSort(): SortId {
+    const q = this.query;
+    return this.ui.sort ?? (q.text.trim() === '' ? 'az' : 'best');
+  }
+
+  private renderPickerChip(key: PickerKey, label: string, value: string | undefined): TemplateResult {
+    return html`<button class="chip ${value === undefined ? '' : 'on'}" data-picker=${key} @click=${() => {
+      this.picker = this.picker === key ? null : key;
+      this.pickerText = '';
+      this.requestUpdate();
+    }}>${value === undefined ? label : `${label}: ${value}`} ▾</button>`;
+  }
+
+  private pickerOptions(key: PickerKey): string[] {
+    if (key === 'scope') return [...SCOPES];
+    const values = new Set<string>();
+    for (const u of this.units) {
+      if (key === 'plugin' && u.kind === 'plugin') values.add(u.name);
+      if (key === 'marketplace' && u.marketplace !== undefined) values.add(u.marketplace);
+    }
+    return [...values].sort();
+  }
+
+  private renderPicker(key: PickerKey): TemplateResult {
+    const needle = this.pickerText.toLowerCase();
+    const options = this.pickerOptions(key).filter((o) => o.toLowerCase().includes(needle));
+    return html`<div class="picker">
+      <input type="text" placeholder="Filter ${key}" .value=${this.pickerText} @input=${(e: Event) => {
+        if (e.target instanceof HTMLInputElement) {
+          this.pickerText = e.target.value;
+          this.requestUpdate();
+        }
+      }} />
+      <button class="clr opt-any" @click=${() => { this.setFilter(key, undefined); }}>Any ${key}</button>
+      ${options.map((o) => html`<button class="opt" @click=${() => { this.setFilter(key, o); }}>${o}</button>`)}
+    </div>`;
+  }
+
+  private renderShelf(rows: readonly Row[]): TemplateResult {
+    const open = this.ui.favoritesOpen;
+    return html`<button class="favh" @click=${() => { this.setUi({ favoritesOpen: !open }); }}>${open ? '▾' : '▸'} ★ Favorites (${rows.length})</button>
+      ${open ? html`<div class="shelf">${rows.map((row) => this.renderRow(row))}</div>` : nothing}`;
+  }
+
+  private renderRow(row: Row): TemplateResult {
+    const u = row.unit;
+    const expanded = this.ui.expanded === u.id;
+    const stop = (fn: () => void) => (e: Event): void => {
+      e.stopPropagation();
+      fn();
+    };
+    return html`<div class="row ${u.installed && u.effective !== true ? 'inactive' : ''} ${this.busy.has(u.id) ? 'busy' : ''}" data-id=${u.id}>
+      <div class="l1" @click=${() => { this.setUi({ expanded: expanded ? null : u.id }); }}>
+        <button class="star ${u.favorite ? '' : 'off'}" title="Favorite" @click=${stop(() => { this.post({ type: 'favorite', unitId: u.id }); })}>${u.favorite ? '★' : '☆'}</button>
+        <span class="kind k-${u.kind}">${u.kind}</span>
+        <span class="name">${u.name}</span>
+        <span class="via">${viaOf(u)}</span>
+        <span class="sp"></span>
+        <span class="metric">${row.metric}</span>
+        <span class="cost">${u.cost !== undefined ? formatTokens(u.cost) : u.installed ? '—' : ''}</span>
+        ${this.renderControl(u, stop)}
+      </div>
+      ${this.pending?.unitId === u.id ? this.renderConfirm(u, this.pending) : nothing}
+      ${expanded ? this.renderDetail(u) : nothing}
+    </div>`;
+  }
+
+  private renderControl(u: Unit, stop: (fn: () => void) => (e: Event) => void): TemplateResult {
+    if (!u.installed) {
+      return html`<button class="add" @click=${stop(() => {
+        this.pending = { unitId: u.id, scope: 'user' };
+        this.requestUpdate();
+      })}>+ Add</button>`;
+    }
+    if (u.switchable === 'plugin-only') {
+      return html`<span class="only" title="Turn it off with its plugin"><span class="sw locked ${u.effective === true ? 'on' : ''}"></span><span>only with its plugin: ${u.plugin ?? ''}</span></span>`;
+    }
+    const decides = deciding(u);
+    const busy = this.busy.has(u.id);
+    return html`<span class="st">${SCOPES.filter((s) => u.segments[s] !== undefined).map((s) => {
+      const seg = u.segments[s] ?? 'unset';
+      const noRepo = this.repo === null && s !== 'user';
+      const readOnly = u.switchable === 'read-only';
+      const disabled = readOnly || noRepo || seg === 'locked' || busy;
+      const title = readOnly
+        ? (u.readOnlyReason ?? '')
+        : noRepo
+          ? NO_REPO
+          : `${SCOPE_NAME[s]}, ${SCOPE_FILE[s]}: ${seg === 'locked' ? 'set to a value Fleet does not change' : seg === 'unset' ? 'not set' : seg}.${decides === s ? ' This scope decides.' : ''}`;
+      return html`<button class=${seg} data-scope=${s} title=${title} ?disabled=${disabled} @click=${stop(() => { this.post({ type: 'toggle', unitId: u.id, scope: s }); })}>${LETTER[s]}</button>`;
+    })}</span>`;
+  }
+
+  private renderConfirm(u: Unit, pending: Pending): TemplateResult {
+    const id = u.id.replace(/^plugin:/, '');
+    const command = `claude plugin install ${id} --scope ${pending.scope}`;
+    return html`<div class="confirm">
+      <div>Install <b>${u.name}</b> at which scope?</div>
+      <div class="choices">${SCOPES.map((s) => html`<button class=${s === pending.scope ? 'sel' : ''} data-add-scope=${s} ?disabled=${this.repo === null && s !== 'user'} title=${SCOPE_FILE[s]} @click=${() => {
+        this.pending = { unitId: u.id, scope: s };
+        this.requestUpdate();
+      }}>${ADD_CHOICE[s]} <span class="via">${SCOPE_FILE[s]}</span></button>`)}</div>
+      <div class="cmd">${command}</div>
+      <div class="acts">
+        <button class="btn pri go" @click=${() => {
+          this.pending = null;
+          this.post({ type: 'add', unitId: u.id, scope: pending.scope });
+          this.requestUpdate();
+        }}>Install</button>
+        <button class="btn cancel" @click=${() => {
+          this.pending = null;
+          this.requestUpdate();
+        }}>Cancel</button>
+      </div>
+    </div>`;
+  }
+
+  private renderDetail(u: Unit): TemplateResult {
+    const parts = u.kind === 'plugin' && u.installed ? this.units.filter((p) => p.plugin === u.name) : [];
+    const setScopes = SCOPES.filter((s) => {
+      const seg = u.segments[s];
+      return seg === 'on' || seg === 'off';
+    });
+    const from = setScopes[0];
+    const movable = u.kind === 'plugin' && u.installed && u.switchable === 'yes';
+    return html`<div class="detail">
+      <div class="desc">${u.description === '' ? 'No description.' : u.description}</div>
+      ${u.kind === 'plugin' && !u.installed ? html`<div class="via">Parts are listed after install.</div>` : nothing}
+      ${u.installed && setScopes.length + SCOPES.filter((s) => u.segments[s] !== undefined).length > 0
+        ? html`<h5>Scopes · ${this.repo ?? 'no repository'}</h5>
+            <table class="scopes">${SCOPES.filter((s) => u.segments[s] !== undefined).map((s) => html`<tr><td>${LETTER[s]} ${s}</td><td>${SCOPE_FILE[s]}</td><td>${u.segments[s]}</td></tr>`)}</table>`
+        : nothing}
+      ${parts.length > 0
+        ? html`<h5>Parts</h5><ul class="parts">${parts.map((p) => html`<li><span class="kind k-${p.kind}">${p.kind}</span> <span class="name">${p.name}</span> <span class="pc">${p.cost === undefined ? '—' : formatTokens(p.cost)}</span></li>`)}</ul>`
+        : nothing}
+      <h5>Usage</h5>
+      <div class="usage">${this.usage === null ? `Usage: ${NEEDS_USAGE}` : `${String(callsFor(u, this.units, this.usage))} calls in 30 days${this.usage.partial ? ' (partial)' : ''}`}</div>
+      ${movable
+        ? html`<div class="acts">
+            ${from === undefined ? nothing : SCOPES.filter((to) => to !== from).map((to) => html`<button class="btn" data-act="move" data-to=${to} ?disabled=${this.repo === null && to !== 'user'} @click=${() => { this.post({ type: 'move', unitId: u.id, from, to }); }}>Move ${LETTER[from]} → ${LETTER[to]}</button>`)}
+            <button class="btn" data-act="clear" @click=${() => { this.post({ type: 'clear', unitId: u.id }); }}>Clear from other places</button>
+          </div>`
+        : nothing}
+    </div>`;
+  }
+}
+
+if (!customElements.get('fleet-context-catalog')) customElements.define('fleet-context-catalog', CatalogView);

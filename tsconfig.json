@@ -23,6 +23,9 @@
       "path": "packages/webview-agent-view"
     },
     {
+      "path": "packages/webview-context"
+    },
+    {
       "path": "claude-plugins/fleet-tests"
     },
     {
