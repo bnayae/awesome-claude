@@ -1,4 +1,4 @@
-import type { InstalledPlugin } from './plugins.js';
+import type { InstalledPlugin } from './types.js';
 
 export type PartState = 'missing' | 'disabled' | 'outdated' | 'ready' | 'unknown';
 

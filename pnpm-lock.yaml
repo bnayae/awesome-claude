@@ -309,6 +309,12 @@ importers:
         specifier: workspace:*
         version: link:../model
 
+  packages/context-model:
+    dependencies:
+      '@fleet/claude-cli':
+        specifier: workspace:*
+        version: link:../claude-cli
+
   packages/fleet-service:
     dependencies:
       '@fleet/claude-cli':

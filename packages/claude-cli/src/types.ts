@@ -1,0 +1,62 @@
+export interface PluginPartCost {
+  readonly alwaysOn: number;
+  readonly onInvoke: number;
+}
+
+/** What `claude plugin details` reports for one plugin. Token counts are the CLI's rounded estimates. */
+export interface PluginDetails {
+  readonly name: string;
+  readonly version: string;
+  readonly description: string;
+  readonly skills: string[];
+  readonly agents: string[];
+  readonly hooks: string[];
+  readonly mcpServers: string[];
+  readonly alwaysOn?: number;
+  /** Cost per part name. Read with Object.hasOwn: a name such as "constructor" is not a part unless listed. */
+  readonly parts: Readonly<Record<string, PluginPartCost>>;
+}
+
+export interface InstalledPlugin {
+  readonly id: string;
+  readonly version: string;
+  readonly scope: string;
+  readonly enabled: boolean;
+  readonly installedAt: string;
+  readonly lastUpdated: string;
+  readonly projectPath?: string;
+  /** Names of the MCP servers the plugin declares (the keys of `mcpServers`). */
+  readonly mcpServers: readonly string[];
+}
+
+export interface AvailablePlugin {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly marketplace: string;
+  readonly installCount?: number;
+}
+
+export type ScopeName = 'user' | 'project' | 'local';
+
+/** The parts of one settings file the catalog reads. */
+export interface ScopeSettings {
+  readonly enabledPlugins: Readonly<Record<string, boolean>>;
+  readonly skillOverrides: Readonly<Record<string, string>>;
+  readonly deniedAgents: readonly string[];
+  readonly error?: string;
+}
+
+/** A skill or agent the user wrote themselves (not from a plugin). */
+export interface OwnItem {
+  readonly name: string;
+  readonly description: string;
+  readonly scope: 'user' | 'project';
+  readonly path: string;
+}
+
+export interface McpEntry {
+  readonly name: string;
+  readonly scope: ScopeName;
+  readonly disabled: boolean;
+}

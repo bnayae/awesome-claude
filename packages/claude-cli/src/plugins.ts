@@ -1,26 +1,7 @@
 import { bool, isRecord, num, str } from '@fleet/model';
-import { parsePluginDetails, type PluginDetails } from './details.js';
+import { parsePluginDetails } from './details.js';
 import { claudeJson, claudeText, type Exec } from './run.js';
-
-export interface InstalledPlugin {
-  readonly id: string;
-  readonly version: string;
-  readonly scope: string;
-  readonly enabled: boolean;
-  readonly installedAt: string;
-  readonly lastUpdated: string;
-  readonly projectPath?: string;
-  /** Names of the MCP servers the plugin declares (the keys of `mcpServers`). */
-  readonly mcpServers: readonly string[];
-}
-
-export interface AvailablePlugin {
-  readonly id: string;
-  readonly name: string;
-  readonly description: string;
-  readonly marketplace: string;
-  readonly installCount?: number;
-}
+import type { AvailablePlugin, InstalledPlugin, PluginDetails } from './types.js';
 
 export interface Marketplace {
   readonly name: string;

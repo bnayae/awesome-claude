@@ -1,0 +1,178 @@
+import { describe, expect, it } from 'vitest';
+import type { AvailablePlugin, InstalledPlugin, PluginDetails, ScopeName, ScopeSettings } from '@fleet/claude-cli';
+import { buildUnits, effectiveState, usageKeyFor, type Seg, type Sources, type Unit } from './unit.js';
+
+const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [] };
+
+function row(over: Partial<InstalledPlugin> = {}): InstalledPlugin {
+  return { id: 'superpowers@claude-plugins-official', version: '1.0.0', scope: 'user', enabled: true, installedAt: '2026-01-01T00:00:00Z', lastUpdated: '2026-01-02T00:00:00Z', mcpServers: [], ...over };
+}
+
+const DETAILS: PluginDetails = {
+  name: 'superpowers',
+  version: '1.0.0',
+  description: 'Skills library',
+  skills: ['writing-plans'],
+  agents: ['code-reviewer'],
+  hooks: [],
+  mcpServers: [],
+  alwaysOn: 235,
+  parts: { 'writing-plans': { alwaysOn: 30, onInvoke: 2700 }, 'code-reviewer': { alwaysOn: 110, onInvoke: 1800 } },
+};
+
+function sources(over: Partial<Sources> = {}): Sources {
+  const scopes: Record<ScopeName, ScopeSettings | null> = { user: EMPTY, project: EMPTY, local: EMPTY };
+  return { installed: [], available: [], details: {}, scopes, ownSkills: [], ownAgents: [], ownMcp: [], favorites: [], ...over };
+}
+
+function find(units: Unit[], id: string): Unit {
+  const unit = units.find((u) => u.id === id);
+  if (unit === undefined) throw new Error(`no unit ${id}; have ${units.map((u) => u.id).join(', ')}`);
+  return unit;
+}
+
+describe('effectiveState', () => {
+  it('per-entry: local off beats user on', () => {
+    expect(effectiveState({ user: 'on', local: 'off' }, 'per-entry')).toBe(false);
+  });
+  it('per-entry: an unset local falls through to project, then user', () => {
+    expect(effectiveState({ user: 'on', project: 'unset', local: 'unset' }, 'per-entry')).toBe(true);
+    expect(effectiveState({ user: 'off', project: 'on', local: 'unset' }, 'per-entry')).toBe(true);
+  });
+  it('all unset gives null', () => {
+    expect(effectiveState({ user: 'unset', project: 'unset', local: 'unset' }, 'per-entry')).toBeNull();
+    expect(effectiveState({}, 'per-entry')).toBeNull();
+    expect(effectiveState({}, 'whole')).toBeNull();
+  });
+  it('locked counts as on', () => {
+    const locked: Seg = 'locked';
+    expect(effectiveState({ user: 'off', local: locked }, 'per-entry')).toBe(true);
+  });
+  it('whole: the most specific scope with a set value decides', () => {
+    expect(effectiveState({ user: 'on', local: 'off' }, 'whole')).toBe(false);
+  });
+});
+
+describe('usageKeyFor', () => {
+  it('builds the raw forms', () => {
+    expect(usageKeyFor({ kind: 'skill', name: 'writing-plans', plugin: 'superpowers' })).toBe('skill:superpowers:writing-plans');
+    expect(usageKeyFor({ kind: 'skill', name: 'pr' })).toBe('skill:pr');
+    expect(usageKeyFor({ kind: 'agent', name: 'code-reviewer', plugin: 'superpowers' })).toBe('agent:superpowers:code-reviewer');
+    expect(usageKeyFor({ kind: 'agent', name: 'helper' })).toBe('agent:helper');
+    expect(usageKeyFor({ kind: 'mcp', name: 'postman', plugin: 'postman' })).toBe('mcp:plugin_postman_postman');
+    expect(usageKeyFor({ kind: 'mcp', name: 'github' })).toBe('mcp:github');
+    expect(usageKeyFor({ kind: 'plugin', name: 'superpowers' })).toBe('plugin:superpowers');
+  });
+});
+
+describe('buildUnits', () => {
+  it('one plugin installed at two scopes is one unit', () => {
+    const units = buildUnits(
+      sources({
+        installed: [row(), row({ scope: 'project', projectPath: '/repo', installedAt: '2026-03-01T00:00:00Z', lastUpdated: '2026-02-01T00:00:00Z' }), row({ scope: 'local', projectPath: '/repo', installedAt: '' })],
+        scopes: { user: { ...EMPTY, enabledPlugins: { 'superpowers@claude-plugins-official': true } }, project: EMPTY, local: { ...EMPTY, enabledPlugins: { 'superpowers@claude-plugins-official': false } } },
+      }),
+      'per-entry',
+    );
+    const plugins = units.filter((u) => u.kind === 'plugin');
+    expect(plugins).toHaveLength(1);
+    expect(plugins[0]).toMatchObject({
+      id: 'plugin:superpowers@claude-plugins-official',
+      name: 'superpowers',
+      marketplace: 'claude-plugins-official',
+      installed: true,
+      segments: { user: 'on', project: 'unset', local: 'off' },
+      effective: false,
+      switchable: 'yes',
+      addedAt: '2026-03-01T00:00:00Z',
+      usageKey: 'plugin:superpowers',
+      favorite: false,
+    });
+  });
+
+  it('omits segments for scopes without settings', () => {
+    const scopes = { user: EMPTY, project: null, local: null };
+    const plugin = find(buildUnits(sources({ installed: [row()], scopes }), 'per-entry'), 'plugin:superpowers@claude-plugins-official');
+    expect(plugin.segments).toEqual({ user: 'unset' });
+  });
+
+  it('managed and synced plugins are read-only with reason', () => {
+    const units = buildUnits(sources({ installed: [row({ id: 'a@m', scope: 'managed' }), row({ id: 'b@m', scope: 'synced' })] }), 'per-entry');
+    expect(find(units, 'plugin:a@m')).toMatchObject({ switchable: 'read-only', readOnlyReason: 'managed by your organization' });
+    expect(find(units, 'plugin:b@m')).toMatchObject({ switchable: 'read-only', readOnlyReason: 'synced from claude.ai' });
+  });
+
+  it('plugin skills and agents are plugin-only and carry cost and usage keys', () => {
+    const id = 'superpowers@claude-plugins-official';
+    const units = buildUnits(sources({ installed: [row()], details: { [id]: DETAILS }, scopes: { user: { ...EMPTY, enabledPlugins: { [id]: true } }, project: EMPTY, local: EMPTY } }), 'per-entry');
+    expect(find(units, 'plugin:' + id).cost).toBe(235);
+    expect(find(units, 'skill:superpowers/writing-plans')).toMatchObject({ switchable: 'plugin-only', plugin: 'superpowers', cost: 30, usageKey: 'skill:superpowers:writing-plans', effective: true, installed: true });
+    expect(find(units, 'agent:superpowers/code-reviewer')).toMatchObject({ switchable: 'plugin-only', cost: 110, usageKey: 'agent:superpowers:code-reviewer' });
+  });
+
+  it('plugin MCP servers come from the installed rows and read-only', () => {
+    const units = buildUnits(sources({ installed: [row({ id: 'postman@m', mcpServers: ['postman'] })] }), 'per-entry');
+    expect(find(units, 'mcp:postman/postman')).toMatchObject({ switchable: 'plugin-only', plugin: 'postman', usageKey: 'mcp:plugin_postman_postman' });
+  });
+
+  it('not-installed plugin has no parts', () => {
+    const available: AvailablePlugin = { id: 'other@m', name: 'other', description: 'Does things', marketplace: 'm', installCount: 42 };
+    const units = buildUnits(sources({ available: [available, { id: 'superpowers@claude-plugins-official', name: 'superpowers', description: 'x', marketplace: 'claude-plugins-official' }], installed: [row()], details: { 'other@m': DETAILS } }), 'per-entry');
+    expect(units.filter((u) => u.id.includes('other'))).toHaveLength(1);
+    expect(find(units, 'plugin:other@m')).toMatchObject({ installed: false, description: 'Does things', installCount: 42, effective: null, segments: {} });
+    expect(units.filter((u) => u.id === 'plugin:superpowers@claude-plugins-official')).toHaveLength(1);
+  });
+
+  it('details Error leaves cost undefined and lists no parts', () => {
+    const id = 'superpowers@claude-plugins-official';
+    const units = buildUnits(sources({ installed: [row()], details: { [id]: new Error('boom') } }), 'per-entry');
+    expect(find(units, 'plugin:' + id).cost).toBeUndefined();
+    expect(units.filter((u) => u.kind !== 'plugin')).toEqual([]);
+  });
+
+  it('skillOverrides name-only shows locked segment', () => {
+    const units = buildUnits(
+      sources({
+        ownSkills: [{ name: 'pr', description: 'PR body', scope: 'user', path: '/h/.claude/skills/pr/SKILL.md' }],
+        scopes: { user: { ...EMPTY, skillOverrides: { pr: 'name-only' } }, project: { ...EMPTY, skillOverrides: { pr: 'off' } }, local: { ...EMPTY, skillOverrides: { pr: 'on' } } },
+      }),
+      'per-entry',
+    );
+    expect(find(units, 'skill:own/user/pr')).toMatchObject({ segments: { user: 'locked', project: 'off', local: 'on' }, usageKey: 'skill:pr', installed: true, switchable: 'yes' });
+  });
+
+  it('own skill and own MCP cost stays undefined', () => {
+    const units = buildUnits(
+      sources({
+        ownSkills: [{ name: 'pr', description: '', scope: 'project', path: '/r/.claude/skills/pr/SKILL.md' }],
+        ownMcp: [{ name: 'github', scope: 'project', disabled: false }],
+      }),
+      'per-entry',
+    );
+    expect(find(units, 'skill:own/project/pr').cost).toBeUndefined();
+    expect(find(units, 'mcp:own/project/github').cost).toBeUndefined();
+  });
+
+  it('own MCP: only project gets a segment, and it is read-only', () => {
+    const units = buildUnits(
+      sources({ ownMcp: [{ name: 'a', scope: 'project', disabled: true }, { name: 'b', scope: 'project', disabled: false }, { name: 'c', scope: 'user', disabled: false }, { name: 'd', scope: 'local', disabled: true }] }),
+      'per-entry',
+    );
+    expect(find(units, 'mcp:own/project/a')).toMatchObject({ segments: { project: 'off' }, effective: false, switchable: 'read-only', readOnlyReason: 'switch it in Claude Code with /mcp (M5)', usageKey: 'mcp:a' });
+    expect(find(units, 'mcp:own/project/b')).toMatchObject({ segments: { project: 'on' }, effective: true });
+    expect(find(units, 'mcp:own/user/c')).toMatchObject({ segments: {}, effective: null, switchable: 'read-only' });
+    expect(find(units, 'mcp:own/local/d').segments).toEqual({});
+  });
+
+  it('own agents: denied gives off, else unset; favorites are marked', () => {
+    const units = buildUnits(
+      sources({
+        ownAgents: [{ name: 'helper', description: 'Helps', scope: 'user', path: '/h/.claude/agents/helper.md' }],
+        scopes: { user: EMPTY, project: EMPTY, local: { ...EMPTY, deniedAgents: ['helper'] } },
+        favorites: ['agent:own/user/helper'],
+      }),
+      'per-entry',
+    );
+    expect(find(units, 'agent:own/user/helper')).toMatchObject({ segments: { user: 'unset', project: 'unset', local: 'off' }, effective: false, switchable: 'yes', usageKey: 'agent:helper', favorite: true });
+  });
+});

@@ -1,21 +1,4 @@
-export interface PluginPartCost {
-  readonly alwaysOn: number;
-  readonly onInvoke: number;
-}
-
-/** What `claude plugin details` reports for one plugin. Token counts are the CLI's rounded estimates. */
-export interface PluginDetails {
-  readonly name: string;
-  readonly version: string;
-  readonly description: string;
-  readonly skills: string[];
-  readonly agents: string[];
-  readonly hooks: string[];
-  readonly mcpServers: string[];
-  readonly alwaysOn?: number;
-  /** Cost per part name. Read with Object.hasOwn: a name such as "constructor" is not a part unless listed. */
-  readonly parts: Readonly<Record<string, PluginPartCost>>;
-}
+import type { PluginDetails, PluginPartCost } from './types.js';
 
 const HEADER = /^([^\s:]+) (\S+)$/;
 const INVENTORY = /^\s+(Skills|Agents|Hooks|MCP servers|LSP servers) \((\d+)\)(?:\s+(.*))?$/;
