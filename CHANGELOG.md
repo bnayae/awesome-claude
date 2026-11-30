@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- M4: the Fleet mod in `claude-plugins/fleet`: `/fleet` opens the agent pane inside Claude (terminal, Desktop, VS Code chat panel), a status line with the counts, ⧉ to the VS Code editor tab, and an offer of the extension. The mod finds or starts the Fleet service itself and checks its identity (challenge proof).
+- Service: `GET /snapshot` for pull clients.
+- The plugin now ships two generated files, committed: `bin/fleet-service.cjs` and `hooks/lib/fleet-view.js` (from `packages/model`). CI fails when they are stale. The plugin's vitest tests moved to `claude-plugins/fleet-tests`.
+
 - Fleet's own features now all go through the add-on registries (design section 8): the service is the built-in agent source `fleet.service` (its agents keep their ids), Pin and Open chat are the actions `fleet.pin` and `fleet.openChat`, Streak and Fastest are the badge stats `fleet.streak` and `fleet.fastest`, and a new opener `fleet.newWindow` opens a session's folder in a new window.
 - The history list is saved in `~/.claude-fleet/history.json` (version 1) and comes back after a service restart. Questions, the current step, and step text are not written to disk.
 - Badge stat rows sent to the view now carry their `id` (internal message change).

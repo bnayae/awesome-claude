@@ -20,7 +20,7 @@
       "path": "packages/webview-agent-view"
     },
     {
-      "path": "claude-plugins/fleet"
+      "path": "claude-plugins/fleet-tests"
     },
     {
       "path": "extensions/claude-fleet"

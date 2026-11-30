@@ -105,6 +105,8 @@ suite('agent view', function () {
   });
 
   suiteTeardown(async () => {
+    // End the fake sessions, so the service can stop on idle once VS Code exits.
+    for (const id of ['vt-1', 'vt-2']) await hook({ session_id: id, cwd: '/tmp/outside-repo', hook_event_name: 'SessionEnd', reason: 'other' }).catch(() => undefined);
     // Leave no Fleet tab or terminal behind for the other suites.
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
     for (const t of vscode.window.terminals) t.dispose();

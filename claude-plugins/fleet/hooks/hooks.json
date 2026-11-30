@@ -1,5 +1,8 @@
 {
   "description": "Fleet reporter: sends each session's events to the local Fleet service.",
+  "modules": [
+    "./mod.tsx"
+  ],
   "hooks": {
     "SessionStart": [
       {

@@ -4,7 +4,10 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  { ignores: ['**/dist/**', 'claude-plugins/*/bin/**', '**/out/**', '.dev/**', '.superpowers/**', 'docs/**', '**/.vscode-test/**'] },
+  { ignores: ['**/dist/**', 'claude-plugins/*/bin/**', 'claude-plugins/*/hooks/lib/**',
+    // Mod sources are type-checked by `claude plugin validate` against the engine's own types.
+    'claude-plugins/fleet/hooks/**',
+    'claude-plugins/fleet/types/**', '**/out/**', '.dev/**', '.superpowers/**', 'docs/**', '**/.vscode-test/**'] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {

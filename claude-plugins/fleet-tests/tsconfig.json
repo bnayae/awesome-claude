@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+        "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "../fleet/hooks/hmac.ts"],
+  "references": [{ "path": "../../packages/fleet-service" }]
+}

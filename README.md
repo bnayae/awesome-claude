@@ -4,7 +4,7 @@ Fleet shows every running Claude Code agent on your machine in one place: across
 
 **Better together, useful alone.** Fleet has two parts: a VS Code extension and a Claude Code plugin with a mod. Each part works on its own. Together they give the best experience.
 
-> **Status: M3.** The agent view, status bar, badge card, and the add-on API work, with or without the Claude plugin. Next: the Fleet mod inside Claude itself (M4). See the [design](docs/superpowers/specs/2026-11-26-claude-fleet-design.md) for what is coming, and the [research](docs/research/2026-11-26-feature-research.md) for why.
+> **Status: M4.** The agent view and status bar in VS Code, the badge card, the add-on API, and the Fleet pane inside Claude itself (`/fleet`) all work. Either part works alone; together they give the best experience. See the [design](docs/superpowers/specs/2026-11-26-claude-fleet-design.md) for what is coming, and the [research](docs/research/2026-11-26-feature-research.md) for why.
 
 Fleet is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. Nothing leaves your machine.
 

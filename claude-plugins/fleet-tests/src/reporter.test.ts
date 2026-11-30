@@ -7,7 +7,7 @@ import path from 'node:path';
 import { connect, readServiceInfo, startServer, type FleetClient, type RunningServer } from '@fleet/fleet-service';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
-const scripts = import.meta.dirname;
+const scripts = path.join(import.meta.dirname, '..', '..', 'fleet', 'scripts');
 let home: string;
 let server: RunningServer | undefined;
 let client: FleetClient | undefined;

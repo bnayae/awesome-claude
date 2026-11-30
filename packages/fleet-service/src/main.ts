@@ -16,7 +16,8 @@ async function main(): Promise<void> {
     exec,
     gitRun: gitRunner,
     pollMs: 3_000,
-    idleStopMs: fake ? Number.POSITIVE_INFINITY : 10 * 60_000,
+    // FLEET_IDLE_STOP_MS: tests set a few seconds, so services from a test run do not linger.
+    idleStopMs: fake ? Number.POSITIVE_INFINITY : Number(process.env['FLEET_IDLE_STOP_MS'] ?? '') || 10 * 60_000,
     permissionWaitMs: Number(process.env['FLEET_PERMISSION_WAIT_MS'] ?? 120_000),
     log: (line) => {
       console.error(`[fleet-service] ${line}`);

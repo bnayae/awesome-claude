@@ -15,5 +15,5 @@ export default defineConfig({
   // Fleet comes from its development path above, not the Marketplace.
   skipExtensionDependencies: true,
   launchArgs: ['--disable-extensions', `--user-data-dir=${userDataDir}`],
-  env: { FLEET_HOME: fleetHome, FLEET_CLAUDE: 'false' },
+  env: { FLEET_HOME: fleetHome, FLEET_CLAUDE: 'false', FLEET_IDLE_STOP_MS: '5000' },
 });

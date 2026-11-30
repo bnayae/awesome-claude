@@ -12,9 +12,10 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "check": "pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm test:ext",
-    "build": "pnpm -r --filter \"./packages/*\" --filter \"./extensions/*\" --if-present run build",
+    "build": "pnpm -r --filter \"./packages/*\" --filter \"./claude-plugins/*\" --filter \"./extensions/*\" --if-present run build",
     "test:ext": "pnpm -r --filter \"./extensions/*\" run test",
-    "package": "node scripts/package.ts"
+    "package": "node scripts/package.ts",
+    "check:mod": "node scripts/check-mod.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
