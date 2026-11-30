@@ -1,7 +1,7 @@
 import type { Disposable, FleetApi } from '@fleet/api';
 import { badgeStats, type Agent, type BadgeStats, type FleetState, type StreakMode } from '@fleet/model';
 import * as vscode from 'vscode';
-import { computeExtras, Registries, SafeCaller, withSources, type Extras } from './registry.js';
+import { ExtrasCache, publicRegistries, Registries, SafeCaller, watchSources, withSources, type Extras } from './registry.js';
 import type { FleetConnection } from './service.js';
 
 function streakMode(): StreakMode {
@@ -19,6 +19,9 @@ export class FleetCore implements vscode.Disposable {
   /** Fires when the service state or a registry changes. */
   readonly onDidChange = this.changed.event;
   private readonly subs: Disposable[];
+  private readonly extrasCache = new ExtrasCache();
+  private viewCache: { readonly base: FleetState; readonly version: number; readonly sourceTick: number; readonly state: FleetState } | undefined;
+  private sourceTick = 0;
 
   constructor(
     readonly connection: FleetConnection,
@@ -32,13 +35,23 @@ export class FleetCore implements vscode.Disposable {
       this.registries.onDidChange(() => {
         this.changed.fire();
       }),
+      watchSources(this.registries, () => {
+        this.sourceTick += 1;
+        this.changed.fire();
+      }),
     ];
   }
 
   /** The state views draw: the service's, plus agents from registered sources. */
   viewState(): FleetState | undefined {
-    const state = this.connection.state;
-    return state === undefined ? undefined : withSources(state, this.registries, this.safe);
+    const base = this.connection.state;
+    if (base === undefined) return undefined;
+    // Same object while nothing changed, so the extras cache can hold (sources are asked once per change).
+    const c = this.viewCache;
+    if (c !== undefined && c.base === base && c.version === this.registries.version && c.sourceTick === this.sourceTick) return c.state;
+    const state = withSources(base, this.registries, this.safe);
+    this.viewCache = { base, version: this.registries.version, sourceTick: this.sourceTick, state };
+    return state;
   }
 
   badge(nowMs = Date.now()): BadgeStats | undefined {
@@ -47,7 +60,7 @@ export class FleetCore implements vscode.Disposable {
   }
 
   extras(state: FleetState, badge: BadgeStats): Extras {
-    return computeExtras(state, this.registries, badge, this.safe);
+    return this.extrasCache.get(state, this.registries, badge, this.safe);
   }
 
   findAgent(id: string): Agent | undefined {
@@ -80,14 +93,11 @@ export class FleetCore implements vscode.Disposable {
   }
 
   /** The public API object (spec 8). */
-  api(): FleetApi {
+  api(log: (line: string) => void): FleetApi {
+    const pub = publicRegistries(this.registries, log);
     return {
       version: 1,
-      agentSources: this.registries.agentSources,
-      sessionOpeners: this.registries.sessionOpeners,
-      agentActions: this.registries.agentActions,
-      avatars: this.registries.avatars,
-      badgeStats: this.registries.badgeStats,
+      ...pub,
       agents: () => {
         const state = this.viewState();
         return state === undefined ? [] : Object.values(state.agents);

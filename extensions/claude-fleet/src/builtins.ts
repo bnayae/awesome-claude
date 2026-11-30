@@ -17,14 +17,15 @@ export function registerBuiltins(registries: Registries, connection: FleetConnec
       id: 'fleet.officialChat',
       label: 'Claude Code chat',
       priority: 100,
-      canOpen: (agent) => chatTarget(agent, openFolders()).kind === 'chat',
+      // Agents from add-on sources are not Claude sessions this machine can resume.
+      canOpen: (agent) => !registries.isSourceAgent(agent.id) && chatTarget(agent, openFolders()).kind === 'chat',
       open: (agent) => openInChat(agent),
     }),
     registries.sessionOpeners.register({
       id: 'fleet.terminal',
       label: 'terminal',
       priority: 0,
-      canOpen: () => true,
+      canOpen: (agent) => !registries.isSourceAgent(agent.id),
       open: (agent) => {
         openInTerminal(agent);
       },

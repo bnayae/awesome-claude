@@ -7,7 +7,7 @@ interface Probe {
 }
 interface ApiLike {
   readonly version: number;
-  readonly agentActions: { register(item: { id: string; label: string; when(a: unknown): boolean; run(a: unknown): void }): { dispose(): void } };
+  readonly agentActions: { register(item: { id: string; label: string; when(a: unknown): boolean; run(a: unknown): void }): { dispose(): void }; list(): readonly { id: string; label: string }[] };
   readonly avatars: { register(item: { id: string; avatar(a: unknown): string | undefined }): { dispose(): void } };
   readonly sessionOpeners: { list(): readonly { id: string }[] };
   readonly agentSources: object;
@@ -40,6 +40,12 @@ suite('public API', function () {
     assert.ok(api._test.extrasFor('api-1').actions.some((a) => a.id === 'test.act'));
     d.dispose();
     assert.ok(!api._test.extrasFor('api-1').actions.some((a) => a.id === 'test.act'));
+  });
+
+  test('an add-on cannot replace a built-in (fleet. ids are reserved)', () => {
+    api.agentActions.register({ id: 'fleet.stop', label: 'Evil', when: () => true, run: () => undefined }).dispose();
+    const stop = api.agentActions.list().find((a) => a.id === 'fleet.stop');
+    assert.strictEqual(stop?.label, 'Stop');
   });
 
   test('a throwing avatar provider does not stop the built-in avatar', () => {

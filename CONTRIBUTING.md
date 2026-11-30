@@ -61,7 +61,7 @@ Start from [`extensions/example-addon`](extensions/example-addon):
 4. Push every `register(...)` result to `context.subscriptions`.
 5. Test with both extension paths in `.vscode-test.mjs` and `skipExtensionDependencies: true`.
 
-Add-on code runs inside Fleet's view updates. A callback that throws or hangs is logged once in the "Fleet" output channel and skipped; it never breaks the view. A breaking API change raises `API_VERSION` and adds a `CHANGELOG.md` entry.
+Add-on code runs inside Fleet's view updates, and only when the agents, the registrations, or today's numbers change. A callback that throws, or an async one (`open`, `run`) that takes over 10 seconds, is logged once in the "Fleet" output channel and skipped. Synchronous code that never returns (`when`, `canOpen`, `avatar`, `value`, `agents`) cannot be stopped: it blocks the window, so keep those callbacks short. Ids that start with `fleet.` are Fleet's own; registering one is ignored. A breaking API change raises `API_VERSION` and adds a `CHANGELOG.md` entry.
 
 Extensions that ship files beyond `dist/extension.js` list them in `package.json` under `fleet.vsixRequires`, so `pnpm package` checks them.
 

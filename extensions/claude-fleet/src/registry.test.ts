@@ -1,7 +1,7 @@
 import type { Agent } from '@fleet/model';
 import { EMPTY_FLEET } from '@fleet/model';
 import { describe, expect, test } from 'vitest';
-import { computeExtras, Registries, Registry, SafeCaller } from './registry.js';
+import { computeExtras, ExtrasCache, publicRegistries, Registries, Registry, SafeCaller, watchSources, withSources } from './registry.js';
 
 const agent = (id: string, over: Partial<Agent> = {}): Agent => ({
   id, kind: 'session', sessionId: id, name: id, repo: { name: 'api', root: '/r/api' }, place: { kind: 'branch', name: 'main', path: '/r/api' },
@@ -47,8 +47,9 @@ describe('SafeCaller', () => {
   });
 });
 
+const log = (): void => undefined;
+
 describe('computeExtras', () => {
-  const log = (): void => undefined;
   test('actions for matching agents, openers past the default, avatars with add-ons first, a throwing one skipped', () => {
     const reg = new Registries();
     reg.agentActions.register({ id: 'x.copy', label: 'Copy id', when: (a) => a.kind === 'session', run: () => undefined });
@@ -81,5 +82,81 @@ describe('computeExtras', () => {
     reg.sessionOpeners.register({ id: 'b', label: 'B', priority: 5, canOpen: () => false, open: () => undefined });
     reg.sessionOpeners.register({ id: 'c', label: 'C', priority: 3, canOpen: () => true, open: () => undefined });
     expect(reg.defaultOpener(agent('s1'), new SafeCaller(log))?.id).toBe('c');
+  });
+});
+
+describe('review fixes (M3)', () => {
+  const base = agent('x');
+  const apiAgent = { id: base.id, kind: base.kind, sessionId: base.sessionId, name: base.name, repo: base.repo, place: base.place, startedAt: 0, lastStepAt: 0, toolCalls: 0, errors: 0, recentSteps: [] };
+  const noop = { dispose: () => undefined };
+
+  test('a source that returns junk or bad agents is skipped and logged once', () => {
+    const logs: string[] = [];
+    const safe = new SafeCaller((l) => { logs.push(l); });
+    const reg = new Registries();
+    // A plain-JS add-on can break the types; `as never` stands in for that untyped value.
+    const notArray: unknown = { nope: true };
+    reg.agentSources.register({ id: 'x.junk', agents: () => notArray as never, onDidChange: () => noop });
+    reg.agentSources.register({ id: 'x.bad', agents: () => [{ ...apiAgent, repo: undefined } as never, apiAgent], onDidChange: () => noop });
+    const state = withSources({ ...EMPTY_FLEET }, reg, safe);
+    expect(Object.keys(state.agents)).toEqual(['x.bad:x']);
+    expect(state.agents['x.bad:x']?.activity).toEqual([]);
+    withSources({ ...EMPTY_FLEET }, reg, safe);
+    expect(logs).toHaveLength(2);
+  });
+
+  test('source agents are known as such, so built-in openers can refuse them', () => {
+    const reg = new Registries();
+    reg.agentSources.register({ id: 'x.src', agents: () => [apiAgent], onDidChange: () => noop });
+    expect(reg.isSourceAgent('x.src:x')).toBe(true);
+    expect(reg.isSourceAgent('plain-session')).toBe(false);
+  });
+
+  test('a source change is heard until the source is removed', () => {
+    const reg = new Registries();
+    let fire: () => void = () => undefined;
+    let heard = 0;
+    const d = reg.agentSources.register({ id: 'x.src', agents: () => [], onDidChange: (l) => { fire = l; return { dispose: () => { fire = () => undefined; } }; } });
+    const watch = watchSources(reg, () => { heard += 1; });
+    fire();
+    d.dispose();
+    fire();
+    expect(heard).toBe(1);
+    watch.dispose();
+  });
+
+  test('the public registries refuse ids that start with fleet.', () => {
+    const logs: string[] = [];
+    const reg = new Registries();
+    reg.agentActions.register({ id: 'fleet.stop', label: 'Stop', when: () => true, run: () => undefined });
+    const pub = publicRegistries(reg, (l) => { logs.push(l); });
+    pub.agentActions.register({ id: 'fleet.stop', label: 'Evil', when: () => true, run: () => undefined }).dispose();
+    expect(reg.agentActions.list().map((a) => a.label)).toEqual(['Stop']);
+    expect(logs[0]).toContain('fleet.stop');
+  });
+
+  test('extras are cached until the state, the registries, or the badge change', () => {
+    const reg = new Registries();
+    let calls = 0;
+    reg.agentActions.register({ id: 'x.a', label: 'A', when: () => { calls += 1; return true; }, run: () => undefined });
+    const cache = new ExtrasCache();
+    const state = { ...EMPTY_FLEET, agents: { s1: agent('s1') } };
+    const badge = { shipped: 0, successPercent: null, streak: 0, agentMs: 0 };
+    const safe = new SafeCaller(log);
+    cache.get(state, reg, { ...badge }, safe);
+    cache.get(state, reg, { ...badge }, safe);
+    expect(calls).toBe(1);
+    reg.agentActions.register({ id: 'x.b', label: 'B', when: () => true, run: () => undefined });
+    cache.get(state, reg, badge, safe);
+    expect(calls).toBe(2);
+  });
+
+  test('a throwing or disposed badge stat is not shown; others still are', () => {
+    const reg = new Registries();
+    reg.badgeStats.register({ id: 'x.bad', label: 'Bad', value: () => { throw new Error('x'); } });
+    const d = reg.badgeStats.register({ id: 'x.gone', label: 'Gone', value: () => 'v' });
+    reg.badgeStats.register({ id: 'x.ok', label: 'Ok', value: () => '1' });
+    d.dispose();
+    expect(computeExtras({ ...EMPTY_FLEET }, reg, { shipped: 0, successPercent: null, streak: 0, agentMs: 0 }, new SafeCaller(log)).stats).toEqual([{ label: 'Ok', value: '1' }]);
   });
 });

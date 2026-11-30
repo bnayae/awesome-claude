@@ -6,9 +6,50 @@
  * Check `api.version` first. A breaking change raises it and gets a CHANGELOG entry.
  * Every `register` returns a Disposable: push it to your extension's subscriptions.
  */
-import type { Agent, BadgeStats } from '@fleet/model';
+// Self-contained: this file is the whole contract, so it can be copied or published alone.
+// Fleet's internal model must keep fitting these types (checked by a type test).
 
-export type { Agent, AgentState, BadgeStats } from '@fleet/model';
+export type AgentState = 'running' | 'near' | 'needs-you' | 'quiet' | 'shipped' | 'failed';
+
+/** One Claude Code agent: a session or a subagent inside it (design section 7). */
+export interface Agent {
+  readonly id: string;
+  readonly kind: 'session' | 'subagent';
+  /** Equals `id` for a session. Agents from an agent source have `<sourceId>:` in front of both. */
+  readonly sessionId: string;
+  readonly name: string;
+  readonly agentType?: string;
+  readonly repo: { readonly name: string; readonly root: string };
+  readonly place: { readonly kind: 'worktree' | 'branch'; readonly name: string; readonly path: string };
+  /** The folder the session started in. */
+  readonly cwd?: string;
+  /** Epoch milliseconds. */
+  readonly startedAt: number;
+  readonly endedAt?: number;
+  readonly lastStepAt: number;
+  readonly currentStep?: string;
+  /** Set while Claude waits for the user. */
+  readonly question?: string;
+  readonly waitingSince?: number;
+  readonly tasks?: { readonly done: number; readonly total: number };
+  readonly toolCalls: number;
+  readonly errors: number;
+  readonly tokens?: number;
+  readonly model?: string;
+  /** Newest last. */
+  readonly recentSteps: readonly string[];
+  readonly failReason?: string;
+}
+
+/** Today's numbers, as the badge card shows them. */
+export interface BadgeStats {
+  readonly shipped: number;
+  readonly successPercent: number | null;
+  readonly streak: number;
+  readonly fastestMs?: number;
+  readonly agentMs: number;
+  readonly tokens?: number;
+}
 
 export const API_VERSION = 1;
 

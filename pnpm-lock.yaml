@@ -289,7 +289,7 @@ importers:
         version: 6.0.3
 
   packages/api:
-    dependencies:
+    devDependencies:
       '@fleet/model':
         specifier: workspace:*
         version: link:../model

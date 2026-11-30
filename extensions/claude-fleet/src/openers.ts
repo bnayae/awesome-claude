@@ -1,4 +1,4 @@
-import type { Agent } from '@fleet/model';
+import type { Agent } from '@fleet/api';
 import * as vscode from 'vscode';
 import { chatTarget } from './chat-target.js';
 

@@ -1,5 +1,5 @@
 import type { AgentAction, AgentSource, AvatarProvider, BadgeStatProvider, Disposable, Registry as ApiRegistry, SessionOpener } from '@fleet/api';
-import type { Agent, BadgeStats, FleetState } from '@fleet/model';
+import { isRecord, num, str, type Agent, type BadgeStats, type FleetState } from '@fleet/model';
 
 /** A list of add-on items keyed by `id`. No `vscode` import, so it is unit-tested with vitest. */
 export class Registry<T extends { readonly id: string }> implements ApiRegistry<T> {
@@ -72,6 +72,11 @@ export class SafeCaller {
     }
   }
 
+  /** Logs a problem with an add-on's output once per owner. */
+  warn(owner: string, message: string): void {
+    this.report(owner, new Error(message));
+  }
+
   private report(owner: string, error: unknown): void {
     if (this.reported.has(owner)) return;
     this.reported.add(owner);
@@ -81,6 +86,18 @@ export class SafeCaller {
 
 /** The five registries of spec 8. */
 export class Registries {
+  private changes = 0;
+  /** Goes up on every registration change; caches compare it. */
+  get version(): number {
+    return this.changes;
+  }
+
+  constructor() {
+    this.onDidChange(() => {
+      this.changes += 1;
+    });
+  }
+
   readonly agentSources = new Registry<AgentSource>();
   readonly sessionOpeners = new Registry<SessionOpener>();
   readonly agentActions = new Registry<AgentAction>();
@@ -97,6 +114,11 @@ export class Registries {
       .list()
       .filter((o) => safe.call(o.id, () => o.canOpen(agent), false))
       .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+  }
+
+  /** True for agents that came from a registered agent source (their ids carry the source id). */
+  isSourceAgent(id: string): boolean {
+    return this.agentSources.list().some((s) => id.startsWith(`${s.id}:`));
   }
 
   onDidChange(listener: () => void): Disposable {
@@ -145,14 +167,146 @@ export function computeExtras(state: FleetState, registries: Registries, badge: 
   return { actions, openers, avatars, stats };
 }
 
+/** Turns an agent from an add-on into a model agent, or null when it lacks a required field. */
+function toModelAgent(value: unknown): Agent | null {
+  if (!isRecord(value)) return null;
+  const id = str(value, 'id');
+  const sessionId = str(value, 'sessionId');
+  const name = str(value, 'name');
+  const kind = str(value, 'kind');
+  const repo = value['repo'];
+  const place = value['place'];
+  const startedAt = num(value, 'startedAt');
+  const lastStepAt = num(value, 'lastStepAt');
+  const steps = value['recentSteps'];
+  if (id === undefined || sessionId === undefined || name === undefined || (kind !== 'session' && kind !== 'subagent')) return null;
+  if (!isRecord(repo) || str(repo, 'name') === undefined || str(repo, 'root') === undefined) return null;
+  if (!isRecord(place) || str(place, 'path') === undefined || str(place, 'name') === undefined) return null;
+  if (startedAt === undefined || lastStepAt === undefined || !Array.isArray(steps) || !steps.every((x) => typeof x === 'string')) return null;
+  const placeKind = str(place, 'kind') === 'worktree' ? 'worktree' : 'branch';
+  const tasks = value['tasks'];
+  const done = isRecord(tasks) ? num(tasks, 'done') : undefined;
+  const total = isRecord(tasks) ? num(tasks, 'total') : undefined;
+  const optional = {
+    agentType: str(value, 'agentType'),
+    cwd: str(value, 'cwd'),
+    endedAt: num(value, 'endedAt'),
+    currentStep: str(value, 'currentStep'),
+    question: str(value, 'question'),
+    waitingSince: num(value, 'waitingSince'),
+    tokens: num(value, 'tokens'),
+    model: str(value, 'model'),
+    failReason: str(value, 'failReason'),
+  };
+  return {
+    ...Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== undefined)),
+    ...(done === undefined || total === undefined ? {} : { tasks: { done, total } }),
+    id,
+    sessionId,
+    name,
+    startedAt,
+    lastStepAt,
+    kind,
+    repo: { name: str(repo, 'name') ?? '', root: str(repo, 'root') ?? '' },
+    place: { kind: placeKind, name: str(place, 'name') ?? '', path: str(place, 'path') ?? '' },
+    toolCalls: num(value, 'toolCalls') ?? 0,
+    errors: num(value, 'errors') ?? 0,
+    recentSteps: steps,
+    activity: [],
+  };
+}
+
 /** The service state plus agents from registered sources, with ids prefixed by the source id. */
 export function withSources(state: FleetState, registries: Registries, safe: SafeCaller): FleetState {
   const extra: Record<string, Agent> = {};
   for (const source of registries.agentSources.list()) {
-    for (const agent of safe.call(source.id, () => source.agents(), [])) {
+    const list: unknown = safe.call(source.id, () => source.agents(), []);
+    if (!Array.isArray(list)) {
+      safe.warn(source.id, 'agents() did not return an array');
+      continue;
+    }
+    for (const raw of list) {
+      const agent = toModelAgent(raw);
+      if (agent === null) {
+        safe.warn(source.id, 'an agent was missing a required field and was skipped');
+        continue;
+      }
       const id = `${source.id}:${agent.id}`;
       extra[id] = { ...agent, id, sessionId: `${source.id}:${agent.sessionId}` };
     }
   }
   return Object.keys(extra).length === 0 ? state : { ...state, agents: { ...state.agents, ...extra } };
+}
+
+/** Calls `onChange` when any registered source says its agents changed (spec 8 AgentSource.onDidChange). */
+export function watchSources(registries: Registries, onChange: () => void): Disposable {
+  const subs = new Map<AgentSource, Disposable>();
+  const sync = (): void => {
+    const current = new Set(registries.agentSources.list());
+    for (const [source, sub] of subs) {
+      if (!current.has(source)) {
+        sub.dispose();
+        subs.delete(source);
+      }
+    }
+    for (const source of current) {
+      if (!subs.has(source)) subs.set(source, source.onDidChange(onChange));
+    }
+  };
+  sync();
+  const watch = registries.agentSources.onDidChange(sync);
+  return {
+    dispose: () => {
+      watch.dispose();
+      for (const sub of subs.values()) sub.dispose();
+      subs.clear();
+    },
+  };
+}
+
+/** The registries as add-ons see them: ids starting with `fleet.` are Fleet's own and cannot be replaced. */
+export interface PublicRegistries {
+  readonly agentSources: ApiRegistry<AgentSource>;
+  readonly sessionOpeners: ApiRegistry<SessionOpener>;
+  readonly agentActions: ApiRegistry<AgentAction>;
+  readonly avatars: ApiRegistry<AvatarProvider>;
+  readonly badgeStats: ApiRegistry<BadgeStatProvider>;
+}
+
+export function publicRegistries(registries: Registries, log: (line: string) => void): PublicRegistries {
+  const guard = <T extends { readonly id: string }>(registry: Registry<T>): ApiRegistry<T> => ({
+    register: (item) => {
+      if (item.id.startsWith('fleet.')) {
+        log(`Fleet: an add-on tried to register "${item.id}"; ids starting with "fleet." are reserved. Ignored.`);
+        return { dispose: () => undefined };
+      }
+      return registry.register(item);
+    },
+    list: () => registry.list(),
+  });
+  return {
+    agentSources: guard(registries.agentSources),
+    sessionOpeners: guard(registries.sessionOpeners),
+    agentActions: guard(registries.agentActions),
+    avatars: guard(registries.avatars),
+    badgeStats: guard(registries.badgeStats),
+  };
+}
+
+/**
+ * Add-on callbacks run only when the state, a registry, or the badge changed, never on the clock
+ * tick: synchronous add-on code cannot be timed out, so it must run as rarely as possible.
+ */
+export class ExtrasCache {
+  private key: { state: FleetState; version: number; badge: string } | undefined;
+  private value: Extras | undefined;
+
+  get(state: FleetState, registries: Registries, badge: BadgeStats, safe: SafeCaller): Extras {
+    const badgeKey = JSON.stringify(badge);
+    const k = this.key;
+    if (this.value !== undefined && k !== undefined && k.state === state && k.version === registries.version && k.badge === badgeKey) return this.value;
+    this.key = { state, version: registries.version, badge: badgeKey };
+    this.value = computeExtras(state, registries, badge, safe);
+    return this.value;
+  }
 }

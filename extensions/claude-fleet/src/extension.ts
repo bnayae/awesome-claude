@@ -36,7 +36,7 @@ export interface FleetTestProbe {
   readonly addAgent: (id: string) => void;
 }
 
-export function activate(context: vscode.ExtensionContext): FleetApi & { readonly _test: FleetTestProbe } {
+export function activate(context: vscode.ExtensionContext): FleetApi & { readonly _test: FleetTestProbe | undefined } {
   const output = vscode.window.createOutputChannel('Fleet');
   const log = (line: string): void => {
     output.appendLine(line);
@@ -78,7 +78,7 @@ export function activate(context: vscode.ExtensionContext): FleetApi & { readonl
     }),
     vscode.commands.registerCommand('fleet.openFirstWaiting', () => {
       const panel = openView();
-      const waiting = Object.values(connection.state?.agents ?? {}).find((a) => deriveState(a, Date.now(), stateSettings()) === 'needs-you');
+      const waiting = Object.values(core.viewState()?.agents ?? {}).find((a) => deriveState(a, Date.now(), stateSettings()) === 'needs-you');
       if (waiting !== undefined) panel.focusAgent(waiting.id);
     }),
     vscode.commands.registerCommand('fleet.openChat', async (sessionId: unknown) => {
@@ -118,7 +118,8 @@ export function activate(context: vscode.ExtensionContext): FleetApi & { readonl
       testAgents.push({ id, kind: 'subagent', sessionId: id, name: 'Explore', agentType: 'Explore', repo: { name: 'test', root: '/tmp' }, place: { kind: 'branch', name: '', path: '/tmp' }, startedAt: now, lastStepAt: now, toolCalls: 0, errors: 0, recentSteps: [], activity: [] });
     },
   };
-  return { ...core.api(), _test: probe };
+  // The probe exists only in extension tests: add-ons must not reach it.
+  return context.extensionMode === vscode.ExtensionMode.Test ? { ...core.api(log), _test: probe } : { ...core.api(log), _test: undefined };
 }
 
 /** Writes the running agents to the output channel. A plain view until the agent view (M2). */

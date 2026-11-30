@@ -1,9 +1,13 @@
 // A template for Fleet add-ons: one session opener and one agent action through the public API.
 // Copy this folder, rename the ids, and change what open() and run() do.
-import { API_VERSION, type FleetApi } from '@fleet/api';
+// Types only: `@fleet/api` is not on npm yet, so an add-on outside this repository copies its
+// src/index.ts. The version is a plain number here, not a runtime import.
+import type { FleetApi } from '@fleet/api';
 import * as vscode from 'vscode';
 
 const FLEET_ID = 'fleet-placeholder.claude-fleet';
+/** The Fleet API version this add-on was written for. */
+const API_VERSION = 1;
 
 /** The Fleet API, if Fleet is installed and speaks the version this add-on was written for. */
 function isFleetApi(value: unknown): value is FleetApi {
