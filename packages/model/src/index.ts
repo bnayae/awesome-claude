@@ -6,3 +6,4 @@ export { applyAgentsPoll, applyHookEvent, EMPTY_FLEET, isFleetState, pruneStale,
 export { avatarFor, buildView, formatElapsed, nowText, ORDERS, type Avatar, type Counts, type GroupModel, type Grouping, type Order, type RibbonModel, type ViewMode, type ViewModel, type ViewOptions } from './view.js';
 export { badgeMarkdown, badgeStats, dayKey, parseDays, parseDayStats, streak, type BadgeStats, type DayKey, type DayStats, type StreakMode } from './stats.js';
 export { parseAgent } from './parse-agent.js';
+export { modView, type ModUi, type ModViewModel } from './mod-view.js';

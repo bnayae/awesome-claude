@@ -221,6 +221,12 @@ importers:
       '@fleet/fleet-service':
         specifier: workspace:*
         version: link:../../packages/fleet-service
+      '@fleet/model':
+        specifier: workspace:*
+        version: link:../../packages/model
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
 
   extensions/claude-fleet:
     devDependencies:

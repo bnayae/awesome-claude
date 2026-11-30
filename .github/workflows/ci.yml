@@ -33,6 +33,9 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm test
+      - name: Generated plugin files are up to date
+        # The plugin ships built files so a git install works; they must match the source.
+        run: git diff --exit-code -- claude-plugins/fleet/bin claude-plugins/fleet/hooks/lib
       - name: Extension tests (Linux, virtual display)
         if: runner.os == 'Linux'
         run: xvfb-run -a pnpm test:ext
