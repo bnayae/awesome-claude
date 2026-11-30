@@ -115,4 +115,11 @@ fleet-agent-view { display:flex; flex-direction:column; height:100vh; }
 .part .pt { flex:1; min-width:0; }
 .dim { color:var(--dim); font-size:11px; }
 .cmds { font-family:var(--mono); font-size:11px; background: var(--vscode-textCodeBlock-background, #1b1b1b); border-radius:4px; padding:4px 6px; white-space:pre-wrap; word-break:break-all; margin:4px 0; }
+.pop { position:absolute; left:10px; bottom:38px; width:300px; background: var(--vscode-editorWidget-background, #252526); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 28px #000a; padding:10px 12px; z-index:4; }
+.pop h4 { margin:0 0 6px; font-size:12px; color:var(--hi); }
+.card-stats { display:grid; grid-template-columns:1fr 1fr; gap:6px 12px; margin-bottom:8px; }
+.card-stats .k { color:var(--dim); font-size:10.5px; text-transform:uppercase; letter-spacing:.04em; }
+.card-stats .val { color:var(--hi); font-size:16px; font-weight:700; font-variant-numeric:tabular-nums; }
+.pop .md { font-family:var(--mono); font-size:10px; color:var(--dim); background: var(--vscode-textCodeBlock-background, #1b1b1b); border-radius:4px; padding:4px 6px; word-break:break-all; margin-bottom:6px; }
+.badge { cursor:pointer; }
 `;

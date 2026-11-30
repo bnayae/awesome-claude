@@ -1,0 +1,105 @@
+// @vitest-environment happy-dom
+import { EMPTY_FLEET, type Agent, type BadgeStats } from '@fleet/model';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { AgentView } from './app.js';
+import type { Extras, ViewMessage } from './messages.js';
+
+const NOW = 10_000_000;
+const a1: Agent = {
+  id: 'a1', kind: 'session', sessionId: 'a1', name: 'Fix login', repo: { name: 'api', root: '/r/api' }, place: { kind: 'branch', name: 'main', path: '/r/api' },
+  startedAt: NOW - 60_000, lastStepAt: NOW - 1_000, toolCalls: 1, errors: 0, recentSteps: [], activity: [],
+};
+const badge: BadgeStats = { shipped: 12, successPercent: 92, streak: 4, fastestMs: 72_000, agentMs: 5_400_000 };
+const none: Extras = { actions: {}, openers: {}, avatars: {}, stats: [] };
+
+let view: AgentView;
+let sent: ViewMessage[];
+beforeEach(() => {
+  sent = [];
+  view = new AgentView();
+  view.post = (m) => { sent.push(m); };
+  document.body.append(view);
+});
+afterEach(() => {
+  view.remove();
+});
+
+async function show(b: BadgeStats | null, extras: Extras = none, expanded: string[] = []): Promise<void> {
+  view.receive({ type: 'state', state: { ...EMPTY_FLEET, agents: { a1 } }, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], quietAfterMs: 25_000, badge: b, extras });
+  view.receive({ type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded, collapsedRepos: [] } });
+  await view.updateComplete;
+}
+const text = (sel: string): string => (view.querySelector(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+function click(sel: string): void {
+  const el = view.querySelector(sel);
+  if (!(el instanceof HTMLElement)) throw new Error(`no element ${sel}`);
+  el.click();
+}
+
+describe('badge card', () => {
+  test('click the badge: the six fields, no tokens row without tokens', async () => {
+    await show(badge);
+    click('.badge');
+    await view.updateComplete;
+    const labels = [...view.querySelectorAll('.card-stats .k')].map((k) => k.textContent);
+    expect(labels).toEqual(['Shipped', 'Success', 'Streak', 'Fastest', 'Agent time']);
+    expect(text('.card-stats')).toContain('12');
+    expect(text('.card-stats')).toContain('92%');
+    expect(text('.card-stats')).toContain('🔥 4 days');
+    expect(text('.card-stats')).toContain('⚡ 1m 12s');
+    expect(text('.card-stats')).toContain('1h 30m');
+  });
+
+  test('tokens show when known', async () => {
+    await show({ ...badge, tokens: 418_000 });
+    click('.badge');
+    await view.updateComplete;
+    expect(text('.card-stats')).toContain('Tokens');
+  });
+
+  test('copy posts the exact Markdown', async () => {
+    await show(badge);
+    click('.badge');
+    await view.updateComplete;
+    click('[data-act=copy-badge]');
+    expect(sent).toContainEqual({ type: 'copy', text: '![agents](https://img.shields.io/badge/agents-12%20shipped%20%C2%B7%2092%25-d97757)' });
+  });
+
+  test('add-on stat rows show', async () => {
+    await show(badge, { ...none, stats: [{ label: 'Coffee', value: '3 cups' }] });
+    click('.badge');
+    await view.updateComplete;
+    expect(text('.card-stats')).toContain('Coffee');
+    expect(text('.card-stats')).toContain('3 cups');
+  });
+
+  test('Escape closes the card', async () => {
+    await show(badge);
+    click('.badge');
+    await view.updateComplete;
+    view.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await view.updateComplete;
+    expect(view.querySelector('.card-stats')).toBeNull();
+  });
+});
+
+describe('add-on extras in the view', () => {
+  test('an action button posts action; danger is red', async () => {
+    await show(badge, { ...none, actions: { a1: [{ id: 'x.copy', label: 'Copy id', danger: false }, { id: 'fleet.stop', label: 'Stop', danger: true }] } }, ['a1']);
+    expect(view.querySelector('[data-action="fleet.stop"]')?.classList.contains('dng')).toBe(true);
+    click('[data-action="x.copy"]');
+    expect(sent).toContainEqual({ type: 'action', agentId: 'a1', actionId: 'x.copy' });
+  });
+
+  test('"Open in X" posts open-with', async () => {
+    await show(badge, { ...none, openers: { a1: [{ id: 'x.finder', label: 'Finder' }] } }, ['a1']);
+    expect(text('[data-opener="x.finder"]')).toBe('Open in Finder');
+    click('[data-opener="x.finder"]');
+    expect(sent).toContainEqual({ type: 'open-with', agentId: 'a1', openerId: 'x.finder' });
+  });
+
+  test('an avatar from an add-on replaces the built-in one', async () => {
+    await show(badge, { ...none, avatars: { a1: '🦊' } });
+    expect(text('.rib[data-id="a1"] .av')).toBe('🦊');
+  });
+});

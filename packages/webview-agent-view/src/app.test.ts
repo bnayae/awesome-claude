@@ -80,10 +80,11 @@ describe('ribbons', () => {
     expect(sent.at(-1)).toMatchObject({ type: 'ui', ui: { expanded: ['a'] } });
   });
 
-  test('Stop only for a background session', async () => {
-    await show(stateMsg(fleet([agent('bg'), agent('in')], { kinds: { bg: 'background', in: 'interactive' } }), {}), { type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded: ['bg', 'in'], collapsedRepos: [] } });
-    expect(qa('.rib[data-id="bg"] [data-act=stop]')).toHaveLength(1);
-    expect(qa('.rib[data-id="in"] [data-act=stop]')).toHaveLength(0);
+  test('Stop shows where the host actions offer it (background sessions, spec 8 built-in)', async () => {
+    const extras = { actions: { bg: [{ id: 'fleet.stop', label: 'Stop', danger: true }], in: [] }, openers: {}, avatars: {}, stats: [] };
+    await show(stateMsg(fleet([agent('bg'), agent('in')], { kinds: { bg: 'background', in: 'interactive' } }), { extras }), { type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded: ['bg', 'in'], collapsedRepos: [] } });
+    expect(qa('.rib[data-id="bg"] [data-action="fleet.stop"]')).toHaveLength(1);
+    expect(qa('.rib[data-id="in"] [data-action="fleet.stop"]')).toHaveLength(0);
   });
 
   test('60 agents with long names render one line each', async () => {
