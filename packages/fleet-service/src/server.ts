@@ -248,6 +248,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         send(res, 404);
         return;
       }
+      if (req.method === 'GET' && route === '/snapshot') {
+        // For pull clients such as the mod, which has no WebSocket (M4).
+        send(res, 200, { protocol: PROTOCOL_VERSION, state, setup, days });
+        return;
+      }
       if (req.method === 'GET' && route === '/health') {
         const challenge = req.headers['x-fleet-challenge'];
         const proof = typeof challenge === 'string' && challenge !== '' ? { proof: proveChallenge(answerKey, challenge) } : {};

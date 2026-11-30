@@ -458,3 +458,16 @@ describe('saved history (follow-up)', () => {
     expect(s.state.history.some((a) => a.id === 'h1')).toBe(false);
   });
 });
+
+describe('GET /snapshot (M4)', () => {
+  test('answers the snapshot without type; refuses without the token', async () => {
+    const info = await start();
+    await post(info, '/hook', { session_id: 's1', cwd: '/r', hook_event_name: 'SessionStart' });
+    const res = await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-fleet-token': info.token } });
+    const body: unknown = await res.json();
+    expect(isRecord(body) && body['protocol']).toBe(2);
+    expect(isRecord(body) && isRecord(body['state']) && isRecord(body['state']['agents']) && 's1' in body['state']['agents']).toBe(true);
+    expect(isRecord(body) && 'days' in body && 'setup' in body && !('type' in body)).toBe(true);
+    expect((await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`)).status).toBe(401);
+  });
+});
