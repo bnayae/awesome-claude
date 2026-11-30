@@ -4,7 +4,7 @@ import type { StateSettings } from '@fleet/model';
 import { parseViewMessage, type HostMessage, type KeyAction } from '@fleet/webview-agent-view';
 import * as vscode from 'vscode';
 import { HostQueue } from './host-queue.js';
-import { openChat } from './openers.js';
+import type { FleetCore } from './core.js';
 import { installCommandLines, readSetup, runInstall } from './setup.js';
 import { FleetConnection } from './service.js';
 import type { UiStore } from './ui-store.js';
@@ -17,6 +17,8 @@ export interface PanelDeps {
   readonly serviceScript: string;
   /** The window's `status` connection: the source of state. */
   readonly status: FleetConnection;
+  /** Service state plus add-on registries (spec 8). */
+  readonly core: FleetCore;
   readonly ui: UiStore;
   /** Remembered across windows: where the setup chip was hidden, and whether "✓ ready" was seen. */
   readonly global: vscode.Memento;
@@ -90,7 +92,7 @@ export class AgentViewPanel implements vscode.Disposable {
         // The service's own setup is now newer than what this panel read itself.
         if (m.type === 'setup') this.localSetup = undefined;
       }),
-      deps.status.onDidChange(() => {
+      deps.core.onDidChange(() => {
         this.pushState();
       }),
       vscode.workspace.onDidChangeConfiguration((e) => {
@@ -137,8 +139,9 @@ export class AgentViewPanel implements vscode.Disposable {
   }
 
   private pushState(): void {
-    const state = this.deps.status.state;
+    const state = this.deps.core.viewState();
     if (state === undefined) return;
+    const badge = this.deps.core.badge() ?? null;
     const setup = this.localSetup ?? this.deps.status.setup;
     if (setup !== null && setup.extension === 'ready' && setup.reporter === 'ready' && setup.mod === 'ready') void this.deps.global.update(READY_KEY, true);
     this.post({
@@ -152,6 +155,8 @@ export class AgentViewPanel implements vscode.Disposable {
       readyAcknowledged: this.deps.readyAcknowledged,
       setupCommands: installCommandLines(setup?.reporter ?? 'missing'),
       quietAfterMs: this.deps.settings().quietAfterMs,
+      badge,
+      extras: this.deps.core.extras(state, badge ?? { shipped: 0, successPercent: null, streak: 0, agentMs: 0 }),
     });
   }
 
@@ -198,14 +203,17 @@ export class AgentViewPanel implements vscode.Disposable {
       case 'answer':
         this.answering?.answer(message.requestId, message.behavior);
         break;
-      case 'open-chat': {
-        const state = this.deps.status.state;
-        const session = state?.agents[message.sessionId] ?? state?.history.find((a) => a.id === message.sessionId);
-        if (session !== undefined) void openChat(session);
+      case 'open-chat':
+        void this.deps.core.openChat(message.sessionId);
         break;
-      }
       case 'stop':
-        this.deps.status.stop(message.sessionId);
+        void this.deps.core.runAction(message.sessionId, 'fleet.stop');
+        break;
+      case 'action':
+        void this.deps.core.runAction(message.agentId, message.actionId);
+        break;
+      case 'open-with':
+        void this.deps.core.openWith(message.agentId, message.openerId);
         break;
       case 'copy':
         void vscode.env.clipboard.writeText(message.text);

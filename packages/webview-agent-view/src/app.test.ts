@@ -15,7 +15,7 @@ function agent(id: string, over: Partial<Agent> = {}): Agent {
 function fleet(agents: Agent[], extra: Partial<FleetState> = {}): FleetState {
   return { ...EMPTY_FLEET, agents: Object.fromEntries(agents.map((a) => [a.id, a])), sources: Object.fromEntries(agents.map((a) => [a.id, 'hook' as const])), ...extra };
 }
-const stateMsg = (state: FleetState, over: Partial<Extract<HostMessage, { type: 'state' }>> = {}): HostMessage => ({ type: 'state', state, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], quietAfterMs: 25_000, ...over });
+const stateMsg = (state: FleetState, over: Partial<Extract<HostMessage, { type: 'state' }>> = {}): HostMessage => ({ type: 'state', state, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], quietAfterMs: 25_000, badge: null, extras: { actions: {}, openers: {}, avatars: {}, stats: [] }, ...over });
 
 let view: AgentView;
 let sent: ViewMessage[];
@@ -80,10 +80,11 @@ describe('ribbons', () => {
     expect(sent.at(-1)).toMatchObject({ type: 'ui', ui: { expanded: ['a'] } });
   });
 
-  test('Stop only for a background session', async () => {
-    await show(stateMsg(fleet([agent('bg'), agent('in')], { kinds: { bg: 'background', in: 'interactive' } }), {}), { type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded: ['bg', 'in'], collapsedRepos: [] } });
-    expect(qa('.rib[data-id="bg"] [data-act=stop]')).toHaveLength(1);
-    expect(qa('.rib[data-id="in"] [data-act=stop]')).toHaveLength(0);
+  test('Stop shows where the host actions offer it (background sessions, spec 8 built-in)', async () => {
+    const extras = { actions: { bg: [{ id: 'fleet.stop', label: 'Stop', danger: true }], in: [] }, openers: {}, avatars: {}, stats: [] };
+    await show(stateMsg(fleet([agent('bg'), agent('in')], { kinds: { bg: 'background', in: 'interactive' } }), { extras }), { type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded: ['bg', 'in'], collapsedRepos: [] } });
+    expect(qa('.rib[data-id="bg"] [data-action="fleet.stop"]')).toHaveLength(1);
+    expect(qa('.rib[data-id="in"] [data-action="fleet.stop"]')).toHaveLength(0);
   });
 
   test('60 agents with long names render one line each', async () => {
@@ -115,9 +116,9 @@ describe('header', () => {
 
 describe('footer', () => {
   test('failed part hidden at 0, shown above 0', async () => {
-    await show(stateMsg(fleet([agent('a')], { today: { day: 'd', shipped: 2, failed: 0 } })));
+    await show(stateMsg(fleet([agent('a')], { today: { day: 'd', shipped: 2, failed: 0, agentMs: 0 } })));
     expect(qa('.badge .bf')).toHaveLength(0);
-    await show(stateMsg(fleet([agent('a')], { today: { day: 'd', shipped: 2, failed: 1 } })));
+    await show(stateMsg(fleet([agent('a')], { today: { day: 'd', shipped: 2, failed: 1, agentMs: 0 } })));
     expect(qa('.badge .bf')).toHaveLength(1);
   });
 
@@ -212,7 +213,7 @@ describe('review fixes', () => {
       }
     };
     try {
-      await show(stateMsg(fleet([agent('a', { tasks: { done: 1, total: 4 } })], { today: { day: 'd', shipped: 12, failed: 0 } })), { type: 'ui', ui: { mode: 'sessions', grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: ['a'], collapsedRepos: [] } });
+      await show(stateMsg(fleet([agent('a', { tasks: { done: 1, total: 4 } })], { today: { day: 'd', shipped: 12, failed: 0, agentMs: 0 } })), { type: 'ui', ui: { mode: 'sessions', grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: ['a'], collapsedRepos: [] } });
     } finally {
       Element.prototype.setAttribute = original;
       CSSStyleDeclaration.prototype.setProperty = originalSet;

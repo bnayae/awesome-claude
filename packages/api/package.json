@@ -1,0 +1,14 @@
+{
+  "name": "@fleet/api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Types for Fleet add-ons. Not published until the product name is final.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "devDependencies": {
+    "@fleet/model": "workspace:*"
+  }
+}

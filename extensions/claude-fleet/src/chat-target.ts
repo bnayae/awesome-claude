@@ -13,7 +13,7 @@ function inside(child: string, parent: string): boolean {
  * open repository is another folder, and the official URI cannot reach it (spike S1). The terminal
  * starts where the session started, because `claude --resume` looks up sessions by that folder.
  */
-export function chatTarget(session: Agent, openFolders: readonly string[]): ChatTarget {
+export function chatTarget(session: Pick<Agent, 'cwd' | 'place'>, openFolders: readonly string[]): ChatTarget {
   const folder = session.cwd ?? session.place.path;
   return openFolders.some((f) => inside(folder, f)) ? { kind: 'chat' } : { kind: 'terminal', cwd: folder };
 }

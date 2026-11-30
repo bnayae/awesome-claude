@@ -1,5 +1,6 @@
 import type { Agent } from './agent.js';
 import { isRecord } from './guards.js';
+import { dayKey, type DayStats } from './stats.js';
 import { summarizeTool, type HookEvent } from './hook-event.js';
 
 /** Where an agent works. Resolved from its `cwd` by the caller (git lookup lives outside the model). */
@@ -27,7 +28,7 @@ export interface FleetState {
   /** Ended agents, newest first, at most 50. */
   readonly history: readonly Agent[];
   /** Counts since local midnight. `day` is the local date the counts belong to. */
-  readonly today: { readonly day: string; readonly shipped: number; readonly failed: number };
+  readonly today: DayStats & { readonly day: string };
   /** Which source created each running session. Hook data wins over poll data. */
   readonly sources: Readonly<Record<string, 'hook' | 'poll'>>;
   /** Process ids from the poll, by session id. */
@@ -38,7 +39,7 @@ export interface FleetState {
   readonly kinds: Readonly<Record<string, string>>;
 }
 
-export const EMPTY_FLEET: FleetState = { agents: {}, history: [], today: { day: '', shipped: 0, failed: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
+export const EMPTY_FLEET: FleetState = { agents: {}, history: [], today: { day: '', shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
 
 const HISTORY_LIMIT = 50;
 const RECENT_STEPS = 6;
@@ -48,10 +49,6 @@ const QUESTION_TYPES: ReadonlySet<string> = new Set(['permission_prompt', 'elici
 /** Events that start new work, so they may bring an ended turn back (spec 5.2). Others leave history alone. */
 const REVIVERS: ReadonlySet<HookEvent['event']> = new Set(['SessionStart', 'UserPromptSubmit', 'PreToolUse']);
 
-function localDay(now: number): string {
-  const d = new Date(now);
-  return `${String(d.getFullYear())}-${String(d.getMonth() + 1)}-${String(d.getDate())}`;
-}
 
 function baseName(p: string): string {
   return p.split(/[\\/]/).filter((part) => part !== '').at(-1) ?? p;
@@ -66,8 +63,8 @@ function withoutKey<T>(record: Readonly<Record<string, T>>, key: string): Record
 }
 
 function rollDay(state: FleetState, now: number): FleetState {
-  const day = localDay(now);
-  return state.today.day === day ? state : { ...state, today: { day, shipped: 0, failed: 0 } };
+  const day = dayKey(now);
+  return state.today.day === day ? state : { ...state, today: { day, shipped: 0, failed: 0, agentMs: 0 } };
 }
 
 function put(state: FleetState, agent: Agent): FleetState {
@@ -97,7 +94,7 @@ function session(state: FleetState, event: HookEvent, now: number, resolve: Plac
 
 function reopen(ended: Agent, now: number): Agent {
   const { endedAt: _ended, failReason: _reason, question: _question, waitingSince: _since, currentStep: _step, ...rest } = ended;
-  return { ...rest, lastStepAt: now };
+  return { ...rest, lastStepAt: now, turnStartedAt: now };
 }
 
 function dropSession(state: FleetState, sessionId: string): FleetState {
@@ -119,11 +116,15 @@ function end(state: FleetState, agent: Agent, now: number, failReason?: string):
     agents: withoutKey(base.agents, agent.id),
     sources: withoutKey(base.sources, agent.id),
     history: [done, ...state.history.filter((h) => h.id !== agent.id)].slice(0, HISTORY_LIMIT),
-    today:
-      failReason === undefined
-        ? { ...state.today, shipped: state.today.shipped + 1 }
-        : { ...state.today, failed: state.today.failed + 1 },
+    today: countEnd(state.today, now - (agent.turnStartedAt ?? agent.startedAt), failReason === undefined),
   };
+}
+
+function countEnd(today: FleetState['today'], runMs: number, shipped: boolean): FleetState['today'] {
+  const agentMs = today.agentMs + Math.max(0, runMs);
+  if (!shipped) return { ...today, failed: today.failed + 1, agentMs };
+  const fastestMs = today.fastestMs === undefined ? runMs : Math.min(today.fastestMs, runMs);
+  return { ...today, shipped: today.shipped + 1, agentMs, fastestMs: Math.max(0, fastestMs) };
 }
 
 function clearQuestion(agent: Agent): Agent {

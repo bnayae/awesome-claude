@@ -1,6 +1,6 @@
 import { connect, ensureService, fleetHome, reconnectDelay, type Behavior, type ClientRole, type FleetClient, type ServerMessage } from '@fleet/fleet-service';
 import type { SetupState } from '@fleet/claude-cli';
-import type { FleetState } from '@fleet/model';
+import type { DayKey, DayStats, FleetState } from '@fleet/model';
 import * as vscode from 'vscode';
 
 /**
@@ -19,6 +19,7 @@ export class FleetConnection implements vscode.Disposable {
   /** Every message from the service (permission prompts, cancels, stop replies, state). */
   readonly onMessage = this.messages.event;
   private connectedNow = false;
+  private daysNow: Readonly<Record<DayKey, DayStats>> = {};
 
   /**
    * @param role `status` watches only. `view` may answer permission prompts (spec 5.2), so only an
@@ -29,6 +30,11 @@ export class FleetConnection implements vscode.Disposable {
     private readonly log: (line: string) => void,
     private readonly role: ClientRole = 'status',
   ) {}
+
+  /** Earlier days' numbers from the service's stats file (for the streak). */
+  get days(): Readonly<Record<DayKey, DayStats>> {
+    return this.daysNow;
+  }
 
   /** True while a connection to the service is open. */
   get connected(): boolean {
@@ -91,8 +97,14 @@ export class FleetConnection implements vscode.Disposable {
 
   private handle(message: ServerMessage): void {
     this.messages.fire(message);
+    if (message.type === 'stats') {
+      this.daysNow = message.days;
+      this.changed.fire();
+      return;
+    }
     if (message.type === 'snapshot') {
       this.connectedNow = true;
+      this.daysNow = message.days;
       this.latest = { state: message.state, setup: message.setup };
       this.log(`Fleet: ${String(Object.keys(message.state.agents).length)} agents running.`);
     } else if (message.type === 'state') {

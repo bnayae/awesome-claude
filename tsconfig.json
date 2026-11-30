@@ -5,6 +5,9 @@
       "path": "packages/model"
     },
     {
+      "path": "packages/api"
+    },
+    {
       "path": "packages/claude-cli"
     },
     {
@@ -24,6 +27,9 @@
     },
     {
       "path": "scripts"
+    },
+    {
+      "path": "extensions/example-addon"
     }
   ]
 }

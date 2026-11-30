@@ -1,9 +1,9 @@
-import { avatarFor, buildView, DEFAULT_STATE_SETTINGS, formatElapsed, ORDERS, type Avatar, type FleetState, type RibbonModel, type ViewModel } from '@fleet/model';
+import { avatarFor, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatElapsed, type BadgeStats, ORDERS, type Avatar, type FleetState, type RibbonModel, type ViewModel } from '@fleet/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
 import { chipLabel, readyCount, setupCard, setupVisible } from './setup-card.js';
-import { DEFAULT_UI, parseHostMessage, type KeyAction, type SetupState, type UiState, type ViewMessage } from './messages.js';
+import { DEFAULT_UI, NO_EXTRAS, parseHostMessage, type Extras, type KeyAction, type SetupState, type UiState, type ViewMessage } from './messages.js';
 
 interface Permission {
   readonly requestId: string;
@@ -62,6 +62,9 @@ export class AgentView extends LitElement {
   private ui: UiState = DEFAULT_UI;
   private readonly permissions = new Map<string, Permission>();
   private historyOpen = false;
+  private badgeOpen = false;
+  private badge: BadgeStats | null = null;
+  private extras: Extras = NO_EXTRAS;
   private filterOpen = false;
   private focusId: string | undefined;
   private readonly motion = !motion.reduced();
@@ -96,6 +99,8 @@ export class AgentView extends LitElement {
         this.readyAcknowledged = message.readyAcknowledged;
         this.setupCommands = message.setupCommands;
         this.quietAfterMs = message.quietAfterMs;
+        this.badge = message.badge;
+        this.extras = message.extras;
         this.dropStalePermissions();
         break;
       case 'ui':
@@ -220,6 +225,7 @@ export class AgentView extends LitElement {
       case 'escape':
         this.filterOpen = false;
         this.historyOpen = false;
+        this.badgeOpen = false;
         if (this.ui.filter !== '') this.setUi({ ...this.ui, filter: '' });
         break;
     }
@@ -248,7 +254,7 @@ export class AgentView extends LitElement {
         ${this.note()}
         ${view === undefined ? html`<div class="empty">Waiting for the Fleet service…</div>` : this.list(view)}
       </div>
-      ${this.historyOpen ? this.history() : nothing} ${view === undefined ? nothing : this.footer(view)}
+      ${this.historyOpen ? this.history() : nothing} ${this.badgeCard()} ${view === undefined ? nothing : this.footer(view)}
     </div>`;
   }
 
@@ -356,7 +362,7 @@ export class AgentView extends LitElement {
     const open = this.ui.expanded.includes(id) || r.pinned;
     return html`<div class="rib s-${r.state} ${this.focusId === id ? 'focus' : ''}" data-id=${id}>
       <div class="l1" @click=${() => { this.focusId = id; this.setUi({ ...this.ui, expanded: this.toggle(this.ui.expanded, id) }); }}>
-        ${this.icon(r)}${this.avatar(r.avatar)}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
+        ${this.icon(r)}${this.avatar(this.avatarOf(r))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
         ${r.session === undefined ? nothing : html`<span class="parent">↳ ${r.session}</span>`} ${r.pinned ? html`<span class="pinm" title="pinned">📌</span>` : nothing}
         <span class="inl" title=${r.now}>${r.now}</span><span class="el">${r.elapsed}</span>
       </div>
@@ -373,7 +379,6 @@ export class AgentView extends LitElement {
     const a = r.agent;
     const t = a.tasks;
     const quiet = r.state === 'quiet' ? html` · <span ${cssom({ color: '#e2b86f' })}>quiet ${formatElapsed(this.nowMs - a.lastStepAt)}</span>` : nothing;
-    const background = a.kind === 'session' && a.endedAt === undefined && this.fleet?.kinds[a.id] === 'background';
     const steps = a.recentSteps.slice(-6);
     return html`<div class="det">
       <div class="row"><b>Where</b><span class="v">${a.repo.name}</span>${a.place.kind === 'worktree' ? '⎇ worktree' : '⑂ branch'} <span class="v">${a.place.name}</span></div>
@@ -404,7 +409,8 @@ export class AgentView extends LitElement {
         <span class="acts" ${cssom({ 'margin-top': '0' })}>
           ${r.state === 'needs-you' ? this.answerButtons(r) : html`<button class="btn" data-act="open-chat" @click=${() => { this.post({ type: 'open-chat', sessionId: a.sessionId }); }}>Open chat</button>`}
           <button class="btn" data-act="pin" @click=${() => { this.setUi({ ...this.ui, pinned: this.toggle(this.ui.pinned, a.id) }); }}>${r.pinned ? 'Unpin' : 'Pin'}</button>
-          ${background ? html`<button class="btn dng" data-act="stop" @click=${() => { this.post({ type: 'stop', sessionId: a.id }); }}>Stop</button>` : nothing}
+          ${(this.extras.openers[a.id] ?? []).map((o) => html`<button class="btn" data-opener=${o.id} @click=${() => { this.post({ type: 'open-with', agentId: a.id, openerId: o.id }); }}>Open in ${o.label}</button>`)}
+          ${(this.extras.actions[a.id] ?? []).map((x) => html`<button class="btn ${x.danger ? 'dng' : ''}" data-action=${x.id} @click=${() => { this.post({ type: 'action', agentId: a.id, actionId: x.id }); }}>${x.label}</button>`)}
         </span>
       </div>
     </div>`;
@@ -416,10 +422,35 @@ export class AgentView extends LitElement {
       .map((d) => html`<span class="col" ${cssom({ transform: `translateY(${String(-DIGIT_PX * Number(d))}px)` })}>${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((x) => html`<span>${x}</span>`)}</span>`)}</span>`;
   }
 
+  /** The badge card (spec 6.5, moment 5). The Markdown is copied, never fetched or sent. */
+  private badgeCard(): TemplateResult | typeof nothing {
+    const b = this.badge;
+    if (!this.badgeOpen || b === null) return nothing;
+    const md = badgeMarkdown(b);
+    const cell = (k: string, v: string): TemplateResult => html`<div><div class="k">${k}</div><div class="val">${v}</div></div>`;
+    return html`<div class="pop">
+      <h4>Today</h4>
+      <div class="card-stats">
+        ${cell('Shipped', String(b.shipped))} ${cell('Success', b.successPercent === null ? '–' : `${String(b.successPercent)}%`)}
+        ${cell('Streak', `🔥 ${String(b.streak)} ${b.streak === 1 ? 'day' : 'days'}`)} ${cell('Fastest', b.fastestMs === undefined ? '–' : `⚡ ${formatElapsed(b.fastestMs)}`)}
+        ${cell('Agent time', formatElapsed(b.agentMs))} ${b.tokens === undefined ? nothing : cell('Tokens', b.tokens.toLocaleString())}
+        ${this.extras.stats.map((s) => cell(s.label, s.value))}
+      </div>
+      <div class="md">${md}</div>
+      <button class="btn pri" data-act="copy-badge" @click=${() => { this.post({ type: 'copy', text: md }); }}>Copy badge as Markdown</button>
+    </div>`;
+  }
+
+  /** An avatar from the registry (spec 8) wins: add-ons first, then the built-in set (which gives sessions none). */
+  private avatarOf(r: RibbonModel): Avatar {
+    const emoji = this.extras.avatars[r.agent.id];
+    return emoji === undefined ? r.avatar : { kind: 'emoji', emoji };
+  }
+
   private footer(view: ViewModel): TemplateResult {
     const c = view.counts;
     return html`<div class="foot">
-      <span class="badge" title="Today, since local midnight">
+      <span class="badge" title="Today, since local midnight: click for stats" @click=${() => { this.badgeOpen = !this.badgeOpen; this.requestUpdate(); }}>
         <span class="bl">agents</span><span class="br">${this.roll(c.running)}&nbsp;running</span><span class="bs">${this.roll(c.shipped)}&nbsp;shipped</span>${c.failed > 0 ? html`<span class="bf">${this.roll(c.failed)}&nbsp;✕</span>` : nothing}
       </span>
       <button class="hist" data-act="history" @click=${() => { this.historyOpen = !this.historyOpen; this.requestUpdate(); }}>history ${this.historyOpen ? '▴' : '▾'}</button>

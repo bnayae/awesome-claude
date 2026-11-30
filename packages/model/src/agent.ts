@@ -15,6 +15,8 @@ export interface Agent {
   /** Epoch milliseconds. */
   readonly startedAt: number;
   readonly endedAt?: number;
+  /** Start of the current turn, when the session came back from history; run times count from here. */
+  readonly turnStartedAt?: number;
   readonly lastStepAt: number;
   readonly currentStep?: string;
   /** Set while Claude waits for the user. */

@@ -84,7 +84,7 @@ function hash(text: string): number {
   return h;
 }
 
-export function avatarFor(agent: Agent): Avatar {
+export function avatarFor(agent: Pick<Agent, 'kind' | 'repo' | 'agentType' | 'name'>): Avatar {
   if (agent.kind === 'session') {
     const letter = (agent.repo.name.at(0) ?? '?').toUpperCase();
     return { kind: 'letter', letter, colour: REPO_COLOURS[hash(agent.repo.name) % REPO_COLOURS.length] ?? REPO_COLOURS[0] };

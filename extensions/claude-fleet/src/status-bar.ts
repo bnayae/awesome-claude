@@ -1,6 +1,6 @@
 import { buildView, type StateSettings } from '@fleet/model';
 import * as vscode from 'vscode';
-import type { FleetConnection } from './service.js';
+import type { FleetCore } from './core.js';
 
 /**
  * Moment 1 (spec 6.1): `✻ N running`, and `? N needs you` on a warning background only above zero.
@@ -14,7 +14,7 @@ export class FleetStatusBar implements vscode.Disposable {
   private visible: string[] = [];
 
   constructor(
-    private readonly connection: FleetConnection,
+    private readonly core: FleetCore,
     private readonly settings: () => StateSettings,
   ) {
     this.running.name = 'Fleet: running agents';
@@ -24,7 +24,7 @@ export class FleetStatusBar implements vscode.Disposable {
     this.needsYou.command = 'fleet.openFirstWaiting';
     this.needsYou.tooltip = 'Fleet: open the first agent that waits for you';
     this.needsYou.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
-    this.subscription = connection.onDidChange(() => {
+    this.subscription = core.onDidChange(() => {
       this.update();
     });
     this.update();
@@ -32,7 +32,7 @@ export class FleetStatusBar implements vscode.Disposable {
 
   /** Recomputes the counts; also called every few seconds so "quiet" and "needs you" stay true. */
   update(): void {
-    const state = this.connection.state;
+    const state = this.core.viewState();
     if (state === undefined) {
       this.running.hide();
       this.needsYou.hide();

@@ -1,0 +1,5 @@
+{
+  // Solution file: source and integration tests compile with different module settings.
+  "files": [],
+  "references": [{ "path": "./tsconfig.src.json" }, { "path": "./tsconfig.test.json" }]
+}

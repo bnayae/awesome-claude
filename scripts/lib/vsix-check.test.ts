@@ -42,3 +42,9 @@ test('rejects a bundle that requires a workspace package at runtime', () => {
     'bundle requires workspace package @fleet/model at runtime',
   ]);
 });
+
+test('extra required files come from the extension', () => {
+  const base = ['extension/package.json', 'extension/dist/extension.js'];
+  expect(checkVsixEntries(base).ok).toBe(true);
+  expect(checkVsixEntries(base, ['extension/dist/fleet-service.cjs']).problems).toEqual(['missing extension/dist/fleet-service.cjs']);
+});

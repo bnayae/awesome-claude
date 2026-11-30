@@ -224,6 +224,9 @@ importers:
 
   extensions/claude-fleet:
     devDependencies:
+      '@fleet/api':
+        specifier: workspace:*
+        version: link:../../packages/api
       '@fleet/claude-cli':
         specifier: workspace:*
         version: link:../../packages/claude-cli
@@ -257,6 +260,39 @@ importers:
       typescript:
         specifier: 6.0.3
         version: 6.0.3
+
+  extensions/example-addon:
+    devDependencies:
+      '@fleet/api':
+        specifier: workspace:*
+        version: link:../../packages/api
+      '@types/mocha':
+        specifier: 10.0.10
+        version: 10.0.10
+      '@types/node':
+        specifier: 26.6.10
+        version: 26.6.10
+      '@types/vscode':
+        specifier: 1.146.0
+        version: 1.146.0
+      '@vscode/test-cli':
+        specifier: 0.0.15
+        version: 0.0.15
+      '@vscode/test-electron':
+        specifier: 3.1.0
+        version: 3.1.0(supports-color@10.2.2)
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  packages/api:
+    devDependencies:
+      '@fleet/model':
+        specifier: workspace:*
+        version: link:../model
 
   packages/claude-cli:
     dependencies:
@@ -2900,6 +2936,16 @@ snapshots:
       yargs: 18.2.0
     transitivePeerDependencies:
       - monocart-coverage-reports
+
+  '@vscode/test-electron@3.1.0(supports-color@10.2.2)':
+    dependencies:
+      http-proxy-agent: 7.0.2(supports-color@10.2.2)
+      https-proxy-agent: 7.0.6(supports-color@10.2.2)
+      jszip: 3.10.2
+      ora: 8.2.0
+      semver: 7.8.6
+    transitivePeerDependencies:
+      - supports-color
 
   '@vscode/test-electron@3.1.0(supports-color@8.1.1)':
     dependencies:

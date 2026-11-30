@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // esbuild bundles the source, so tsc only type-checks it.
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "rootDir": "src",
+    "outDir": "out/types",
+    "emitDeclarationOnly": true,
+    "types": ["node", "vscode"]
+  },
+  "include": ["src"],
+  "references": [{ "path": "../../packages/api" }]
+}

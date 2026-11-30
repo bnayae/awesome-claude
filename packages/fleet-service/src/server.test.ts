@@ -1,10 +1,10 @@
 import { createHmac } from 'node:crypto';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Exec } from '@fleet/claude-cli';
-import type { FleetState } from '@fleet/model';
+import { isRecord, type FleetState } from '@fleet/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { connect, type FleetClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
@@ -374,5 +374,66 @@ describe('review fixes (M2)', () => {
     await new Promise((r) => setTimeout(r, 100));
     releaseSetup();
     expect(await pushed).toEqual({ type: 'setup', setup: { extension: 'ready', reporter: 'missing', mod: 'missing' } });
+  });
+});
+
+describe('stats (M3)', () => {
+  test('a shipped turn reaches the stats file and a stats message', async () => {
+    const info = await start({ statsDebounceMs: 20 });
+    const got = new Promise<ServerMessage>((resolve) => {
+      clients.push(connect(info, 'view', (m) => { if (m.type === 'stats' && Object.values(m.days).some((d) => d.shipped > 0)) resolve(m); }));
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    await post(info, '/hook', { session_id: 's1', cwd: '/r', hook_event_name: 'SessionStart' });
+    await post(info, '/hook', { session_id: 's1', cwd: '/r', hook_event_name: 'Stop' });
+    const m = await got;
+    const today = m.type === 'stats' ? Object.values(m.days)[0] : undefined;
+    expect(today?.shipped).toBe(1);
+    await new Promise((r) => setTimeout(r, 50));
+    const fileDays: unknown = JSON.parse(readFileSync(path.join(home, 'stats.json'), 'utf8'));
+    expect(JSON.stringify(fileDays)).toContain('"shipped":1');
+  });
+
+  test('earlier days from the file are in the snapshot', async () => {
+    writeFileSync(path.join(home, 'stats.json'), JSON.stringify({ version: 1, days: { '2026-11-29': { shipped: 4, failed: 0, agentMs: 1000 } } }));
+    const info = await start();
+    const { message } = waitFor(info, 'view', (m) => m.type === 'snapshot');
+    const m = await message;
+    expect(m.type === 'snapshot' ? m.days['2026-11-29']?.shipped : undefined).toBe(4);
+  });
+});
+
+describe('stats survive a restart (M3 review)', () => {
+  const todayKey = (): string => {
+    const d = new Date();
+    return `${String(d.getFullYear())}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const readToday = (): unknown => {
+    const json: unknown = JSON.parse(readFileSync(path.join(home, 'stats.json'), 'utf8'));
+    if (!isRecord(json) || !isRecord(json['days'])) return undefined;
+    return json['days'][todayKey()];
+  };
+  const seed = (): void => {
+    writeFileSync(path.join(home, 'stats.json'), JSON.stringify({ version: 1, days: { [todayKey()]: { shipped: 7, failed: 1, agentMs: 9000, fastestMs: 500 } } }));
+  };
+
+  test('a restart keeps the numbers already stored for today', async () => {
+    seed();
+    await start({ statsDebounceMs: 10 });
+    await new Promise((r) => setTimeout(r, 150));
+    await server?.stop();
+    server = undefined;
+    expect(readToday()).toEqual({ shipped: 7, failed: 1, agentMs: 9000, fastestMs: 500 });
+  });
+
+  test('a shipped turn after a restart adds to today', async () => {
+    seed();
+    const info = await start({ statsDebounceMs: 10 });
+    await post(info, '/hook', { session_id: 's1', cwd: '/r', hook_event_name: 'SessionStart' });
+    await post(info, '/hook', { session_id: 's1', cwd: '/r', hook_event_name: 'Stop' });
+    await new Promise((r) => setTimeout(r, 100));
+    await server?.stop();
+    server = undefined;
+    expect(readToday()).toMatchObject({ shipped: 8, failed: 1 });
   });
 });
