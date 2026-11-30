@@ -1,0 +1,38 @@
+{
+  "name": "example-addon",
+  "displayName": "Fleet example add-on",
+  "description": "Template: adds a session opener and an agent action to Fleet through its public API.",
+  "publisher": "fleet-placeholder",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.148.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionDependencies": [
+    "fleet-placeholder.claude-fleet"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "pretest": "tsc -b tsconfig.test.json && node esbuild.mjs",
+    "test": "vscode-test"
+  },
+  "devDependencies": {
+    "@fleet/api": "workspace:*",
+    "@types/mocha": "10.0.10",
+    "@types/node": "26.6.10",
+    "@types/vscode": "1.146.0",
+    "@vscode/test-cli": "0.0.15",
+    "@vscode/test-electron": "3.1.0",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3"
+  }
+}

@@ -1,12 +1,13 @@
-const REQUIRED = ['extension/package.json', 'extension/dist/extension.js', 'extension/dist/fleet-service.cjs', 'extension/dist/webview/agent-view.js'] as const;
+const REQUIRED = ['extension/package.json', 'extension/dist/extension.js'] as const;
 
 /**
  * Checks the file list of a packaged VSIX. Everything must be bundled into dist/, so
  * node_modules, sources, tests, and source maps in the package mean the build went wrong.
  */
-export function checkVsixEntries(entries: readonly string[]): { ok: boolean; problems: string[] } {
+/** `extraRequired`: files one extension must ship, from its package.json `fleet.vsixRequires`. */
+export function checkVsixEntries(entries: readonly string[], extraRequired: readonly string[] = []): { ok: boolean; problems: string[] } {
   const problems: string[] = [];
-  for (const required of REQUIRED) {
+  for (const required of [...REQUIRED, ...extraRequired]) {
     if (!entries.includes(required)) problems.push(`missing ${required}`);
   }
   for (const entry of entries) {

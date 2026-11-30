@@ -209,5 +209,11 @@
         "fleet.marketplaceSource"
       ]
     }
+  },
+  "fleet": {
+    "vsixRequires": [
+      "extension/dist/fleet-service.cjs",
+      "extension/dist/webview/agent-view.js"
+    ]
   }
 }

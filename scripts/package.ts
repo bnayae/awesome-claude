@@ -31,8 +31,25 @@ function listEntries(vsixFile: string): Promise<string[]> {
   });
 }
 
+interface Manifest {
+  readonly name: string;
+  readonly version: string;
+  /** Files this extension's VSIX must contain, from `fleet.vsixRequires` in its package.json. */
+  readonly vsixRequires: readonly string[];
+}
+
+function readManifest(file: string): Manifest {
+  const json: unknown = JSON.parse(readFileSync(file, 'utf8'));
+  if (typeof json !== 'object' || json === null || !('name' in json) || !('version' in json) || typeof json.name !== 'string' || typeof json.version !== 'string') {
+    throw new Error(`${file}: name and version are required`);
+  }
+  const fleet = 'fleet' in json && typeof json.fleet === 'object' && json.fleet !== null ? json.fleet : {};
+  const raw = 'vsixRequires' in fleet && Array.isArray(fleet.vsixRequires) ? fleet.vsixRequires : [];
+  return { name: json.name, version: json.version, vsixRequires: raw.filter((x): x is string => typeof x === 'string') };
+}
+
 async function packageExtension(dir: string): Promise<boolean> {
-  const manifest = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')) as { name: string; version: string };
+  const manifest = readManifest(path.join(dir, 'package.json'));
   const vsixFile = path.join(outDir, `${manifest.name}-${manifest.version}.vsix`);
   execFileSync('node', ['esbuild.mjs', '--production'], { cwd: dir, stdio: 'inherit' });
   // Workspace dependencies are bundled by esbuild, so vsce must not try to resolve node_modules.
@@ -40,7 +57,7 @@ async function packageExtension(dir: string): Promise<boolean> {
     cwd: dir,
     stdio: 'inherit',
   });
-  const entries = checkVsixEntries(await listEntries(vsixFile));
+  const entries = checkVsixEntries(await listEntries(vsixFile), manifest.vsixRequires);
   const problems = [...entries.problems, ...checkBundle(readFileSync(path.join(dir, 'dist', 'extension.js'), 'utf8'))];
   const ok = problems.length === 0;
   for (const p of problems) console.error(`${path.basename(vsixFile)}: ${p}`);
