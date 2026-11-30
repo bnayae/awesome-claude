@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { SetupState } from '@fleet/claude-cli';
-import { isRecord, num, str, type FleetState } from '@fleet/model';
+import { isFleetState, isRecord, num, str, type FleetState } from '@fleet/model';
 
 /** Raised on any breaking change to the messages or HTTP routes below. */
 export const PROTOCOL_VERSION = 1;
@@ -48,19 +48,6 @@ export function parseClientMessage(json: unknown): ClientMessage | null {
     return { type, requestId, behavior };
   }
   return null;
-}
-
-function isFleetState(value: unknown): value is FleetState {
-  return (
-    isRecord(value) &&
-    isRecord(value['agents']) &&
-    Array.isArray(value['history']) &&
-    isRecord(value['today']) &&
-    isRecord(value['sources']) &&
-    isRecord(value['pids']) &&
-    isRecord(value['turnEnded']) &&
-    isRecord(value['kinds'])
-  );
 }
 
 const PART_STATES: ReadonlySet<string> = new Set(['missing', 'disabled', 'outdated', 'ready', 'unknown']);

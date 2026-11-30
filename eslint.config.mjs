@@ -11,7 +11,7 @@ export default defineConfig(
     languageOptions: {
       parserOptions: {
         // Root tool configs belong to no package tsconfig.
-        projectService: { allowDefaultProject: ['vitest.config.ts'] },
+        projectService: { allowDefaultProject: ['vitest.config.ts', 'packages/webview-agent-view/vite.config.ts'] },
         tsconfigRootDir: import.meta.dirname,
       },
     },

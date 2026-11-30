@@ -1,4 +1,5 @@
 import type { Agent } from './agent.js';
+import { isRecord } from './guards.js';
 import { summarizeTool, type HookEvent } from './hook-event.js';
 
 /** Where an agent works. Resolved from its `cwd` by the caller (git lookup lives outside the model). */
@@ -252,4 +253,21 @@ export function pruneStale(state: FleetState, now: number, alive: (pid: number) 
   const orphans = Object.values(next.agents).filter((a) => a.kind === 'subagent' && next.agents[a.sessionId] === undefined);
   for (const orphan of orphans) next = { ...next, agents: withoutKey(next.agents, orphan.id), sources: withoutKey(next.sources, orphan.id) };
   return next;
+}
+
+/**
+ * Top-level shape check of a fleet state from another process. Its agents are trusted as `Agent`
+ * values: the state comes from our own service (see the M1 ruling on shallow checks).
+ */
+export function isFleetState(value: unknown): value is FleetState {
+  return (
+    isRecord(value) &&
+    isRecord(value['agents']) &&
+    Array.isArray(value['history']) &&
+    isRecord(value['today']) &&
+    isRecord(value['sources']) &&
+    isRecord(value['pids']) &&
+    isRecord(value['turnEnded']) &&
+    isRecord(value['kinds'])
+  );
 }
