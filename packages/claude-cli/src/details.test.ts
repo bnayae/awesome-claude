@@ -21,6 +21,21 @@ describe('parsePluginDetails', () => {
   test('reads hooks with the harness note', () => {
     expect(parsePluginDetails(fixture('details-two-parts.txt'))?.hooks).toEqual(['SessionStart', 'SubagentStart', 'UserPromptSubmit', 'SessionEnd']);
   });
+  test('returns null when a number is only partly valid', () => {
+    expect(parsePluginDetails(fixture('details-two-parts.txt').replace('~1.3k', '~1.2.3'))).toBeNull();
+    expect(parsePluginDetails(fixture('details-two-parts.txt').replace('~1,991', '~12abc'))).toBeNull();
+  });
+  test('returns null when the first line is not "name version"', () => {
+    expect(parsePluginDetails(`Warning: stale\n${fixture('details-two-parts.txt')}`)).toBeNull();
+  });
+  test('returns null when an inventory count differs from the names', () => {
+    expect(parsePluginDetails(fixture('details-two-parts.txt').replace('Skills (2)', 'Skills (3)'))).toBeNull();
+  });
+  test('part names that match Object.prototype keys stay plain parts', () => {
+    const text = fixture('details-two-parts.txt').replace('gamma-agent                   ~120', 'constructor                   ~120');
+    expect(parsePluginDetails(text)?.parts['constructor']).toEqual({ alwaysOn: 120, onInvoke: 410 });
+    expect(parsePluginDetails(fixture('details-two-parts.txt'))?.parts['constructor']).toBeUndefined();
+  });
   test('returns null for unknown text', () => {
     expect(parsePluginDetails('something else')).toBeNull();
     expect(parsePluginDetails('')).toBeNull();

@@ -16,18 +16,20 @@ export interface PluginDetails {
   readonly parts: Readonly<Record<string, PluginPartCost>>;
 }
 
-const HEADER = /^(\S+) (\S+)$/;
-const INVENTORY = /^\s+(Skills|Agents|Hooks|MCP servers|LSP servers) \(\d+\)(?:\s+(.*))?$/;
-const ALWAYS_ON = /^\s+Always-on:\s+~([\d.,]+k?) tok/;
-const PART_ROW = /^\s+(\S+)\s+~([\d.,]+k?)\s+~([\d.,]+k?)\s*$/;
+const HEADER = /^([^\s:]+) (\d\S*)$/;
+const INVENTORY = /^\s+(Skills|Agents|Hooks|MCP servers|LSP servers) \((\d+)\)(?:\s+(.*))?$/;
+const ALWAYS_ON = /^\s+Always-on:\s+(~\S+) tok/;
+const PART_ROW = /^\s+(\S+)\s+(~\S+)\s+(~\S+)\s*$/;
+const TOKEN = /^~(\d[\d,]*(?:\.\d+)?)(k)?$/;
 const HARNESS_NOTE = /\s*\(harness-only[^)]*\)\s*$/;
 
-/** Reads "~1,991", "~1.3k" and "~410" (without the tilde) into a number. */
+/** Reads a whole token such as "~1,991", "~1.3k" or "~410". Anything else gives undefined, never a prefix. */
 function tokens(text: string): number | undefined {
-  const k = text.endsWith('k');
-  const value = Number.parseFloat((k ? text.slice(0, -1) : text).replaceAll(',', ''));
-  if (!Number.isFinite(value)) return undefined;
-  return k ? Math.round(value * 1000) : value;
+  const match = TOKEN.exec(text);
+  const digits = match?.[1];
+  if (digits === undefined) return undefined;
+  const value = Number.parseFloat(digits.replaceAll(',', ''));
+  return match?.[2] === undefined ? value : Math.round(value * 1000);
 }
 
 function names(list: string | undefined): string[] {
@@ -39,46 +41,57 @@ function names(list: string | undefined): string[] {
     .filter((n) => n !== '');
 }
 
-/** Parses the text of `claude plugin details <id>`. Returns null when the header or the inventory is missing. */
+/**
+ * Parses the text of `claude plugin details <id>`. Returns null when the first line is not
+ * "name version", the inventory is missing, a count differs from its names, or a number is not whole.
+ * When a part name repeats, the last row wins.
+ */
 export function parsePluginDetails(text: string): PluginDetails | null {
   const lines = text.split('\n').map((l) => l.trimEnd());
-  const header = lines.map((l) => HEADER.exec(l)).find((m) => m !== null);
+  const header = HEADER.exec(lines.find((l) => l.trim() !== '') ?? '');
   const name = header?.[1];
   const version = header?.[2];
   if (name === undefined || version === undefined) return null;
-  const lists: Record<string, string[]> = {};
-  const parts: Record<string, PluginPartCost> = {};
+  const lists = new Map<string, string[]>();
+  // Null prototype: a part named "constructor" or "__proto__" must not read as an inherited member.
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- Object.create returns any; the type is fixed by the annotation
+  const parts: Record<string, PluginPartCost> = Object.create(null);
   let description = '';
   let alwaysOn: number | undefined;
-  let inventorySeen = false;
   let inTable = false;
   for (const line of lines) {
     const desc = /^\s+Description:\s*(.*)$/.exec(line);
     if (desc?.[1] !== undefined) description = desc[1];
     const inv = INVENTORY.exec(line);
     if (inv?.[1] !== undefined) {
-      inventorySeen = true;
-      lists[inv[1]] = names(inv[2]);
+      const list = names(inv[3]);
+      if (list.length !== Number(inv[2])) return null;
+      lists.set(inv[1], list);
     }
     const total = ALWAYS_ON.exec(line);
-    if (total?.[1] !== undefined) alwaysOn = tokens(total[1]);
+    if (total?.[1] !== undefined) {
+      alwaysOn = tokens(total[1]);
+      if (alwaysOn === undefined) return null;
+    }
     if (line.startsWith('Per-component')) inTable = true;
     else if (inTable) {
       const row = PART_ROW.exec(line);
-      const rowAlways = row?.[2] === undefined ? undefined : tokens(row[2]);
-      const rowInvoke = row?.[3] === undefined ? undefined : tokens(row[3]);
-      if (row?.[1] !== undefined && rowAlways !== undefined && rowInvoke !== undefined) parts[row[1]] = { alwaysOn: rowAlways, onInvoke: rowInvoke };
+      if (row?.[1] === undefined || row[2] === undefined || row[3] === undefined) continue;
+      const rowAlways = tokens(row[2]);
+      const rowInvoke = tokens(row[3]);
+      if (rowAlways === undefined || rowInvoke === undefined) return null;
+      parts[row[1]] = { alwaysOn: rowAlways, onInvoke: rowInvoke };
     }
   }
-  if (!inventorySeen) return null;
+  if (lists.size === 0) return null;
   return {
     name,
     version,
     description,
-    skills: lists['Skills'] ?? [],
-    agents: lists['Agents'] ?? [],
-    hooks: lists['Hooks'] ?? [],
-    mcpServers: lists['MCP servers'] ?? [],
+    skills: lists.get('Skills') ?? [],
+    agents: lists.get('Agents') ?? [],
+    hooks: lists.get('Hooks') ?? [],
+    mcpServers: lists.get('MCP servers') ?? [],
     ...(alwaysOn === undefined ? {} : { alwaysOn }),
     parts,
   };
