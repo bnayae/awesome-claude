@@ -142,6 +142,19 @@
           "type": "boolean",
           "default": false,
           "description": "Experimental: show Allow and Deny for permission prompts in the agent view. Claude Code's own dialog keeps working; the first answer wins. Off until the interactive check is done (spec 5.2)."
+        },
+        "fleet.streak": {
+          "type": "string",
+          "enum": [
+            "calendar",
+            "workdays"
+          ],
+          "enumDescriptions": [
+            "Every calendar day counts.",
+            "Monday to Friday count; weekends neither break nor add to the streak."
+          ],
+          "default": "calendar",
+          "description": "How the badge card counts the streak: days in a row with at least one shipped agent."
         }
       }
     },

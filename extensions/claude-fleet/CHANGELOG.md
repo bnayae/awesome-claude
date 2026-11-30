@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Badge card: click the footer badge for today's stats and "Copy badge as Markdown".
+- Setting `fleet.streak` (`calendar` or `workdays`).
+- Public API version 1 for add-ons: openers, actions, avatars, badge stats, agent sources. Open chat, Stop, and avatars now use it.
+
 - The agent view: every Claude Code agent in one editor tab, with a needs-you strip, ribbons you can expand and pin, four orders, a filter, a footer badge, and history.
 - Status bar: `✻ N running`, and `? N needs you` when an agent waits.
 - Keys `j k Enter p a d o s g / Esc` in the view, each also a command.
