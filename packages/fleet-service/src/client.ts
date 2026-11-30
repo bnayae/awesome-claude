@@ -5,6 +5,8 @@ import { parseServerMessage, PROTOCOL_VERSION, type Behavior, type ClientMessage
 
 export interface FleetClient {
   readonly answer: (requestId: string, behavior: Behavior) => void;
+  /** Asks the service to stop a background session (`claude stop`). The reply is a `stopped` message. */
+  readonly stop: (sessionId: string) => void;
   readonly close: () => void;
   /** Resolves when the connection closes, for any reason. */
   readonly closed: Promise<void>;
@@ -40,6 +42,9 @@ export function connect(info: ServiceInfo, role: ClientRole, onMessage: (message
   return {
     answer: (requestId, behavior) => {
       sendMessage({ type: 'answer', requestId, behavior });
+    },
+    stop: (sessionId) => {
+      sendMessage({ type: 'stop', sessionId });
     },
     close: () => {
       ws.close();

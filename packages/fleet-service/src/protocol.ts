@@ -1,9 +1,9 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { SetupState } from '@fleet/claude-cli';
-import { isRecord, num, str, type FleetState } from '@fleet/model';
+import { isFleetState, isRecord, num, str, type FleetState } from '@fleet/model';
 
 /** Raised on any breaking change to the messages or HTTP routes below. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /** `view` can answer permission prompts; `mod` and `status` only watch (spec 5.2: the hook waits only for a view). */
 export type ClientRole = 'view' | 'mod' | 'status';
@@ -19,11 +19,15 @@ export type ServerMessage =
       readonly question: string;
       /** The full tool input as JSON. A view must show it before it offers Allow: the question is a cut summary. */
       readonly detail: string;
-    };
+    }
+  | { readonly type: 'permission-cancel'; readonly requestId: string }
+  | { readonly type: 'setup'; readonly setup: SetupState }
+  | { readonly type: 'stopped'; readonly sessionId: string; readonly ok: boolean; readonly message?: string };
 
 export type ClientMessage =
   | { readonly type: 'hello'; readonly protocol: number; readonly role: ClientRole }
-  | { readonly type: 'answer'; readonly requestId: string; readonly behavior: Behavior };
+  | { readonly type: 'answer'; readonly requestId: string; readonly behavior: Behavior }
+  | { readonly type: 'stop'; readonly sessionId: string };
 
 export function parseClientMessage(json: unknown): ClientMessage | null {
   if (!isRecord(json)) return null;
@@ -34,6 +38,10 @@ export function parseClientMessage(json: unknown): ClientMessage | null {
     if (protocol === undefined || (role !== 'view' && role !== 'mod' && role !== 'status')) return null;
     return { type, protocol, role };
   }
+  if (type === 'stop') {
+    const sessionId = str(json, 'sessionId');
+    return sessionId === undefined ? null : { type, sessionId };
+  }
   if (type === 'answer') {
     const requestId = str(json, 'requestId');
     const behavior = str(json, 'behavior');
@@ -41,17 +49,6 @@ export function parseClientMessage(json: unknown): ClientMessage | null {
     return { type, requestId, behavior };
   }
   return null;
-}
-
-function isFleetState(value: unknown): value is FleetState {
-  return (
-    isRecord(value) &&
-    isRecord(value['agents']) &&
-    Array.isArray(value['history']) &&
-    isRecord(value['today']) &&
-    isRecord(value['sources']) &&
-    isRecord(value['pids'])
-  );
 }
 
 const PART_STATES: ReadonlySet<string> = new Set(['missing', 'disabled', 'outdated', 'ready', 'unknown']);
@@ -81,6 +78,21 @@ export function parseServerMessage(json: unknown): ServerMessage | null {
     const detail = str(json, 'detail');
     if (requestId === undefined || sessionId === undefined || question === undefined || detail === undefined) return null;
     return { type, requestId, sessionId, question, detail };
+  }
+  if (type === 'setup') {
+    const setup = json['setup'];
+    return isSetupState(setup) ? { type, setup } : null;
+  }
+  if (type === 'permission-cancel') {
+    const requestId = str(json, 'requestId');
+    return requestId === undefined ? null : { type, requestId };
+  }
+  if (type === 'stopped') {
+    const sessionId = str(json, 'sessionId');
+    const ok = json['ok'];
+    const message = str(json, 'message');
+    if (sessionId === undefined || typeof ok !== 'boolean') return null;
+    return message === undefined ? { type, sessionId, ok } : { type, sessionId, ok, message };
   }
   return null;
 }

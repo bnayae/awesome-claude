@@ -1,4 +1,5 @@
 import type { Agent } from './agent.js';
+import { isRecord } from './guards.js';
 import { summarizeTool, type HookEvent } from './hook-event.js';
 
 /** Where an agent works. Resolved from its `cwd` by the caller (git lookup lives outside the model). */
@@ -33,9 +34,11 @@ export interface FleetState {
   readonly pids: Readonly<Record<string, number>>;
   /** Sessions whose turn ended (`Stop`) while subagents still ran. They end when the last subagent stops. */
   readonly turnEnded: Readonly<Record<string, true>>;
+  /** Session kind from the poll (`interactive`, `background`, ...). Stop is offered only for `background`. */
+  readonly kinds: Readonly<Record<string, string>>;
 }
 
-export const EMPTY_FLEET: FleetState = { agents: {}, history: [], today: { day: '', shipped: 0, failed: 0 }, sources: {}, pids: {}, turnEnded: {} };
+export const EMPTY_FLEET: FleetState = { agents: {}, history: [], today: { day: '', shipped: 0, failed: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
 
 const HISTORY_LIMIT = 50;
 const RECENT_STEPS = 6;
@@ -54,8 +57,8 @@ function baseName(p: string): string {
   return p.split(/[\\/]/).filter((part) => part !== '').at(-1) ?? p;
 }
 
-function newAgent(id: string, kind: Agent['kind'], sessionId: string, name: string, place: Place, now: number): Agent {
-  return { id, kind, sessionId, name, repo: place.repo, place: place.place, startedAt: now, lastStepAt: now, toolCalls: 0, errors: 0, recentSteps: [], activity: [] };
+function newAgent(id: string, kind: Agent['kind'], sessionId: string, name: string, place: Place, now: number, cwd?: string): Agent {
+  return { id, kind, sessionId, name, repo: place.repo, place: place.place, ...(cwd === undefined || cwd === '' ? {} : { cwd }), startedAt: now, lastStepAt: now, toolCalls: 0, errors: 0, recentSteps: [], activity: [] };
 }
 
 function withoutKey<T>(record: Readonly<Record<string, T>>, key: string): Record<string, T> {
@@ -83,7 +86,7 @@ function session(state: FleetState, event: HookEvent, now: number, resolve: Plac
   const agent: Agent =
     ended !== undefined
       ? reopen(ended, now)
-      : newAgent(event.sessionId, 'session', event.sessionId, title ?? baseName(event.cwd), resolve(event.cwd), now);
+      : newAgent(event.sessionId, 'session', event.sessionId, title ?? baseName(event.cwd), resolve(event.cwd), now, event.cwd);
   const next: FleetState = {
     ...state,
     history: state.history.filter((h) => h.id !== event.sessionId),
@@ -219,16 +222,16 @@ export function applyAgentsPoll(input: FleetState, polled: readonly PolledAgent[
   const seen = new Set(polled.map((p) => p.sessionId));
   for (const [id, source] of Object.entries(state.sources)) {
     if (source === 'poll' && !seen.has(id)) {
-      state = { ...state, agents: withoutKey(state.agents, id), sources: withoutKey(state.sources, id), pids: withoutKey(state.pids, id) };
+      state = { ...state, agents: withoutKey(state.agents, id), sources: withoutKey(state.sources, id), pids: withoutKey(state.pids, id), kinds: withoutKey(state.kinds, id) };
     }
   }
   for (const p of polled) {
-    state = { ...state, pids: { ...state.pids, [p.sessionId]: p.pid } };
+    state = { ...state, pids: { ...state.pids, [p.sessionId]: p.pid }, kinds: { ...state.kinds, [p.sessionId]: p.kind } };
     if (state.sources[p.sessionId] === 'hook') continue;
     // The hooks ended this turn; an idle poll row must not bring it back.
     if (state.agents[p.sessionId] === undefined && state.history.some((h) => h.id === p.sessionId)) continue;
     const known = state.agents[p.sessionId];
-    const base = known ?? { ...newAgent(p.sessionId, 'session', p.sessionId, p.name, resolve(p.cwd), p.startedAt), startedAt: p.startedAt };
+    const base = known ?? { ...newAgent(p.sessionId, 'session', p.sessionId, p.name, resolve(p.cwd), p.startedAt, p.cwd), startedAt: p.startedAt };
     const agent: Agent = { ...base, name: p.name, lastStepAt: p.status === 'busy' ? now : base.lastStepAt };
     state = { ...put(state, agent), sources: { ...state.sources, [p.sessionId]: 'poll' } };
   }
@@ -250,4 +253,21 @@ export function pruneStale(state: FleetState, now: number, alive: (pid: number) 
   const orphans = Object.values(next.agents).filter((a) => a.kind === 'subagent' && next.agents[a.sessionId] === undefined);
   for (const orphan of orphans) next = { ...next, agents: withoutKey(next.agents, orphan.id), sources: withoutKey(next.sources, orphan.id) };
   return next;
+}
+
+/**
+ * Top-level shape check of a fleet state from another process. Its agents are trusted as `Agent`
+ * values: the state comes from our own service (see the M1 ruling on shallow checks).
+ */
+export function isFleetState(value: unknown): value is FleetState {
+  return (
+    isRecord(value) &&
+    isRecord(value['agents']) &&
+    Array.isArray(value['history']) &&
+    isRecord(value['today']) &&
+    isRecord(value['sources']) &&
+    isRecord(value['pids']) &&
+    isRecord(value['turnEnded']) &&
+    isRecord(value['kinds'])
+  );
 }

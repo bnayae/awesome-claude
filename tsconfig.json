@@ -14,6 +14,9 @@
       "path": "packages/fleet-service"
     },
     {
+      "path": "packages/webview-agent-view"
+    },
+    {
       "path": "claude-plugins/fleet"
     },
     {

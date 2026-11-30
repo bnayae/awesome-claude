@@ -19,6 +19,9 @@ describe('applyHookEvent', () => {
     expect(s.agents['s1']?.repo.name).toBe('api');
     expect(s.sources['s1']).toBe('hook');
   });
+  test('keeps the folder the session started in', () => {
+    expect(ev({ event: 'SessionStart', sessionId: 's1', cwd: '/r/api/sub' }).agents['s1']?.cwd).toBe('/r/api/sub');
+  });
   test('name falls back to the folder name', () => {
     expect(ev({ event: 'SessionStart', ...b }).agents['s1']?.name).toBe('api');
   });
@@ -110,6 +113,10 @@ describe('applyHookEvent', () => {
 
 describe('applyAgentsPoll', () => {
   const polled = (over: Partial<PolledAgent> = {}): PolledAgent => ({ sessionId: 'p1', cwd: '/r/web', name: 'web-1', status: 'busy', startedAt: T0 - 5000, pid: 42, kind: 'interactive', ...over });
+  test('records each polled session kind', () => {
+    const s = applyAgentsPoll(EMPTY_FLEET, [polled({ kind: 'background' })], T0, resolve);
+    expect(s.kinds['p1']).toBe('background');
+  });
   test('adds polled sessions with source poll', () => {
     const s = applyAgentsPoll(EMPTY_FLEET, [polled()], T0, resolve);
     expect(s.agents['p1']).toMatchObject({ id: 'p1', name: 'web-1', startedAt: T0 - 5000, lastStepAt: T0 });

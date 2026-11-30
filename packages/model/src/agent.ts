@@ -10,6 +10,8 @@ export interface Agent {
   readonly agentType?: string;
   readonly repo: { readonly name: string; readonly root: string };
   readonly place: { readonly kind: 'worktree' | 'branch'; readonly name: string; readonly path: string };
+  /** The folder the session started in (may be below the repository root). `claude --resume` needs it. */
+  readonly cwd?: string;
   /** Epoch milliseconds. */
   readonly startedAt: number;
   readonly endedAt?: number;
