@@ -1,5 +1,6 @@
 import { defaultStates, formatQuery, listView, parseQuery, type Kind, type Query, type Row, type ScopeName, type SortId, type StateChip, type Unit, type Usage } from '@fleet/context-model';
 import { html, LitElement, nothing, type TemplateResult } from 'lit';
+import { repeat } from 'lit/directives/repeat.js';
 import { DEFAULT_UI, parseToWebview, type CatalogUi, type FromWebview } from './messages.js';
 
 const SCOPES: readonly ScopeName[] = ['user', 'project', 'local'];
@@ -10,6 +11,8 @@ const SCOPE_NAME: Readonly<Record<ScopeName, string>> = { user: 'user (everywher
 const ADD_CHOICE: Readonly<Record<ScopeName, string>> = { user: 'User (everywhere)', project: 'This repository, for everyone', local: 'This repository, just for me' };
 const NO_REPO = 'Open a folder to use project and local scopes';
 const NEEDS_USAGE = 'needs Fleet or an import';
+const ROW_PAGE = 200;
+const PICKER_CAP = 50;
 
 const SORTS: readonly { readonly id: SortId; readonly label: string; readonly needsUsage: boolean }[] = [
   { id: 'best', label: 'Best match', needsUsage: false },
@@ -103,6 +106,7 @@ export class CatalogView extends LitElement {
   private pickerText = '';
   private pending: Pending | null = null;
   private lineTimer: number | undefined;
+  private rowLimit = ROW_PAGE;
 
   protected override createRenderRoot(): HTMLElement {
     return this;
@@ -126,9 +130,14 @@ export class CatalogView extends LitElement {
         this.notes = message.notes;
         this.refreshedAt = message.refreshedAt;
         break;
-      case 'ui':
-        this.ui = message.ui;
+      case 'ui': {
+        // The host echoes older state: keep the line while the user types.
+        const typing = this.lineTimer !== undefined || this.hasFocusInInput();
+        const line = typing ? this.ui.line : message.ui.line;
+        if (line !== this.ui.line || message.ui.sort !== this.ui.sort) this.rowLimit = ROW_PAGE;
+        this.ui = { ...message.ui, line };
         break;
+      }
       case 'busy':
         if (message.busy) this.busy.add(message.unitId);
         else this.busy.delete(message.unitId);
@@ -139,6 +148,11 @@ export class CatalogView extends LitElement {
 
   // ---- ui state ----
 
+  private hasFocusInInput(): boolean {
+    const input = this.querySelector('input.q');
+    return input !== null && document.activeElement === input;
+  }
+
   private postUi(): void {
     window.clearTimeout(this.lineTimer);
     this.lineTimer = undefined;
@@ -146,6 +160,7 @@ export class CatalogView extends LitElement {
   }
 
   private setUi(change: Partial<CatalogUi>): void {
+    if ('line' in change || 'sort' in change) this.rowLimit = ROW_PAGE;
     this.ui = { ...this.ui, ...change };
     this.postUi();
     this.requestUpdate();
@@ -153,6 +168,7 @@ export class CatalogView extends LitElement {
 
   private onLineInput(line: string): void {
     this.ui = { ...this.ui, line };
+    this.rowLimit = ROW_PAGE;
     window.clearTimeout(this.lineTimer);
     this.lineTimer = window.setTimeout(() => {
       this.postUi();
@@ -182,8 +198,11 @@ export class CatalogView extends LitElement {
   private toggleState(state: StateChip): void {
     const q = this.query;
     const shown = this.shownStates(q);
-    const states = shown.includes(state) ? shown.filter((s) => s !== state) : [...shown, state];
-    this.writeQuery({ ...q, states });
+    const toggled = shown.includes(state) ? shown.filter((s) => s !== state) : [...shown, state];
+    // The default needs no `is:` in the line.
+    const defaults = defaultStates(this.units, q.text);
+    const isDefault = toggled.length === defaults.length && defaults.every((d) => toggled.includes(d));
+    this.writeQuery({ ...q, states: isDefault ? [] : toggled });
   }
 
   private setFilter(key: PickerKey, value: string | undefined): void {
@@ -229,7 +248,11 @@ export class CatalogView extends LitElement {
       </div>
       ${view.favorites.length > 0 ? this.renderShelf(view.favorites) : nothing}
       ${view.favorites.length > 0 && view.rest.length > 0 ? html`<div class="grp">Everything else</div>` : nothing}
-      ${view.rest.map((row) => this.renderRow(row))}
+      ${repeat(view.rest.slice(0, this.rowLimit), (row) => row.unit.id, (row) => this.renderRow(row))}
+      ${view.rest.length > this.rowLimit ? html`<button class="btn more" @click=${() => {
+        this.rowLimit += ROW_PAGE;
+        this.requestUpdate();
+      }}>Show more (${view.rest.length - this.rowLimit})</button>` : nothing}
       ${view.favorites.length === 0 && view.rest.length === 0 ? html`<div class="empty">Nothing matches.</div>` : nothing}
     `;
   }
@@ -284,7 +307,9 @@ export class CatalogView extends LitElement {
 
   private renderPicker(key: PickerKey): TemplateResult {
     const needle = this.pickerText.toLowerCase();
-    const options = this.pickerOptions(key).filter((o) => o.toLowerCase().includes(needle));
+    const matching = this.pickerOptions(key).filter((o) => o.toLowerCase().includes(needle));
+    const capped = needle === '' && matching.length > PICKER_CAP;
+    const options = capped ? matching.slice(0, PICKER_CAP) : matching;
     return html`<div class="picker">
       <input type="text" placeholder="Filter ${key}" .value=${this.pickerText} @input=${(e: Event) => {
         if (e.target instanceof HTMLInputElement) {
@@ -294,6 +319,7 @@ export class CatalogView extends LitElement {
       }} />
       <button class="clr opt-any" @click=${() => { this.setFilter(key, undefined); }}>Any ${key}</button>
       ${options.map((o) => html`<button class="opt" @click=${() => { this.setFilter(key, o); }}>${o}</button>`)}
+      ${capped ? html`<div class="hint">${matching.length - PICKER_CAP} more… type to filter</div>` : nothing}
     </div>`;
   }
 
@@ -311,7 +337,11 @@ export class CatalogView extends LitElement {
       fn();
     };
     return html`<div class="row ${u.installed && u.effective !== true ? 'inactive' : ''} ${this.busy.has(u.id) ? 'busy' : ''}" data-id=${u.id}>
-      <div class="l1" @click=${() => { this.setUi({ expanded: expanded ? null : u.id }); }}>
+      <div class="l1" tabindex="0" role="button" aria-expanded=${expanded ? 'true' : 'false'} @click=${() => { this.setUi({ expanded: expanded ? null : u.id }); }} @keydown=${(e: KeyboardEvent) => {
+        if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+        e.preventDefault();
+        this.setUi({ expanded: expanded ? null : u.id });
+      }}>
         <button class="star ${u.favorite ? '' : 'off'}" title="Favorite" @click=${stop(() => { this.post({ type: 'favorite', unitId: u.id }); })}>${u.favorite ? '★' : '☆'}</button>
         <span class="kind k-${u.kind}">${u.kind}</span>
         <span class="name">${u.name}</span>

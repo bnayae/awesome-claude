@@ -78,5 +78,8 @@ button:disabled { cursor:default; }
 .head { display:flex; gap:8px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line); font-size:11px; color:var(--dim); flex-wrap:wrap; }
 .head select { background:var(--input); color:var(--hi); border:1px solid var(--line); border-radius:4px; font:inherit; font-size:11px; }
 .notes { padding:4px 10px; font-size:11px; color:var(--dim); border-bottom:1px dashed var(--line); }
+.more { display:block; margin:8px auto; }
+.hint { padding:5px 10px; color:var(--dim); font-size:11px; }
+.l1:focus-visible { outline:1px solid var(--focus); outline-offset:-1px; }
 .empty { color:var(--dim); text-align:center; padding:20px 0; }
 `;

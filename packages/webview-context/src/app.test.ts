@@ -336,6 +336,106 @@ describe('catalog view', () => {
     expect(qa('.row')).toHaveLength(0);
   });
 
+  test('caps "Everything else" at 200 rows and Show more adds 200 per click', async () => {
+    const many = Array.from({ length: 4000 }, (_, i) => unit({ id: `plugin:p${String(i).padStart(4, '0')}@mk`, kind: 'plugin', name: `p${String(i).padStart(4, '0')}`, installed: false, segments: {}, effective: null }));
+    await show(dataMsg({ units: many }));
+    await click('[data-chip="state:not-installed"]');
+    expect(qa('.row')).toHaveLength(200);
+    expect(text('.more')).toBe('Show more (3800)');
+    await click('.more');
+    expect(qa('.row')).toHaveLength(400);
+    expect(text('.more')).toBe('Show more (3600)');
+    await type('p0 is:active,inactive,not-installed');
+    expect(qa('.row')).toHaveLength(200);
+    expect(q('.more')).not.toBeNull();
+    await type('p0000 is:active,inactive,not-installed');
+    expect(qa('.row')).toHaveLength(1);
+    await type('is:active,inactive,not-installed');
+    expect(qa('.row')).toHaveLength(200);
+  });
+
+  test('cap resets when the sort changes', async () => {
+    const many = Array.from({ length: 300 }, (_, i) => unit({ id: `plugin:p${String(i).padStart(3, '0')}@mk`, kind: 'plugin', name: `p${String(i).padStart(3, '0')}` }));
+    await show(dataMsg({ units: many }));
+    await click('.more');
+    expect(qa('.row')).toHaveLength(300);
+    await click('.sortb');
+    await click('.sortmenu [data-sort="cost"]');
+    expect(qa('.row')).toHaveLength(200);
+  });
+
+  test('pickers list at most 50 options before typing, with a hint', async () => {
+    const many = Array.from({ length: 4000 }, (_, i) => unit({ id: `plugin:p${String(i).padStart(4, '0')}@mk`, kind: 'plugin', name: `p${String(i).padStart(4, '0')}` }));
+    await show(dataMsg({ units: many }));
+    await click('[data-picker="plugin"]');
+    expect(qa('.picker .opt')).toHaveLength(50);
+    expect(text('.picker .hint')).toBe('3950 more… type to filter');
+    const input = el('.picker input');
+    if (!(input instanceof HTMLInputElement)) throw new Error('no input');
+    input.value = 'p0001';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await view.updateComplete;
+    expect(qa('.picker .opt')).toHaveLength(1);
+    expect(q('.picker .hint')).toBeNull();
+  });
+
+  test('a host ui echo does not overwrite the line while a line post is pending', async () => {
+    vi.useFakeTimers();
+    await show(dataMsg());
+    await type('abc');
+    view.receive({ type: 'ui', ui: { line: 'ab', sort: 'cost', favoritesOpen: false, expanded: null } });
+    await view.updateComplete;
+    expect(el('input.q')).toHaveProperty('value', 'abc');
+    expect(text('.sortb')).toBe('⇅ Context cost ▾');
+    vi.advanceTimersByTime(150);
+    expect(lastUi()?.ui.line).toBe('abc');
+    expect(lastUi()?.ui.sort).toBe('cost');
+    view.receive({ type: 'ui', ui: { line: 'zz', sort: null, favoritesOpen: true, expanded: null } });
+    await view.updateComplete;
+    expect(el('input.q')).toHaveProperty('value', 'zz');
+  });
+
+  test('a host ui echo does not overwrite the line while the input has focus', async () => {
+    await show(dataMsg());
+    await type('abc');
+    vi.useFakeTimers();
+    el('input.q').focus();
+    await show({ type: 'ui', ui: { line: 'ab', sort: null, favoritesOpen: true, expanded: null } });
+    expect(el('input.q')).toHaveProperty('value', 'abc');
+  });
+
+  test('toggling chips back to the default states leaves no is: in the line', async () => {
+    await show(dataMsg());
+    await click('[data-chip="state:active"]');
+    expect(lastUi()?.ui.line).toBe('is:inactive');
+    await click('[data-chip="state:active"]');
+    expect(lastUi()?.ui.line).toBe('');
+    expect(el('input.q')).toHaveProperty('value', '');
+  });
+
+  test('row line is a keyboard button: Enter and Space toggle expand', async () => {
+    await show(dataMsg());
+    const l1 = el('.row[data-id="plugin:caveman@mk"] .l1');
+    expect(l1.getAttribute('tabindex')).toBe('0');
+    expect(l1.getAttribute('role')).toBe('button');
+    expect(l1.getAttribute('aria-expanded')).toBe('false');
+    l1.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await view.updateComplete;
+    expect(lastUi()?.ui.expanded).toBe('plugin:caveman@mk');
+    expect(el('.row[data-id="plugin:caveman@mk"] .l1').getAttribute('aria-expanded')).toBe('true');
+    el('.row[data-id="plugin:caveman@mk"] .l1').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    await view.updateComplete;
+    expect(lastUi()?.ui.expanded).toBeNull();
+  });
+
+  test('keys on inner buttons do not expand the row', async () => {
+    await show(dataMsg());
+    const star = el('.row[data-id="skill:own/user/pr"] .star');
+    star.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await view.updateComplete;
+    expect(sent.some((m) => m.type === 'ui')).toBe(false);
+  });
+
   test('styles use no inline style attributes in the DOM', async () => {
     await show(dataMsg());
     expect(qa('[style]')).toHaveLength(0);
