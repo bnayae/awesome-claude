@@ -1,7 +1,7 @@
 import type { Agent } from '@fleet/model';
 import { EMPTY_FLEET } from '@fleet/model';
 import { describe, expect, test } from 'vitest';
-import { computeExtras, ExtrasCache, publicRegistries, Registries, Registry, SafeCaller, watchSources, withSources } from './registry.js';
+import { composeView, computeExtras, ExtrasCache, publicRegistries, Registries, Registry, SafeCaller, watchSources, withSources } from './registry.js';
 
 const agent = (id: string, over: Partial<Agent> = {}): Agent => ({
   id, kind: 'session', sessionId: id, name: id, repo: { name: 'api', root: '/r/api' }, place: { kind: 'branch', name: 'main', path: '/r/api' },
@@ -165,16 +165,39 @@ describe('the service as a source (follow-up)', () => {
   const noop = { dispose: () => undefined };
   const apiAgent = (id: string) => ({ id, kind: 'session' as const, sessionId: id, name: id, repo: { name: 'r', root: '/r' }, place: { kind: 'branch' as const, name: 'm', path: '/r' }, startedAt: 0, lastStepAt: 0, toolCalls: 0, errors: 0, recentSteps: [] });
 
-  test('built-in sources keep ids, add-on sources are prefixed; meta comes from the state', () => {
+  test('the service source passes the service agents through untouched; add-on agents are prefixed', () => {
     const reg = new Registries();
-    reg.agentSources.register({ id: 'fleet.service', agents: () => [apiAgent('s1')], onDidChange: () => noop });
+    reg.agentSources.register({ id: 'fleet.service', agents: () => [], onDidChange: () => noop });
     reg.agentSources.register({ id: 'x.src', agents: () => [apiAgent('a')], onDidChange: () => noop });
-    const meta = { ...EMPTY_FLEET, today: { day: 'd', shipped: 2, failed: 0, agentMs: 0 }, agents: { stale: agent('stale') } };
+    const s1 = { ...agent('s1'), turnStartedAt: 5, activity: [1, 2] };
+    const meta = { ...EMPTY_FLEET, today: { day: 'd', shipped: 2, failed: 0, agentMs: 0 }, agents: { s1 } };
     const s = withSources(meta, reg, new SafeCaller(log));
     expect(Object.keys(s.agents).sort()).toEqual(['s1', 'x.src:a']);
+    expect(s.agents['s1']).toBe(s1);
     expect(s.today.shipped).toBe(2);
     expect(reg.isSourceAgent('s1')).toBe(false);
     expect(reg.isSourceAgent('x.src:a')).toBe(true);
+  });
+
+  test('built-in sources are not watched (Fleet core follows the connection itself), add-on sources are', () => {
+    const reg = new Registries();
+    let fireService: () => void = () => undefined;
+    let fireAddon: () => void = () => undefined;
+    reg.agentSources.register({ id: 'fleet.service', agents: () => [], onDidChange: (l) => { fireService = l; return noop; } });
+    reg.agentSources.register({ id: 'x.src', agents: () => [], onDidChange: (l) => { fireAddon = l; return noop; } });
+    let heard = 0;
+    const w = watchSources(reg, () => { heard += 1; });
+    fireService();
+    fireAddon();
+    expect(heard).toBe(1);
+    w.dispose();
+  });
+
+  test('with no service state yet, add-on agents still make a view', () => {
+    const reg = new Registries();
+    reg.agentSources.register({ id: 'x.src', agents: () => [apiAgent('a')], onDidChange: () => noop });
+    expect(Object.keys(composeView(undefined, reg, new SafeCaller(log))?.agents ?? {})).toEqual(['x.src:a']);
+    expect(composeView(undefined, new Registries(), new SafeCaller(log))).toBeUndefined();
   });
 
   test('without the service source, add-on agents still show', () => {

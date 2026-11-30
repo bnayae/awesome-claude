@@ -1,5 +1,8 @@
 import type { AgentAction, AgentSource, AvatarProvider, BadgeStatProvider, Disposable, Registry as ApiRegistry, SessionOpener } from '@fleet/api';
-import { parseAgent, type Agent, type BadgeStats, type FleetState } from '@fleet/model';
+import { EMPTY_FLEET, parseAgent, type Agent, type BadgeStats, type FleetState } from '@fleet/model';
+
+/** Fleet's own agent source: the fleet service. */
+export const SERVICE_SOURCE = 'fleet.service';
 
 /** A list of add-on items keyed by `id`. No `vscode` import, so it is unit-tested with vitest. */
 export class Registry<T extends { readonly id: string }> implements ApiRegistry<T> {
@@ -169,12 +172,15 @@ export function computeExtras(state: FleetState, registries: Registries, badge: 
 
 /**
  * The agents of every registered source on top of `meta` (history, today, kinds come from the service).
- * Built-in sources (`fleet.` ids, such as `fleet.service`) keep their agent ids; add-on sources get
- * `<sourceId>:` in front, so ids never clash.
+ * `fleet.service` is Fleet's own source: while it is registered, the service's agents pass through as
+ * they are, on an internal typed path (no parsing, no lost fields). Add-on sources are parsed and get
+ * `<sourceId>:` in front of their ids, so ids never clash.
  */
 export function withSources(meta: FleetState, registries: Registries, safe: SafeCaller): FleetState {
-  const extra: Record<string, Agent> = {};
-  for (const source of registries.agentSources.list()) {
+  const sources = registries.agentSources.list();
+  const agents: Record<string, Agent> = sources.some((s) => s.id === SERVICE_SOURCE) ? { ...meta.agents } : {};
+  for (const source of sources) {
+    if (source.id.startsWith('fleet.')) continue;
     const list: unknown = safe.call(source.id, () => source.agents(), []);
     if (!Array.isArray(list)) {
       safe.warn(source.id, 'agents() did not return an array');
@@ -186,22 +192,25 @@ export function withSources(meta: FleetState, registries: Registries, safe: Safe
         safe.warn(source.id, 'an agent was missing a required field and was skipped');
         continue;
       }
-      if (source.id.startsWith('fleet.')) {
-        extra[agent.id] = agent;
-      } else {
-        const id = `${source.id}:${agent.id}`;
-        extra[id] = { ...agent, id, sessionId: `${source.id}:${agent.sessionId}` };
-      }
+      const id = `${source.id}:${agent.id}`;
+      agents[id] = { ...agent, id, sessionId: `${source.id}:${agent.sessionId}` };
     }
   }
-  return { ...meta, agents: extra };
+  return { ...meta, agents };
+}
+
+/** The view state, or undefined while there is nothing at all: no service state and no add-on agents. */
+export function composeView(base: FleetState | undefined, registries: Registries, safe: SafeCaller): FleetState | undefined {
+  const state = withSources(base ?? EMPTY_FLEET, registries, safe);
+  return base === undefined && Object.keys(state.agents).length === 0 ? undefined : state;
 }
 
 /** Calls `onChange` when any registered source says its agents changed (spec 8 AgentSource.onDidChange). */
 export function watchSources(registries: Registries, onChange: () => void): Disposable {
   const subs = new Map<AgentSource, Disposable>();
   const sync = (): void => {
-    const current = new Set(registries.agentSources.list());
+    // Built-in sources are followed by Fleet core directly; watching them too would redraw twice.
+    const current = new Set(registries.agentSources.list().filter((s) => !s.id.startsWith('fleet.')));
     for (const [source, sub] of subs) {
       if (!current.has(source)) {
         sub.dispose();

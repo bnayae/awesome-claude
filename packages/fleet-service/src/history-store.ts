@@ -14,6 +14,16 @@ export function loadHistory(home: string, log: (line: string) => void): { histor
   return { history, writable };
 }
 
+/**
+ * The history row needs state, name, repository, reason, and run time (spec 6.5), plus the folder and
+ * session id to open it again. What a person typed or was asked (questions, steps with command text)
+ * stays in memory only.
+ */
+function forDisk(agent: Agent): Agent {
+  const { question: _q, waitingSince: _w, currentStep: _c, ...kept } = agent;
+  return { ...kept, recentSteps: [], activity: [] };
+}
+
 export function saveHistory(home: string, history: readonly Agent[]): void {
-  saveVersioned(home, SPEC, { history: history.slice(0, LIMIT) });
+  saveVersioned(home, SPEC, { history: history.slice(0, LIMIT).map(forDisk) });
 }

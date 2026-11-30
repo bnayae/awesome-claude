@@ -23,7 +23,9 @@ afterEach(() => {
 test('round trip, newest first, mode 0600', () => {
   saveHistory(home, [ended('b'), ended('a')]);
   expect(statSync(file()).mode & 0o777).toBe(0o600);
-  expect(loadHistory(home, log)).toEqual({ history: [ended('b'), ended('a')], writable: true });
+  // Step text is not saved (see the privacy test below), so the round trip drops it.
+  const saved = (id: string): Agent => ({ ...ended(id), recentSteps: [] });
+  expect(loadHistory(home, log)).toEqual({ history: [saved('b'), saved('a')], writable: true });
 });
 
 test('at most 50 entries are kept', () => {
@@ -42,4 +44,12 @@ test('corrupt file: .bad copy, empty; malformed entries dropped', () => {
 test('a newer version is never overwritten', () => {
   writeFileSync(file(), JSON.stringify({ version: HISTORY_VERSION + 1, history: [] }));
   expect(loadHistory(home, log).writable).toBe(false);
+});
+
+test('what a person typed or was asked is not written to disk', () => {
+  saveHistory(home, [{ ...ended('a'), question: 'Allow Bash: export TOKEN=abc?', waitingSince: 1, currentStep: 'Bash: curl -H secret', recentSteps: ['Bash: echo secret'] }]);
+  const text = readFileSync(file(), 'utf8');
+  expect(text).not.toContain('secret');
+  expect(text).not.toContain('TOKEN');
+  expect(loadHistory(home, log).history[0]).toMatchObject({ id: 'a', recentSteps: [] });
 });

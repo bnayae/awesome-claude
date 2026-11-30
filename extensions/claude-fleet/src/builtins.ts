@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import { chatTarget } from './chat-target.js';
 import { openInChat, openInTerminal } from './openers.js';
 import type { FleetCore } from './core.js';
+import { SERVICE_SOURCE } from './registry.js';
 
 function openFolders(): string[] {
   return (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === 'file').map((f) => f.uri.fsPath);
@@ -17,8 +18,9 @@ export function registerBuiltins(core: FleetCore, togglePin: (agentId: string) =
   const { registries, connection } = core;
   return [
     // The fleet service is the first agent source (spec 8); its agents keep their session ids.
+    // Composition reads them from the connection on a typed path (registry.ts withSources).
     registries.agentSources.register({
-      id: 'fleet.service',
+      id: SERVICE_SOURCE,
       agents: () => Object.values(connection.state?.agents ?? {}),
       onDidChange: (listener) => connection.onDidChange(listener),
     }),
