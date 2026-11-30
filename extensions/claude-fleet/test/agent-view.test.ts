@@ -12,6 +12,11 @@ function isTestApi(value: unknown): value is TestApi {
   return typeof value === 'object' && value !== null && 'statusBarTexts' in value && typeof value.statusBarTexts === 'function' && 'connected' in value && typeof value.connected === 'function';
 }
 
+/** The internal probe lives under `_test` on the public API object. */
+function probeOf(exports: unknown): unknown {
+  return typeof exports === 'object' && exports !== null && '_test' in exports ? exports._test : undefined;
+}
+
 async function serviceUp(): Promise<boolean> {
   try {
     const info = serviceInfo();
@@ -51,8 +56,9 @@ suite('agent view', function () {
   suiteSetup(async () => {
     const ext = vscode.extensions.getExtension('fleet-placeholder.claude-fleet');
     const exports: unknown = await ext?.activate();
-    assert.ok(isTestApi(exports), 'activate() returns the status bar probe');
-    api = exports;
+    const probe = probeOf(exports);
+    assert.ok(isTestApi(probe), 'activate() returns the status bar probe under _test');
+    api = probe;
     // The previous suite stopped the service: wait for the restarted one and the extension's reconnect.
     const deadline = Date.now() + 15_000;
     while (!(api.connected() && (await serviceUp()))) {

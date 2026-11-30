@@ -1,8 +1,10 @@
-import { DEFAULT_STATE_SETTINGS, deriveState, type StateSettings } from '@fleet/model';
+import { DEFAULT_STATE_SETTINGS, deriveState, EMPTY_FLEET, type Agent, type StateSettings } from '@fleet/model';
 import type { KeyAction } from '@fleet/webview-agent-view';
 import * as vscode from 'vscode';
 import { AgentViewPanel, type PanelDeps } from './agent-view-panel.js';
-import { openChat } from './openers.js';
+import type { FleetApi } from '@fleet/api';
+import { registerBuiltins } from './builtins.js';
+import { FleetCore } from './core.js';
 import { FleetConnection } from './service.js';
 import { FleetStatusBar } from './status-bar.js';
 import { UiStore } from './ui-store.js';
@@ -26,24 +28,28 @@ function stateSettings(): StateSettings {
   return { ...DEFAULT_STATE_SETTINGS, quietAfterMs: Math.max(5, seconds) * 1000 };
 }
 
-/** Internal probe for the extension tests. The public, versioned API arrives in M3 (spec 8). */
+/** Internal probe for the extension tests, under `_test` on the API object. Not part of the public API. */
 export interface FleetTestProbe {
   readonly statusBarTexts: () => readonly string[];
   readonly connected: () => boolean;
+  readonly extrasFor: (agentId: string) => { actions: readonly { id: string }[]; avatar: string | undefined };
+  readonly addAgent: (id: string) => void;
 }
 
-export function activate(context: vscode.ExtensionContext): FleetTestProbe {
+export function activate(context: vscode.ExtensionContext): FleetApi & { readonly _test: FleetTestProbe } {
   const output = vscode.window.createOutputChannel('Fleet');
   const log = (line: string): void => {
     output.appendLine(line);
   };
   const serviceScript = context.asAbsolutePath('dist/fleet-service.cjs');
   const connection = new FleetConnection(serviceScript, log);
-  const statusBar = new FleetStatusBar(connection, stateSettings);
+  const core = new FleetCore(connection, log);
+  const statusBar = new FleetStatusBar(core, stateSettings);
   const deps: PanelDeps = {
     extensionUri: context.extensionUri,
     serviceScript,
     status: connection,
+    core,
     ui: new UiStore(context.workspaceState),
     global: context.globalState,
     readyAcknowledged: context.globalState.get<boolean>('fleet.setup.readyShown') === true,
@@ -76,13 +82,8 @@ export function activate(context: vscode.ExtensionContext): FleetTestProbe {
       if (waiting !== undefined) panel.focusAgent(waiting.id);
     }),
     vscode.commands.registerCommand('fleet.openChat', async (sessionId: unknown) => {
-      const state = connection.state;
-      const session = typeof sessionId === 'string' ? (state?.agents[sessionId] ?? state?.history.find((a) => a.id === sessionId)) : undefined;
-      if (session === undefined) {
-        void vscode.window.showWarningMessage('Fleet: that session is not known any more.');
-        return;
-      }
-      await openChat(session);
+      const opened = typeof sessionId === 'string' && (await core.openChat(sessionId));
+      if (!opened) void vscode.window.showWarningMessage('Fleet: that session is not known any more.');
     }),
     ...KEY_COMMANDS.map(([command, action]) =>
       vscode.commands.registerCommand(command, () => {
@@ -97,8 +98,27 @@ export function activate(context: vscode.ExtensionContext): FleetTestProbe {
     }),
     { dispose: () => { AgentViewPanel.open?.dispose(); } },
   );
+  context.subscriptions.push(core, ...registerBuiltins(core.registries, connection));
   void connection.start();
-  return { statusBarTexts: () => statusBar.texts(), connected: () => connection.connected };
+
+  // Test probe: a fake agent source, and the extras the view would get for one of its agents.
+  const testAgents: Agent[] = [];
+  const probe: FleetTestProbe = {
+    statusBarTexts: () => statusBar.texts(),
+    connected: () => connection.connected,
+    extrasFor: (agentId) => {
+      const state = core.viewState() ?? { ...EMPTY_FLEET };
+      const withTest = { ...state, agents: { ...state.agents, ...Object.fromEntries(testAgents.map((a) => [`fleet.test:${a.id}`, { ...a, id: `fleet.test:${a.id}` }])) } };
+      const extras = core.extras(withTest, core.badge() ?? { shipped: 0, successPercent: null, streak: 0, agentMs: 0 });
+      const id = `fleet.test:${agentId}`;
+      return { actions: extras.actions[id] ?? [], avatar: extras.avatars[id] };
+    },
+    addAgent: (id) => {
+      const now = Date.now();
+      testAgents.push({ id, kind: 'subagent', sessionId: id, name: 'Explore', agentType: 'Explore', repo: { name: 'test', root: '/tmp' }, place: { kind: 'branch', name: '', path: '/tmp' }, startedAt: now, lastStepAt: now, toolCalls: 0, errors: 0, recentSteps: [], activity: [] });
+    },
+  };
+  return { ...core.api(), _test: probe };
 }
 
 /** Writes the running agents to the output channel. A plain view until the agent view (M2). */

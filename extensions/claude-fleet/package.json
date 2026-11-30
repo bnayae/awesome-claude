@@ -25,6 +25,7 @@
     "test": "vscode-test"
   },
   "devDependencies": {
+    "@fleet/api": "workspace:*",
     "@fleet/claude-cli": "workspace:*",
     "@fleet/fleet-service": "workspace:*",
     "@fleet/model": "workspace:*",

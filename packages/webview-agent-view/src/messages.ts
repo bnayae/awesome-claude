@@ -1,4 +1,4 @@
-import { isFleetState, isRecord, num, str, type FleetState, type Grouping, type Order, type ViewMode } from '@fleet/model';
+import { isFleetState, isRecord, num, str, type BadgeStats, type FleetState, type Grouping, type Order, type ViewMode } from '@fleet/model';
 
 export type PartState = 'missing' | 'disabled' | 'outdated' | 'ready' | 'unknown';
 /** Same shape as `SetupState` in `@fleet/claude-cli` (kept here so the webview has no Node imports). */
@@ -13,6 +13,17 @@ const KEY_ACTIONS: Readonly<Record<KeyAction, true>> = { next: true, prev: true,
 function isKeyAction(value: string): value is KeyAction {
   return Object.hasOwn(KEY_ACTIONS, value);
 }
+
+/** What add-ons contribute, computed by the extension from the public API registries (spec 8). */
+export interface Extras {
+  readonly actions: Readonly<Record<string, readonly { readonly id: string; readonly label: string; readonly danger: boolean }[]>>;
+  /** Openers other than the default, shown as "Open in <label>". */
+  readonly openers: Readonly<Record<string, readonly { readonly id: string; readonly label: string }[]>>;
+  readonly avatars: Readonly<Record<string, string>>;
+  readonly stats: readonly { readonly label: string; readonly value: string }[];
+}
+
+export const NO_EXTRAS: Extras = { actions: {}, openers: {}, avatars: {}, stats: [] };
 
 /** Header choices and open/pinned ribbons. The host stores them per window (spec 6.3). */
 export interface UiState {
@@ -43,6 +54,9 @@ export type HostMessage =
       readonly setupCommands: readonly string[];
       /** `fleet.quietAfterSeconds`, in ms, so the view and the status bar agree. */
       readonly quietAfterMs: number;
+      /** The badge card's numbers (spec 6.5). */
+      readonly badge: BadgeStats | null;
+      readonly extras: Extras;
     }
   | { readonly type: 'ui'; readonly ui: UiState }
   | { readonly type: 'permission'; readonly requestId: string; readonly sessionId: string; readonly question: string; readonly detail: string }
@@ -59,11 +73,64 @@ export type ViewMessage =
   | { readonly type: 'ui'; readonly ui: UiState }
   | { readonly type: 'setup-install' }
   | { readonly type: 'setup-hide' }
-  | { readonly type: 'copy'; readonly text: string };
+  | { readonly type: 'copy'; readonly text: string }
+  | { readonly type: 'action'; readonly agentId: string; readonly actionId: string }
+  | { readonly type: 'open-with'; readonly agentId: string; readonly openerId: string };
 
 const PARTS: ReadonlySet<string> = new Set(['missing', 'disabled', 'outdated', 'ready', 'unknown']);
 function isSetup(value: unknown): value is SetupState {
   return isRecord(value) && ['extension', 'reporter', 'mod'].every((k) => PARTS.has(str(value, k) ?? ''));
+}
+
+function parseBadge(value: unknown): BadgeStats | null {
+  if (!isRecord(value)) return null;
+  const shipped = num(value, 'shipped');
+  const streak = num(value, 'streak');
+  const agentMs = num(value, 'agentMs');
+  const success = value['successPercent'];
+  if (shipped === undefined || streak === undefined || agentMs === undefined || (success !== null && typeof success !== 'number')) return null;
+  const fastestMs = num(value, 'fastestMs');
+  const tokens = num(value, 'tokens');
+  return { shipped, streak, agentMs, successPercent: success, ...(fastestMs === undefined ? {} : { fastestMs }), ...(tokens === undefined ? {} : { tokens }) };
+}
+
+function recordOfLists<T>(value: unknown, item: (v: unknown) => T | null): Record<string, T[]> {
+  const out: Record<string, T[]> = {};
+  if (!isRecord(value)) return out;
+  for (const [key, list] of Object.entries(value)) {
+    if (!Array.isArray(list)) continue;
+    out[key] = list.map(item).filter((x): x is T => x !== null);
+  }
+  return out;
+}
+
+function parseExtras(value: unknown): Extras {
+  if (!isRecord(value)) return NO_EXTRAS;
+  const actions = recordOfLists(value['actions'], (v) => {
+    if (!isRecord(v)) return null;
+    const id = str(v, 'id');
+    const label = str(v, 'label');
+    return id === undefined || label === undefined ? null : { id, label, danger: v['danger'] === true };
+  });
+  const openers = recordOfLists(value['openers'], (v) => {
+    if (!isRecord(v)) return null;
+    const id = str(v, 'id');
+    const label = str(v, 'label');
+    return id === undefined || label === undefined ? null : { id, label };
+  });
+  const avatars: Record<string, string> = {};
+  const rawAvatars = value['avatars'];
+  if (isRecord(rawAvatars)) for (const [k, v] of Object.entries(rawAvatars)) if (typeof v === 'string') avatars[k] = v;
+  const rawStats = value['stats'];
+  const stats = Array.isArray(rawStats)
+    ? rawStats.flatMap((s) => {
+        if (!isRecord(s)) return [];
+        const label = str(s, 'label');
+        const v = str(s, 'value');
+        return label === undefined || v === undefined ? [] : [{ label, value: v }];
+      })
+    : [];
+  return { actions, openers, avatars, stats };
 }
 
 function strings(value: unknown): string[] | null {
@@ -108,6 +175,8 @@ export function parseHostMessage(json: unknown): HostMessage | null {
         readyAcknowledged: json['readyAcknowledged'] === true,
         setupCommands: strings(json['setupCommands']) ?? [],
         quietAfterMs: num(json, 'quietAfterMs') ?? 25_000,
+        badge: parseBadge(json['badge']),
+        extras: parseExtras(json['extras']),
       };
     }
     case 'ui': {
@@ -166,6 +235,16 @@ export function parseViewMessage(json: unknown): ViewMessage | null {
     case 'ui': {
       const ui = parseUi(json['ui']);
       return ui === null ? null : { type: 'ui', ui };
+    }
+    case 'action': {
+      const agentId = str(json, 'agentId');
+      const actionId = str(json, 'actionId');
+      return agentId === undefined || actionId === undefined ? null : { type: 'action', agentId, actionId };
+    }
+    case 'open-with': {
+      const agentId = str(json, 'agentId');
+      const openerId = str(json, 'openerId');
+      return agentId === undefined || openerId === undefined ? null : { type: 'open-with', agentId, openerId };
     }
     case 'copy': {
       const text = str(json, 'text');

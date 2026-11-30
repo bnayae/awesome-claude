@@ -224,6 +224,9 @@ importers:
 
   extensions/claude-fleet:
     devDependencies:
+      '@fleet/api':
+        specifier: workspace:*
+        version: link:../../packages/api
       '@fleet/claude-cli':
         specifier: workspace:*
         version: link:../../packages/claude-cli
