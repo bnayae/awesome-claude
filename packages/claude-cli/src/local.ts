@@ -12,18 +12,20 @@ export function settingsPath(home: string, repo: string, scope: ScopeName): stri
   return join(repo, '.claude', scope === 'project' ? 'settings.json' : 'settings.local.json');
 }
 
-function readText(path: string): string | undefined {
+/** Missing file gives undefined. Any other read error (such as EACCES) gives the Error. */
+function readText(path: string): string | Error | undefined {
   try {
     return readFileSync(path, 'utf8');
-  } catch {
-    return undefined;
+  } catch (e) {
+    if (e instanceof Error && 'code' in e && e.code === 'ENOENT') return undefined;
+    return e instanceof Error ? e : new Error(String(e));
   }
 }
 
 /** Reads a JSON object. A missing file gives undefined; a file that does not parse to an object gives an Error. */
 function readJsonObject(path: string): JsonRecord | Error | undefined {
   const text = readText(path);
-  if (text === undefined) return undefined;
+  if (text === undefined || text instanceof Error) return text;
   try {
     const parsed: unknown = JSON.parse(text);
     return isRecord(parsed) ? parsed : new Error(`${path} is not a JSON object`);
@@ -65,18 +67,29 @@ export function readScopeSettings(home: string, repo: string | null): Record<Sco
   };
 }
 
-/** Reads `key: value` lines between the leading `---` lines. No YAML: quotes are stripped, nothing else. */
+/** Reads `key: value` lines between the leading `---` lines. No YAML: quotes are stripped and `|` or `>` blocks are read. */
 function frontmatter(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   const lines = text.split(/\r?\n/);
   if (lines[0]?.trim() !== '---') return out;
-  for (const line of lines.slice(1)) {
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i] ?? '';
     if (line.trim() === '---') break;
     const match = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(line);
     const key = match?.[1];
     const raw = match?.[2]?.trim();
     if (key === undefined || raw === undefined) continue;
-    out[key] = /^(["']).*\1$/.test(raw) && raw.length >= 2 ? raw.slice(1, -1) : raw;
+    const block = /^([|>])[+-]?$/.exec(raw)?.[1];
+    if (block === undefined) {
+      out[key] = /^(["']).*\1$/.test(raw) && raw.length >= 2 ? raw.slice(1, -1) : raw;
+      continue;
+    }
+    const body: string[] = [];
+    while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1] ?? '')) {
+      i++;
+      body.push((lines[i] ?? '').trim());
+    }
+    out[key] = body.join(block === '|' ? '\n' : ' ');
   }
   return out;
 }
@@ -91,7 +104,7 @@ function listDir(path: string): string[] {
 
 function item(file: string, fallbackName: string, scope: OwnItem['scope']): OwnItem | undefined {
   const text = readText(file);
-  if (text === undefined) return undefined;
+  if (typeof text !== 'string') return undefined;
   const meta = frontmatter(text);
   const name = meta['name'];
   return { name: name === undefined || name === '' ? fallbackName : name, description: meta['description'] ?? '', scope, path: file };

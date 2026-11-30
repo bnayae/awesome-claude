@@ -22,7 +22,7 @@ const DETAILS: PluginDetails = {
 
 function sources(over: Partial<Sources> = {}): Sources {
   const scopes: Record<ScopeName, ScopeSettings | null> = { user: EMPTY, project: EMPTY, local: EMPTY };
-  return { installed: [], available: [], details: {}, scopes, ownSkills: [], ownAgents: [], ownMcp: [], favorites: [], ...over };
+  return { installed: [], available: [], details: {}, scopes, ownSkills: [], ownAgents: [], ownMcp: [], disabledMcp: [], favorites: [], ...over };
 }
 
 function find(units: Unit[], id: string): Unit {
@@ -110,9 +110,18 @@ describe('buildUnits', () => {
     expect(find(units, 'agent:superpowers/code-reviewer')).toMatchObject({ switchable: 'plugin-only', cost: 110, usageKey: 'agent:superpowers:code-reviewer' });
   });
 
-  it('plugin MCP servers come from the installed rows and read-only', () => {
-    const units = buildUnits(sources({ installed: [row({ id: 'postman@m', mcpServers: ['postman'] })] }), 'per-entry');
-    expect(find(units, 'mcp:postman/postman')).toMatchObject({ switchable: 'plugin-only', plugin: 'postman', usageKey: 'mcp:plugin_postman_postman' });
+  it('plugin MCP servers are read-only, and follow disabledMcp for the repo', () => {
+    const rows = [row({ id: 'postman@m', mcpServers: ['postman', 'other'] })];
+    const scopes = { user: { ...EMPTY, enabledPlugins: { 'postman@m': true } }, project: EMPTY, local: EMPTY };
+    const units = buildUnits(sources({ installed: rows, scopes, disabledMcp: ['plugin:postman:postman'] }), 'per-entry');
+    expect(find(units, 'mcp:postman/postman')).toMatchObject({ switchable: 'read-only', readOnlyReason: 'switch it in Claude Code with /mcp (M5)', plugin: 'postman', usageKey: 'mcp:plugin_postman_postman', segments: { project: 'off' }, effective: false });
+    expect(find(units, 'mcp:postman/other')).toMatchObject({ segments: { project: 'on' }, effective: true });
+  });
+
+  it('plugin MCP servers have no segment without a repo and follow the plugin', () => {
+    const scopes = { user: { ...EMPTY, enabledPlugins: { 'postman@m': true } }, project: null, local: null };
+    const units = buildUnits(sources({ installed: [row({ id: 'postman@m', mcpServers: ['postman'] })], scopes }), 'per-entry');
+    expect(find(units, 'mcp:postman/postman')).toMatchObject({ segments: {}, effective: true, switchable: 'read-only' });
   });
 
   it('not-installed plugin has no parts', () => {

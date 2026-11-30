@@ -31,6 +31,8 @@ export interface Sources {
   readonly ownSkills: readonly OwnItem[];
   readonly ownAgents: readonly OwnItem[];
   readonly ownMcp: readonly McpEntry[];
+  /** Server names turned off for the repository, as `disabledMcp` returns them (plugin servers are `plugin:<plugin>:<server>`). */
+  readonly disabledMcp: readonly string[];
   /** Unit ids. */
   readonly favorites: readonly string[];
 }
@@ -75,14 +77,16 @@ interface Draft {
   readonly cost?: number;
   readonly installCount?: number;
   readonly addedAt?: string;
+  /** Segments to compute `effective` from when the unit's own segments are empty. */
+  readonly effectiveFrom?: Partial<Record<ScopeName, Seg>>;
 }
 
 function unit(draft: Draft, sources: Sources, merge: Merge): Unit {
-  const { description, ...rest } = draft;
+  const { description, effectiveFrom, ...rest } = draft;
   return {
     ...rest,
     description: description ?? '',
-    effective: effectiveState(draft.segments, merge),
+    effective: effectiveState(effectiveFrom ?? draft.segments, merge),
     usageKey: usageKeyFor(draft),
     favorite: sources.favorites.includes(draft.id),
   };
@@ -161,8 +165,11 @@ function pluginUnits(sources: Sources, merge: Merge): Unit[] {
         merge,
       ),
     );
+    const hasRepo = sources.scopes.project !== null;
     const part = (kind: 'skill' | 'agent' | 'mcp', partName: string): void => {
       const partCostValue = partCost(details, partName);
+      const mcpSegments: Partial<Record<ScopeName, Seg>> = hasRepo ? { project: sources.disabledMcp.includes(`plugin:${name}:${partName}`) ? 'off' : 'on' } : {};
+      const mcp = kind === 'mcp';
       out.push(
         unit(
           {
@@ -172,9 +179,11 @@ function pluginUnits(sources: Sources, merge: Merge): Unit[] {
             plugin: name,
             ...(marketplace === undefined ? {} : { marketplace }),
             installed: true,
-            segments,
-            switchable: 'plugin-only',
+            segments: mcp ? mcpSegments : segments,
+            switchable: mcp ? 'read-only' : 'plugin-only',
+            ...(mcp ? { readOnlyReason: MCP_REASON } : {}),
             ...(partCostValue === undefined ? {} : { cost: partCostValue }),
+            ...(mcp && !hasRepo ? { effectiveFrom: segments } : {}),
           },
           sources,
           merge,

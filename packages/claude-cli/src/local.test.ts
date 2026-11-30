@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -97,6 +97,29 @@ describe('own skills and agents', () => {
       ['helper', 'user', ''],
       ['code-reviewer', 'project', 'Reviews code'],
     ]);
+  });
+});
+
+describe('frontmatter block scalars', () => {
+  it('reads | and > descriptions from the indented lines', () => {
+    put(join(home, '.claude/skills/lit/SKILL.md'), '---\nname: lit\ndescription: |\n  line one\n  line two\nother: x\n---\n');
+    put(join(home, '.claude/skills/fold/SKILL.md'), '---\nname: fold\ndescription: >-\n  part one\n  part two\n---\n');
+    const byName = Object.fromEntries(listOwnSkills(home, null).map((i) => [i.name, i.description]));
+    expect(byName['lit']).toBe('line one\nline two');
+    expect(byName['fold']).toBe('part one part two');
+  });
+});
+
+describe('unreadable settings', () => {
+  it.skipIf(process.getuid?.() === 0)('a file that cannot be read gives error, not empty settings', () => {
+    const file = join(home, '.claude/settings.json');
+    put(file, '{}');
+    chmodSync(file, 0o000);
+    try {
+      expect(readScopeSettings(home, null).user?.error).toBeTypeOf('string');
+    } finally {
+      chmodSync(file, 0o600);
+    }
   });
 });
 
