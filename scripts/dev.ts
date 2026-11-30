@@ -107,7 +107,7 @@ async function main(): Promise<void> {
     fail(error instanceof Error ? error.message : String(error));
   }
   console.log('Dev window opening. After a rebuild, run "Developer: Reload Window" in it. Ctrl+C stops the watchers and the service.');
-  console.log(`To report a real Claude session to this dev service, run:\n  FLEET_HOME=${fleetHomeDir} claude --plugin-dir ${path.join(repoRoot, 'claude-plugins', 'fleet')}`);
+  console.log(`To report a real Claude session to this dev service, run:\n  FLEET_HOME=${fleetHomeDir} claude --plugin-dir ${path.join(repoRoot, 'claude-plugins', 'fleet')}\nThen type /fleet in that session to open the Fleet pane.`);
 }
 
 await main();
