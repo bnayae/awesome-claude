@@ -3,6 +3,7 @@ import type { SetupState } from '@fleet/claude-cli';
 import type { StateSettings } from '@fleet/model';
 import { parseViewMessage, type HostMessage, type KeyAction } from '@fleet/webview-agent-view';
 import * as vscode from 'vscode';
+import { HostQueue } from './host-queue.js';
 import { openChat } from './openers.js';
 import { installCommandLines, readSetup, runInstall } from './setup.js';
 import { FleetConnection } from './service.js';
@@ -60,6 +61,7 @@ export class AgentViewPanel implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
   private answering: FleetConnection | undefined;
   private ready = false;
+  private readonly queue = new HostQueue<HostMessage>();
   private timer: ReturnType<typeof setInterval> | undefined;
   /** A fresher setup than the service's, read right after an install (the service re-checks every minute). */
   private localSetup: SetupState | undefined;
@@ -84,6 +86,10 @@ export class AgentViewPanel implements vscode.Disposable {
       this.panel.onDidChangeViewState(() => {
         this.syncTimer();
       }),
+      deps.status.onMessage((m) => {
+        // The service's own setup is now newer than what this panel read itself.
+        if (m.type === 'setup') this.localSetup = undefined;
+      }),
       deps.status.onDidChange(() => {
         this.pushState();
       }),
@@ -93,6 +99,16 @@ export class AgentViewPanel implements vscode.Disposable {
     );
     this.syncAnswering();
     this.syncTimer();
+    // On a first start the service may not know the setup yet; read it here so the chip shows at once.
+    if (deps.status.setup === null) {
+      void readSetup().then(
+        (setup) => {
+          this.localSetup ??= setup;
+          this.pushState();
+        },
+        () => undefined,
+      );
+    }
   }
 
   /** Sends a key action (spec 6.8) from a VS Code command. */
@@ -113,8 +129,11 @@ export class AgentViewPanel implements vscode.Disposable {
     });
   }
 
+  /** Queues until the webview is ready, so a focus or open-setup sent at creation is not lost. */
   private post(message: HostMessage): void {
-    if (this.ready) void this.panel.webview.postMessage(message);
+    // State is sent fresh on `ready`; old state messages need no queue.
+    if (message.type === 'state' && !this.ready) return;
+    this.queue.send(message);
   }
 
   private pushState(): void {
@@ -131,7 +150,8 @@ export class AgentViewPanel implements vscode.Disposable {
       nowMs: Date.now(),
       setupHiddenAt: this.deps.global.get<SetupState>(HIDDEN_KEY) ?? null,
       readyAcknowledged: this.deps.readyAcknowledged,
-      setupCommands: installCommandLines(),
+      setupCommands: installCommandLines(setup?.reporter ?? 'missing'),
+      quietAfterMs: this.deps.settings().quietAfterMs,
     });
   }
 
@@ -166,6 +186,9 @@ export class AgentViewPanel implements vscode.Disposable {
     switch (message.type) {
       case 'ready':
         this.ready = true;
+        this.queue.ready((m) => {
+          void this.panel.webview.postMessage(m);
+        });
         this.post({ type: 'ui', ui: this.deps.ui.get() });
         this.pushState();
         break;
@@ -189,7 +212,7 @@ export class AgentViewPanel implements vscode.Disposable {
         break;
       case 'setup-install':
         // The click in the card is the consent (spec 5.5 step 7).
-        runInstall(this.deps.log);
+        runInstall((this.localSetup ?? this.deps.status.setup)?.reporter ?? 'missing', this.deps.log);
         this.watchSetup();
         break;
       case 'setup-hide': {

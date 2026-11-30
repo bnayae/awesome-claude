@@ -97,6 +97,8 @@ export class FleetConnection implements vscode.Disposable {
       this.log(`Fleet: ${String(Object.keys(message.state.agents).length)} agents running.`);
     } else if (message.type === 'state') {
       this.latest = { state: message.state, setup: this.latest?.setup ?? null };
+    } else if (message.type === 'setup') {
+      if (this.latest !== undefined) this.latest = { state: this.latest.state, setup: message.setup };
     } else {
       return;
     }

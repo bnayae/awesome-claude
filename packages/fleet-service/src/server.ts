@@ -33,6 +33,7 @@ export interface RunningServer {
 }
 
 const SETUP_EVERY_POLLS = 20;
+const SETUP_PARTS: readonly (keyof SetupState)[] = ['extension', 'reporter', 'mod'];
 const MAX_BODY = 1024 * 1024;
 /** Client messages are small (hello, answer). Larger frames close that client. */
 const MAX_CLIENT_MESSAGE = 64 * 1024;
@@ -169,17 +170,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const timer = setTimeout(() => {
         finish(undefined);
       }, options.permissionWaitMs);
+      // However it ends (answered, timed out, the hook went away, service stop), every view drops it.
       const finish = (behavior: Behavior | undefined): void => {
         clearTimeout(timer);
         pending.delete(requestId);
+        broadcast({ type: 'permission-cancel', requestId });
         done(behavior);
       };
       pending.set(requestId, finish);
-      // The hook process went away (the user answered in the session): withdraw the prompt from views.
+      // The hook process went away (the user answered in the session).
       void gone.then(() => {
-        if (!pending.has(requestId)) return;
-        finish(undefined);
-        broadcast({ type: 'permission-cancel', requestId });
+        if (pending.has(requestId)) finish(undefined);
       });
       broadcast({ type: 'permission', requestId, sessionId: event.sessionId, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, detail });
     });
@@ -283,7 +284,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   const refreshSetup = async (): Promise<void> => {
-    setup = computeSetup(await listPlugins(options.exec), options.pluginVersion ?? '0.0.1');
+    const next = computeSetup(await listPlugins(options.exec), options.pluginVersion ?? '0.0.1');
+    const changed = setup === null || SETUP_PARTS.some((k) => next[k] !== setup?.[k]);
+    setup = next;
+    if (changed) broadcast({ type: 'setup', setup });
   };
   const poll = async (): Promise<void> => {
     // Another service took over the file (a start race): stop, so clients reconnect to it.

@@ -19,6 +19,9 @@ describe('applyHookEvent', () => {
     expect(s.agents['s1']?.repo.name).toBe('api');
     expect(s.sources['s1']).toBe('hook');
   });
+  test('keeps the folder the session started in', () => {
+    expect(ev({ event: 'SessionStart', sessionId: 's1', cwd: '/r/api/sub' }).agents['s1']?.cwd).toBe('/r/api/sub');
+  });
   test('name falls back to the folder name', () => {
     expect(ev({ event: 'SessionStart', ...b }).agents['s1']?.name).toBe('api');
   });

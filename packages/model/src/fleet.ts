@@ -57,8 +57,8 @@ function baseName(p: string): string {
   return p.split(/[\\/]/).filter((part) => part !== '').at(-1) ?? p;
 }
 
-function newAgent(id: string, kind: Agent['kind'], sessionId: string, name: string, place: Place, now: number): Agent {
-  return { id, kind, sessionId, name, repo: place.repo, place: place.place, startedAt: now, lastStepAt: now, toolCalls: 0, errors: 0, recentSteps: [], activity: [] };
+function newAgent(id: string, kind: Agent['kind'], sessionId: string, name: string, place: Place, now: number, cwd?: string): Agent {
+  return { id, kind, sessionId, name, repo: place.repo, place: place.place, ...(cwd === undefined || cwd === '' ? {} : { cwd }), startedAt: now, lastStepAt: now, toolCalls: 0, errors: 0, recentSteps: [], activity: [] };
 }
 
 function withoutKey<T>(record: Readonly<Record<string, T>>, key: string): Record<string, T> {
@@ -86,7 +86,7 @@ function session(state: FleetState, event: HookEvent, now: number, resolve: Plac
   const agent: Agent =
     ended !== undefined
       ? reopen(ended, now)
-      : newAgent(event.sessionId, 'session', event.sessionId, title ?? baseName(event.cwd), resolve(event.cwd), now);
+      : newAgent(event.sessionId, 'session', event.sessionId, title ?? baseName(event.cwd), resolve(event.cwd), now, event.cwd);
   const next: FleetState = {
     ...state,
     history: state.history.filter((h) => h.id !== event.sessionId),
@@ -231,7 +231,7 @@ export function applyAgentsPoll(input: FleetState, polled: readonly PolledAgent[
     // The hooks ended this turn; an idle poll row must not bring it back.
     if (state.agents[p.sessionId] === undefined && state.history.some((h) => h.id === p.sessionId)) continue;
     const known = state.agents[p.sessionId];
-    const base = known ?? { ...newAgent(p.sessionId, 'session', p.sessionId, p.name, resolve(p.cwd), p.startedAt), startedAt: p.startedAt };
+    const base = known ?? { ...newAgent(p.sessionId, 'session', p.sessionId, p.name, resolve(p.cwd), p.startedAt, p.cwd), startedAt: p.startedAt };
     const agent: Agent = { ...base, name: p.name, lastStepAt: p.status === 'busy' ? now : base.lastStepAt };
     state = { ...put(state, agent), sources: { ...state.sources, [p.sessionId]: 'poll' } };
   }

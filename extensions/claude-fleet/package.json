@@ -144,63 +144,6 @@
         }
       }
     },
-    "keybindings": [
-      {
-        "command": "fleet.view.next",
-        "key": "j",
-        "when": "activeWebviewPanelId == 'fleet.agentView'"
-      },
-      {
-        "command": "fleet.view.prev",
-        "key": "k",
-        "when": "activeWebviewPanelId == 'fleet.agentView'"
-      },
-      {
-        "command": "fleet.view.expand",
-        "key": "enter",
-        "when": "activeWebviewPanelId == 'fleet.agentView'"
-      },
-      {
-        "command": "fleet.view.pin",
-        "key": "p",
-        "when": "activeWebviewPanelId == 'fleet.agentView'"
-      },
-      {
-        "command": "fleet.view.allow",
-        "key": "a",
-        "when": "activeWebviewPanelId == 'fleet.agentView'"
-      },
-      {
-        "command": "fleet.view.deny",
-        "key": "d",
-        "when": "activeWebviewPanelId == 'fleet.agentView'"
-      },
-      {
-        "command": "fleet.view.order",
-        "key": "o",
-        "when": "activeWebviewPanelId == 'fleet.agentView'"
-      },
-      {
-        "command": "fleet.view.mode",
-        "key": "s",
-        "when": "activeWebviewPanelId == 'fleet.agentView'"
-      },
-      {
-        "command": "fleet.view.grouping",
-        "key": "g",
-        "when": "activeWebviewPanelId == 'fleet.agentView'"
-      },
-      {
-        "command": "fleet.view.filter",
-        "key": "/",
-        "when": "activeWebviewPanelId == 'fleet.agentView'"
-      },
-      {
-        "command": "fleet.view.escape",
-        "key": "escape",
-        "when": "activeWebviewPanelId == 'fleet.agentView'"
-      }
-    ],
     "menus": {
       "commandPalette": [
         {

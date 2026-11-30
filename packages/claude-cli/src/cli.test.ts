@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { computeSetup, installCommands, listAgents, listPlugins, parseAgentsList, parseMarketplaceList, parsePluginList, type Exec } from './index.js';
+import { computeSetup, installCommands, setupCommands, listAgents, listPlugins, parseAgentsList, parseMarketplaceList, parsePluginList, type Exec } from './index.js';
 
 const agentRow = { pid: 4126, cwd: '/r/fleet', kind: 'interactive', startedAt: 1795700707528, sessionId: 'b877', name: 'fleet-67', status: 'busy' };
 const pluginRow = { id: 'fleet@fleet-local', version: '0.0.1', scope: 'user', enabled: true, installPath: '/x', installedAt: '2026', lastUpdated: '2026', projectEnabled: false };
@@ -65,4 +65,26 @@ test('installCommands adds the marketplace then installs the plugin', () => {
     ['claude', 'plugin', 'marketplace', 'add', '/r/fleet'],
     ['claude', 'plugin', 'install', 'fleet@fleet-local'],
   ]);
+});
+
+describe('setupCommands per plugin state', () => {
+  test('missing: add the marketplace, then install', () => {
+    expect(setupCommands('missing', '/r/fleet')).toEqual([
+      ['claude', 'plugin', 'marketplace', 'add', '/r/fleet'],
+      ['claude', 'plugin', 'install', 'fleet@fleet-local'],
+    ]);
+  });
+  test('disabled: enable', () => {
+    expect(setupCommands('disabled', '/r/fleet')).toEqual([['claude', 'plugin', 'enable', 'fleet@fleet-local']]);
+  });
+  test('outdated: refresh the marketplace, then update', () => {
+    expect(setupCommands('outdated', '/r/fleet')).toEqual([
+      ['claude', 'plugin', 'marketplace', 'update', 'fleet-local'],
+      ['claude', 'plugin', 'update', 'fleet@fleet-local'],
+    ]);
+  });
+  test('ready and unknown: nothing to run', () => {
+    expect(setupCommands('ready', '/r/fleet')).toEqual([]);
+    expect(setupCommands('unknown', '/r/fleet')).toEqual([]);
+  });
 });

@@ -73,7 +73,7 @@ describe('fleet service', () => {
   test('health answers protocol and pid', async () => {
     const info = await start();
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-fleet-token': info.token } });
-    expect(await res.json()).toEqual({ protocol: 1, pid: process.pid });
+    expect(await res.json()).toEqual({ protocol: 2, pid: process.pid });
   });
 
   test('a hook event reaches a client snapshot', async () => {
@@ -335,5 +335,44 @@ describe('stop and permission cancel', () => {
     const body = { session_id: 's1', cwd: '/r', hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm x' } };
     void fetch(`http://127.0.0.1:${String(info.port)}/permission`, { method: 'POST', headers: { 'x-fleet-token': info.token, 'x-fleet-nonce': 'n' }, body: JSON.stringify(body), signal: controller.signal }).catch(() => undefined);
     expect(await cancelled).toBe(requestId);
+  });
+});
+
+describe('review fixes (M2)', () => {
+  const request = { session_id: 's1', cwd: '/r', hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm x' } };
+
+  test('a timed-out prompt is cancelled in every view', async () => {
+    const info = await start({ permissionWaitMs: 100 });
+    const cancelled = new Promise<string>((resolve) => {
+      clients.push(connect(info, 'view', (m) => { if (m.type === 'permission-cancel') resolve(m.requestId); }));
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    await post(info, '/permission', request);
+    expect(await cancelled).toMatch(/^[0-9a-f]+$/);
+  });
+
+  test('an answered prompt is cancelled in the other views', async () => {
+    const info = await start();
+    const answerer: FleetClient = connect(info, 'view', (m) => { if (m.type === 'permission') answerer.answer(m.requestId, 'deny'); });
+    clients.push(answerer);
+    const cancelled = new Promise<boolean>((resolve) => {
+      clients.push(connect(info, 'view', (m) => { if (m.type === 'permission-cancel') resolve(true); }));
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    await post(info, '/permission', request);
+    expect(await cancelled).toBe(true);
+  });
+
+  test('setup changes are pushed to clients', async () => {
+    let releaseSetup: () => void = () => undefined;
+    const slowExec: Exec = (_file, args) =>
+      args[0] === 'plugin' ? new Promise((r) => { releaseSetup = () => { r({ stdout: '[]' }); }; }) : Promise.resolve({ stdout: '[]' });
+    const info = await start({ exec: slowExec });
+    const pushed = new Promise<ServerMessage>((resolve) => {
+      clients.push(connect(info, 'view', (m) => { if (m.type === 'setup') resolve(m); }));
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    releaseSetup();
+    expect(await pushed).toEqual({ type: 'setup', setup: { extension: 'ready', reporter: 'missing', mod: 'missing' } });
   });
 });

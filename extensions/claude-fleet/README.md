@@ -30,7 +30,7 @@ Open the view with **Fleet: Open agent view** or by clicking the status bar. It 
 
 ## Keys
 
-When the agent view has focus: `j`/`k` move, `Enter` expand, `p` pin, `a` allow, `d` deny, `o` change order, `s` sessions or agents, `g` by repo or flat, `/` filter, `Esc` close the filter. Each key is also a command ("Fleet: Agent view: …"), so you can bind other keys.
+When the agent view has focus: `j`/`k` move, `Enter` expand, `p` pin, `a` allow, `d` deny, `o` change order, `s` sessions or agents, `g` by repo or flat, `/` filter, `Esc` close the filter. Typing in the filter, and shortcuts with Cmd, Ctrl, or Alt, never trigger these keys. Each key is also a command ("Fleet: Agent view: …") with no default binding, so you can bind your own keys.
 
 ## Open chat
 
@@ -47,7 +47,7 @@ The extension works alone: it reads `claude agents --json --all`, so it sees you
 | Setting | Default | Meaning |
 |---|---|---|
 | `fleet.quietAfterSeconds` | `25` | An agent with no step for this long shows as quiet. |
-| `fleet.experimental.answerFromView` | `false` | Shows **Allow** and **Deny** for permission prompts in the view. Claude Code's own dialog keeps working; the first answer wins. Off until it is checked with interactive sessions. |
+| `fleet.experimental.answerFromView` | `false` | Shows **Allow** and **Deny** for permission prompts in the needs-you strip, next to the full request. Claude Code's own dialog keeps working; the first answer wins. Off until it is checked with interactive sessions. |
 | `fleet.marketplaceSource` | `bnayae/claude-for-vs-code` | Where setup adds the plugin marketplace from: GitHub `owner/repo`, a git URL, or a local folder. Only your user settings count, never a workspace's. |
 
 ## Commands

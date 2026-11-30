@@ -48,3 +48,21 @@ export function installCommands(marketplaceSource: string): readonly (readonly s
     ['claude', 'plugin', 'install', FLEET_PLUGIN_ID],
   ];
 }
+
+/** What to run for the plugin's current state (spec 5.5 step 4: Install, Enable, or Update). */
+export function setupCommands(state: PartState, marketplaceSource: string): readonly (readonly string[])[] {
+  switch (state) {
+    case 'missing':
+      return installCommands(marketplaceSource);
+    case 'disabled':
+      return [['claude', 'plugin', 'enable', FLEET_PLUGIN_ID]];
+    case 'outdated':
+      return [
+        ['claude', 'plugin', 'marketplace', 'update', FLEET_MARKETPLACE],
+        ['claude', 'plugin', 'update', FLEET_PLUGIN_ID],
+      ];
+    case 'ready':
+    case 'unknown':
+      return [];
+  }
+}

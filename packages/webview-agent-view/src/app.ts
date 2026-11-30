@@ -1,6 +1,7 @@
-import { avatarFor, buildView, formatElapsed, ORDERS, type Avatar, type FleetState, type RibbonModel, type ViewModel } from '@fleet/model';
+import { avatarFor, buildView, DEFAULT_STATE_SETTINGS, formatElapsed, ORDERS, type Avatar, type FleetState, type RibbonModel, type ViewModel } from '@fleet/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
-import { styleMap } from 'lit/directives/style-map.js';
+import type { DirectiveResult } from 'lit/directive.js';
+import { ref, type RefOrCallback } from 'lit/directives/ref.js';
 import { chipLabel, readyCount, setupCard, setupVisible } from './setup-card.js';
 import { DEFAULT_UI, parseHostMessage, type KeyAction, type SetupState, type UiState, type ViewMessage } from './messages.js';
 
@@ -20,6 +21,18 @@ const STATE_TITLE: Readonly<Record<RibbonModel['state'], string>> = {
   failed: 'Failed: error, or stopped by you',
 };
 const STATE_GLYPH: Readonly<Record<RibbonModel['state'], string>> = { running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', shipped: '✓', failed: '✕' };
+/**
+ * Sets inline styles through CSSOM (`style.setProperty`). Lit's style-map directive writes a `style`
+ * attribute on first render, which the webview CSP (no 'unsafe-inline') blocks. Keys are CSS names.
+ */
+function cssom(styles: Readonly<Record<string, string>>): DirectiveResult {
+  const apply: RefOrCallback = (el) => {
+    if (!(el instanceof HTMLElement)) return;
+    for (const [name, value] of Object.entries(styles)) el.style.setProperty(name, value);
+  };
+  return ref(apply);
+}
+
 /** Digit height in the rolling badge numbers, in pixels (matches `.roll .col span`). */
 const DIGIT_PX = 18;
 
@@ -42,6 +55,7 @@ export class AgentView extends LitElement {
   private readyAcknowledged = false;
   private setupCommands: readonly string[] = [];
   private cardOpen = false;
+  private quietAfterMs = DEFAULT_STATE_SETTINGS.quietAfterMs;
   private connected = true;
   private answerFromView = false;
   private nowMs = 0;
@@ -81,6 +95,8 @@ export class AgentView extends LitElement {
         this.setupHiddenAt = message.setupHiddenAt;
         this.readyAcknowledged = message.readyAcknowledged;
         this.setupCommands = message.setupCommands;
+        this.quietAfterMs = message.quietAfterMs;
+        this.dropStalePermissions();
         break;
       case 'ui':
         this.ui = message.ui;
@@ -125,8 +141,16 @@ export class AgentView extends LitElement {
     if (next !== undefined) this.setUi({ ...this.ui, order: next.id });
   }
 
+  /** The newest prompt for a session (a later prompt replaces an earlier one). */
   private permissionFor(sessionId: string): Permission | undefined {
-    return [...this.permissions.values()].find((p) => p.sessionId === sessionId);
+    return [...this.permissions.values()].reverse().find((p) => p.sessionId === sessionId);
+  }
+
+  /** Prompts for sessions that no longer wait are gone (answered elsewhere, timed out, or ended). */
+  private dropStalePermissions(): void {
+    for (const [id, p] of this.permissions) {
+      if (this.fleet?.agents[p.sessionId]?.question === undefined) this.permissions.delete(id);
+    }
   }
 
   private answer(sessionId: string, behavior: 'allow' | 'deny'): void {
@@ -138,10 +162,13 @@ export class AgentView extends LitElement {
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
+    // Typing in the filter, pressing a button, or a shortcut with a modifier is never a view key.
     if (event.target instanceof HTMLInputElement) {
       if (event.key === 'Escape') this.key('escape');
       return;
     }
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.target instanceof HTMLButtonElement && (event.key === 'Enter' || event.key === ' ')) return;
     const map: Readonly<Record<string, KeyAction>> = { j: 'next', k: 'prev', Enter: 'expand', p: 'pin', a: 'allow', d: 'deny', o: 'order', s: 'mode', g: 'grouping', '/': 'filter', Escape: 'escape' };
     const action = map[event.key];
     if (action === undefined) return;
@@ -209,7 +236,7 @@ export class AgentView extends LitElement {
   }
 
   protected override render(): TemplateResult {
-    const view = this.fleet === undefined ? undefined : buildView(this.fleet, { ...this.ui, pinned: new Set(this.ui.pinned) }, this.nowMs);
+    const view = this.fleet === undefined ? undefined : buildView(this.fleet, { ...this.ui, pinned: new Set(this.ui.pinned), settings: { ...DEFAULT_STATE_SETTINGS, quietAfterMs: this.quietAfterMs } }, this.nowMs);
     this.order = view === undefined ? [] : view.groups.flatMap((g) => (this.ui.collapsedRepos.includes(g.repo) ? [] : g.ribbons.map((r) => r.agent.id)));
     return html`<div class="view ${this.motion ? 'motion' : ''}" tabindex="0">
       ${this.header()} ${this.filterOpen || this.ui.filter !== '' ? this.filterBox() : nothing}
@@ -321,7 +348,7 @@ export class AgentView extends LitElement {
   }
 
   private avatar(a: Avatar): TemplateResult {
-    return a.kind === 'emoji' ? html`<span class="av">${a.emoji}</span>` : html`<span class="mono" style=${styleMap({ background: a.colour })}>${a.letter}</span>`;
+    return a.kind === 'emoji' ? html`<span class="av">${a.emoji}</span>` : html`<span class="mono" ${cssom({ background: a.colour })}>${a.letter}</span>`;
   }
 
   private ribbon(r: RibbonModel): TemplateResult {
@@ -337,15 +364,15 @@ export class AgentView extends LitElement {
     </div>`;
   }
 
+  /** Ribbons offer Open chat only: Allow and Deny live in the strip, next to the full request. */
   private answerButtons(r: RibbonModel): TemplateResult {
-    const permission = this.answerFromView ? this.permissionFor(r.agent.sessionId) : undefined;
-    return html`${permission === undefined ? nothing : html`<button class="btn pri" data-act="allow" @click=${() => { this.answer(r.agent.sessionId, 'allow'); }}>Allow</button><button class="btn dng" data-act="deny" @click=${() => { this.answer(r.agent.sessionId, 'deny'); }}>Deny</button>`}<button class="btn" data-act="open-chat" @click=${() => { this.post({ type: 'open-chat', sessionId: r.agent.sessionId }); }}>Open chat</button>`;
+    return html`<button class="btn" data-act="open-chat" @click=${() => { this.post({ type: 'open-chat', sessionId: r.agent.sessionId }); }}>Open chat</button>`;
   }
 
   private details(r: RibbonModel): TemplateResult {
     const a = r.agent;
     const t = a.tasks;
-    const quiet = r.state === 'quiet' ? html` · <span style=${styleMap({ color: '#e2b86f' })}>quiet ${formatElapsed(this.nowMs - a.lastStepAt)}</span>` : nothing;
+    const quiet = r.state === 'quiet' ? html` · <span ${cssom({ color: '#e2b86f' })}>quiet ${formatElapsed(this.nowMs - a.lastStepAt)}</span>` : nothing;
     const background = a.kind === 'session' && a.endedAt === undefined && this.fleet?.kinds[a.id] === 'background';
     const steps = a.recentSteps.slice(-6);
     return html`<div class="det">
@@ -353,28 +380,28 @@ export class AgentView extends LitElement {
       <div class="row">
         <b>Progress</b>${t === undefined || t.total === 0
           ? html`<span>no task list</span>`
-          : html`<span class="pb"><i style=${styleMap({ width: `${String(Math.round((t.done / t.total) * 100))}%` })}></i></span><span class="v">${t.done} / ${t.total} tasks</span>`}
+          : html`<span class="pb"><i ${cssom({ width: `${String(Math.round((t.done / t.total) * 100))}%` })}></i></span><span class="v">${t.done} / ${t.total} tasks</span>`}
       </div>
       <div class="row"><b>Health</b><span class="v">${a.toolCalls}</span> tool calls · <span class=${a.errors > 0 ? 'v' : ''}>${a.errors} errors</span>${quiet}</div>
       <div class="row">
-        <b>Activity</b><span class="spark" title="tool calls per second, last 30 s">${a.activity.slice(-30).map((v) => html`<i style=${styleMap({ height: `${String(v > 0 ? 4 + v * 4 : 1)}px` })}></i>`)}</span>
+        <b>Activity</b><span class="spark" title="tool calls per second, last 30 s">${a.activity.slice(-30).map((v) => html`<i ${cssom({ height: `${String(v > 0 ? 4 + v * 4 : 1)}px` })}></i>`)}</span>
       </div>
       ${a.tokens === undefined ? nothing : html`<div class="row"><b>Cost</b><span class="v">${a.tokens}</span> tokens · ${a.model ?? ''}</div>`}
-      <div class="row" style=${styleMap({ alignItems: 'flex-start' })}>
+      <div class="row" ${cssom({ 'align-items': 'flex-start' })}>
         <b>Steps</b>
         <div class="tl">${steps.length === 0 ? html`<div>no steps reported</div>` : steps.map((s, i) => html`<div class=${i === steps.length - 1 && a.endedAt === undefined ? 'now' : ''}>${s}</div>`)}</div>
       </div>
       ${this.ui.mode === 'sessions' && r.subagents.length > 0
-        ? html`<div class="row" style=${styleMap({ alignItems: 'flex-start' })}>
+        ? html`<div class="row" ${cssom({ 'align-items': 'flex-start' })}>
             <b>Subagents</b>
-            <div style=${styleMap({ flex: '1', minWidth: '0' })}>
+            <div ${cssom({ flex: '1', 'min-width': '0' })}>
               ${r.subagents.map((s) => html`<div class="subr">${this.icon(s)}${this.avatar(s.avatar)}<span class="sn">${s.agent.name}</span><span class="ss">${s.now}</span><span class="el">${s.elapsed}</span></div>`)}
             </div>
           </div>`
         : nothing}
       <div class="row">
         <b>Actions</b>
-        <span class="acts" style=${styleMap({ marginTop: '0' })}>
+        <span class="acts" ${cssom({ 'margin-top': '0' })}>
           ${r.state === 'needs-you' ? this.answerButtons(r) : html`<button class="btn" data-act="open-chat" @click=${() => { this.post({ type: 'open-chat', sessionId: a.sessionId }); }}>Open chat</button>`}
           <button class="btn" data-act="pin" @click=${() => { this.setUi({ ...this.ui, pinned: this.toggle(this.ui.pinned, a.id) }); }}>${r.pinned ? 'Unpin' : 'Pin'}</button>
           ${background ? html`<button class="btn dng" data-act="stop" @click=${() => { this.post({ type: 'stop', sessionId: a.id }); }}>Stop</button>` : nothing}
@@ -386,7 +413,7 @@ export class AgentView extends LitElement {
   private roll(n: number): TemplateResult {
     return html`<span class="roll">${String(n)
       .split('')
-      .map((d) => html`<span class="col" style=${styleMap({ transform: `translateY(${String(-DIGIT_PX * Number(d))}px)` })}>${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((x) => html`<span>${x}</span>`)}</span>`)}</span>`;
+      .map((d) => html`<span class="col" ${cssom({ transform: `translateY(${String(-DIGIT_PX * Number(d))}px)` })}>${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((x) => html`<span>${x}</span>`)}</span>`)}</span>`;
   }
 
   private footer(view: ViewModel): TemplateResult {

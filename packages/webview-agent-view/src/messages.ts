@@ -41,6 +41,8 @@ export type HostMessage =
       readonly readyAcknowledged: boolean;
       /** The exact install commands, for the setup card. */
       readonly setupCommands: readonly string[];
+      /** `fleet.quietAfterSeconds`, in ms, so the view and the status bar agree. */
+      readonly quietAfterMs: number;
     }
   | { readonly type: 'ui'; readonly ui: UiState }
   | { readonly type: 'permission'; readonly requestId: string; readonly sessionId: string; readonly question: string; readonly detail: string }
@@ -105,6 +107,7 @@ export function parseHostMessage(json: unknown): HostMessage | null {
         setupHiddenAt: isSetup(hiddenAt) ? hiddenAt : null,
         readyAcknowledged: json['readyAcknowledged'] === true,
         setupCommands: strings(json['setupCommands']) ?? [],
+        quietAfterMs: num(json, 'quietAfterMs') ?? 25_000,
       };
     }
     case 'ui': {

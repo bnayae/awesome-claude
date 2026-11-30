@@ -3,7 +3,7 @@ import type { SetupState } from '@fleet/claude-cli';
 import { isFleetState, isRecord, num, str, type FleetState } from '@fleet/model';
 
 /** Raised on any breaking change to the messages or HTTP routes below. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /** `view` can answer permission prompts; `mod` and `status` only watch (spec 5.2: the hook waits only for a view). */
 export type ClientRole = 'view' | 'mod' | 'status';
@@ -21,6 +21,7 @@ export type ServerMessage =
       readonly detail: string;
     }
   | { readonly type: 'permission-cancel'; readonly requestId: string }
+  | { readonly type: 'setup'; readonly setup: SetupState }
   | { readonly type: 'stopped'; readonly sessionId: string; readonly ok: boolean; readonly message?: string };
 
 export type ClientMessage =
@@ -77,6 +78,10 @@ export function parseServerMessage(json: unknown): ServerMessage | null {
     const detail = str(json, 'detail');
     if (requestId === undefined || sessionId === undefined || question === undefined || detail === undefined) return null;
     return { type, requestId, sessionId, question, detail };
+  }
+  if (type === 'setup') {
+    const setup = json['setup'];
+    return isSetupState(setup) ? { type, setup } : null;
   }
   if (type === 'permission-cancel') {
     const requestId = str(json, 'requestId');

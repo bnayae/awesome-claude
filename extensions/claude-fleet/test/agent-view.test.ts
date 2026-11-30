@@ -79,6 +79,25 @@ suite('agent view', function () {
     await until(() => tabs().includes('Agents'), 5_000, 'Agents tab from URI');
   });
 
+  test('no default letter keys: VS Code would run them while typing in the view', () => {
+    const manifest: unknown = vscode.extensions.getExtension('fleet-placeholder.claude-fleet')?.packageJSON;
+    assert.ok(!JSON.stringify(manifest).includes('"keybindings"'), 'the manifest must not bind fleet.view.* keys');
+  });
+
+  test('a service restart with the view open: disconnects, then reconnects and fills again', async () => {
+    await vscode.commands.executeCommand('fleet.openAgentView');
+    const info = serviceInfo();
+    await fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-fleet-token': info.token } });
+    await until(() => !api.connected(), 5_000, 'disconnect seen');
+    const deadline = Date.now() + 15_000;
+    while (!(api.connected() && (await serviceUp()))) {
+      if (Date.now() > deadline) throw new Error('timed out: reconnect');
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await hook({ session_id: 'vt-2', cwd: '/tmp/outside-repo', hook_event_name: 'SessionStart', session_title: 'After restart' });
+    await until(() => api.statusBarTexts().some((t) => t.endsWith('running') && !t.startsWith('✻ 0')), 5_000, 'status bar refilled');
+  });
+
   suiteTeardown(async () => {
     // Leave no Fleet tab or terminal behind for the other suites.
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
@@ -86,6 +105,9 @@ suite('agent view', function () {
   });
 
   test('open chat for a session outside the workspace uses a terminal', async () => {
+    // Own session: an earlier test may have restarted the service.
+    await hook({ session_id: 'vt-1', cwd: '/tmp/outside-repo', hook_event_name: 'SessionStart', session_title: 'Outside session' });
+    await new Promise((r) => setTimeout(r, 300));
     await vscode.commands.executeCommand('fleet.openChat', 'vt-1');
     await until(() => vscode.window.terminals.some((t) => t.name === 'Claude: Outside session'), 5_000, 'terminal');
   });
