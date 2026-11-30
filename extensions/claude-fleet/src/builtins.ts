@@ -13,6 +13,12 @@ function openFolders(): string[] {
 /** Fleet's own openers, actions, and avatars, registered through the public API (spec 8). */
 export function registerBuiltins(registries: Registries, connection: FleetConnection): Disposable[] {
   return [
+    // The fleet service is the first agent source (spec 8); its agents keep their session ids.
+    registries.agentSources.register({
+      id: 'fleet.service',
+      agents: () => Object.values(connection.state?.agents ?? {}),
+      onDidChange: (listener) => connection.onDidChange(listener),
+    }),
     registries.sessionOpeners.register({
       id: 'fleet.officialChat',
       label: 'Claude Code chat',

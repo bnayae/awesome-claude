@@ -160,3 +160,28 @@ describe('review fixes (M3)', () => {
     expect(computeExtras({ ...EMPTY_FLEET }, reg, { shipped: 0, successPercent: null, streak: 0, agentMs: 0 }, new SafeCaller(log)).stats).toEqual([{ label: 'Ok', value: '1' }]);
   });
 });
+
+describe('the service as a source (follow-up)', () => {
+  const noop = { dispose: () => undefined };
+  const apiAgent = (id: string) => ({ id, kind: 'session' as const, sessionId: id, name: id, repo: { name: 'r', root: '/r' }, place: { kind: 'branch' as const, name: 'm', path: '/r' }, startedAt: 0, lastStepAt: 0, toolCalls: 0, errors: 0, recentSteps: [] });
+
+  test('built-in sources keep ids, add-on sources are prefixed; meta comes from the state', () => {
+    const reg = new Registries();
+    reg.agentSources.register({ id: 'fleet.service', agents: () => [apiAgent('s1')], onDidChange: () => noop });
+    reg.agentSources.register({ id: 'x.src', agents: () => [apiAgent('a')], onDidChange: () => noop });
+    const meta = { ...EMPTY_FLEET, today: { day: 'd', shipped: 2, failed: 0, agentMs: 0 }, agents: { stale: agent('stale') } };
+    const s = withSources(meta, reg, new SafeCaller(log));
+    expect(Object.keys(s.agents).sort()).toEqual(['s1', 'x.src:a']);
+    expect(s.today.shipped).toBe(2);
+    expect(reg.isSourceAgent('s1')).toBe(false);
+    expect(reg.isSourceAgent('x.src:a')).toBe(true);
+  });
+
+  test('without the service source, add-on agents still show', () => {
+    const reg = new Registries();
+    const d = reg.agentSources.register({ id: 'fleet.service', agents: () => [apiAgent('s1')], onDidChange: () => noop });
+    reg.agentSources.register({ id: 'x.src', agents: () => [apiAgent('a')], onDidChange: () => noop });
+    d.dispose();
+    expect(Object.keys(withSources({ ...EMPTY_FLEET }, reg, new SafeCaller(log)).agents)).toEqual(['x.src:a']);
+  });
+});

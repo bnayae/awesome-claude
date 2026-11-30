@@ -35,6 +35,7 @@ export class FleetCore implements vscode.Disposable {
       this.registries.onDidChange(() => {
         this.changed.fire();
       }),
+      // `fleet.service` reports connection changes as a source change, so the view state is rebuilt.
       watchSources(this.registries, () => {
         this.sourceTick += 1;
         this.changed.fire();

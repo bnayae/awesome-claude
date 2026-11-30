@@ -116,9 +116,9 @@ export class Registries {
       .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   }
 
-  /** True for agents that came from a registered agent source (their ids carry the source id). */
+  /** True for agents from an add-on source (their ids carry the source id). Built-in sources do not count. */
   isSourceAgent(id: string): boolean {
-    return this.agentSources.list().some((s) => id.startsWith(`${s.id}:`));
+    return this.agentSources.list().some((s) => !s.id.startsWith('fleet.') && id.startsWith(`${s.id}:`));
   }
 
   onDidChange(listener: () => void): Disposable {
@@ -216,8 +216,12 @@ function toModelAgent(value: unknown): Agent | null {
   };
 }
 
-/** The service state plus agents from registered sources, with ids prefixed by the source id. */
-export function withSources(state: FleetState, registries: Registries, safe: SafeCaller): FleetState {
+/**
+ * The agents of every registered source on top of `meta` (history, today, kinds come from the service).
+ * Built-in sources (`fleet.` ids, such as `fleet.service`) keep their agent ids; add-on sources get
+ * `<sourceId>:` in front, so ids never clash.
+ */
+export function withSources(meta: FleetState, registries: Registries, safe: SafeCaller): FleetState {
   const extra: Record<string, Agent> = {};
   for (const source of registries.agentSources.list()) {
     const list: unknown = safe.call(source.id, () => source.agents(), []);
@@ -231,11 +235,15 @@ export function withSources(state: FleetState, registries: Registries, safe: Saf
         safe.warn(source.id, 'an agent was missing a required field and was skipped');
         continue;
       }
-      const id = `${source.id}:${agent.id}`;
-      extra[id] = { ...agent, id, sessionId: `${source.id}:${agent.sessionId}` };
+      if (source.id.startsWith('fleet.')) {
+        extra[agent.id] = agent;
+      } else {
+        const id = `${source.id}:${agent.id}`;
+        extra[id] = { ...agent, id, sessionId: `${source.id}:${agent.sessionId}` };
+      }
     }
   }
-  return Object.keys(extra).length === 0 ? state : { ...state, agents: { ...state.agents, ...extra } };
+  return { ...meta, agents: extra };
 }
 
 /** Calls `onChange` when any registered source says its agents changed (spec 8 AgentSource.onDidChange). */
