@@ -118,6 +118,12 @@ describe('buildUnits', () => {
     expect(find(units, 'mcp:postman/other')).toMatchObject({ segments: { project: 'on' }, effective: true });
   });
 
+  it('a plugin that is off makes its MCP servers off', () => {
+    const scopes = { user: { ...EMPTY, enabledPlugins: { 'postman@m': false } }, project: EMPTY, local: EMPTY };
+    const units = buildUnits(sources({ installed: [row({ id: 'postman@m', mcpServers: ['postman'] })], scopes }), 'per-entry');
+    expect(find(units, 'mcp:postman/postman')).toMatchObject({ segments: { project: 'on' }, effective: false });
+  });
+
   it('plugin MCP servers have no segment without a repo and follow the plugin', () => {
     const scopes = { user: { ...EMPTY, enabledPlugins: { 'postman@m': true } }, project: null, local: null };
     const units = buildUnits(sources({ installed: [row({ id: 'postman@m', mcpServers: ['postman'] })], scopes }), 'per-entry');

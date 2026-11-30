@@ -67,6 +67,16 @@ export function readScopeSettings(home: string, repo: string | null): Record<Sco
   };
 }
 
+/** Folds a `>` block: lines join with spaces, a blank line becomes a newline. */
+function fold(body: readonly string[]): string {
+  let text = '';
+  for (const line of body) {
+    if (line === '') text += '\n';
+    else text += text === '' || text.endsWith('\n') ? line : ` ${line}`;
+  }
+  return text;
+}
+
 /** Reads `key: value` lines between the leading `---` lines. No YAML: quotes are stripped and `|` or `>` blocks are read. */
 function frontmatter(text: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -85,11 +95,12 @@ function frontmatter(text: string): Record<string, string> {
       continue;
     }
     const body: string[] = [];
-    while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1] ?? '')) {
+    while (i + 1 < lines.length && (/^\s+\S/.test(lines[i + 1] ?? '') || (lines[i + 1] ?? '').trim() === '')) {
       i++;
       body.push((lines[i] ?? '').trim());
     }
-    out[key] = body.join(block === '|' ? '\n' : ' ');
+    while (body.length > 0 && body[body.length - 1] === '') body.pop();
+    out[key] = block === '|' ? body.join('\n') : fold(body);
   }
   return out;
 }

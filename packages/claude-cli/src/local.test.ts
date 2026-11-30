@@ -110,6 +110,30 @@ describe('frontmatter block scalars', () => {
   });
 });
 
+describe('blank lines in block scalars', () => {
+  it('keeps paragraphs and trims trailing blanks', () => {
+    put(join(home, '.claude/skills/lit/SKILL.md'), '---\nname: lit\ndescription: |\n  one\n\n  two\n\nother: x\n---\n');
+    put(join(home, '.claude/skills/fold/SKILL.md'), '---\nname: fold\ndescription: >\n  a\n  b\n\n  c\n\n---\n');
+    const byName = Object.fromEntries(listOwnSkills(home, null).map((i) => [i.name, i.description]));
+    expect(byName['lit']).toBe('one\n\ntwo');
+    expect(byName['fold']).toBe('a b\nc');
+  });
+});
+
+describe('unreadable ~/.claude.json', () => {
+  it.skipIf(process.getuid?.() === 0)('gives no entries and never throws', () => {
+    const file = join(home, '.claude.json');
+    put(file, JSON.stringify({ mcpServers: { u1: {} }, projects: { [repo]: { disabledMcpServers: ['x'] } } }));
+    chmodSync(file, 0o000);
+    try {
+      expect(listOwnMcp(home, repo)).toEqual([]);
+      expect(disabledMcp(home, repo)).toEqual([]);
+    } finally {
+      chmodSync(file, 0o600);
+    }
+  });
+});
+
 describe('unreadable settings', () => {
   it.skipIf(process.getuid?.() === 0)('a file that cannot be read gives error, not empty settings', () => {
     const file = join(home, '.claude/settings.json');

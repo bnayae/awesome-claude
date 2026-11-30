@@ -77,16 +77,16 @@ interface Draft {
   readonly cost?: number;
   readonly installCount?: number;
   readonly addedAt?: string;
-  /** Segments to compute `effective` from when the unit's own segments are empty. */
-  readonly effectiveFrom?: Partial<Record<ScopeName, Seg>>;
+  /** Replaces the `effective` that the segments would give. */
+  readonly effective?: boolean | null;
 }
 
 function unit(draft: Draft, sources: Sources, merge: Merge): Unit {
-  const { description, effectiveFrom, ...rest } = draft;
+  const { description, effective, ...rest } = draft;
   return {
     ...rest,
     description: description ?? '',
-    effective: effectiveState(effectiveFrom ?? draft.segments, merge),
+    effective: effective === undefined ? effectiveState(draft.segments, merge) : effective,
     usageKey: usageKeyFor(draft),
     favorite: sources.favorites.includes(draft.id),
   };
@@ -127,6 +127,12 @@ function readOnlyFor(rows: readonly InstalledPlugin[]): string | undefined {
 function partCost(details: PluginDetails | Error | undefined, name: string): number | undefined {
   if (details === undefined || details instanceof Error || !Object.hasOwn(details.parts, name)) return undefined;
   return details.parts[name]?.alwaysOn;
+}
+
+/** A server is on only when its plugin is not off and, with a repo, the project does not turn it off. */
+function mcpEffective(plugin: boolean | null, project: Seg | undefined): boolean | null {
+  if (plugin === false) return false;
+  return project === undefined ? plugin : project === 'on';
 }
 
 function pluginUnits(sources: Sources, merge: Merge): Unit[] {
@@ -183,7 +189,7 @@ function pluginUnits(sources: Sources, merge: Merge): Unit[] {
             switchable: mcp ? 'read-only' : 'plugin-only',
             ...(mcp ? { readOnlyReason: MCP_REASON } : {}),
             ...(partCostValue === undefined ? {} : { cost: partCostValue }),
-            ...(mcp && !hasRepo ? { effectiveFrom: segments } : {}),
+            ...(mcp ? { effective: mcpEffective(effectiveState(segments, merge), mcpSegments.project) } : {}),
           },
           sources,
           merge,
