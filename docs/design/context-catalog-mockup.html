@@ -1,0 +1,88 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Context catalog mockup</title><style>body{background:#151515;color:#ddd;font:14px/1.5 -apple-system,"Segoe UI",sans-serif;padding:24px}h2{margin:0 0 4px}.subtitle{color:#999;margin:0 0 14px}</style></head><body>
+<style>
+  .mk { background:#1e1e1e; color:#ccc; font:12.5px/1.45 -apple-system,"Segoe UI",sans-serif; border-radius:8px; overflow:hidden; border:1px solid #333; position:relative; max-width:760px; }
+  .mk .bar { padding:8px 10px; border-bottom:1px solid #2c2c2c; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .mk .q { background:#2a2a2a; border:1px solid #3794ff; color:#eee; border-radius:4px; padding:5px 8px; flex:1; min-width:140px; }
+  .chip { background:#2d2d2d; border:1px solid #444; border-radius:12px; padding:1px 9px; font-size:11px; color:#bbb; white-space:nowrap; }
+  .chip.on { background:#0e3a66; border-color:#3794ff; color:#fff; }
+  .chip .n { color:#8aa; margin-left:3px; } .chip.on .n { color:#bcd; }
+  .sortb { background:#2a2a2a; border:1px solid #444; border-radius:4px; padding:3px 8px; font-size:11.5px; color:#ddd; white-space:nowrap; }
+  .row { display:flex; gap:8px; align-items:center; padding:6px 10px; border-bottom:1px solid #262626; }
+  .kind { font-size:10px; text-transform:uppercase; letter-spacing:.05em; border-radius:3px; padding:0 5px; min-width:44px; text-align:center; }
+  .k-plugin { background:#2b3a55; color:#9cc3ff; } .k-skill { background:#2d4a3a; color:#8fe0b0; } .k-mcp { background:#4a3a2b; color:#f2c38b; } .k-agent { background:#45304d; color:#d9a8ef; }
+  .name { color:#eee; font-weight:600; white-space:nowrap; }
+  .via { color:#888; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sp { flex:1; }
+  .metric { color:#e2b86f; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; min-width:92px; text-align:right; }
+  .cost { color:#999; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .scope { font-size:10.5px; color:#aaa; border:1px solid #444; border-radius:3px; padding:0 4px; white-space:nowrap; }
+  .star { color:#f2c94c; } .star.off { color:#555; }
+  .sw { width:26px; height:14px; border-radius:7px; background:#444; position:relative; flex:none; }
+  .sw::after { content:""; position:absolute; top:2px; left:2px; width:10px; height:10px; border-radius:50%; background:#bbb; }
+  .sw.on { background:#2f6fbf; } .sw.on::after { left:14px; background:#fff; } .sw.locked { opacity:.35; }
+  .add { font-size:11px; color:#6cb6ff; border:1px solid #2f5f8f; border-radius:4px; padding:0 6px; white-space:nowrap; }
+  .grp { padding:4px 10px; font-size:10.5px; color:#888; text-transform:uppercase; letter-spacing:.05em; background:#202020; display:flex; gap:6px; }
+  .shelf { display:flex; gap:6px; padding:8px 10px; border-bottom:1px solid #2c2c2c; background:#1b1d22; }
+  .fav { background:#252830; border:1px solid #3a3f4b; border-radius:6px; padding:5px 8px; min-width:110px; font-size:11px; }
+  .fav .t { color:#eee; font-weight:600; }
+  .fav .s { color:#888; font-size:10.5px; display:flex; gap:6px; align-items:center; margin-top:2px; }
+  .menu { position:absolute; right:10px; top:40px; width:330px; background:#252526; border:1px solid #454545; border-radius:6px; box-shadow:0 8px 24px #000a; z-index:2; font-size:12px; }
+  .menu .it { padding:5px 10px; display:flex; gap:8px; align-items:baseline; }
+  .menu .it.sel { background:#04395e; }
+  .menu .it small { color:#888; font-size:10.5px; margin-left:auto; text-align:right; }
+  .menu .h { padding:4px 10px; color:#888; font-size:10px; text-transform:uppercase; letter-spacing:.05em; border-top:1px solid #333; }
+  .menu .mine { color:#9fe0bf; font-size:9.5px; border:1px solid #2f6b4f; border-radius:3px; padding:0 3px; }
+  .st { display:inline-flex; border:1px solid #444; border-radius:4px; overflow:hidden; flex:none; font-size:10px; }
+  .st span { padding:0 5px; color:#777; border-left:1px solid #333; } .st span:first-child { border-left:0; }
+  .st .on { background:#2f6fbf; color:#fff; } .st .off { background:#4a2b2b; color:#f2a0a0; } .st .na { color:#444; }
+  .st .eff { color:#888; }
+  .legend { margin-top:14px; display:grid; grid-template-columns: 170px 1fr; gap:6px 14px; font-size:13px; max-width:760px; }
+  .legend b { color:var(--text-primary, #eee); }
+</style>
+
+<h2>Context catalog: search, filter, sort (approved direction B1)</h2>
+<p class="subtitle">The sort menu is open. Each row shows the number the current sort uses, in amber, so you can see why it is where it is. The favorites shelf follows the same order and collapses to its header.</p>
+
+<div class="mk">
+  <div class="bar"><div class="q">review</div><span class="sortb">⇅ Most used ▾</span></div>
+  <div class="menu">
+    <div class="h">Sort by</div>
+    <div class="it">Best match <small>how close to the search · default while you type</small></div>
+    <div class="it">A–Z <small>by name</small></div>
+    <div class="it">Popularity <small>installs, from the marketplace · plugins only</small></div>
+    <div class="it sel">Most used <small>your calls, last 30 days</small></div>
+    <div class="h">Also <span class="mine">my suggestions</span></div>
+    <div class="it">Context cost <small>always-on tokens, heaviest first</small></div>
+    <div class="it">Least used <small>active but not called in 30 days: what to drop</small></div>
+    <div class="it">Recently added or updated <small>install or update date</small></div>
+  </div>
+  <div class="bar">
+    <span class="chip on">All <span class="n">17</span></span><span class="chip">Plugins <span class="n">4</span></span><span class="chip">Skills <span class="n">9</span></span><span class="chip">MCP <span class="n">1</span></span><span class="chip">Agents <span class="n">3</span></span>
+    <span style="color:#555">|</span>
+    <span class="chip on">Active <span class="n">6</span></span><span class="chip on">Inactive <span class="n">8</span></span><span class="chip">Not installed <span class="n">212</span></span>
+  </div>
+  <div class="grp" title="Click to collapse or expand; the choice is remembered">▾ ★ Favorites <span style="margin-left:auto;text-transform:none;letter-spacing:0">3 · click to collapse</span></div>
+  <div class="shelf">
+    <div class="fav"><div class="t">review-pr</div><div class="s"><span class="kind k-skill">skill</span><span class="metric" style="min-width:0">12 calls</span><span class="sw on locked"></span></div></div>
+    <div class="fav"><div class="t">pr-review-toolkit</div><div class="s"><span class="kind k-plugin">plugin</span><span class="metric" style="min-width:0">9 calls</span><span class="st" title="user · project · local (just me)"><span class="on">U</span><span>P</span><span>L</span></span></div></div>
+    <div class="fav"><div class="t">github</div><div class="s"><span class="kind k-mcp">mcp</span><span class="metric" style="min-width:0">0 calls</span><span class="st" title="MCP: this project only"><span class="na">U</span><span class="off">P</span><span class="na">L</span></span></div></div>
+  </div>
+  <div class="grp">Everything else</div>
+  <div class="row"><span class="star off">☆</span><span class="kind k-agent">agent</span><span class="name">cavecrew-reviewer</span><span class="via">in caveman</span><span class="sp"></span><span class="metric">7 calls</span><span class="cost">~90</span><span class="st" title="user · project · local (just me)"><span class="on">U</span><span>P</span><span>L</span></span></div>
+  <div class="row"><span class="star off">☆</span><span class="kind k-skill">skill</span><span class="name">caveman-review</span><span class="via">in caveman</span><span class="sp"></span><span class="metric">2 calls</span><span class="cost">~60</span><span class="sw on locked"></span></div>
+  <div class="row"><span class="star off">☆</span><span class="kind k-skill">skill</span><span class="name">pr</span><span class="via">your skill</span><span class="sp"></span><span class="metric">0 calls</span><span class="cost">~40</span><span class="st" title="on for you everywhere, off here just for you"><span class="on">U</span><span>P</span><span class="off">L</span></span></div>
+  <div class="row"><span class="star off">☆</span><span class="kind k-plugin">plugin</span><span class="name">code-review</span><span class="via">claude-plugins-official</span><span class="sp"></span><span class="metric">—</span><span class="add">+ Add</span></div>
+</div>
+
+<div class="legend">
+  <b>Scope toggle</b><span>U · P · L = user (everywhere), project (this repository, everyone), local (this repository, just you). Blue = on there, red = off there, grey = not set. A click flips that one scope at once; a toast offers Undo. The effective state follows Claude Code's order: local over project over user. MCP has P only. A dimmed plain switch = only its plugin can turn it off.</span>
+  <b>Best match</b><span>Default while there is search text. Name matches beat description matches; favorites and active items win ties.</span>
+  <b>A–Z</b><span>Default with no search text.</span>
+  <b>Popularity</b><span>Marketplace install counts. Known for 276 of 4,041 plugins (mostly the official marketplace). Items without a count go last, marked "—". A skill inside a plugin shows its plugin's count.</span>
+  <b>Most used</b><span>Your own calls of a skill, agent or MCP server, last 30 days; a plugin adds up its parts. Counted from now on by Fleet's reporter hook (documented). Older history from session files is a one-time import you opt into.</span>
+  <b>Context cost</b><span>Mine: always-on tokens per item. Finds what weighs most in every session.</span>
+  <b>Least used</b><span>Mine: active items with no calls in 30 days, heaviest first. The list of what you could switch off.</span>
+  <b>Recently added</b><span>Mine: install or update date, newest first. "What did I add last week?"</span>
+</div>
+
+</body></html>
