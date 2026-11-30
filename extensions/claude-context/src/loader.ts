@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import {
   disabledMcp,
   listAvailable,
@@ -59,6 +60,22 @@ const message = (e: Error): string => e.message.split('\n')[0] ?? e.message;
 
 function detailsKey(row: InstalledPlugin): string {
   return `${row.id}@${row.version}`;
+}
+
+/** True when two paths name the same folder once normalised. */
+export function samePath(a: string, b: string): boolean {
+  return resolve(a) === resolve(b);
+}
+
+/**
+ * Whether a `claude plugin list` row applies to `repo`. The list holds project and local rows of every
+ * repository, each with its own `projectPath`. User, managed and synced rows apply everywhere; project and
+ * local rows only with no `projectPath` or the same path as `repo`. With no repo, those with a path never apply.
+ */
+export function rowAppliesTo(row: InstalledPlugin, repo: string | null): boolean {
+  if (row.scope !== 'project' && row.scope !== 'local') return true;
+  if (row.projectPath === undefined) return true;
+  return repo !== null && samePath(row.projectPath, repo);
 }
 
 /** One row per plugin id is enough to key its details: the first. */
@@ -126,7 +143,7 @@ export async function load(deps: LoadDeps): Promise<LoadResult> {
   const notes: string[] = [];
   const cwd = deps.repo ?? deps.home;
   const [installedOrError, avail] = await Promise.all([listPlugins(deps.exec, cwd), available(deps, notes)]);
-  const installed = installedOrError instanceof Error ? [] : installedOrError;
+  const installed = installedOrError instanceof Error ? [] : installedOrError.filter((row) => rowAppliesTo(row, deps.repo));
   if (installedOrError instanceof Error) notes.push(`Installed plugins: ${message(installedOrError)}`);
   const scopes = readScopeSettings(deps.home, deps.repo);
   for (const scope of ['user', 'project', 'local'] as const) {

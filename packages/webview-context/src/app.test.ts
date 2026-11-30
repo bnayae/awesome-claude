@@ -250,12 +250,14 @@ describe('catalog view', () => {
     await click('.add');
     expect(sent.some((m) => m.type === 'add')).toBe(false);
     expect(text('.confirm')).toContain('claude plugin install code-review@official --scope user');
+    expect(text('.confirm')).toContain('Repository: all repositories');
     expect(qa('.confirm [data-add-scope]').map((b) => b.getAttribute('data-add-scope'))).toEqual(['user', 'project', 'local']);
     await click('.confirm [data-add-scope="local"]');
     expect(text('.confirm .cmd')).toBe('claude plugin install code-review@official --scope local');
+    expect(text('.confirm')).toContain('Repository: api');
     expect(sent.some((m) => m.type === 'add')).toBe(false);
     await click('.confirm .go');
-    expect(sent).toContainEqual({ type: 'add', unitId: codeReview.id, scope: 'local' });
+    expect(sent).toContainEqual({ type: 'add', unitId: codeReview.id, scope: 'local', repo: '/r/api' });
     expect(q('.confirm')).toBeNull();
   });
 
@@ -472,12 +474,13 @@ describe('catalog view', () => {
     expect(qa('.moving .cmd').map((c) => c.textContent.trim())).toEqual(['claude plugin install caveman@mk --scope project', 'claude plugin uninstall caveman@mk --scope user']);
     expect(text('.moving')).toContain('.claude/settings.json');
     expect(text('.moving')).toContain('~/.claude/settings.json');
+    expect(text('.moving')).toContain('Repository: api');
     await click('.moving .cancel');
     expect(q('.moving')).toBeNull();
     expect(sent.some((m) => m.type === 'move')).toBe(false);
     await click('.detail [data-act="move"][data-to="local"]');
     await click('.moving .go');
-    expect(sent).toContainEqual({ type: 'move', unitId: 'plugin:caveman@mk', from: 'user', to: 'local' });
+    expect(sent).toContainEqual({ type: 'move', unitId: 'plugin:caveman@mk', from: 'user', to: 'local', repo: '/r/api' });
     expect(q('.moving')).toBeNull();
   });
 
@@ -533,4 +536,42 @@ describe('catalog view', () => {
     await click('.row[data-id="skill:own/user/pr"] .l1');
     expect(qa('.detail [data-act]')).toEqual([]);
   });
+
+  test('a new repository closes the Add, Move and Clear dialogs', async () => {
+    await show(dataMsg({ units: [caveman, codeReview] }));
+    await click('[data-chip="state:not-installed"]');
+    await click('.add');
+    expect(q('.confirm')).not.toBeNull();
+    await show(dataMsg({ units: [caveman, codeReview], repo: '/r/web', repos: ['/r/api', '/r/web'] }));
+    expect(q('.confirm')).toBeNull();
+    await click('[data-chip="state:not-installed"]');
+    await click('.row[data-id="plugin:caveman@mk"] .l1');
+    await click('.detail [data-act="move"][data-to="project"]');
+    await show(dataMsg({ units: [caveman, codeReview], repo: '/r/api' }));
+    expect(q('.moving')).toBeNull();
+    await click('.detail [data-act="clear"]');
+    expect(q('.clearing')).not.toBeNull();
+    await show(dataMsg({ units: [caveman, codeReview], repo: '/r/web' }));
+    expect(q('.clearing')).toBeNull();
+  });
+
+  test('the same data keeps the dialogs open', async () => {
+    await show(dataMsg());
+    await click('.row[data-id="plugin:caveman@mk"] .l1');
+    await click('.detail [data-act="move"][data-to="project"]');
+    await show(dataMsg());
+    expect(q('.moving')).not.toBeNull();
+  });
+
+  test('new data for the unit closes its Clear list', async () => {
+    await show(dataMsg());
+    await click('.row[data-id="plugin:caveman@mk"] .l1');
+    await click('.detail [data-act="clear"]');
+    await show({ type: 'places', unitId: caveman.id, places: [{ scope: 'user', repo: null, installed: true, enabled: true, action: 'x' }], notes: [] });
+    await show(dataMsg());
+    expect(q('.clearing')).not.toBeNull();
+    await show(dataMsg({ units: [{ ...caveman, segments: { user: 'off', project: 'unset', local: 'unset' }, effective: false }, review, own, github, managed, codeReview] }));
+    expect(q('.clearing')).toBeNull();
+  });
 });
+

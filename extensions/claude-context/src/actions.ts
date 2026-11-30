@@ -1,7 +1,7 @@
-import { resolve } from 'node:path';
 import { commandText, listPlugins, pluginCommand, readScopeSettings, setDeniedAgent, setEntry, setSkillOverride, settingsPath, type Exec, type InstalledPlugin, type ScopeName, type ScopeSettings } from '@fleet/claude-cli';
 import type { Unit } from '@fleet/context-model';
 import type { Place, PlaceRef } from '@fleet/webview-context';
+import { rowAppliesTo } from './loader.js';
 
 export interface ToggleDeps {
   readonly exec: Exec;
@@ -135,17 +135,24 @@ export function addPlugin(id: string, scope: ScopeName, deps: ToggleDeps): Promi
   return pluginCommand(deps.exec, 'install', id, scope, cwdFor(scope, deps.home, deps.repo));
 }
 
-/** The commands Move runs, in order. */
-export function moveCommands(id: string, from: ScopeName, to: ScopeName): readonly string[] {
-  return [commandText('install', id, to), commandText('uninstall', id, from)];
+/** True when `claude plugin list`, run in the scope's folder, shows the plugin installed at that scope here. */
+async function installedAt(id: string, scope: ScopeName, deps: ToggleDeps): Promise<boolean | Error> {
+  const cwd = cwdFor(scope, deps.home, deps.repo);
+  if (cwd === null) return new Error(`${scope} scope needs a repository`);
+  const rows = await listPlugins(deps.exec, cwd);
+  if (rows instanceof Error) return rows;
+  return rows.some((r) => r.id === id && r.scope === scope && rowAppliesTo(r, deps.repo));
 }
 
 /**
- * Installs at `to`, then uninstalls at `from`. A failed install stops before anything is removed.
- * A failed uninstall says the plugin is now at `to` and still at `from`.
+ * Checks the plugin is installed at `from`, installs at `to`, then uninstalls at `from`. A failed check or
+ * install stops before anything is removed. A failed uninstall says the plugin is now at `to` and still at `from`.
  */
 export async function movePlugin(id: string, from: ScopeName, to: ScopeName, deps: ToggleDeps): Promise<Error | undefined> {
   if (from === to) return new Error(`${id} is already at ${to}`);
+  const there = await installedAt(id, from, deps);
+  if (there instanceof Error) return there;
+  if (!there) return new Error(`Not installed at ${from}; nothing changed`);
   const installed = await addPlugin(id, to, deps);
   if (installed instanceof Error) return installed;
   const removed = await pluginCommand(deps.exec, 'uninstall', id, from, cwdFor(from, deps.home, deps.repo));
@@ -165,10 +172,6 @@ export interface PlacesFound {
   readonly notes: string[];
 }
 
-function samePath(a: string, b: string): boolean {
-  return resolve(a) === resolve(b);
-}
-
 /** A place for `scope` when the plugin is installed there or its settings file names it. */
 function placeAt(scope: ScopeName, repo: string | null, installed: boolean, settings: ScopeSettings | null, id: string): Place | undefined {
   const named = settings !== null && Object.hasOwn(settings.enabledPlugins, id);
@@ -182,7 +185,7 @@ function settingsNote(file: string, settings: ScopeSettings | null): string[] {
 
 /** Project or local rows that belong to `repo`. A row with a `projectPath` elsewhere is another repository's. */
 function installedIn(rows: readonly InstalledPlugin[], id: string, scope: 'project' | 'local', repo: string): boolean {
-  return rows.some((r) => r.id === id && r.scope === scope && (r.projectPath === undefined || samePath(r.projectPath, repo)));
+  return rows.some((r) => r.id === id && r.scope === scope && rowAppliesTo(r, repo));
 }
 
 /**
@@ -232,13 +235,43 @@ export async function places(id: string, deps: PlacesDeps): Promise<PlacesFound>
 
 /** What Clear does at a place: the exact command where installed, else the settings edit. */
 export function clearAction(id: string, place: Place, home: string): string {
-  if (place.installed) return `${commandText('uninstall', id, place.scope)}${place.repo === null ? '' : ` (in ${place.repo})`}`;
+  if (place.installed) return `${commandText('uninstall', id, place.scope)} (in ${cwdFor(place.scope, home, place.repo) ?? 'no folder'})`;
   return `remove enabledPlugins.${id} from ${settingsPath(home, place.repo ?? '', place.scope)}`;
 }
 
 /** The host's own places that the webview chose. A place the host did not compute is dropped. */
 export function chosenPlaces(computed: readonly Place[], chosen: readonly PlaceRef[]): Place[] {
   return computed.filter((p) => chosen.some((c) => c.scope === p.scope && c.repo === p.repo));
+}
+
+/** Refuses an Add or Move confirm that was opened for another repository than the one shown now. */
+export function sameDialogRepo(dialog: string | null, current: string | null): Error | undefined {
+  return dialog === current ? undefined : new Error('The repository changed; open the dialog again');
+}
+
+/**
+ * The places the host computed per unit for the open Clear lists. Reset on every reload and write, so a
+ * clear from an older list is refused. A list is used once.
+ */
+export class ClearablePlaces {
+  private readonly byUnit = new Map<string, readonly Place[]>();
+
+  set(unitId: string, found: readonly Place[]): void {
+    this.byUnit.set(unitId, found);
+  }
+
+  reset(): void {
+    this.byUnit.clear();
+  }
+
+  /** The checked places the host computed, or why the clear is refused. */
+  take(unitId: string, checked: readonly PlaceRef[]): Place[] | Error {
+    const computed = this.byUnit.get(unitId);
+    if (computed === undefined) return new Error('The list of places is out of date; open Clear again');
+    this.byUnit.delete(unitId);
+    const chosen = chosenPlaces(computed, checked);
+    return chosen.length === 0 ? new Error('None of the checked places is current; open Clear again') : chosen;
+  }
 }
 
 export interface PlaceResult {

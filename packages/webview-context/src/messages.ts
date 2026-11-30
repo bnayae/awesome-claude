@@ -50,8 +50,9 @@ export type FromWebview =
   | { readonly type: 'ui'; readonly ui: CatalogUi }
   | { readonly type: 'toggle'; readonly unitId: string; readonly scope: ScopeName }
   | { readonly type: 'favorite'; readonly unitId: string }
-  | { readonly type: 'add'; readonly unitId: string; readonly scope: ScopeName }
-  | { readonly type: 'move'; readonly unitId: string; readonly from: ScopeName; readonly to: ScopeName }
+  /** `repo`: the repository the confirm was opened for. The host refuses it when that is no longer the current one. */
+  | { readonly type: 'add'; readonly unitId: string; readonly scope: ScopeName; readonly repo: string | null }
+  | { readonly type: 'move'; readonly unitId: string; readonly from: ScopeName; readonly to: ScopeName; readonly repo: string | null }
   | { readonly type: 'places'; readonly unitId: string }
   | { readonly type: 'clear'; readonly unitId: string; readonly places: readonly PlaceRef[] }
   | { readonly type: 'repo'; readonly repo: string | null }
@@ -245,16 +246,20 @@ export function parseFromWebview(json: unknown): FromWebview | null {
       const ui = parseUi(json['ui']);
       return ui === null ? null : { type: 'ui', ui };
     }
-    case 'toggle':
+    case 'toggle': {
+      const scope = pick(SCOPES, str(json, 'scope'));
+      return unitId === undefined || scope === undefined ? null : { type: 'toggle', unitId, scope };
+    }
     case 'add': {
       const scope = pick(SCOPES, str(json, 'scope'));
-      if (unitId === undefined || scope === undefined) return null;
-      return str(json, 'type') === 'toggle' ? { type: 'toggle', unitId, scope } : { type: 'add', unitId, scope };
+      const repo = repoOf(json);
+      return unitId === undefined || scope === undefined || repo === undefined ? null : { type: 'add', unitId, scope, repo };
     }
     case 'move': {
       const from = pick(SCOPES, str(json, 'from'));
       const to = pick(SCOPES, str(json, 'to'));
-      return unitId === undefined || from === undefined || to === undefined ? null : { type: 'move', unitId, from, to };
+      const repo = repoOf(json);
+      return unitId === undefined || from === undefined || to === undefined || repo === undefined ? null : { type: 'move', unitId, from, to, repo };
     }
     case 'favorite':
       return unitId === undefined ? null : { type: 'favorite', unitId };

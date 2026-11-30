@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { basename } from 'node:path';
 import type { Exec, ScopeName } from '@fleet/claude-cli';
-import { parseFromWebview, type FromWebview, type Place, type PlaceRef, type ToWebview } from '@fleet/webview-context';
+import { parseFromWebview, type FromWebview, type PlaceRef, type ToWebview } from '@fleet/webview-context';
 import * as vscode from 'vscode';
-import { addPlugin, chosenPlaces, clearAction, clearPlaces, movePlugin, places, pluginTarget, resultLines, toggle, WriteTracker } from './actions.js';
+import { addPlugin, clearAction, ClearablePlaces, clearPlaces, movePlugin, places, pluginTarget, resultLines, sameDialogRepo, toggle, WriteTracker } from './actions.js';
 import { load } from './loader.js';
 import { fleetRepos } from './repos.js';
 import type { CatalogStore } from './store.js';
@@ -57,8 +57,8 @@ export class CatalogPanel implements vscode.Disposable {
   private disposed = false;
   /** Writes in flight and the newest write per unit. A second click on a busy unit is ignored. */
   private readonly writes = new WriteTracker();
-  /** The places this host computed per unit for the open Clear list. A clear may only pick from these. */
-  private readonly clearable = new Map<string, readonly Place[]>();
+  /** The places this host computed per unit for the open Clear lists. A clear may only pick from these. */
+  private readonly clearable = new ClearablePlaces();
 
   /** The newest data message, for tests. */
   get lastData(): DataMessage | undefined {
@@ -92,6 +92,8 @@ export class CatalogPanel implements vscode.Disposable {
   /** Reads everything again. `force` also re-reads the available-plugin list. */
   async reload(force: boolean): Promise<void> {
     const generation = ++this.generation;
+    // A Clear list from before this reload is out of date.
+    this.clearable.reset();
     const repo = this.choice === undefined ? workspaceRepo() : this.choice;
     this.lastRepo = repo;
     const { store, now } = this.deps;
@@ -180,10 +182,10 @@ export class CatalogPanel implements vscode.Disposable {
         await this.toggle(message.unitId, message.scope);
         return;
       case 'add':
-        await this.add(message.unitId, message.scope);
+        await this.add(message.unitId, message.scope, message.repo);
         return;
       case 'move':
-        await this.move(message.unitId, message.from, message.to);
+        await this.move(message.unitId, message.from, message.to, message.repo);
         return;
       case 'places':
         await this.findPlaces(message.unitId);
@@ -200,6 +202,7 @@ export class CatalogPanel implements vscode.Disposable {
   /** Posts busy for the unit while `work` runs. Returns the write number with the result. */
   private async whileBusy<T>(unitId: string, work: () => Promise<T>): Promise<{ result: T; write: number }> {
     const write = this.writes.begin(unitId);
+    this.clearable.reset();
     this.send({ type: 'busy', unitId, busy: true });
     try {
       return { result: await work(), write };
@@ -239,11 +242,11 @@ export class CatalogPanel implements vscode.Disposable {
   }
 
   /** The unit and its plugin id, when Add, Move or Clear may change it now. Shows the refusal otherwise. */
-  private target(unitId: string, needsInstalled: boolean): { unit: DataMessage['units'][number]; id: string; repo: string | null } | undefined {
+  private target(unitId: string, needsInstalled: boolean, dialogRepo?: string | null): { unit: DataMessage['units'][number]; id: string; repo: string | null } | undefined {
     const data = this.latest;
     const unit = data?.units.find((u) => u.id === unitId);
     if (data === undefined || unit === undefined || this.writes.isBusy(unitId)) return undefined;
-    const id = pluginTarget(unit, needsInstalled);
+    const id = dialogRepo === undefined ? pluginTarget(unit, needsInstalled) : (sameDialogRepo(dialogRepo, data.repo) ?? pluginTarget(unit, needsInstalled));
     if (id instanceof Error) {
       void vscode.window.showErrorMessage(id.message);
       return undefined;
@@ -256,8 +259,8 @@ export class CatalogPanel implements vscode.Disposable {
   }
 
   /** Installs a plugin that is not installed yet, at the scope the confirm showed. */
-  private async add(unitId: string, scope: ScopeName): Promise<void> {
-    const t = this.target(unitId, false);
+  private async add(unitId: string, scope: ScopeName, dialogRepo: string | null): Promise<void> {
+    const t = this.target(unitId, false, dialogRepo);
     if (t === undefined) return;
     if (t.unit.installed) {
       void vscode.window.showErrorMessage(`${t.unit.name} is already installed. Use Move to change its scope.`);
@@ -270,8 +273,8 @@ export class CatalogPanel implements vscode.Disposable {
   }
 
   /** Installs at `to`, then uninstalls at `from`, in the chosen repository. */
-  private async move(unitId: string, from: ScopeName, to: ScopeName): Promise<void> {
-    const t = this.target(unitId, true);
+  private async move(unitId: string, from: ScopeName, to: ScopeName, dialogRepo: string | null): Promise<void> {
+    const t = this.target(unitId, true, dialogRepo);
     if (t === undefined) return;
     const { result } = await this.whileBusy(unitId, () => movePlugin(t.id, from, to, { exec: this.deps.exec, home: this.deps.home, repo: t.repo }));
     if (!this.disposed) await this.reload(false);
@@ -294,22 +297,19 @@ export class CatalogPanel implements vscode.Disposable {
 
   /** Clears the checked places. Only places this host computed count; anything else the webview sends is dropped. */
   private async clear(unitId: string, picked: readonly PlaceRef[]): Promise<void> {
-    const computed = this.clearable.get(unitId);
-    if (computed === undefined) return;
-    const chosen = chosenPlaces(computed, picked);
-    if (chosen.length === 0) return;
     const t = this.target(unitId, true);
     if (t === undefined) return;
-    this.clearable.delete(unitId);
+    const chosen = this.clearable.take(unitId, picked);
+    if (chosen instanceof Error) {
+      void vscode.window.showErrorMessage(chosen.message);
+      return;
+    }
     const { result } = await this.whileBusy(unitId, () => clearPlaces(t.id, chosen, { exec: this.deps.exec, home: this.deps.home }));
     if (!this.disposed) await this.reload(false);
     const lines = resultLines(result);
-    const failed = result.some((r) => r.error !== undefined);
-    const title = `Clear ${t.unit.name}: ${failed ? 'some places failed' : 'done'}`;
-    // A modal keeps one line per place; a toast would join them.
-    const options = { modal: true, detail: lines.join('\n') };
-    if (failed) void vscode.window.showErrorMessage(title, options);
-    else void vscode.window.showInformationMessage(title, options);
+    // On failure a modal keeps one line per place; a toast would join them.
+    if (result.some((r) => r.error !== undefined)) void vscode.window.showErrorMessage(`Clear ${t.unit.name}: some places failed`, { modal: true, detail: lines.join('\n') });
+    else void vscode.window.showInformationMessage(`Cleared ${t.unit.name}: ${lines.join(' · ')}`);
   }
 
   private html(root: vscode.Uri): string {

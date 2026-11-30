@@ -229,3 +229,35 @@ describe('applyCliEnabled', () => {
     expect(applyCliEnabled(units, [installedRow({ enabled: false })]).map((u) => u.effective)).toEqual([false, false, false, false]);
   });
 });
+
+describe('row ownership by projectPath', () => {
+  const at = (scope: string, projectPath: string | undefined, enabled: boolean): object => ({ id: ID, version: '1.0.1', scope, enabled, installedAt: '', lastUpdated: '', ...(projectPath === undefined ? {} : { projectPath }) });
+
+  it('a project row for another repository is not installed here', async () => {
+    const exec = fakeExec([], { rows: [at('project', join(root, 'other'), true)] });
+    const { units } = await load(deps(exec));
+    expect(units.find((u) => u.id === `plugin:${ID}`)).toBeUndefined();
+  });
+
+  it("another repository's enabled flag is ignored", async () => {
+    const exec = fakeExec([], { rows: [at('user', undefined, false), at('project', join(root, 'other'), true), at('local', join(root, 'other'), true)] });
+    const { units } = await load(deps(exec));
+    expect(units.find((u) => u.id === `plugin:${ID}`)?.effective).toBe(false);
+  });
+
+  it('a row for this repository counts, also through a path that is not normalised', async () => {
+    const exec = fakeExec([], { rows: [at('local', `${repo}/./`, true)] });
+    const { units } = await load(deps(exec));
+    expect(units.find((u) => u.id === `plugin:${ID}`)?.effective).toBe(true);
+  });
+
+  it('with no repository, project and local rows with a projectPath are dropped', async () => {
+    const exec = fakeExec([], { rows: [at('project', repo, true), at('managed', undefined, true)] });
+    const { units } = await load(deps(exec, { repo: null }));
+    const unit = units.find((u) => u.id === `plugin:${ID}`);
+    expect(unit?.readOnlyReason).toBe('managed by your organization');
+    const projectOnly = await load(deps(fakeExec([], { rows: [at('project', repo, true)] }), { repo: null }));
+    expect(projectOnly.units.find((u) => u.id === `plugin:${ID}`)).toBeUndefined();
+  });
+});
+

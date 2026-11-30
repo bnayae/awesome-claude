@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Exec, ExecOptions } from '@fleet/claude-cli';
 import type { Unit } from '@fleet/context-model';
-import { addPlugin, chosenPlaces, clearPlaces, movePlugin, places, toggle, WriteTracker, type ToggleDeps, type Toggled } from './actions.js';
+import { addPlugin, chosenPlaces, clearAction, ClearablePlaces, clearPlaces, movePlugin, places, sameDialogRepo, toggle, WriteTracker, type ToggleDeps, type Toggled } from './actions.js';
 
 interface Call {
   readonly args: readonly string[];
@@ -271,21 +271,40 @@ describe('addPlugin', () => {
 
 describe('movePlugin', () => {
   it('installs at the target, then uninstalls at the source', async () => {
-    expect(await movePlugin('p@m', 'user', 'project', deps())).toBeUndefined();
+    expect(await movePlugin('p@m', 'user', 'project', deps({ exec: cli({ [home]: [row('user')] }) }))).toBeUndefined();
     expect(calls).toEqual([
+      { args: ['plugin', 'list', '--json'], options: { cwd: home } },
       { args: ['plugin', 'install', 'p@m', '--scope', 'project'], options: { cwd: repo, timeoutMs: 60_000 } },
       { args: ['plugin', 'uninstall', 'p@m', '--scope', 'user'], options: { cwd: home, timeoutMs: 60_000 } },
     ]);
   });
 
   it('move stops when install fails', async () => {
-    const result = await movePlugin('p@m', 'user', 'local', deps({ exec: cli({}, { 'install local': 'no network' }) }));
+    const result = await movePlugin('p@m', 'user', 'local', deps({ exec: cli({ [home]: [row('user')] }, { 'install local': 'no network' }) }));
     expect(result instanceof Error ? result.message : '').toContain('no network');
     expect(pluginArgs()).toEqual([['plugin', 'install', 'p@m', '--scope', 'local']]);
   });
 
+  it('move refuses a scope where the plugin is not installed', async () => {
+    // Installed at project, but only in another repository.
+    const result = await movePlugin('p@m', 'project', 'user', deps({ exec: cli({ [repo]: [row('user'), row('project', join(root, 'other'))] }) }));
+    expect(result instanceof Error ? result.message : '').toBe('Not installed at project; nothing changed');
+    expect(pluginArgs()).toEqual([]);
+  });
+
+  it('move from a project install of this repository goes ahead', async () => {
+    expect(await movePlugin('p@m', 'project', 'local', deps({ exec: cli({ [repo]: [row('project', repo)] }) }))).toBeUndefined();
+    expect(pluginArgs().map((a) => a[1])).toEqual(['install', 'uninstall']);
+  });
+
+  it('move refuses when the list fails', async () => {
+    const result = await movePlugin('p@m', 'user', 'local', deps({ exec: cli({ [home]: new Error('boom') }) }));
+    expect(result instanceof Error ? result.message : '').toContain('boom');
+    expect(pluginArgs()).toEqual([]);
+  });
+
   it('says where it is installed when the uninstall fails', async () => {
-    const result = await movePlugin('p@m', 'user', 'local', deps({ exec: cli({}, { 'uninstall user': 'busy' }) }));
+    const result = await movePlugin('p@m', 'user', 'local', deps({ exec: cli({ [home]: [row('user')] }, { 'uninstall user': 'busy' }) }));
     expect(result instanceof Error ? result.message : '').toBe('installed at local, but could not remove from user: busy');
   });
 
@@ -389,3 +408,47 @@ describe('chosenPlaces', () => {
     expect(chosen).toEqual([{ scope: 'local', repo, installed: false, enabled: true }]);
   });
 });
+
+describe('dialog repository', () => {
+  it('refuses a dialog opened for another repository', () => {
+    expect(sameDialogRepo('/a', '/a')).toBeUndefined();
+    expect(sameDialogRepo(null, null)).toBeUndefined();
+    expect(sameDialogRepo('/a', '/b')?.message).toBe('The repository changed; open the dialog again');
+    expect(sameDialogRepo(null, '/b')).toBeInstanceOf(Error);
+  });
+});
+
+describe('ClearablePlaces', () => {
+  const user = { scope: 'user', repo: null, installed: true, enabled: null } as const;
+
+  it('gives the checked places the host computed', () => {
+    const store = new ClearablePlaces();
+    store.set('u', [user]);
+    expect(store.take('u', [{ scope: 'user', repo: null }])).toEqual([user]);
+    // Taken once: a second clear needs a new list.
+    expect(store.take('u', [{ scope: 'user', repo: null }])).toBeInstanceOf(Error);
+  });
+
+  it('after a reload, a clear posted from the old list is refused', () => {
+    const store = new ClearablePlaces();
+    store.set('u', [user]);
+    store.reset();
+    const result = store.take('u', [{ scope: 'user', repo: null }]);
+    expect(result instanceof Error ? result.message : '').toBe('The list of places is out of date; open Clear again');
+  });
+
+  it('refuses when no checked place is one the host computed', () => {
+    const store = new ClearablePlaces();
+    store.set('u', [user]);
+    expect(store.take('u', [{ scope: 'local', repo: '/invented' }])).toBeInstanceOf(Error);
+  });
+});
+
+describe('clearAction', () => {
+  it('names the command and its folder, or the settings file', () => {
+    expect(clearAction('p@m', { scope: 'user', repo: null, installed: true, enabled: null }, home)).toBe(`claude plugin uninstall p@m --scope user (in ${home})`);
+    expect(clearAction('p@m', { scope: 'project', repo, installed: true, enabled: null }, home)).toBe(`claude plugin uninstall p@m --scope project (in ${repo})`);
+    expect(clearAction('p@m', { scope: 'local', repo, installed: false, enabled: true }, home)).toBe(`remove enabledPlugins.p@m from ${localFile()}`);
+  });
+});
+

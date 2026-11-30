@@ -48,6 +48,17 @@ interface Pending {
   readonly scope: ScopeName;
 }
 
+/** The repository a confirm acts in: its folder name, or all repositories for user scope. */
+function repoName(scope: ScopeName, repo: string | null): string {
+  if (scope === 'user' || repo === null) return 'all repositories';
+  return repo.split(/[\\/]/).filter((p) => p !== '').at(-1) ?? repo;
+}
+
+/** The parts of a unit that Clear depends on. */
+function clearKey(u: Unit | undefined): string {
+  return u === undefined ? '' : JSON.stringify([u.installed, u.effective, u.switchable, u.segments]);
+}
+
 interface Moving {
   readonly unitId: string;
   readonly from: ScopeName;
@@ -151,7 +162,16 @@ export class CatalogView extends LitElement {
     const message = parseToWebview(json);
     if (message === null) return;
     switch (message.type) {
-      case 'data':
+      case 'data': {
+        // A confirm belongs to the repository it was opened for.
+        if (message.repo !== this.repo) {
+          this.pending = null;
+          this.moving = null;
+          this.clearing = null;
+        }
+        // A Clear list is stale once its unit changes.
+        const open = this.clearing;
+        if (open !== null && clearKey(this.units.find((u) => u.id === open.unitId)) !== clearKey(message.units.find((u) => u.id === open.unitId))) this.clearing = null;
         this.units = message.units;
         this.usage = message.usage;
         this.repos = message.repos;
@@ -159,6 +179,7 @@ export class CatalogView extends LitElement {
         this.notes = message.notes;
         this.refreshedAt = message.refreshedAt;
         break;
+      }
       case 'ui': {
         // The host echoes older state: keep the line while the user types.
         const typing = this.lineTimer !== undefined || this.hasFocusInInput();
@@ -427,10 +448,11 @@ export class CatalogView extends LitElement {
         this.requestUpdate();
       }}>${ADD_CHOICE[s]} <span class="via">${SCOPE_FILE[s]}</span></button>`)}</div>
       <div class="cmd">${command}</div>
+      <div class="via">Repository: ${repoName(pending.scope, this.repo)}</div>
       <div class="acts">
         <button class="btn pri go" @click=${() => {
           this.pending = null;
-          this.post({ type: 'add', unitId: u.id, scope: pending.scope });
+          this.post({ type: 'add', unitId: u.id, scope: pending.scope, repo: this.repo });
           this.requestUpdate();
         }}>Install</button>
         <button class="btn cancel" @click=${() => {
@@ -488,11 +510,12 @@ export class CatalogView extends LitElement {
       <div class="via">adds it to ${SCOPE_FILE[to]}</div>
       <div class="cmd">${commandLine('uninstall', id, from)}</div>
       <div class="via">removes it from ${SCOPE_FILE[from]}</div>
+      <div class="via">Repository: ${repoName(from === 'user' ? to : from, this.repo)}</div>
       <div class="via">If the install fails, nothing is removed.</div>
       <div class="acts">
         <button class="btn pri go" @click=${() => {
           this.moving = null;
-          this.post({ type: 'move', unitId: u.id, from, to });
+          this.post({ type: 'move', unitId: u.id, from, to, repo: this.repo });
           this.requestUpdate();
         }}>Move</button>
         <button class="btn cancel" @click=${() => {

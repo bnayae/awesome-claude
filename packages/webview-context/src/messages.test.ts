@@ -50,8 +50,9 @@ describe('parseFromWebview', () => {
       { type: 'ui', ui },
       { type: 'toggle', unitId: 'u', scope: 'local' },
       { type: 'favorite', unitId: 'u' },
-      { type: 'add', unitId: 'u', scope: 'project' },
-      { type: 'move', unitId: 'u', from: 'user', to: 'project' },
+      { type: 'add', unitId: 'u', scope: 'project', repo: '/r' },
+      { type: 'add', unitId: 'u', scope: 'user', repo: null },
+      { type: 'move', unitId: 'u', from: 'user', to: 'project', repo: '/r' },
       { type: 'clear', unitId: 'u', places: [{ scope: 'user', repo: null }, { scope: 'local', repo: '/r' }] },
       { type: 'places', unitId: 'u' },
       { type: 'repo', repo: null },
@@ -63,7 +64,7 @@ describe('parseFromWebview', () => {
     for (const m of ok) expect(parseFromWebview(m)).toEqual(m);
   });
   test('rejects unknown types and bad fields', () => {
-    for (const m of [{ type: 'clear', unitId: 'u' }, { type: 'clear', unitId: 'u', places: [{ scope: 'managed', repo: null }] }, { type: 'clear', unitId: 'u', places: [{ scope: 'user' }] }, { type: 'places' }, { type: 'nope' }, { type: 'toggle', unitId: 'u', scope: 'managed' }, { type: 'toggle', scope: 'user' }, { type: 'move', unitId: 'u', from: 'user' }, { type: 'repo' }, 5, null]) {
+    for (const m of [{ type: 'clear', unitId: 'u' }, { type: 'clear', unitId: 'u', places: [{ scope: 'managed', repo: null }] }, { type: 'clear', unitId: 'u', places: [{ scope: 'user' }] }, { type: 'places' }, { type: 'nope' }, { type: 'toggle', unitId: 'u', scope: 'managed' }, { type: 'toggle', scope: 'user' }, { type: 'move', unitId: 'u', from: 'user' }, { type: 'move', unitId: 'u', from: 'user', to: 'local' }, { type: 'add', unitId: 'u', scope: 'user' }, { type: 'repo' }, 5, null]) {
       expect(parseFromWebview(m)).toBeNull();
     }
   });
