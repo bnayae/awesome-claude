@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { SetupState } from '@fleet/claude-cli';
-import { isFleetState, isRecord, num, str, type FleetState } from '@fleet/model';
+import { isFleetState, isRecord, num, parseDays, str, type DayKey, type DayStats, type FleetState } from '@fleet/model';
 
 /** Raised on any breaking change to the messages or HTTP routes below. */
 export const PROTOCOL_VERSION = 2;
@@ -10,7 +10,8 @@ export type ClientRole = 'view' | 'mod' | 'status';
 export type Behavior = 'allow' | 'deny';
 
 export type ServerMessage =
-  | { readonly type: 'snapshot'; readonly protocol: number; readonly state: FleetState; readonly setup: SetupState | null }
+  | { readonly type: 'snapshot'; readonly protocol: number; readonly state: FleetState; readonly setup: SetupState | null; readonly days: Readonly<Record<DayKey, DayStats>> }
+  | { readonly type: 'stats'; readonly days: Readonly<Record<DayKey, DayStats>> }
   | { readonly type: 'state'; readonly state: FleetState }
   | {
       readonly type: 'permission';
@@ -68,9 +69,10 @@ export function parseServerMessage(json: unknown): ServerMessage | null {
     const protocol = num(json, 'protocol');
     const setup = json['setup'];
     if (protocol === undefined) return null;
-    return { type, protocol, state, setup: isSetupState(setup) ? setup : null };
+    return { type, protocol, state, setup: isSetupState(setup) ? setup : null, days: parseDays(json['days']) };
   }
   if (type === 'state' && isFleetState(state)) return { type, state };
+  if (type === 'stats') return { type, days: parseDays(json['days']) };
   if (type === 'permission') {
     const requestId = str(json, 'requestId');
     const sessionId = str(json, 'sessionId');

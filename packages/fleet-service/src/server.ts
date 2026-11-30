@@ -2,9 +2,10 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, listAgents, listPlugins, type Exec, type SetupState } from '@fleet/claude-cli';
 import { resolvePlace, type GitRun } from '@fleet/git';
-import { applyAgentsPoll, applyHookEvent, EMPTY_FLEET, isRecord, parseHookEvent, pruneStale, summarizeTool, type FleetState, type HookEvent, type Place } from '@fleet/model';
+import { applyAgentsPoll, applyHookEvent, EMPTY_FLEET, isRecord, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, type FleetState, type HookEvent, type Place } from '@fleet/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
+import { loadStats, saveStats } from './stats-store.js';
 import { rawText } from './ws-text.js';
 import { parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, verifiedHealth, type Behavior, type ClientRole, type ServerMessage } from './protocol.js';
 
@@ -21,6 +22,8 @@ export interface ServerOptions {
   readonly log?: (line: string) => void;
   /** Called after the service stops itself: idle, or another service took over the file. `main` exits here. */
   readonly onIdleStop?: () => void;
+  /** Wait before writing the stats file after a change (default 2 s). */
+  readonly statsDebounceMs?: number;
   /** Extra event source, for example the fake source. Returns a stop function. */
   readonly source?: (emit: (event: HookEvent) => void) => () => void;
 }
@@ -33,6 +36,8 @@ export interface RunningServer {
 }
 
 const SETUP_EVERY_POLLS = 20;
+/** Days kept in the stats file: enough for a long streak, small enough to read at once. */
+const KEEP_DAYS = 400;
 const SETUP_PARTS: readonly (keyof SetupState)[] = ['extension', 'reporter', 'mod'];
 const MAX_BODY = 1024 * 1024;
 /** Client messages are small (hello, answer). Larger frames close that client. */
@@ -112,6 +117,27 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
 
   let state: FleetState = EMPTY_FLEET;
+  // Per-day numbers for the streak (spec 5.1, 6.5). Today's entry follows state.today.
+  const stored = loadStats(options.home, log);
+  let days: Record<DayKey, DayStats> = stored.days;
+  let statsTimer: ReturnType<typeof setTimeout> | undefined;
+  const recordToday = (): void => {
+    const { day, ...today } = state.today;
+    if (day === '') return;
+    const merged: Record<DayKey, DayStats> = { ...days, [day]: today };
+    const keep = new Set(Object.keys(merged).sort().slice(-KEEP_DAYS));
+    days = Object.fromEntries(Object.entries(merged).filter(([k]) => keep.has(k)));
+    broadcast({ type: 'stats', days });
+    clearTimeout(statsTimer);
+    statsTimer = setTimeout(() => {
+      if (!stored.writable) return;
+      try {
+        saveStats(options.home, days);
+      } catch (error) {
+        log(`could not write the stats file: ${String(error)}`);
+      }
+    }, options.statsDebounceMs ?? 2_000);
+  };
   let setup: SetupState | null = null;
   const clients = new Map<WebSocket, ClientRole>();
   const pending = new Map<string, (behavior: Behavior | undefined) => void>();
@@ -125,7 +151,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
   const update = (next: FleetState): void => {
     if (next === state) return;
+    const todayChanged = next.today !== state.today;
     state = next;
+    if (todayChanged) recordToday();
     broadcast({ type: 'state', state });
   };
   const emit = (event: HookEvent): void => {
@@ -270,7 +298,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const message = parseClientMessage(parseJson(rawText(data)));
         if (message?.type === 'hello') {
           clients.set(ws, message.role);
-          ws.send(JSON.stringify({ type: 'snapshot', protocol: PROTOCOL_VERSION, state, setup } satisfies ServerMessage));
+          ws.send(JSON.stringify({ type: 'snapshot', protocol: PROTOCOL_VERSION, state, setup, days } satisfies ServerMessage));
         } else if (message?.type === 'stop') {
           void stopSession(ws, message.sessionId);
         } else if (message?.type === 'answer' && clients.get(ws) === 'view') {
@@ -354,6 +382,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let stopped: Promise<void> | undefined;
   const stop = (): Promise<void> => {
     stopped ??= (async () => {
+      // Write pending stats now: the debounce timer would die with the process.
+      if (statsTimer !== undefined) {
+        clearTimeout(statsTimer);
+        if (stored.writable) {
+          try {
+            saveStats(options.home, days);
+          } catch (error) {
+            log(`could not write the stats file: ${String(error)}`);
+          }
+        }
+      }
       clearInterval(pollTimer);
       clearInterval(idleTimer);
       stopSource?.();

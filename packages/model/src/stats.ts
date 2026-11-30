@@ -1,4 +1,5 @@
 import type { FleetState } from './fleet.js';
+import { isRecord, num } from './guards.js';
 
 /** One day's numbers, as kept in the stats file. */
 export interface DayStats {
@@ -24,6 +25,28 @@ export interface BadgeStats {
   readonly agentMs: number;
   /** Only when a source gives token counts (spec 7). */
   readonly tokens?: number;
+}
+
+/** Parses one day entry from outside data; null when malformed. */
+export function parseDayStats(value: unknown): DayStats | null {
+  if (!isRecord(value)) return null;
+  const shipped = num(value, 'shipped');
+  const failed = num(value, 'failed');
+  const agentMs = num(value, 'agentMs');
+  const fastestMs = num(value, 'fastestMs');
+  if (shipped === undefined || failed === undefined || agentMs === undefined) return null;
+  return fastestMs === undefined ? { shipped, failed, agentMs } : { shipped, failed, agentMs, fastestMs };
+}
+
+/** Parses a `{ day: DayStats }` record, dropping malformed entries. */
+export function parseDays(value: unknown): Record<DayKey, DayStats> {
+  const days: Record<DayKey, DayStats> = {};
+  if (!isRecord(value)) return days;
+  for (const [key, entry] of Object.entries(value)) {
+    const day = parseDayStats(entry);
+    if (day !== null) days[key] = day;
+  }
+  return days;
 }
 
 export function dayKey(ms: number): DayKey {
