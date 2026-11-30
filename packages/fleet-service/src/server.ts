@@ -5,6 +5,7 @@ import { resolvePlace, type GitRun } from '@fleet/git';
 import { applyAgentsPoll, applyHookEvent, dayKey, EMPTY_FLEET, isRecord, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, type FleetState, type HookEvent, type Place } from '@fleet/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
+import { loadHistory, saveHistory } from './history-store.js';
 import { loadStats, saveStats } from './stats-store.js';
 import { rawText } from './ws-text.js';
 import { parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, verifiedHealth, type Behavior, type ClientRole, type ServerMessage } from './protocol.js';
@@ -124,6 +125,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const startDay = dayKey(now());
   const storedToday = days[startDay];
   if (storedToday !== undefined) state = { ...state, today: { ...storedToday, day: startDay } };
+  // The history list survives restarts too (spec 5.1).
+  const storedHistory = loadHistory(options.home, log);
+  state = { ...state, history: storedHistory.history };
+  let historyTimer: ReturnType<typeof setTimeout> | undefined;
+  const writeHistory = (): void => {
+    historyTimer = undefined;
+    if (!storedHistory.writable) return;
+    try {
+      saveHistory(options.home, state.history);
+    } catch (error) {
+      log(`could not write the history file: ${String(error)}`);
+    }
+  };
   let statsTimer: ReturnType<typeof setTimeout> | undefined;
   const recordToday = (): void => {
     const { day, ...today } = state.today;
@@ -156,8 +170,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const update = (next: FleetState): void => {
     if (next === state) return;
     const todayChanged = next.today !== state.today;
+    const historyChanged = next.history !== state.history;
     state = next;
     if (todayChanged) recordToday();
+    if (historyChanged) {
+      clearTimeout(historyTimer);
+      historyTimer = setTimeout(writeHistory, options.statsDebounceMs ?? 2_000);
+    }
     broadcast({ type: 'state', state });
   };
   const emit = (event: HookEvent): void => {
@@ -386,6 +405,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let stopped: Promise<void> | undefined;
   const stop = (): Promise<void> => {
     stopped ??= (async () => {
+      if (historyTimer !== undefined) {
+        clearTimeout(historyTimer);
+        writeHistory();
+      }
       // Write pending stats now: the debounce timer would die with the process.
       if (statsTimer !== undefined) {
         clearTimeout(statsTimer);

@@ -11,6 +11,8 @@ const a1: Agent = {
 };
 const badge: BadgeStats = { shipped: 12, successPercent: 92, streak: 4, fastestMs: 72_000, agentMs: 5_400_000 };
 const none: Extras = { actions: {}, openers: {}, avatars: {}, stats: [] };
+// Streak and Fastest come from Fleet's own badge-stat providers (spec 8), as the host sends them.
+const builtinStats = [{ id: 'fleet.streak', label: 'Streak', value: '🔥 4 days' }, { id: 'fleet.fastest', label: 'Fastest', value: '⚡ 1m 12s' }];
 
 let view: AgentView;
 let sent: ViewMessage[];
@@ -24,7 +26,7 @@ afterEach(() => {
   view.remove();
 });
 
-async function show(b: BadgeStats | null, extras: Extras = none, expanded: string[] = []): Promise<void> {
+async function show(b: BadgeStats | null, extras: Extras = { ...none, stats: builtinStats }, expanded: string[] = []): Promise<void> {
   view.receive({ type: 'state', state: { ...EMPTY_FLEET, agents: { a1 } }, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], quietAfterMs: 25_000, badge: b, extras });
   view.receive({ type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded, collapsedRepos: [] } });
   await view.updateComplete;
@@ -66,10 +68,11 @@ describe('badge card', () => {
   });
 
   test('add-on stat rows show', async () => {
-    await show(badge, { ...none, stats: [{ label: 'Coffee', value: '3 cups' }] });
+    await show({ ...badge, tokens: 5 }, { ...none, stats: [...builtinStats, { id: 'x.coffee', label: 'Coffee', value: '3 cups' }] });
     click('.badge');
     await view.updateComplete;
-    expect(text('.card-stats')).toContain('Coffee');
+    // Spec 6.5 order: Shipped, Success, Streak, Fastest, Agent time, Tokens; add-on rows after.
+    expect([...view.querySelectorAll('.card-stats .k')].map((k) => k.textContent)).toEqual(['Shipped', 'Success', 'Streak', 'Fastest', 'Agent time', 'Tokens', 'Coffee']);
     expect(text('.card-stats')).toContain('3 cups');
   });
 

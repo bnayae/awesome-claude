@@ -445,9 +445,9 @@ export class AgentView extends LitElement {
       <h4>Today</h4>
       <div class="card-stats">
         ${cell('Shipped', String(b.shipped))} ${cell('Success', b.successPercent === null ? '–' : `${String(b.successPercent)}%`)}
-        ${cell('Streak', `🔥 ${String(b.streak)} ${b.streak === 1 ? 'day' : 'days'}`)} ${cell('Fastest', b.fastestMs === undefined ? '–' : `⚡ ${formatElapsed(b.fastestMs)}`)}
+        ${this.extras.stats.filter((x) => x.id.startsWith('fleet.')).map((x) => cell(x.label, x.value))}
         ${cell('Agent time', formatElapsed(b.agentMs))} ${b.tokens === undefined ? nothing : cell('Tokens', b.tokens.toLocaleString())}
-        ${this.extras.stats.map((s) => cell(s.label, s.value))}
+        ${this.extras.stats.filter((x) => !x.id.startsWith('fleet.')).map((x) => cell(x.label, x.value))}
       </div>
       <div class="md">${md}</div>
       <button class="btn pri" data-act="copy-badge" @click=${() => { this.post({ type: 'copy', text: md }); }}>Copy badge as Markdown</button>

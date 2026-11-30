@@ -1,0 +1,19 @@
+import { parseAgent, type Agent, type JsonRecord } from '@fleet/model';
+import { loadVersioned, saveVersioned, type VersionedFile } from './versioned-file.js';
+
+export const HISTORY_VERSION = 1;
+const MIGRATIONS: readonly ((data: JsonRecord) => JsonRecord)[] = [(data) => data];
+const SPEC: VersionedFile = { name: 'history.json', version: HISTORY_VERSION, migrations: MIGRATIONS };
+const LIMIT = 50;
+
+/** The history list (spec 5.1, 6.5 "history"), newest first, so it survives a service restart. */
+export function loadHistory(home: string, log: (line: string) => void): { history: Agent[]; writable: boolean } {
+  const { data, writable } = loadVersioned(home, SPEC, log);
+  const raw = data === null ? [] : data['history'];
+  const history = Array.isArray(raw) ? raw.map(parseAgent).filter((a): a is Agent => a !== null).slice(0, LIMIT) : [];
+  return { history, writable };
+}
+
+export function saveHistory(home: string, history: readonly Agent[]): void {
+  saveVersioned(home, SPEC, { history: history.slice(0, LIMIT) });
+}

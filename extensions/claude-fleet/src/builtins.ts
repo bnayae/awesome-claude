@@ -1,5 +1,5 @@
 import type { Disposable } from '@fleet/api';
-import { avatarFor } from '@fleet/model';
+import { avatarFor, formatElapsed } from '@fleet/model';
 import * as vscode from 'vscode';
 import { chatTarget } from './chat-target.js';
 import { openInChat, openInTerminal } from './openers.js';
@@ -78,6 +78,17 @@ export function registerBuiltins(core: FleetCore, togglePin: (agentId: string) =
       run: (agent) => {
         connection.stop(agent.id);
       },
+    }),
+    // Badge card rows (spec 6.5); add-on rows come after these.
+    registries.badgeStats.register({
+      id: 'fleet.streak',
+      label: 'Streak',
+      value: (stats) => `🔥 ${String(stats.streak)} ${stats.streak === 1 ? 'day' : 'days'}`,
+    }),
+    registries.badgeStats.register({
+      id: 'fleet.fastest',
+      label: 'Fastest',
+      value: (stats) => (stats.fastestMs === undefined ? undefined : `⚡ ${formatElapsed(stats.fastestMs)}`),
     }),
     registries.avatars.register({
       id: 'fleet.builtin',

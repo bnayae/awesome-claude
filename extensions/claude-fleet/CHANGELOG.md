@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- History survives a restart of the Fleet service.
+- "Open in new window" for sessions in other folders.
+
 - Badge card: click the footer badge for today's stats and "Copy badge as Markdown".
 - Setting `fleet.streak` (`calendar` or `workdays`).
 - Public API version 1 for add-ons: openers, actions, avatars, badge stats, agent sources. Open chat, Stop, and avatars now use it.

@@ -65,7 +65,7 @@ describe('computeExtras', () => {
     expect(extras.actions['s1']).toEqual([{ id: 'x.copy', label: 'Copy id', danger: false }]);
     expect(extras.openers['s1']).toEqual([{ id: 'x.finder', label: 'Finder' }]);
     expect(extras.avatars).toEqual({ s1: '🦊', s2: '🤖' });
-    expect(extras.stats).toEqual([{ label: 'Coffee', value: '3 cups' }]);
+    expect(extras.stats).toEqual([{ id: 'x.stat', label: 'Coffee', value: '3 cups' }]);
   });
 
   test('a disposed action is gone from the next extras', () => {
@@ -157,7 +157,7 @@ describe('review fixes (M3)', () => {
     const d = reg.badgeStats.register({ id: 'x.gone', label: 'Gone', value: () => 'v' });
     reg.badgeStats.register({ id: 'x.ok', label: 'Ok', value: () => '1' });
     d.dispose();
-    expect(computeExtras({ ...EMPTY_FLEET }, reg, { shipped: 0, successPercent: null, streak: 0, agentMs: 0 }, new SafeCaller(log)).stats).toEqual([{ label: 'Ok', value: '1' }]);
+    expect(computeExtras({ ...EMPTY_FLEET }, reg, { shipped: 0, successPercent: null, streak: 0, agentMs: 0 }, new SafeCaller(log)).stats).toEqual([{ id: 'x.ok', label: 'Ok', value: '1' }]);
   });
 });
 

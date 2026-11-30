@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fleet's own features now all go through the add-on registries (design section 8): the service is the built-in agent source `fleet.service` (its agents keep their ids), Pin and Open chat are the actions `fleet.pin` and `fleet.openChat`, Streak and Fastest are the badge stats `fleet.streak` and `fleet.fastest`, and a new opener `fleet.newWindow` opens a session's folder in a new window.
+- The history list is saved in `~/.claude-fleet/history.json` (version 1) and comes back after a service restart.
+- Badge stat rows sent to the view now carry their `id` (internal message change).
+
 - M3: badge card (moment 5) with Shipped, Success %, Streak, Fastest, Agent time, and Copy badge as Markdown; daily numbers in `~/.claude-fleet/stats.json` (version 1, with ordered migrations).
 - **Public API version 1** (`packages/api`): `agentSources`, `sessionOpeners`, `agentActions`, `avatars`, `badgeStats`. The extension's `activate()` now returns this API object; the internal test probe moved under `_test` and is not part of the API.
 - Service protocol 2 (unreleased): snapshot gains `days`, new server message `stats`.
