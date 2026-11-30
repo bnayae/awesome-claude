@@ -14,8 +14,7 @@
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
-    "onCommand:context.open",
-    "onWebviewPanel:context.catalog"
+    "onCommand:context.open"
   ],
   "scripts": {
     "build": "node esbuild.mjs",

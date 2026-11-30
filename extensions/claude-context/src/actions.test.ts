@@ -1,0 +1,194 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Exec, ExecOptions } from '@fleet/claude-cli';
+import type { Unit } from '@fleet/context-model';
+import { toggle, type ToggleDeps, type Toggled } from './actions.js';
+
+interface Call {
+  readonly args: readonly string[];
+  readonly options: ExecOptions | undefined;
+}
+
+let root = '';
+let home = '';
+let repo = '';
+let calls: Call[] = [];
+
+const exec: Exec = (_file, args, options) => {
+  calls.push({ args, options });
+  return Promise.resolve({ stdout: '' });
+};
+
+function deps(over: Partial<ToggleDeps> = {}): ToggleDeps {
+  return { exec, home, repo, ...over };
+}
+
+function put(path: string, value: unknown): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(value));
+}
+
+const read = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'));
+const projectFile = (): string => join(repo, '.claude', 'settings.json');
+const localFile = (): string => join(repo, '.claude', 'settings.local.json');
+const userFile = (): string => join(home, '.claude', 'settings.json');
+
+function unitOf(over: Partial<Unit> & Pick<Unit, 'id' | 'kind' | 'name'>): Unit {
+  return {
+    description: '',
+    installed: true,
+    segments: { user: 'unset', project: 'unset', local: 'unset' },
+    effective: null,
+    switchable: 'yes',
+    usageKey: 'k',
+    favorite: false,
+    ...over,
+  };
+}
+
+const plugin = (over: Partial<Unit> = {}): Unit => unitOf({ id: 'plugin:p@m', kind: 'plugin', name: 'p', marketplace: 'm', ...over });
+const skill = (over: Partial<Unit> = {}): Unit => unitOf({ id: 'skill:own/user/pr', kind: 'skill', name: 'pr', ...over });
+const agent = (over: Partial<Unit> = {}): Unit => unitOf({ id: 'agent:own/user/reviewer', kind: 'agent', name: 'reviewer', ...over });
+
+function done(result: Awaited<ReturnType<typeof toggle>>): Toggled {
+  if (result instanceof Error) throw result;
+  return result;
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'ctx-actions-'));
+  home = join(root, 'home');
+  repo = join(root, 'repo');
+  mkdirSync(home);
+  mkdirSync(repo);
+  calls = [];
+});
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe('toggle: plugins', () => {
+  it('a click on on disables in that scope, in the repo', async () => {
+    const t = done(await toggle(plugin({ segments: { user: 'unset', project: 'on', local: 'unset' }, effective: true }), 'project', deps()));
+    expect(t.on).toBe(false);
+    expect(calls).toEqual([{ args: ['plugin', 'disable', 'p@m', '--scope', 'project'], options: { cwd: repo, timeoutMs: 60_000 } }]);
+    expect(await t.undo()).toBeUndefined();
+    expect(calls[1]?.args).toEqual(['plugin', 'enable', 'p@m', '--scope', 'project']);
+  });
+
+  it('user scope runs in the home folder', async () => {
+    done(await toggle(plugin({ segments: { user: 'off', project: 'unset', local: 'unset' }, effective: false }), 'user', deps()));
+    expect(calls[0]?.args).toEqual(['plugin', 'enable', 'p@m', '--scope', 'user']);
+    expect(calls[0]?.options?.cwd).toBe(home);
+  });
+
+  it('toggle on unset writes opposite of effective', async () => {
+    const on = done(await toggle(plugin({ effective: true }), 'local', deps()));
+    expect(on.on).toBe(false);
+    expect(calls[0]?.args).toEqual(['plugin', 'disable', 'p@m', '--scope', 'local']);
+    const off = done(await toggle(plugin({ effective: false }), 'local', deps()));
+    expect(off.on).toBe(true);
+    expect(calls[1]?.args).toEqual(['plugin', 'enable', 'p@m', '--scope', 'local']);
+    // No state anywhere counts as on, so the click turns it off.
+    const none = done(await toggle(plugin({ effective: null }), 'local', deps()));
+    expect(none.on).toBe(false);
+  });
+
+  it('undo of a write from unset removes the key', async () => {
+    const t = done(await toggle(plugin({ effective: true }), 'local', deps()));
+    // What the CLI would have written.
+    put(localFile(), { enabledPlugins: { 'p@m': false, 'q@m': true }, model: 'x' });
+    expect(await t.undo()).toBeUndefined();
+    expect(read(localFile())).toEqual({ enabledPlugins: { 'q@m': true }, model: 'x' });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('toggle refuses managed plugin', async () => {
+    const result = await toggle(plugin({ switchable: 'read-only', readOnlyReason: 'managed by your organization', segments: { user: 'on' } }), 'user', deps());
+    expect(result).toBeInstanceOf(Error);
+    expect(result instanceof Error ? result.message : '').toContain('managed by your organization');
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses a plugin that is not installed', async () => {
+    expect(await toggle(plugin({ installed: false, segments: {} }), 'user', deps())).toBeInstanceOf(Error);
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses a plugin part', async () => {
+    const part = unitOf({ id: 'skill:p/s', kind: 'skill', name: 's', plugin: 'p', switchable: 'plugin-only' });
+    expect(await toggle(part, 'user', deps())).toBeInstanceOf(Error);
+    expect(calls).toEqual([]);
+  });
+
+  it('returns the CLI error', async () => {
+    const failing: Exec = () => Promise.reject(new Error('plugin not found'));
+    const result = await toggle(plugin({ segments: { user: 'on' } }), 'user', deps({ exec: failing }));
+    expect(result instanceof Error ? result.message : '').toContain('plugin not found');
+  });
+});
+
+describe('toggle: own skills', () => {
+  it('a click on off writes on, undo writes off back', async () => {
+    put(projectFile(), { skillOverrides: { pr: 'off' }, other: true });
+    const t = done(await toggle(skill({ segments: { user: 'unset', project: 'off', local: 'unset' }, effective: false }), 'project', deps()));
+    expect(t.on).toBe(true);
+    expect(read(projectFile())).toEqual({ skillOverrides: { pr: 'on' }, other: true });
+    expect(await t.undo()).toBeUndefined();
+    expect(read(projectFile())).toEqual({ skillOverrides: { pr: 'off' }, other: true });
+  });
+
+  it('a write from unset is undone by removing the key', async () => {
+    const t = done(await toggle(skill({ effective: null }), 'user', deps()));
+    expect(read(userFile())).toEqual({ skillOverrides: { pr: 'off' } });
+    expect(await t.undo()).toBeUndefined();
+    expect(read(userFile())).toEqual({ skillOverrides: {} });
+  });
+
+  it('toggle refuses locked name-only skill', async () => {
+    put(userFile(), { skillOverrides: { pr: 'name-only' } });
+    const result = await toggle(skill({ segments: { user: 'locked', project: 'unset', local: 'unset' }, effective: true }), 'user', deps());
+    expect(result).toBeInstanceOf(Error);
+    expect(read(userFile())).toEqual({ skillOverrides: { pr: 'name-only' } });
+  });
+
+  it('refuses project and local scope with no repo', async () => {
+    const result = await toggle(skill({ segments: { user: 'unset' } }), 'local', deps({ repo: null }));
+    expect(result).toBeInstanceOf(Error);
+  });
+
+  it('returns an Error for a settings file that does not parse', async () => {
+    mkdirSync(join(repo, '.claude'), { recursive: true });
+    writeFileSync(localFile(), '{ nope');
+    expect(await toggle(skill(), 'local', deps())).toBeInstanceOf(Error);
+    expect(readFileSync(localFile(), 'utf8')).toBe('{ nope');
+  });
+});
+
+describe('toggle: own agents', () => {
+  it('a click on unset adds the deny, undo removes it', async () => {
+    put(localFile(), { permissions: { deny: ['Bash(rm:*)'], allow: ['Read'] } });
+    const t = done(await toggle(agent(), 'local', deps()));
+    expect(t.on).toBe(false);
+    expect(read(localFile())).toEqual({ permissions: { deny: ['Bash(rm:*)', 'Agent(reviewer)'], allow: ['Read'] } });
+    expect(await t.undo()).toBeUndefined();
+    expect(read(localFile())).toEqual({ permissions: { deny: ['Bash(rm:*)'], allow: ['Read'] } });
+  });
+
+  it('a click on off removes the deny, undo adds it back', async () => {
+    put(userFile(), { permissions: { deny: ['Agent(reviewer)'] } });
+    const t = done(await toggle(agent({ segments: { user: 'off', project: 'unset', local: 'unset' }, effective: false }), 'user', deps()));
+    expect(t.on).toBe(true);
+    expect(read(userFile())).toEqual({ permissions: { deny: [] } });
+    expect(await t.undo()).toBeUndefined();
+    expect(read(userFile())).toEqual({ permissions: { deny: ['Agent(reviewer)'] } });
+  });
+
+  it('refuses to turn on in a scope with no deny when another scope denies it', async () => {
+    const result = await toggle(agent({ segments: { user: 'off', project: 'unset', local: 'unset' }, effective: false }), 'local', deps());
+    expect(result).toBeInstanceOf(Error);
+    expect(result instanceof Error ? result.message : '').toContain('user');
+  });
+});

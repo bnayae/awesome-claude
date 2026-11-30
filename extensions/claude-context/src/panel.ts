@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import type { Exec } from '@fleet/claude-cli';
+import { basename } from 'node:path';
+import type { Exec, ScopeName } from '@fleet/claude-cli';
 import { parseFromWebview, type FromWebview, type ToWebview } from '@fleet/webview-context';
 import * as vscode from 'vscode';
+import { toggle } from './actions.js';
 import { load } from './loader.js';
 import { fleetRepos } from './repos.js';
 import type { CatalogStore } from './store.js';
@@ -52,6 +54,9 @@ export class CatalogPanel implements vscode.Disposable {
   private fleet: readonly string[] = [];
   private latest: DataMessage | undefined;
   private lastRepo: string | null = null;
+  private disposed = false;
+  /** Units with a write in flight. A second click on one is ignored. */
+  private readonly busy = new Set<string>();
 
   /** The newest data message, for tests. */
   get lastData(): DataMessage | undefined {
@@ -120,8 +125,11 @@ export class CatalogPanel implements vscode.Disposable {
     return [...new Set([...folders, ...this.deps.store.repos(), ...this.fleet, ...(repo === null ? [] : [repo])])];
   }
 
+  /** Favorites are read from the store on every send, so one toggled while details load is kept. */
   private sendData(result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }, repo: string | null): void {
-    this.send({ type: 'data', units: result.units, usage: null, repos: this.repoList(repo), repo, notes: result.notes, refreshedAt: result.refreshedAt });
+    const favorites = this.deps.store.favorites();
+    const units = result.units.map((u) => (u.favorite === favorites.includes(u.id) ? u : { ...u, favorite: favorites.includes(u.id) }));
+    this.send({ type: 'data', units, usage: null, repos: this.repoList(repo), repo, notes: result.notes, refreshedAt: result.refreshedAt });
   }
 
   private send(message: ToWebview): void {
@@ -149,6 +157,8 @@ export class CatalogPanel implements vscode.Disposable {
         return;
       }
       case 'repo':
+        // Only a repository the picker offered, or user scope only.
+        if (message.repo !== null && !this.repoList(this.lastRepo).includes(message.repo)) return;
         this.choice = message.repo;
         await this.reload(false);
         return;
@@ -165,6 +175,8 @@ export class CatalogPanel implements vscode.Disposable {
         await this.reload(true);
         return;
       case 'toggle':
+        await this.toggle(message.unitId, message.scope);
+        return;
       case 'add':
       case 'move':
       case 'clear':
@@ -172,6 +184,40 @@ export class CatalogPanel implements vscode.Disposable {
         // Read-only until the write tasks.
         return;
     }
+  }
+
+  /** Posts busy for the unit while `work` runs. */
+  private async whileBusy<T>(unitId: string, work: () => Promise<T>): Promise<T> {
+    this.busy.add(unitId);
+    this.send({ type: 'busy', unitId, busy: true });
+    try {
+      return await work();
+    } finally {
+      this.busy.delete(unitId);
+      if (!this.disposed) this.send({ type: 'busy', unitId, busy: false });
+    }
+  }
+
+  /** Flips one scope, reloads, and shows a toast with Undo. A failure shows the error and reloads. */
+  private async toggle(unitId: string, scope: ScopeName): Promise<void> {
+    const data = this.latest;
+    const unit = data?.units.find((u) => u.id === unitId);
+    if (data === undefined || unit === undefined || this.busy.has(unitId)) return;
+    const repo = data.repo;
+    const result = await this.whileBusy(unitId, () => toggle(unit, scope, { exec: this.deps.exec, home: this.deps.home, repo }));
+    if (!this.disposed) await this.reload(false);
+    if (result instanceof Error) {
+      void vscode.window.showErrorMessage(result.message);
+      return;
+    }
+    const where = scope === 'user' || repo === null ? 'all repositories' : basename(repo);
+    // Not awaited: the toast resolves only when it closes.
+    void vscode.window.showInformationMessage(`Turned ${result.on ? 'on' : 'off'} in ${scope} · ${where}`, 'Undo').then(async (picked) => {
+      if (picked !== 'Undo') return;
+      const undone = await this.whileBusy(unitId, result.undo);
+      if (undone instanceof Error) void vscode.window.showErrorMessage(undone.message);
+      if (!this.disposed) await this.reload(false);
+    });
   }
 
   private html(root: vscode.Uri): string {
@@ -196,6 +242,7 @@ export class CatalogPanel implements vscode.Disposable {
 
   dispose(): void {
     if (CatalogPanel.current === this) CatalogPanel.current = undefined;
+    this.disposed = true;
     this.generation++;
     for (const d of this.disposables.splice(0)) d.dispose();
     this.panel.dispose();

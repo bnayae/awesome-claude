@@ -16,7 +16,7 @@ function envOr(name: string, fallback: string): string {
 
 export function activate(context: vscode.ExtensionContext): { readonly _test: CatalogTestProbe | undefined } {
   const claude = envOr('FLEET_CLAUDE', 'claude');
-  // The catalog only reads; the claude command comes from FLEET_CLAUDE so tests never run the real CLI.
+  // The claude command comes from FLEET_CLAUDE so tests never run the real CLI.
   const exec: Exec = (_file, args, options) => execFileRunner(claude, args, options);
   const store = new CatalogStore(context.globalState);
   const deps = { extensionUri: context.extensionUri, store, exec, home: envOr('CLAUDE_CONTEXT_HOME', homedir()), env: process.env, now: Date.now };
@@ -25,7 +25,9 @@ export function activate(context: vscode.ExtensionContext): { readonly _test: Ca
       CatalogPanel.show(deps);
     }),
     vscode.commands.registerCommand('context.refresh', async () => {
-      await CatalogPanel.open?.reload(true);
+      const open = CatalogPanel.open;
+      if (open === undefined) CatalogPanel.show(deps);
+      else await open.reload(true);
     }),
   );
   const probe: CatalogTestProbe = { lastData: () => CatalogPanel.open?.lastData };
