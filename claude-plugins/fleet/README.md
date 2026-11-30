@@ -28,7 +28,7 @@ Type `/fleet` to open the pane. It never opens by itself. It works in the termin
 - **Status line**: `✻ 3 running · ? 1`, even while the pane is closed.
 - **⧉** opens the full agent view in a VS Code editor tab, when VS Code and the Fleet extension are installed. When VS Code is installed without the extension, the pane shows how to get it. Nothing installs without your press.
 
-The plugin starts the local Fleet service itself when none runs, so the pane works with VS Code closed. It reads `~/.claude-fleet/service.json` and asks the service for its state every 2 seconds while you use the pane (every 10 seconds otherwise). It answers no permission prompts.
+The plugin starts the local Fleet service itself when none runs, so the pane works with VS Code closed. It reads `~/.claude-fleet/service.json` and asks the service for its state every 2 seconds once you have opened the pane in a session (every 10 seconds before that). If the service cannot start, the pane says why, for example when `node` is not on the PATH Claude Code sees. It answers no permission prompts.
 
 ### Turn the pane off
 

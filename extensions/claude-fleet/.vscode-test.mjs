@@ -14,5 +14,5 @@ export default defineConfig({
   files: 'out/test/**/*.test.js',
   version: '1.148.0',
   launchArgs: ['--disable-extensions', `--user-data-dir=${userDataDir}`],
-  env: { FLEET_HOME: fleetHome, FLEET_CLAUDE: 'false' },
+  env: { FLEET_HOME: fleetHome, FLEET_CLAUDE: 'false', FLEET_IDLE_STOP_MS: '5000' },
 });

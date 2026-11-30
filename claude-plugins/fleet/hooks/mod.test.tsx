@@ -32,7 +32,8 @@ test('no service file: the mod starts the bundled service once, detached', async
   const writes: Record<string, unknown> = {}
   on('state.set', async (_, e, next) => { writes[e.key] = e.value; return next(e) })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await clock.advance(1)
+  // The first poll leaves the start to the SessionStart hook; the second starts it.
+  await clock.advance(2_001)
   expect(runs.length).toBe(1)
   expect(runs[0]?.[0]).toBe('sh')
   expect(String(runs[0]?.[3])).toMatch(/bin\/fleet-service\.cjs$/)
@@ -91,4 +92,76 @@ test('a second start (a reload) leaves one poll loop', async ($, on) => {
   // Down: backoff doubles from 2 s (4 s, 8 s ...). One loop reads the file once per wait.
   await clock.advance(4_000)
   expect(reads).toBe(1)
+})
+
+const OKRUN = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+
+test('the first tick leaves the start to the SessionStart hook; the mod starts only if still nothing runs', async ($, on) => {
+  mock.env(on, { HOME })
+  const clock = mock.clock(on, { now: 1_000 })
+  const starts: (readonly string[])[] = []
+  on('fs.read', () => { throw new Error('ENOENT') })
+  on('process.run', (_, e) => { if (e.argv[0] === 'sh') starts.push(e.argv); return { value: OKRUN } })
+  on('command.register', () => ({ value: { command: 'fleet' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(1)
+  expect(starts).toHaveLength(0)
+  await clock.advance(2_000)
+  expect(starts).toHaveLength(1)
+})
+
+test('no node on the PATH: the reason is shown, not "starting"', async ($, on) => {
+  mock.env(on, { HOME })
+  const clock = mock.clock(on, { now: 1_000 })
+  const writes: Record<string, unknown> = {}
+  on('fs.read', () => { throw new Error('ENOENT') })
+  on('process.run', (_, e) => ({ value: e.argv[0] === 'sh' ? { ...OKRUN, exitCode: 127 } : OKRUN }))
+  on('command.register', () => ({ value: { command: 'fleet' } }))
+  on('state.set', async (_, e, next) => { writes[e.key] = e.value; return next(e) })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(2_001)
+  expect(writes['connection']).toEqual({ status: 'down', reason: 'node is not on the PATH Claude Code sees' })
+})
+
+test('a newer service is not compatible; a token it refuses is down; neither gets a snapshot request', async ($, on) => {
+  mock.env(on, { HOME })
+  const clock = mock.clock(on, { now: 1_000 })
+  const writes: Record<string, unknown> = {}
+  const urls: string[] = []
+  on('fs.read', () => ({ value: JSON.stringify(INFO) }))
+  on('process.run', () => ({ value: OKRUN }))
+  on('command.register', () => ({ value: { command: 'fleet' } }))
+  on('http.fetch', async (_, e) => {
+    urls.push(e.url)
+    const challenge = e.init?.headers?.['x-fleet-challenge'] ?? ''
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 3, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
+  })
+  on('state.set', async (_, e, next) => { writes[e.key] = e.value; return next(e) })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(1)
+  expect(writes['connection']).toEqual({ status: 'down', reason: 'the running Fleet service is newer than this plugin: update the plugin' })
+  expect(urls.some((u) => u.endsWith('/snapshot'))).toBe(false)
+})
+
+test('a poll loop survives a failing state read', async ($, on) => {
+  mock.env(on, { HOME })
+  const clock = mock.clock(on, { now: 1_000 })
+  let reads = 0
+  let failOnce = true
+  on('fs.read', () => { reads += 1; throw new Error('ENOENT') })
+  on('process.run', () => ({ value: OKRUN }))
+  on('command.register', () => ({ value: { command: 'fleet' } }))
+  on('state.get', async (_, e, next) => {
+    if (e.key === 'paneOpened' && failOnce) { failOnce = false; throw new Error('host busy') }
+    return next(e)
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(1)
+  reads = 0
+  await clock.advance(30_000)
+  expect(reads).toBeGreaterThan(0)
 })

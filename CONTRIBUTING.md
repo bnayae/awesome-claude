@@ -32,12 +32,14 @@ The full target layout is in the [design, section 9](docs/superpowers/specs/2026
 | `pnpm test:ext` | Extension tests inside a downloaded VS Code. |
 | `pnpm check` | Lint, typecheck, build, unit tests, extension tests. |
 | `pnpm package` | VSIX files in `dist/`, with a content check. |
+| `pnpm check:mod` | The Fleet mod's gate: `claude plugin validate` (fails on any type error) and `claude plugin test`. Needs `claude`. |
 
 To debug with breakpoints, use the "Run Fleet" launch configuration in VS Code (F5).
 
 ## Definition of done
 
 - `pnpm check` is green.
+- When `claude-plugins/fleet` changed: `pnpm check:mod` is green (the mod's type check and tests; it needs the `claude` command, so CI cannot run it).
 - Docs that describe the changed behaviour are updated in the same change.
 - A change that breaks a public API adds an entry to `CHANGELOG.md` that says what broke and what a caller must change.
 

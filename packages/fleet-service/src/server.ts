@@ -37,6 +37,8 @@ export interface RunningServer {
 }
 
 const SETUP_EVERY_POLLS = 20;
+/** How long after writing the service file a new service checks that it still owns it. */
+const RACE_CHECK_MS = 300;
 /** Days kept in the stats file: enough for a long streak, small enough to read at once. */
 const KEEP_DAYS = 400;
 const SETUP_PARTS: readonly (keyof SetupState)[] = ['extension', 'reporter', 'mod'];
@@ -389,6 +391,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   writeServiceInfo(options.home, { port, token, answerKey, pid: process.pid, protocol: PROTOCOL_VERSION });
   // `claude plugin list` can take seconds; clients must not wait for it.
   void refreshSetup();
+  // Two starters (the reporter hook and the mod, or two windows) can both pass the check above and
+  // write the file. The last writer owns it; the others leave now, not at their next poll.
+  const raceCheck = setTimeout(() => {
+    const owner = readServiceInfo(options.home);
+    if (owner?.pid === process.pid && owner.port === port) return;
+    log('another service took the service file at start, stopping');
+    void stop().then(() => options.onIdleStop?.());
+  }, RACE_CHECK_MS);
 
   let polling = false;
   const pollTimer = setInterval(() => {
@@ -410,6 +420,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let stopped: Promise<void> | undefined;
   const stop = (): Promise<void> => {
     stopped ??= (async () => {
+      clearTimeout(raceCheck);
       if (historyTimer !== undefined) {
         clearTimeout(historyTimer);
         writeHistory();

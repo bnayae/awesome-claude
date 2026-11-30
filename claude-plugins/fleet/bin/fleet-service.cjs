@@ -4439,6 +4439,7 @@ async function verifiedHealth(info, timeoutMs) {
 
 // src/server.ts
 var SETUP_EVERY_POLLS = 20;
+var RACE_CHECK_MS = 300;
 var KEEP_DAYS = 400;
 var SETUP_PARTS = ["extension", "reporter", "mod"];
 var MAX_BODY = 1024 * 1024;
@@ -4754,6 +4755,12 @@ async function startServer(options) {
   }
   writeServiceInfo(options.home, { port, token, answerKey, pid: process.pid, protocol: PROTOCOL_VERSION });
   void refreshSetup();
+  const raceCheck = setTimeout(() => {
+    const owner = readServiceInfo(options.home);
+    if (owner?.pid === process.pid && owner.port === port) return;
+    log("another service took the service file at start, stopping");
+    void stop().then(() => options.onIdleStop?.());
+  }, RACE_CHECK_MS);
   let polling = false;
   const pollTimer = setInterval(() => {
     if (polling) return;
@@ -4773,6 +4780,7 @@ async function startServer(options) {
   let stopped;
   const stop = () => {
     stopped ??= (async () => {
+      clearTimeout(raceCheck);
       if (historyTimer !== void 0) {
         clearTimeout(historyTimer);
         writeHistory();
@@ -4817,7 +4825,8 @@ async function main() {
     exec,
     gitRun: gitRunner,
     pollMs: 3e3,
-    idleStopMs: fake ? Number.POSITIVE_INFINITY : 10 * 6e4,
+    // FLEET_IDLE_STOP_MS: tests set a few seconds, so services from a test run do not linger.
+    idleStopMs: fake ? Number.POSITIVE_INFINITY : Number(process.env["FLEET_IDLE_STOP_MS"] ?? "") || 10 * 6e4,
     permissionWaitMs: Number(process.env["FLEET_PERMISSION_WAIT_MS"] ?? 12e4),
     log: (line) => {
       console.error(`[fleet-service] ${line}`);

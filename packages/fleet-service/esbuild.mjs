@@ -16,6 +16,6 @@ await esbuild.build({
 });
 
 // The Claude plugin ships its own copy, so its SessionStart hook can start the service (spec 5.1).
-// Git-ignored until the first release; local builds and `pnpm dev` put it in place.
+// Committed, so a git install of the plugin works; CI fails when it is stale.
 mkdirSync('../../claude-plugins/fleet/bin', { recursive: true });
 copyFileSync('dist/fleet-service.cjs', '../../claude-plugins/fleet/bin/fleet-service.cjs');

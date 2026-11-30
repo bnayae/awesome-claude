@@ -471,3 +471,14 @@ describe('GET /snapshot (M4)', () => {
     expect((await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`)).status).toBe(401);
   });
 });
+
+describe('start race (M4 review)', () => {
+  test('a service whose file another starter overwrote leaves within a second, before any poll', async () => {
+    let stopped = false;
+    const info = await start({ pollMs: 60_000, onIdleStop: () => { stopped = true; } });
+    // Another service that passed the same check wrote the file last.
+    writeServiceInfo(home, { ...info, pid: info.pid + 1, port: info.port + 1 });
+    await new Promise((r) => setTimeout(r, 800));
+    expect(stopped).toBe(true);
+  });
+});
