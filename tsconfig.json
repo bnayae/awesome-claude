@@ -5,6 +5,18 @@
       "path": "packages/model"
     },
     {
+      "path": "packages/claude-cli"
+    },
+    {
+      "path": "packages/git"
+    },
+    {
+      "path": "packages/fleet-service"
+    },
+    {
+      "path": "claude-plugins/fleet"
+    },
+    {
       "path": "extensions/claude-fleet"
     },
     {

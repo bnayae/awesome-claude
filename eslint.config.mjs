@@ -4,7 +4,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  { ignores: ['**/dist/**', '**/out/**', '.dev/**', '.superpowers/**', 'docs/**', '**/.vscode-test/**'] },
+  { ignores: ['**/dist/**', 'claude-plugins/*/bin/**', '**/out/**', '.dev/**', '.superpowers/**', 'docs/**', '**/.vscode-test/**'] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {
@@ -17,6 +17,8 @@ export default defineConfig(
     },
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
+      // `_`-prefixed names drop fields by destructuring (typed omit without casts).
+      '@typescript-eslint/no-unused-vars': ['error', { varsIgnorePattern: '^_', argsIgnorePattern: '^_', ignoreRestSiblings: false }],
     },
   },
   {

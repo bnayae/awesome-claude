@@ -3,7 +3,7 @@ import { checkBundle, checkVsixEntries } from './vsix-check.ts';
 
 test('accepts a clean bundle', () => {
   expect(
-    checkVsixEntries(['extension/package.json', 'extension/dist/extension.js', 'extension/README.md']),
+    checkVsixEntries(['extension/package.json', 'extension/dist/extension.js', 'extension/dist/fleet-service.cjs', 'extension/README.md']),
   ).toEqual({ ok: true, problems: [] });
 });
 
@@ -26,6 +26,7 @@ test('rejects sources and source maps', () => {
     checkVsixEntries([
       'extension/package.json',
       'extension/dist/extension.js',
+      'extension/dist/fleet-service.cjs',
       'extension/src/extension.ts',
       'extension/dist/extension.js.map',
     ]).problems,

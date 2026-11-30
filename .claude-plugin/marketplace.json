@@ -1,0 +1,13 @@
+{
+  "name": "fleet-local",
+  "owner": {
+    "name": "The Fleet authors"
+  },
+  "plugins": [
+    {
+      "name": "fleet",
+      "source": "./claude-plugins/fleet",
+      "description": "Fleet reporter hooks (and, from M4, the Fleet mod)."
+    }
+  ]
+}

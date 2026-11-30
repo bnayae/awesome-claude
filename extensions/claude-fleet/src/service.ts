@@ -1,0 +1,87 @@
+import { connect, ensureService, fleetHome, reconnectDelay, type FleetClient, type ServerMessage } from '@fleet/fleet-service';
+import type { SetupState } from '@fleet/claude-cli';
+import type { FleetState } from '@fleet/model';
+import * as vscode from 'vscode';
+
+/**
+ * Keeps one connection to the fleet service and the latest state. Starts the service when it
+ * does not run, and reconnects when the connection drops (for example after a service restart).
+ */
+export class FleetConnection implements vscode.Disposable {
+  private client: FleetClient | undefined;
+  private disposed = false;
+  private attempts = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private latest: { state: FleetState; setup: SetupState | null } | undefined;
+  private readonly changed = new vscode.EventEmitter<void>();
+  readonly onDidChange = this.changed.event;
+
+  constructor(
+    private readonly serviceScript: string,
+    private readonly log: (line: string) => void,
+  ) {}
+
+  get state(): FleetState | undefined {
+    return this.latest?.state;
+  }
+
+  get setup(): SetupState | null {
+    return this.latest?.setup ?? null;
+  }
+
+  async start(): Promise<void> {
+    if (this.disposed) return;
+    const home = fleetHome(process.env);
+    try {
+      const info = await ensureService(home, this.serviceScript);
+      // dispose() may have run while the service started (a method call, so TS does not keep the earlier narrowing).
+      if (this.isDisposed()) return;
+      this.log(`Fleet service on port ${String(info.port)} (pid ${String(info.pid)}).`);
+      // `status`: this window watches but cannot answer permission prompts until the agent view exists (M2).
+      const client = connect(info, 'status', (message) => {
+        this.attempts = 0;
+        this.onMessage(message);
+      });
+      this.client = client;
+      void client.closed.then(() => {
+        if (this.client !== client) return;
+        this.client = undefined;
+        this.retry('Fleet service connection closed.');
+      });
+    } catch (error) {
+      this.retry(`Fleet service not available: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  /** Tries again later, with a growing wait, until disposed. */
+  private retry(reason: string): void {
+    if (this.disposed) return;
+    const delay = reconnectDelay(this.attempts);
+    this.attempts += 1;
+    this.log(`${reason} Retrying in ${String(delay / 1000)} s.`);
+    this.retryTimer = setTimeout(() => void this.start(), delay);
+  }
+
+  private onMessage(message: ServerMessage): void {
+    if (message.type === 'snapshot') {
+      this.latest = { state: message.state, setup: message.setup };
+      this.log(`Fleet: ${String(Object.keys(message.state.agents).length)} agents running.`);
+    } else if (message.type === 'state') {
+      this.latest = { state: message.state, setup: this.latest?.setup ?? null };
+    } else {
+      return;
+    }
+    this.changed.fire();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    clearTimeout(this.retryTimer);
+    this.client?.close();
+    this.changed.dispose();
+  }
+}

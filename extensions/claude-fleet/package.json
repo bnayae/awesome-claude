@@ -22,10 +22,10 @@
     "pretest": "tsc -b tsconfig.test.json && node esbuild.mjs",
     "test": "vscode-test"
   },
-  "dependencies": {
-    "@fleet/model": "workspace:*"
-  },
   "devDependencies": {
+    "@fleet/claude-cli": "workspace:*",
+    "@fleet/fleet-service": "workspace:*",
+    "@fleet/model": "workspace:*",
     "@types/mocha": "10.0.10",
     "@types/node": "26.6.10",
     "@types/vscode": "1.146.0",
@@ -33,5 +33,39 @@
     "@vscode/test-electron": "3.1.0",
     "esbuild": "0.28.2",
     "typescript": "6.0.3"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "fleet.showState",
+        "title": "Show service state",
+        "category": "Fleet"
+      },
+      {
+        "command": "fleet.checkSetup",
+        "title": "Check setup",
+        "category": "Fleet"
+      }
+    ],
+    "configuration": {
+      "title": "Fleet",
+      "properties": {
+        "fleet.marketplaceSource": {
+          "type": "string",
+          "default": "bnayae/claude-for-vs-code",
+          "description": "Where \"Fleet: Check setup\" adds the Fleet plugin marketplace from: a GitHub owner/repo, a git URL, or a local folder.",
+          "scope": "machine"
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Fleet ignores the plugin marketplace source set by a workspace.",
+      "restrictedConfigurations": [
+        "fleet.marketplaceSource"
+      ]
+    }
   }
 }

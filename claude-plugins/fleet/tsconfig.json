@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "scripts",
+    "outDir": "out",
+    "types": ["node"]
+  },
+  "include": ["scripts/**/*.ts"],
+  "references": [{ "path": "../../packages/fleet-service" }]
+}

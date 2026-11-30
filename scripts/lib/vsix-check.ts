@@ -1,4 +1,4 @@
-const REQUIRED = ['extension/package.json', 'extension/dist/extension.js'] as const;
+const REQUIRED = ['extension/package.json', 'extension/dist/extension.js', 'extension/dist/fleet-service.cjs'] as const;
 
 /**
  * Checks the file list of a packaged VSIX. Everything must be bundled into dist/, so
