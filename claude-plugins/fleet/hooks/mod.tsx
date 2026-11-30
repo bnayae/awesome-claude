@@ -6,14 +6,13 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { FleetConnection } from '../types'
 import { fetchSnapshot, readServiceInfo, startService, verify } from './connection'
 import { modView } from './lib/fleet-view.js'
-import { registerPane } from './pane'
+import { paneEnabled, registerPane, startPane } from './pane'
+import { STARTING } from './defaults'
 
-export const snapshotAtom = atom({ plugin: 'fleet', key: 'snapshot' } as const, '')
-const STARTING: FleetConnection = { status: 'starting' }
-export const connectionAtom = atom({ plugin: 'fleet', key: 'connection' } as const, STARTING)
+const snapshotAtom = atom({ plugin: 'fleet', key: 'snapshot' } as const, '')
+const connectionAtom = atom({ plugin: 'fleet', key: 'connection' } as const, STARTING)
 const loopAtom = atom({ plugin: 'fleet', key: 'loop' } as const, '')
 const lastStartAtom = atom({ plugin: 'fleet', key: 'lastStart' } as const, 0)
-export const paneOpenedAtom = atom({ plugin: 'fleet', key: 'paneOpened' } as const, false)
 
 const OPEN_POLL_MS = 2_000
 const CLOSED_POLL_MS = 10_000
@@ -84,6 +83,8 @@ export const register: Register = (on, options) => {
     // Not awaited: Claude's own start must never wait for Fleet. An unload (reload, session end) ends
     // the loop by rejecting its sleep; that is not an error.
     void loop($, id).catch(() => undefined)
+    // The /fleet command is extra: if registering it fails, polling and the status line go on.
+    if (paneEnabled(options)) await startPane($).catch(() => undefined)
     return next(e)
   })
   registerPane(on, options)
