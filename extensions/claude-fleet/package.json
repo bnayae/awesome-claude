@@ -208,7 +208,54 @@
           "when": "false"
         }
       ]
-    }
+    },
+    "walkthroughs": [
+      {
+        "id": "fleet.start",
+        "title": "Get started with Fleet",
+        "description": "See every Claude Code agent in one place, and know at once when one needs you.",
+        "steps": [
+          {
+            "id": "open",
+            "title": "Open the agent view",
+            "description": "See all agents, grouped by repository.\n[Open agent view](command:fleet.openAgentView)",
+            "media": {
+              "markdown": "media/walkthrough/open-view.md"
+            },
+            "completionEvents": [
+              "onCommand:fleet.openAgentView"
+            ]
+          },
+          {
+            "id": "window",
+            "title": "Put it on another screen",
+            "description": "Move the tab into its own window.",
+            "media": {
+              "markdown": "media/walkthrough/own-window.md"
+            }
+          },
+          {
+            "id": "plugin",
+            "title": "Install the Claude plugin",
+            "description": "Live status for every session.\n[Check setup](command:fleet.checkSetup)",
+            "media": {
+              "markdown": "media/walkthrough/plugin.md"
+            },
+            "completionEvents": [
+              "onCommand:fleet.checkSetup"
+            ]
+          },
+          {
+            "id": "states",
+            "title": "Read the states",
+            "description": "Six states, one meaning each.",
+            "media": {
+              "markdown": "media/walkthrough/states.md"
+            }
+          }
+        ]
+      }
+    ]
   },
   "capabilities": {
     "untrustedWorkspaces": {
