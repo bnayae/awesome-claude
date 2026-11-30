@@ -1,18 +1,44 @@
-import { accessSync, constants, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { accessSync, closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { isRecord, type JsonRecord } from '@fleet/model';
 
 const toError = (e: unknown): Error => (e instanceof Error ? e : new Error(String(e)));
 const isMissing = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'ENOENT';
 const isList = (value: unknown): value is readonly unknown[] => Array.isArray(value);
 
-/** The file to write: the target of a symlink, so the link stays. A missing file is itself. */
-function target(file: string): string | Error {
+function present(path: string): boolean {
   try {
-    return realpathSync(file);
-  } catch (e) {
-    return isMissing(e) ? file : toError(e);
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
   }
+}
+
+/**
+ * The real path of `file`, with symlinks resolved, also when the file or its folders do not exist yet.
+ * A symlink that points at nothing is an Error.
+ */
+function realTarget(file: string): string | Error {
+  const rest: string[] = [];
+  let at = resolve(file);
+  for (;;) {
+    try {
+      return join(realpathSync(at), ...rest);
+    } catch (e) {
+      if (!isMissing(e)) return toError(e);
+      if (present(at)) return new Error(`${at} is a symlink to nothing`);
+      const parent = dirname(at);
+      if (parent === at) return toError(e);
+      rest.unshift(basename(at));
+      at = parent;
+    }
+  }
+}
+
+function isInside(path: string, root: string): boolean {
+  return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 }
 
 /** The file's text, or undefined when it does not exist. */
@@ -48,17 +74,39 @@ function withPath(obj: JsonRecord, path: readonly string[], value: unknown, done
   return next instanceof Error ? next : withKey(obj, key, next);
 }
 
-/** Writes `<file>.tmp-<pid>` with the old file's mode, then renames it over the file. Nothing is left behind on failure. */
-function writeAtomic(file: string, text: string, existed: boolean): Error | undefined {
-  const tmp = `${file}.tmp-${String(process.pid)}`;
+/** A temp path next to `file` with a random suffix. */
+export function tmpPathFor(file: string): string {
+  return `${file}.tmp-${randomBytes(6).toString('hex')}`;
+}
+
+/**
+ * Writes `text` to `tmp` (created with `wx`, so an existing file or symlink there is never followed), with the
+ * old file's mode, then renames it over `file`. A temp file this call created is removed on failure.
+ */
+export function writeFileAtomic(file: string, text: string, tmp: string = tmpPathFor(file)): Error | undefined {
+  let mode = 0o666;
+  let existed = false;
+  try {
+    mode = statSync(file).mode & 0o777;
+    existed = true;
+  } catch (e) {
+    if (!isMissing(e)) return toError(e);
+  }
+  let fd: number | undefined;
+  let created = false;
   try {
     if (existed) accessSync(file, constants.W_OK);
     else mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(tmp, text, existed ? { mode: statSync(file).mode & 0o777 } : {});
+    fd = openSync(tmp, 'wx', mode);
+    created = true;
+    writeFileSync(fd, text);
+    closeSync(fd);
+    fd = undefined;
     renameSync(tmp, file);
     return undefined;
   } catch (e) {
-    rmSync(tmp, { force: true });
+    if (fd !== undefined) closeSync(fd);
+    if (created) rmSync(tmp, { force: true });
     return toError(e);
   }
 }
@@ -66,13 +114,19 @@ function writeAtomic(file: string, text: string, existed: boolean): Error | unde
 /**
  * Reads a settings file (missing is `{}`), applies `change` and writes the result atomically as 2-space JSON.
  * A file that does not parse to an object is refused and left as it is. No change means no write.
+ * With a `root`, the real path of the file must be inside the real `root` (symlinks may not lead out).
  */
-function edit(file: string, change: (root: JsonRecord) => JsonRecord | Error): Error | undefined {
-  const path = target(file);
+function edit(file: string, root: string | null, change: (json: JsonRecord) => JsonRecord | Error): Error | undefined {
+  const path = realTarget(file);
   if (path instanceof Error) return new Error(`${file}: ${path.message}`);
+  if (root !== null) {
+    const realRoot = realTarget(root);
+    if (realRoot instanceof Error) return new Error(`${root}: ${realRoot.message}`);
+    if (!isInside(path, realRoot)) return new Error(`${file}: settings file points outside the repository`);
+  }
   const text = readText(path);
   if (text instanceof Error) return new Error(`${file}: ${text.message}`);
-  let root: JsonRecord = {};
+  let json: JsonRecord = {};
   if (text !== undefined) {
     let parsed: unknown;
     try {
@@ -81,32 +135,45 @@ function edit(file: string, change: (root: JsonRecord) => JsonRecord | Error): E
       return new Error(`${file} does not parse, so it was not changed: ${toError(e).message}`);
     }
     if (!isRecord(parsed)) return new Error(`${file} is not a JSON object, so it was not changed`);
-    root = parsed;
+    json = parsed;
   }
-  const next = change(root);
+  const next = change(json);
   if (next instanceof Error) return new Error(`${file}: ${next.message}`);
   const out = `${JSON.stringify(next, null, 2)}\n`;
-  if (out === `${JSON.stringify(root, null, 2)}\n`) return undefined;
-  const written = writeAtomic(path, out, text !== undefined);
+  if (out === `${JSON.stringify(json, null, 2)}\n`) return undefined;
+  const written = writeFileAtomic(path, out);
   return written instanceof Error ? new Error(`${file}: ${written.message}`) : undefined;
 }
 
-/** Sets `path` in a settings file, or removes it for `undefined`. Keeps every other key. */
-export function setEntry(file: string, path: readonly string[], value: string | boolean | undefined): Error | undefined {
-  return edit(file, (root) => withPath(root, path, value));
+/**
+ * Sets `path` in a settings file, or removes it for `undefined`. Keeps every other key.
+ * `root`: the repository for project and local scope (the file may not lead outside it); null for user scope.
+ */
+export function setEntry(file: string, path: readonly string[], value: string | boolean | undefined, root: string | null): Error | undefined {
+  return edit(file, root, (json) => withPath(json, path, value));
+}
+
+/** Sets `skillOverrides.<name>` to on or off, or removes it. Refuses when the file holds any other value now. */
+export function setSkillOverride(file: string, name: string, value: 'on' | 'off' | undefined, root: string | null): Error | undefined {
+  return edit(file, root, (json) => {
+    const overrides = own(json, 'skillOverrides');
+    const current = isRecord(overrides) ? own(overrides, name) : undefined;
+    if (current !== undefined && current !== 'on' && current !== 'off') return new Error(`skillOverrides.${name} is ${JSON.stringify(current)}, which the catalog does not change`);
+    return withPath(json, ['skillOverrides', name], value);
+  });
 }
 
 /** Adds or removes `Agent(<name>)` in `permissions.deny`. Keeps the other entries and the other `permissions` keys. */
-export function setDeniedAgent(file: string, name: string, denied: boolean): Error | undefined {
+export function setDeniedAgent(file: string, name: string, denied: boolean, root: string | null): Error | undefined {
   const entry = `Agent(${name})`;
-  return edit(file, (root) => {
-    const permissions = own(root, 'permissions');
+  return edit(file, root, (json) => {
+    const permissions = own(json, 'permissions');
     if (permissions !== undefined && !isRecord(permissions)) return new Error('permissions is not an object');
     const deny = permissions === undefined ? undefined : own(permissions, 'deny');
     if (deny !== undefined && !isList(deny)) return new Error('permissions.deny is not a list');
     const list = deny ?? [];
-    if (denied === list.includes(entry)) return root;
+    if (denied === list.includes(entry)) return json;
     const next = denied ? [...list, entry] : list.filter((e) => e !== entry);
-    return withKey(root, 'permissions', withKey(permissions ?? {}, 'deny', next));
+    return withKey(json, 'permissions', withKey(permissions ?? {}, 'deny', next));
   });
 }

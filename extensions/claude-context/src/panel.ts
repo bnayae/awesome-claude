@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import type { Exec, ScopeName } from '@fleet/claude-cli';
 import { parseFromWebview, type FromWebview, type ToWebview } from '@fleet/webview-context';
 import * as vscode from 'vscode';
-import { toggle } from './actions.js';
+import { toggle, WriteTracker } from './actions.js';
 import { load } from './loader.js';
 import { fleetRepos } from './repos.js';
 import type { CatalogStore } from './store.js';
@@ -55,8 +55,8 @@ export class CatalogPanel implements vscode.Disposable {
   private latest: DataMessage | undefined;
   private lastRepo: string | null = null;
   private disposed = false;
-  /** Units with a write in flight. A second click on one is ignored. */
-  private readonly busy = new Set<string>();
+  /** Writes in flight and the newest write per unit. A second click on a busy unit is ignored. */
+  private readonly writes = new WriteTracker();
 
   /** The newest data message, for tests. */
   get lastData(): DataMessage | undefined {
@@ -186,15 +186,14 @@ export class CatalogPanel implements vscode.Disposable {
     }
   }
 
-  /** Posts busy for the unit while `work` runs. */
-  private async whileBusy<T>(unitId: string, work: () => Promise<T>): Promise<T> {
-    this.busy.add(unitId);
+  /** Posts busy for the unit while `work` runs. Returns the write number with the result. */
+  private async whileBusy<T>(unitId: string, work: () => Promise<T>): Promise<{ result: T; write: number }> {
+    const write = this.writes.begin(unitId);
     this.send({ type: 'busy', unitId, busy: true });
     try {
-      return await work();
+      return { result: await work(), write };
     } finally {
-      this.busy.delete(unitId);
-      if (!this.disposed) this.send({ type: 'busy', unitId, busy: false });
+      if (this.writes.end(unitId, write) && !this.disposed) this.send({ type: 'busy', unitId, busy: false });
     }
   }
 
@@ -202,9 +201,9 @@ export class CatalogPanel implements vscode.Disposable {
   private async toggle(unitId: string, scope: ScopeName): Promise<void> {
     const data = this.latest;
     const unit = data?.units.find((u) => u.id === unitId);
-    if (data === undefined || unit === undefined || this.busy.has(unitId)) return;
+    if (data === undefined || unit === undefined || this.writes.isBusy(unitId)) return;
     const repo = data.repo;
-    const result = await this.whileBusy(unitId, () => toggle(unit, scope, { exec: this.deps.exec, home: this.deps.home, repo }));
+    const { result, write } = await this.whileBusy(unitId, () => toggle(unit, scope, { exec: this.deps.exec, home: this.deps.home, repo }));
     if (!this.disposed) await this.reload(false);
     if (result instanceof Error) {
       void vscode.window.showErrorMessage(result.message);
@@ -214,7 +213,15 @@ export class CatalogPanel implements vscode.Disposable {
     // Not awaited: the toast resolves only when it closes.
     void vscode.window.showInformationMessage(`Turned ${result.on ? 'on' : 'off'} in ${scope} · ${where}`, 'Undo').then(async (picked) => {
       if (picked !== 'Undo') return;
-      const undone = await this.whileBusy(unitId, result.undo);
+      if (this.writes.isBusy(unitId)) {
+        void vscode.window.showInformationMessage('Wait for the current change to finish');
+        return;
+      }
+      if (!this.writes.isLatest(unitId, write)) {
+        void vscode.window.showInformationMessage('This change was replaced by a newer one');
+        return;
+      }
+      const { result: undone } = await this.whileBusy(unitId, result.undo);
       if (undone instanceof Error) void vscode.window.showErrorMessage(undone.message);
       if (!this.disposed) await this.reload(false);
     });

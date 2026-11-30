@@ -1,4 +1,4 @@
-import { pluginCommand, setDeniedAgent, setEntry, settingsPath, type Exec, type ScopeName } from '@fleet/claude-cli';
+import { pluginCommand, setDeniedAgent, setEntry, setSkillOverride, settingsPath, type Exec, type ScopeName } from '@fleet/claude-cli';
 import type { Unit } from '@fleet/context-model';
 
 export interface ToggleDeps {
@@ -39,6 +39,8 @@ export async function toggle(unit: Unit, scope: ScopeName, deps: ToggleDeps): Pr
   if (seg === 'locked') return new Error(`${unit.name} has a ${scope} setting the catalog does not change`);
   const on = seg === 'on' ? false : seg === 'off' ? true : unit.effective === false;
   const file = settingsPath(deps.home, deps.repo ?? '', scope);
+  // Project and local files may not lead outside the repository; user settings may be a dotfiles link.
+  const root = scope === 'user' ? null : deps.repo;
 
   switch (unit.kind) {
     case 'plugin': {
@@ -49,26 +51,58 @@ export async function toggle(unit: Unit, scope: ScopeName, deps: ToggleDeps): Pr
       if (done instanceof Error) return done;
       const undo =
         seg === 'unset'
-          ? (): Promise<Error | undefined> => Promise.resolve(setEntry(file, ['enabledPlugins', id], undefined))
+          ? (): Promise<Error | undefined> => Promise.resolve(setEntry(file, ['enabledPlugins', id], undefined, root))
           : (): Promise<Error | undefined> => pluginCommand(deps.exec, on ? 'disable' : 'enable', id, scope, cwd);
       return { on, undo };
     }
     case 'skill': {
-      const path = ['skillOverrides', unit.name];
-      const done = setEntry(file, path, on ? 'on' : 'off');
+      const done = setSkillOverride(file, unit.name, on ? 'on' : 'off', root);
       if (done instanceof Error) return done;
-      return { on, undo: () => Promise.resolve(setEntry(file, path, seg === 'unset' ? undefined : seg)) };
+      return { on, undo: () => Promise.resolve(setSkillOverride(file, unit.name, seg === 'unset' ? undefined : seg, root)) };
     }
     case 'agent': {
       if (on && seg === 'unset') {
         const denying = SCOPES.filter((s) => unit.segments[s] === 'off');
+        if (denying.length === 0) return new Error(`${unit.name} is turned off by settings outside the catalog`);
         return new Error(`${unit.name} is turned off in ${denying.join(' and ')} settings. Turn it on there.`);
       }
-      const done = setDeniedAgent(file, unit.name, !on);
+      const done = setDeniedAgent(file, unit.name, !on, root);
       if (done instanceof Error) return done;
-      return { on, undo: () => Promise.resolve(setDeniedAgent(file, unit.name, on)) };
+      return { on, undo: () => Promise.resolve(setDeniedAgent(file, unit.name, on, root)) };
     }
     case 'mcp':
       return new Error(`${unit.name} is read-only`);
+  }
+}
+
+/**
+ * Writes in flight and the newest write per unit. A unit is busy from `begin` until the matching `end`;
+ * an older write that ends does not clear a newer one, and its toast can tell it was replaced.
+ */
+export class WriteTracker {
+  private readonly latest = new Map<string, number>();
+  private readonly running = new Map<string, number>();
+  private counter = 0;
+
+  begin(unitId: string): number {
+    const write = ++this.counter;
+    this.latest.set(unitId, write);
+    this.running.set(unitId, write);
+    return write;
+  }
+
+  /** True when this was the newest write, so the caller may post busy:false. */
+  end(unitId: string, write: number): boolean {
+    if (this.running.get(unitId) !== write) return false;
+    this.running.delete(unitId);
+    return true;
+  }
+
+  isBusy(unitId: string): boolean {
+    return this.running.has(unitId);
+  }
+
+  isLatest(unitId: string, write: number): boolean {
+    return this.latest.get(unitId) === write;
   }
 }

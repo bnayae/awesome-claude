@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Exec, ExecOptions } from '@fleet/claude-cli';
 import type { Unit } from '@fleet/context-model';
-import { toggle, type ToggleDeps, type Toggled } from './actions.js';
+import { toggle, WriteTracker, type ToggleDeps, type Toggled } from './actions.js';
 
 interface Call {
   readonly args: readonly string[];
@@ -154,6 +154,13 @@ describe('toggle: own skills', () => {
     expect(read(userFile())).toEqual({ skillOverrides: { pr: 'name-only' } });
   });
 
+  it('refuses when the file now holds a locked value the cache did not see', async () => {
+    put(userFile(), { skillOverrides: { pr: 'name-only' } });
+    const result = await toggle(skill({ segments: { user: 'on', project: 'unset', local: 'unset' }, effective: true }), 'user', deps());
+    expect(result).toBeInstanceOf(Error);
+    expect(read(userFile())).toEqual({ skillOverrides: { pr: 'name-only' } });
+  });
+
   it('refuses project and local scope with no repo', async () => {
     const result = await toggle(skill({ segments: { user: 'unset' } }), 'local', deps({ repo: null }));
     expect(result).toBeInstanceOf(Error);
@@ -168,6 +175,22 @@ describe('toggle: own skills', () => {
 });
 
 describe('toggle: own agents', () => {
+  it('names no empty scope when the deny comes from outside the catalog', async () => {
+    const result = await toggle(agent({ effective: false }), 'local', deps());
+    const text = result instanceof Error ? result.message : '';
+    expect(text).toContain('turned off by settings outside the catalog');
+    expect(text).not.toContain('in  settings');
+  });
+
+  it('refuses a local settings file that links outside the repository', async () => {
+    const outside = join(root, 'outside.json');
+    writeFileSync(outside, '{}');
+    mkdirSync(join(repo, '.claude'), { recursive: true });
+    symlinkSync(outside, localFile());
+    expect(await toggle(agent(), 'local', deps())).toBeInstanceOf(Error);
+    expect(readFileSync(outside, 'utf8')).toBe('{}');
+  });
+
   it('a click on unset adds the deny, undo removes it', async () => {
     put(localFile(), { permissions: { deny: ['Bash(rm:*)'], allow: ['Read'] } });
     const t = done(await toggle(agent(), 'local', deps()));
@@ -190,5 +213,29 @@ describe('toggle: own agents', () => {
     const result = await toggle(agent({ segments: { user: 'off', project: 'unset', local: 'unset' }, effective: false }), 'local', deps());
     expect(result).toBeInstanceOf(Error);
     expect(result instanceof Error ? result.message : '').toContain('user');
+  });
+});
+
+describe('WriteTracker', () => {
+  it('knows the busy unit and the newest write', () => {
+    const t = new WriteTracker();
+    const first = t.begin('u');
+    expect(t.isBusy('u')).toBe(true);
+    expect(t.end('u', first)).toBe(true);
+    expect(t.isBusy('u')).toBe(false);
+    expect(t.isLatest('u', first)).toBe(true);
+    const second = t.begin('u');
+    expect(t.isLatest('u', first)).toBe(false);
+    expect(t.end('u', second)).toBe(true);
+  });
+
+  it('an older write ending does not clear a newer one', () => {
+    const t = new WriteTracker();
+    const first = t.begin('u');
+    const second = t.begin('u');
+    expect(t.end('u', first)).toBe(false);
+    expect(t.isBusy('u')).toBe(true);
+    expect(t.end('u', second)).toBe(true);
+    expect(t.isBusy('u')).toBe(false);
   });
 });

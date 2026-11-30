@@ -6,4 +6,4 @@ export { compareVersions, computeSetup, FLEET_MARKETPLACE, FLEET_PLUGIN_ID, inst
 export type { AvailablePlugin, InstalledPlugin, McpEntry, OwnItem, PluginDetails, PluginPartCost, ScopeName, ScopeSettings } from './types.js';
 export { disabledMcp, listOwnAgents, listOwnMcp, listOwnSkills, readScopeSettings, settingsPath } from './local.js';
 export { commandText, pluginCommand, type PluginVerb } from './plugin-commands.js';
-export { setDeniedAgent, setEntry } from './settings-edit.js';
+export { setDeniedAgent, setEntry, setSkillOverride } from './settings-edit.js';
