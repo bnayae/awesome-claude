@@ -11,6 +11,26 @@ export interface CatalogUi {
 
 export const DEFAULT_UI: CatalogUi = { line: '', sort: null, favoritesOpen: true, expanded: null };
 
+/** Where a plugin is installed or named in `enabledPlugins`: one scope, in one repository (null for user scope). */
+export interface Place {
+  readonly scope: ScopeName;
+  readonly repo: string | null;
+  readonly installed: boolean;
+  /** The `enabledPlugins` value in that scope's settings file; null when the file does not name the plugin. */
+  readonly enabled: boolean | null;
+}
+
+/** A place in the Clear list, with the exact command or settings edit the host will run there. */
+export interface ClearPlace extends Place {
+  readonly action: string;
+}
+
+/** The webview names a place by scope and repository only. The host looks it up in the places it computed. */
+export interface PlaceRef {
+  readonly scope: ScopeName;
+  readonly repo: string | null;
+}
+
 export type ToWebview =
   | {
       readonly type: 'data';
@@ -22,7 +42,8 @@ export type ToWebview =
       readonly refreshedAt: number;
     }
   | { readonly type: 'ui'; readonly ui: CatalogUi }
-  | { readonly type: 'busy'; readonly unitId: string; readonly busy: boolean };
+  | { readonly type: 'busy'; readonly unitId: string; readonly busy: boolean }
+  | { readonly type: 'places'; readonly unitId: string; readonly places: readonly ClearPlace[]; readonly notes: readonly string[] };
 
 export type FromWebview =
   | { readonly type: 'ready' }
@@ -31,7 +52,8 @@ export type FromWebview =
   | { readonly type: 'favorite'; readonly unitId: string }
   | { readonly type: 'add'; readonly unitId: string; readonly scope: ScopeName }
   | { readonly type: 'move'; readonly unitId: string; readonly from: ScopeName; readonly to: ScopeName }
-  | { readonly type: 'clear'; readonly unitId: string }
+  | { readonly type: 'places'; readonly unitId: string }
+  | { readonly type: 'clear'; readonly unitId: string; readonly places: readonly PlaceRef[] }
   | { readonly type: 'repo'; readonly repo: string | null }
   | { readonly type: 'add-repo' }
   | { readonly type: 'refresh' }
@@ -131,6 +153,35 @@ function parseUi(value: unknown): CatalogUi | null {
   return { line, sort, favoritesOpen, expanded: rawExpanded };
 }
 
+function parsePlaceRef(value: unknown): PlaceRef | null {
+  if (!isRecord(value)) return null;
+  const scope = pick(SCOPES, str(value, 'scope'));
+  const repo = repoOf(value);
+  return scope === undefined || repo === undefined ? null : { scope, repo };
+}
+
+function parseClearPlace(value: unknown): ClearPlace | null {
+  const ref = parsePlaceRef(value);
+  if (ref === null || !isRecord(value)) return null;
+  const installed = bool(value, 'installed');
+  const action = str(value, 'action');
+  const enabled = value['enabled'];
+  if (installed === undefined || action === undefined || (enabled !== null && typeof enabled !== 'boolean')) return null;
+  return { ...ref, installed, enabled, action };
+}
+
+/** Every item parsed, or null when any item is malformed. */
+function every<T>(value: unknown, parse: (item: unknown) => T | null): T[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: T[] = [];
+  for (const item of value) {
+    const parsed = parse(item);
+    if (parsed === null) return null;
+    out.push(parsed);
+  }
+  return out;
+}
+
 function repoOf(json: Record<string, unknown>): string | null | undefined {
   const repo = json['repo'];
   if (repo === null) return null;
@@ -165,6 +216,12 @@ export function parseToWebview(json: unknown): ToWebview | null {
       const unitId = str(json, 'unitId');
       const busy = bool(json, 'busy');
       return unitId === undefined || busy === undefined ? null : { type: 'busy', unitId, busy };
+    }
+    case 'places': {
+      const unitId = str(json, 'unitId');
+      const places = every(json['places'], parseClearPlace);
+      const notes = strings(json['notes']);
+      return unitId === undefined || places === null || notes === null ? null : { type: 'places', unitId, places, notes };
     }
     default:
       return null;
@@ -201,8 +258,12 @@ export function parseFromWebview(json: unknown): FromWebview | null {
     }
     case 'favorite':
       return unitId === undefined ? null : { type: 'favorite', unitId };
-    case 'clear':
-      return unitId === undefined ? null : { type: 'clear', unitId };
+    case 'places':
+      return unitId === undefined ? null : { type: 'places', unitId };
+    case 'clear': {
+      const places = every(json['places'], parsePlaceRef);
+      return unitId === undefined || places === null ? null : { type: 'clear', unitId, places };
+    }
     case 'repo': {
       const repo = repoOf(json);
       return repo === undefined ? null : { type: 'repo', repo };

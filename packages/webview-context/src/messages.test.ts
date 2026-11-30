@@ -25,6 +25,8 @@ describe('parseToWebview', () => {
     expect(parseToWebview({ type: 'data', units: [], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0 })).not.toBeNull();
     expect(parseToWebview({ type: 'ui', ui })).toEqual({ type: 'ui', ui });
     expect(parseToWebview({ type: 'busy', unitId: 'x', busy: true })).toEqual({ type: 'busy', unitId: 'x', busy: true });
+    const placesMsg = { type: 'places', unitId: 'x', places: [{ scope: 'project', repo: '/r', installed: true, enabled: null, action: 'claude plugin uninstall p@m --scope project' }], notes: ['n'] };
+    expect(parseToWebview(placesMsg)).toEqual(placesMsg);
   });
   test('rejects unknown types and malformed bodies', () => {
     expect(parseToWebview({ type: 'nope' })).toBeNull();
@@ -33,6 +35,8 @@ describe('parseToWebview', () => {
     expect(parseToWebview({ type: 'ui', ui: { ...ui, sort: 'bogus' } })).toBeNull();
     expect(parseToWebview({ type: 'ui', ui: { line: 1 } })).toBeNull();
     expect(parseToWebview({ type: 'busy', unitId: 'x' })).toBeNull();
+    expect(parseToWebview({ type: 'places', unitId: 'x', places: [{ scope: 'user', repo: null, installed: 'yes', enabled: null, action: 'a' }], notes: [] })).toBeNull();
+    expect(parseToWebview({ type: 'places', unitId: 'x', places: [], notes: null })).toBeNull();
     expect(parseToWebview({ type: 'data', units: [{ ...unit, kind: 'hook' }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0 })).toBeNull();
     expect(parseToWebview({ type: 'data', units: [{ ...unit, segments: { user: 'maybe' } }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0 })).toBeNull();
     expect(parseToWebview({ type: 'data', units: [], usage: null, repos: [1], repo: null, notes: [], refreshedAt: 0 })).toBeNull();
@@ -48,7 +52,8 @@ describe('parseFromWebview', () => {
       { type: 'favorite', unitId: 'u' },
       { type: 'add', unitId: 'u', scope: 'project' },
       { type: 'move', unitId: 'u', from: 'user', to: 'project' },
-      { type: 'clear', unitId: 'u' },
+      { type: 'clear', unitId: 'u', places: [{ scope: 'user', repo: null }, { scope: 'local', repo: '/r' }] },
+      { type: 'places', unitId: 'u' },
       { type: 'repo', repo: null },
       { type: 'repo', repo: '/r' },
       { type: 'add-repo' },
@@ -58,7 +63,7 @@ describe('parseFromWebview', () => {
     for (const m of ok) expect(parseFromWebview(m)).toEqual(m);
   });
   test('rejects unknown types and bad fields', () => {
-    for (const m of [{ type: 'nope' }, { type: 'toggle', unitId: 'u', scope: 'managed' }, { type: 'toggle', scope: 'user' }, { type: 'move', unitId: 'u', from: 'user' }, { type: 'repo' }, 5, null]) {
+    for (const m of [{ type: 'clear', unitId: 'u' }, { type: 'clear', unitId: 'u', places: [{ scope: 'managed', repo: null }] }, { type: 'clear', unitId: 'u', places: [{ scope: 'user' }] }, { type: 'places' }, { type: 'nope' }, { type: 'toggle', unitId: 'u', scope: 'managed' }, { type: 'toggle', scope: 'user' }, { type: 'move', unitId: 'u', from: 'user' }, { type: 'repo' }, 5, null]) {
       expect(parseFromWebview(m)).toBeNull();
     }
   });

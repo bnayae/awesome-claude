@@ -1,5 +1,7 @@
-import { pluginCommand, setDeniedAgent, setEntry, setSkillOverride, settingsPath, type Exec, type ScopeName } from '@fleet/claude-cli';
+import { resolve } from 'node:path';
+import { commandText, listPlugins, pluginCommand, readScopeSettings, setDeniedAgent, setEntry, setSkillOverride, settingsPath, type Exec, type InstalledPlugin, type ScopeName, type ScopeSettings } from '@fleet/claude-cli';
 import type { Unit } from '@fleet/context-model';
+import type { Place, PlaceRef } from '@fleet/webview-context';
 
 export interface ToggleDeps {
   readonly exec: Exec;
@@ -105,4 +107,172 @@ export class WriteTracker {
   isLatest(unitId: string, write: number): boolean {
     return this.latest.get(unitId) === write;
   }
+}
+
+// ---- Add, Move and Clear (plugins only) ----
+
+const REPOS_AT_ONCE = 4;
+const firstLine = (e: Error): string => e.message.split('\n')[0] ?? e.message;
+
+/** The folder `claude plugin` runs in for a scope: home for user, the repository for project and local. */
+function cwdFor(scope: ScopeName, home: string, repo: string | null): string | null {
+  return scope === 'user' ? home : repo;
+}
+
+/**
+ * The plugin id (`name@marketplace`) of a unit that Add, Move and Clear may change: a plugin that is not
+ * managed or synced. Move and Clear also need it installed.
+ */
+export function pluginTarget(unit: Unit, needsInstalled: boolean): string | Error {
+  if (unit.kind !== 'plugin' || !unit.id.startsWith(PLUGIN_PREFIX)) return new Error(`${unit.name} is not a plugin`);
+  if (unit.switchable !== 'yes') return new Error(`${unit.name} is read-only${unit.readOnlyReason === undefined ? '' : `: ${unit.readOnlyReason}`}`);
+  if (needsInstalled && !unit.installed) return new Error(`${unit.name} is not installed`);
+  return unit.id.slice(PLUGIN_PREFIX.length);
+}
+
+/** Runs `claude plugin install <id> --scope <scope>` in the scope's folder. */
+export function addPlugin(id: string, scope: ScopeName, deps: ToggleDeps): Promise<Error | undefined> {
+  return pluginCommand(deps.exec, 'install', id, scope, cwdFor(scope, deps.home, deps.repo));
+}
+
+/** The commands Move runs, in order. */
+export function moveCommands(id: string, from: ScopeName, to: ScopeName): readonly string[] {
+  return [commandText('install', id, to), commandText('uninstall', id, from)];
+}
+
+/**
+ * Installs at `to`, then uninstalls at `from`. A failed install stops before anything is removed.
+ * A failed uninstall says the plugin is now at `to` and still at `from`.
+ */
+export async function movePlugin(id: string, from: ScopeName, to: ScopeName, deps: ToggleDeps): Promise<Error | undefined> {
+  if (from === to) return new Error(`${id} is already at ${to}`);
+  const installed = await addPlugin(id, to, deps);
+  if (installed instanceof Error) return installed;
+  const removed = await pluginCommand(deps.exec, 'uninstall', id, from, cwdFor(from, deps.home, deps.repo));
+  return removed instanceof Error ? new Error(`installed at ${to}, but could not remove from ${from}: ${firstLine(removed)}`) : undefined;
+}
+
+export interface PlacesDeps {
+  readonly exec: Exec;
+  readonly home: string;
+  /** Every known repository: workspace folders, repositories added by hand, Fleet repositories. */
+  readonly repos: readonly string[];
+}
+
+export interface PlacesFound {
+  readonly places: Place[];
+  /** Repositories and settings files that could not be read. */
+  readonly notes: string[];
+}
+
+function samePath(a: string, b: string): boolean {
+  return resolve(a) === resolve(b);
+}
+
+/** A place for `scope` when the plugin is installed there or its settings file names it. */
+function placeAt(scope: ScopeName, repo: string | null, installed: boolean, settings: ScopeSettings | null, id: string): Place | undefined {
+  const named = settings !== null && Object.hasOwn(settings.enabledPlugins, id);
+  const enabled = named ? (settings.enabledPlugins[id] ?? null) : null;
+  return installed || named ? { scope, repo, installed, enabled } : undefined;
+}
+
+function settingsNote(file: string, settings: ScopeSettings | null): string[] {
+  return settings?.error === undefined ? [] : [`${file}: ${settings.error}`];
+}
+
+/** Project or local rows that belong to `repo`. A row with a `projectPath` elsewhere is another repository's. */
+function installedIn(rows: readonly InstalledPlugin[], id: string, scope: 'project' | 'local', repo: string): boolean {
+  return rows.some((r) => r.id === id && r.scope === scope && (r.projectPath === undefined || samePath(r.projectPath, repo)));
+}
+
+/**
+ * Every place the plugin is installed or named in `enabledPlugins`: user scope (listed once, in home), then
+ * project and local of each known repository (at most 4 listed at once). Managed and synced rows are not
+ * places. A repository that fails to list is a note and has no places.
+ */
+export async function places(id: string, deps: PlacesDeps): Promise<PlacesFound> {
+  const notes: string[] = [];
+  const found: Place[] = [];
+  const userRows = await listPlugins(deps.exec, deps.home);
+  const userSettings = readScopeSettings(deps.home, null).user;
+  notes.push(...settingsNote(settingsPath(deps.home, '', 'user'), userSettings));
+  if (userRows instanceof Error) notes.push(`user: ${firstLine(userRows)}`);
+  else {
+    const user = placeAt('user', null, userRows.some((r) => r.id === id && r.scope === 'user'), userSettings, id);
+    if (user !== undefined) found.push(user);
+  }
+  const repos = [...new Set(deps.repos)];
+  const perRepo: { places: Place[]; notes: string[] }[] = repos.map(() => ({ places: [], notes: [] }));
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    for (let i = next++; i < repos.length; i = next++) {
+      const repo = repos[i];
+      const out = perRepo[i];
+      if (repo === undefined || out === undefined) continue;
+      const rows = await listPlugins(deps.exec, repo);
+      if (rows instanceof Error) {
+        out.notes.push(`${repo}: ${firstLine(rows)}`);
+        continue;
+      }
+      const settings = readScopeSettings(deps.home, repo);
+      for (const scope of ['project', 'local'] as const) {
+        out.notes.push(...settingsNote(settingsPath(deps.home, repo, scope), settings[scope]));
+        const place = placeAt(scope, repo, installedIn(rows, id, scope, repo), settings[scope], id);
+        if (place !== undefined) out.places.push(place);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(REPOS_AT_ONCE, repos.length) }, lane));
+  for (const r of perRepo) {
+    found.push(...r.places);
+    notes.push(...r.notes);
+  }
+  return { places: found, notes };
+}
+
+/** What Clear does at a place: the exact command where installed, else the settings edit. */
+export function clearAction(id: string, place: Place, home: string): string {
+  if (place.installed) return `${commandText('uninstall', id, place.scope)}${place.repo === null ? '' : ` (in ${place.repo})`}`;
+  return `remove enabledPlugins.${id} from ${settingsPath(home, place.repo ?? '', place.scope)}`;
+}
+
+/** The host's own places that the webview chose. A place the host did not compute is dropped. */
+export function chosenPlaces(computed: readonly Place[], chosen: readonly PlaceRef[]): Place[] {
+  return computed.filter((p) => chosen.some((c) => c.scope === p.scope && c.repo === p.repo));
+}
+
+export interface PlaceResult {
+  readonly place: Place;
+  readonly error?: Error;
+}
+
+async function clearOne(id: string, place: Place, deps: Pick<ToggleDeps, 'exec' | 'home'>): Promise<Error | undefined> {
+  if (place.scope !== 'user' && place.repo === null) return new Error(`${place.scope} scope needs a repository`);
+  if (place.installed) return pluginCommand(deps.exec, 'uninstall', id, place.scope, cwdFor(place.scope, deps.home, place.repo));
+  const file = settingsPath(deps.home, place.repo ?? '', place.scope);
+  return setEntry(file, ['enabledPlugins', id], undefined, place.scope === 'user' ? null : place.repo);
+}
+
+/**
+ * Clears the plugin from each place, one after another (the CLI writes shared files): uninstall where it
+ * is installed, in that place's folder; else remove `enabledPlugins.<id>` from that scope's file.
+ * One failure does not stop the others. One result per place, in order.
+ */
+export async function clearPlaces(id: string, chosen: readonly Place[], deps: Pick<ToggleDeps, 'exec' | 'home'>): Promise<PlaceResult[]> {
+  const results: PlaceResult[] = [];
+  for (const place of chosen) {
+    let error: Error | undefined;
+    try {
+      error = await clearOne(id, place, deps);
+    } catch (e) {
+      error = e instanceof Error ? e : new Error(String(e));
+    }
+    results.push(error === undefined ? { place } : { place, error });
+  }
+  return results;
+}
+
+/** One line per place: `scope · repository: done` or the error. */
+export function resultLines(results: readonly PlaceResult[]): string[] {
+  return results.map(({ place, error }) => `${place.scope}${place.repo === null ? '' : ` · ${place.repo}`}: ${error === undefined ? 'done' : firstLine(error)}`);
 }

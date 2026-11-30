@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { basename } from 'node:path';
 import type { Exec, ScopeName } from '@fleet/claude-cli';
-import { parseFromWebview, type FromWebview, type ToWebview } from '@fleet/webview-context';
+import { parseFromWebview, type FromWebview, type Place, type PlaceRef, type ToWebview } from '@fleet/webview-context';
 import * as vscode from 'vscode';
-import { toggle, WriteTracker } from './actions.js';
+import { addPlugin, chosenPlaces, clearAction, clearPlaces, movePlugin, places, pluginTarget, resultLines, toggle, WriteTracker } from './actions.js';
 import { load } from './loader.js';
 import { fleetRepos } from './repos.js';
 import type { CatalogStore } from './store.js';
@@ -57,6 +57,8 @@ export class CatalogPanel implements vscode.Disposable {
   private disposed = false;
   /** Writes in flight and the newest write per unit. A second click on a busy unit is ignored. */
   private readonly writes = new WriteTracker();
+  /** The places this host computed per unit for the open Clear list. A clear may only pick from these. */
+  private readonly clearable = new Map<string, readonly Place[]>();
 
   /** The newest data message, for tests. */
   get lastData(): DataMessage | undefined {
@@ -178,10 +180,19 @@ export class CatalogPanel implements vscode.Disposable {
         await this.toggle(message.unitId, message.scope);
         return;
       case 'add':
+        await this.add(message.unitId, message.scope);
+        return;
       case 'move':
+        await this.move(message.unitId, message.from, message.to);
+        return;
+      case 'places':
+        await this.findPlaces(message.unitId);
+        return;
       case 'clear':
+        await this.clear(message.unitId, message.places);
+        return;
       case 'import-usage':
-        // Read-only until the write tasks.
+        // Read-only until the usage task.
         return;
     }
   }
@@ -225,6 +236,80 @@ export class CatalogPanel implements vscode.Disposable {
       if (undone instanceof Error) void vscode.window.showErrorMessage(undone.message);
       if (!this.disposed) await this.reload(false);
     });
+  }
+
+  /** The unit and its plugin id, when Add, Move or Clear may change it now. Shows the refusal otherwise. */
+  private target(unitId: string, needsInstalled: boolean): { unit: DataMessage['units'][number]; id: string; repo: string | null } | undefined {
+    const data = this.latest;
+    const unit = data?.units.find((u) => u.id === unitId);
+    if (data === undefined || unit === undefined || this.writes.isBusy(unitId)) return undefined;
+    const id = pluginTarget(unit, needsInstalled);
+    if (id instanceof Error) {
+      void vscode.window.showErrorMessage(id.message);
+      return undefined;
+    }
+    return { unit, id, repo: data.repo };
+  }
+
+  private where(scope: ScopeName, repo: string | null): string {
+    return scope === 'user' || repo === null ? 'all repositories' : basename(repo);
+  }
+
+  /** Installs a plugin that is not installed yet, at the scope the confirm showed. */
+  private async add(unitId: string, scope: ScopeName): Promise<void> {
+    const t = this.target(unitId, false);
+    if (t === undefined) return;
+    if (t.unit.installed) {
+      void vscode.window.showErrorMessage(`${t.unit.name} is already installed. Use Move to change its scope.`);
+      return;
+    }
+    const { result } = await this.whileBusy(unitId, () => addPlugin(t.id, scope, { exec: this.deps.exec, home: this.deps.home, repo: t.repo }));
+    if (!this.disposed) await this.reload(false);
+    if (result instanceof Error) void vscode.window.showErrorMessage(`Could not install ${t.unit.name}: ${result.message}`);
+    else void vscode.window.showInformationMessage(`Installed ${t.unit.name} in ${scope} · ${this.where(scope, t.repo)}`);
+  }
+
+  /** Installs at `to`, then uninstalls at `from`, in the chosen repository. */
+  private async move(unitId: string, from: ScopeName, to: ScopeName): Promise<void> {
+    const t = this.target(unitId, true);
+    if (t === undefined) return;
+    const { result } = await this.whileBusy(unitId, () => movePlugin(t.id, from, to, { exec: this.deps.exec, home: this.deps.home, repo: t.repo }));
+    if (!this.disposed) await this.reload(false);
+    if (result instanceof Error) void vscode.window.showErrorMessage(`Move ${t.unit.name}: ${result.message}`);
+    else void vscode.window.showInformationMessage(`Moved ${t.unit.name} from ${from} to ${to} · ${this.where(to, t.repo)}`);
+  }
+
+  /** Answers the webview with every place the plugin is in, across known repositories, with what Clear runs there. */
+  private async findPlaces(unitId: string): Promise<void> {
+    const t = this.target(unitId, true);
+    if (t === undefined) {
+      this.send({ type: 'places', unitId, places: [], notes: ['Clear is not available for this item now'] });
+      return;
+    }
+    const found = await places(t.id, { exec: this.deps.exec, home: this.deps.home, repos: this.repoList(this.lastRepo) });
+    if (this.disposed) return;
+    this.clearable.set(unitId, found.places);
+    this.send({ type: 'places', unitId, places: found.places.map((p) => ({ ...p, action: clearAction(t.id, p, this.deps.home) })), notes: found.notes });
+  }
+
+  /** Clears the checked places. Only places this host computed count; anything else the webview sends is dropped. */
+  private async clear(unitId: string, picked: readonly PlaceRef[]): Promise<void> {
+    const computed = this.clearable.get(unitId);
+    if (computed === undefined) return;
+    const chosen = chosenPlaces(computed, picked);
+    if (chosen.length === 0) return;
+    const t = this.target(unitId, true);
+    if (t === undefined) return;
+    this.clearable.delete(unitId);
+    const { result } = await this.whileBusy(unitId, () => clearPlaces(t.id, chosen, { exec: this.deps.exec, home: this.deps.home }));
+    if (!this.disposed) await this.reload(false);
+    const lines = resultLines(result);
+    const failed = result.some((r) => r.error !== undefined);
+    const title = `Clear ${t.unit.name}: ${failed ? 'some places failed' : 'done'}`;
+    // A modal keeps one line per place; a toast would join them.
+    const options = { modal: true, detail: lines.join('\n') };
+    if (failed) void vscode.window.showErrorMessage(title, options);
+    else void vscode.window.showInformationMessage(title, options);
   }
 
   private html(root: vscode.Uri): string {

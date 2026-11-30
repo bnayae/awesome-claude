@@ -286,10 +286,7 @@ describe('catalog view', () => {
     expect(text('.detail .scopes')).toContain('~/.claude/settings.json');
     expect(qa('.detail .parts li').map((li) => li.textContent.replace(/\s+/g, ' ').trim())).toEqual(['skill caveman-review ~60 tok']);
     expect(text('.detail .usage')).toBe('4 calls in 30 days');
-    await click('.detail [data-act="clear"]');
-    expect(sent).toContainEqual({ type: 'clear', unitId: 'plugin:caveman@mk' });
-    await click('.detail [data-act="move"][data-to="project"]');
-    expect(sent).toContainEqual({ type: 'move', unitId: 'plugin:caveman@mk', from: 'user', to: 'project' });
+    expect(qa('.detail [data-act]').map((b) => b.getAttribute('data-act'))).toEqual(['move', 'move', 'clear']);
     await click('.row[data-id="plugin:caveman@mk"] .l1');
     expect(lastUi()?.ui.expanded).toBeNull();
     expect(q('.detail')).toBeNull();
@@ -465,5 +462,75 @@ describe('catalog view', () => {
   test('styles use no inline style attributes in the DOM', async () => {
     await show(dataMsg());
     expect(qa('[style]')).toHaveLength(0);
+  });
+
+  test('move asks first, listing both commands and settings files', async () => {
+    await show(dataMsg());
+    await click('.row[data-id="plugin:caveman@mk"] .l1');
+    await click('.detail [data-act="move"][data-to="project"]');
+    expect(sent.some((m) => m.type === 'move')).toBe(false);
+    expect(qa('.moving .cmd').map((c) => c.textContent.trim())).toEqual(['claude plugin install caveman@mk --scope project', 'claude plugin uninstall caveman@mk --scope user']);
+    expect(text('.moving')).toContain('.claude/settings.json');
+    expect(text('.moving')).toContain('~/.claude/settings.json');
+    await click('.moving .cancel');
+    expect(q('.moving')).toBeNull();
+    expect(sent.some((m) => m.type === 'move')).toBe(false);
+    await click('.detail [data-act="move"][data-to="local"]');
+    await click('.moving .go');
+    expect(sent).toContainEqual({ type: 'move', unitId: 'plugin:caveman@mk', from: 'user', to: 'local' });
+    expect(q('.moving')).toBeNull();
+  });
+
+  test('clear lists places with checkboxes and posts only checked', async () => {
+    await show(dataMsg());
+    await click('.row[data-id="plugin:caveman@mk"] .l1');
+    await click('.detail [data-act="clear"]');
+    expect(sent).toContainEqual({ type: 'places', unitId: 'plugin:caveman@mk' });
+    expect(text('.clearing')).toContain('Looking');
+    await show({
+      type: 'places',
+      unitId: 'plugin:caveman@mk',
+      places: [
+        { scope: 'user', repo: null, installed: true, enabled: true, action: 'claude plugin uninstall caveman@mk --scope user' },
+        { scope: 'project', repo: '/r/api', installed: true, enabled: null, action: 'claude plugin uninstall caveman@mk --scope project (in /r/api)' },
+        { scope: 'local', repo: '/r/web', installed: false, enabled: false, action: 'remove enabledPlugins.caveman@mk from /r/web/.claude/settings.local.json' },
+      ],
+      notes: ['/r/old: not a folder'],
+    });
+    const boxes = qa('.clearing input[type="checkbox"]');
+    expect(boxes).toHaveLength(3);
+    expect(boxes.every((b) => b instanceof HTMLInputElement && !b.checked)).toBe(true);
+    expect(qa('.clearing .cmd').map((c) => c.textContent.trim())).toEqual([
+      'claude plugin uninstall caveman@mk --scope user',
+      'claude plugin uninstall caveman@mk --scope project (in /r/api)',
+      'remove enabledPlugins.caveman@mk from /r/web/.claude/settings.local.json',
+    ]);
+    expect(text('.clearing')).toContain('/r/old: not a folder');
+    expect(el('.clearing .go').hasAttribute('disabled')).toBe(true);
+    await click('.clearing input[data-place="1"]');
+    await click('.clearing input[data-place="2"]');
+    await click('.clearing input[data-place="1"]');
+    await click('.clearing input[data-place="2"]');
+    await click('.clearing input[data-place="2"]');
+    expect(el('.clearing .go').hasAttribute('disabled')).toBe(false);
+    await click('.clearing .go');
+    expect(sent).toContainEqual({ type: 'clear', unitId: 'plugin:caveman@mk', places: [{ scope: 'local', repo: '/r/web' }] });
+    expect(q('.clearing')).toBeNull();
+  });
+
+  test('places for another unit are ignored', async () => {
+    await show(dataMsg());
+    await click('.row[data-id="plugin:caveman@mk"] .l1');
+    await click('.detail [data-act="clear"]');
+    await show({ type: 'places', unitId: 'plugin:other@mk', places: [{ scope: 'user', repo: null, installed: true, enabled: true, action: 'x' }], notes: [] });
+    expect(qa('.clearing input[type="checkbox"]')).toHaveLength(0);
+  });
+
+  test('managed plugins and units that are not plugins show no move or clear', async () => {
+    await show(dataMsg());
+    await click('.row[data-id="plugin:corp@mk"] .l1');
+    expect(qa('.detail [data-act]')).toEqual([]);
+    await click('.row[data-id="skill:own/user/pr"] .l1');
+    expect(qa('.detail [data-act]')).toEqual([]);
   });
 });

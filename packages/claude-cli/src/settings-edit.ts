@@ -100,12 +100,20 @@ export function writeFileAtomic(file: string, text: string, tmp: string = tmpPat
     fd = openSync(tmp, 'wx', mode);
     created = true;
     writeFileSync(fd, text);
-    closeSync(fd);
+    // Clear fd before closing, so a close that throws is never retried in the catch.
+    const open = fd;
     fd = undefined;
+    closeSync(open);
     renameSync(tmp, file);
     return undefined;
   } catch (e) {
-    if (fd !== undefined) closeSync(fd);
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // The write already failed; that error is the one to report.
+      }
+    }
     if (created) rmSync(tmp, { force: true });
     return toError(e);
   }

@@ -162,6 +162,18 @@ describe('symlinks and the repository root', () => {
     expect(existsSync(join(root, 'nowhere.json'))).toBe(false);
   });
 
+  it('refuses a sibling folder whose name starts with the repository name', () => {
+    const evil = join(root, 'repo-evil');
+    mkdirSync(join(repo(), '.claude'), { recursive: true });
+    mkdirSync(evil);
+    symlinkSync(join(evil, 'settings.json'), file);
+    writeFileSync(join(evil, 'settings.json'), '{}');
+    const result = setEntry(file, ['skillOverrides', 'pr'], 'off', repo());
+    expect(result instanceof Error ? result.message : '').toContain('settings file points outside the repository');
+    expect(readFileSync(join(evil, 'settings.json'), 'utf8')).toBe('{}');
+    expect(setEntry(join(evil, 'settings.json'), ['skillOverrides', 'pr'], 'off', repo())).toBeInstanceOf(Error);
+  });
+
   it('allows a file inside the repository', () => {
     expect(setEntry(file, ['skillOverrides', 'pr'], 'off', repo())).toBeUndefined();
     expect(json()).toEqual({ skillOverrides: { pr: 'off' } });

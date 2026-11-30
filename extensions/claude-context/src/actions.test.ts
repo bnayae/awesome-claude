@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Exec, ExecOptions } from '@fleet/claude-cli';
 import type { Unit } from '@fleet/context-model';
-import { toggle, WriteTracker, type ToggleDeps, type Toggled } from './actions.js';
+import { addPlugin, chosenPlaces, clearPlaces, movePlugin, places, toggle, WriteTracker, type ToggleDeps, type Toggled } from './actions.js';
 
 interface Call {
   readonly args: readonly string[];
@@ -237,5 +237,155 @@ describe('WriteTracker', () => {
     expect(t.isBusy('u')).toBe(true);
     expect(t.end('u', second)).toBe(true);
     expect(t.isBusy('u')).toBe(false);
+  });
+});
+
+/** A fake CLI: `plugin list` answers per cwd, install and uninstall fail for the listed `verb scope` pairs. */
+function cli(lists: Readonly<Record<string, unknown[] | Error>>, failing: Readonly<Record<string, string>> = {}): Exec {
+  return (_file, args, options) => {
+    calls.push({ args, options });
+    const cwd = options?.cwd ?? '';
+    if (args[1] === 'list') {
+      const answer = lists[cwd] ?? [];
+      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve({ stdout: JSON.stringify(answer) });
+    }
+    const fail = failing[`${args[1] ?? ''} ${args[4] ?? ''}`];
+    return fail === undefined ? Promise.resolve({ stdout: '' }) : Promise.reject(new Error(fail));
+  };
+}
+
+const row = (scope: string, projectPath?: string): Record<string, unknown> => ({ id: 'p@m', version: '1', scope, enabled: true, ...(projectPath === undefined ? {} : { projectPath }) });
+const pluginArgs = (): string[][] => calls.filter((c) => c.args[1] !== 'list').map((c) => [...c.args]);
+
+describe('addPlugin', () => {
+  it('installs at the scope in the repository', async () => {
+    expect(await addPlugin('p@m', 'project', deps())).toBeUndefined();
+    expect(calls).toEqual([{ args: ['plugin', 'install', 'p@m', '--scope', 'project'], options: { cwd: repo, timeoutMs: 60_000 } }]);
+  });
+
+  it('user scope installs in the home folder', async () => {
+    expect(await addPlugin('p@m', 'user', deps())).toBeUndefined();
+    expect(calls[0]?.options?.cwd).toBe(home);
+  });
+});
+
+describe('movePlugin', () => {
+  it('installs at the target, then uninstalls at the source', async () => {
+    expect(await movePlugin('p@m', 'user', 'project', deps())).toBeUndefined();
+    expect(calls).toEqual([
+      { args: ['plugin', 'install', 'p@m', '--scope', 'project'], options: { cwd: repo, timeoutMs: 60_000 } },
+      { args: ['plugin', 'uninstall', 'p@m', '--scope', 'user'], options: { cwd: home, timeoutMs: 60_000 } },
+    ]);
+  });
+
+  it('move stops when install fails', async () => {
+    const result = await movePlugin('p@m', 'user', 'local', deps({ exec: cli({}, { 'install local': 'no network' }) }));
+    expect(result instanceof Error ? result.message : '').toContain('no network');
+    expect(pluginArgs()).toEqual([['plugin', 'install', 'p@m', '--scope', 'local']]);
+  });
+
+  it('says where it is installed when the uninstall fails', async () => {
+    const result = await movePlugin('p@m', 'user', 'local', deps({ exec: cli({}, { 'uninstall user': 'busy' }) }));
+    expect(result instanceof Error ? result.message : '').toBe('installed at local, but could not remove from user: busy');
+  });
+
+  it('refuses the same scope', async () => {
+    expect(await movePlugin('p@m', 'user', 'user', deps())).toBeInstanceOf(Error);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('places', () => {
+  it('lists user, project and local places where installed or enabled', async () => {
+    const other = join(root, 'other');
+    mkdirSync(other);
+    put(join(other, '.claude', 'settings.local.json'), { enabledPlugins: { 'p@m': false, 'q@m': true } });
+    const exec = cli({ [home]: [row('user')], [repo]: [row('user'), row('project', repo), row('local', join(root, 'elsewhere'))], [other]: [row('user')] });
+    const found = await places('p@m', { exec, home, repos: [repo, other, repo] });
+    expect(found.notes).toEqual([]);
+    expect(found.places).toEqual([
+      { scope: 'user', repo: null, installed: true, enabled: null },
+      { scope: 'project', repo, installed: true, enabled: null },
+      { scope: 'local', repo: other, installed: false, enabled: false },
+    ]);
+  });
+
+  it('a repository that fails to list becomes a note', async () => {
+    put(userFile(), { enabledPlugins: { 'p@m': true } });
+    const exec = cli({ [home]: [], [repo]: new Error('boom') });
+    const found = await places('p@m', { exec, home, repos: [repo] });
+    expect(found.places).toEqual([{ scope: 'user', repo: null, installed: false, enabled: true }]);
+    expect(found.notes).toEqual([`${repo}: boom`]);
+  });
+
+  it('skips managed and synced rows', async () => {
+    const exec = cli({ [home]: [row('managed'), row('synced')] });
+    expect((await places('p@m', { exec, home, repos: [] })).places).toEqual([]);
+  });
+});
+
+describe('clearPlaces', () => {
+  it('clear runs each place in its repository and reports each result', async () => {
+    const other = join(root, 'other');
+    mkdirSync(other);
+    const exec = cli({}, { 'uninstall project': 'locked file' });
+    const results = await clearPlaces(
+      'p@m',
+      [
+        { scope: 'user', repo: null, installed: true, enabled: true },
+        { scope: 'project', repo, installed: true, enabled: null },
+        { scope: 'local', repo: other, installed: true, enabled: false },
+      ],
+      { exec, home },
+    );
+    expect(calls.map((c) => [c.args[1], c.args[4], c.options?.cwd])).toEqual([
+      ['uninstall', 'user', home],
+      ['uninstall', 'project', repo],
+      ['uninstall', 'local', other],
+    ]);
+    expect(results.map((r) => r.error?.message)).toEqual([undefined, 'locked file', undefined]);
+    expect(results.map((r) => r.place.repo)).toEqual([null, repo, other]);
+  });
+
+  it('clear removes enabled-only entries without uninstall', async () => {
+    put(localFile(), { enabledPlugins: { 'p@m': false, 'q@m': true }, model: 'x' });
+    put(userFile(), { enabledPlugins: { 'p@m': true } });
+    const results = await clearPlaces(
+      'p@m',
+      [
+        { scope: 'local', repo, installed: false, enabled: false },
+        { scope: 'user', repo: null, installed: false, enabled: true },
+      ],
+      { exec, home },
+    );
+    expect(calls).toEqual([]);
+    expect(results.map((r) => r.error)).toEqual([undefined, undefined]);
+    expect(read(localFile())).toEqual({ enabledPlugins: { 'q@m': true }, model: 'x' });
+    expect(read(userFile())).toEqual({ enabledPlugins: {} });
+  });
+
+  it('an enabled-only entry in a settings file that links outside the repository is refused', async () => {
+    const outside = join(root, 'outside.json');
+    writeFileSync(outside, '{"enabledPlugins":{"p@m":true}}');
+    mkdirSync(join(repo, '.claude'), { recursive: true });
+    symlinkSync(outside, localFile());
+    const [result] = await clearPlaces('p@m', [{ scope: 'local', repo, installed: false, enabled: true }], { exec, home });
+    expect(result?.error).toBeInstanceOf(Error);
+    expect(readFileSync(outside, 'utf8')).toBe('{"enabledPlugins":{"p@m":true}}');
+  });
+});
+
+describe('chosenPlaces', () => {
+  it('keeps only places the host computed, with the host flags', () => {
+    const computed = [
+      { scope: 'user', repo: null, installed: true, enabled: null },
+      { scope: 'local', repo, installed: false, enabled: true },
+    ] as const;
+    const chosen = chosenPlaces(computed, [
+      { scope: 'local', repo },
+      { scope: 'project', repo: '/somewhere/else' },
+      { scope: 'user', repo: '/invented' },
+    ]);
+    expect(chosen).toEqual([{ scope: 'local', repo, installed: false, enabled: true }]);
   });
 });

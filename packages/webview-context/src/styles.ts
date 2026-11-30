@@ -74,6 +74,8 @@ button:disabled { cursor:default; }
 .confirm .choices button { text-align:left; background:none; border:1px solid transparent; border-radius:4px; padding:2px 6px; }
 .confirm .choices button.sel { border-color:var(--focus); }
 .confirm .choices button:disabled { opacity:.45; }
+.confirm .places { display:flex; flex-direction:column; gap:2px; margin:6px 0; }
+.confirm .place { display:flex; gap:6px; align-items:center; }
 .cmd { font-family:var(--mono); font-size:11px; background: var(--vscode-textCodeBlock-background, #1b1b1b); border-radius:4px; padding:4px 6px; word-break:break-all; margin:4px 0; }
 .head { display:flex; gap:8px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line); font-size:11px; color:var(--dim); flex-wrap:wrap; }
 .head select { background:var(--input); color:var(--hi); border:1px solid var(--line); border-radius:4px; font:inherit; font-size:11px; }
