@@ -19,11 +19,14 @@ export type ServerMessage =
       readonly question: string;
       /** The full tool input as JSON. A view must show it before it offers Allow: the question is a cut summary. */
       readonly detail: string;
-    };
+    }
+  | { readonly type: 'permission-cancel'; readonly requestId: string }
+  | { readonly type: 'stopped'; readonly sessionId: string; readonly ok: boolean; readonly message?: string };
 
 export type ClientMessage =
   | { readonly type: 'hello'; readonly protocol: number; readonly role: ClientRole }
-  | { readonly type: 'answer'; readonly requestId: string; readonly behavior: Behavior };
+  | { readonly type: 'answer'; readonly requestId: string; readonly behavior: Behavior }
+  | { readonly type: 'stop'; readonly sessionId: string };
 
 export function parseClientMessage(json: unknown): ClientMessage | null {
   if (!isRecord(json)) return null;
@@ -33,6 +36,10 @@ export function parseClientMessage(json: unknown): ClientMessage | null {
     const role = str(json, 'role');
     if (protocol === undefined || (role !== 'view' && role !== 'mod' && role !== 'status')) return null;
     return { type, protocol, role };
+  }
+  if (type === 'stop') {
+    const sessionId = str(json, 'sessionId');
+    return sessionId === undefined ? null : { type, sessionId };
   }
   if (type === 'answer') {
     const requestId = str(json, 'requestId');
@@ -50,7 +57,9 @@ function isFleetState(value: unknown): value is FleetState {
     Array.isArray(value['history']) &&
     isRecord(value['today']) &&
     isRecord(value['sources']) &&
-    isRecord(value['pids'])
+    isRecord(value['pids']) &&
+    isRecord(value['turnEnded']) &&
+    isRecord(value['kinds'])
   );
 }
 
@@ -81,6 +90,17 @@ export function parseServerMessage(json: unknown): ServerMessage | null {
     const detail = str(json, 'detail');
     if (requestId === undefined || sessionId === undefined || question === undefined || detail === undefined) return null;
     return { type, requestId, sessionId, question, detail };
+  }
+  if (type === 'permission-cancel') {
+    const requestId = str(json, 'requestId');
+    return requestId === undefined ? null : { type, requestId };
+  }
+  if (type === 'stopped') {
+    const sessionId = str(json, 'sessionId');
+    const ok = json['ok'];
+    const message = str(json, 'message');
+    if (sessionId === undefined || typeof ok !== 'boolean') return null;
+    return message === undefined ? { type, sessionId, ok } : { type, sessionId, ok, message };
   }
   return null;
 }

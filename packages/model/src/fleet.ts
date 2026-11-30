@@ -33,9 +33,11 @@ export interface FleetState {
   readonly pids: Readonly<Record<string, number>>;
   /** Sessions whose turn ended (`Stop`) while subagents still ran. They end when the last subagent stops. */
   readonly turnEnded: Readonly<Record<string, true>>;
+  /** Session kind from the poll (`interactive`, `background`, ...). Stop is offered only for `background`. */
+  readonly kinds: Readonly<Record<string, string>>;
 }
 
-export const EMPTY_FLEET: FleetState = { agents: {}, history: [], today: { day: '', shipped: 0, failed: 0 }, sources: {}, pids: {}, turnEnded: {} };
+export const EMPTY_FLEET: FleetState = { agents: {}, history: [], today: { day: '', shipped: 0, failed: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
 
 const HISTORY_LIMIT = 50;
 const RECENT_STEPS = 6;
@@ -219,11 +221,11 @@ export function applyAgentsPoll(input: FleetState, polled: readonly PolledAgent[
   const seen = new Set(polled.map((p) => p.sessionId));
   for (const [id, source] of Object.entries(state.sources)) {
     if (source === 'poll' && !seen.has(id)) {
-      state = { ...state, agents: withoutKey(state.agents, id), sources: withoutKey(state.sources, id), pids: withoutKey(state.pids, id) };
+      state = { ...state, agents: withoutKey(state.agents, id), sources: withoutKey(state.sources, id), pids: withoutKey(state.pids, id), kinds: withoutKey(state.kinds, id) };
     }
   }
   for (const p of polled) {
-    state = { ...state, pids: { ...state.pids, [p.sessionId]: p.pid } };
+    state = { ...state, pids: { ...state.pids, [p.sessionId]: p.pid }, kinds: { ...state.kinds, [p.sessionId]: p.kind } };
     if (state.sources[p.sessionId] === 'hook') continue;
     // The hooks ended this turn; an idle poll row must not bring it back.
     if (state.agents[p.sessionId] === undefined && state.history.some((h) => h.id === p.sessionId)) continue;

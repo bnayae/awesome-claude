@@ -145,7 +145,24 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   const viewConnected = (): boolean => [...clients.values()].includes('view');
 
-  const waitForAnswer = (event: HookEvent & { event: 'PermissionRequest' }, detail: string): Promise<Behavior | undefined> => {
+  /** Stop only background sessions (spec 6.4, spike S8). */
+  const stopSession = async (ws: WebSocket, sessionId: string): Promise<void> => {
+    const reply = (ok: boolean, message?: string): void => {
+      ws.send(JSON.stringify((message === undefined ? { type: 'stopped', sessionId, ok } : { type: 'stopped', sessionId, ok, message }) satisfies ServerMessage));
+    };
+    if (state.kinds[sessionId] !== 'background') {
+      reply(false, 'Only background sessions can be stopped from Fleet.');
+      return;
+    }
+    try {
+      await options.exec('claude', ['stop', sessionId]);
+      reply(true);
+    } catch (error) {
+      reply(false, error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const waitForAnswer = (event: HookEvent & { event: 'PermissionRequest' }, detail: string, gone: Promise<void>): Promise<Behavior | undefined> => {
     if (!viewConnected()) return Promise.resolve(undefined);
     const requestId = randomBytes(8).toString('hex');
     return new Promise((done) => {
@@ -158,6 +175,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         done(behavior);
       };
       pending.set(requestId, finish);
+      // The hook process went away (the user answered in the session): withdraw the prompt from views.
+      void gone.then(() => {
+        if (!pending.has(requestId)) return;
+        finish(undefined);
+        broadcast({ type: 'permission-cancel', requestId });
+      });
       broadcast({ type: 'permission', requestId, sessionId: event.sessionId, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, detail });
     });
   };
@@ -200,7 +223,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         }
         emit(event);
         const detail = JSON.stringify(isRecord(raw) ? (raw['tool_input'] ?? {}) : {});
-        const behavior = await waitForAnswer(event, detail);
+        const gone = new Promise<void>((done) => {
+          res.on('close', () => {
+            done();
+          });
+        });
+        const behavior = await waitForAnswer(event, detail, gone);
         send(res, 200, behavior === undefined ? {} : { behavior, sig: signAnswer(answerKey, nonce, behavior) });
         return;
       }
@@ -242,6 +270,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         if (message?.type === 'hello') {
           clients.set(ws, message.role);
           ws.send(JSON.stringify({ type: 'snapshot', protocol: PROTOCOL_VERSION, state, setup } satisfies ServerMessage));
+        } else if (message?.type === 'stop') {
+          void stopSession(ws, message.sessionId);
         } else if (message?.type === 'answer' && clients.get(ws) === 'view') {
           // Only views answer, and only the first answer counts; later ones find no pending request.
           pending.get(message.requestId)?.(message.behavior);

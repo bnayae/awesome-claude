@@ -289,3 +289,51 @@ describe('robustness (review fixes)', () => {
     expect(info).not.toBeNull();
   });
 });
+
+describe('stop and permission cancel', () => {
+  const row = (kind: string) => JSON.stringify([{ pid: process.pid, cwd: '/r/web', kind, startedAt: 1, sessionId: 'p1', name: 'web-1', status: 'busy' }]);
+
+  async function stopAndWait(kind: string): Promise<{ calls: string[][]; reply: ServerMessage }> {
+    const calls: string[][] = [];
+    polled = row(kind);
+    const info = await start({ exec: (_f, args) => { calls.push([...args]); return Promise.resolve({ stdout: args[0] === 'agents' ? polled : '[]' }); } });
+    let resolveReply: (m: ServerMessage) => void = () => undefined;
+    const reply = new Promise<ServerMessage>((r) => { resolveReply = r; });
+    const { client, message } = waitFor(info, 'view', hasAgent('p1'));
+    const unsubscribe = connect(info, 'view', (m) => { if (m.type === 'stopped') resolveReply(m); });
+    clients.push(unsubscribe);
+    await message;
+    await new Promise((r) => setTimeout(r, 50));
+    unsubscribe.stop('p1');
+    client.close();
+    return { calls, reply: await reply };
+  }
+
+  test('stop runs claude stop for a background session', async () => {
+    const { calls, reply } = await stopAndWait('background');
+    expect(calls).toContainEqual(['stop', 'p1']);
+    expect(reply).toMatchObject({ type: 'stopped', sessionId: 'p1', ok: true });
+  });
+
+  test('stop is refused for an interactive session', async () => {
+    const { calls, reply } = await stopAndWait('interactive');
+    expect(calls.some((c) => c[0] === 'stop')).toBe(false);
+    expect(reply).toMatchObject({ type: 'stopped', sessionId: 'p1', ok: false });
+  });
+
+  test('a permission whose hook goes away is cancelled', async () => {
+    const info = await start();
+    let requestId = '';
+    const cancelled = new Promise<string>((resolve) => {
+      clients.push(connect(info, 'view', (m) => {
+        if (m.type === 'permission') { requestId = m.requestId; controller.abort(); }
+        if (m.type === 'permission-cancel') resolve(m.requestId);
+      }));
+    });
+    const controller = new AbortController();
+    await new Promise((r) => setTimeout(r, 100));
+    const body = { session_id: 's1', cwd: '/r', hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm x' } };
+    void fetch(`http://127.0.0.1:${String(info.port)}/permission`, { method: 'POST', headers: { 'x-fleet-token': info.token, 'x-fleet-nonce': 'n' }, body: JSON.stringify(body), signal: controller.signal }).catch(() => undefined);
+    expect(await cancelled).toBe(requestId);
+  });
+});
