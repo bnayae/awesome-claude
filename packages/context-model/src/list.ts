@@ -23,6 +23,7 @@ export interface ListView {
 }
 
 const NONE = '—';
+const NON_WORD = /[^\p{L}\p{N}]+/u;
 const ALL_STATES: readonly StateChip[] = ['active', 'inactive', 'not-installed'];
 
 function stateOf(unit: Unit): StateChip {
@@ -38,7 +39,7 @@ export function defaultStates(units: readonly Unit[], text: string): Query['stat
   return installedMatch ? ['active', 'inactive'] : ALL_STATES;
 }
 
-/** Returns null when there is no text. Otherwise a scorer: 100 exact name, 80 name prefix, 60 name substring, 30 description word, 0 no match. */
+/** Returns null when there is no text. Otherwise a scorer: 100 exact name, 80 name prefix, 60 name substring, 50 every word a prefix of a name token, 30 every word in name tokens or description, 0 no match. */
 function textMatcher(text: string): ((lowerName: string, description: string) => number) | null {
   const t = text.trim().toLowerCase();
   if (t === '') return null;
@@ -47,9 +48,12 @@ function textMatcher(text: string): ((lowerName: string, description: string) =>
     if (lowerName === t) return 100;
     if (lowerName.startsWith(t)) return 80;
     if (lowerName.includes(t)) return 60;
+    const nameTokens = lowerName.split(NON_WORD).filter((w) => w !== '');
+    const inName = (tok: string): boolean => nameTokens.some((w) => w.startsWith(tok));
+    if (tokens.every(inName)) return 50;
     if (description === '') return 0;
-    const words = description.toLowerCase().split(/[^\p{L}\p{N}]+/u);
-    return tokens.every((tok) => words.some((w) => w.startsWith(tok))) ? 30 : 0;
+    const words = description.toLowerCase().split(NON_WORD);
+    return tokens.every((tok) => inName(tok) || words.some((w) => w.startsWith(tok))) ? 30 : 0;
   };
 }
 

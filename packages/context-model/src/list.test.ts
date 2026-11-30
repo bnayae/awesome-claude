@@ -48,6 +48,19 @@ describe('listView', () => {
     expect(names(tie.rest)).toEqual(['x-review']);
   });
 
+  it('multi-word text matches hyphenated names by token', () => {
+    const units = [unit({ name: 'code-review' })];
+    const score = (text: string) => listView(units, withStates(text), null, null).rest.map((r) => r.score);
+    expect(score('code review')).toEqual([50]);
+    expect(score('review code')).toEqual([50]);
+    expect(score('code jibrish')).toEqual([]);
+  });
+
+  it('multi-word text spread over name tokens and description scores 30', () => {
+    const units = [unit({ name: 'code-tool', description: 'Helps with review' })];
+    expect(listView(units, withStates('code review'), null, null).rest.map((r) => r.score)).toEqual([30]);
+  });
+
   it('chip counts ignore their own group', () => {
     const units = [
       unit({ name: 'a', kind: 'skill' }),
