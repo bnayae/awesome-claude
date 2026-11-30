@@ -5,6 +5,9 @@
       "path": "packages/model"
     },
     {
+      "path": "packages/api"
+    },
+    {
       "path": "packages/claude-cli"
     },
     {
