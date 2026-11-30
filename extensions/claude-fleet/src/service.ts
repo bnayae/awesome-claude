@@ -1,4 +1,4 @@
-import { connect, ensureService, fleetHome, reconnectDelay, type FleetClient, type ServerMessage } from '@fleet/fleet-service';
+import { connect, ensureService, fleetHome, reconnectDelay, type Behavior, type ClientRole, type FleetClient, type ServerMessage } from '@fleet/fleet-service';
 import type { SetupState } from '@fleet/claude-cli';
 import type { FleetState } from '@fleet/model';
 import * as vscode from 'vscode';
@@ -15,11 +15,33 @@ export class FleetConnection implements vscode.Disposable {
   private latest: { state: FleetState; setup: SetupState | null } | undefined;
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
+  private readonly messages = new vscode.EventEmitter<ServerMessage>();
+  /** Every message from the service (permission prompts, cancels, stop replies, state). */
+  readonly onMessage = this.messages.event;
+  private connectedNow = false;
 
+  /**
+   * @param role `status` watches only. `view` may answer permission prompts (spec 5.2), so only an
+   *   open agent view with answering turned on uses it.
+   */
   constructor(
     private readonly serviceScript: string,
     private readonly log: (line: string) => void,
+    private readonly role: ClientRole = 'status',
   ) {}
+
+  /** True while a connection to the service is open. */
+  get connected(): boolean {
+    return this.connectedNow;
+  }
+
+  answer(requestId: string, behavior: Behavior): void {
+    this.client?.answer(requestId, behavior);
+  }
+
+  stop(sessionId: string): void {
+    this.client?.stop(sessionId);
+  }
 
   get state(): FleetState | undefined {
     return this.latest?.state;
@@ -37,15 +59,16 @@ export class FleetConnection implements vscode.Disposable {
       // dispose() may have run while the service started (a method call, so TS does not keep the earlier narrowing).
       if (this.isDisposed()) return;
       this.log(`Fleet service on port ${String(info.port)} (pid ${String(info.pid)}).`);
-      // `status`: this window watches but cannot answer permission prompts until the agent view exists (M2).
-      const client = connect(info, 'status', (message) => {
+      const client = connect(info, this.role, (message) => {
         this.attempts = 0;
-        this.onMessage(message);
+        this.handle(message);
       });
       this.client = client;
       void client.closed.then(() => {
         if (this.client !== client) return;
         this.client = undefined;
+        this.connectedNow = false;
+        this.changed.fire();
         this.retry('Fleet service connection closed.');
       });
     } catch (error) {
@@ -66,8 +89,10 @@ export class FleetConnection implements vscode.Disposable {
     this.retryTimer = setTimeout(() => void this.start(), delay);
   }
 
-  private onMessage(message: ServerMessage): void {
+  private handle(message: ServerMessage): void {
+    this.messages.fire(message);
     if (message.type === 'snapshot') {
+      this.connectedNow = true;
       this.latest = { state: message.state, setup: message.setup };
       this.log(`Fleet: ${String(Object.keys(message.state.agents).length)} agents running.`);
     } else if (message.type === 'state') {
@@ -83,5 +108,6 @@ export class FleetConnection implements vscode.Disposable {
     clearTimeout(this.retryTimer);
     this.client?.close();
     this.changed.dispose();
+    this.messages.dispose();
   }
 }

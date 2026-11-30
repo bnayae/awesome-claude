@@ -14,7 +14,9 @@
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onUri",
+    "onWebviewPanel:fleet.agentView"
   ],
   "scripts": {
     "build": "node esbuild.mjs",
@@ -26,6 +28,7 @@
     "@fleet/claude-cli": "workspace:*",
     "@fleet/fleet-service": "workspace:*",
     "@fleet/model": "workspace:*",
+    "@fleet/webview-agent-view": "workspace:*",
     "@types/mocha": "10.0.10",
     "@types/node": "26.6.10",
     "@types/vscode": "1.146.0",
@@ -37,6 +40,17 @@
   "contributes": {
     "commands": [
       {
+        "command": "fleet.openAgentView",
+        "title": "Open agent view",
+        "category": "Fleet",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "fleet.openFirstWaiting",
+        "title": "Go to the first agent that needs you",
+        "category": "Fleet"
+      },
+      {
         "command": "fleet.showState",
         "title": "Show service state",
         "category": "Fleet"
@@ -44,6 +58,67 @@
       {
         "command": "fleet.checkSetup",
         "title": "Check setup",
+        "category": "Fleet"
+      },
+      {
+        "command": "fleet.openChat",
+        "title": "Open chat for a session",
+        "category": "Fleet",
+        "enablement": "false"
+      },
+      {
+        "command": "fleet.view.next",
+        "title": "Agent view: next ribbon",
+        "category": "Fleet"
+      },
+      {
+        "command": "fleet.view.prev",
+        "title": "Agent view: previous ribbon",
+        "category": "Fleet"
+      },
+      {
+        "command": "fleet.view.expand",
+        "title": "Agent view: expand or collapse",
+        "category": "Fleet"
+      },
+      {
+        "command": "fleet.view.pin",
+        "title": "Agent view: pin or unpin",
+        "category": "Fleet"
+      },
+      {
+        "command": "fleet.view.allow",
+        "title": "Agent view: allow",
+        "category": "Fleet"
+      },
+      {
+        "command": "fleet.view.deny",
+        "title": "Agent view: deny",
+        "category": "Fleet"
+      },
+      {
+        "command": "fleet.view.order",
+        "title": "Agent view: change order",
+        "category": "Fleet"
+      },
+      {
+        "command": "fleet.view.mode",
+        "title": "Agent view: sessions or agents",
+        "category": "Fleet"
+      },
+      {
+        "command": "fleet.view.grouping",
+        "title": "Agent view: by repo or flat",
+        "category": "Fleet"
+      },
+      {
+        "command": "fleet.view.filter",
+        "title": "Agent view: filter",
+        "category": "Fleet"
+      },
+      {
+        "command": "fleet.view.escape",
+        "title": "Agent view: close filter",
         "category": "Fleet"
       }
     ],
@@ -55,8 +130,84 @@
           "default": "bnayae/claude-for-vs-code",
           "description": "Where \"Fleet: Check setup\" adds the Fleet plugin marketplace from: a GitHub owner/repo, a git URL, or a local folder.",
           "scope": "machine"
+        },
+        "fleet.quietAfterSeconds": {
+          "type": "number",
+          "default": 25,
+          "minimum": 5,
+          "description": "An agent with no step for this many seconds shows as quiet (\u23f8)."
+        },
+        "fleet.experimental.answerFromView": {
+          "type": "boolean",
+          "default": false,
+          "description": "Experimental: show Allow and Deny for permission prompts in the agent view. Claude Code's own dialog keeps working; the first answer wins. Off until the interactive check is done (spec 5.2)."
         }
       }
+    },
+    "keybindings": [
+      {
+        "command": "fleet.view.next",
+        "key": "j",
+        "when": "activeWebviewPanelId == 'fleet.agentView'"
+      },
+      {
+        "command": "fleet.view.prev",
+        "key": "k",
+        "when": "activeWebviewPanelId == 'fleet.agentView'"
+      },
+      {
+        "command": "fleet.view.expand",
+        "key": "enter",
+        "when": "activeWebviewPanelId == 'fleet.agentView'"
+      },
+      {
+        "command": "fleet.view.pin",
+        "key": "p",
+        "when": "activeWebviewPanelId == 'fleet.agentView'"
+      },
+      {
+        "command": "fleet.view.allow",
+        "key": "a",
+        "when": "activeWebviewPanelId == 'fleet.agentView'"
+      },
+      {
+        "command": "fleet.view.deny",
+        "key": "d",
+        "when": "activeWebviewPanelId == 'fleet.agentView'"
+      },
+      {
+        "command": "fleet.view.order",
+        "key": "o",
+        "when": "activeWebviewPanelId == 'fleet.agentView'"
+      },
+      {
+        "command": "fleet.view.mode",
+        "key": "s",
+        "when": "activeWebviewPanelId == 'fleet.agentView'"
+      },
+      {
+        "command": "fleet.view.grouping",
+        "key": "g",
+        "when": "activeWebviewPanelId == 'fleet.agentView'"
+      },
+      {
+        "command": "fleet.view.filter",
+        "key": "/",
+        "when": "activeWebviewPanelId == 'fleet.agentView'"
+      },
+      {
+        "command": "fleet.view.escape",
+        "key": "escape",
+        "when": "activeWebviewPanelId == 'fleet.agentView'"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "fleet.openChat",
+          "when": "false"
+        }
+      ]
     }
   },
   "capabilities": {

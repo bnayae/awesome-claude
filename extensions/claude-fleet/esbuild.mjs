@@ -29,3 +29,6 @@ if (watch) {
 // The VSIX ships its own copy of the bundled fleet service (spec 5.1). Build @fleet/fleet-service first.
 mkdirSync('dist', { recursive: true });
 copyFileSync('../../packages/fleet-service/dist/fleet-service.cjs', 'dist/fleet-service.cjs');
+// The agent view webview bundle (Vite, packages/webview-agent-view).
+mkdirSync('dist/webview', { recursive: true });
+copyFileSync('../../packages/webview-agent-view/dist/agent-view.js', 'dist/webview/agent-view.js');

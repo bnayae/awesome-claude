@@ -233,6 +233,9 @@ importers:
       '@fleet/model':
         specifier: workspace:*
         version: link:../../packages/model
+      '@fleet/webview-agent-view':
+        specifier: workspace:*
+        version: link:../../packages/webview-agent-view
       '@types/mocha':
         specifier: 10.0.10
         version: 10.0.10
