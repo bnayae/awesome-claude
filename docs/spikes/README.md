@@ -14,5 +14,6 @@ Short experiments from M0 that answer the open questions in [design section 11](
 | [S8](S8-stop-from-outside.md) stop from outside | No | Stop only for background sessions. |
 | [S9](S9-extension-only-coverage.md) "extension only" coverage | Yes | 9 of 9 sessions with real work shown. Terminal and background sessions: check in M1. |
 | [S10](S10-one-plugin-mod-and-hooks.md) one plugin, mod and hooks | Yes | One plugin `fleet`. |
+| [S15](s15-scope-merge.md) scope merge per entry | Per entry | Effective plugin state computed per id: local over project over user. |
 
 Extra finding: `claude agents --json --all` lists interactive sessions too, not only background ones. This makes "extension only" mode stronger than the design assumed.
