@@ -54,11 +54,6 @@ function repoName(scope: ScopeName, repo: string | null): string {
   return repo.split(/[\\/]/).filter((p) => p !== '').at(-1) ?? repo;
 }
 
-/** The parts of a unit that Clear depends on. */
-function clearKey(u: Unit | undefined): string {
-  return u === undefined ? '' : JSON.stringify([u.installed, u.effective, u.switchable, u.segments]);
-}
-
 interface Moving {
   readonly unitId: string;
   readonly from: ScopeName;
@@ -162,16 +157,14 @@ export class CatalogView extends LitElement {
     const message = parseToWebview(json);
     if (message === null) return;
     switch (message.type) {
-      case 'data': {
+      case 'data':
         // A confirm belongs to the repository it was opened for.
         if (message.repo !== this.repo) {
           this.pending = null;
           this.moving = null;
-          this.clearing = null;
         }
-        // A Clear list is stale once its unit changes.
-        const open = this.clearing;
-        if (open !== null && clearKey(this.units.find((u) => u.id === open.unitId)) !== clearKey(message.units.find((u) => u.id === open.unitId))) this.clearing = null;
+        // The host forgets its Clear lists on every reload and write, so any data closes the open one.
+        this.clearing = null;
         this.units = message.units;
         this.usage = message.usage;
         this.repos = message.repos;
@@ -179,7 +172,6 @@ export class CatalogView extends LitElement {
         this.notes = message.notes;
         this.refreshedAt = message.refreshedAt;
         break;
-      }
       case 'ui': {
         // The host echoes older state: keep the line while the user types.
         const typing = this.lineTimer !== undefined || this.hasFocusInInput();

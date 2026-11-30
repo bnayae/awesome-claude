@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Exec, ExecOptions } from '@fleet/claude-cli';
 import type { Unit } from '@fleet/context-model';
+import type { Place } from '@fleet/webview-context';
 import { addPlugin, chosenPlaces, clearAction, ClearablePlaces, clearPlaces, movePlugin, places, sameDialogRepo, toggle, WriteTracker, type ToggleDeps, type Toggled } from './actions.js';
 
 interface Call {
@@ -437,10 +438,29 @@ describe('ClearablePlaces', () => {
     expect(result instanceof Error ? result.message : '').toBe('The list of places is out of date; open Clear again');
   });
 
-  it('refuses when no checked place is one the host computed', () => {
+  it('refuses when no checked place is one the host computed, and keeps the list', () => {
     const store = new ClearablePlaces();
     store.set('u', [user]);
-    expect(store.take('u', [{ scope: 'local', repo: '/invented' }])).toBeInstanceOf(Error);
+    const refused = store.take('u', [{ scope: 'local', repo: '/invented' }]);
+    expect(refused instanceof Error ? refused.message : '').toBe('Choose at least one place');
+    expect(store.take('u', [{ scope: 'user', repo: null }])).toEqual([user]);
+  });
+
+  it('a list fetched before a reset is dropped', async () => {
+    const store = new ClearablePlaces();
+    let finish: (found: { places: Place[]; notes: string[] }) => void = () => undefined;
+    const pending = store.fetch('u', () => new Promise((done) => { finish = done; }));
+    store.reset();
+    finish({ places: [user], notes: [] });
+    expect(await pending).toBeUndefined();
+    expect(store.take('u', [{ scope: 'user', repo: null }])).toBeInstanceOf(Error);
+  });
+
+  it('a list fetched with no reset is stored and returned', async () => {
+    const store = new ClearablePlaces();
+    const found = { places: [user], notes: ['n'] };
+    expect(await store.fetch('u', () => Promise.resolve(found))).toEqual(found);
+    expect(store.take('u', [{ scope: 'user', repo: null }])).toEqual([user]);
   });
 });
 

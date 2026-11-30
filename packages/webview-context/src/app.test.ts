@@ -563,14 +563,14 @@ describe('catalog view', () => {
     expect(q('.moving')).not.toBeNull();
   });
 
-  test('new data for the unit closes its Clear list', async () => {
+  test('any data message closes an open Clear list', async () => {
     await show(dataMsg());
     await click('.row[data-id="plugin:caveman@mk"] .l1');
     await click('.detail [data-act="clear"]');
     await show({ type: 'places', unitId: caveman.id, places: [{ scope: 'user', repo: null, installed: true, enabled: true, action: 'x' }], notes: [] });
-    await show(dataMsg());
     expect(q('.clearing')).not.toBeNull();
-    await show(dataMsg({ units: [{ ...caveman, segments: { user: 'off', project: 'unset', local: 'unset' }, effective: false }, review, own, github, managed, codeReview] }));
+    // The host forgets its list on every reload, so the same data closes it too.
+    await show(dataMsg());
     expect(q('.clearing')).toBeNull();
   });
 });

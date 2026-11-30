@@ -255,22 +255,35 @@ export function sameDialogRepo(dialog: string | null, current: string | null): E
  */
 export class ClearablePlaces {
   private readonly byUnit = new Map<string, readonly Place[]>();
+  /** Rises on each reset, so a fetch that started before a reset is not stored. */
+  private generation = 0;
 
   set(unitId: string, found: readonly Place[]): void {
     this.byUnit.set(unitId, found);
   }
 
   reset(): void {
+    this.generation++;
     this.byUnit.clear();
   }
 
-  /** The checked places the host computed, or why the clear is refused. */
+  /** Runs `find` and stores its places. A reset while it runs drops the result: undefined. */
+  async fetch(unitId: string, find: () => Promise<PlacesFound>): Promise<PlacesFound | undefined> {
+    const started = this.generation;
+    const found = await find();
+    if (started !== this.generation) return undefined;
+    this.set(unitId, found.places);
+    return found;
+  }
+
+  /** The checked places the host computed, or why the clear is refused. With no match the list stays. */
   take(unitId: string, checked: readonly PlaceRef[]): Place[] | Error {
     const computed = this.byUnit.get(unitId);
     if (computed === undefined) return new Error('The list of places is out of date; open Clear again');
-    this.byUnit.delete(unitId);
     const chosen = chosenPlaces(computed, checked);
-    return chosen.length === 0 ? new Error('None of the checked places is current; open Clear again') : chosen;
+    if (chosen.length === 0) return new Error('Choose at least one place');
+    this.byUnit.delete(unitId);
+    return chosen;
   }
 }
 

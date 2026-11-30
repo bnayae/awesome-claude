@@ -289,9 +289,9 @@ export class CatalogPanel implements vscode.Disposable {
       this.send({ type: 'places', unitId, places: [], notes: ['Clear is not available for this item now'] });
       return;
     }
-    const found = await places(t.id, { exec: this.deps.exec, home: this.deps.home, repos: this.repoList(this.lastRepo) });
-    if (this.disposed) return;
-    this.clearable.set(unitId, found.places);
+    const found = await this.clearable.fetch(unitId, () => places(t.id, { exec: this.deps.exec, home: this.deps.home, repos: this.repoList(this.lastRepo) }));
+    // Dropped after a reset: the data message that came with it closes the list in the webview.
+    if (found === undefined || this.disposed) return;
     this.send({ type: 'places', unitId, places: found.places.map((p) => ({ ...p, action: clearAction(t.id, p, this.deps.home) })), notes: found.notes });
   }
 
