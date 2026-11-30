@@ -17,7 +17,7 @@ export interface PluginDetails {
   readonly parts: Readonly<Record<string, PluginPartCost>>;
 }
 
-const HEADER = /^([^\s:]+) (\d\S*)$/;
+const HEADER = /^([^\s:]+) (\S+)$/;
 const INVENTORY = /^\s+(Skills|Agents|Hooks|MCP servers|LSP servers) \((\d+)\)(?:\s+(.*))?$/;
 const ALWAYS_ON = /^\s+Always-on:\s+(~\S+) tok/;
 const PART_ROW = /^\s+(\S+)\s+(~\S+)\s+(~\S+)\s*$/;

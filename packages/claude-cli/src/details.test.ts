@@ -25,6 +25,10 @@ describe('parsePluginDetails', () => {
     expect(parsePluginDetails(fixture('details-two-parts.txt').replace('~1.3k', '~1.2.3'))).toBeNull();
     expect(parsePluginDetails(fixture('details-two-parts.txt').replace('~1,991', '~12abc'))).toBeNull();
   });
+  test('reads a hash version from a git-sourced plugin', () => {
+    const text = fixture('details-two-parts.txt').replace('two-parts 4.1.0', 'amplitude c4bcb5feff54-f37d92d1');
+    expect(parsePluginDetails(text)).toMatchObject({ name: 'amplitude', version: 'c4bcb5feff54-f37d92d1' });
+  });
   test('returns null when the first line is not "name version"', () => {
     expect(parsePluginDetails(`Warning: stale\n${fixture('details-two-parts.txt')}`)).toBeNull();
   });
@@ -34,7 +38,8 @@ describe('parsePluginDetails', () => {
   test('part names that match Object.prototype keys are own keys only when listed', () => {
     const base = fixture('details-two-parts.txt');
     const plain = parsePluginDetails(base);
-    expect(plain !== null && Object.hasOwn(plain.parts, 'constructor')).toBe(false);
+    expect(plain).not.toBeNull();
+    expect(Object.hasOwn(plain?.parts ?? {}, 'constructor')).toBe(false);
     const odd = parsePluginDetails(base.replace('gamma-agent                   ~120', '__proto__                     ~120'));
     expect(odd !== null && Object.hasOwn(odd.parts, '__proto__')).toBe(true);
     expect(Object.getOwnPropertyDescriptor(odd?.parts, '__proto__')?.value).toEqual({ alwaysOn: 120, onInvoke: 410 });
