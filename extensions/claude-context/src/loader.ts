@@ -89,6 +89,35 @@ async function pool<T>(items: readonly T[], limit: number, work: (item: T) => Pr
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
 }
 
+function pluginIdOf(unit: Unit): string {
+  return unit.marketplace === undefined ? (unit.plugin ?? unit.name) : `${unit.plugin ?? unit.name}@${unit.marketplace}`;
+}
+
+/** A plugin server is on only when its plugin is on and, with a repository, the project does not turn it off. */
+function mcpFollows(plugin: boolean, project: Unit['segments']['project']): boolean {
+  return project === undefined ? plugin : plugin && project === 'on';
+}
+
+/**
+ * Claude Code's own `enabled` on the `plugin list` row (run in the repository) wins over the state computed
+ * from settings segments. Several rows for one plugin: any enabled row makes it on. A plugin's skills and
+ * subagents follow its state; its MCP servers follow it and their own project segment. A plugin with no
+ * row keeps the computed state.
+ */
+export function applyCliEnabled(units: readonly Unit[], installed: readonly InstalledPlugin[]): Unit[] {
+  const flags = new Map<string, boolean>();
+  for (const row of installed) flags.set(row.id, (flags.get(row.id) ?? false) || row.enabled);
+  return units.map((u) => {
+    if (u.kind === 'plugin') {
+      const flag = u.installed ? flags.get(u.id.slice('plugin:'.length)) : undefined;
+      return flag === undefined ? u : { ...u, effective: flag };
+    }
+    const flag = u.plugin === undefined ? undefined : flags.get(pluginIdOf(u));
+    if (flag === undefined) return u;
+    return { ...u, effective: u.kind === 'mcp' ? mcpFollows(flag, u.segments.project) : flag };
+  });
+}
+
 /**
  * Reads every source in parallel. A source that fails becomes a note and the others still show.
  * Details load only for installed plugins and only on a cache miss; the first result does not wait for them.
@@ -124,7 +153,7 @@ export async function load(deps: LoadDeps): Promise<LoadResult> {
     disabledMcp: disabledMcp(deps.home, deps.repo),
     favorites: deps.favorites,
   };
-  const result = (): LoadResult => ({ units: buildUnits({ ...base, details }, MERGE), notes: [...notes], refreshedAt: avail.at });
+  const result = (): LoadResult => ({ units: applyCliEnabled(buildUnits({ ...base, details }, MERGE), installed), notes: [...notes], refreshedAt: avail.at });
   const first = result();
   if (misses.length > 0) deps.onProgress?.(first);
   await pool(misses, DETAILS_AT_ONCE, async (row) => {

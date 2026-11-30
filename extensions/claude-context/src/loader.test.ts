@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AvailablePlugin, Exec, ExecOptions, PluginDetails } from '@fleet/claude-cli';
-import { load, type AvailableCache, type DetailsCache, type LoadDeps, type LoadResult } from './loader.js';
+import type { AvailablePlugin, Exec, ExecOptions, InstalledPlugin, PluginDetails } from '@fleet/claude-cli';
+import type { Unit } from '@fleet/context-model';
+import { applyCliEnabled, load, type AvailableCache, type DetailsCache, type LoadDeps, type LoadResult } from './loader.js';
 
 const ID = 'agent-sdk-dev@claude-plugins-official';
 const DETAILS_TEXT = `agent-sdk-dev 1.0.1
@@ -30,12 +31,13 @@ interface Call {
 }
 
 /** A fake `claude`: plugin list, plugin list --available (can fail) and plugin details. */
-function fakeExec(calls: Call[], opts: { availableFails?: boolean } = {}): Exec {
+function fakeExec(calls: Call[], opts: { availableFails?: boolean; rows?: readonly object[] } = {}): Exec {
   return (_file, args, options) => {
     calls.push({ args, options });
     const key = args.join(' ');
     if (key === 'plugin list --json') {
-      return Promise.resolve({ stdout: JSON.stringify([{ id: ID, version: '1.0.1', scope: 'user', enabled: true, installedAt: '2026-01-01T00:00:00Z', lastUpdated: '2026-01-01T00:00:00Z' }]) });
+      const rows = opts.rows ?? [{ id: ID, version: '1.0.1', scope: 'user', enabled: true, installedAt: '2026-01-01T00:00:00Z', lastUpdated: '2026-01-01T00:00:00Z' }];
+      return Promise.resolve({ stdout: JSON.stringify(rows) });
     }
     if (key === 'plugin list --available --json') {
       if (opts.availableFails === true) return Promise.reject(new Error('offline'));
@@ -163,5 +165,67 @@ describe('load', () => {
     expect(availableCalls()).toBe(2);
     await load(deps(fakeExec(calls), { availableCache, now: () => 1_000 + 25 * 3_600_000 }));
     expect(availableCalls()).toBe(3);
+  });
+});
+
+const ROW = { id: ID, version: '1.0.1', scope: 'user', enabled: true, installedAt: '2026-01-01T00:00:00Z', lastUpdated: '2026-01-01T00:00:00Z' };
+
+function installedRow(over: Partial<InstalledPlugin> = {}): InstalledPlugin {
+  return { ...ROW, mcpServers: [], ...over };
+}
+
+function effectiveOf(units: readonly { id: string; effective: boolean | null }[], id: string): boolean | null | undefined {
+  return units.find((u) => u.id === id)?.effective;
+}
+
+describe('effective state from Claude Code', () => {
+  it('plugin effective state prefers the CLI flag over computed segments', async () => {
+    // Settings say on at user scope, but the CLI (run in the repo) says off, and its parts follow.
+    put(join(home, '.claude/settings.json'), JSON.stringify({ enabledPlugins: { [ID]: true } }));
+    put(join(repo, '.claude/settings.local.json'), JSON.stringify({ enabledPlugins: {} }));
+    const exec = fakeExec([], { rows: [{ ...ROW, enabled: false, mcpServers: { srv: {} } }] });
+    const { units } = await load(deps(exec));
+    expect(effectiveOf(units, `plugin:${ID}`)).toBe(false);
+    expect(effectiveOf(units, 'skill:agent-sdk-dev/new-sdk-app')).toBe(false);
+    expect(effectiveOf(units, 'mcp:agent-sdk-dev/srv')).toBe(false);
+  });
+
+  it('CLI on beats a computed off', async () => {
+    put(join(home, '.claude/settings.json'), JSON.stringify({ enabledPlugins: { [ID]: false } }));
+    const { units } = await load(deps(fakeExec([])));
+    expect(effectiveOf(units, `plugin:${ID}`)).toBe(true);
+    expect(effectiveOf(units, 'skill:agent-sdk-dev/new-sdk-app')).toBe(true);
+  });
+
+  it('plugin MCP also follows its project segment', async () => {
+    put(join(home, '.claude.json'), JSON.stringify({ projects: { [repo]: { disabledMcpServers: ['plugin:agent-sdk-dev:srv'] } } }));
+    const exec = fakeExec([], { rows: [{ ...ROW, mcpServers: { srv: {} } }] });
+    const { units } = await load(deps(exec));
+    expect(effectiveOf(units, `plugin:${ID}`)).toBe(true);
+    expect(effectiveOf(units, 'mcp:agent-sdk-dev/srv')).toBe(false);
+  });
+});
+
+function pluginUnit(over: Partial<Unit> = {}): Unit {
+  return { id: `plugin:${ID}`, kind: 'plugin', name: 'agent-sdk-dev', description: '', marketplace: 'claude-plugins-official', installed: true, segments: {}, effective: false, switchable: 'yes', usageKey: 'plugin:agent-sdk-dev', favorite: false, ...over };
+}
+
+describe('applyCliEnabled', () => {
+  it('any enabled row makes the plugin on', () => {
+    const rows = [installedRow({ enabled: false, scope: 'user' }), installedRow({ enabled: true, scope: 'project' })];
+    expect(applyCliEnabled([pluginUnit()], rows)[0]?.effective).toBe(true);
+  });
+
+  it('leaves a plugin with no CLI row as computed', () => {
+    expect(applyCliEnabled([pluginUnit({ effective: null })], [])[0]?.effective).toBeNull();
+  });
+
+  it('parts follow the plugin; MCP also needs its project segment', () => {
+    const part = (kind: 'skill' | 'mcp', over: Partial<Unit> = {}): Unit =>
+      pluginUnit({ id: `${kind}:agent-sdk-dev/x`, kind, name: 'x', plugin: 'agent-sdk-dev', switchable: 'plugin-only', ...over });
+    const units = [pluginUnit(), part('skill'), part('mcp', { segments: { project: 'on' } }), part('mcp', { id: 'mcp:agent-sdk-dev/y', segments: { project: 'off' } })];
+    const out = applyCliEnabled(units, [installedRow({ enabled: true })]);
+    expect(out.map((u) => u.effective)).toEqual([true, true, true, false]);
+    expect(applyCliEnabled(units, [installedRow({ enabled: false })]).map((u) => u.effective)).toEqual([false, false, false, false]);
   });
 });
