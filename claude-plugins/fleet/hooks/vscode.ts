@@ -27,7 +27,18 @@ export async function openEditorTab($: EngineInterface): Promise<void> {
   if (!r.ok) $.ui.toast(`Could not open VS Code: ${r.stderr.trim() || 'no answer'}`)
 }
 
+/**
+ * Until Fleet is published under a publisher it owns, installing by id could fetch someone else's
+ * extension (the placeholder name is not claimed). So the chip installs nothing: it shows the VSIX
+ * route. Set this true only together with a real, owned publisher id in EXTENSION_ID.
+ */
+const PUBLISHED = false
+
 export async function installExtension($: EngineInterface): Promise<void> {
+  if (!PUBLISHED) {
+    $.ui.toast('Fleet for VS Code is not on a marketplace yet. Build it with `pnpm package` in the Fleet repository, then run: code --install-extension dist/claude-fleet-<version>.vsix')
+    return
+  }
   const r = await code($, ['--install-extension', EXTENSION_ID])
-  $.ui.toast(r.ok ? 'Fleet for VS Code is installed. Open it with ⧉.' : `Install failed: ${r.stderr.trim() || 'no answer'}. Until Fleet is on a marketplace, install its VSIX: code --install-extension <path>.vsix`)
+  $.ui.toast(r.ok ? 'Fleet for VS Code is installed. Open it with ⧉.' : `Install failed: ${r.stderr.trim() || 'no answer'}`)
 }

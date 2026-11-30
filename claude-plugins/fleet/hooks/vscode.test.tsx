@@ -40,15 +40,19 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
-  test(`${surface}: VS Code without the extension: the chip installs it on a press`, async ($, on) => {
+  test(`${surface}: VS Code without the extension: the chip explains the VSIX route and installs nothing by id`, async ($, on) => {
+    // The placeholder publisher is not ours on any marketplace: installing by id could fetch someone
+    // else's extension. Until Fleet is published, the chip only shows how to install the VSIX.
     const runs: (readonly string[])[] = []
+    const toasts: string[] = []
     on('state.get', paneState({ checked: true, code: true, extension: false }))
     on('process.run', (_, e) => { runs.push(e.argv); return { value: OK } })
-    on('ui.toast', () => ({ value: undefined }))
+    on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ type: 'Button', key: 'open-tab' })).toBeUndefined()
     await ui.press({ key: 'get-extension' })
-    expect(runs).toEqual([['code', '--install-extension', 'fleet-placeholder.claude-fleet']])
+    expect(runs).toEqual([])
+    expect(toasts.at(-1)).toMatch(/code --install-extension .*\.vsix/)
     await ui.unmount()
   })
 
