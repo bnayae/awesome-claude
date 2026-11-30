@@ -1,0 +1,90 @@
+// The Fleet mod (spec 5.3): Fleet inside Claude itself, without VS Code. One plugin with the reporter
+// hooks (spike S10). This file: the poll loop and the status line. The pane is in pane.tsx.
+import { atom, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
+
+import type { FleetConnection } from '../types'
+import { fetchSnapshot, readServiceInfo, startService, verify } from './connection'
+import { modView } from './lib/fleet-view.js'
+import { registerPane } from './pane'
+
+export const snapshotAtom = atom({ plugin: 'fleet', key: 'snapshot' } as const, '')
+const STARTING: FleetConnection = { status: 'starting' }
+export const connectionAtom = atom({ plugin: 'fleet', key: 'connection' } as const, STARTING)
+const loopAtom = atom({ plugin: 'fleet', key: 'loop' } as const, '')
+const lastStartAtom = atom({ plugin: 'fleet', key: 'lastStart' } as const, 0)
+export const paneOpenedAtom = atom({ plugin: 'fleet', key: 'paneOpened' } as const, false)
+
+const OPEN_POLL_MS = 2_000
+const CLOSED_POLL_MS = 10_000
+const MAX_BACKOFF_MS = 30_000
+const START_EVERY_MS = 60_000
+
+/** One poll: find the service (start it at most once a minute), check it, fetch the snapshot. */
+export async function tick($: EngineInterface): Promise<boolean> {
+  const info = await readServiceInfo($)
+  const reason = info === null ? 'no Fleet service runs yet' : await verify($, info)
+  if (info === null || reason !== null) {
+    const now = await $.clock.now()
+    const last = (await $.state.get({ plugin: 'fleet', key: 'lastStart' } as const)).value ?? 0
+    if (last === 0 || now - last >= START_EVERY_MS) {
+      await update($, lastStartAtom, () => now)
+      const failed = await startService($)
+      await update($, connectionAtom, (): FleetConnection => (failed === null ? STARTING : { status: 'down', reason: failed }))
+    } else {
+      await update($, connectionAtom, (): FleetConnection => ({ status: 'down', reason: reason ?? 'no Fleet service runs yet' }))
+    }
+    $.ui.status(undefined)
+    return false
+  }
+  const text = await fetchSnapshot($, info)
+  if (text === null) {
+    await update($, connectionAtom, (): FleetConnection => ({ status: 'down', reason: 'the service did not send its state' }))
+    $.ui.status(undefined)
+    return false
+  }
+  await update($, snapshotAtom, () => text)
+  await update($, connectionAtom, (): FleetConnection => ({ status: 'ok' }))
+  const view = modView(parse(text), { order: 'needs', expanded: [] }, await $.clock.now())
+  if ('error' in view) {
+    $.ui.status(undefined)
+  } else {
+    // Moment 1 inside Claude: `✻ 3 running`, and `? 1` only above zero (spec 6.1).
+    $.ui.status(`✻ ${String(view.counts.running)} running${view.counts.needsYou > 0 ? ` · ? ${String(view.counts.needsYou)}` : ''}`)
+  }
+  return true
+}
+
+export function parse(text: string): unknown {
+  try {
+    const json: unknown = JSON.parse(text)
+    return json
+  } catch {
+    return null
+  }
+}
+
+/** Polls until a newer loop (after a module reload) takes over: at most one loop runs per session. */
+async function loop($: EngineInterface, id: string): Promise<void> {
+  let backoff = OPEN_POLL_MS
+  for (;;) {
+    const owner = await $.state.get({ plugin: 'fleet', key: 'loop' } as const)
+    if (owner.value !== id) return
+    const ok = await tick($).catch(() => false)
+    const opened = (await $.state.get({ plugin: 'fleet', key: 'paneOpened' } as const)).value === true
+    backoff = ok ? (opened ? OPEN_POLL_MS : CLOSED_POLL_MS) : Math.min(backoff * 2, MAX_BACKOFF_MS)
+    await $.clock.sleep(backoff)
+  }
+}
+
+export const register: Register = (on, options) => {
+  on('session.start', async ($, e, next) => {
+    const id = `${String(await $.clock.now())}-${String(Math.random())}`
+    await update($, loopAtom, () => id)
+    // Not awaited: Claude's own start must never wait for Fleet. An unload (reload, session end) ends
+    // the loop by rejecting its sleep; that is not an error.
+    void loop($, id).catch(() => undefined)
+    return next(e)
+  })
+  registerPane(on, options)
+}

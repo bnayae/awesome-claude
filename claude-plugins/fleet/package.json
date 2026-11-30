@@ -3,9 +3,8 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "Workspace entry for the plugin's tests only. The plugin itself needs no install.",
+  "description": "Workspace entry for the plugin's build (esbuild of the mod view rules). The plugin itself needs no install.",
   "devDependencies": {
-    "@fleet/fleet-service": "workspace:*",
     "@fleet/model": "workspace:*",
     "esbuild": "0.28.2"
   },

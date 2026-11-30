@@ -5,5 +5,19 @@
   "license": "MIT",
   "author": {
     "name": "The Fleet authors"
+  },
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "pane": {
+      "type": "boolean",
+      "title": "Agent pane",
+      "description": "Show the Fleet agent pane and the /fleet command inside Claude.",
+      "default": true
+    }
+  },
+  "network": {
+    "hosts": [
+      "127.0.0.1"
+    ]
   }
 }
