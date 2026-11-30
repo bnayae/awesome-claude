@@ -32,7 +32,9 @@ suite('public API', function () {
   test('version 1 with five registries and the built-in openers', () => {
     assert.strictEqual(api.version, 1);
     for (const key of ['agentSources', 'sessionOpeners', 'agentActions', 'avatars', 'badgeStats'] as const) assert.ok(key in api, key);
-    assert.deepStrictEqual(api.sessionOpeners.list().map((o) => o.id).sort(), ['fleet.officialChat', 'fleet.terminal']);
+    assert.deepStrictEqual(api.sessionOpeners.list().map((o) => o.id).sort(), ['fleet.newWindow', 'fleet.officialChat', 'fleet.terminal']);
+    const actions = api.agentActions.list().map((a) => a.id);
+    for (const id of ['fleet.pin', 'fleet.openChat', 'fleet.stop']) assert.ok(actions.includes(id), id);
   });
 
   test('a registered action reaches the view extras and leaves on dispose', () => {

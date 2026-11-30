@@ -103,3 +103,32 @@ describe('add-on extras in the view', () => {
     expect(text('.rib[data-id="a1"] .av')).toBe('🦊');
   });
 });
+
+describe('built-in actions through the registry (follow-up)', () => {
+  const actions = { a1: [
+    { id: 'x.copy', label: 'Copy id', danger: false },
+    { id: 'fleet.stop', label: 'Stop', danger: true },
+    { id: 'fleet.openChat', label: 'Open chat', danger: false },
+    { id: 'fleet.pin', label: 'Pin', danger: false },
+  ] };
+
+  test('Pin, Open chat, Stop come first, in the spec order, then add-ons', async () => {
+    await show(badge, { ...none, actions }, ['a1']);
+    expect([...view.querySelectorAll('.rib[data-id="a1"] [data-action]')].map((b) => b.getAttribute('data-action'))).toEqual(['fleet.pin', 'fleet.openChat', 'fleet.stop', 'x.copy']);
+  });
+
+  test('Pin is labelled Unpin when pinned', async () => {
+    view.receive({ type: 'state', state: { ...EMPTY_FLEET, agents: { a1 } }, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], quietAfterMs: 25_000, badge, extras: { ...none, actions } });
+    view.receive({ type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: ['a1'], expanded: [], collapsedRepos: [] } });
+    await view.updateComplete;
+    expect(text('[data-action="fleet.pin"]')).toBe('Unpin');
+  });
+
+  test('toggle-pin from the host toggles the pin and stores it', async () => {
+    await show(badge, { ...none, actions }, ['a1']);
+    view.receive({ type: 'toggle-pin', id: 'a1' });
+    await view.updateComplete;
+    expect(sent.at(-1)).toMatchObject({ type: 'ui', ui: { pinned: ['a1'] } });
+    expect(view.querySelector('.rib[data-id="a1"] .pinm')).not.toBeNull();
+  });
+});

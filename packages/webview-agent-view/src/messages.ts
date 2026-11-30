@@ -63,7 +63,8 @@ export type HostMessage =
   | { readonly type: 'permission-cancel'; readonly requestId: string }
   | { readonly type: 'key'; readonly action: KeyAction }
   | { readonly type: 'focus-agent'; readonly id: string }
-  | { readonly type: 'open-setup' };
+  | { readonly type: 'open-setup' }
+  | { readonly type: 'toggle-pin'; readonly id: string };
 
 export type ViewMessage =
   | { readonly type: 'ready' }
@@ -201,6 +202,10 @@ export function parseHostMessage(json: unknown): HostMessage | null {
     }
     case 'open-setup':
       return { type: 'open-setup' };
+    case 'toggle-pin': {
+      const id = str(json, 'id');
+      return id === undefined ? null : { type: 'toggle-pin', id };
+    }
     case 'focus-agent': {
       const id = str(json, 'id');
       return id === undefined ? null : { type: 'focus-agent', id };
