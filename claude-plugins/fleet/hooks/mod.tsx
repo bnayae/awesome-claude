@@ -7,12 +7,14 @@ import type { FleetConnection } from '../types'
 import { fetchSnapshot, readServiceInfo, startService, verify } from './connection'
 import { modView } from './lib/fleet-view.js'
 import { paneEnabled, registerPane, startPane } from './pane'
-import { STARTING } from './defaults'
+import { detectVsCode } from './vscode'
+import { STARTING, UNCHECKED } from './defaults'
 
 const snapshotAtom = atom({ plugin: 'fleet', key: 'snapshot' } as const, '')
 const connectionAtom = atom({ plugin: 'fleet', key: 'connection' } as const, STARTING)
 const loopAtom = atom({ plugin: 'fleet', key: 'loop' } as const, '')
 const lastStartAtom = atom({ plugin: 'fleet', key: 'lastStart' } as const, 0)
+const vscodeAtom = atom({ plugin: 'fleet', key: 'vscode' } as const, UNCHECKED)
 
 const OPEN_POLL_MS = 2_000
 const CLOSED_POLL_MS = 10_000
@@ -83,6 +85,13 @@ export const register: Register = (on, options) => {
     // Not awaited: Claude's own start must never wait for Fleet. An unload (reload, session end) ends
     // the loop by rejecting its sleep; that is not an error.
     void loop($, id).catch(() => undefined)
+    // VS Code is looked for once per session (a reload keeps the answer), never while drawing.
+    const known = await $.state.get({ plugin: 'fleet', key: 'vscode' } as const)
+    if (known.value?.checked !== true) {
+      void detectVsCode($)
+        .then((found) => update($, vscodeAtom, () => found))
+        .catch(() => undefined)
+    }
     // The /fleet command is extra: if registering it fails, polling and the status line go on.
     if (paneEnabled(options)) await startPane($).catch(() => undefined)
     return next(e)

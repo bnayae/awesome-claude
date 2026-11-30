@@ -6,12 +6,14 @@ import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { FleetModUi } from '../types'
 import { modView, ORDERS, type ModRibbon } from './lib/fleet-view.js'
-import { DEFAULT_UI, STARTING } from './defaults'
+import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
+import { installExtension, openEditorTab } from './vscode'
 
 const snapshotAtom = atom({ plugin: 'fleet', key: 'snapshot' } as const, '')
 const connectionAtom = atom({ plugin: 'fleet', key: 'connection' } as const, STARTING)
 const uiAtom = atom({ plugin: 'fleet', key: 'ui' } as const, DEFAULT_UI, { shape: 'ui-1' })
 const paneOpenedAtom = atom({ plugin: 'fleet', key: 'paneOpened' } as const, false)
+const vscodeAtom = atom({ plugin: 'fleet', key: 'vscode' } as const, UNCHECKED)
 
 const PANE = 'fleet'
 const GLYPH: Readonly<Record<ModRibbon['state'], string>> = { running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', shipped: '✓', failed: '✕' }
@@ -55,6 +57,7 @@ export function registerPane(on: On, options: PluginOptions): void {
     const ui = await read($, uiAtom)
     const snapshot = await read($, snapshotAtom)
     const order = ORDERS.find((o) => o.id === ui.order)?.label ?? ''
+    const vscode = await read($, vscodeAtom)
 
     const header = (
       <Box flexDirection="row" gap={1}>
@@ -62,6 +65,16 @@ export function registerPane(on: On, options: PluginOptions): void {
         <Button key="order" onPress={() => update($, uiAtom, (u) => ({ ...(u ?? DEFAULT_UI), order: nextOrder((u ?? DEFAULT_UI).order) }))}>
           {`⇅ ${order}`}
         </Button>
+        {vscode.code && vscode.extension && (
+          <Button key="open-tab" onPress={() => openEditorTab($)}>
+            ⧉
+          </Button>
+        )}
+        {vscode.code && !vscode.extension && (
+          <Button key="get-extension" onPress={() => installExtension($)}>
+            ◐ Open the agent view in its own window: get Fleet for VS Code
+          </Button>
+        )}
       </Box>
     )
 

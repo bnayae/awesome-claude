@@ -26,7 +26,8 @@ test('no service file: the mod starts the bundled service once, detached', async
   const clock = mock.clock(on, { now: 1_000 })
   const runs: (readonly string[])[] = []
   on('fs.read', () => { throw new Error('ENOENT') })
-  on('process.run', (_, e) => { runs.push(e.argv); return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  // Only the service start counts here; VS Code detection runs `code` too.
+  on('process.run', (_, e) => { if (e.argv[0] === 'sh') runs.push(e.argv); return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   const writes: Record<string, unknown> = {}
   on('state.set', async (_, e, next) => { writes[e.key] = e.value; return next(e) })
