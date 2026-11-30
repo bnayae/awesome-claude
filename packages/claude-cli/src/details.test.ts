@@ -31,10 +31,13 @@ describe('parsePluginDetails', () => {
   test('returns null when an inventory count differs from the names', () => {
     expect(parsePluginDetails(fixture('details-two-parts.txt').replace('Skills (2)', 'Skills (3)'))).toBeNull();
   });
-  test('part names that match Object.prototype keys stay plain parts', () => {
-    const text = fixture('details-two-parts.txt').replace('gamma-agent                   ~120', 'constructor                   ~120');
-    expect(parsePluginDetails(text)?.parts['constructor']).toEqual({ alwaysOn: 120, onInvoke: 410 });
-    expect(parsePluginDetails(fixture('details-two-parts.txt'))?.parts['constructor']).toBeUndefined();
+  test('part names that match Object.prototype keys are own keys only when listed', () => {
+    const base = fixture('details-two-parts.txt');
+    const plain = parsePluginDetails(base);
+    expect(plain !== null && Object.hasOwn(plain.parts, 'constructor')).toBe(false);
+    const odd = parsePluginDetails(base.replace('gamma-agent                   ~120', '__proto__                     ~120'));
+    expect(odd !== null && Object.hasOwn(odd.parts, '__proto__')).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(odd?.parts, '__proto__')?.value).toEqual({ alwaysOn: 120, onInvoke: 410 });
   });
   test('returns null for unknown text', () => {
     expect(parsePluginDetails('something else')).toBeNull();

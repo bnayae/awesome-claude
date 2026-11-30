@@ -13,6 +13,7 @@ export interface PluginDetails {
   readonly hooks: string[];
   readonly mcpServers: string[];
   readonly alwaysOn?: number;
+  /** Cost per part name. Read with Object.hasOwn: a name such as "constructor" is not a part unless listed. */
   readonly parts: Readonly<Record<string, PluginPartCost>>;
 }
 
@@ -53,9 +54,7 @@ export function parsePluginDetails(text: string): PluginDetails | null {
   const version = header?.[2];
   if (name === undefined || version === undefined) return null;
   const lists = new Map<string, string[]>();
-  // Null prototype: a part named "constructor" or "__proto__" must not read as an inherited member.
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- Object.create returns any; the type is fixed by the annotation
-  const parts: Record<string, PluginPartCost> = Object.create(null);
+  const parts = new Map<string, PluginPartCost>();
   let description = '';
   let alwaysOn: number | undefined;
   let inTable = false;
@@ -80,7 +79,7 @@ export function parsePluginDetails(text: string): PluginDetails | null {
       const rowAlways = tokens(row[2]);
       const rowInvoke = tokens(row[3]);
       if (rowAlways === undefined || rowInvoke === undefined) return null;
-      parts[row[1]] = { alwaysOn: rowAlways, onInvoke: rowInvoke };
+      parts.set(row[1], { alwaysOn: rowAlways, onInvoke: rowInvoke });
     }
   }
   if (lists.size === 0) return null;
@@ -93,6 +92,6 @@ export function parsePluginDetails(text: string): PluginDetails | null {
     hooks: lists.get('Hooks') ?? [],
     mcpServers: lists.get('MCP servers') ?? [],
     ...(alwaysOn === undefined ? {} : { alwaysOn }),
-    parts,
+    parts: Object.fromEntries(parts),
   };
 }
