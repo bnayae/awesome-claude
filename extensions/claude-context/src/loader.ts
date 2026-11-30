@@ -1,0 +1,137 @@
+import {
+  disabledMcp,
+  listAvailable,
+  listOwnAgents,
+  listOwnMcp,
+  listOwnSkills,
+  listPlugins,
+  pluginDetails,
+  readScopeSettings,
+  type AvailablePlugin,
+  type Exec,
+  type InstalledPlugin,
+  type PluginDetails,
+  type ScopeName,
+} from '@fleet/claude-cli';
+import { buildUnits, type Merge, type Sources, type Unit } from '@fleet/context-model';
+
+/** Spike S15 verdict: a scope's entry overrides only that entry. See docs/spikes/s15-scope-merge.md. */
+const MERGE: Merge = 'per-entry';
+
+const AVAILABLE_MAX_AGE_MS = 24 * 3_600_000;
+const DETAILS_AT_ONCE = 4;
+const SCOPE_LABEL: Readonly<Record<ScopeName, string>> = { user: 'User settings', project: 'Project settings', local: 'Local settings' };
+
+/** Plugin details by `id@version`. The extension backs it with `globalState`. */
+export interface DetailsCache {
+  get(key: string): PluginDetails | undefined;
+  set(key: string, value: PluginDetails): void;
+}
+
+/** The last successful `plugin list --available`, and when it was read. */
+export interface AvailableCache {
+  get(): { readonly at: number; readonly list: readonly AvailablePlugin[] } | undefined;
+  set(at: number, list: readonly AvailablePlugin[]): void;
+}
+
+export interface LoadResult {
+  readonly units: Unit[];
+  readonly notes: string[];
+  /** When the available list was read (or now, when there is none). */
+  readonly refreshedAt: number;
+}
+
+export interface LoadDeps {
+  readonly exec: Exec;
+  readonly home: string;
+  readonly repo: string | null;
+  readonly cache: DetailsCache;
+  readonly now: () => number;
+  readonly favorites: readonly string[];
+  readonly availableCache?: AvailableCache;
+  /** Skips the 24 h rule: Refresh. */
+  readonly forceRefresh?: boolean;
+  /** Called with the first result (before details) and again as each plugin's details arrive. */
+  readonly onProgress?: (result: LoadResult) => void;
+}
+
+const message = (e: Error): string => e.message.split('\n')[0] ?? e.message;
+
+function detailsKey(row: InstalledPlugin): string {
+  return `${row.id}@${row.version}`;
+}
+
+/** One row per plugin id is enough to key its details: the first. */
+function firstRows(installed: readonly InstalledPlugin[]): InstalledPlugin[] {
+  const seen = new Set<string>();
+  return installed.filter((row) => !seen.has(row.id) && seen.add(row.id));
+}
+
+async function available(deps: LoadDeps, notes: string[]): Promise<{ list: readonly AvailablePlugin[]; at: number }> {
+  const now = deps.now();
+  const cached = deps.availableCache?.get();
+  if (cached !== undefined && deps.forceRefresh !== true && now - cached.at < AVAILABLE_MAX_AGE_MS) return { list: cached.list, at: cached.at };
+  const fresh = await listAvailable(deps.exec);
+  if (fresh instanceof Error) {
+    notes.push(`Available plugins: ${message(fresh)}`);
+    return cached === undefined ? { list: [], at: now } : { list: cached.list, at: cached.at };
+  }
+  deps.availableCache?.set(now, fresh);
+  return { list: fresh, at: now };
+}
+
+/** Runs `work` for each item, at most `limit` at once. */
+async function pool<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    for (let item = items[next++]; item !== undefined; item = items[next++]) await work(item);
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+}
+
+/**
+ * Reads every source in parallel. A source that fails becomes a note and the others still show.
+ * Details load only for installed plugins and only on a cache miss; the first result does not wait for them.
+ */
+export async function load(deps: LoadDeps): Promise<LoadResult> {
+  const notes: string[] = [];
+  const cwd = deps.repo ?? deps.home;
+  const [installedOrError, avail] = await Promise.all([listPlugins(deps.exec, cwd), available(deps, notes)]);
+  const installed = installedOrError instanceof Error ? [] : installedOrError;
+  if (installedOrError instanceof Error) notes.push(`Installed plugins: ${message(installedOrError)}`);
+  const scopes = readScopeSettings(deps.home, deps.repo);
+  for (const scope of ['user', 'project', 'local'] as const) {
+    const error = scopes[scope]?.error;
+    if (error !== undefined) notes.push(`${SCOPE_LABEL[scope]}: ${error}`);
+  }
+  const details: Record<string, PluginDetails | Error> = {};
+  const rows = firstRows(installed);
+  const misses: InstalledPlugin[] = [];
+  for (const row of rows) {
+    const hit = deps.cache.get(detailsKey(row));
+    if (hit === undefined) misses.push(row);
+    else details[row.id] = hit;
+  }
+  // Own skills, agents and MCP servers are read once: they do not change while details load.
+  const base: Sources = {
+    installed,
+    available: avail.list,
+    details,
+    scopes,
+    ownSkills: listOwnSkills(deps.home, deps.repo),
+    ownAgents: listOwnAgents(deps.home, deps.repo),
+    ownMcp: listOwnMcp(deps.home, deps.repo),
+    disabledMcp: disabledMcp(deps.home, deps.repo),
+    favorites: deps.favorites,
+  };
+  const result = (): LoadResult => ({ units: buildUnits({ ...base, details }, MERGE), notes: [...notes], refreshedAt: avail.at });
+  const first = result();
+  if (misses.length > 0) deps.onProgress?.(first);
+  await pool(misses, DETAILS_AT_ONCE, async (row) => {
+    const found = await pluginDetails(deps.exec, row.id);
+    if (!(found instanceof Error)) deps.cache.set(detailsKey(row), found);
+    details[row.id] = found;
+    deps.onProgress?.(result());
+  });
+  return misses.length === 0 ? first : result();
+}

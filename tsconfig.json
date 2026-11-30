@@ -32,6 +32,9 @@
       "path": "extensions/claude-fleet"
     },
     {
+      "path": "extensions/claude-context"
+    },
+    {
       "path": "scripts"
     },
     {
