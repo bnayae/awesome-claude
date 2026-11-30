@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, listAgents, listPlugins, type Exec, type SetupState } from '@fleet/claude-cli';
 import { resolvePlace, type GitRun } from '@fleet/git';
-import { applyAgentsPoll, applyHookEvent, EMPTY_FLEET, isRecord, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, type FleetState, type HookEvent, type Place } from '@fleet/model';
+import { applyAgentsPoll, applyHookEvent, dayKey, EMPTY_FLEET, isRecord, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, type FleetState, type HookEvent, type Place } from '@fleet/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { loadStats, saveStats } from './stats-store.js';
@@ -120,6 +120,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // Per-day numbers for the streak (spec 5.1, 6.5). Today's entry follows state.today.
   const stored = loadStats(options.home, log);
   let days: Record<DayKey, DayStats> = stored.days;
+  // Today goes on from what is already stored: a restart (idle stop, upgrade, crash) must not reset it.
+  const startDay = dayKey(now());
+  const storedToday = days[startDay];
+  if (storedToday !== undefined) state = { ...state, today: { ...storedToday, day: startDay } };
   let statsTimer: ReturnType<typeof setTimeout> | undefined;
   const recordToday = (): void => {
     const { day, ...today } = state.today;

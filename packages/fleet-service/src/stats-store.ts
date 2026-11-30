@@ -9,11 +9,25 @@ export const MIGRATIONS: readonly ((data: JsonRecord) => JsonRecord)[] = [(data)
 
 const FILE = 'stats.json';
 
-function readText(file: string): string | null {
+type Read = { readonly kind: 'missing' } | { readonly kind: 'error' } | { readonly kind: 'text'; readonly text: string };
+
+function readText(file: string): Read {
   try {
-    return readFileSync(file, 'utf8');
+    return { kind: 'text', text: readFileSync(file, 'utf8') };
+  } catch (error) {
+    return error instanceof Error && 'code' in error && error.code === 'ENOENT' ? { kind: 'missing' } : { kind: 'error' };
+  }
+}
+
+/** Keeps a copy of a file Fleet cannot use. If even the copy fails, the file must not be overwritten. */
+function keepBad(file: string, log: (line: string) => void, why: string): boolean {
+  try {
+    copyFileSync(file, `${file}.bad`);
+    log(`stats file ${why}; kept a copy as ${FILE}.bad and started empty`);
+    return true;
   } catch {
-    return null;
+    log(`stats file ${why}, and no copy could be made; it will not be overwritten`);
+    return false;
   }
 }
 
@@ -36,18 +50,20 @@ export function migrate(data: JsonRecord, migrations: readonly ((data: JsonRecor
  */
 export function loadStats(home: string, log: (line: string) => void): { days: Record<DayKey, DayStats>; writable: boolean } {
   const file = path.join(home, FILE);
-  const text = readText(file);
-  if (text === null) return { days: {}, writable: true };
-  if (text.trim() === '') return { days: {}, writable: true };
+  const read = readText(file);
+  if (read.kind === 'missing') return { days: {}, writable: true };
+  if (read.kind === 'error') {
+    log('stats file could not be read; it will not be overwritten');
+    return { days: {}, writable: false };
+  }
+  if (read.text.trim() === '') return { days: {}, writable: true };
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = JSON.parse(read.text);
   } catch {
-    copyFileSync(file, `${file}.bad`);
-    log(`stats file was not valid JSON; kept a copy as ${FILE}.bad and started empty`);
-    return { days: {}, writable: true };
+    return { days: {}, writable: keepBad(file, log, 'was not valid JSON') };
   }
-  if (!isRecord(json)) return { days: {}, writable: true };
+  if (!isRecord(json)) return { days: {}, writable: keepBad(file, log, 'had an unknown shape') };
   if ((num(json, 'version') ?? 0) > STATS_VERSION) {
     log('stats file is from a newer Fleet; reading nothing and not writing it');
     return { days: {}, writable: false };

@@ -4,7 +4,7 @@ import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Exec } from '@fleet/claude-cli';
-import type { FleetState } from '@fleet/model';
+import { isRecord, type FleetState } from '@fleet/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { connect, type FleetClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
@@ -400,5 +400,40 @@ describe('stats (M3)', () => {
     const { message } = waitFor(info, 'view', (m) => m.type === 'snapshot');
     const m = await message;
     expect(m.type === 'snapshot' ? m.days['2026-11-29']?.shipped : undefined).toBe(4);
+  });
+});
+
+describe('stats survive a restart (M3 review)', () => {
+  const todayKey = (): string => {
+    const d = new Date();
+    return `${String(d.getFullYear())}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const readToday = (): unknown => {
+    const json: unknown = JSON.parse(readFileSync(path.join(home, 'stats.json'), 'utf8'));
+    if (!isRecord(json) || !isRecord(json['days'])) return undefined;
+    return json['days'][todayKey()];
+  };
+  const seed = (): void => {
+    writeFileSync(path.join(home, 'stats.json'), JSON.stringify({ version: 1, days: { [todayKey()]: { shipped: 7, failed: 1, agentMs: 9000, fastestMs: 500 } } }));
+  };
+
+  test('a restart keeps the numbers already stored for today', async () => {
+    seed();
+    await start({ statsDebounceMs: 10 });
+    await new Promise((r) => setTimeout(r, 150));
+    await server?.stop();
+    server = undefined;
+    expect(readToday()).toEqual({ shipped: 7, failed: 1, agentMs: 9000, fastestMs: 500 });
+  });
+
+  test('a shipped turn after a restart adds to today', async () => {
+    seed();
+    const info = await start({ statsDebounceMs: 10 });
+    await post(info, '/hook', { session_id: 's1', cwd: '/r', hook_event_name: 'SessionStart' });
+    await post(info, '/hook', { session_id: 's1', cwd: '/r', hook_event_name: 'Stop' });
+    await new Promise((r) => setTimeout(r, 100));
+    await server?.stop();
+    server = undefined;
+    expect(readToday()).toMatchObject({ shipped: 8, failed: 1 });
   });
 });

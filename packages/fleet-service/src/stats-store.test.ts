@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -56,4 +56,26 @@ test('migrations run in order from the file version', () => {
   expect(migrate({ version: 0 }, migrations)).toEqual({ version: 2, a: 1, b: 2 });
   expect(migrate({ version: 1 }, migrations)).toEqual({ version: 2, b: 2 });
   expect(seen).toEqual([0, 1, 1]);
+});
+
+test('valid JSON of the wrong shape is kept as .bad', () => {
+  writeFileSync(file(), '[]');
+  expect(loadStats(home, log)).toEqual({ days: {}, writable: true });
+  expect(readFileSync(`${file()}.bad`, 'utf8')).toBe('[]');
+});
+
+test('a file that cannot be read is never overwritten', () => {
+  writeFileSync(file(), JSON.stringify({ version: STATS_VERSION, days: { '2026-11-28': { shipped: 1, failed: 0, agentMs: 0 } } }));
+  chmodSync(file(), 0o000);
+  try {
+    expect(loadStats(home, log).writable).toBe(false);
+  } finally {
+    chmodSync(file(), 0o600);
+  }
+});
+
+test('a failed .bad copy does not stop loading', () => {
+  writeFileSync(file(), '{ not json');
+  mkdirSync(`${file()}.bad`);
+  expect(loadStats(home, log)).toEqual({ days: {}, writable: false });
 });
