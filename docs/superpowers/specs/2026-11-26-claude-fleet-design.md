@@ -99,7 +99,7 @@ A small Node process in `packages/fleet-service`. One instance per machine.
 - The VS Code extension starts it if it does not run. The mod also starts it if it does not run. So the mod works in Claude Desktop even when VS Code is closed. (My call. It must be checked in spike S6.)
 - It stops itself after 10 minutes with no clients and no live sessions.
 - The built service is one bundled JavaScript file. A copy ships inside the VSIX and a copy ships inside the reporter plugin, so either side can start it. Clients and service exchange a protocol version on connect. When a client is newer than the running service, it asks the service to stop and starts its own copy. (My call.)
-- It keeps state in memory. It writes the "history" list and the daily counters to one JSON file so that they survive a restart. Writes to that file go through ordered migrations (research principle 11).
+- It keeps state in memory. It writes the "history" list (`history.json`, without questions or step text) and the daily counters (`stats.json`) to JSON files so that they survive a restart. Writes to that file go through ordered migrations (research principle 11).
 
 ### 5.2 Status reporter
 

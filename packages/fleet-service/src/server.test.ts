@@ -437,3 +437,24 @@ describe('stats survive a restart (M3 review)', () => {
     expect(readToday()).toMatchObject({ shipped: 8, failed: 1 });
   });
 });
+
+describe('saved history (follow-up)', () => {
+  test('history comes back after a restart; a revived session is shown once', async () => {
+    const info1 = await start({ statsDebounceMs: 10 });
+    await post(info1, '/hook', { session_id: 'h1', cwd: '/r', hook_event_name: 'SessionStart' });
+    await post(info1, '/hook', { session_id: 'h1', cwd: '/r', hook_event_name: 'Stop' });
+    await new Promise((r) => setTimeout(r, 50));
+    await server?.stop();
+    server = undefined;
+    const info2 = await start({ statsDebounceMs: 10 });
+    const { message } = waitFor(info2, 'view', (m) => m.type === 'snapshot');
+    const snap = await message;
+    expect(snap.type === 'snapshot' ? snap.state.history.map((a) => a.id) : []).toEqual(['h1']);
+    await post(info2, '/hook', { session_id: 'h1', cwd: '/r', hook_event_name: 'UserPromptSubmit' });
+    const { message: after } = waitFor(info2, 'view', (m) => m.type === 'snapshot');
+    const s = await after;
+    if (s.type !== 'snapshot') throw new Error('no snapshot');
+    expect(Object.keys(s.state.agents)).toEqual(['h1']);
+    expect(s.state.history.some((a) => a.id === 'h1')).toBe(false);
+  });
+});

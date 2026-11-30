@@ -53,6 +53,8 @@ Fleet's own Open chat, Stop, and avatars go through the same public API as outsi
 | `badgeStats` | a row in the badge card | badge card |
 | `agentSources` | agents Fleet cannot see itself | ribbons, status bar, counts (ids get `<sourceId>:` in front) |
 
+Fleet's own items are on these registries too: the source `fleet.service`, the openers `fleet.officialChat`, `fleet.newWindow`, `fleet.terminal`, the actions `fleet.pin`, `fleet.openChat`, `fleet.stop`, the avatar set `fleet.builtin`, and the badge stats `fleet.streak`, `fleet.fastest`. Read `extensions/claude-fleet/src/builtins.ts` as a second example.
+
 Start from [`extensions/example-addon`](extensions/example-addon):
 
 1. Copy the folder and rename the package and the ids.
@@ -67,7 +69,7 @@ Extensions that ship files beyond `dist/extension.js` list them in `package.json
 
 ## Fleet service files
 
-The service writes `service.json` (port, request token, answer key, pid) to `$FLEET_HOME`, default `~/.claude-fleet`, with mode `0600`. Tests and `pnpm dev` set `FLEET_HOME` to a separate folder. `FLEET_CLAUDE` replaces the `claude` command (tests use `false`).
+The service writes `service.json` (port, request token, answer key, pid), `stats.json` (daily numbers), and `history.json` (the history list) to `$FLEET_HOME`, default `~/.claude-fleet`, with mode `0600`. Tests and `pnpm dev` set `FLEET_HOME` to a separate folder. `FLEET_CLAUDE` replaces the `claude` command (tests use `false`).
 
 ## Rules
 

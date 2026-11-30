@@ -118,6 +118,11 @@ export class AgentViewPanel implements vscode.Disposable {
     this.post({ type: 'key', action });
   }
 
+  /** The built-in `fleet.pin` action: pins live in the view's stored UI state. */
+  togglePin(id: string): void {
+    this.post({ type: 'toggle-pin', id });
+  }
+
   focusAgent(id: string): void {
     this.post({ type: 'focus-agent', id });
   }

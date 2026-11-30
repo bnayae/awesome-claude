@@ -20,7 +20,7 @@ export interface Extras {
   /** Openers other than the default, shown as "Open in <label>". */
   readonly openers: Readonly<Record<string, readonly { readonly id: string; readonly label: string }[]>>;
   readonly avatars: Readonly<Record<string, string>>;
-  readonly stats: readonly { readonly label: string; readonly value: string }[];
+  readonly stats: readonly { readonly id: string; readonly label: string; readonly value: string }[];
 }
 
 export const NO_EXTRAS: Extras = { actions: {}, openers: {}, avatars: {}, stats: [] };
@@ -63,7 +63,8 @@ export type HostMessage =
   | { readonly type: 'permission-cancel'; readonly requestId: string }
   | { readonly type: 'key'; readonly action: KeyAction }
   | { readonly type: 'focus-agent'; readonly id: string }
-  | { readonly type: 'open-setup' };
+  | { readonly type: 'open-setup' }
+  | { readonly type: 'toggle-pin'; readonly id: string };
 
 export type ViewMessage =
   | { readonly type: 'ready' }
@@ -125,9 +126,10 @@ function parseExtras(value: unknown): Extras {
   const stats = Array.isArray(rawStats)
     ? rawStats.flatMap((s) => {
         if (!isRecord(s)) return [];
+        const id = str(s, 'id') ?? '';
         const label = str(s, 'label');
         const v = str(s, 'value');
-        return label === undefined || v === undefined ? [] : [{ label, value: v }];
+        return label === undefined || v === undefined ? [] : [{ id, label, value: v }];
       })
     : [];
   return { actions, openers, avatars, stats };
@@ -201,6 +203,10 @@ export function parseHostMessage(json: unknown): HostMessage | null {
     }
     case 'open-setup':
       return { type: 'open-setup' };
+    case 'toggle-pin': {
+      const id = str(json, 'id');
+      return id === undefined ? null : { type: 'toggle-pin', id };
+    }
     case 'focus-agent': {
       const id = str(json, 'id');
       return id === undefined ? null : { type: 'focus-agent', id };

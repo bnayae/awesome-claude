@@ -98,7 +98,7 @@ export function activate(context: vscode.ExtensionContext): FleetApi & { readonl
     }),
     { dispose: () => { AgentViewPanel.open?.dispose(); } },
   );
-  context.subscriptions.push(core, ...registerBuiltins(core.registries, connection));
+  context.subscriptions.push(core, ...registerBuiltins(core, (id) => AgentViewPanel.open?.togglePin(id)));
   void connection.start();
 
   // Test probe: a fake agent source, and the extras the view would get for one of its agents.

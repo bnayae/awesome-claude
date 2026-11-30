@@ -33,6 +33,16 @@ function cssom(styles: Readonly<Record<string, string>>): DirectiveResult {
   return ref(apply);
 }
 
+/** Spec 6.4 Actions order: Pin, Open chat, Stop (Fleet's own, from the registry), then add-on actions. */
+const BUILTIN_ACTION_ORDER: readonly string[] = ['fleet.pin', 'fleet.openChat', 'fleet.stop'];
+function orderedActions<T extends { readonly id: string }>(actions: readonly T[]): T[] {
+  const rank = (id: string): number => {
+    const i = BUILTIN_ACTION_ORDER.indexOf(id);
+    return i === -1 ? BUILTIN_ACTION_ORDER.length : i;
+  };
+  return [...actions].sort((x, y) => rank(x.id) - rank(y.id));
+}
+
 /** Digit height in the rolling badge numbers, in pixels (matches `.roll .col span`). */
 const DIGIT_PX = 18;
 
@@ -114,6 +124,9 @@ export class AgentView extends LitElement {
         break;
       case 'key':
         this.key(message.action);
+        break;
+      case 'toggle-pin':
+        this.setUi({ ...this.ui, pinned: this.toggle(this.ui.pinned, message.id) });
         break;
       case 'open-setup':
         this.cardOpen = true;
@@ -407,10 +420,10 @@ export class AgentView extends LitElement {
       <div class="row">
         <b>Actions</b>
         <span class="acts" ${cssom({ 'margin-top': '0' })}>
-          ${r.state === 'needs-you' ? this.answerButtons(r) : html`<button class="btn" data-act="open-chat" @click=${() => { this.post({ type: 'open-chat', sessionId: a.sessionId }); }}>Open chat</button>`}
-          <button class="btn" data-act="pin" @click=${() => { this.setUi({ ...this.ui, pinned: this.toggle(this.ui.pinned, a.id) }); }}>${r.pinned ? 'Unpin' : 'Pin'}</button>
+          ${orderedActions(this.extras.actions[a.id] ?? []).map(
+            (x) => html`<button class="btn ${x.danger ? 'dng' : ''}" data-action=${x.id} @click=${() => { this.post({ type: 'action', agentId: a.id, actionId: x.id }); }}>${x.id === 'fleet.pin' && r.pinned ? 'Unpin' : x.label}</button>`,
+          )}
           ${(this.extras.openers[a.id] ?? []).map((o) => html`<button class="btn" data-opener=${o.id} @click=${() => { this.post({ type: 'open-with', agentId: a.id, openerId: o.id }); }}>Open in ${o.label}</button>`)}
-          ${(this.extras.actions[a.id] ?? []).map((x) => html`<button class="btn ${x.danger ? 'dng' : ''}" data-action=${x.id} @click=${() => { this.post({ type: 'action', agentId: a.id, actionId: x.id }); }}>${x.label}</button>`)}
         </span>
       </div>
     </div>`;
@@ -432,9 +445,9 @@ export class AgentView extends LitElement {
       <h4>Today</h4>
       <div class="card-stats">
         ${cell('Shipped', String(b.shipped))} ${cell('Success', b.successPercent === null ? '–' : `${String(b.successPercent)}%`)}
-        ${cell('Streak', `🔥 ${String(b.streak)} ${b.streak === 1 ? 'day' : 'days'}`)} ${cell('Fastest', b.fastestMs === undefined ? '–' : `⚡ ${formatElapsed(b.fastestMs)}`)}
+        ${this.extras.stats.filter((x) => x.id.startsWith('fleet.')).map((x) => cell(x.label, x.value))}
         ${cell('Agent time', formatElapsed(b.agentMs))} ${b.tokens === undefined ? nothing : cell('Tokens', b.tokens.toLocaleString())}
-        ${this.extras.stats.map((s) => cell(s.label, s.value))}
+        ${this.extras.stats.filter((x) => !x.id.startsWith('fleet.')).map((x) => cell(x.label, x.value))}
       </div>
       <div class="md">${md}</div>
       <button class="btn pri" data-act="copy-badge" @click=${() => { this.post({ type: 'copy', text: md }); }}>Copy badge as Markdown</button>

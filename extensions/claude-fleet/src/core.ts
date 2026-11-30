@@ -1,7 +1,7 @@
 import type { Disposable, FleetApi } from '@fleet/api';
 import { badgeStats, type Agent, type BadgeStats, type FleetState, type StreakMode } from '@fleet/model';
 import * as vscode from 'vscode';
-import { ExtrasCache, publicRegistries, Registries, SafeCaller, watchSources, withSources, type Extras } from './registry.js';
+import { composeView, ExtrasCache, publicRegistries, Registries, SafeCaller, watchSources, type Extras } from './registry.js';
 import type { FleetConnection } from './service.js';
 
 function streakMode(): StreakMode {
@@ -20,7 +20,7 @@ export class FleetCore implements vscode.Disposable {
   readonly onDidChange = this.changed.event;
   private readonly subs: Disposable[];
   private readonly extrasCache = new ExtrasCache();
-  private viewCache: { readonly base: FleetState; readonly version: number; readonly sourceTick: number; readonly state: FleetState } | undefined;
+  private viewCache: { readonly base: FleetState | undefined; readonly version: number; readonly sourceTick: number; readonly state: FleetState } | undefined;
   private sourceTick = 0;
 
   constructor(
@@ -35,6 +35,7 @@ export class FleetCore implements vscode.Disposable {
       this.registries.onDidChange(() => {
         this.changed.fire();
       }),
+      // Add-on sources only: the service source is followed through the connection above.
       watchSources(this.registries, () => {
         this.sourceTick += 1;
         this.changed.fire();
@@ -45,11 +46,11 @@ export class FleetCore implements vscode.Disposable {
   /** The state views draw: the service's, plus agents from registered sources. */
   viewState(): FleetState | undefined {
     const base = this.connection.state;
-    if (base === undefined) return undefined;
     // Same object while nothing changed, so the extras cache can hold (sources are asked once per change).
     const c = this.viewCache;
     if (c !== undefined && c.base === base && c.version === this.registries.version && c.sourceTick === this.sourceTick) return c.state;
-    const state = withSources(base, this.registries, this.safe);
+    const state = composeView(base, this.registries, this.safe);
+    if (state === undefined) return undefined;
     this.viewCache = { base, version: this.registries.version, sourceTick: this.sourceTick, state };
     return state;
   }

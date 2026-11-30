@@ -1,5 +1,8 @@
 import type { AgentAction, AgentSource, AvatarProvider, BadgeStatProvider, Disposable, Registry as ApiRegistry, SessionOpener } from '@fleet/api';
-import { isRecord, num, str, type Agent, type BadgeStats, type FleetState } from '@fleet/model';
+import { EMPTY_FLEET, parseAgent, type Agent, type BadgeStats, type FleetState } from '@fleet/model';
+
+/** Fleet's own agent source: the fleet service. */
+export const SERVICE_SOURCE = 'fleet.service';
 
 /** A list of add-on items keyed by `id`. No `vscode` import, so it is unit-tested with vitest. */
 export class Registry<T extends { readonly id: string }> implements ApiRegistry<T> {
@@ -116,9 +119,9 @@ export class Registries {
       .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   }
 
-  /** True for agents that came from a registered agent source (their ids carry the source id). */
+  /** True for agents from an add-on source (their ids carry the source id). Built-in sources do not count. */
   isSourceAgent(id: string): boolean {
-    return this.agentSources.list().some((s) => id.startsWith(`${s.id}:`));
+    return this.agentSources.list().some((s) => !s.id.startsWith('fleet.') && id.startsWith(`${s.id}:`));
   }
 
   onDidChange(listener: () => void): Disposable {
@@ -137,7 +140,7 @@ export interface Extras {
   /** Openers other than the default, shown as "Open in <label>". */
   readonly openers: Readonly<Record<string, readonly { readonly id: string; readonly label: string }[]>>;
   readonly avatars: Readonly<Record<string, string>>;
-  readonly stats: readonly { readonly label: string; readonly value: string }[];
+  readonly stats: readonly { readonly id: string; readonly label: string; readonly value: string }[];
 }
 
 /** What the view needs from the registries for the agents it shows. */
@@ -162,87 +165,52 @@ export function computeExtras(state: FleetState, registries: Registries, badge: 
   }
   const stats = registries.badgeStats
     .list()
-    .map((p) => ({ label: p.label, value: safe.call(p.id, () => p.value(badge), undefined) }))
-    .filter((s): s is { label: string; value: string } => s.value !== undefined);
+    .map((p) => ({ id: p.id, label: p.label, value: safe.call(p.id, () => p.value(badge), undefined) }))
+    .filter((s): s is { id: string; label: string; value: string } => s.value !== undefined);
   return { actions, openers, avatars, stats };
 }
 
-/** Turns an agent from an add-on into a model agent, or null when it lacks a required field. */
-function toModelAgent(value: unknown): Agent | null {
-  if (!isRecord(value)) return null;
-  const id = str(value, 'id');
-  const sessionId = str(value, 'sessionId');
-  const name = str(value, 'name');
-  const kind = str(value, 'kind');
-  const repo = value['repo'];
-  const place = value['place'];
-  const startedAt = num(value, 'startedAt');
-  const lastStepAt = num(value, 'lastStepAt');
-  const steps = value['recentSteps'];
-  if (id === undefined || sessionId === undefined || name === undefined || (kind !== 'session' && kind !== 'subagent')) return null;
-  if (!isRecord(repo) || str(repo, 'name') === undefined || str(repo, 'root') === undefined) return null;
-  if (!isRecord(place) || str(place, 'path') === undefined || str(place, 'name') === undefined) return null;
-  if (startedAt === undefined || lastStepAt === undefined || !Array.isArray(steps) || !steps.every((x) => typeof x === 'string')) return null;
-  const placeKind = str(place, 'kind') === 'worktree' ? 'worktree' : 'branch';
-  const tasks = value['tasks'];
-  const done = isRecord(tasks) ? num(tasks, 'done') : undefined;
-  const total = isRecord(tasks) ? num(tasks, 'total') : undefined;
-  const optional = {
-    agentType: str(value, 'agentType'),
-    cwd: str(value, 'cwd'),
-    endedAt: num(value, 'endedAt'),
-    currentStep: str(value, 'currentStep'),
-    question: str(value, 'question'),
-    waitingSince: num(value, 'waitingSince'),
-    tokens: num(value, 'tokens'),
-    model: str(value, 'model'),
-    failReason: str(value, 'failReason'),
-  };
-  return {
-    ...Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== undefined)),
-    ...(done === undefined || total === undefined ? {} : { tasks: { done, total } }),
-    id,
-    sessionId,
-    name,
-    startedAt,
-    lastStepAt,
-    kind,
-    repo: { name: str(repo, 'name') ?? '', root: str(repo, 'root') ?? '' },
-    place: { kind: placeKind, name: str(place, 'name') ?? '', path: str(place, 'path') ?? '' },
-    toolCalls: num(value, 'toolCalls') ?? 0,
-    errors: num(value, 'errors') ?? 0,
-    recentSteps: steps,
-    activity: [],
-  };
-}
-
-/** The service state plus agents from registered sources, with ids prefixed by the source id. */
-export function withSources(state: FleetState, registries: Registries, safe: SafeCaller): FleetState {
-  const extra: Record<string, Agent> = {};
-  for (const source of registries.agentSources.list()) {
+/**
+ * The agents of every registered source on top of `meta` (history, today, kinds come from the service).
+ * `fleet.service` is Fleet's own source: while it is registered, the service's agents pass through as
+ * they are, on an internal typed path (no parsing, no lost fields). Add-on sources are parsed and get
+ * `<sourceId>:` in front of their ids, so ids never clash.
+ */
+export function withSources(meta: FleetState, registries: Registries, safe: SafeCaller): FleetState {
+  const sources = registries.agentSources.list();
+  const agents: Record<string, Agent> = sources.some((s) => s.id === SERVICE_SOURCE) ? { ...meta.agents } : {};
+  for (const source of sources) {
+    if (source.id.startsWith('fleet.')) continue;
     const list: unknown = safe.call(source.id, () => source.agents(), []);
     if (!Array.isArray(list)) {
       safe.warn(source.id, 'agents() did not return an array');
       continue;
     }
     for (const raw of list) {
-      const agent = toModelAgent(raw);
+      const agent = parseAgent(raw);
       if (agent === null) {
         safe.warn(source.id, 'an agent was missing a required field and was skipped');
         continue;
       }
       const id = `${source.id}:${agent.id}`;
-      extra[id] = { ...agent, id, sessionId: `${source.id}:${agent.sessionId}` };
+      agents[id] = { ...agent, id, sessionId: `${source.id}:${agent.sessionId}` };
     }
   }
-  return Object.keys(extra).length === 0 ? state : { ...state, agents: { ...state.agents, ...extra } };
+  return { ...meta, agents };
+}
+
+/** The view state, or undefined while there is nothing at all: no service state and no add-on agents. */
+export function composeView(base: FleetState | undefined, registries: Registries, safe: SafeCaller): FleetState | undefined {
+  const state = withSources(base ?? EMPTY_FLEET, registries, safe);
+  return base === undefined && Object.keys(state.agents).length === 0 ? undefined : state;
 }
 
 /** Calls `onChange` when any registered source says its agents changed (spec 8 AgentSource.onDidChange). */
 export function watchSources(registries: Registries, onChange: () => void): Disposable {
   const subs = new Map<AgentSource, Disposable>();
   const sync = (): void => {
-    const current = new Set(registries.agentSources.list());
+    // Built-in sources are followed by Fleet core directly; watching them too would redraw twice.
+    const current = new Set(registries.agentSources.list().filter((s) => !s.id.startsWith('fleet.')));
     for (const [source, sub] of subs) {
       if (!current.has(source)) {
         sub.dispose();
