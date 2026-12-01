@@ -6,10 +6,12 @@ Date: 2026-12-01. macOS. Spec: `docs/superpowers/specs/2026-11-30-context-catalo
 
 | Command | Result |
 |---|---|
-| `pnpm check` | exit 0. Vitest: 45 test files passed, 557 tests passed. Extension host tests: claude-context 2 passing, claude-fleet 16 passing. |
+| `pnpm check` | exit 0. Vitest: 45 test files passed, 576 tests passed. Extension host tests: claude-context 2 passing, claude-fleet 16 passing. |
 | `pnpm check:mod` | exit 0. 21 pass, 0 fail. |
 | `pnpm package` | exit 0. All VSIX files packaged, content checks passed. |
 | `pnpm build`, then `git status --short claude-plugins/fleet` | build exit 0. No output: the committed generated bundles are unchanged. |
+
+Re-run on 2026-12-01 after the final-review fixes (own units on by default, "details unavailable", plugin toggle refusals, hooks, plugin-only switch, multi-root repository, disabled P and L with no folder, details cwd, `scope:` with locked segments). Same results, with the counts above.
 
 The two known flaky tests (`scripts/lib/sandbox.test.ts` "is idempotent", fleet-tests `reporter.test.ts` "starts the bundled service") did not fail in this run, so no re-run was needed.
 
