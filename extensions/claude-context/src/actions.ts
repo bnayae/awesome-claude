@@ -1,3 +1,4 @@
+import { accessSync, constants, existsSync } from 'node:fs';
 import { commandText, listPlugins, pluginCommand, readScopeSettings, setDeniedAgent, setEntry, setSkillOverride, settingsPath, type Exec, type InstalledPlugin, type ScopeName, type ScopeSettings } from '@fleet/claude-cli';
 import type { Unit } from '@fleet/context-model';
 import type { Place, PlaceRef } from '@fleet/webview-context';
@@ -26,6 +27,19 @@ function refusal(unit: Unit): Error | undefined {
   return undefined;
 }
 
+/** A settings file `claude plugin` would write that does not parse, or that exists and is not writable. */
+function settingsRefusal(home: string, repo: string | null, scope: ScopeName, file: string): Error | undefined {
+  const error = readScopeSettings(home, repo)[scope]?.error;
+  if (error !== undefined) return new Error(`Cannot change ${scope} settings: ${error}`);
+  if (!existsSync(file)) return undefined;
+  try {
+    accessSync(file, constants.W_OK);
+    return undefined;
+  } catch {
+    return new Error(`Cannot change ${scope} settings: ${file} is not writable`);
+  }
+}
+
 /**
  * Flips one scope of one unit. A click on `on` writes off, on `off` writes on, and on `unset` writes the
  * opposite of the effective state (no state anywhere counts as on). Plugins go through `claude plugin`,
@@ -48,6 +62,8 @@ export async function toggle(unit: Unit, scope: ScopeName, deps: ToggleDeps): Pr
     case 'plugin': {
       if (!unit.id.startsWith(PLUGIN_PREFIX)) return new Error(`Not a plugin: ${unit.id}`);
       const id = unit.id.slice(PLUGIN_PREFIX.length);
+      const unsafe = settingsRefusal(deps.home, deps.repo, scope, file);
+      if (unsafe !== undefined) return unsafe;
       const cwd = scope === 'user' ? deps.home : deps.repo;
       const done = await pluginCommand(deps.exec, on ? 'enable' : 'disable', id, scope, cwd);
       if (done instanceof Error) return done;

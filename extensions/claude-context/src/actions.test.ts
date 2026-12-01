@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -71,6 +71,28 @@ afterEach(() => {
 });
 
 describe('toggle: plugins', () => {
+  it('refuses when the scope settings file does not parse, and runs nothing', async () => {
+    mkdirSync(join(repo, '.claude'), { recursive: true });
+    writeFileSync(localFile(), '{ nope');
+    const result = await toggle(plugin({ segments: { user: 'unset', project: 'unset', local: 'on' }, effective: true }), 'local', deps());
+    expect(result).toBeInstanceOf(Error);
+    expect(result instanceof Error ? result.message : '').toContain('local settings');
+    expect(calls).toEqual([]);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('refuses a settings file that is not writable, and runs nothing', async () => {
+    put(localFile(), {});
+    chmodSync(localFile(), 0o444);
+    try {
+      const result = await toggle(plugin({ segments: { user: 'unset', project: 'unset', local: 'on' }, effective: true }), 'local', deps());
+      expect(result).toBeInstanceOf(Error);
+      expect(result instanceof Error ? result.message : '').toContain('not writable');
+      expect(calls).toEqual([]);
+    } finally {
+      chmodSync(localFile(), 0o644);
+    }
+  });
+
   it('a click on on disables in that scope, in the repo', async () => {
     const t = done(await toggle(plugin({ segments: { user: 'unset', project: 'on', local: 'unset' }, effective: true }), 'project', deps()));
     expect(t.on).toBe(false);
