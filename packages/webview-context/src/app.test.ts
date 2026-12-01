@@ -142,6 +142,21 @@ describe('catalog view', () => {
     expect(q('.sortmenu')).toBeNull();
   });
 
+  test('Least used with partial usage shows the partial note', async () => {
+    const counts = { 'skill:pr': 7 };
+    await show(dataMsg({ usage: { counts, partial: true } }));
+    view.receive({ type: 'ui', ui: { line: '', sort: 'least-used', favoritesOpen: true, expanded: null } });
+    await view.updateComplete;
+    expect(text('.partialnote')).toBe('Partial usage: some calls may be missing');
+    view.receive({ type: 'ui', ui: { line: '', sort: 'most-used', favoritesOpen: true, expanded: null } });
+    await view.updateComplete;
+    expect(q('.partialnote')).toBeNull();
+    view.receive(dataMsg({ usage: { counts, partial: false } }));
+    view.receive({ type: 'ui', ui: { line: '', sort: 'least-used', favoritesOpen: true, expanded: null } });
+    await view.updateComplete;
+    expect(q('.partialnote')).toBeNull();
+  });
+
   test('metric shows in amber per sort', async () => {
     const usage: Usage = { counts: { 'skill:pr': 7, 'plugin:caveman': 2 }, partial: false };
     await show(dataMsg({ usage }));

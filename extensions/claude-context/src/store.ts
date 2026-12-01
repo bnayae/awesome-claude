@@ -15,6 +15,7 @@ const K = {
   repos: 'context.repos',
   available: 'context.available',
   details: 'context.details.',
+  usageImport: 'context.usageImport',
 } as const;
 
 function strings(value: unknown): string[] {
@@ -66,6 +67,11 @@ function parseDetails(value: unknown): PluginDetails | undefined {
   };
 }
 
+export interface UsageImport {
+  readonly counts: Record<string, number>;
+  readonly importedAt: number;
+}
+
 /** What the catalog remembers on this machine, all in `globalState`. Anything unreadable counts as missing. */
 export class CatalogStore {
   constructor(private readonly memento: Memento) {}
@@ -102,6 +108,21 @@ export class CatalogStore {
     const next = [...current, repo];
     void this.memento.update(K.repos, next);
     return next;
+  }
+
+  /** The one-time import of past session files, when one was done. */
+  usageImport(): UsageImport | undefined {
+    const raw = this.memento.get(K.usageImport);
+    const importedAt = isRecord(raw) ? num(raw, 'importedAt') : undefined;
+    const counts = isRecord(raw) ? raw['counts'] : undefined;
+    if (importedAt === undefined || !isRecord(counts)) return undefined;
+    const out: Record<string, number> = {};
+    for (const [key, n] of Object.entries(counts)) if (typeof n === 'number') out[key] = n;
+    return { counts: out, importedAt };
+  }
+
+  setUsageImport(value: UsageImport): void {
+    void this.memento.update(K.usageImport, value);
   }
 
   /** Plugin details by `id@version`. */

@@ -1,12 +1,14 @@
 import { randomBytes } from 'node:crypto';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import type { Exec, ScopeName } from '@fleet/claude-cli';
+import type { Usage } from '@fleet/context-model';
 import { parseFromWebview, type FromWebview, type PlaceRef, type ToWebview } from '@fleet/webview-context';
 import * as vscode from 'vscode';
 import { addPlugin, clearAction, ClearablePlaces, clearPlaces, movePlugin, places, pluginTarget, resultLines, sameDialogRepo, toggle, WriteTracker } from './actions.js';
 import { load } from './loader.js';
 import { fleetRepos } from './repos.js';
 import type { CatalogStore } from './store.js';
+import { importSince, importTranscripts, readUsage } from './usage.js';
 
 export const CATALOG_VIEW_TYPE = 'context.catalog';
 
@@ -52,6 +54,8 @@ export class CatalogPanel implements vscode.Disposable {
   /** The header picker's choice. `undefined`: none yet, follow the active editor. `null`: user scope only. */
   private choice: string | null | undefined;
   private fleet: readonly string[] = [];
+  private usage: Usage | null = null;
+  private importing = false;
   private latest: DataMessage | undefined;
   private lastRepo: string | null = null;
   private disposed = false;
@@ -106,6 +110,7 @@ export class CatalogPanel implements vscode.Disposable {
       this.fleet = roots;
       if (this.latest !== undefined) this.sendData(this.latest, repo);
     });
+    void this.refreshUsage(current, repo);
     try {
       const result = await load({
         exec: this.deps.exec,
@@ -124,6 +129,35 @@ export class CatalogPanel implements vscode.Disposable {
     }
   }
 
+  /** Reads usage (Fleet, else the stored import) and resends the data when it changed. */
+  private async refreshUsage(current: () => boolean, repo: string | null): Promise<void> {
+    const usage = await readUsage(this.deps.env, this.deps.store, this.deps.now());
+    if (!current() || this.disposed) return;
+    this.usage = usage;
+    if (this.latest !== undefined) this.sendData(this.latest, repo);
+  }
+
+  /** Asks first. Then reads the session files once, stores the counts and shows them. */
+  private async importUsage(): Promise<void> {
+    if (this.importing) return;
+    this.importing = true;
+    try {
+      const picked = await vscode.window.showWarningMessage(
+        'Read your Claude session files under ~/.claude/projects once to count past skill, agent and MCP use? The files stay on this machine.',
+        { modal: true },
+        'Import',
+      );
+      if (picked !== 'Import') return;
+      const now = this.deps.now();
+      const counts = await importTranscripts(join(this.deps.home, '.claude', 'projects'), importSince(now));
+      this.deps.store.setUsageImport({ counts, importedAt: now });
+      if (this.disposed) return;
+      await this.reload(false);
+    } finally {
+      this.importing = false;
+    }
+  }
+
   private repoList(repo: string | null): string[] {
     const folders = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
     return [...new Set([...folders, ...this.deps.store.repos(), ...this.fleet, ...(repo === null ? [] : [repo])])];
@@ -133,7 +167,10 @@ export class CatalogPanel implements vscode.Disposable {
   private sendData(result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }, repo: string | null): void {
     const favorites = this.deps.store.favorites();
     const units = result.units.map((u) => (u.favorite === favorites.includes(u.id) ? u : { ...u, favorite: favorites.includes(u.id) }));
-    this.send({ type: 'data', units, usage: null, repos: this.repoList(repo), repo, notes: result.notes, refreshedAt: result.refreshedAt });
+    const imported = this.usage?.partial === true ? this.deps.store.usageImport() : undefined;
+    const kept = result.notes.filter((n) => !n.startsWith('Usage: partial'));
+    const notes = imported === undefined ? kept : [...kept, `Usage: partial, imported ${new Date(imported.importedAt).toLocaleDateString()}`];
+    this.send({ type: 'data', units, usage: this.usage, repos: this.repoList(repo), repo, notes, refreshedAt: result.refreshedAt });
   }
 
   private send(message: ToWebview): void {
@@ -194,7 +231,7 @@ export class CatalogPanel implements vscode.Disposable {
         await this.clear(message.unitId, message.places);
         return;
       case 'import-usage':
-        // Read-only until the usage task.
+        await this.importUsage();
         return;
     }
   }

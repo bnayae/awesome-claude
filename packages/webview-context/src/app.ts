@@ -271,6 +271,7 @@ export class CatalogView extends LitElement {
     const view = listView(this.units, { ...q, states: shown }, this.ui.sort, this.usage);
     return html`
       ${this.renderHead()}
+      ${this.currentSort() === 'least-used' && this.usage?.partial === true ? html`<div class="notes partialnote">Partial usage: some calls may be missing</div>` : nothing}
       ${this.notes.length > 0 ? html`<div class="notes">${this.notes.map((n) => html`<div>${n}</div>`)}</div>` : nothing}
       <div class="bar">
         <input class="q" type="text" placeholder="Search, or type:skill is:active plugin:name" .value=${this.ui.line} @input=${(e: Event) => {
