@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent } from '@fleet/model';
-import { fleetRepos, repoRoots } from './repos.js';
+import { chooseRepo, fleetRepos, repoRoots } from './repos.js';
 
 function agent(root: string): Agent {
   return {
@@ -18,5 +18,26 @@ describe('repoRoots', () => {
 describe('fleetRepos', () => {
   it('gives nothing when no service file exists, and never starts a service', async () => {
     expect(await fleetRepos({ FLEET_HOME: '/nonexistent/fleet-home' })).toEqual([]);
+  });
+});
+
+describe('chooseRepo', () => {
+  const folders = ['/w/api', '/w/web'];
+  it('the header choice wins, including user scope only', () => {
+    expect(chooseRepo('/x', '/w/web', '/w/api', folders)).toBe('/x');
+    expect(chooseRepo(null, '/w/web', '/w/api', folders)).toBeNull();
+  });
+  it('with no choice, follows the active editor folder', () => {
+    expect(chooseRepo(undefined, '/w/web', '/w/api', folders)).toBe('/w/web');
+  });
+  it('first load with no editor gives the first folder', () => {
+    expect(chooseRepo(undefined, null, null, folders)).toBe('/w/api');
+    expect(chooseRepo(undefined, null, null, [])).toBeNull();
+  });
+  it('multi-root: no editor keeps the last repo, not the first folder', () => {
+    expect(chooseRepo(undefined, null, '/w/web', folders)).toBe('/w/web');
+  });
+  it('a last repo that is no longer open falls back to the first folder', () => {
+    expect(chooseRepo(undefined, null, '/gone', folders)).toBe('/w/api');
   });
 });

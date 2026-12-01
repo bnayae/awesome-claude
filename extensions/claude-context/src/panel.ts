@@ -6,7 +6,7 @@ import { parseFromWebview, type FromWebview, type PlaceRef, type ToWebview } fro
 import * as vscode from 'vscode';
 import { addPlugin, clearAction, ClearablePlaces, clearPlaces, movePlugin, places, pluginTarget, resultLines, sameDialogRepo, toggle, WriteTracker } from './actions.js';
 import { load } from './loader.js';
-import { fleetRepos } from './repos.js';
+import { chooseRepo, fleetRepos } from './repos.js';
 import type { CatalogStore } from './store.js';
 import { importSince, importTranscripts, readUsage } from './usage.js';
 
@@ -23,11 +23,15 @@ export interface PanelDeps {
 
 export type DataMessage = Extract<ToWebview, { type: 'data' }>;
 
-/** The workspace folder of the active editor, else the first workspace folder. */
-function workspaceRepo(): string | null {
+/** The workspace folder of the active editor, or null when there is none. */
+function editorFolder(): string | null {
   const active = vscode.window.activeTextEditor?.document.uri;
-  const folder = (active === undefined ? undefined : vscode.workspace.getWorkspaceFolder(active)) ?? vscode.workspace.workspaceFolders?.[0];
+  const folder = active === undefined ? undefined : vscode.workspace.getWorkspaceFolder(active);
   return folder?.uri.fsPath ?? null;
+}
+
+function workspaceFolders(): string[] {
+  return (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
 }
 
 /** The catalog in an editor tab. One per window; the second open reveals the first. */
@@ -88,11 +92,17 @@ export class CatalogPanel implements vscode.Disposable {
         const message = parseFromWebview(json);
         if (message !== null) void this.onMessage(message);
       }),
-      vscode.window.onDidChangeActiveTextEditor(() => {
-        if (this.choice === undefined && workspaceRepo() !== this.lastRepo) void this.reload(false);
+      vscode.window.onDidChangeActiveTextEditor((editor) => {
+        // No editor (a webview or the output got focus): keep the last repository.
+        if (editor === undefined || this.choice !== undefined) return;
+        if (this.repoNow() !== this.lastRepo) void this.reload(false);
       }),
     );
     void this.reload(false);
+  }
+
+  private repoNow(): string | null {
+    return chooseRepo(this.choice, editorFolder(), this.lastRepo, workspaceFolders());
   }
 
   /** Reads everything again. `force` also re-reads the available-plugin list. */
@@ -100,7 +110,7 @@ export class CatalogPanel implements vscode.Disposable {
     const generation = ++this.generation;
     // A Clear list from before this reload is out of date.
     this.clearable.reset();
-    const repo = this.choice === undefined ? workspaceRepo() : this.choice;
+    const repo = this.repoNow();
     this.lastRepo = repo;
     const { store, now } = this.deps;
     const current = (): boolean => generation === this.generation;
