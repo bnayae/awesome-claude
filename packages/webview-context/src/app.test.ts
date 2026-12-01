@@ -266,10 +266,6 @@ describe('catalog view', () => {
     await click('.row[data-id="skill:caveman/caveman-review"] .only');
     expect(lastUi()?.ui.expanded).toBe('plugin:caveman@mk');
     expect(q('.row[data-id="plugin:caveman@mk"] .detail')).not.toBeNull();
-    sent = [];
-    el('.row[data-id="skill:caveman/caveman-review"] .only').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    await view.updateComplete;
-    expect(lastUi()?.ui.expanded).toBe('plugin:caveman@mk');
   });
 
   test('plugin-only switch is dimmed and says "only with its plugin: <p>"', async () => {

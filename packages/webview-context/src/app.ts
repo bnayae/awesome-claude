@@ -414,12 +414,7 @@ export class CatalogView extends LitElement {
       })}>+ Add</button>`;
     }
     if (u.switchable === 'plugin-only') {
-      return html`<span class="only" role="button" tabindex="0" title="Turn it off with its plugin" @click=${stop(() => { this.showPlugin(u); })} @keydown=${(e: KeyboardEvent) => {
-        if (e.key !== 'Enter' && e.key !== ' ') return;
-        e.preventDefault();
-        e.stopPropagation();
-        this.showPlugin(u);
-      }}><span class="sw locked ${u.effective === true ? 'on' : ''}"></span><span>only with its plugin: ${u.plugin ?? ''}</span></span>`;
+      return html`<span class="only" title="Turn it off with its plugin" @click=${stop(() => { this.showPlugin(u); })}><span class="sw locked ${u.effective === true ? 'on' : ''}"></span><span>only with its plugin: ${u.plugin ?? ''}</span></span>`;
     }
     const decides = deciding(u);
     const busy = this.busy.has(u.id);
