@@ -14,6 +14,7 @@ Fleet is not made by Anthropic. It works beside the official Claude Code extensi
 |---|---|---|
 | VS Code extension | `extensions/claude-fleet` | [README](extensions/claude-fleet/README.md) |
 | Claude Code plugin (reporter hooks, later the mod) | `claude-plugins/fleet` | [README](claude-plugins/fleet/README.md) |
+| Context catalog: search, scope toggle, cost and usage for plugins, skills, MCP and agents | `extensions/claude-context` | [README](extensions/claude-context/README.md) |
 | Fleet service (local, started by either part) | `packages/fleet-service` | [design 5.1](docs/superpowers/specs/2026-11-26-claude-fleet-design.md) |
 
 ## Contribute
