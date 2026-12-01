@@ -10,7 +10,7 @@ Reads local files; runs `claude plugin` commands; nothing leaves the machine.
 
 - **One search line.** It really filters: what does not match is gone. Typed filters work next to the chips: `type:skill`, `is:active`, `plugin:<name>`, `marketplace:<name>`, `scope:project`, `is:fav`.
 - **Chips with counts**: kind (All, Plugins, Skills, MCP, Agents), state (Active, Inactive, Not installed), plugin, marketplace and scope. Counts follow the other active filters.
-- **Seven sort orders**: Best match, A-Z, Popularity, Most used, Context cost, Least used, Recently added. Each row shows the number its order uses.
+- **Seven sort orders**: Best match, A-Z, Popularity, Most used, Context cost, Least used, Recently added or updated. Each row shows the number its order uses.
 - **Favorites shelf.** Star a unit. The shelf folds to one line, and Context remembers it.
 - **Expanded row**: description, where it is on in every scope, its parts, and their cost.
 
@@ -66,6 +66,7 @@ Hooks are listed inside their plugin and never switched.
 - Plugin subagents switch only with their plugin (spike S12 was not run).
 - Not-installed plugins are listed at plugin level only, matched on name and description.
 - Cost shows only for installed plugins.
+- MCP server names that Claude Code rewrites in tool names (for example dots) may not match usage counts.
 
 ## Commands
 
@@ -79,4 +80,4 @@ Hooks are listed inside their plugin and never switched.
 - `claude plugin list --json`, `claude plugin list --available --json` and `claude plugin details <id>`. `claude mcp list` is never run, because it health-checks remote servers.
 - Your settings files, your own skills and agents, and your MCP configuration.
 - Repositories: your workspace folders, folders you add by hand, and repositories a running Fleet service knows.
-- Plugin details are cached per `id@version`. The available list is cached for 24 hours.
+- Plugin details are cached per `id@version`. A failed read is kept for the session; Refresh tries again. The available list is cached for 24 hours.

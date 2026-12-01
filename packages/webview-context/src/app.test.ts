@@ -258,6 +258,7 @@ describe('catalog view', () => {
     const locked = unit({ id: 'skill:own/user/x', kind: 'skill', name: 'x', segments: { user: 'locked' } });
     await show(dataMsg({ units: [locked] }));
     expect(el('[data-scope="user"]').hasAttribute('disabled')).toBe(true);
+    expect(el('[data-scope="user"]').getAttribute('title')).toContain('set to a value Context does not change');
   });
 
   test('a click on the plugin-only switch expands the parent plugin', async () => {

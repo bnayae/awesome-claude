@@ -429,7 +429,7 @@ export class CatalogView extends LitElement {
         ? (u.readOnlyReason ?? '')
         : noRepo
           ? NO_REPO
-          : `${SCOPE_NAME[s]}, ${SCOPE_FILE[s]}: ${seg === 'locked' ? 'set to a value Fleet does not change' : seg === 'unset' ? 'not set' : seg}.${decides === s ? ' This scope decides.' : ''}`;
+          : `${SCOPE_NAME[s]}, ${SCOPE_FILE[s]}: ${seg === 'locked' ? 'set to a value Context does not change' : seg === 'unset' ? 'not set' : seg}.${decides === s ? ' This scope decides.' : ''}`;
       return html`<button class=${seg} data-scope=${s} title=${title} ?disabled=${disabled} @click=${stop(() => { this.post({ type: 'toggle', unitId: u.id, scope: s }); })}>${LETTER[s]}</button>`;
     })}</span>`;
   }
