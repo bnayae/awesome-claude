@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { defaultStates, listView, type Usage } from './list.js';
 import { parseQuery } from './query.js';
-import type { Kind, Unit } from './unit.js';
+import type { ScopeSettings } from '@fleet/claude-cli';
+import { buildUnits, type Kind, type Unit } from './unit.js';
+
+const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [] };
 
 function unit(over: Partial<Unit> & { name: string }): Unit {
   const kind: Kind = over.kind ?? 'skill';
@@ -16,6 +19,17 @@ const names = (rows: readonly { unit: Unit }[]) => rows.map((r) => r.unit.name);
 const withStates = (line: string) => ({ ...q(line), states: [...ALL] });
 
 describe('listView', () => {
+  it('own units on by default count as Active', () => {
+    const units = buildUnits(
+      { installed: [], available: [], details: {}, scopes: { user: EMPTY, project: EMPTY, local: EMPTY }, ownSkills: [{ name: 'pr', description: '', scope: 'user', path: '/h/s/pr/SKILL.md' }], ownAgents: [{ name: 'helper', description: '', scope: 'user', path: '/h/a/helper.md' }], ownMcp: [], disabledMcp: [], favorites: [] },
+      'per-entry',
+    );
+    const view = listView(units, q(''), null, null);
+    expect(view.counts.states.active).toBe(2);
+    expect(view.counts.states.inactive).toBe(0);
+    expect(names(listView(units, q('is:active'), null, null).rest)).toEqual(['helper', 'pr']);
+  });
+
   it('non-matching units are gone', () => {
     const units = [unit({ name: 'review' }), unit({ name: 'other', description: 'something' })];
     const view = listView(units, withStates('jibrish'), null, null);

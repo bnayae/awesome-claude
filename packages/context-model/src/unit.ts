@@ -224,17 +224,21 @@ function pluginUnits(sources: Sources, merge: Merge): Unit[] {
   return out;
 }
 
+/** Own skills and agents with no state anywhere are on. Own MCP servers follow `disabledMcpServers` with a repo, and are on without one. */
 function ownUnits(sources: Sources, merge: Merge): Unit[] {
   const out: Unit[] = [];
+  const hasRepo = sources.scopes.project !== null;
   for (const s of sources.ownSkills) {
-    out.push(unit({ id: `skill:own/${s.scope}/${s.name}`, kind: 'skill', name: s.name, description: s.description, installed: true, segments: segmentsFrom(sources.scopes, (x) => skillSeg(x, s.name)), switchable: 'yes' }, sources, merge));
+    const segments = segmentsFrom(sources.scopes, (x) => skillSeg(x, s.name));
+    out.push(unit({ id: `skill:own/${s.scope}/${s.name}`, kind: 'skill', name: s.name, description: s.description, installed: true, segments, switchable: 'yes', effective: effectiveState(segments, merge) ?? true }, sources, merge));
   }
   for (const a of sources.ownAgents) {
-    out.push(unit({ id: `agent:own/${a.scope}/${a.name}`, kind: 'agent', name: a.name, description: a.description, installed: true, segments: segmentsFrom(sources.scopes, (x) => (x.deniedAgents.includes(a.name) ? 'off' : 'unset')), switchable: 'yes' }, sources, merge));
+    const segments = segmentsFrom(sources.scopes, (x) => (x.deniedAgents.includes(a.name) ? 'off' : 'unset'));
+    out.push(unit({ id: `agent:own/${a.scope}/${a.name}`, kind: 'agent', name: a.name, description: a.description, installed: true, segments, switchable: 'yes', effective: effectiveState(segments, merge) ?? true }, sources, merge));
   }
   for (const m of sources.ownMcp) {
     const segments: Partial<Record<ScopeName, Seg>> = m.scope === 'project' ? { project: m.disabled ? 'off' : 'on' } : {};
-    out.push(unit({ id: `mcp:own/${m.scope}/${m.name}`, kind: 'mcp', name: m.name, installed: true, segments, switchable: 'read-only', readOnlyReason: MCP_REASON }, sources, merge));
+    out.push(unit({ id: `mcp:own/${m.scope}/${m.name}`, kind: 'mcp', name: m.name, installed: true, segments, switchable: 'read-only', readOnlyReason: MCP_REASON, effective: hasRepo ? !m.disabled : true }, sources, merge));
   }
   return out;
 }

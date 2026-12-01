@@ -175,8 +175,27 @@ describe('buildUnits', () => {
     );
     expect(find(units, 'mcp:own/project/a')).toMatchObject({ segments: { project: 'off' }, effective: false, switchable: 'read-only', readOnlyReason: 'switch it in Claude Code with /mcp (M5)', usageKey: 'mcp:a' });
     expect(find(units, 'mcp:own/project/b')).toMatchObject({ segments: { project: 'on' }, effective: true });
-    expect(find(units, 'mcp:own/user/c')).toMatchObject({ segments: {}, effective: null, switchable: 'read-only' });
-    expect(find(units, 'mcp:own/local/d').segments).toEqual({});
+    expect(find(units, 'mcp:own/user/c')).toMatchObject({ segments: {}, effective: true, switchable: 'read-only' });
+    expect(find(units, 'mcp:own/local/d')).toMatchObject({ segments: {}, effective: false });
+  });
+
+  it('own units are on by default: no override, no deny, not disabled', () => {
+    const units = buildUnits(
+      sources({
+        ownSkills: [{ name: 'pr', description: '', scope: 'user', path: '/h/.claude/skills/pr/SKILL.md' }],
+        ownAgents: [{ name: 'helper', description: '', scope: 'user', path: '/h/.claude/agents/helper.md' }],
+        ownMcp: [{ name: 'github', scope: 'user', disabled: false }],
+      }),
+      'per-entry',
+    );
+    expect(find(units, 'skill:own/user/pr').effective).toBe(true);
+    expect(find(units, 'agent:own/user/helper').effective).toBe(true);
+    expect(find(units, 'mcp:own/user/github').effective).toBe(true);
+  });
+
+  it('own MCP with no repo is on, even when listed as disabled', () => {
+    const units = buildUnits(sources({ scopes: { user: EMPTY, project: null, local: null }, ownMcp: [{ name: 'x', scope: 'user', disabled: true }] }), 'per-entry');
+    expect(find(units, 'mcp:own/user/x').effective).toBe(true);
   });
 
   it('own agents: denied gives off, else unset; favorites are marked', () => {
