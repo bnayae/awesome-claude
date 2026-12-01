@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import { isRecord, type FleetState } from '@fleet/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { connect, type FleetClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
-import type { ClientRole, ServerMessage } from './protocol.js';
+import { PROTOCOL_VERSION, type ClientRole, type ServerMessage } from './protocol.js';
 import { startServer, type RunningServer } from './server.js';
 
 let home: string;
@@ -480,5 +480,53 @@ describe('start race (M4 review)', () => {
     writeServiceInfo(home, { ...info, pid: info.pid + 1, port: info.port + 1 });
     await new Promise((r) => setTimeout(r, 800));
     expect(stopped).toBe(true);
+  });
+});
+
+describe('usage (M5)', () => {
+  const get = (info: ServiceInfo, token = info.token): Promise<Response> =>
+    fetch(`http://127.0.0.1:${String(info.port)}/usage`, { headers: { 'x-fleet-token': token } });
+  const pre = (toolName: string, toolInput: object) => ({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: '/w', tool_name: toolName, tool_input: toolInput });
+
+  test('GET /usage returns counts after PreToolUse hooks', async () => {
+    const info = await start();
+    await post(info, '/hook', pre('Skill', { skill: 'superpowers:writing-plans' }));
+    await post(info, '/hook', pre('Skill', { skill: 'superpowers:writing-plans' }));
+    await post(info, '/hook', pre('Bash', { command: 'ls' }));
+    await post(info, '/hook', pre('mcp__plugin_postman_postman__run', {}));
+    await post(info, '/hook', { ...pre('Agent', { subagent_type: 'Explore' }), hook_event_name: 'PostToolUseFailure' });
+    const res = await get(info);
+    expect(res.status).toBe(200);
+    const body: unknown = await res.json();
+    expect(isRecord(body) ? body['protocol'] : undefined).toBe(2);
+    const days = isRecord(body) && isRecord(body['days']) ? Object.values(body['days']) : [];
+    expect(days).toEqual([{ 'skill:superpowers:writing-plans': 2, 'mcp:plugin_postman_postman': 1 }]);
+  });
+
+  test('GET /usage needs the token', async () => {
+    const info = await start();
+    expect((await get(info, 'wrong')).status).toBe(401);
+  });
+
+  test('protocol stays 2', () => {
+    expect(PROTOCOL_VERSION).toBe(2);
+  });
+
+  test('counts reach usage.json', async () => {
+    const info = await start({ statsDebounceMs: 10 });
+    await post(info, '/hook', pre('Agent', { subagent_type: 'Explore' }));
+    for (let i = 0; i < 100 && !existsSync(path.join(home, 'usage.json')); i++) await new Promise((r) => setTimeout(r, 20));
+    const json: unknown = JSON.parse(readFileSync(path.join(home, 'usage.json'), 'utf8'));
+    expect(isRecord(json) ? json['version'] : undefined).toBe(1);
+  });
+
+  test('a newer usage.json is never overwritten', async () => {
+    const newer = JSON.stringify({ version: 99, days: {} });
+    writeFileSync(path.join(home, 'usage.json'), newer);
+    const info = await start({ statsDebounceMs: 10 });
+    await post(info, '/hook', pre('Skill', { skill: 'a:b' }));
+    await server?.stop();
+    server = undefined;
+    expect(readFileSync(path.join(home, 'usage.json'), 'utf8')).toBe(newer);
   });
 });

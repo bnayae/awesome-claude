@@ -4080,17 +4080,62 @@ function parseAgent(value) {
   };
 }
 
+// ../model/src/usage.ts
+var USAGE_KEEP_DAYS = 35;
+var MCP_PREFIX = "mcp__";
+function text(input, key) {
+  const value = input[key];
+  return typeof value === "string" && value !== "" ? value : null;
+}
+function usageKeyOf(toolName, input) {
+  if (toolName === "Skill") {
+    const skill = text(input, "skill");
+    return skill === null ? null : `skill:${skill}`;
+  }
+  if (toolName === "Agent" || toolName === "Task") {
+    const type = text(input, "subagent_type");
+    return type === null ? null : `agent:${type}`;
+  }
+  if (toolName.startsWith(MCP_PREFIX)) {
+    const rest = toolName.slice(MCP_PREFIX.length);
+    const end2 = rest.indexOf("__");
+    return end2 > 0 ? `mcp:${rest.slice(0, end2)}` : null;
+  }
+  return null;
+}
+function addUsage(days, day, key) {
+  const today = days[day] ?? {};
+  const merged = { ...days, [day]: { ...today, [key]: (today[key] ?? 0) + 1 } };
+  const keep = new Set(Object.keys(merged).sort().slice(-USAGE_KEEP_DAYS));
+  return Object.fromEntries(Object.entries(merged).filter(([k]) => keep.has(k)));
+}
+function parseUsageDays(value) {
+  const days = {};
+  if (!isRecord(value)) return days;
+  for (const [day, entry] of Object.entries(value)) {
+    if (!isRecord(entry)) continue;
+    const counts = {};
+    for (const [key, count] of Object.entries(entry)) {
+      if (typeof count === "number" && Number.isInteger(count) && count >= 0) counts[key] = count;
+    }
+    days[day] = counts;
+  }
+  return days;
+}
+
 // ../claude-cli/src/run.ts
 var import_node_child_process = require("node:child_process");
-var execFileRunner = (file, args) => new Promise((resolve, reject) => {
-  (0, import_node_child_process.execFile)(file, [...args], { timeout: 1e4, maxBuffer: 10 * 1024 * 1024 }, (error, stdout) => {
+var execFileRunner = (file, args, options) => new Promise((resolve, reject) => {
+  const limits = { timeout: options?.timeoutMs ?? 1e4, maxBuffer: 10 * 1024 * 1024 };
+  const run = options?.cwd === void 0 ? limits : { ...limits, cwd: options.cwd };
+  (0, import_node_child_process.execFile)(file, [...args], run, (error, stdout) => {
     if (error !== null) reject(new Error(error.message, { cause: error }));
     else resolve({ stdout });
   });
 });
-async function claudeJson(exec, args, parse) {
+async function claudeJson(exec, args, parse, options) {
   try {
-    const { stdout } = await exec("claude", args);
+    const { stdout } = await exec("claude", args, options);
     const json = JSON.parse(stdout);
     return parse(json);
   } catch (error) {
@@ -4125,12 +4170,23 @@ function parsePluginList(json) {
     if (!isRecord(row)) continue;
     const id = str(row, "id");
     if (id === void 0) continue;
-    out.push({ id, version: str(row, "version") ?? "", scope: str(row, "scope") ?? "", enabled: bool(row, "enabled") ?? false });
+    const projectPath = str(row, "projectPath");
+    const servers = row["mcpServers"];
+    out.push({
+      id,
+      version: str(row, "version") ?? "",
+      scope: str(row, "scope") ?? "",
+      enabled: bool(row, "enabled") ?? false,
+      installedAt: str(row, "installedAt") ?? "",
+      lastUpdated: str(row, "lastUpdated") ?? "",
+      ...projectPath === void 0 ? {} : { projectPath },
+      mcpServers: isRecord(servers) ? Object.keys(servers) : []
+    });
   }
   return out;
 }
-function listPlugins(exec) {
-  return claudeJson(exec, ["plugin", "list", "--json"], parsePluginList);
+function listPlugins(exec, cwd) {
+  return claudeJson(exec, ["plugin", "list", "--json"], parsePluginList, cwd === void 0 ? void 0 : { cwd });
 }
 
 // ../claude-cli/src/setup.ts
@@ -4380,6 +4436,18 @@ function saveStats(home, days) {
   saveVersioned(home, SPEC2, { days });
 }
 
+// src/usage-store.ts
+var USAGE_VERSION = 1;
+var USAGE_MIGRATIONS = [(data) => data];
+var SPEC3 = { name: "usage.json", version: USAGE_VERSION, migrations: USAGE_MIGRATIONS };
+function loadUsage(home, log) {
+  const { data, writable } = loadVersioned(home, SPEC3, log);
+  return { days: data === null ? {} : parseUsageDays(data["days"]), writable };
+}
+function saveUsage(home, days) {
+  saveVersioned(home, SPEC3, { days });
+}
+
 // src/ws-text.ts
 function rawText(data) {
   if (Array.isArray(data)) return Buffer.concat(data).toString("utf8");
@@ -4477,9 +4545,9 @@ function routeOf(url) {
     return null;
   }
 }
-function parseJson(text) {
+function parseJson(text2) {
   try {
-    const json = JSON.parse(text);
+    const json = JSON.parse(text2);
     return json;
   } catch {
     return null;
@@ -4542,6 +4610,26 @@ async function startServer(options) {
       }
     }, options.statsDebounceMs ?? 2e3);
   };
+  const storedUsage = loadUsage(options.home, log);
+  let usage = storedUsage.days;
+  let usageTimer;
+  const writeUsage = () => {
+    usageTimer = void 0;
+    if (!storedUsage.writable) return;
+    try {
+      saveUsage(options.home, usage);
+    } catch (error) {
+      log(`could not write the usage file: ${String(error)}`);
+    }
+  };
+  const countUsage = (event) => {
+    if (event.event !== "PreToolUse") return;
+    const key = usageKeyOf(event.toolName, event.toolInput);
+    if (key === null) return;
+    usage = addUsage(usage, dayKey(now()), key);
+    clearTimeout(usageTimer);
+    usageTimer = setTimeout(writeUsage, options.statsDebounceMs ?? 2e3);
+  };
   let setup = null;
   const clients = /* @__PURE__ */ new Map();
   const pending = /* @__PURE__ */ new Map();
@@ -4549,8 +4637,8 @@ async function startServer(options) {
   let polls = 0;
   let lastPollError = "";
   const broadcast = (message) => {
-    const text = JSON.stringify(message);
-    for (const ws of clients.keys()) ws.send(text);
+    const text2 = JSON.stringify(message);
+    for (const ws of clients.keys()) ws.send(text2);
   };
   const update = (next) => {
     if (next === state) return;
@@ -4565,6 +4653,7 @@ async function startServer(options) {
     broadcast({ type: "state", state });
   };
   const emit = (event) => {
+    countUsage(event);
     update(applyHookEvent(state, event, now(), resolve));
   };
   const authorized = (req) => {
@@ -4626,6 +4715,10 @@ async function startServer(options) {
       }
       if (req.method === "GET" && route === "/snapshot") {
         send(res, 200, { protocol: PROTOCOL_VERSION, state, setup, days });
+        return;
+      }
+      if (req.method === "GET" && route === "/usage") {
+        send(res, 200, { protocol: PROTOCOL_VERSION, days: usage });
         return;
       }
       if (req.method === "GET" && route === "/health") {
@@ -4784,6 +4877,10 @@ async function startServer(options) {
       if (historyTimer !== void 0) {
         clearTimeout(historyTimer);
         writeHistory();
+      }
+      if (usageTimer !== void 0) {
+        clearTimeout(usageTimer);
+        writeUsage();
       }
       if (statsTimer !== void 0) {
         clearTimeout(statsTimer);

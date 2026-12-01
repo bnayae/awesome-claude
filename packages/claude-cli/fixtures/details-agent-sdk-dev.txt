@@ -1,0 +1,22 @@
+agent-sdk-dev 1.0.1
+  Description: Development kit for working with the Claude Agent SDK
+  Source: agent-sdk-dev@claude-plugins-official
+
+Component inventory
+  Skills (1)  new-sdk-app
+  Agents (2)  agent-sdk-verifier-ts, agent-sdk-verifier-py
+  Hooks (0)
+  MCP servers (0)
+  LSP servers (0)
+
+Projected token cost
+  Always-on:   ~235 tok   added to every session
+
+Per-component (rounded)
+  component              always-on  on-invoke
+  agent-sdk-verifier-ts       ~110      ~1.8k
+  agent-sdk-verifier-py       ~100      ~1.7k
+  new-sdk-app                  ~30      ~2.7k
+
+  On-invoke cost is paid each time a skill or agent fires.
+  Token counts are estimates and may differ from actual usage.

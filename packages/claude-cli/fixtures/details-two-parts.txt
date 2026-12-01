@@ -1,0 +1,21 @@
+two-parts 4.1.0
+  Description: Synthetic plugin for parser tests.
+  Source: two-parts@example-marketplace
+
+Component inventory
+  Skills (2)  alpha-skill, beta-skill
+  Agents (1)  gamma-agent
+  Hooks (4)  SessionStart, SubagentStart, UserPromptSubmit, SessionEnd  (harness-only — no model context cost)
+  MCP servers (0)
+  LSP servers (0)
+
+Projected token cost
+  Always-on:   ~1,991 tok   added to every session
+
+Per-component (rounded)
+  component                always-on  on-invoke
+  alpha-skill                    ~90      ~1.3k
+  beta-skill                     ~80      ~1.7k
+  gamma-agent                   ~120       ~410
+
+  On-invoke cost is paid each time a skill or agent fires.

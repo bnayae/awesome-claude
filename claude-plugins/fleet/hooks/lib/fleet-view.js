@@ -375,9 +375,9 @@ var AVATARS = {
   "docs-writer": "\u{1F4DD}"
 };
 var REPO_COLOURS = ["#c4a7ff", "#7ee0c8", "#f4d35e", "#8ab4f8", "#f28b82", "#a8dab5", "#fdcfe8", "#fbbc04"];
-function hash(text) {
+function hash(text2) {
   let h = 0;
-  for (const ch of text) h = h * 31 + (ch.codePointAt(0) ?? 0) >>> 0;
+  for (const ch of text2) h = h * 31 + (ch.codePointAt(0) ?? 0) >>> 0;
   return h;
 }
 function avatarFor(agent) {
@@ -569,10 +569,55 @@ function modView(snapshot, ui, nowMs) {
   const badgeLine = `agents | ${String(c.running)} running | ${String(c.shipped)} shipped${c.failed > 0 ? ` | ${String(c.failed)} \u2715` : ""}`;
   return { needsYou: view.needsYou, ribbons: view.groups.flatMap((g) => g.ribbons), counts: c, badge, badgeLine };
 }
+
+// ../../packages/model/src/usage.ts
+var USAGE_KEEP_DAYS = 35;
+var MCP_PREFIX = "mcp__";
+function text(input, key) {
+  const value = input[key];
+  return typeof value === "string" && value !== "" ? value : null;
+}
+function usageKeyOf(toolName, input) {
+  if (toolName === "Skill") {
+    const skill = text(input, "skill");
+    return skill === null ? null : `skill:${skill}`;
+  }
+  if (toolName === "Agent" || toolName === "Task") {
+    const type = text(input, "subagent_type");
+    return type === null ? null : `agent:${type}`;
+  }
+  if (toolName.startsWith(MCP_PREFIX)) {
+    const rest = toolName.slice(MCP_PREFIX.length);
+    const end2 = rest.indexOf("__");
+    return end2 > 0 ? `mcp:${rest.slice(0, end2)}` : null;
+  }
+  return null;
+}
+function addUsage(days, day, key) {
+  const today = days[day] ?? {};
+  const merged = { ...days, [day]: { ...today, [key]: (today[key] ?? 0) + 1 } };
+  const keep = new Set(Object.keys(merged).sort().slice(-USAGE_KEEP_DAYS));
+  return Object.fromEntries(Object.entries(merged).filter(([k]) => keep.has(k)));
+}
+function parseUsageDays(value) {
+  const days = {};
+  if (!isRecord(value)) return days;
+  for (const [day, entry] of Object.entries(value)) {
+    if (!isRecord(entry)) continue;
+    const counts = {};
+    for (const [key, count] of Object.entries(entry)) {
+      if (typeof count === "number" && Number.isInteger(count) && count >= 0) counts[key] = count;
+    }
+    days[day] = counts;
+  }
+  return days;
+}
 export {
   DEFAULT_STATE_SETTINGS,
   EMPTY_FLEET,
   ORDERS,
+  USAGE_KEEP_DAYS,
+  addUsage,
   applyAgentsPoll,
   applyHookEvent,
   avatarFor,
@@ -592,8 +637,10 @@ export {
   parseDayStats,
   parseDays,
   parseHookEvent,
+  parseUsageDays,
   pruneStale,
   str,
   streak,
-  summarizeTool
+  summarizeTool,
+  usageKeyOf
 };

@@ -2,11 +2,12 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, listAgents, listPlugins, type Exec, type SetupState } from '@fleet/claude-cli';
 import { resolvePlace, type GitRun } from '@fleet/git';
-import { applyAgentsPoll, applyHookEvent, dayKey, EMPTY_FLEET, isRecord, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, type FleetState, type HookEvent, type Place } from '@fleet/model';
+import { addUsage, applyAgentsPoll, applyHookEvent, dayKey, EMPTY_FLEET, isRecord, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type FleetState, type HookEvent, type Place, type UsageDays } from '@fleet/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { loadHistory, saveHistory } from './history-store.js';
 import { loadStats, saveStats } from './stats-store.js';
+import { loadUsage, saveUsage } from './usage-store.js';
 import { rawText } from './ws-text.js';
 import { parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, verifiedHealth, type Behavior, type ClientRole, type ServerMessage } from './protocol.js';
 
@@ -158,6 +159,27 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }
     }, options.statsDebounceMs ?? 2_000);
   };
+  // How often skills, subagents and MCP servers were used, for the context catalog (M5).
+  const storedUsage = loadUsage(options.home, log);
+  let usage: UsageDays = storedUsage.days;
+  let usageTimer: ReturnType<typeof setTimeout> | undefined;
+  const writeUsage = (): void => {
+    usageTimer = undefined;
+    if (!storedUsage.writable) return;
+    try {
+      saveUsage(options.home, usage);
+    } catch (error) {
+      log(`could not write the usage file: ${String(error)}`);
+    }
+  };
+  const countUsage = (event: HookEvent): void => {
+    if (event.event !== 'PreToolUse') return;
+    const key = usageKeyOf(event.toolName, event.toolInput);
+    if (key === null) return;
+    usage = addUsage(usage, dayKey(now()), key);
+    clearTimeout(usageTimer);
+    usageTimer = setTimeout(writeUsage, options.statsDebounceMs ?? 2_000);
+  };
   let setup: SetupState | null = null;
   const clients = new Map<WebSocket, ClientRole>();
   const pending = new Map<string, (behavior: Behavior | undefined) => void>();
@@ -182,6 +204,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     broadcast({ type: 'state', state });
   };
   const emit = (event: HookEvent): void => {
+    countUsage(event);
     update(applyHookEvent(state, event, now(), resolve));
   };
 
@@ -253,6 +276,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (req.method === 'GET' && route === '/snapshot') {
         // For pull clients such as the mod, which has no WebSocket (M4).
         send(res, 200, { protocol: PROTOCOL_VERSION, state, setup, days });
+        return;
+      }
+      if (req.method === 'GET' && route === '/usage') {
+        send(res, 200, { protocol: PROTOCOL_VERSION, days: usage });
         return;
       }
       if (req.method === 'GET' && route === '/health') {
@@ -424,6 +451,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (historyTimer !== undefined) {
         clearTimeout(historyTimer);
         writeHistory();
+      }
+      if (usageTimer !== undefined) {
+        clearTimeout(usageTimer);
+        writeUsage();
       }
       // Write pending stats now: the debounce timer would die with the process.
       if (statsTimer !== undefined) {

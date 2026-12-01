@@ -1,0 +1,183 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { isRecord, type JsonRecord } from '@fleet/model';
+import type { McpEntry, OwnItem, ScopeName, ScopeSettings } from './types.js';
+
+const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [] };
+const AGENT_DENY = /^Agent\((.+)\)$/;
+const CLAUDE_AI_CONNECTOR = 'claude.ai ';
+
+export function settingsPath(home: string, repo: string, scope: ScopeName): string {
+  if (scope === 'user') return join(home, '.claude', 'settings.json');
+  return join(repo, '.claude', scope === 'project' ? 'settings.json' : 'settings.local.json');
+}
+
+/** Missing file gives undefined. Any other read error (such as EACCES) gives the Error. */
+function readText(path: string): string | Error | undefined {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch (e) {
+    if (e instanceof Error && 'code' in e && e.code === 'ENOENT') return undefined;
+    return e instanceof Error ? e : new Error(String(e));
+  }
+}
+
+/** Reads a JSON object. A missing file gives undefined; a file that does not parse to an object gives an Error. */
+function readJsonObject(path: string): JsonRecord | Error | undefined {
+  const text = readText(path);
+  if (text === undefined || text instanceof Error) return text;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isRecord(parsed) ? parsed : new Error(`${path} is not a JSON object`);
+  } catch (e) {
+    return e instanceof Error ? e : new Error(String(e));
+  }
+}
+
+function pick<T>(source: unknown, keep: (value: unknown) => value is T): Record<string, T> {
+  const out: Record<string, T> = {};
+  if (!isRecord(source)) return out;
+  for (const [key, value] of Object.entries(source)) if (keep(value)) out[key] = value;
+  return out;
+}
+
+const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
+const isString = (v: unknown): v is string => typeof v === 'string';
+
+function readOne(path: string): ScopeSettings {
+  const json = readJsonObject(path);
+  if (json === undefined) return EMPTY;
+  if (json instanceof Error) return { ...EMPTY, error: json.message };
+  const permissions = json['permissions'];
+  const deny = isRecord(permissions) && Array.isArray(permissions['deny']) ? permissions['deny'] : [];
+  const deniedAgents: string[] = [];
+  for (const entry of deny) {
+    const name = typeof entry === 'string' ? AGENT_DENY.exec(entry)?.[1] : undefined;
+    if (name !== undefined) deniedAgents.push(name);
+  }
+  return { enabledPlugins: pick(json['enabledPlugins'], isBool), skillOverrides: pick(json['skillOverrides'], isString), deniedAgents };
+}
+
+/** Reads the three settings files. Never throws. No repo gives null for project and local. */
+export function readScopeSettings(home: string, repo: string | null): Record<ScopeName, ScopeSettings | null> {
+  return {
+    user: readOne(settingsPath(home, '', 'user')),
+    project: repo === null ? null : readOne(settingsPath(home, repo, 'project')),
+    local: repo === null ? null : readOne(settingsPath(home, repo, 'local')),
+  };
+}
+
+/** Folds a `>` block: lines join with spaces, a blank line becomes a newline. */
+function fold(body: readonly string[]): string {
+  let text = '';
+  for (const line of body) {
+    if (line === '') text += '\n';
+    else text += text === '' || text.endsWith('\n') ? line : ` ${line}`;
+  }
+  return text;
+}
+
+/** Reads `key: value` lines between the leading `---` lines. No YAML: quotes are stripped and `|` or `>` blocks are read. */
+function frontmatter(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const lines = text.split(/\r?\n/);
+  if (lines[0]?.trim() !== '---') return out;
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i] ?? '';
+    if (line.trim() === '---') break;
+    const match = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(line);
+    const key = match?.[1];
+    const raw = match?.[2]?.trim();
+    if (key === undefined || raw === undefined) continue;
+    const block = /^([|>])[+-]?$/.exec(raw)?.[1];
+    if (block === undefined) {
+      out[key] = /^(["']).*\1$/.test(raw) && raw.length >= 2 ? raw.slice(1, -1) : raw;
+      continue;
+    }
+    const body: string[] = [];
+    while (i + 1 < lines.length && (/^\s+\S/.test(lines[i + 1] ?? '') || (lines[i + 1] ?? '').trim() === '')) {
+      i++;
+      body.push((lines[i] ?? '').trim());
+    }
+    while (body.length > 0 && body[body.length - 1] === '') body.pop();
+    out[key] = block === '|' ? body.join('\n') : fold(body);
+  }
+  return out;
+}
+
+function listDir(path: string): string[] {
+  try {
+    return readdirSync(path).sort();
+  } catch {
+    return [];
+  }
+}
+
+function item(file: string, fallbackName: string, scope: OwnItem['scope']): OwnItem | undefined {
+  const text = readText(file);
+  if (typeof text !== 'string') return undefined;
+  const meta = frontmatter(text);
+  const name = meta['name'];
+  return { name: name === undefined || name === '' ? fallbackName : name, description: meta['description'] ?? '', scope, path: file };
+}
+
+function roots(home: string, repo: string | null): [OwnItem['scope'], string][] {
+  return repo === null ? [['user', join(home, '.claude')]] : [['user', join(home, '.claude')], ['project', join(repo, '.claude')]];
+}
+
+export function listOwnSkills(home: string, repo: string | null): OwnItem[] {
+  const out: OwnItem[] = [];
+  for (const [scope, base] of roots(home, repo)) {
+    for (const folder of listDir(join(base, 'skills'))) {
+      const found = item(join(base, 'skills', folder, 'SKILL.md'), folder, scope);
+      if (found !== undefined) out.push(found);
+    }
+  }
+  return out;
+}
+
+export function listOwnAgents(home: string, repo: string | null): OwnItem[] {
+  const out: OwnItem[] = [];
+  for (const [scope, base] of roots(home, repo)) {
+    for (const file of listDir(join(base, 'agents'))) {
+      if (!file.endsWith('.md')) continue;
+      const found = item(join(base, 'agents', file), file.slice(0, -3), scope);
+      if (found !== undefined) out.push(found);
+    }
+  }
+  return out;
+}
+
+function serverNames(source: unknown): string[] {
+  return isRecord(source) ? Object.keys(source) : [];
+}
+
+function claudeJsonProject(home: string, repo: string | null): { user: JsonRecord | undefined; project: JsonRecord | undefined } {
+  const json = readJsonObject(join(home, '.claude.json'));
+  if (json === undefined || json instanceof Error) return { user: undefined, project: undefined };
+  const projects = json['projects'];
+  const entry = repo !== null && isRecord(projects) && Object.hasOwn(projects, repo) ? projects[repo] : undefined;
+  return { user: json, project: isRecord(entry) ? entry : undefined };
+}
+
+/** Server names turned off for this repository: own names as written, plugin servers as `plugin:<plugin>:<server>`. */
+export function disabledMcp(home: string, repo: string | null): readonly string[] {
+  const list = claudeJsonProject(home, repo).project?.['disabledMcpServers'];
+  if (!Array.isArray(list)) return [];
+  return list.filter(isString).filter((n) => !n.startsWith(CLAUDE_AI_CONNECTOR));
+}
+
+/** Own MCP servers: user and local from ~/.claude.json, project from <repo>/.mcp.json. */
+export function listOwnMcp(home: string, repo: string | null): McpEntry[] {
+  const { user, project } = claudeJsonProject(home, repo);
+  const off = new Set(disabledMcp(home, repo));
+  const out: McpEntry[] = serverNames(user?.['mcpServers']).map((name) => ({ name, scope: 'user', disabled: off.has(name) }));
+  for (const name of serverNames(project?.['mcpServers'])) out.push({ name, scope: 'local', disabled: off.has(name) });
+  if (repo !== null) {
+    const file = readJsonObject(join(repo, '.mcp.json'));
+    if (file !== undefined && !(file instanceof Error)) {
+      for (const name of serverNames(file['mcpServers'])) out.push({ name, scope: 'project', disabled: off.has(name) });
+    }
+  }
+  return out;
+}

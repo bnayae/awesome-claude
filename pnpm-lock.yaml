@@ -231,6 +231,45 @@ importers:
         specifier: workspace:*
         version: link:../../packages/fleet-service
 
+  extensions/claude-context:
+    devDependencies:
+      '@fleet/claude-cli':
+        specifier: workspace:*
+        version: link:../../packages/claude-cli
+      '@fleet/context-model':
+        specifier: workspace:*
+        version: link:../../packages/context-model
+      '@fleet/fleet-service':
+        specifier: workspace:*
+        version: link:../../packages/fleet-service
+      '@fleet/model':
+        specifier: workspace:*
+        version: link:../../packages/model
+      '@fleet/webview-context':
+        specifier: workspace:*
+        version: link:../../packages/webview-context
+      '@types/mocha':
+        specifier: 10.0.10
+        version: 10.0.10
+      '@types/node':
+        specifier: 26.6.10
+        version: 26.6.10
+      '@types/vscode':
+        specifier: 1.146.0
+        version: 1.146.0
+      '@vscode/test-cli':
+        specifier: 0.0.15
+        version: 0.0.15
+      '@vscode/test-electron':
+        specifier: 3.1.0
+        version: 3.1.0(supports-color@8.1.1)
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
   extensions/claude-fleet:
     devDependencies:
       '@fleet/api':
@@ -309,6 +348,12 @@ importers:
         specifier: workspace:*
         version: link:../model
 
+  packages/context-model:
+    dependencies:
+      '@fleet/claude-cli':
+        specifier: workspace:*
+        version: link:../claude-cli
+
   packages/fleet-service:
     dependencies:
       '@fleet/claude-cli':
@@ -344,6 +389,25 @@ importers:
 
   packages/webview-agent-view:
     dependencies:
+      '@fleet/model':
+        specifier: workspace:*
+        version: link:../model
+      lit:
+        specifier: 3.3.3
+        version: 3.3.3
+    devDependencies:
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
+      vite:
+        specifier: 8.3.8
+        version: 8.3.8(@types/node@26.6.10)(esbuild@0.28.2)
+
+  packages/webview-context:
+    dependencies:
+      '@fleet/context-model':
+        specifier: workspace:*
+        version: link:../context-model
       '@fleet/model':
         specifier: workspace:*
         version: link:../model

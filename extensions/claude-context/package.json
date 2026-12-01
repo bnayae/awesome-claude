@@ -1,0 +1,58 @@
+{
+  "name": "claude-context",
+  "displayName": "Context (working name)",
+  "description": "See every plugin, skill, subagent and MCP server Claude Code can use, and which ones are on.",
+  "publisher": "fleet-placeholder",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.148.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onCommand:context.open"
+  ],
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "pretest": "tsc -b tsconfig.test.json && node esbuild.mjs",
+    "test": "vscode-test"
+  },
+  "devDependencies": {
+    "@fleet/claude-cli": "workspace:*",
+    "@fleet/context-model": "workspace:*",
+    "@fleet/fleet-service": "workspace:*",
+    "@fleet/model": "workspace:*",
+    "@fleet/webview-context": "workspace:*",
+    "@types/mocha": "10.0.10",
+    "@types/node": "26.6.10",
+    "@types/vscode": "1.146.0",
+    "@vscode/test-cli": "0.0.15",
+    "@vscode/test-electron": "3.1.0",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "context.open",
+        "title": "Open catalog",
+        "category": "Context"
+      },
+      {
+        "command": "context.refresh",
+        "title": "Refresh",
+        "category": "Context"
+      }
+    ]
+  },
+  "fleet": {
+    "vsixRequires": [
+      "extension/dist/webview/context.js"
+    ]
+  }
+}
