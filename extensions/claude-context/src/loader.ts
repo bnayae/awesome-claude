@@ -50,6 +50,8 @@ export interface LoadDeps {
   readonly now: () => number;
   readonly favorites: readonly string[];
   readonly availableCache?: AvailableCache;
+  /** Failed details by `id@version`, kept in memory so reloads do not run them again. Refresh clears it. */
+  readonly failedDetails?: Map<string, Error>;
   /** Skips the 24 h rule: Refresh. */
   readonly forceRefresh?: boolean;
   /** Called with the first result (before details) and again as each plugin's details arrive. */
@@ -153,8 +155,9 @@ export async function load(deps: LoadDeps): Promise<LoadResult> {
   const details: Record<string, PluginDetails | Error> = {};
   const rows = firstRows(installed);
   const misses: InstalledPlugin[] = [];
+  if (deps.forceRefresh === true) deps.failedDetails?.clear();
   for (const row of rows) {
-    const hit = deps.cache.get(detailsKey(row));
+    const hit = deps.cache.get(detailsKey(row)) ?? deps.failedDetails?.get(detailsKey(row));
     if (hit === undefined) misses.push(row);
     else details[row.id] = hit;
   }
@@ -175,7 +178,8 @@ export async function load(deps: LoadDeps): Promise<LoadResult> {
   if (misses.length > 0) deps.onProgress?.(first);
   await pool(misses, DETAILS_AT_ONCE, async (row) => {
     const found = await pluginDetails(deps.exec, row.id, cwd);
-    if (!(found instanceof Error)) deps.cache.set(detailsKey(row), found);
+    if (found instanceof Error) deps.failedDetails?.set(detailsKey(row), found);
+    else deps.cache.set(detailsKey(row), found);
     details[row.id] = found;
     deps.onProgress?.(result());
   });

@@ -309,6 +309,14 @@ describe('catalog view', () => {
     expect(q('.detail')).toBeNull();
   });
 
+  test('failed details: the cost cell and the expanded line say so', async () => {
+    const broken = unit({ id: 'plugin:broken@mk', kind: 'plugin', name: 'broken', marketplace: 'mk', detailsError: true });
+    await show(dataMsg({ units: [broken] }));
+    expect(text('.row .cost')).toBe('details unavailable');
+    await click('.row[data-id="plugin:broken@mk"] .l1');
+    expect(text('.detail')).toContain('Parts unavailable: details failed');
+  });
+
   test('expanded line says what is missing', async () => {
     await show(dataMsg({ units: [codeReview] }));
     await click('[data-chip="state:not-installed"]');

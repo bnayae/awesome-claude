@@ -142,7 +142,14 @@ describe('buildUnits', () => {
     const id = 'superpowers@claude-plugins-official';
     const units = buildUnits(sources({ installed: [row()], details: { [id]: new Error('boom') } }), 'per-entry');
     expect(find(units, 'plugin:' + id).cost).toBeUndefined();
+    expect(find(units, 'plugin:' + id).detailsError).toBe(true);
     expect(units.filter((u) => u.kind !== 'plugin')).toEqual([]);
+  });
+
+  it('a plugin with details, or still waiting for them, has no detailsError', () => {
+    const id = 'superpowers@claude-plugins-official';
+    expect(find(buildUnits(sources({ installed: [row()], details: { [id]: DETAILS } }), 'per-entry'), 'plugin:' + id).detailsError).toBeUndefined();
+    expect(find(buildUnits(sources({ installed: [row()] }), 'per-entry'), 'plugin:' + id).detailsError).toBeUndefined();
   });
 
   it('skillOverrides name-only shows locked segment', () => {

@@ -398,7 +398,7 @@ export class CatalogView extends LitElement {
           <span class="sp"></span>
           <span class="metric">${row.metric}</span>
         </span>
-        <span class="cost">${u.cost !== undefined ? formatTokens(u.cost) : u.installed ? '—' : ''}</span>
+        <span class="cost">${u.cost !== undefined ? formatTokens(u.cost) : u.detailsError === true ? 'details unavailable' : u.installed ? '—' : ''}</span>
         ${this.renderControl(u, stop)}
       </div>
       ${this.pending?.unitId === u.id ? this.renderConfirm(u, this.pending) : nothing}
@@ -467,6 +467,7 @@ export class CatalogView extends LitElement {
     return html`<div class="detail">
       <div class="desc">${u.description === '' ? 'No description.' : u.description}</div>
       ${u.kind === 'plugin' && !u.installed ? html`<div class="via">Parts are listed after install.</div>` : nothing}
+      ${u.detailsError === true ? html`<div class="via">Parts unavailable: details failed</div>` : nothing}
       ${u.installed && setScopes.length + SCOPES.filter((s) => u.segments[s] !== undefined).length > 0
         ? html`<h5>Scopes · ${this.repo ?? 'no repository'}</h5>
             <table class="scopes">${SCOPES.filter((s) => u.segments[s] !== undefined).map((s) => html`<tr><td>${LETTER[s]} ${s}</td><td>${SCOPE_FILE[s]}</td><td>${u.segments[s]}</td></tr>`)}</table>`

@@ -105,6 +105,7 @@ function parseUnit(value: unknown): Unit | null {
   const marketplace = str(value, 'marketplace');
   const readOnlyReason = str(value, 'readOnlyReason');
   const cost = num(value, 'cost');
+  const detailsError = bool(value, 'detailsError');
   const installCount = num(value, 'installCount');
   const addedAt = str(value, 'addedAt');
   return {
@@ -122,6 +123,7 @@ function parseUnit(value: unknown): Unit | null {
     ...(marketplace === undefined ? {} : { marketplace }),
     ...(readOnlyReason === undefined ? {} : { readOnlyReason }),
     ...(cost === undefined ? {} : { cost }),
+    ...(detailsError === undefined ? {} : { detailsError }),
     ...(installCount === undefined ? {} : { installCount }),
     ...(addedAt === undefined ? {} : { addedAt }),
   };

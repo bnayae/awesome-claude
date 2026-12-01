@@ -63,6 +63,8 @@ export class CatalogPanel implements vscode.Disposable {
   private readonly writes = new WriteTracker();
   /** The places this host computed per unit for the open Clear lists. A clear may only pick from these. */
   private readonly clearable = new ClearablePlaces();
+  /** Failed plugin details for this session, by `id@version`. Refresh clears it. */
+  private readonly failedDetails = new Map<string, Error>();
 
   /** The newest data message, for tests. */
   get lastData(): DataMessage | undefined {
@@ -117,6 +119,7 @@ export class CatalogPanel implements vscode.Disposable {
         home: this.deps.home,
         repo,
         cache: store.detailsCache(),
+        failedDetails: this.failedDetails,
         availableCache: store.availableCache(),
         now,
         favorites: store.favorites(),

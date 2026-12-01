@@ -112,6 +112,26 @@ describe('load', () => {
     expect(unitIds(second)).toContain('skill:agent-sdk-dev/new-sdk-app');
   });
 
+  it('failed details are kept in memory per id@version until Refresh', async () => {
+    const calls: Call[] = [];
+    const failing: Exec = (file, args, options) => {
+      if (args[1] !== 'details') return fakeExec([])(file, args, options);
+      calls.push({ args, options });
+      return Promise.resolve({ stdout: 'garbage' });
+    };
+    const failedDetails = new Map<string, Error>();
+    const cache = new MapCache();
+    const first = await load(deps(failing, { cache, failedDetails }));
+    expect(first.units.find((u) => u.id === `plugin:${ID}`)?.detailsError).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(cache.map.size).toBe(0);
+    const second = await load(deps(failing, { cache, failedDetails }));
+    expect(calls).toHaveLength(1);
+    expect(second.units.find((u) => u.id === `plugin:${ID}`)?.detailsError).toBe(true);
+    await load(deps(failing, { cache, failedDetails, forceRefresh: true }));
+    expect(calls).toHaveLength(2);
+  });
+
   it('posts a first result before details arrive', async () => {
     const seen: string[][] = [];
     const final = await load(deps(fakeExec([]), { onProgress: (r) => seen.push(unitIds(r)) }));
