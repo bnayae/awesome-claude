@@ -23,7 +23,7 @@ suite('public API', function () {
   let api: ApiLike;
 
   suiteSetup(async () => {
-    const exports: unknown = await vscode.extensions.getExtension('fleet-placeholder.claude-fleet')?.activate();
+    const exports: unknown = await vscode.extensions.getExtension('BnayaEshet.claude-fleet')?.activate();
     assert.ok(isApi(exports), 'activate() returns the API');
     api = exports;
     api._test.addAgent('api-1');

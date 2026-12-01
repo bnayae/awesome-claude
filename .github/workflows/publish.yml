@@ -1,0 +1,92 @@
+name: Publish
+
+# A v* tag (for example v0.1.0) builds, checks and packages both extensions, attaches the VSIX files
+# to a GitHub pre-release, and publishes them to the VS Code Marketplace as pre-releases.
+#
+# The Marketplace trusts this file by name: publisher BnayaEshet has a Trusted Publishing policy for
+# bnayae/awesome-claude, workflow publish.yml, environment marketplace. There is no token to store.
+# Renaming this file or the environment breaks publishing until the policy is changed to match.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # The sandbox test creates git commits; do not depend on runner git config.
+      GIT_AUTHOR_NAME: Fleet CI
+      GIT_AUTHOR_EMAIL: ci@fleet.invalid
+      GIT_COMMITTER_NAME: Fleet CI
+      GIT_COMMITTER_EMAIL: ci@fleet.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: The tag names the version both extensions carry
+        run: node scripts/release-check.ts "$GITHUB_REF_NAME"
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test
+      - name: Generated plugin files are up to date
+        run: git diff --exit-code -- claude-plugins/fleet/bin claude-plugins/fleet/hooks/lib
+      - name: Extension tests (virtual display)
+        run: xvfb-run -a pnpm test:ext
+      # vsce publish --pre-release refuses a VSIX that was not packaged as a pre-release.
+      - run: pnpm package --pre-release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          # example-addon is packaged too, but it is a template and is never published.
+          path: |
+            dist/claude-fleet-*.vsix
+            dist/claude-context-*.vsix
+          if-no-files-found: error
+
+  github-release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsix
+          path: dist
+      - name: Attach the VSIX files to a GitHub pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.vsix --repo "$GITHUB_REPOSITORY" --prerelease --generate-notes --title "$GITHUB_REF_NAME"
+
+  marketplace:
+    needs: build
+    runs-on: ubuntu-latest
+    # The environment is the human gate: its required reviewer approves each publish.
+    environment: marketplace
+    permissions:
+      contents: read
+      # Trusted Publishing: vsce exchanges this job's GitHub OIDC token with the Marketplace.
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsix
+          path: dist
+      - name: Publish to the VS Code Marketplace (pre-release)
+        run: npx --yes @vscode/vsce@4.1.1 publish --oidc --pre-release --packagePath dist/claude-fleet-*.vsix dist/claude-context-*.vsix

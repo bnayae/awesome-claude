@@ -1,16 +1,40 @@
 {
   "name": "claude-fleet",
-  "displayName": "Fleet (working name)",
-  "description": "See every running Claude Code agent across your repositories and worktrees.",
-  "publisher": "fleet-placeholder",
-  "version": "0.0.1",
-  "private": true,
+  "displayName": "Fleet for Claude Code",
+  "description": "See every running Claude Code agent across your repositories and worktrees, and know at once when one needs you.",
+  "publisher": "BnayaEshet",
+  "version": "0.1.0",
   "license": "MIT",
+  "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#f3f3f3",
+    "theme": "light"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bnayae/awesome-claude.git",
+    "directory": "extensions/claude-fleet"
+  },
+  "homepage": "https://github.com/bnayae/awesome-claude#readme",
+  "bugs": {
+    "url": "https://github.com/bnayae/awesome-claude/issues"
+  },
   "engines": {
     "vscode": "^1.148.0"
   },
   "categories": [
-    "Other"
+    "AI",
+    "Visualization"
+  ],
+  "keywords": [
+    "claude",
+    "claude code",
+    "anthropic",
+    "agents",
+    "ai agents",
+    "worktrees",
+    "sessions",
+    "dashboard"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
@@ -128,7 +152,7 @@
       "properties": {
         "fleet.marketplaceSource": {
           "type": "string",
-          "default": "bnayae/claude-for-vs-code",
+          "default": "bnayae/awesome-claude",
           "description": "Where \"Fleet: Check setup\" adds the Fleet plugin marketplace from: a GitHub owner/repo, a git URL, or a local folder.",
           "scope": "machine"
         },
@@ -136,7 +160,7 @@
           "type": "number",
           "default": 25,
           "minimum": 5,
-          "description": "An agent with no step for this many seconds shows as quiet (\u23f8)."
+          "description": "An agent with no step for this many seconds shows as quiet (⏸)."
         },
         "fleet.experimental.answerFromView": {
           "type": "boolean",

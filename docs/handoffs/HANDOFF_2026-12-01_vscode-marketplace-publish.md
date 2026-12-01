@@ -1,5 +1,20 @@
 # Handoff: publish the VS Code extensions to the Marketplace
 
+## Status (2026-12-01, later the same day): Part 1 and Part 2 are done, with these changes
+
+The plan below is kept as written. These decisions replaced parts of it:
+
+| Planned | Done instead |
+|---|---|
+| New publisher `bnaya-eshet` | The owner's existing publisher `BnayaEshet`. IDs: `BnayaEshet.claude-fleet`, `BnayaEshet.claude-context`. |
+| Azure DevOps PAT stored as `VSCE_PAT` (steps 3-5) | Marketplace Trusted Publishing, no token. Policy `awesome-claude`: repo `bnayae/awesome-claude`, workflow `publish.yml`, environment `marketplace`. |
+| Repository `bnayae/claude-for-vs-code` (private) | Renamed to `bnayae/awesome-claude` (public). |
+| `.github/workflows/release.yml` | `.github/workflows/publish.yml`; the policy names that file. |
+| Open VSX (step 6) | Not set up yet. |
+| Screenshots (Part 2, step 6) | Still an owner check. |
+
+The GitHub environment `marketplace` has the owner as required reviewer and accepts only `v*` tags. To release: tag `v<version>` on main, push the tag, approve the `marketplace` job. `scripts/release-check.ts` stops a tag that doesn't match both extension versions.
+
 Date: 2026-12-01. Repository: `bnayae/claude-for-vs-code` (private, GitHub). Branch: `main` at `dd773f8` (M5 merged, CI green on ubuntu and macOS).
 
 ## Goal

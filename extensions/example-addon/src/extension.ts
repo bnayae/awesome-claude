@@ -5,7 +5,7 @@
 import type { FleetApi } from '@fleet/api';
 import * as vscode from 'vscode';
 
-const FLEET_ID = 'fleet-placeholder.claude-fleet';
+const FLEET_ID = 'BnayaEshet.claude-fleet';
 /** The Fleet API version this add-on was written for. */
 const API_VERSION = 1;
 

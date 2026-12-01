@@ -2,7 +2,7 @@ import { computeSetup, execFileRunner, listPlugins, setupCommands, type PartStat
 import * as vscode from 'vscode';
 
 const PLUGIN_VERSION = '0.0.1';
-const DEFAULT_SOURCE = 'bnayae/claude-for-vs-code';
+const DEFAULT_SOURCE = 'bnayae/awesome-claude';
 
 /** POSIX shell quoting for the setup terminal. Windows support comes later (spec 3). */
 function shellQuote(arg: string): string {

@@ -9,7 +9,7 @@ Reports every Claude Code session on this machine to the local Fleet service. Wi
 From a clone of this repository:
 
 ```sh
-claude plugin marketplace add /path/to/claude-for-vs-code
+claude plugin marketplace add /path/to/awesome-claude
 claude plugin install fleet@fleet-local
 ```
 

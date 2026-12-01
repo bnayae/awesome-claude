@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 
 suite('activation', () => {
   test('extension is present and activates', async () => {
-    const ext = vscode.extensions.getExtension('fleet-placeholder.claude-fleet');
+    const ext = vscode.extensions.getExtension('BnayaEshet.claude-fleet');
     assert.ok(ext, 'extension not found');
     await ext.activate();
     assert.strictEqual(ext.isActive, true);

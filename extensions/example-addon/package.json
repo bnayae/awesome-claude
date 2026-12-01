@@ -13,7 +13,7 @@
     "Other"
   ],
   "extensionDependencies": [
-    "fleet-placeholder.claude-fleet"
+    "BnayaEshet.claude-fleet"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [

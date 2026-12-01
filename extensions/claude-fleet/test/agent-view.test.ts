@@ -54,7 +54,7 @@ suite('agent view', function () {
   let api: TestApi;
 
   suiteSetup(async () => {
-    const ext = vscode.extensions.getExtension('fleet-placeholder.claude-fleet');
+    const ext = vscode.extensions.getExtension('BnayaEshet.claude-fleet');
     const exports: unknown = await ext?.activate();
     const probe = probeOf(exports);
     assert.ok(isTestApi(probe), 'activate() returns the status bar probe under _test');
@@ -81,12 +81,12 @@ suite('agent view', function () {
 
   test('the /agents link opens the view', async () => {
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    await vscode.env.openExternal(vscode.Uri.parse(`${vscode.env.uriScheme}://fleet-placeholder.claude-fleet/agents`));
+    await vscode.env.openExternal(vscode.Uri.parse(`${vscode.env.uriScheme}://BnayaEshet.claude-fleet/agents`));
     await until(() => tabs().includes('Agents'), 5_000, 'Agents tab from URI');
   });
 
   test('no default letter keys: VS Code would run them while typing in the view', () => {
-    const manifest: unknown = vscode.extensions.getExtension('fleet-placeholder.claude-fleet')?.packageJSON;
+    const manifest: unknown = vscode.extensions.getExtension('BnayaEshet.claude-fleet')?.packageJSON;
     assert.ok(!JSON.stringify(manifest).includes('"keybindings"'), 'the manifest must not bind fleet.view.* keys');
   });
 

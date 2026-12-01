@@ -1,16 +1,40 @@
 {
   "name": "claude-context",
-  "displayName": "Context (working name)",
+  "displayName": "Context for Claude Code",
   "description": "See every plugin, skill, subagent and MCP server Claude Code can use, and which ones are on.",
-  "publisher": "fleet-placeholder",
-  "version": "0.0.1",
-  "private": true,
+  "publisher": "BnayaEshet",
+  "version": "0.1.0",
   "license": "MIT",
+  "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#f3f3f3",
+    "theme": "light"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bnayae/awesome-claude.git",
+    "directory": "extensions/claude-context"
+  },
+  "homepage": "https://github.com/bnayae/awesome-claude#readme",
+  "bugs": {
+    "url": "https://github.com/bnayae/awesome-claude/issues"
+  },
   "engines": {
     "vscode": "^1.148.0"
   },
   "categories": [
+    "AI",
     "Other"
+  ],
+  "keywords": [
+    "claude",
+    "claude code",
+    "anthropic",
+    "plugins",
+    "skills",
+    "subagents",
+    "mcp",
+    "catalog"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
