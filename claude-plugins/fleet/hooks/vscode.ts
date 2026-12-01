@@ -4,12 +4,14 @@ import type { EngineInterface } from 'claude-code'
 
 import type { FleetVsCode } from '../types'
 
-export const EXTENSION_ID = 'fleet-placeholder.claude-fleet'
-export const AGENTS_URL = 'vscode://fleet-placeholder.claude-fleet/agents'
+export const EXTENSION_ID = 'BnayaEshet.claude-fleet'
+export const AGENTS_URL = 'vscode://BnayaEshet.claude-fleet/agents'
 const LIMIT_MS = 3_000
+/** An install downloads from the Marketplace; 3 s would report most installs as failed. */
+const INSTALL_LIMIT_MS = 120_000
 
-async function code($: EngineInterface, args: readonly string[]): Promise<{ ok: boolean; stdout: string; stderr: string }> {
-  const result = await $.process.run(['code', ...args], { timeoutMs: LIMIT_MS }).catch(() => null)
+async function code($: EngineInterface, args: readonly string[], timeoutMs = LIMIT_MS): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  const result = await $.process.run(['code', ...args], { timeoutMs }).catch(() => null)
   return result === null ? { ok: false, stdout: '', stderr: '`code` could not run' } : { ok: result.exitCode === 0, stdout: result.stdout, stderr: result.stderr }
 }
 
@@ -18,7 +20,7 @@ export async function detectVsCode($: EngineInterface): Promise<FleetVsCode> {
   const version = await code($, ['--version'])
   if (!version.ok) return { checked: true, code: false, extension: false }
   const list = await code($, ['--list-extensions'])
-  return { checked: true, code: true, extension: list.ok && list.stdout.split(/\r?\n/).some((l) => l.trim().toLowerCase() === EXTENSION_ID) }
+  return { checked: true, code: true, extension: list.ok && list.stdout.split(/\r?\n/).some((l) => l.trim().toLowerCase() === EXTENSION_ID.toLowerCase()) }
 }
 
 /** ⧉: the agent view in a VS Code editor tab (spike S5). Never an anthropic.claude-code URI with prompt=. */
@@ -28,17 +30,11 @@ export async function openEditorTab($: EngineInterface): Promise<void> {
 }
 
 /**
- * Until Fleet is published under a publisher it owns, installing by id could fetch someone else's
- * extension (the placeholder name is not claimed). So the chip installs nothing: it shows the VSIX
- * route. Set this true only together with a real, owned publisher id in EXTENSION_ID.
+ * Installs Fleet by id from the Marketplace. BnayaEshet is a publisher we own, so the id cannot fetch
+ * someone else's extension. Fleet ships on the pre-release channel, and `code` refuses an extension
+ * that has no release version unless asked for the pre-release.
  */
-const PUBLISHED = false
-
 export async function installExtension($: EngineInterface): Promise<void> {
-  if (!PUBLISHED) {
-    $.ui.toast('Fleet for VS Code is not on a marketplace yet. Build it with `pnpm package` in the Fleet repository, then run: code --install-extension dist/claude-fleet-<version>.vsix')
-    return
-  }
-  const r = await code($, ['--install-extension', EXTENSION_ID])
+  const r = await code($, ['--install-extension', EXTENSION_ID, '--pre-release'], INSTALL_LIMIT_MS)
   $.ui.toast(r.ok ? 'Fleet for VS Code is installed. Open it with ⧉.' : `Install failed: ${r.stderr.trim() || 'no answer'}`)
 }

@@ -60,7 +60,7 @@ Fleet's own items are on these registries too: the source `fleet.service`, the o
 Start from [`extensions/example-addon`](extensions/example-addon):
 
 1. Copy the folder and rename the package and the ids.
-2. Keep `"extensionDependencies": ["fleet-placeholder.claude-fleet"]`.
+2. Keep `"extensionDependencies": ["BnayaEshet.claude-fleet"]`.
 3. In `activate`, get the API from Fleet's `activate()` result and check `version === 1` (`API_VERSION` from `@fleet/api`).
 4. Push every `register(...)` result to `context.subscriptions`.
 5. Test with both extension paths in `.vscode-test.mjs` and `skipExtensionDependencies: true`.

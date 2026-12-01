@@ -50,7 +50,7 @@ The extension works alone: it reads `claude agents --json --all`, so it sees you
 | `fleet.streak` | `calendar` | How the streak counts: `calendar` days, or `workdays` (weekends neither break nor add). |
 | `fleet.quietAfterSeconds` | `25` | An agent with no step for this long shows as quiet. |
 | `fleet.experimental.answerFromView` | `false` | Shows **Allow** and **Deny** for permission prompts in the needs-you strip, next to the full request. Claude Code's own dialog keeps working; the first answer wins. Off until it is checked with interactive sessions. |
-| `fleet.marketplaceSource` | `bnayae/claude-for-vs-code` | Where setup adds the plugin marketplace from: GitHub `owner/repo`, a git URL, or a local folder. Only your user settings count, never a workspace's. |
+| `fleet.marketplaceSource` | `bnayae/awesome-claude` | Where setup adds the plugin marketplace from: GitHub `owner/repo`, a git URL, or a local folder. Only your user settings count, never a workspace's. |
 
 ## Commands
 
@@ -67,7 +67,7 @@ The badge card copies a [shields.io](https://shields.io) badge as Markdown, for 
 
 ## Add-ons
 
-Other extensions can add session openers, agent actions, avatars, badge stats, and agent sources through Fleet's API (version 1). Fleet's own Open chat, Stop, and avatars use the same API. See the [example add-on](https://github.com/bnayae/claude-for-vs-code/tree/main/extensions/example-addon).
+Other extensions can add session openers, agent actions, avatars, badge stats, and agent sources through Fleet's API (version 1). Fleet's own Open chat, Stop, and avatars use the same API. See the [example add-on](https://github.com/bnayae/awesome-claude/tree/main/extensions/example-addon).
 
 ## Privacy
 

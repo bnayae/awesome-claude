@@ -27,7 +27,7 @@ async function waitForServiceInfo(timeoutMs: number): Promise<{ port: number; to
 
 suite('fleet service', () => {
   suiteSetup(async () => {
-    await vscode.extensions.getExtension('fleet-placeholder.claude-fleet')?.activate();
+    await vscode.extensions.getExtension('BnayaEshet.claude-fleet')?.activate();
   });
 
   test('activation starts the service', async () => {
@@ -43,12 +43,17 @@ suite('fleet service', () => {
   });
 
   test('a workspace cannot set the plugin marketplace source', () => {
-    const ext = vscode.extensions.getExtension('fleet-placeholder.claude-fleet');
+    const ext = vscode.extensions.getExtension('BnayaEshet.claude-fleet');
     const manifest: unknown = ext?.packageJSON;
     const scope = JSON.stringify(manifest).match(/"fleet\.marketplaceSource":\{[^}]*"scope":"(\w+)"/)?.[1];
     assert.strictEqual(scope, 'machine');
     const untrusted = JSON.stringify(manifest).includes('"restrictedConfigurations":["fleet.marketplaceSource"]');
     assert.ok(untrusted, 'fleet.marketplaceSource must be a restricted configuration');
+  });
+
+  test('the plugin marketplace source defaults to this repository', () => {
+    const value = vscode.workspace.getConfiguration('fleet').inspect<string>('marketplaceSource')?.defaultValue;
+    assert.strictEqual(value, 'bnayae/awesome-claude');
   });
 
   test('show state runs without error', async () => {

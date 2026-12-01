@@ -90,7 +90,7 @@ export function activate(context: vscode.ExtensionContext): FleetApi & { readonl
         AgentViewPanel.open?.key(action);
       }),
     ),
-    // vscode://fleet-placeholder.claude-fleet/agents opens the view (spec 5.3, spike S5).
+    // vscode://BnayaEshet.claude-fleet/agents opens the view (spec 5.3, spike S5).
     vscode.window.registerUriHandler({
       handleUri: (uri) => {
         if (uri.path === '/agents') openView();

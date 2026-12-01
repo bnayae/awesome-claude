@@ -18,7 +18,7 @@ suite('example add-on', function () {
 
   suiteSetup(async () => {
     await vscode.extensions.getExtension('fleet-placeholder.example-addon')?.activate();
-    const exports: unknown = vscode.extensions.getExtension('fleet-placeholder.claude-fleet')?.exports;
+    const exports: unknown = vscode.extensions.getExtension('BnayaEshet.claude-fleet')?.exports;
     assert.ok(isApi(exports), 'Fleet API is available');
     api = exports;
   });

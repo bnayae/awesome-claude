@@ -40,7 +40,7 @@ suite('catalog', function () {
   let probe: Probe;
 
   suiteSetup(async () => {
-    const exports: unknown = await vscode.extensions.getExtension('fleet-placeholder.claude-context')?.activate();
+    const exports: unknown = await vscode.extensions.getExtension('BnayaEshet.claude-context')?.activate();
     const candidate = typeof exports === 'object' && exports !== null && '_test' in exports ? exports._test : undefined;
     assert.ok(isProbe(candidate), 'activate() returns the probe under _test');
     probe = candidate;

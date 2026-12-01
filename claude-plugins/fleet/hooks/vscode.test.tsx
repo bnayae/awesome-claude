@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 
 const PANE = {
   plugin: 'fleet',
@@ -20,7 +21,7 @@ test('detection runs code once per session, even after a reload', async ($, on) 
   on('fs.read', () => { throw new Error('ENOENT') })
   on('process.run', (_, e) => {
     runs.push(e.argv)
-    return { value: e.argv[0] === 'code' && e.argv[1] === '--list-extensions' ? { ...OK, stdout: 'fleet-placeholder.claude-fleet\n' } : OK }
+    return { value: e.argv[0] === 'code' && e.argv[1] === '--list-extensions' ? { ...OK, stdout: 'BnayaEshet.claude-fleet\n' } : OK }
   })
   on('command.register', () => ({ value: { command: 'fleet' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -40,9 +41,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
-  test(`${surface}: VS Code without the extension: the chip explains the VSIX route and installs nothing by id`, async ($, on) => {
-    // The placeholder publisher is not ours on any marketplace: installing by id could fetch someone
-    // else's extension. Until Fleet is published, the chip only shows how to install the VSIX.
+  test(`${surface}: VS Code without the extension: the chip installs the published pre-release by id`, async ($, on) => {
+    // Fleet is published as BnayaEshet.claude-fleet, a publisher we own, on the pre-release channel.
+    // Without --pre-release, `code` refuses an extension that has no release version yet.
     const runs: (readonly string[])[] = []
     const toasts: string[] = []
     on('state.get', paneState({ checked: true, code: true, extension: false }))
@@ -51,8 +52,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ type: 'Button', key: 'open-tab' })).toBeUndefined()
     await ui.press({ key: 'get-extension' })
-    expect(runs).toEqual([])
-    expect(toasts.at(-1)).toMatch(/code --install-extension .*\.vsix/)
+    expect(runs).toEqual([['code', '--install-extension', 'BnayaEshet.claude-fleet', '--pre-release']])
+    expect(toasts.at(-1)).toMatch(/installed/)
     await ui.unmount()
   })
 
@@ -62,7 +63,41 @@ for (const surface of ['terminal', 'desktop'] as const) {
     on('process.run', (_, e) => { runs.push(e.argv); return { value: OK } })
     const ui = await $.ui.mount({ ...PANE, surface })
     await ui.press({ key: 'open-tab' })
-    expect(runs).toEqual([['code', '--open-url', 'vscode://fleet-placeholder.claude-fleet/agents']])
+    expect(runs).toEqual([['code', '--open-url', 'vscode://BnayaEshet.claude-fleet/agents']])
     await ui.unmount()
   })
 }
+
+async function detected($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], listed: string): Promise<unknown> {
+  mock.env(on, { HOME: '/h' })
+  const clock = mock.clock(on, { now: 1_000 })
+  const writes: Record<string, unknown> = {}
+  on('fs.read', () => { throw new Error('ENOENT') })
+  on('process.run', (_, e) => ({ value: e.argv[0] === 'code' && e.argv[1] === '--list-extensions' ? { ...OK, stdout: listed } : OK }))
+  on('command.register', () => ({ value: { command: 'fleet' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('state.set', async (_, e, next) => { writes[e.key] = e.value; return next(e) })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(1)
+  return writes['vscode']
+}
+
+test('detection finds the extension the way `code --list-extensions` prints it, in any case', async ($, on) => {
+  expect(await detected($, on, 'ms-python.python\nBnayaEshet.claude-fleet\n')).toEqual({ checked: true, code: true, extension: true })
+})
+
+test('detection does not take the old placeholder id for Fleet', async ($, on) => {
+  expect(await detected($, on, 'fleet-placeholder.claude-fleet\n')).toEqual({ checked: true, code: true, extension: false })
+})
+
+test('the install gets time to download; the 3 s limit is for detection only', async ($, on) => {
+  const limits: (number | undefined)[] = []
+  on('state.get', paneState({ checked: true, code: true, extension: false }))
+  on('process.run', (_, e) => { limits.push(e.init?.timeoutMs); return { value: OK } })
+  on('ui.toast', () => ({ value: undefined }))
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'get-extension' })
+  expect(limits.length).toBe(1)
+  expect(limits[0]).toBeGreaterThanOrEqual(60_000)
+  await ui.unmount()
+})

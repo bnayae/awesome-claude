@@ -1,14 +1,17 @@
 // pnpm package: production-build each extension, package it as a VSIX in dist/, and check its contents.
+// pnpm package --pre-release: the same, marked as pre-release packages (what publish.yml publishes).
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import yauzl from 'yauzl';
 import { checkBundle, checkVsixEntries } from './lib/vsix-check.ts';
+import { vscePackageArgs } from './lib/vsce-args.ts';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const extensionsRoot = path.join(repoRoot, 'extensions');
 const outDir = path.join(repoRoot, 'dist');
 const vsce = path.join(repoRoot, 'node_modules', '.bin', 'vsce');
+const preRelease = process.argv.includes('--pre-release');
 
 function listEntries(vsixFile: string): Promise<string[]> {
   return new Promise((resolve, reject) => {
@@ -52,8 +55,7 @@ async function packageExtension(dir: string): Promise<boolean> {
   const manifest = readManifest(path.join(dir, 'package.json'));
   const vsixFile = path.join(outDir, `${manifest.name}-${manifest.version}.vsix`);
   execFileSync('node', ['esbuild.mjs', '--production'], { cwd: dir, stdio: 'inherit' });
-  // Workspace dependencies are bundled by esbuild, so vsce must not try to resolve node_modules.
-  execFileSync(vsce, ['package', '--no-dependencies', '--allow-missing-repository', '--out', vsixFile], {
+  execFileSync(vsce, vscePackageArgs(vsixFile, preRelease), {
     cwd: dir,
     stdio: 'inherit',
   });
