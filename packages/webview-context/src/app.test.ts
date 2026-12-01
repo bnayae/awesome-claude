@@ -222,7 +222,9 @@ describe('catalog view', () => {
   });
 
   test('segments disabled without repo', async () => {
-    await show(dataMsg({ repo: null }));
+    // As the host sends it with no repository: only a user segment.
+    const noRepo: Unit[] = [{ ...caveman, segments: { user: 'on' } }, { ...own, segments: { user: 'off' } }, github];
+    await show(dataMsg({ repo: null, units: noRepo }));
     const row = qa('.row').find((r) => r.querySelector('.name')?.textContent.trim() === 'pr');
     const u = row?.querySelector('[data-scope="user"]');
     const p = row?.querySelector('[data-scope="project"]');
@@ -231,9 +233,17 @@ describe('catalog view', () => {
     expect(p?.hasAttribute('disabled')).toBe(true);
     expect(l?.hasAttribute('disabled')).toBe(true);
     expect(p?.getAttribute('title')).toBe('Open a folder to use project and local scopes');
+    expect(l?.getAttribute('title')).toBe('Open a folder to use project and local scopes');
     if (!(p instanceof HTMLElement)) throw new Error('no seg');
     p.click();
     expect(sent.some((m) => m.type === 'toggle')).toBe(false);
+    const plugin = q('.row[data-id="plugin:caveman@mk"]');
+    expect([...(plugin?.querySelectorAll('.st [data-scope]') ?? [])].map((b) => [b.getAttribute('data-scope'), b.hasAttribute('disabled')])).toEqual([['user', false], ['project', true], ['local', true]]);
+  });
+
+  test('without repo, MCP servers get no P or L segments', async () => {
+    await show(dataMsg({ repo: null, units: [{ ...github, segments: {} }] }));
+    expect(qa('.st [data-scope]')).toHaveLength(0);
   });
 
   test('read-only units show disabled segments with the reason as title', async () => {

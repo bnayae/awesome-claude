@@ -418,7 +418,9 @@ export class CatalogView extends LitElement {
     }
     const decides = deciding(u);
     const busy = this.busy.has(u.id);
-    return html`<span class="st">${SCOPES.filter((s) => u.segments[s] !== undefined).map((s) => {
+    // With no repository the host sends no P or L; show them disabled for kinds that can have them.
+    const noRepoScopes = this.repo === null && u.kind !== 'mcp';
+    return html`<span class="st">${SCOPES.filter((s) => u.segments[s] !== undefined || (noRepoScopes && s !== 'user')).map((s) => {
       const seg = u.segments[s] ?? 'unset';
       const noRepo = this.repo === null && s !== 'user';
       const readOnly = u.switchable === 'read-only';
