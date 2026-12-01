@@ -71,8 +71,8 @@ export function listAvailable(exec: Exec): Promise<AvailablePlugin[] | Error> {
   return claudeJson(exec, ['plugin', 'list', '--available', '--json'], parseAvailable, { timeoutMs: 30_000 });
 }
 
-export async function pluginDetails(exec: Exec, id: string): Promise<PluginDetails | Error> {
-  const text = await claudeText(exec, ['plugin', 'details', id]);
+export async function pluginDetails(exec: Exec, id: string, cwd?: string): Promise<PluginDetails | Error> {
+  const text = await claudeText(exec, ['plugin', 'details', id], cwd === undefined ? undefined : { cwd });
   if (text instanceof Error) return text;
   return parsePluginDetails(text) ?? new Error(`Unrecognized output from claude plugin details ${id}`);
 }

@@ -140,6 +140,15 @@ describe('load', () => {
     expect(calls.find((c) => c.args.join(' ') === 'plugin list --json')?.options?.cwd).toBe(repo);
   });
 
+  it('plugin details run in the repo, or in home with no repo', async () => {
+    const withRepo: Call[] = [];
+    await load(deps(fakeExec(withRepo)));
+    expect(withRepo.find((c) => c.args[1] === 'details')?.options?.cwd).toBe(repo);
+    const noRepo: Call[] = [];
+    await load(deps(fakeExec(noRepo), { repo: null }));
+    expect(noRepo.find((c) => c.args[1] === 'details')?.options?.cwd).toBe(home);
+  });
+
   it('a settings file that does not parse becomes a note', async () => {
     put(join(home, '.claude/settings.json'), '{ nope');
     const result = await load(deps(fakeExec([])));

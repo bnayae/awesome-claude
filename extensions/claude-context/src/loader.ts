@@ -174,7 +174,7 @@ export async function load(deps: LoadDeps): Promise<LoadResult> {
   const first = result();
   if (misses.length > 0) deps.onProgress?.(first);
   await pool(misses, DETAILS_AT_ONCE, async (row) => {
-    const found = await pluginDetails(deps.exec, row.id);
+    const found = await pluginDetails(deps.exec, row.id, cwd);
     if (!(found instanceof Error)) deps.cache.set(detailsKey(row), found);
     details[row.id] = found;
     deps.onProgress?.(result());
