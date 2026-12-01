@@ -150,7 +150,7 @@ export function listView(units: readonly Unit[], q: Query, sort: SortId | null, 
     }
     if (q.scope !== undefined) {
       const seg = unit.segments[q.scope];
-      if (seg !== 'on' && seg !== 'off') continue;
+      if (seg !== 'on' && seg !== 'off' && seg !== 'locked') continue;
     }
     if (q.favOnly && !unit.favorite) continue;
     const state = stateOf(unit);

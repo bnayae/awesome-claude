@@ -116,13 +116,13 @@ describe('listView', () => {
     expect(names(view.rest)).toEqual(['caveman', 'compress']);
   });
 
-  it('scope: filter keeps units with an on or off segment in that scope', () => {
+  it('scope: filter keeps units with an on, off or locked segment in that scope', () => {
     const units = [
       unit({ name: 'a', segments: { user: 'on', project: 'off' } }),
       unit({ name: 'b', segments: { user: 'on', project: 'unset' } }),
       unit({ name: 'c', segments: { project: 'locked' } }),
     ];
-    expect(names(listView(units, withStates('scope:project'), 'az', null).rest)).toEqual(['a']);
+    expect(names(listView(units, withStates('scope:project'), 'az', null).rest)).toEqual(['a', 'c']);
   });
 
   it('favorites split out and follow the same order', () => {
