@@ -414,7 +414,7 @@ export class CatalogView extends LitElement {
       })}>+ Add</button>`;
     }
     if (u.switchable === 'plugin-only') {
-      return html`<span class="only" title="Turn it off with its plugin"><span class="sw locked ${u.effective === true ? 'on' : ''}"></span><span>only with its plugin: ${u.plugin ?? ''}</span></span>`;
+      return html`<span class="only" role="button" tabindex="0" title="Turn it off with its plugin" @click=${stop(() => { this.showPlugin(u); })}><span class="sw locked ${u.effective === true ? 'on' : ''}"></span><span>only with its plugin: ${u.plugin ?? ''}</span></span>`;
     }
     const decides = deciding(u);
     const busy = this.busy.has(u.id);
@@ -430,6 +430,17 @@ export class CatalogView extends LitElement {
           : `${SCOPE_NAME[s]}, ${SCOPE_FILE[s]}: ${seg === 'locked' ? 'set to a value Fleet does not change' : seg === 'unset' ? 'not set' : seg}.${decides === s ? ' This scope decides.' : ''}`;
       return html`<button class=${seg} data-scope=${s} title=${title} ?disabled=${disabled} @click=${stop(() => { this.post({ type: 'toggle', unitId: u.id, scope: s }); })}>${LETTER[s]}</button>`;
     })}</span>`;
+  }
+
+  /** Expands the plugin a part belongs to and scrolls to it, when it is in the list. */
+  private showPlugin(part: Unit): void {
+    const parent = this.units.find((p) => p.kind === 'plugin' && p.name === part.plugin && p.marketplace === part.marketplace);
+    if (parent === undefined) return;
+    this.setUi({ expanded: parent.id });
+    void this.updateComplete.then(() => {
+      const row = [...this.querySelectorAll('.row')].find((r) => r instanceof HTMLElement && r.dataset['id'] === parent.id);
+      row?.scrollIntoView({ block: 'nearest' });
+    });
   }
 
   private renderConfirm(u: Unit, pending: Pending): TemplateResult {

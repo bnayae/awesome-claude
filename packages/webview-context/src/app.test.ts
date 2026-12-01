@@ -250,6 +250,13 @@ describe('catalog view', () => {
     expect(el('[data-scope="user"]').hasAttribute('disabled')).toBe(true);
   });
 
+  test('a click on the plugin-only switch expands the parent plugin', async () => {
+    await show(dataMsg());
+    await click('.row[data-id="skill:caveman/caveman-review"] .only');
+    expect(lastUi()?.ui.expanded).toBe('plugin:caveman@mk');
+    expect(q('.row[data-id="plugin:caveman@mk"] .detail')).not.toBeNull();
+  });
+
   test('plugin-only switch is dimmed and says "only with its plugin: <p>"', async () => {
     await show(dataMsg());
     const row = qa('.row').find((r) => r.querySelector('.name')?.textContent.trim() === 'caveman-review');
