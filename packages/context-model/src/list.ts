@@ -31,11 +31,16 @@ function stateOf(unit: Unit): StateChip {
   return unit.effective === true ? 'active' : 'inactive';
 }
 
+/** The text a search matches besides the name: the description, and a plugin's hook names. */
+function searchText(unit: Unit): string {
+  return unit.hooks === undefined || unit.hooks.length === 0 ? unit.description : `${unit.description} ${unit.hooks.join(' ')}`;
+}
+
 /** Not-installed units stay off by default. They switch on when the text has no installed match. */
 export function defaultStates(units: readonly Unit[], text: string): Query['states'] {
   const matcher = textMatcher(text);
   if (matcher === null) return ['active', 'inactive'];
-  const installedMatch = units.some((u) => u.installed && matcher(u.name.toLowerCase(), u.description) > 0);
+  const installedMatch = units.some((u) => u.installed && matcher(u.name.toLowerCase(), searchText(u)) > 0);
   return installedMatch ? ['active', 'inactive'] : ALL_STATES;
 }
 
@@ -141,7 +146,7 @@ export function listView(units: readonly Unit[], q: Query, sort: SortId | null, 
 
   for (const unit of units) {
     const lowerName = unit.name.toLowerCase();
-    const score = matcher === null ? 0 : matcher(lowerName, unit.description);
+    const score = matcher === null ? 0 : matcher(lowerName, searchText(unit));
     if (matcher !== null && score === 0) continue;
     if (q.plugin !== undefined && !(unit.kind === 'plugin' ? unit.name === q.plugin : unit.plugin === q.plugin)) continue;
     if (q.marketplace !== undefined) {

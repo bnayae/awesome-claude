@@ -38,7 +38,7 @@ button:disabled { cursor:default; }
 .star { background:none; border:none; padding:0; color:var(--star); }
 .star.off { color:var(--dim); }
 .kind { font-size:10px; text-transform:uppercase; letter-spacing:.05em; border-radius:3px; padding:0 5px; min-width:44px; text-align:center; }
-.k-plugin { background:#2b3a55; color:#9cc3ff; } .k-skill { background:#2d4a3a; color:#8fe0b0; } .k-mcp { background:#4a3a2b; color:#f2c38b; } .k-agent { background:#45304d; color:#d9a8ef; }
+.k-plugin { background:#2b3a55; color:#9cc3ff; } .k-skill { background:#2d4a3a; color:#8fe0b0; } .k-mcp { background:#4a3a2b; color:#f2c38b; } .k-agent { background:#45304d; color:#d9a8ef; } .k-hook { background:#3a3a3a; color:#c8c8c8; }
 .name { color:var(--hi); font-weight:600; white-space:nowrap; }
 .via { color:var(--dim); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .sp { flex:1; }

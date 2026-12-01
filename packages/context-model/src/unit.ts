@@ -19,6 +19,8 @@ export interface Unit {
   readonly cost?: number;
   /** A plugin whose `claude plugin details` failed: its cost and parts are unknown. */
   readonly detailsError?: boolean;
+  /** A plugin's hook names from its details. Listed and searched; never switched. */
+  readonly hooks?: readonly string[];
   readonly installCount?: number;
   readonly addedAt?: string;
   readonly usageKey: string;
@@ -78,6 +80,7 @@ interface Draft {
   readonly readOnlyReason?: string;
   readonly cost?: number;
   readonly detailsError?: boolean;
+  readonly hooks?: readonly string[];
   readonly installCount?: number;
   readonly addedAt?: string;
   /** Replaces the `effective` that the segments would give. */
@@ -168,6 +171,7 @@ function pluginUnits(sources: Sources, merge: Merge): Unit[] {
           ...(reason === undefined ? {} : { readOnlyReason: reason }),
           ...(cost === undefined ? {} : { cost }),
           ...(details instanceof Error ? { detailsError: true } : {}),
+          ...(detailed === undefined || detailed.hooks.length === 0 ? {} : { hooks: detailed.hooks }),
           ...(info?.installCount === undefined ? {} : { installCount: info.installCount }),
           ...(addedAt === undefined ? {} : { addedAt }),
         },

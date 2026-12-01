@@ -146,6 +146,13 @@ describe('buildUnits', () => {
     expect(units.filter((u) => u.kind !== 'plugin')).toEqual([]);
   });
 
+  it('a plugin lists its hooks from details', () => {
+    const id = 'superpowers@claude-plugins-official';
+    const units = buildUnits(sources({ installed: [row()], details: { [id]: { ...DETAILS, hooks: ['SessionStart', 'UserPromptSubmit'] } } }), 'per-entry');
+    expect(find(units, 'plugin:' + id).hooks).toEqual(['SessionStart', 'UserPromptSubmit']);
+    expect(units.some((u) => u.name === 'SessionStart')).toBe(false);
+  });
+
   it('a plugin with details, or still waiting for them, has no detailsError', () => {
     const id = 'superpowers@claude-plugins-official';
     expect(find(buildUnits(sources({ installed: [row()], details: { [id]: DETAILS } }), 'per-entry'), 'plugin:' + id).detailsError).toBeUndefined();

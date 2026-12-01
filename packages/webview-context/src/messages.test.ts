@@ -27,7 +27,7 @@ describe('parseToWebview', () => {
     expect(parseToWebview({ type: 'busy', unitId: 'x', busy: true })).toEqual({ type: 'busy', unitId: 'x', busy: true });
     const placesMsg = { type: 'places', unitId: 'x', places: [{ scope: 'project', repo: '/r', installed: true, enabled: null, action: 'claude plugin uninstall p@m --scope project' }], notes: ['n'] };
     expect(parseToWebview(placesMsg)).toEqual(placesMsg);
-    const failed = { type: 'data', units: [{ ...unit, detailsError: true }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0 };
+    const failed = { type: 'data', units: [{ ...unit, detailsError: true, hooks: ['SessionStart'] }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0 };
     expect(parseToWebview(failed)).toEqual(failed);
   });
   test('rejects unknown types and malformed bodies', () => {
@@ -42,6 +42,7 @@ describe('parseToWebview', () => {
     expect(parseToWebview({ type: 'data', units: [{ ...unit, kind: 'hook' }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0 })).toBeNull();
     expect(parseToWebview({ type: 'data', units: [{ ...unit, segments: { user: 'maybe' } }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0 })).toBeNull();
     expect(parseToWebview({ type: 'data', units: [], usage: null, repos: [1], repo: null, notes: [], refreshedAt: 0 })).toBeNull();
+    expect(parseToWebview({ type: 'data', units: [{ ...unit, hooks: [1] }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0 })).toBeNull();
   });
 });
 

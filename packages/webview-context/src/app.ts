@@ -458,6 +458,7 @@ export class CatalogView extends LitElement {
 
   private renderDetail(u: Unit): TemplateResult {
     const parts = u.kind === 'plugin' && u.installed ? this.units.filter((p) => p.plugin === u.name) : [];
+    const hooks = u.kind === 'plugin' && u.installed ? (u.hooks ?? []) : [];
     const setScopes = SCOPES.filter((s) => {
       const seg = u.segments[s];
       return seg === 'on' || seg === 'off';
@@ -472,8 +473,8 @@ export class CatalogView extends LitElement {
         ? html`<h5>Scopes · ${this.repo ?? 'no repository'}</h5>
             <table class="scopes">${SCOPES.filter((s) => u.segments[s] !== undefined).map((s) => html`<tr><td>${LETTER[s]} ${s}</td><td>${SCOPE_FILE[s]}</td><td>${u.segments[s]}</td></tr>`)}</table>`
         : nothing}
-      ${parts.length > 0
-        ? html`<h5>Parts</h5><ul class="parts">${parts.map((p) => html`<li><span class="kind k-${p.kind}">${p.kind}</span> <span class="name">${p.name}</span> <span class="pc">${p.cost === undefined ? '—' : formatTokens(p.cost)}</span></li>`)}</ul>`
+      ${parts.length + hooks.length > 0
+        ? html`<h5>Parts</h5><ul class="parts">${parts.map((p) => html`<li><span class="kind k-${p.kind}">${p.kind}</span> <span class="name">${p.name}</span> <span class="pc">${p.cost === undefined ? '—' : formatTokens(p.cost)}</span></li>`)}${hooks.map((h) => html`<li><span class="kind k-hook">hook</span> <span class="name">${h}</span></li>`)}</ul>`
         : nothing}
       <h5>Usage</h5>
       <div class="usage">${this.usage === null ? `Usage: ${NEEDS_USAGE}` : `${String(callsFor(u, this.units, this.usage))} calls in 30 days${this.usage.partial ? ' (partial)' : ''}`}</div>

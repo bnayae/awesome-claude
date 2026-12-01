@@ -19,6 +19,12 @@ const names = (rows: readonly { unit: Unit }[]) => rows.map((r) => r.unit.name);
 const withStates = (line: string) => ({ ...q(line), states: [...ALL] });
 
 describe('listView', () => {
+  it('a hook name finds its plugin', () => {
+    const units = [unit({ name: 'superpowers', kind: 'plugin', hooks: ['SessionStart'] }), unit({ name: 'other', kind: 'plugin' })];
+    expect(names(listView(units, withStates('SessionStart'), null, null).rest)).toEqual(['superpowers']);
+    expect(defaultStates(units, 'sessionstart')).toEqual(['active', 'inactive']);
+  });
+
   it('own units on by default count as Active', () => {
     const units = buildUnits(
       { installed: [], available: [], details: {}, scopes: { user: EMPTY, project: EMPTY, local: EMPTY }, ownSkills: [{ name: 'pr', description: '', scope: 'user', path: '/h/s/pr/SKILL.md' }], ownAgents: [{ name: 'helper', description: '', scope: 'user', path: '/h/a/helper.md' }], ownMcp: [], disabledMcp: [], favorites: [] },

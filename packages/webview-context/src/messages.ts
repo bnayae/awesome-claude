@@ -106,6 +106,8 @@ function parseUnit(value: unknown): Unit | null {
   const readOnlyReason = str(value, 'readOnlyReason');
   const cost = num(value, 'cost');
   const detailsError = bool(value, 'detailsError');
+  const hooks = value['hooks'] === undefined ? undefined : strings(value['hooks']);
+  if (hooks === null) return null;
   const installCount = num(value, 'installCount');
   const addedAt = str(value, 'addedAt');
   return {
@@ -124,6 +126,7 @@ function parseUnit(value: unknown): Unit | null {
     ...(readOnlyReason === undefined ? {} : { readOnlyReason }),
     ...(cost === undefined ? {} : { cost }),
     ...(detailsError === undefined ? {} : { detailsError }),
+    ...(hooks === undefined ? {} : { hooks }),
     ...(installCount === undefined ? {} : { installCount }),
     ...(addedAt === undefined ? {} : { addedAt }),
   };

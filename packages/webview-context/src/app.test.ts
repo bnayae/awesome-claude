@@ -309,6 +309,13 @@ describe('catalog view', () => {
     expect(q('.detail')).toBeNull();
   });
 
+  test('the expanded plugin lists its hooks, read-only', async () => {
+    await show(dataMsg({ units: [{ ...caveman, hooks: ['SessionStart'] }, review] }));
+    await click('.row[data-id="plugin:caveman@mk"] .l1');
+    expect(qa('.detail .parts li').map((li) => li.textContent.replace(/\s+/g, ' ').trim())).toEqual(['skill caveman-review ~60 tok', 'hook SessionStart']);
+    expect(qa('.detail .parts button, .detail .parts [data-scope]')).toHaveLength(0);
+  });
+
   test('failed details: the cost cell and the expanded line say so', async () => {
     const broken = unit({ id: 'plugin:broken@mk', kind: 'plugin', name: 'broken', marketplace: 'mk', detailsError: true });
     await show(dataMsg({ units: [broken] }));
