@@ -41,9 +41,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
-  test(`${surface}: VS Code without the extension: the chip installs the published pre-release by id`, async ($, on) => {
-    // Fleet is published as BnayaEshet.claude-fleet, a publisher we own, on the pre-release channel.
-    // Without --pre-release, `code` refuses an extension that has no release version yet.
+  test(`${surface}: VS Code without the extension: the chip installs the published release by id`, async ($, on) => {
+    // Fleet is published as BnayaEshet.claude-fleet, a publisher we own, on the release channel.
+    // No --pre-release: that flag would move the user onto pre-release updates.
     const runs: (readonly string[])[] = []
     const toasts: string[] = []
     on('state.get', paneState({ checked: true, code: true, extension: false }))
@@ -52,7 +52,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ type: 'Button', key: 'open-tab' })).toBeUndefined()
     await ui.press({ key: 'get-extension' })
-    expect(runs).toEqual([['code', '--install-extension', 'BnayaEshet.claude-fleet', '--pre-release']])
+    expect(runs).toEqual([['code', '--install-extension', 'BnayaEshet.claude-fleet']])
     expect(toasts.at(-1)).toMatch(/installed/)
     await ui.unmount()
   })

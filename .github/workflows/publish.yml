@@ -1,7 +1,7 @@
 name: Publish
 
-# A v* tag (for example v0.1.0) builds, checks and packages both extensions, attaches the VSIX files
-# to a GitHub pre-release, and publishes them to the VS Code Marketplace as pre-releases.
+# A v* tag (for example v1.0.0) builds, checks and packages both extensions, attaches the VSIX files
+# to a GitHub release, and publishes them to the VS Code Marketplace release channel.
 #
 # The Marketplace trusts this file by name: publisher BnayaEshet has a Trusted Publishing policy for
 # bnayae/awesome-claude, workflow publish.yml, environment marketplace. There is no token to store.
@@ -45,8 +45,9 @@ jobs:
         run: git diff --exit-code -- claude-plugins/fleet/bin claude-plugins/fleet/hooks/lib
       - name: Extension tests (virtual display)
         run: xvfb-run -a pnpm test:ext
-      # vsce publish --pre-release refuses a VSIX that was not packaged as a pre-release.
-      - run: pnpm package --pre-release
+      # A release package. `pnpm package --pre-release` marks one for the pre-release channel; that also
+      # needs `--pre-release` on vsce publish below, which refuses a mismatch.
+      - run: pnpm package
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: vsix
@@ -66,10 +67,10 @@ jobs:
         with:
           name: vsix
           path: dist
-      - name: Attach the VSIX files to a GitHub pre-release
+      - name: Attach the VSIX files to a GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.vsix --repo "$GITHUB_REPOSITORY" --prerelease --generate-notes --title "$GITHUB_REF_NAME"
+        run: gh release create "$GITHUB_REF_NAME" dist/*.vsix --repo "$GITHUB_REPOSITORY" --generate-notes --title "$GITHUB_REF_NAME"
 
   marketplace:
     needs: build
@@ -88,5 +89,5 @@ jobs:
         with:
           name: vsix
           path: dist
-      - name: Publish to the VS Code Marketplace (pre-release)
-        run: npx --yes @vscode/vsce@4.1.1 publish --oidc --pre-release --packagePath dist/claude-fleet-*.vsix dist/claude-context-*.vsix
+      - name: Publish to the VS Code Marketplace
+        run: npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath dist/claude-fleet-*.vsix dist/claude-context-*.vsix

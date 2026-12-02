@@ -1,0 +1,284 @@
+<title>__TITLE__</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one column. Ask card (only while Claude is blocked), summary strip, then task tables grouped by `group`. */
+:root {
+  --bg: #f6f7f9; --surface: #ffffff; --fg: #17202b; --muted: #5d6877; --line: #dde2e8;
+  --accent: #2f6fd6;
+  --ok: #1f8a4c; --run: #2f6fd6; --review: #8a5a00; --fix: #b4451f; --block: #b3261e; --wait: #7a8594;
+  --font-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #11161d; --surface: #18202a; --fg: #e6ebf1; --muted: #98a3b1; --line: #2a3440;
+  --accent: #6ea2ff; --ok: #4cc283; --run: #6ea2ff; --review: #e0b453; --fix: #f08a62; --block: #ff7a70; --wait: #8b97a6;
+  color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #11161d; --surface: #18202a; --fg: #e6ebf1; --muted: #98a3b1; --line: #2a3440;
+  --accent: #6ea2ff; --ok: #4cc283; --run: #6ea2ff; --review: #e0b453; --fix: #f08a62; --block: #ff7a70; --wait: #8b97a6;
+  color-scheme: dark; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 15px; line-height: 1.5; }
+.wrap { max-width: 980px; margin: 0 auto; padding-block: 28px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 20px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+h1 { margin: 0; font-size: 1.45rem; font-weight: 600; text-wrap: balance; }
+.sub { color: var(--muted); font-size: .9rem; }
+.live { font-family: var(--font-mono); font-size: .78rem; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--wait); }
+.live.on .dot { background: var(--ok); }
+.summary { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 10px; }
+.count { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.count b { font-size: 1.6rem; font-weight: 600; }
+.meter { height: 10px; background: var(--line); border-radius: 999px; overflow: hidden; display: flex; }
+.meter span { display: block; height: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .82rem; color: var(--muted); }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+section h2 { margin: 0 0 8px; font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+.tablewrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+table { width: 100%; border-collapse: collapse; min-width: 560px; }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+th { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+td.id { font-family: var(--font-mono); font-size: .85rem; color: var(--muted); white-space: nowrap; width: 3.5rem; }
+td.note { color: var(--muted); font-size: .88rem; min-width: 0; }
+td.when { font-family: var(--font-mono); font-size: .78rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pill { display: inline-block; font-size: .75rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.s-done { color: var(--ok); } .s-running { color: var(--run); } .s-review { color: var(--review); }
+.s-fixing { color: var(--fix); } .s-blocked { color: var(--block); } .s-pending { color: var(--wait); } .s-skipped { color: var(--wait); }
+tr.current td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.summary-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.toggle { font: inherit; font-size: .82rem; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
+.toggle[aria-pressed="true"] { border-color: var(--ok); color: var(--ok); }
+.toggle:focus-visible, .done-fold button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+section h2 .gcount { font-weight: 500; letter-spacing: 0; text-transform: none; margin-left: 8px; font-variant-numeric: tabular-nums; }
+tr.done-fold td { padding: 0; }
+.done-fold button { font: inherit; font-size: .88rem; width: 100%; text-align: left; padding: 10px 12px; border: 0; background: color-mix(in srgb, var(--ok) 7%, transparent); color: var(--ok); cursor: pointer; }
+.done-fold button:hover { background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.empty { background: var(--surface); border: 1px dashed var(--line); border-radius: 10px; padding: 20px; color: var(--muted); }
+.ask { background: var(--surface); border: 2px solid var(--review); border-radius: 10px; padding: 16px; display: grid; gap: 10px; }
+.ask-head { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--review); text-transform: uppercase; letter-spacing: .08em; font-size: .78rem; }
+.pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--review); animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .25 } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none } }
+.ask-q { font-size: 1.05rem; font-weight: 600; text-wrap: balance; }
+.ask-d { color: var(--muted); white-space: pre-wrap; font-size: .92rem; }
+.ask-cmd { display: block; font-family: var(--font-mono); font-size: .82rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; overflow-x: auto; white-space: pre; }
+.ask-opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn { font: inherit; font-size: .9rem; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); cursor: pointer; }
+.btn.secondary { background: transparent; color: var(--accent); }
+.btn:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn[disabled] { opacity: .5; cursor: default; }
+textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); resize: vertical; }
+.ask-status { font-size: .85rem; color: var(--muted); }
+.ask.answered { border-color: var(--ok); }
+.ask.answered .ask-head { color: var(--ok); }
+.ask.answered .pulse { background: var(--ok); animation: none; }
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>__TITLE__</h1>
+      <div class="sub" id="sub">__SUBTITLE__</div>
+    </div>
+    <span class="live" id="live"><span class="dot"></span><span id="liveText">Connecting…</span></span>
+  </header>
+
+  <div class="ask" id="ask" hidden aria-live="assertive">
+    <div class="ask-head"><span class="pulse"></span><span id="askHead">Waiting for you</span></div>
+    <div class="ask-q" id="askQ"></div>
+    <div class="ask-d" id="askD"></div>
+    <code class="ask-cmd" id="askCmd" hidden></code>
+    <div class="ask-opts" id="askOpts"></div>
+    <label for="askText" class="ask-status">Or write a reply</label>
+    <textarea id="askText" placeholder="Your answer…"></textarea>
+    <div class="ask-opts"><button class="btn secondary" id="askSend" type="button">Send reply</button></div>
+    <div class="ask-status" id="askStatus"></div>
+  </div>
+
+  <div class="summary" aria-live="polite">
+    <div class="summary-row">
+      <div class="count" id="count">Waiting for the task list…</div>
+      <button class="toggle" id="collapseDone" type="button" aria-pressed="false" hidden>Collapse done tasks</button>
+    </div>
+    <div class="meter" id="meter" role="img" aria-label="Progress by status"></div>
+    <div class="legend" id="legend"></div>
+  </div>
+
+  <div id="groups">
+    <div class="empty">The task list appears here as soon as Claude records it. Each row updates live as the task moves from pending to done.</div>
+  </div>
+</div>
+
+<script>
+// Data contract (written by Claude through ArtifactData; this page only reads it, except `answer`):
+//   tasks/<id>   {id, title, group, status, note, order, updatedAt}
+//   asks/current {open, question, detail, command, options[], answer, answeredAt}
+//   meta/page    {subtitle}   (optional; overrides the subtitle baked into the page)
+const ORDER = ["done", "review", "fixing", "running", "blocked", "pending", "skipped"];
+const LABEL = { done: "Done", review: "In review", fixing: "Fixing", running: "Running", blocked: "Blocked", pending: "Pending", skipped: "Skipped" };
+const VAR = { done: "--ok", review: "--review", fixing: "--fix", running: "--run", blocked: "--block", pending: "--wait", skipped: "--wait" };
+const BASE_TITLE = document.title;
+
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function fmtTime(v) {
+  if (typeof v !== "string") return "";
+  const d = new Date(v); if (isNaN(d)) return "";
+  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+// Collapse state is a per-viewer convenience, so it lives in localStorage, never in the shared db.
+const COLLAPSE_KEY = "task-monitor:collapse-done";
+let collapseDone = false;
+try { collapseDone = localStorage.getItem(COLLAPSE_KEY) === "1"; } catch (e) {}
+const expandedGroups = new Set(); // groups whose done rows the viewer opened while collapse is on
+let lastRows = [];
+
+function syncToggle() {
+  const b = document.getElementById("collapseDone");
+  b.setAttribute("aria-pressed", String(collapseDone));
+  b.textContent = collapseDone ? "Show done tasks" : "Collapse done tasks";
+}
+document.getElementById("collapseDone").addEventListener("click", () => {
+  collapseDone = !collapseDone;
+  expandedGroups.clear();
+  try { localStorage.setItem(COLLAPSE_KEY, collapseDone ? "1" : "0"); } catch (e) {}
+  syncToggle();
+  render(lastRows);
+});
+syncToggle();
+
+function render(rows) {
+  lastRows = rows;
+  const groups = document.getElementById("groups");
+  const tasks = rows.map(r => ({
+    id: String(r.id ?? ""), title: String(r.title ?? ""), group: String(r.group ?? r.plan ?? "Tasks"),
+    status: ORDER.includes(r.status) ? r.status : "pending", note: String(r.note ?? ""),
+    order: Number(r.order) || 0, updatedAt: r.updatedAt
+  })).sort((a, b) => a.order - b.order);
+  if (!tasks.length) return;
+
+  const counts = Object.fromEntries(ORDER.map(s => [s, 0]));
+  tasks.forEach(t => counts[t.status]++);
+  const total = tasks.length;
+  document.getElementById("count").replaceChildren(el("b", null, String(counts.done)), document.createTextNode(` of ${total} tasks done`));
+  document.getElementById("collapseDone").hidden = counts.done === 0;
+
+  const meter = document.getElementById("meter"); meter.replaceChildren();
+  const legend = document.getElementById("legend"); legend.replaceChildren();
+  ORDER.forEach(s => {
+    if (!counts[s]) return;
+    const seg = el("span"); seg.style.width = (counts[s] / total * 100) + "%"; seg.style.background = `var(${VAR[s]})`;
+    meter.appendChild(seg);
+    const item = el("span"); const sw = el("i"); sw.style.background = `var(${VAR[s]})`;
+    item.append(sw, document.createTextNode(`${LABEL[s]} ${counts[s]}`)); legend.appendChild(item);
+  });
+
+  const byGroup = new Map();
+  tasks.forEach(t => { if (!byGroup.has(t.group)) byGroup.set(t.group, []); byGroup.get(t.group).push(t); });
+  const current = tasks.find(t => t.status === "running" || t.status === "review" || t.status === "fixing");
+
+  groups.replaceChildren();
+  for (const [group, list] of byGroup) {
+    const doneList = list.filter(t => t.status === "done");
+    const h2 = el("h2", null, group);
+    h2.appendChild(el("span", "gcount", `${doneList.length} of ${list.length} done`));
+    const sec = el("section"); sec.appendChild(h2);
+    const wrap = el("div", "tablewrap"); const table = el("table");
+    const head = el("tr"); ["Task", "What", "Status", "Note", "Updated"].forEach(h => head.appendChild(el("th", null, h)));
+    const thead = el("thead"); thead.appendChild(head); table.appendChild(thead);
+    const tbody = el("tbody");
+    // Collapsed: all done rows of this group fold into one row at the top that shows their count.
+    // The viewer can open one group's done rows; the fold row then stays to close them again.
+    const fold = collapseDone && doneList.length > 0 && !expandedGroups.has(group);
+    if (collapseDone && doneList.length > 0) {
+      const n = doneList.length;
+      const tr = el("tr", "done-fold"); const td = el("td"); td.colSpan = 5;
+      const b = el("button", null, `✓ ${n} done ${n === 1 ? "task" : "tasks"} · ${fold ? "show" : "hide"}`);
+      b.type = "button"; b.setAttribute("aria-expanded", String(!fold));
+      b.addEventListener("click", () => {
+        if (fold) expandedGroups.add(group); else expandedGroups.delete(group);
+        render(lastRows);
+      });
+      td.appendChild(b); tr.appendChild(td); tbody.appendChild(tr);
+    }
+    list.forEach(t => {
+      if (fold && t.status === "done") return;
+      const tr = el("tr"); if (current && t.id === current.id) tr.className = "current";
+      tr.appendChild(el("td", "id", t.id));
+      tr.appendChild(el("td", null, t.title));
+      const st = el("td"); st.appendChild(el("span", "pill s-" + t.status, LABEL[t.status])); tr.appendChild(st);
+      tr.appendChild(el("td", "note", t.note));
+      tr.appendChild(el("td", "when", fmtTime(t.updatedAt)));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody); wrap.appendChild(table); sec.appendChild(wrap); groups.appendChild(sec);
+  }
+}
+
+function setLive(on, text) {
+  document.getElementById("live").classList.toggle("on", on);
+  document.getElementById("liveText").textContent = text;
+}
+
+(async () => {
+  const db = await window.claude?.use?.("db");
+  if (!db) { setLive(false, "Live updates unavailable here"); return; }
+  const timer = setTimeout(() => setLive(false, "Still connecting…"), 10000);
+  const ask = document.getElementById("ask");
+  const askRef = db.doc("asks/current");
+
+  async function answer(text) {
+    const value = String(text || "").trim();
+    if (!value) return;
+    document.querySelectorAll("#ask button").forEach(b => b.disabled = true);
+    document.getElementById("askStatus").textContent = "Sending…";
+    try {
+      await askRef.update({ answer: value, answeredAt: new Date().toISOString() });
+    } catch (e) {
+      document.getElementById("askStatus").textContent = "Could not send (" + (e && e.code || "error") + "). Reply in the Claude chat instead.";
+      document.querySelectorAll("#ask button").forEach(b => b.disabled = false);
+    }
+  }
+  document.getElementById("askSend").addEventListener("click", () => answer(document.getElementById("askText").value));
+
+  askRef.onSnapshot(snap => {
+    const a = snap.exists ? (snap.data() || {}) : {};
+    const open = a.open === true;
+    ask.hidden = !open;
+    if (!open) { document.title = BASE_TITLE; return; }
+    const answered = typeof a.answer === "string" && a.answer.length > 0;
+    ask.classList.toggle("answered", answered);
+    document.getElementById("askHead").textContent = answered ? "Answer sent. Claude picks it up at its next check" : "Waiting for you";
+    document.getElementById("askQ").textContent = String(a.question || "");
+    document.getElementById("askD").textContent = String(a.detail || "");
+    const cmd = document.getElementById("askCmd");
+    cmd.hidden = !a.command; cmd.textContent = String(a.command || "");
+    const opts = document.getElementById("askOpts"); opts.replaceChildren();
+    (Array.isArray(a.options) ? a.options : []).forEach(o => {
+      const label = String(o && o.label || o);
+      const b = el("button", "btn", label); b.type = "button"; b.disabled = answered;
+      b.addEventListener("click", () => answer(label));
+      opts.appendChild(b);
+    });
+    if (!answered) document.getElementById("askText").value = "";
+    document.getElementById("askText").disabled = answered;
+    document.getElementById("askSend").disabled = answered;
+    document.getElementById("askStatus").textContent = answered ? "Your answer: " + a.answer : "";
+    document.title = answered ? BASE_TITLE : "● Waiting for you · " + BASE_TITLE;
+  }, () => {});
+
+  db.doc("meta/page").onSnapshot(snap => {
+    const m = snap.exists ? (snap.data() || {}) : {};
+    if (typeof m.subtitle === "string" && m.subtitle) document.getElementById("sub").textContent = m.subtitle;
+  }, () => {});
+
+  db.collection("tasks").orderBy("order").onSnapshot(snap => {
+    clearTimeout(timer);
+    setLive(true, "Live");
+    render(snap.docs.map(d => d.data() || {}));
+  }, err => { clearTimeout(timer); setLive(false, "Live updates stopped (" + (err && err.code || "error") + "). Reload to reconnect."); });
+})();
+</script>

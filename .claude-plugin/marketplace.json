@@ -7,7 +7,7 @@
     {
       "name": "fleet",
       "source": "./claude-plugins/fleet",
-      "description": "Fleet reporter hooks (and, from M4, the Fleet mod)."
+      "description": "Fleet reporter hooks, the Fleet mod, and the task-monitor skill."
     }
   ]
 }

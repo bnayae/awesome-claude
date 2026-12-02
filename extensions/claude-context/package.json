@@ -3,7 +3,7 @@
   "displayName": "Context for Claude Code",
   "description": "See every plugin, skill, subagent and MCP server Claude Code can use, and which ones are on.",
   "publisher": "BnayaEshet",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "license": "MIT",
   "icon": "images/icon.png",
   "galleryBanner": {

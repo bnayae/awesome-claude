@@ -13,7 +13,7 @@ export interface ReleaseManifest {
  */
 export function releaseProblems(tag: string, manifests: readonly ReleaseManifest[]): string[] {
   const version = /^v(\d+\.\d+\.\d+)$/.exec(tag)?.[1];
-  if (version === undefined) return [`${tag || '(no tag)'}: a release tag is v<major>.<minor>.<patch>, for example v0.1.0`];
+  if (version === undefined) return [`${tag || '(no tag)'}: a release tag is v<major>.<minor>.<patch>, for example v1.0.0`];
   if (manifests.length === 0) return [`${tag}: no extensions to publish`];
   return manifests
     .filter((m) => m.version !== version)

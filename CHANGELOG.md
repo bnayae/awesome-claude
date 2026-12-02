@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Release 1.0.0: Fleet and Context publish to the Marketplace release channel, not pre-release. The v0.1.0 pre-release was never published to the Marketplace. The Fleet mod's install chip now runs `code --install-extension BnayaEshet.claude-fleet` without `--pre-release`.
+- The Fleet plugin (now 1.0.0) adds the skill `fleet:task-monitor`: a live claude.ai Artifact page for one job's tasks, with an ask card that takes answers from the page. The plugin also has an icon now (`.claude-plugin/icon.png`, 512 px).
+
 - M4: the Fleet mod in `claude-plugins/fleet`: `/fleet` opens the agent pane inside Claude (terminal, Desktop, VS Code chat panel), a status line with the counts, ⧉ to the VS Code editor tab, and an offer of the extension. The mod finds or starts the Fleet service itself and checks its identity (challenge proof).
 - Service: `GET /snapshot` for pull clients.
 - The plugin now ships two generated files, committed: `bin/fleet-service.cjs` and `hooks/lib/fleet-view.js` (from `packages/model`). CI fails when they are stale. The plugin's vitest tests moved to `claude-plugins/fleet-tests`.

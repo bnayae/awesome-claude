@@ -1,5 +1,5 @@
 // pnpm package: production-build each extension, package it as a VSIX in dist/, and check its contents.
-// pnpm package --pre-release: the same, marked as pre-release packages (what publish.yml publishes).
+// pnpm package --pre-release: the same, marked for the Marketplace pre-release channel (publish.yml publishes release packages).
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';

@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.0 (pre-release)
+## 1.0.0
 
-- First Marketplace pre-release, as `BnayaEshet.claude-fleet` ("Fleet for Claude Code").
+- First Marketplace release, as `BnayaEshet.claude-fleet` ("Fleet for Claude Code").
 - `fleet.marketplaceSource` now defaults to `bnayae/awesome-claude`.
 
 - History survives a restart of the Fleet service.

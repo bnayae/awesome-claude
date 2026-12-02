@@ -31,10 +31,10 @@ export async function openEditorTab($: EngineInterface): Promise<void> {
 
 /**
  * Installs Fleet by id from the Marketplace. BnayaEshet is a publisher we own, so the id cannot fetch
- * someone else's extension. Fleet ships on the pre-release channel, and `code` refuses an extension
- * that has no release version unless asked for the pre-release.
+ * someone else's extension. Fleet ships on the release channel, so no --pre-release: that flag would
+ * move the user onto pre-release updates.
  */
 export async function installExtension($: EngineInterface): Promise<void> {
-  const r = await code($, ['--install-extension', EXTENSION_ID, '--pre-release'], INSTALL_LIMIT_MS)
+  const r = await code($, ['--install-extension', EXTENSION_ID], INSTALL_LIMIT_MS)
   $.ui.toast(r.ok ? 'Fleet for VS Code is installed. Open it with ⧉.' : `Install failed: ${r.stderr.trim() || 'no answer'}`)
 }
