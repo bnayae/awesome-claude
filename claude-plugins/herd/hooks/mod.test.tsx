@@ -102,7 +102,7 @@ test('the first tick leaves the start to the SessionStart hook; the mod starts o
   const starts: (readonly string[])[] = []
   on('fs.read', () => { throw new Error('ENOENT') })
   on('process.run', (_, e) => { if (e.argv[0] === 'sh') starts.push(e.argv); return { value: OKRUN } })
-  on('command.register', () => ({ value: { command: 'fleet' } }))
+  on('command.register', () => ({ value: { command: 'herd' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.advance(1)
@@ -117,7 +117,7 @@ test('no node on the PATH: the reason is shown, not "starting"', async ($, on) =
   const writes: Record<string, unknown> = {}
   on('fs.read', () => { throw new Error('ENOENT') })
   on('process.run', (_, e) => ({ value: e.argv[0] === 'sh' ? { ...OKRUN, exitCode: 127 } : OKRUN }))
-  on('command.register', () => ({ value: { command: 'fleet' } }))
+  on('command.register', () => ({ value: { command: 'herd' } }))
   on('state.set', async (_, e, next) => { writes[e.key] = e.value; return next(e) })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -132,7 +132,7 @@ test('a newer service is not compatible; a token it refuses is down; neither get
   const urls: string[] = []
   on('fs.read', () => ({ value: JSON.stringify(INFO) }))
   on('process.run', () => ({ value: OKRUN }))
-  on('command.register', () => ({ value: { command: 'fleet' } }))
+  on('command.register', () => ({ value: { command: 'herd' } }))
   on('http.fetch', async (_, e) => {
     urls.push(e.url)
     const challenge = e.init?.headers?.['x-herd-challenge'] ?? ''
@@ -153,7 +153,7 @@ test('a poll loop survives a failing state read', async ($, on) => {
   let failOnce = true
   on('fs.read', () => { reads += 1; throw new Error('ENOENT') })
   on('process.run', () => ({ value: OKRUN }))
-  on('command.register', () => ({ value: { command: 'fleet' } }))
+  on('command.register', () => ({ value: { command: 'herd' } }))
   on('state.get', async (_, e, next) => {
     if (e.key === 'paneOpened' && failOnce) { failOnce = false; throw new Error('host busy') }
     return next(e)

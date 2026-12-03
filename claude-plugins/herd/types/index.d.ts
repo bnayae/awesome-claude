@@ -1,4 +1,4 @@
-// The Fleet mod's state contract (spec 5.3): values the pane draws from, kept by the host per session.
+// The Herd mod's state contract (spec 5.3): values the pane draws from, kept by the host per session.
 
 export type HerdConnection = { readonly status: 'ok' | 'starting' | 'down'; readonly reason?: string };
 export type HerdModUi = { readonly order: 'needs' | 'near' | 'started' | 'active'; readonly expanded: readonly string[] };
@@ -6,7 +6,7 @@ export type HerdVsCode = { readonly checked: boolean; readonly code: boolean; re
 
 declare module 'claude-code' {
   interface PluginState {
-    fleet: {
+    herd: {
       /** The last `GET /snapshot` body, as text (parsed while drawing). */
       snapshot: string;
       connection: HerdConnection;
@@ -15,7 +15,7 @@ declare module 'claude-code' {
       loop: string;
       /** When the mod last tried to start the service (ms), to try at most once a minute. */
       lastStart: number;
-      /** True once /fleet opened the pane in this session: polls every 2 s instead of 10 s. */
+      /** True once /herd opened the pane in this session: polls every 2 s instead of 10 s. */
       paneOpened: boolean;
       vscode: HerdVsCode;
     };

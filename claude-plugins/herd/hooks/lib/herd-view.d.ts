@@ -1,4 +1,4 @@
-// Types for the generated fleet-view.js (packages/model, bundled for the mod). Hand-kept: only what the
+// Types for the generated herd-view.js (packages/model, bundled for the mod). Hand-kept: only what the
 // mod uses. `modView` checks the data at run time, so a drift here cannot make the mod draw bad data.
 export type Order = 'needs' | 'near' | 'started' | 'active'
 export type AgentState = 'running' | 'near' | 'needs-you' | 'quiet' | 'shipped' | 'failed'

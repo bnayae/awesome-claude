@@ -2,9 +2,9 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
 const PANE = {
-  plugin: 'fleet',
+  plugin: 'herd',
   component: 'Pane',
-  requestId: 'fleet',
+  requestId: 'herd',
   props: { title: 'Agents', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
 } as const
 const OK = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
@@ -21,9 +21,9 @@ test('detection runs code once per session, even after a reload', async ($, on) 
   on('fs.read', () => { throw new Error('ENOENT') })
   on('process.run', (_, e) => {
     runs.push(e.argv)
-    return { value: e.argv[0] === 'code' && e.argv[1] === '--list-extensions' ? { ...OK, stdout: 'BnayaEshet.claude-fleet\n' } : OK }
+    return { value: e.argv[0] === 'code' && e.argv[1] === '--list-extensions' ? { ...OK, stdout: 'BnayaEshet.herd\n' } : OK }
   })
-  on('command.register', () => ({ value: { command: 'fleet' } }))
+  on('command.register', () => ({ value: { command: 'herd' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.advance(1)
@@ -42,7 +42,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 
   test(`${surface}: VS Code without the extension: the chip installs the published release by id`, async ($, on) => {
-    // Fleet is published as BnayaEshet.claude-fleet, a publisher we own, on the release channel.
+    // Herd is published as BnayaEshet.herd, a publisher we own, on the release channel.
     // No --pre-release: that flag would move the user onto pre-release updates.
     const runs: (readonly string[])[] = []
     const toasts: string[] = []
@@ -52,7 +52,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ type: 'Button', key: 'open-tab' })).toBeUndefined()
     await ui.press({ key: 'get-extension' })
-    expect(runs).toEqual([['code', '--install-extension', 'BnayaEshet.claude-fleet']])
+    expect(runs).toEqual([['code', '--install-extension', 'BnayaEshet.herd']])
     expect(toasts.at(-1)).toMatch(/installed/)
     await ui.unmount()
   })
@@ -63,7 +63,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     on('process.run', (_, e) => { runs.push(e.argv); return { value: OK } })
     const ui = await $.ui.mount({ ...PANE, surface })
     await ui.press({ key: 'open-tab' })
-    expect(runs).toEqual([['code', '--open-url', 'vscode://BnayaEshet.claude-fleet/agents']])
+    expect(runs).toEqual([['code', '--open-url', 'vscode://BnayaEshet.herd/agents']])
     await ui.unmount()
   })
 }
@@ -74,7 +74,7 @@ async function detected($: Parameters<TestBody>[0], on: Parameters<TestBody>[1],
   const writes: Record<string, unknown> = {}
   on('fs.read', () => { throw new Error('ENOENT') })
   on('process.run', (_, e) => ({ value: e.argv[0] === 'code' && e.argv[1] === '--list-extensions' ? { ...OK, stdout: listed } : OK }))
-  on('command.register', () => ({ value: { command: 'fleet' } }))
+  on('command.register', () => ({ value: { command: 'herd' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('state.set', async (_, e, next) => { writes[e.key] = e.value; return next(e) })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -83,11 +83,11 @@ async function detected($: Parameters<TestBody>[0], on: Parameters<TestBody>[1],
 }
 
 test('detection finds the extension the way `code --list-extensions` prints it, in any case', async ($, on) => {
-  expect(await detected($, on, 'ms-python.python\nBnayaEshet.claude-fleet\n')).toEqual({ checked: true, code: true, extension: true })
+  expect(await detected($, on, 'ms-python.python\nBnayaEshet.herd\n')).toEqual({ checked: true, code: true, extension: true })
 })
 
-test('detection does not take the old placeholder id for Fleet', async ($, on) => {
-  expect(await detected($, on, 'fleet-placeholder.claude-fleet\n')).toEqual({ checked: true, code: true, extension: false })
+test('detection does not take an id from another publisher for Herd', async ($, on) => {
+  expect(await detected($, on, 'someone-else.herd\n')).toEqual({ checked: true, code: true, extension: false })
 })
 
 test('the install gets time to download; the 3 s limit is for detection only', async ($, on) => {

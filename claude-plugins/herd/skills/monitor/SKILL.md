@@ -1,5 +1,5 @@
 ---
-name: task-monitor
+name: monitor
 description: Use when running a multi-step task, plan, or subagent-driven implementation that the user wants to watch live in a browser page, or when the user should be able to answer a blocking question from that page instead of the terminal. Triggers include "live progress page", "task monitor", "progress board", "track the tasks in an artifact", "let me answer from the page when you are blocked".
 ---
 

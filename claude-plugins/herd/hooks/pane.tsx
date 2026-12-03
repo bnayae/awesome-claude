@@ -1,21 +1,21 @@
-// The Fleet pane inside Claude (spec 6.9): needs-you strip, compact ribbons, expand, order, badge line.
+// The Herd pane inside Claude (spec 6.9): needs-you strip, compact ribbons, expand, order, badge line.
 // Drawn with the elements every surface has (Box, Text, Button), so one tree serves the terminal,
-// Claude Desktop, and the VS Code chat panel. It never opens by itself: /fleet opens it.
+// Claude Desktop, and the VS Code chat panel. It never opens by itself: /herd opens it.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { HerdModUi } from '../types'
-import { modView, ORDERS, type ModRibbon } from './lib/fleet-view.js'
+import { modView, ORDERS, type ModRibbon } from './lib/herd-view.js'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
 import { installExtension, openEditorTab } from './vscode'
 
-const snapshotAtom = atom({ plugin: 'fleet', key: 'snapshot' } as const, '')
-const connectionAtom = atom({ plugin: 'fleet', key: 'connection' } as const, STARTING)
-const uiAtom = atom({ plugin: 'fleet', key: 'ui' } as const, DEFAULT_UI, { shape: 'ui-1' })
-const paneOpenedAtom = atom({ plugin: 'fleet', key: 'paneOpened' } as const, false)
-const vscodeAtom = atom({ plugin: 'fleet', key: 'vscode' } as const, UNCHECKED)
+const snapshotAtom = atom({ plugin: 'herd', key: 'snapshot' } as const, '')
+const connectionAtom = atom({ plugin: 'herd', key: 'connection' } as const, STARTING)
+const uiAtom = atom({ plugin: 'herd', key: 'ui' } as const, DEFAULT_UI, { shape: 'ui-1' })
+const paneOpenedAtom = atom({ plugin: 'herd', key: 'paneOpened' } as const, false)
+const vscodeAtom = atom({ plugin: 'herd', key: 'vscode' } as const, UNCHECKED)
 
-const PANE = 'fleet'
+const PANE = 'herd'
 const GLYPH: Readonly<Record<ModRibbon['state'], string>> = { running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', shipped: '✓', failed: '✕' }
 
 function parse(text: string): unknown {
@@ -39,16 +39,16 @@ export function paneEnabled(options: PluginOptions): boolean {
 
 /** Called from the module's one `session.start` hook. */
 export async function startPane($: EngineInterface): Promise<void> {
-  await $.command.register({ name: 'fleet', description: 'Show your Claude agents (Fleet)' })
+  await $.command.register({ name: 'herd', description: 'Show your Claude agents (Herd)' })
 }
 
 export function registerPane(on: On, options: PluginOptions): void {
   if (!paneEnabled(options)) return
 
-  on('command.run', { command: 'fleet' }, async ($) => {
+  on('command.run', { command: 'herd' }, async ($) => {
     await update($, paneOpenedAtom, () => true)
     await $.ui.open({ id: PANE, title: 'Agents' })
-    return { text: 'Fleet agents pane opened.' }
+    return { text: 'Herd agents pane opened.' }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -72,7 +72,7 @@ export function registerPane(on: On, options: PluginOptions): void {
         )}
         {vscode.code && !vscode.extension && (
           <Button key="get-extension" onPress={() => installExtension($)}>
-            ◐ Open the agent view in its own window: get Fleet for VS Code
+            ◐ Open the agent view in its own window: get Herd for VS Code
           </Button>
         )}
       </Box>

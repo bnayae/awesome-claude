@@ -1,10 +1,10 @@
 // pnpm check:mod — the Herd mod's own gate. CI cannot run it (it needs the `claude` command), so run
-// it before a merge that touches claude-plugins/fleet. `claude plugin validate` reports TypeScript
+// it before a merge that touches claude-plugins/herd. `claude plugin validate` reports TypeScript
 // errors as warnings and still exits 0, so this script fails on any of them.
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
-const plugin = path.resolve(import.meta.dirname, '..', 'claude-plugins', 'fleet');
+const plugin = path.resolve(import.meta.dirname, '..', 'claude-plugins', 'herd');
 
 function run(args: readonly string[]): { status: number | null; out: string } {
   const r = spawnSync('claude', [...args], { encoding: 'utf8' });

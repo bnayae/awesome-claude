@@ -39,7 +39,7 @@ To debug with breakpoints, use the "Run Fleet" launch configuration in VS Code (
 ## Definition of done
 
 - `pnpm check` is green.
-- When `claude-plugins/fleet` changed: `pnpm check:mod` is green (the mod's type check and tests; it needs the `claude` command, so CI cannot run it).
+- When `claude-plugins/herd` changed: `pnpm check:mod` is green (the mod's type check and tests; it needs the `claude` command, so CI cannot run it).
 - Docs that describe the changed behaviour are updated in the same change.
 - A change that breaks a public API adds an entry to `CHANGELOG.md` that says what broke and what a caller must change.
 

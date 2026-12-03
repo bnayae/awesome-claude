@@ -1,4 +1,4 @@
-// Generated from packages/model by claude-plugins/fleet/esbuild.mjs. Do not edit.
+// Generated from packages/model by claude-plugins/herd/esbuild.mjs. Do not edit.
 
 // ../../packages/model/src/state.ts
 var DEFAULT_STATE_SETTINGS = { quietAfterMs: 25e3, nearDoneRatio: 0.75 };

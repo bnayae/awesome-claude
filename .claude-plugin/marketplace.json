@@ -1,13 +1,13 @@
 {
-  "name": "fleet-local",
+  "name": "awesome-claude",
   "owner": {
-    "name": "The Fleet authors"
+    "name": "The Herd authors"
   },
   "plugins": [
     {
-      "name": "fleet",
-      "source": "./claude-plugins/fleet",
-      "description": "Fleet reporter hooks, the Fleet mod, and the task-monitor skill."
+      "name": "herd",
+      "source": "./claude-plugins/herd",
+      "description": "Herd reporter hooks, the /herd pane, Context and the monitor skill."
     }
   ]
 }

@@ -6,6 +6,6 @@
     "noEmit": true,
         "types": ["node"]
   },
-  "include": ["src/**/*.ts", "../fleet/hooks/hmac.ts"],
+  "include": ["src/**/*.ts", "../herd/hooks/hmac.ts"],
   "references": [{ "path": "../../packages/herd-service" }]
 }

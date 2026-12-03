@@ -216,7 +216,7 @@ importers:
         specifier: 3.4.0
         version: 3.4.0
 
-  claude-plugins/fleet:
+  claude-plugins/herd:
     devDependencies:
       '@herd/model':
         specifier: workspace:*
@@ -225,7 +225,7 @@ importers:
         specifier: 0.28.2
         version: 0.28.2
 
-  claude-plugins/fleet-tests:
+  claude-plugins/herd-tests:
     devDependencies:
       '@herd/herd-service':
         specifier: workspace:*

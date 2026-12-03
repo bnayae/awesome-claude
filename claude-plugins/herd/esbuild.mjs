@@ -4,13 +4,13 @@ import * as esbuild from 'esbuild';
 // The output is committed (a git install of the plugin needs it); CI fails when it is stale.
 await esbuild.build({
   entryPoints: ['../../packages/model/src/index.ts'],
-  outfile: 'hooks/lib/fleet-view.js',
+  outfile: 'hooks/lib/herd-view.js',
   bundle: true,
   format: 'esm',
   platform: 'neutral',
   target: 'es2022',
   minify: false,
   legalComments: 'none',
-  banner: { js: '// Generated from packages/model by claude-plugins/fleet/esbuild.mjs. Do not edit.' },
+  banner: { js: '// Generated from packages/model by claude-plugins/herd/esbuild.mjs. Do not edit.' },
   logLevel: 'warning',
 });

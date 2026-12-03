@@ -1,20 +1,20 @@
-// The Fleet mod (spec 5.3): Fleet inside Claude itself, without VS Code. One plugin with the reporter
+// The Herd mod (spec 5.3): Herd inside Claude itself, without VS Code. One plugin with the reporter
 // hooks (spike S10). This file: the poll loop and the status line. The pane is in pane.tsx.
 import { atom, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { HerdConnection } from '../types'
 import { askToStop, fetchSnapshot, readServiceInfo, startService, verify, type Verdict } from './connection'
-import { modView } from './lib/fleet-view.js'
+import { modView } from './lib/herd-view.js'
 import { paneEnabled, registerPane, startPane } from './pane'
 import { detectVsCode } from './vscode'
 import { STARTING, UNCHECKED } from './defaults'
 
-const snapshotAtom = atom({ plugin: 'fleet', key: 'snapshot' } as const, '')
-const connectionAtom = atom({ plugin: 'fleet', key: 'connection' } as const, STARTING)
-const loopAtom = atom({ plugin: 'fleet', key: 'loop' } as const, '')
-const lastStartAtom = atom({ plugin: 'fleet', key: 'lastStart' } as const, 0)
-const vscodeAtom = atom({ plugin: 'fleet', key: 'vscode' } as const, UNCHECKED)
+const snapshotAtom = atom({ plugin: 'herd', key: 'snapshot' } as const, '')
+const connectionAtom = atom({ plugin: 'herd', key: 'connection' } as const, STARTING)
+const loopAtom = atom({ plugin: 'herd', key: 'loop' } as const, '')
+const lastStartAtom = atom({ plugin: 'herd', key: 'lastStart' } as const, 0)
+const vscodeAtom = atom({ plugin: 'herd', key: 'vscode' } as const, UNCHECKED)
 
 const OPEN_POLL_MS = 2_000
 const CLOSED_POLL_MS = 10_000
@@ -41,7 +41,7 @@ export async function tick($: EngineInterface, mayStart: boolean): Promise<boole
       return false
     }
     const now = await $.clock.now()
-    const last = (await $.state.get({ plugin: 'fleet', key: 'lastStart' } as const)).value ?? 0
+    const last = (await $.state.get({ plugin: 'herd', key: 'lastStart' } as const)).value ?? 0
     if (last !== 0 && now - last < START_EVERY_MS) {
       await update($, connectionAtom, (): HerdConnection => ({ status: 'down', reason }))
       return false
@@ -86,10 +86,10 @@ async function loop($: EngineInterface, id: string): Promise<void> {
     // Any failure in one round (a host call, the network) is one bad round, never the end of the loop:
     // a silently dead loop would leave the last counts on screen as if live.
     try {
-      const owner = await $.state.get({ plugin: 'fleet', key: 'loop' } as const)
+      const owner = await $.state.get({ plugin: 'herd', key: 'loop' } as const)
       if (owner.value !== id) return
       const ok = await tick($, n > 0)
-      const opened = (await $.state.get({ plugin: 'fleet', key: 'paneOpened' } as const)).value === true
+      const opened = (await $.state.get({ plugin: 'herd', key: 'paneOpened' } as const)).value === true
       backoff = ok ? (opened ? OPEN_POLL_MS : CLOSED_POLL_MS) : Math.min(backoff * 2, MAX_BACKOFF_MS)
     } catch {
       backoff = Math.min(backoff * 2, MAX_BACKOFF_MS)
@@ -102,17 +102,17 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     const id = `${String(await $.clock.now())}-${String(Math.random())}`
     await update($, loopAtom, () => id)
-    // Not awaited: Claude's own start must never wait for Fleet. An unload (reload, session end) ends
+    // Not awaited: Claude's own start must never wait for Herd. An unload (reload, session end) ends
     // the loop by rejecting its sleep; that is not an error.
     void loop($, id).catch(() => undefined)
     // VS Code is looked for once per session (a reload keeps the answer), never while drawing.
-    const known = await $.state.get({ plugin: 'fleet', key: 'vscode' } as const)
+    const known = await $.state.get({ plugin: 'herd', key: 'vscode' } as const)
     if (known.value?.checked !== true) {
       void detectVsCode($)
         .then((found) => update($, vscodeAtom, () => found))
         .catch(() => undefined)
     }
-    // The /fleet command is extra: if registering it fails, polling and the status line go on.
+    // The /herd command is extra: if registering it fails, polling and the status line go on.
     if (paneEnabled(options)) await startPane($).catch(() => undefined)
     return next(e)
   })

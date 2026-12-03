@@ -26,7 +26,7 @@
       "path": "packages/webview-context"
     },
     {
-      "path": "claude-plugins/fleet-tests"
+      "path": "claude-plugins/herd-tests"
     },
     {
       "path": "extensions/herd"

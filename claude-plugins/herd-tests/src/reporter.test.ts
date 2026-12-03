@@ -7,7 +7,7 @@ import path from 'node:path';
 import { connect, readServiceInfo, startServer, type HerdClient, type RunningServer } from '@herd/herd-service';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
-const scripts = path.join(import.meta.dirname, '..', '..', 'fleet', 'scripts');
+const scripts = path.join(import.meta.dirname, '..', '..', 'herd', 'scripts');
 let home: string;
 let server: RunningServer | undefined;
 let client: HerdClient | undefined;

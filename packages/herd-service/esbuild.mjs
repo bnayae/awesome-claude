@@ -17,5 +17,5 @@ await esbuild.build({
 
 // The Claude plugin ships its own copy, so its SessionStart hook can start the service (spec 5.1).
 // Committed, so a git install of the plugin works; CI fails when it is stale.
-mkdirSync('../../claude-plugins/fleet/bin', { recursive: true });
-copyFileSync('dist/herd-service.cjs', '../../claude-plugins/fleet/bin/herd-service.cjs');
+mkdirSync('../../claude-plugins/herd/bin', { recursive: true });
+copyFileSync('dist/herd-service.cjs', '../../claude-plugins/herd/bin/herd-service.cjs');

@@ -1,5 +1,5 @@
 {
-  "description": "Fleet reporter: sends each session's events to the local Fleet service.",
+  "description": "Herd reporter: sends each session's events to the local Herd service.",
   "modules": [
     "./mod.tsx"
   ],
