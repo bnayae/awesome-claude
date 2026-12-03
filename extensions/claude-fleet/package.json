@@ -249,7 +249,7 @@
   },
   "herd": {
     "vsixRequires": [
-      "extension/dist/fleet-service.cjs",
+      "extension/dist/herd-service.cjs",
       "extension/dist/webview/agent-view.js"
     ]
   }
