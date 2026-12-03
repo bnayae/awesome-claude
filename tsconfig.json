@@ -29,10 +29,7 @@
       "path": "claude-plugins/fleet-tests"
     },
     {
-      "path": "extensions/claude-fleet"
-    },
-    {
-      "path": "extensions/claude-context"
+      "path": "extensions/herd"
     },
     {
       "path": "scripts"

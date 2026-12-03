@@ -6,10 +6,10 @@
       "type": "extensionHost",
       "request": "launch",
       "args": [
-        "--extensionDevelopmentPath=${workspaceFolder}/extensions/claude-fleet",
+        "--extensionDevelopmentPath=${workspaceFolder}/extensions/herd",
         "${workspaceFolder}/.dev/sandbox/fleet-sandbox.code-workspace"
       ],
-      "outFiles": ["${workspaceFolder}/extensions/claude-fleet/dist/**/*.js"],
+      "outFiles": ["${workspaceFolder}/extensions/herd/dist/**/*.js"],
       "preLaunchTask": "fleet: watch"
     }
   ]

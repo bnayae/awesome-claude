@@ -17,9 +17,9 @@ suite('example add-on', function () {
   let api: ApiLike;
 
   suiteSetup(async () => {
-    await vscode.extensions.getExtension('fleet-placeholder.example-addon')?.activate();
-    const exports: unknown = vscode.extensions.getExtension('BnayaEshet.claude-fleet')?.exports;
-    assert.ok(isApi(exports), 'Fleet API is available');
+    await vscode.extensions.getExtension('herd-placeholder.example-addon')?.activate();
+    const exports: unknown = vscode.extensions.getExtension('BnayaEshet.herd')?.exports;
+    assert.ok(isApi(exports), 'Herd API is available');
     api = exports;
   });
 

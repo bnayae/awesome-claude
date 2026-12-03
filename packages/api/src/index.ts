@@ -1,7 +1,7 @@
 /**
  * The Herd extension's public API (spec 8). Get it from the extension's exports:
  *
- *   const api = vscode.extensions.getExtension<HerdApi>('BnayaEshet.claude-fleet')?.exports;
+ *   const api = vscode.extensions.getExtension<HerdApi>('BnayaEshet.herd')?.exports;
  *
  * Check `api.version` first. A breaking change raises it and gets a CHANGELOG entry.
  * Every `register` returns a Disposable: push it to your extension's subscriptions.

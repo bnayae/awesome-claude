@@ -231,8 +231,38 @@ importers:
         specifier: workspace:*
         version: link:../../packages/herd-service
 
-  extensions/claude-context:
+  extensions/example-addon:
     devDependencies:
+      '@herd/api':
+        specifier: workspace:*
+        version: link:../../packages/api
+      '@types/mocha':
+        specifier: 10.0.10
+        version: 10.0.10
+      '@types/node':
+        specifier: 26.6.10
+        version: 26.6.10
+      '@types/vscode':
+        specifier: 1.146.0
+        version: 1.146.0
+      '@vscode/test-cli':
+        specifier: 0.0.15
+        version: 0.0.15
+      '@vscode/test-electron':
+        specifier: 3.1.0
+        version: 3.1.0(supports-color@8.1.1)
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  extensions/herd:
+    devDependencies:
+      '@herd/api':
+        specifier: workspace:*
+        version: link:../../packages/api
       '@herd/claude-cli':
         specifier: workspace:*
         version: link:../../packages/claude-cli
@@ -245,75 +275,12 @@ importers:
       '@herd/model':
         specifier: workspace:*
         version: link:../../packages/model
-      '@herd/webview-context':
-        specifier: workspace:*
-        version: link:../../packages/webview-context
-      '@types/mocha':
-        specifier: 10.0.10
-        version: 10.0.10
-      '@types/node':
-        specifier: 26.6.10
-        version: 26.6.10
-      '@types/vscode':
-        specifier: 1.146.0
-        version: 1.146.0
-      '@vscode/test-cli':
-        specifier: 0.0.15
-        version: 0.0.15
-      '@vscode/test-electron':
-        specifier: 3.1.0
-        version: 3.1.0(supports-color@8.1.1)
-      esbuild:
-        specifier: 0.28.2
-        version: 0.28.2
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-
-  extensions/claude-fleet:
-    devDependencies:
-      '@herd/api':
-        specifier: workspace:*
-        version: link:../../packages/api
-      '@herd/claude-cli':
-        specifier: workspace:*
-        version: link:../../packages/claude-cli
-      '@herd/herd-service':
-        specifier: workspace:*
-        version: link:../../packages/herd-service
-      '@herd/model':
-        specifier: workspace:*
-        version: link:../../packages/model
       '@herd/webview-agent-view':
         specifier: workspace:*
         version: link:../../packages/webview-agent-view
-      '@types/mocha':
-        specifier: 10.0.10
-        version: 10.0.10
-      '@types/node':
-        specifier: 26.6.10
-        version: 26.6.10
-      '@types/vscode':
-        specifier: 1.146.0
-        version: 1.146.0
-      '@vscode/test-cli':
-        specifier: 0.0.15
-        version: 0.0.15
-      '@vscode/test-electron':
-        specifier: 3.1.0
-        version: 3.1.0(supports-color@8.1.1)
-      esbuild:
-        specifier: 0.28.2
-        version: 0.28.2
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-
-  extensions/example-addon:
-    devDependencies:
-      '@herd/api':
+      '@herd/webview-context':
         specifier: workspace:*
-        version: link:../../packages/api
+        version: link:../../packages/webview-context
       '@types/mocha':
         specifier: 10.0.10
         version: 10.0.10

@@ -1,8 +1,8 @@
 {
   "name": "example-addon",
-  "displayName": "Fleet example add-on",
-  "description": "Template: adds a session opener and an agent action to Fleet through its public API.",
-  "publisher": "fleet-placeholder",
+  "displayName": "Herd example add-on",
+  "description": "Template: adds a session opener and an agent action to Herd through its public API.",
+  "publisher": "herd-placeholder",
   "version": "0.0.1",
   "private": true,
   "license": "MIT",
@@ -13,7 +13,7 @@
     "Other"
   ],
   "extensionDependencies": [
-    "BnayaEshet.claude-fleet"
+    "BnayaEshet.herd"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
