@@ -3,11 +3,26 @@ import { execFileRunner, type Exec } from '@herd/claude-cli';
 import { gitRunner } from '@herd/git';
 import { herdHome } from './discovery.js';
 import { startFakeSource } from './fake-source.js';
+import { legacyHome, migrateLegacyHome } from './legacy-home.js';
 import { startServer } from './server.js';
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 async function main(): Promise<void> {
   // Another live service owns this home: startServer throws and this process leaves quietly.
   const home = herdHome(process.env);
+  // Only the real home moves: tests and dev set HERD_HOME. This runs before anything creates the home folder.
+  if (!process.env['HERD_HOME']) {
+    const moved = migrateLegacyHome(home, legacyHome(), isAlive);
+    if (moved === 'moved' || moved === 'busy') console.error(`[herd-service] data folder: ${moved === 'moved' ? 'moved from' : 'not moved yet from'} ~/.claude-fleet`);
+  }
   const claude = process.env['HERD_CLAUDE'] ?? 'claude';
   const exec: Exec = (_file, args) => execFileRunner(claude, args);
   const fake = process.argv.includes('--fake');
