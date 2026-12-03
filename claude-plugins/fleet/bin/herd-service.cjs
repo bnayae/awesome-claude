@@ -4330,6 +4330,26 @@ function startFakeSource(emit, root = "/herd-fake") {
   };
 }
 
+// src/legacy-home.ts
+var import_node_fs2 = require("node:fs");
+var import_node_os2 = require("node:os");
+var import_node_path4 = __toESM(require("node:path"), 1);
+function legacyHome() {
+  return import_node_path4.default.join((0, import_node_os2.homedir)(), ".claude-fleet");
+}
+function migrateLegacyHome(home, legacy, alive) {
+  if (!(0, import_node_fs2.existsSync)(legacy)) return "no-legacy";
+  if ((0, import_node_fs2.existsSync)(home)) return "exists";
+  const pid = readServiceInfo(legacy)?.pid;
+  if (pid !== void 0 && alive(pid)) return "busy";
+  try {
+    (0, import_node_fs2.renameSync)(legacy, home);
+    return "moved";
+  } catch {
+    return "busy";
+  }
+}
+
 // src/server.ts
 var import_node_crypto2 = require("node:crypto");
 var import_node_http = require("node:http");
@@ -4345,18 +4365,18 @@ var import_websocket = __toESM(require_websocket(), 1);
 var import_websocket_server = __toESM(require_websocket_server(), 1);
 
 // src/versioned-file.ts
-var import_node_fs2 = require("node:fs");
-var import_node_path4 = __toESM(require("node:path"), 1);
+var import_node_fs3 = require("node:fs");
+var import_node_path5 = __toESM(require("node:path"), 1);
 function readText(file) {
   try {
-    return { kind: "text", text: (0, import_node_fs2.readFileSync)(file, "utf8") };
+    return { kind: "text", text: (0, import_node_fs3.readFileSync)(file, "utf8") };
   } catch (error) {
     return error instanceof Error && "code" in error && error.code === "ENOENT" ? { kind: "missing" } : { kind: "error" };
   }
 }
 function keepBad(file, name, log, why) {
   try {
-    (0, import_node_fs2.copyFileSync)(file, `${file}.bad`);
+    (0, import_node_fs3.copyFileSync)(file, `${file}.bad`);
     log(`${name} ${why}; kept a copy as ${name}.bad and started empty`);
     return true;
   } catch {
@@ -4376,7 +4396,7 @@ function migrate(data, migrations) {
   return { ...current, version };
 }
 function loadVersioned(home, spec, log) {
-  const file = import_node_path4.default.join(home, spec.name);
+  const file = import_node_path5.default.join(home, spec.name);
   const read = readText(file);
   if (read.kind === "missing") return { data: null, writable: true };
   if (read.kind === "error") {
@@ -4398,11 +4418,11 @@ function loadVersioned(home, spec, log) {
   return { data: migrate(json, spec.migrations), writable: true };
 }
 function saveVersioned(home, spec, data) {
-  (0, import_node_fs2.mkdirSync)(home, { recursive: true, mode: 448 });
-  const file = import_node_path4.default.join(home, spec.name);
+  (0, import_node_fs3.mkdirSync)(home, { recursive: true, mode: 448 });
+  const file = import_node_path5.default.join(home, spec.name);
   const tmp = `${file}.${String(process.pid)}.tmp`;
-  (0, import_node_fs2.writeFileSync)(tmp, JSON.stringify({ ...data, version: spec.version }), { mode: 384 });
-  (0, import_node_fs2.renameSync)(tmp, file);
+  (0, import_node_fs3.writeFileSync)(tmp, JSON.stringify({ ...data, version: spec.version }), { mode: 384 });
+  (0, import_node_fs3.renameSync)(tmp, file);
 }
 
 // src/history-store.ts
@@ -4912,8 +4932,20 @@ async function startServer(options) {
 }
 
 // src/main.ts
+function isAlive2(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 async function main() {
   const home = herdHome(process.env);
+  if (!process.env["HERD_HOME"]) {
+    const moved = migrateLegacyHome(home, legacyHome(), isAlive2);
+    if (moved === "moved" || moved === "busy") console.error(`[herd-service] data folder: ${moved === "moved" ? "moved from" : "not moved yet from"} ~/.claude-fleet`);
+  }
   const claude = process.env["HERD_CLAUDE"] ?? "claude";
   const exec = (_file, args) => execFileRunner(claude, args);
   const fake = process.argv.includes("--fake");
