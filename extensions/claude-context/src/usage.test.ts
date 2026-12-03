@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { dayKey } from '@fleet/model';
+import { dayKey } from '@herd/model';
 import { CatalogStore, type Memento } from './store.js';
 import { importTranscripts, readUsage } from './usage.js';
 
@@ -39,11 +39,11 @@ afterEach(async () => {
 });
 
 /** A fake Fleet: answers /health with a valid proof, and /usage with `usage` (404 when undefined). */
-async function fakeFleet(usage: unknown): Promise<NodeJS.ProcessEnv> {
+async function fakeHerd(usage: unknown): Promise<NodeJS.ProcessEnv> {
   const answerKey = 'key';
   const s = createServer((req, res) => {
     if (req.url === '/health') {
-      const challenge = String(req.headers['x-fleet-challenge']);
+      const challenge = String(req.headers['x-herd-challenge']);
       const proof = createHmac('sha256', answerKey).update(`challenge:${challenge}`).digest('hex');
       res.end(JSON.stringify({ protocol: 2, pid: 7, proof }));
     } else if (req.url === '/usage' && usage !== undefined) {
@@ -60,20 +60,20 @@ async function fakeFleet(usage: unknown): Promise<NodeJS.ProcessEnv> {
   const home = temp();
   mkdirSync(home, { recursive: true });
   writeFileSync(join(home, 'service.json'), JSON.stringify({ port, token: 't', answerKey, pid: 7, protocol: 2 }));
-  return { FLEET_HOME: home };
+  return { HERD_HOME: home };
 }
 
 describe('readUsage', () => {
   it('no service file gives null', async () => {
-    expect(await readUsage({ FLEET_HOME: temp() }, new CatalogStore(memento()), NOW)).toBeNull();
+    expect(await readUsage({ HERD_HOME: temp() }, new CatalogStore(memento()), NOW)).toBeNull();
   });
 
   it('service without /usage (404) gives null', async () => {
-    expect(await readUsage(await fakeFleet(undefined), new CatalogStore(memento()), NOW)).toBeNull();
+    expect(await readUsage(await fakeHerd(undefined), new CatalogStore(memento()), NOW)).toBeNull();
   });
 
   it('sums the last 30 days, today as day 1, and is not partial', async () => {
-    const env = await fakeFleet({
+    const env = await fakeHerd({
       [dayKey(NOW)]: { 'skill:a': 2 },
       [dayKey(NOW - 29 * DAY)]: { 'skill:a': 1, 'mcp:x': 4 },
       [dayKey(NOW - 30 * DAY)]: { 'skill:a': 100 },
@@ -84,13 +84,13 @@ describe('readUsage', () => {
   it('without Fleet, uses the stored import, partial', async () => {
     const store = new CatalogStore(memento());
     store.setUsageImport({ counts: { 'skill:b': 5 }, importedAt: NOW });
-    expect(await readUsage({ FLEET_HOME: temp() }, store, NOW)).toEqual({ counts: { 'skill:b': 5 }, partial: true });
+    expect(await readUsage({ HERD_HOME: temp() }, store, NOW)).toEqual({ counts: { 'skill:b': 5 }, partial: true });
   });
 
   it('Fleet wins over a stored import', async () => {
     const store = new CatalogStore(memento());
     store.setUsageImport({ counts: { 'skill:b': 5 }, importedAt: NOW });
-    const env = await fakeFleet({ [dayKey(NOW)]: { 'skill:a': 1 } });
+    const env = await fakeHerd({ [dayKey(NOW)]: { 'skill:a': 1 } });
     expect(await readUsage(env, store, NOW)).toEqual({ counts: { 'skill:a': 1 }, partial: false });
   });
 });

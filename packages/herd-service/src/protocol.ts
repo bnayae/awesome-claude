@@ -1,18 +1,18 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { SetupState } from '@fleet/claude-cli';
-import { isFleetState, isRecord, num, parseDays, str, type DayKey, type DayStats, type FleetState } from '@fleet/model';
+import type { SetupState } from '@herd/claude-cli';
+import { isHerdState, isRecord, num, parseDays, str, type DayKey, type DayStats, type HerdState } from '@herd/model';
 
 /** Raised on any breaking change to the messages or HTTP routes below. */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** `view` can answer permission prompts; `mod` and `status` only watch (spec 5.2: the hook waits only for a view). */
 export type ClientRole = 'view' | 'mod' | 'status';
 export type Behavior = 'allow' | 'deny';
 
 export type ServerMessage =
-  | { readonly type: 'snapshot'; readonly protocol: number; readonly state: FleetState; readonly setup: SetupState | null; readonly days: Readonly<Record<DayKey, DayStats>> }
+  | { readonly type: 'snapshot'; readonly protocol: number; readonly state: HerdState; readonly setup: SetupState | null; readonly days: Readonly<Record<DayKey, DayStats>> }
   | { readonly type: 'stats'; readonly days: Readonly<Record<DayKey, DayStats>> }
-  | { readonly type: 'state'; readonly state: FleetState }
+  | { readonly type: 'state'; readonly state: HerdState }
   | {
       readonly type: 'permission';
       readonly requestId: string;
@@ -58,20 +58,20 @@ function isSetupState(value: unknown): value is SetupState {
 }
 
 /**
- * Parses a message from the service. The service is our own code, so the fleet state gets a
+ * Parses a message from the service. The service is our own code, so the herd state gets a
  * shape check of its top level only; its agents are trusted as `Agent` values.
  */
 export function parseServerMessage(json: unknown): ServerMessage | null {
   if (!isRecord(json)) return null;
   const type = str(json, 'type');
   const state = json['state'];
-  if (type === 'snapshot' && isFleetState(state)) {
+  if (type === 'snapshot' && isHerdState(state)) {
     const protocol = num(json, 'protocol');
     const setup = json['setup'];
     if (protocol === undefined) return null;
     return { type, protocol, state, setup: isSetupState(setup) ? setup : null, days: parseDays(json['days']) };
   }
-  if (type === 'state' && isFleetState(state)) return { type, state };
+  if (type === 'state' && isHerdState(state)) return { type, state };
   if (type === 'stats') return { type, days: parseDays(json['days']) };
   if (type === 'permission') {
     const requestId = str(json, 'requestId');
@@ -121,7 +121,7 @@ export async function verifiedHealth(info: { port: number; token: string; answer
   const challenge = randomBytes(16).toString('hex');
   try {
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, {
-      headers: { 'x-fleet-token': info.token, 'x-fleet-challenge': challenge },
+      headers: { 'x-herd-token': info.token, 'x-herd-challenge': challenge },
       signal: AbortSignal.timeout(timeoutMs),
     });
     const body: unknown = res.ok ? await res.json() : null;

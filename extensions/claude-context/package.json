@@ -47,11 +47,11 @@
     "test": "vscode-test"
   },
   "devDependencies": {
-    "@fleet/claude-cli": "workspace:*",
-    "@fleet/context-model": "workspace:*",
-    "@fleet/fleet-service": "workspace:*",
-    "@fleet/model": "workspace:*",
-    "@fleet/webview-context": "workspace:*",
+    "@herd/claude-cli": "workspace:*",
+    "@herd/context-model": "workspace:*",
+    "@herd/herd-service": "workspace:*",
+    "@herd/model": "workspace:*",
+    "@herd/webview-context": "workspace:*",
     "@types/mocha": "10.0.10",
     "@types/node": "26.6.10",
     "@types/vscode": "1.146.0",
@@ -74,7 +74,7 @@
       }
     ]
   },
-  "fleet": {
+  "herd": {
     "vsixRequires": [
       "extension/dist/webview/context.js"
     ]

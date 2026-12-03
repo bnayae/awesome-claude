@@ -4,8 +4,8 @@ import path from 'node:path';
 import * as vscode from 'vscode';
 
 function serviceFile(): string {
-  const home = process.env['FLEET_HOME'];
-  assert.ok(home !== undefined && home !== '', 'FLEET_HOME must be set by .vscode-test.mjs');
+  const home = process.env['HERD_HOME'];
+  assert.ok(home !== undefined && home !== '', 'HERD_HOME must be set by .vscode-test.mjs');
   return path.join(home, 'service.json');
 }
 
@@ -25,14 +25,14 @@ async function waitForServiceInfo(timeoutMs: number): Promise<{ port: number; to
   }
 }
 
-suite('fleet service', () => {
+suite('herd service', () => {
   suiteSetup(async () => {
     await vscode.extensions.getExtension('BnayaEshet.claude-fleet')?.activate();
   });
 
   test('activation starts the service', async () => {
     const info = await waitForServiceInfo(8_000);
-    const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-fleet-token': info.token } });
+    const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-herd-token': info.token } });
     assert.strictEqual(res.status, 200);
   });
 
@@ -62,6 +62,6 @@ suite('fleet service', () => {
 
   suiteTeardown(async () => {
     const info = await waitForServiceInfo(1_000).catch(() => null);
-    if (info !== null) await fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-fleet-token': info.token } }).catch(() => undefined);
+    if (info !== null) await fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-herd-token': info.token } }).catch(() => undefined);
   });
 });

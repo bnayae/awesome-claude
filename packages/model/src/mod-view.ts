@@ -1,4 +1,4 @@
-import { isFleetState } from './fleet.js';
+import { isHerdState } from './herd.js';
 import { isRecord, num } from './guards.js';
 import { badgeStats, parseDays, type BadgeStats } from './stats.js';
 import { buildView, type Counts, type Order, type RibbonModel } from './view.js';
@@ -19,15 +19,15 @@ export interface ModViewModel {
   readonly badgeLine: string;
 }
 
-const MIN_PROTOCOL = 2;
+const MIN_PROTOCOL = 3;
 
 /** Parses a `GET /snapshot` answer and builds the mod's view. Bad or older answers give an error to show. */
 export function modView(snapshot: unknown, ui: ModUi, nowMs: number): ModViewModel | { readonly error: string } {
-  if (!isRecord(snapshot)) return { error: 'the Fleet service sent no data' };
+  if (!isRecord(snapshot)) return { error: 'the Herd service sent no data' };
   const protocol = num(snapshot, 'protocol') ?? 0;
-  if (protocol < MIN_PROTOCOL) return { error: 'the running Fleet service is too old' };
+  if (protocol < MIN_PROTOCOL) return { error: 'the running Herd service is too old' };
   const state = snapshot['state'];
-  if (!isFleetState(state)) return { error: 'the Fleet service sent data this mod cannot read' };
+  if (!isHerdState(state)) return { error: 'the Herd service sent data this mod cannot read' };
   const view = buildView(state, { mode: 'sessions', grouping: 'flat', order: ui.order, filter: '', pinned: new Set() }, nowMs);
   const badge = badgeStats(state, parseDays(snapshot['days']), nowMs, 'calendar');
   const c = view.counts;

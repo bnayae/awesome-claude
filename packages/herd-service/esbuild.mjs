@@ -4,7 +4,7 @@ import * as esbuild from 'esbuild';
 // One file with every dependency inlined, so the VSIX and the Claude plugin can each ship a copy (spec 5.1).
 await esbuild.build({
   entryPoints: ['src/main.ts'],
-  outfile: 'dist/fleet-service.cjs',
+  outfile: 'dist/herd-service.cjs',
   bundle: true,
   platform: 'node',
   format: 'cjs',
@@ -18,4 +18,4 @@ await esbuild.build({
 // The Claude plugin ships its own copy, so its SessionStart hook can start the service (spec 5.1).
 // Committed, so a git install of the plugin works; CI fails when it is stale.
 mkdirSync('../../claude-plugins/fleet/bin', { recursive: true });
-copyFileSync('dist/fleet-service.cjs', '../../claude-plugins/fleet/bin/fleet-service.cjs');
+copyFileSync('dist/herd-service.cjs', '../../claude-plugins/fleet/bin/herd-service.cjs');

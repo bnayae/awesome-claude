@@ -1,7 +1,7 @@
-import type { AgentAction, AgentSource, AvatarProvider, BadgeStatProvider, Disposable, Registry as ApiRegistry, SessionOpener } from '@fleet/api';
-import { EMPTY_FLEET, parseAgent, type Agent, type BadgeStats, type FleetState } from '@fleet/model';
+import type { AgentAction, AgentSource, AvatarProvider, BadgeStatProvider, Disposable, Registry as ApiRegistry, SessionOpener } from '@herd/api';
+import { EMPTY_HERD, parseAgent, type Agent, type BadgeStats, type HerdState } from '@herd/model';
 
-/** Fleet's own agent source: the fleet service. */
+/** Fleet's own agent source: the herd service. */
 export const SERVICE_SOURCE = 'fleet.service';
 
 /** A list of add-on items keyed by `id`. No `vscode` import, so it is unit-tested with vitest. */
@@ -144,7 +144,7 @@ export interface Extras {
 }
 
 /** What the view needs from the registries for the agents it shows. */
-export function computeExtras(state: FleetState, registries: Registries, badge: BadgeStats, safe: SafeCaller): Extras {
+export function computeExtras(state: HerdState, registries: Registries, badge: BadgeStats, safe: SafeCaller): Extras {
   const actions: Record<string, { id: string; label: string; danger: boolean }[]> = {};
   const openers: Record<string, { id: string; label: string }[]> = {};
   const avatars: Record<string, string> = {};
@@ -176,7 +176,7 @@ export function computeExtras(state: FleetState, registries: Registries, badge: 
  * they are, on an internal typed path (no parsing, no lost fields). Add-on sources are parsed and get
  * `<sourceId>:` in front of their ids, so ids never clash.
  */
-export function withSources(meta: FleetState, registries: Registries, safe: SafeCaller): FleetState {
+export function withSources(meta: HerdState, registries: Registries, safe: SafeCaller): HerdState {
   const sources = registries.agentSources.list();
   const agents: Record<string, Agent> = sources.some((s) => s.id === SERVICE_SOURCE) ? { ...meta.agents } : {};
   for (const source of sources) {
@@ -200,8 +200,8 @@ export function withSources(meta: FleetState, registries: Registries, safe: Safe
 }
 
 /** The view state, or undefined while there is nothing at all: no service state and no add-on agents. */
-export function composeView(base: FleetState | undefined, registries: Registries, safe: SafeCaller): FleetState | undefined {
-  const state = withSources(base ?? EMPTY_FLEET, registries, safe);
+export function composeView(base: HerdState | undefined, registries: Registries, safe: SafeCaller): HerdState | undefined {
+  const state = withSources(base ?? EMPTY_HERD, registries, safe);
   return base === undefined && Object.keys(state.agents).length === 0 ? undefined : state;
 }
 
@@ -266,10 +266,10 @@ export function publicRegistries(registries: Registries, log: (line: string) => 
  * tick: synchronous add-on code cannot be timed out, so it must run as rarely as possible.
  */
 export class ExtrasCache {
-  private key: { state: FleetState; version: number; badge: string } | undefined;
+  private key: { state: HerdState; version: number; badge: string } | undefined;
   private value: Extras | undefined;
 
-  get(state: FleetState, registries: Registries, badge: BadgeStats, safe: SafeCaller): Extras {
+  get(state: HerdState, registries: Registries, badge: BadgeStats, safe: SafeCaller): Extras {
     const badgeKey = JSON.stringify(badge);
     const k = this.key;
     if (this.value !== undefined && k !== undefined && k.state === state && k.version === registries.version && k.badge === badgeKey) return this.value;

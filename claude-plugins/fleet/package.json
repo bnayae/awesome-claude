@@ -1,11 +1,11 @@
 {
-  "name": "@fleet/claude-plugin-fleet",
+  "name": "@herd/claude-plugin-herd",
   "version": "0.0.1",
   "private": true,
   "type": "module",
   "description": "Workspace entry for the plugin's build (esbuild of the mod view rules). The plugin itself needs no install.",
   "devDependencies": {
-    "@fleet/model": "workspace:*",
+    "@herd/model": "workspace:*",
     "esbuild": "0.28.2"
   },
   "scripts": {

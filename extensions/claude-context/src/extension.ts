@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { execFileRunner, type Exec } from '@fleet/claude-cli';
+import { execFileRunner, type Exec } from '@herd/claude-cli';
 import * as vscode from 'vscode';
 import { CatalogPanel, type DataMessage } from './panel.js';
 import { CatalogStore } from './store.js';
@@ -15,8 +15,8 @@ function envOr(name: string, fallback: string): string {
 }
 
 export function activate(context: vscode.ExtensionContext): { readonly _test: CatalogTestProbe | undefined } {
-  const claude = envOr('FLEET_CLAUDE', 'claude');
-  // The claude command comes from FLEET_CLAUDE so tests never run the real CLI.
+  const claude = envOr('HERD_CLAUDE', 'claude');
+  // The claude command comes from HERD_CLAUDE so tests never run the real CLI.
   const exec: Exec = (_file, args, options) => execFileRunner(claude, args, options);
   const store = new CatalogStore(context.globalState);
   const deps = { extensionUri: context.extensionUri, store, exec, home: envOr('CLAUDE_CONTEXT_HOME', homedir()), env: process.env, now: Date.now };

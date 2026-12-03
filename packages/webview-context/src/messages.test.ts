@@ -1,4 +1,4 @@
-import type { Unit } from '@fleet/context-model';
+import type { Unit } from '@herd/context-model';
 import { describe, expect, test } from 'vitest';
 import { parseFromWebview, parseToWebview } from './messages.js';
 

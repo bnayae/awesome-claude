@@ -1,4 +1,4 @@
-// Webview entry: styles, the <fleet-context-catalog> element, and the message bridge to the extension.
+// Webview entry: styles, the <herd-context-catalog> element, and the message bridge to the extension.
 import { CatalogView } from './app.js';
 import type { FromWebview } from './messages.js';
 import { STYLES } from './styles.js';

@@ -170,8 +170,8 @@ function badgeMarkdown(stats) {
   return `![agents](https://img.shields.io/badge/agents-${encodeURIComponent(label)}-d97757)`;
 }
 
-// ../../packages/model/src/fleet.ts
-var EMPTY_FLEET = { agents: {}, history: [], today: { day: "", shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
+// ../../packages/model/src/herd.ts
+var EMPTY_HERD = { agents: {}, history: [], today: { day: "", shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
 var HISTORY_LIMIT = 50;
 var RECENT_STEPS = 6;
 var QUIET_WITH_DEAD_PROCESS_MS = 10 * 6e4;
@@ -353,7 +353,7 @@ function pruneStale(state, now, alive) {
   for (const orphan of orphans) next = { ...next, agents: withoutKey(next.agents, orphan.id), sources: withoutKey(next.sources, orphan.id) };
   return next;
 }
-function isFleetState(value) {
+function isHerdState(value) {
   return isRecord(value) && isRecord(value["agents"]) && Array.isArray(value["history"]) && isRecord(value["today"]) && isRecord(value["sources"]) && isRecord(value["pids"]) && isRecord(value["turnEnded"]) && isRecord(value["kinds"]);
 }
 
@@ -556,13 +556,13 @@ function parseAgent(value) {
 }
 
 // ../../packages/model/src/mod-view.ts
-var MIN_PROTOCOL = 2;
+var MIN_PROTOCOL = 3;
 function modView(snapshot, ui, nowMs) {
-  if (!isRecord(snapshot)) return { error: "the Fleet service sent no data" };
+  if (!isRecord(snapshot)) return { error: "the Herd service sent no data" };
   const protocol = num(snapshot, "protocol") ?? 0;
-  if (protocol < MIN_PROTOCOL) return { error: "the running Fleet service is too old" };
+  if (protocol < MIN_PROTOCOL) return { error: "the running Herd service is too old" };
   const state = snapshot["state"];
-  if (!isFleetState(state)) return { error: "the Fleet service sent data this mod cannot read" };
+  if (!isHerdState(state)) return { error: "the Herd service sent data this mod cannot read" };
   const view = buildView(state, { mode: "sessions", grouping: "flat", order: ui.order, filter: "", pinned: /* @__PURE__ */ new Set() }, nowMs);
   const badge = badgeStats(state, parseDays(snapshot["days"]), nowMs, "calendar");
   const c = view.counts;
@@ -614,7 +614,7 @@ function parseUsageDays(value) {
 }
 export {
   DEFAULT_STATE_SETTINGS,
-  EMPTY_FLEET,
+  EMPTY_HERD,
   ORDERS,
   USAGE_KEEP_DAYS,
   addUsage,
@@ -628,7 +628,7 @@ export {
   dayKey,
   deriveState,
   formatElapsed,
-  isFleetState,
+  isHerdState,
   isRecord,
   modView,
   nowText,

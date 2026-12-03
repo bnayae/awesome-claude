@@ -4,13 +4,13 @@ import type { PartState, SetupState } from './messages.js';
 const PARTS = ['extension', 'reporter', 'mod'] as const;
 type Part = (typeof PARTS)[number];
 
-/** How far from ready a part is. `unknown` counts as ready: Fleet does not nag when it cannot tell. */
+/** How far from ready a part is. `unknown` counts as ready: Herd does not nag when it cannot tell. */
 const DISTANCE: Readonly<Record<PartState, number>> = { ready: 0, unknown: 0, outdated: 1, disabled: 2, missing: 3 };
 
 const ROWS: Readonly<Record<Part, { readonly title: string; readonly adds: string }>> = {
   extension: { title: 'VS Code extension', adds: 'Status bar, agent view, history, and background sessions.' },
   reporter: { title: 'Reporter plugin', adds: 'Every session live: needs you, current step, subagents, progress.' },
-  mod: { title: 'Fleet mod', adds: 'The agent view inside Claude itself: Desktop, the chat panel, the terminal (from M4).' },
+  mod: { title: 'Herd mod', adds: 'The agent view inside Claude itself: Desktop, the chat panel, the terminal (from M4).' },
 };
 const WORDS: Readonly<Record<PartState, string>> = { ready: 'ready', missing: 'not installed', disabled: 'installed, turned off', outdated: 'needs an update', unknown: 'unknown' };
 
@@ -32,7 +32,7 @@ export function chipLabel(setup: SetupState): string {
 
 export function setupCard(setup: SetupState, commands: readonly string[], install: () => void, close: () => void): TemplateResult {
   return html`<div class="card">
-    <div class="card-h"><b>Fleet setup</b><span class="sp"></span><button class="ib" title="Close" @click=${close}>✕</button></div>
+    <div class="card-h"><b>Herd setup</b><span class="sp"></span><button class="ib" title="Close" @click=${close}>✕</button></div>
     ${PARTS.map((part) => {
       const state = setup[part];
       const installable = part !== 'extension' && state !== 'ready' && state !== 'unknown';

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultStates, listView, type Usage } from './list.js';
 import { parseQuery } from './query.js';
-import type { ScopeSettings } from '@fleet/claude-cli';
+import type { ScopeSettings } from '@herd/claude-cli';
 import { buildUnits, type Kind, type Unit } from './unit.js';
 
 const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [] };

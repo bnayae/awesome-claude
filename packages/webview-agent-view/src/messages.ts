@@ -1,7 +1,7 @@
-import { isFleetState, isRecord, num, str, type BadgeStats, type FleetState, type Grouping, type Order, type ViewMode } from '@fleet/model';
+import { isHerdState, isRecord, num, str, type BadgeStats, type HerdState, type Grouping, type Order, type ViewMode } from '@herd/model';
 
 export type PartState = 'missing' | 'disabled' | 'outdated' | 'ready' | 'unknown';
-/** Same shape as `SetupState` in `@fleet/claude-cli` (kept here so the webview has no Node imports). */
+/** Same shape as `SetupState` in `@herd/claude-cli` (kept here so the webview has no Node imports). */
 export interface SetupState {
   readonly extension: PartState;
   readonly reporter: PartState;
@@ -41,7 +41,7 @@ export const DEFAULT_UI: UiState = { mode: 'sessions', grouping: 'repo', order: 
 export type HostMessage =
   | {
       readonly type: 'state';
-      readonly state: FleetState;
+      readonly state: HerdState;
       readonly setup: SetupState | null;
       readonly connected: boolean;
       readonly answerFromView: boolean;
@@ -52,7 +52,7 @@ export type HostMessage =
       readonly readyAcknowledged: boolean;
       /** The exact install commands, for the setup card. */
       readonly setupCommands: readonly string[];
-      /** `fleet.quietAfterSeconds`, in ms, so the view and the status bar agree. */
+      /** `herd.quietAfterSeconds`, in ms, so the view and the status bar agree. */
       readonly quietAfterMs: number;
       /** The badge card's numbers (spec 6.5). */
       readonly badge: BadgeStats | null;
@@ -164,7 +164,7 @@ export function parseHostMessage(json: unknown): HostMessage | null {
       const connected = json['connected'];
       const answerFromView = json['answerFromView'];
       const nowMs = num(json, 'nowMs');
-      if (!isFleetState(state) || typeof connected !== 'boolean' || typeof answerFromView !== 'boolean' || nowMs === undefined) return null;
+      if (!isHerdState(state) || typeof connected !== 'boolean' || typeof answerFromView !== 'boolean' || nowMs === undefined) return null;
       const hiddenAt = json['setupHiddenAt'];
       return {
         type: 'state',

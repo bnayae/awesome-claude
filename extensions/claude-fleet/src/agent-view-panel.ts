@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import type { SetupState } from '@fleet/claude-cli';
-import type { StateSettings } from '@fleet/model';
-import { parseViewMessage, type HostMessage, type KeyAction } from '@fleet/webview-agent-view';
+import type { SetupState } from '@herd/claude-cli';
+import type { StateSettings } from '@herd/model';
+import { parseViewMessage, type HostMessage, type KeyAction } from '@herd/webview-agent-view';
 import * as vscode from 'vscode';
 import { HostQueue } from './host-queue.js';
-import type { FleetCore } from './core.js';
+import type { HerdCore } from './core.js';
 import { installCommandLines, readSetup, runInstall } from './setup.js';
-import { FleetConnection } from './service.js';
+import { HerdConnection } from './service.js';
 import type { UiStore } from './ui-store.js';
 
 export const AGENT_VIEW_TYPE = 'fleet.agentView';
@@ -16,9 +16,9 @@ export interface PanelDeps {
   readonly extensionUri: vscode.Uri;
   readonly serviceScript: string;
   /** The window's `status` connection: the source of state. */
-  readonly status: FleetConnection;
+  readonly status: HerdConnection;
   /** Service state plus add-on registries (spec 8). */
-  readonly core: FleetCore;
+  readonly core: HerdCore;
   readonly ui: UiStore;
   /** Remembered across windows: where the setup chip was hidden, and whether "✓ ready" was seen. */
   readonly global: vscode.Memento;
@@ -61,7 +61,7 @@ export class AgentViewPanel implements vscode.Disposable {
 
   private readonly panel: vscode.WebviewPanel;
   private readonly disposables: vscode.Disposable[] = [];
-  private answering: FleetConnection | undefined;
+  private answering: HerdConnection | undefined;
   private ready = false;
   private readonly queue = new HostQueue<HostMessage>();
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -177,7 +177,7 @@ export class AgentViewPanel implements vscode.Disposable {
 
   private syncAnswering(): void {
     if (answerFromView() && this.answering === undefined) {
-      const connection = new FleetConnection(this.deps.serviceScript, this.deps.log, 'view');
+      const connection = new HerdConnection(this.deps.serviceScript, this.deps.log, 'view');
       connection.onMessage((m) => {
         if (m.type === 'permission' || m.type === 'permission-cancel') this.post(m);
       });

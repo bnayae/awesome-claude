@@ -4,7 +4,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
-import type { FleetModUi } from '../types'
+import type { HerdModUi } from '../types'
 import { modView, ORDERS, type ModRibbon } from './lib/fleet-view.js'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
 import { installExtension, openEditorTab } from './vscode'
@@ -27,7 +27,7 @@ function parse(text: string): unknown {
   }
 }
 
-function nextOrder(order: FleetModUi['order']): FleetModUi['order'] {
+function nextOrder(order: HerdModUi['order']): HerdModUi['order'] {
   const i = ORDERS.findIndex((o) => o.id === order)
   return ORDERS[(i + 1) % ORDERS.length]?.id ?? 'needs'
 }
@@ -79,7 +79,7 @@ export function registerPane(on: On, options: PluginOptions): void {
     )
 
     if (connection.status !== 'ok' || snapshot === '') {
-      const why = connection.status === 'down' ? `Fleet service not connected: ${connection.reason ?? 'unknown reason'}` : 'Starting the Fleet service…'
+      const why = connection.status === 'down' ? `Herd service not connected: ${connection.reason ?? 'unknown reason'}` : 'Starting the Herd service…'
       return (
         <Box flexDirection="column">
           {header}
@@ -93,7 +93,7 @@ export function registerPane(on: On, options: PluginOptions): void {
       return (
         <Box flexDirection="column">
           {header}
-          <Text dimColor>{`Fleet service not connected: ${view.error}`}</Text>
+          <Text dimColor>{`Herd service not connected: ${view.error}`}</Text>
         </Box>
       )
     }

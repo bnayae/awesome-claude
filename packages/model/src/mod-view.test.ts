@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Agent } from './agent.js';
-import { EMPTY_FLEET } from './fleet.js';
+import { EMPTY_HERD } from './herd.js';
 import { modView } from './mod-view.js';
 
 const NOW = 1_000_000;
@@ -9,14 +9,14 @@ const agent = (id: string, over: Partial<Agent> = {}): Agent => ({
   startedAt: NOW - 60_000, lastStepAt: NOW - 1_000, toolCalls: 0, errors: 0, recentSteps: [], activity: [], ...over,
 });
 const snapshot = (agents: Agent[], today = { day: '1970-01-01', shipped: 0, failed: 0, agentMs: 0 }) => ({
-  protocol: 2,
-  state: { ...EMPTY_FLEET, today, agents: Object.fromEntries(agents.map((a) => [a.id, a])), sources: {} },
+  protocol: 3,
+  state: { ...EMPTY_HERD, today, agents: Object.fromEntries(agents.map((a) => [a.id, a])), sources: {} },
   setup: null,
   days: {},
 });
 
 describe('modView', () => {
-  test.each([null, 'x', {}, { protocol: 2, state: { agents: 3 } }, { protocol: 1, state: EMPTY_FLEET, days: {} }])('a bad or old snapshot is an error: %j', (input) => {
+  test.each([null, 'x', {}, { protocol: 2, state: { agents: 3 } }, { protocol: 1, state: EMPTY_HERD, days: {} }])('a bad or old snapshot is an error: %j', (input) => {
     expect('error' in modView(input, { order: 'needs', expanded: [] }, NOW)).toBe(true);
   });
 

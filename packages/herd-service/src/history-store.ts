@@ -1,4 +1,4 @@
-import { parseAgent, type Agent, type JsonRecord } from '@fleet/model';
+import { parseAgent, type Agent, type JsonRecord } from '@herd/model';
 import { loadVersioned, saveVersioned, type VersionedFile } from './versioned-file.js';
 
 export const HISTORY_VERSION = 1;

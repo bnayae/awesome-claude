@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { applyAgentsPoll, applyHookEvent, EMPTY_FLEET, pruneStale, type FleetState, type PlaceResolver, type PolledAgent } from './fleet.js';
+import { applyAgentsPoll, applyHookEvent, EMPTY_HERD, pruneStale, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
 import type { HookEvent } from './hook-event.js';
 
 const resolve: PlaceResolver = (cwd) => ({
@@ -7,9 +7,9 @@ const resolve: PlaceResolver = (cwd) => ({
   place: { kind: 'branch', name: 'main', path: cwd },
 });
 const T0 = new Date(2026, 10, 26, 10, 0, 0).getTime();
-const ev = (e: HookEvent, state: FleetState = EMPTY_FLEET, now = T0): FleetState => applyHookEvent(state, e, now, resolve);
+const ev = (e: HookEvent, state: HerdState = EMPTY_HERD, now = T0): HerdState => applyHookEvent(state, e, now, resolve);
 const b = { sessionId: 's1', cwd: '/r/api' } as const;
-const run = (events: readonly HookEvent[], start: FleetState = EMPTY_FLEET): FleetState =>
+const run = (events: readonly HookEvent[], start: HerdState = EMPTY_HERD): HerdState =>
   events.reduce((s, e, i) => ev(e, s, T0 + i * 1000), start);
 
 describe('applyHookEvent', () => {
@@ -99,7 +99,7 @@ describe('applyHookEvent', () => {
     expect(s.today).toMatchObject({ shipped: 0, failed: 0 });
   });
   test('history keeps the newest 50', () => {
-    let s = EMPTY_FLEET;
+    let s = EMPTY_HERD;
     for (let i = 0; i < 55; i++) s = run([{ event: 'SessionStart', sessionId: `s${String(i)}`, cwd: '/r' }, { event: 'Stop', sessionId: `s${String(i)}`, cwd: '/r' }], s);
     expect(s.history).toHaveLength(50);
     expect(s.history[0]?.id).toBe('s54');
@@ -114,17 +114,17 @@ describe('applyHookEvent', () => {
 describe('applyAgentsPoll', () => {
   const polled = (over: Partial<PolledAgent> = {}): PolledAgent => ({ sessionId: 'p1', cwd: '/r/web', name: 'web-1', status: 'busy', startedAt: T0 - 5000, pid: 42, kind: 'interactive', ...over });
   test('records each polled session kind', () => {
-    const s = applyAgentsPoll(EMPTY_FLEET, [polled({ kind: 'background' })], T0, resolve);
+    const s = applyAgentsPoll(EMPTY_HERD, [polled({ kind: 'background' })], T0, resolve);
     expect(s.kinds['p1']).toBe('background');
   });
   test('adds polled sessions with source poll', () => {
-    const s = applyAgentsPoll(EMPTY_FLEET, [polled()], T0, resolve);
+    const s = applyAgentsPoll(EMPTY_HERD, [polled()], T0, resolve);
     expect(s.agents['p1']).toMatchObject({ id: 'p1', name: 'web-1', startedAt: T0 - 5000, lastStepAt: T0 });
     expect(s.sources['p1']).toBe('poll');
     expect(s.pids['p1']).toBe(42);
   });
   test('idle polled session keeps its last step time', () => {
-    const s1 = applyAgentsPoll(EMPTY_FLEET, [polled({ status: 'idle' })], T0, resolve);
+    const s1 = applyAgentsPoll(EMPTY_HERD, [polled({ status: 'idle' })], T0, resolve);
     expect(s1.agents['p1']?.lastStepAt).toBe(T0 - 5000);
     const s2 = applyAgentsPoll(s1, [polled({ status: 'busy' })], T0 + 3000, resolve);
     expect(s2.agents['p1']?.lastStepAt).toBe(T0 + 3000);
@@ -152,7 +152,7 @@ describe('applyAgentsPoll', () => {
 describe('review fixes', () => {
   const polled: PolledAgent = { sessionId: 's1', cwd: '/r/api', name: 'poll-name', status: 'busy', startedAt: T0 - 5000, pid: 42, kind: 'interactive' };
   test('poll first, then a hook: the hook takes over and an empty poll keeps it', () => {
-    const s1 = applyAgentsPoll(EMPTY_FLEET, [polled], T0, resolve);
+    const s1 = applyAgentsPoll(EMPTY_HERD, [polled], T0, resolve);
     const s2 = ev({ event: 'UserPromptSubmit', ...b, sessionTitle: 'Hook title' }, s1, T0 + 1000);
     expect(s2.sources['s1']).toBe('hook');
     const s3 = applyAgentsPoll(s2, [polled], T0 + 2000, resolve);
@@ -199,7 +199,7 @@ describe('review fixes', () => {
   });
   test('pruneStale drops subagents whose session is gone', () => {
     const s = run([{ event: 'SessionStart', ...b }, { event: 'SubagentStart', ...b, agentId: 'a1', agentType: 'Plan' }]);
-    const orphan: FleetState = { ...s, agents: { 's1/a1': s.agents['s1/a1'] ?? (() => { throw new Error('no sub'); })() } };
+    const orphan: HerdState = { ...s, agents: { 's1/a1': s.agents['s1/a1'] ?? (() => { throw new Error('no sub'); })() } };
     expect(pruneStale(orphan, T0 + 5000, () => true).agents).toEqual({});
   });
   test('a new prompt clears needs-you', () => {
@@ -210,7 +210,7 @@ describe('review fixes', () => {
 
 describe('pruneStale', () => {
   test('removes a session quiet 10 minutes whose process is gone', () => {
-    const s = applyAgentsPoll(EMPTY_FLEET, [{ sessionId: 'p1', cwd: '/r', name: 'x', status: 'busy', startedAt: T0, pid: 7, kind: 'interactive' }], T0, resolve);
+    const s = applyAgentsPoll(EMPTY_HERD, [{ sessionId: 'p1', cwd: '/r', name: 'x', status: 'busy', startedAt: T0, pid: 7, kind: 'interactive' }], T0, resolve);
     expect(pruneStale(s, T0 + 9 * 60_000, () => false).agents['p1']).toBeDefined();
     expect(pruneStale(s, T0 + 10 * 60_000, () => true).agents['p1']).toBeDefined();
     expect(pruneStale(s, T0 + 10 * 60_000, () => false).agents['p1']).toBeUndefined();

@@ -4,16 +4,16 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { connect, readServiceInfo, startServer, type FleetClient, type RunningServer } from '@fleet/fleet-service';
+import { connect, readServiceInfo, startServer, type HerdClient, type RunningServer } from '@herd/herd-service';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 const scripts = path.join(import.meta.dirname, '..', '..', 'fleet', 'scripts');
 let home: string;
 let server: RunningServer | undefined;
-let client: FleetClient | undefined;
+let client: HerdClient | undefined;
 
 beforeEach(() => {
-  home = mkdtempSync(path.join(tmpdir(), 'fleet-plugin-'));
+  home = mkdtempSync(path.join(tmpdir(), 'herd-plugin-'));
 });
 afterEach(async () => {
   client?.close();
@@ -26,7 +26,7 @@ afterEach(async () => {
 function runScript(name: string, input: object, env: NodeJS.ProcessEnv = {}): Promise<{ code: number | null; stdout: string; ms: number }> {
   const started = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(scripts, name)], { env: { ...process.env, FLEET_HOME: home, ...env } });
+    const child = spawn(process.execPath, [path.join(scripts, name)], { env: { ...process.env, HERD_HOME: home, ...env } });
     let stdout = '';
     child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
     child.on('close', (code) => { resolve({ code, stdout, ms: Date.now() - started }); });
@@ -61,7 +61,7 @@ test('report: a live service receives the event', async () => {
 
 test('report: bad stdin still exits 0 silently', async () => {
   server = await startTestServer();
-  const child = spawn(process.execPath, [path.join(scripts, 'report.mjs')], { env: { ...process.env, FLEET_HOME: home } });
+  const child = spawn(process.execPath, [path.join(scripts, 'report.mjs')], { env: { ...process.env, HERD_HOME: home } });
   child.stdin.end('not json');
   const code = await new Promise<number | null>((resolve) => { child.on('close', resolve); });
   expect(code).toBe(0);
@@ -86,15 +86,15 @@ test('permission: a view answer prints the hook decision', async () => {
   const r = await runScript('permission.mjs', permission);
   expect(r.code).toBe(0);
   expect(JSON.parse(r.stdout)).toEqual({
-    hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: 'Denied from Fleet' } },
+    hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: 'Denied from Herd' } },
   });
 });
 
 test('permission: an answer signed with the request token is ignored (fail closed)', async () => {
   // A squatter on the port sees the token the hook sends, so it can sign with it; that must not count.
   const fake = createServer((req, res) => {
-    const token = String(req.headers['x-fleet-token']);
-    const nonce = String(req.headers['x-fleet-nonce']);
+    const token = String(req.headers['x-herd-token']);
+    const nonce = String(req.headers['x-herd-nonce']);
     const sig = createHmac('sha256', token).update(`${nonce}:allow`).digest('hex');
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ behavior: 'allow', sig }));
   });
@@ -113,18 +113,18 @@ describe('auto-start on SessionStart', () => {
   let plugin: string;
   beforeEach(() => {
     // A copy of the plugin with a fake service that only leaves a marker file.
-    plugin = mkdtempSync(path.join(tmpdir(), 'fleet-plugin-copy-'));
+    plugin = mkdtempSync(path.join(tmpdir(), 'herd-plugin-copy-'));
     mkdirSync(path.join(plugin, 'scripts'));
     mkdirSync(path.join(plugin, 'bin'));
     for (const f of ['lib.mjs', 'report.mjs']) copyFileSync(path.join(scripts, f), path.join(plugin, 'scripts', f));
-    writeFileSync(path.join(plugin, 'bin', 'fleet-service.cjs'), `require('node:fs').writeFileSync(require('node:path').join(process.env.FLEET_HOME, 'started'), 'x');`);
+    writeFileSync(path.join(plugin, 'bin', 'herd-service.cjs'), `require('node:fs').writeFileSync(require('node:path').join(process.env.HERD_HOME, 'started'), 'x');`);
   });
   afterEach(() => {
     rmSync(plugin, { recursive: true, force: true });
   });
 
   async function runCopy(input: object): Promise<void> {
-    const child = spawn(process.execPath, [path.join(plugin, 'scripts', 'report.mjs')], { env: { ...process.env, FLEET_HOME: home } });
+    const child = spawn(process.execPath, [path.join(plugin, 'scripts', 'report.mjs')], { env: { ...process.env, HERD_HOME: home } });
     child.stdin.end(JSON.stringify(input));
     await new Promise((r) => { child.on('close', r); });
     await new Promise((r) => setTimeout(r, 300));

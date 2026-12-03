@@ -5,7 +5,7 @@ import { proof } from './hmac'
 const HOME = '/home/test'
 const INFO = { port: 4711, token: 't0k', answerKey: 'k3y', pid: 99 }
 const SNAPSHOT = JSON.stringify({
-  protocol: 2,
+  protocol: 3,
   setup: null,
   days: {},
   state: {
@@ -36,7 +36,7 @@ test('no service file: the mod starts the bundled service once, detached', async
   await clock.advance(2_001)
   expect(runs.length).toBe(1)
   expect(runs[0]?.[0]).toBe('sh')
-  expect(String(runs[0]?.[3])).toMatch(/bin\/fleet-service\.cjs$/)
+  expect(String(runs[0]?.[3])).toMatch(/bin\/herd-service\.cjs$/)
   expect(writes['connection']).toEqual({ status: 'starting' })
   await clock.advance(10_000)
   expect(runs.length).toBe(1)
@@ -48,7 +48,7 @@ test('a service that cannot prove itself is down; no snapshot is asked for', asy
   const urls: string[] = []
   on('fs.read', () => ({ value: JSON.stringify(INFO) }))
   on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
-  on('http.fetch', (_, e) => { urls.push(e.url); return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 2, pid: 99, proof: 'forged' }) } } })
+  on('http.fetch', (_, e) => { urls.push(e.url); return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 3, pid: 99, proof: 'forged' }) } } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   const writes: Record<string, unknown> = {}
   on('state.set', async (_, e, next) => { writes[e.key] = e.value; return next(e) })
@@ -64,8 +64,8 @@ test('a proven service: the snapshot lands in state and the status line shows th
   on('fs.read', () => ({ value: JSON.stringify(INFO) }))
   on('http.fetch', async (_, e) => {
     if (e.url.endsWith('/snapshot')) return { value: { status: 200, ok: true, headers: {}, text: SNAPSHOT } }
-    const challenge = e.init?.headers?.['x-fleet-challenge'] ?? ''
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 2, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
+    const challenge = e.init?.headers?.['x-herd-challenge'] ?? ''
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 3, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
   })
   on('ui.status', (_, e) => { statuses.push(e.text); return { value: undefined } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -135,14 +135,14 @@ test('a newer service is not compatible; a token it refuses is down; neither get
   on('command.register', () => ({ value: { command: 'fleet' } }))
   on('http.fetch', async (_, e) => {
     urls.push(e.url)
-    const challenge = e.init?.headers?.['x-fleet-challenge'] ?? ''
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 3, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
+    const challenge = e.init?.headers?.['x-herd-challenge'] ?? ''
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 4, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
   })
   on('state.set', async (_, e, next) => { writes[e.key] = e.value; return next(e) })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.advance(1)
-  expect(writes['connection']).toEqual({ status: 'down', reason: 'the running Fleet service is newer than this plugin: update the plugin' })
+  expect(writes['connection']).toEqual({ status: 'down', reason: 'the running Herd service is newer than this plugin: update the plugin' })
   expect(urls.some((u) => u.endsWith('/snapshot'))).toBe(false)
 })
 

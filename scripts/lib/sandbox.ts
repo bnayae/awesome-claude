@@ -15,10 +15,10 @@ function gitEnv(): NodeJS.ProcessEnv {
     ...process.env,
     GIT_CONFIG_GLOBAL: devNull,
     GIT_CONFIG_NOSYSTEM: '1',
-    GIT_AUTHOR_NAME: 'Fleet Sandbox',
-    GIT_AUTHOR_EMAIL: 'sandbox@fleet.invalid',
-    GIT_COMMITTER_NAME: 'Fleet Sandbox',
-    GIT_COMMITTER_EMAIL: 'sandbox@fleet.invalid',
+    GIT_AUTHOR_NAME: 'Herd Sandbox',
+    GIT_AUTHOR_EMAIL: 'sandbox@herd.invalid',
+    GIT_COMMITTER_NAME: 'Herd Sandbox',
+    GIT_COMMITTER_EMAIL: 'sandbox@herd.invalid',
   };
 }
 
@@ -35,7 +35,7 @@ async function hasCommit(dir: string): Promise<boolean> {
 async function ensureRepo(dir: string, name: string): Promise<void> {
   await mkdir(dir, { recursive: true });
   if (await hasCommit(dir)) return;
-  await writeFile(path.join(dir, 'README.md'), `# ${name}\n\nSandbox repository for Fleet development.\n`);
+  await writeFile(path.join(dir, 'README.md'), `# ${name}\n\nSandbox repository for Herd development.\n`);
   const git = (...args: string[]) => run('git', ['-C', dir, ...args], { env: gitEnv() });
   await git('init', '--initial-branch=main');
   await git('add', 'README.md');
@@ -49,7 +49,7 @@ export async function ensureSandbox(root: string): Promise<{ workspaceFile: stri
     const dir = repos[i];
     if (dir !== undefined) await ensureRepo(dir, name);
   }
-  const workspaceFile = path.join(root, 'fleet-sandbox.code-workspace');
+  const workspaceFile = path.join(root, 'herd-sandbox.code-workspace');
   const workspace = { folders: REPOS.map((name) => ({ path: name })) };
   await writeFile(workspaceFile, `${JSON.stringify(workspace, null, 2)}\n`);
   return { workspaceFile, repos };

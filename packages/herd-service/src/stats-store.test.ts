@@ -10,7 +10,7 @@ const log = (line: string): void => { logs.push(line); };
 const file = (): string => path.join(home, 'stats.json');
 
 beforeEach(() => {
-  home = mkdtempSync(path.join(tmpdir(), 'fleet-stats-'));
+  home = mkdtempSync(path.join(tmpdir(), 'herd-stats-'));
   logs.length = 0;
 });
 afterEach(() => {

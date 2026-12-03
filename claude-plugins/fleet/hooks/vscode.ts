@@ -2,7 +2,7 @@
 // extension is there; when VS Code is there without it, the pane offers it. Nothing runs without a press.
 import type { EngineInterface } from 'claude-code'
 
-import type { FleetVsCode } from '../types'
+import type { HerdVsCode } from '../types'
 
 export const EXTENSION_ID = 'BnayaEshet.claude-fleet'
 export const AGENTS_URL = 'vscode://BnayaEshet.claude-fleet/agents'
@@ -16,7 +16,7 @@ async function code($: EngineInterface, args: readonly string[], timeoutMs = LIM
 }
 
 /** Once per session: is the `code` command there, and is the Fleet extension installed? 3 s limit each. */
-export async function detectVsCode($: EngineInterface): Promise<FleetVsCode> {
+export async function detectVsCode($: EngineInterface): Promise<HerdVsCode> {
   const version = await code($, ['--version'])
   if (!version.ok) return { checked: true, code: false, extension: false }
   const list = await code($, ['--list-extensions'])

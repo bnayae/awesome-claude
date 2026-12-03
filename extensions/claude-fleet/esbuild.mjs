@@ -26,9 +26,9 @@ if (watch) {
   await esbuild.build(options);
 }
 
-// The VSIX ships its own copy of the bundled fleet service (spec 5.1). Build @fleet/fleet-service first.
+// The VSIX ships its own copy of the bundled herd service (spec 5.1). Build @herd/herd-service first.
 mkdirSync('dist', { recursive: true });
-copyFileSync('../../packages/fleet-service/dist/fleet-service.cjs', 'dist/fleet-service.cjs');
+copyFileSync('../../packages/herd-service/dist/herd-service.cjs', 'dist/herd-service.cjs');
 // The agent view webview bundle (Vite, packages/webview-agent-view).
 mkdirSync('dist/webview', { recursive: true });
 copyFileSync('../../packages/webview-agent-view/dist/agent-view.js', 'dist/webview/agent-view.js');

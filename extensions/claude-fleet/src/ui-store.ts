@@ -1,4 +1,4 @@
-import { DEFAULT_UI, parseHostMessage, type UiState } from '@fleet/webview-agent-view';
+import { DEFAULT_UI, parseHostMessage, type UiState } from '@herd/webview-agent-view';
 import type * as vscode from 'vscode';
 
 const KEY = 'fleet.agentView.ui';

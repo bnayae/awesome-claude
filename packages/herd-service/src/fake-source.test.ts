@@ -1,4 +1,4 @@
-import { applyHookEvent, deriveState, EMPTY_FLEET, type FleetState, type HookEvent } from '@fleet/model';
+import { applyHookEvent, deriveState, EMPTY_HERD, type HerdState, type HookEvent } from '@herd/model';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { FAKE_TICK_MS, startFakeSource } from './fake-source.js';
 
@@ -12,7 +12,7 @@ afterEach(() => {
 const resolve = (cwd: string) => ({ repo: { name: cwd.split('/').at(-1) ?? cwd, root: cwd }, place: { kind: 'branch' as const, name: 'main', path: cwd } });
 
 test('after a few ticks there is a session that needs you, one near done, and a subagent', () => {
-  let state: FleetState = EMPTY_FLEET;
+  let state: HerdState = EMPTY_HERD;
   const stop = startFakeSource((e: HookEvent) => {
     state = applyHookEvent(state, e, Date.now(), resolve);
   });
@@ -26,7 +26,7 @@ test('after a few ticks there is a session that needs you, one near done, and a 
 });
 
 test('the cycle keeps shipping turns', () => {
-  let state: FleetState = EMPTY_FLEET;
+  let state: HerdState = EMPTY_HERD;
   const stop = startFakeSource((e) => {
     state = applyHookEvent(state, e, Date.now(), resolve);
   });

@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AvailablePlugin, Exec, ExecOptions, InstalledPlugin, PluginDetails } from '@fleet/claude-cli';
-import type { Unit } from '@fleet/context-model';
+import type { AvailablePlugin, Exec, ExecOptions, InstalledPlugin, PluginDetails } from '@herd/claude-cli';
+import type { Unit } from '@herd/context-model';
 import { applyCliEnabled, load, type AvailableCache, type DetailsCache, type LoadDeps, type LoadResult } from './loader.js';
 
 const ID = 'agent-sdk-dev@claude-plugins-official';

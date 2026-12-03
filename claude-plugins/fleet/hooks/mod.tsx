@@ -3,7 +3,7 @@
 import { atom, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { FleetConnection } from '../types'
+import type { HerdConnection } from '../types'
 import { askToStop, fetchSnapshot, readServiceInfo, startService, verify, type Verdict } from './connection'
 import { modView } from './lib/fleet-view.js'
 import { paneEnabled, registerPane, startPane } from './pane'
@@ -27,39 +27,39 @@ const START_EVERY_MS = 60_000
  */
 export async function tick($: EngineInterface, mayStart: boolean): Promise<boolean> {
   const info = await readServiceInfo($)
-  const verdict: Verdict = info === null ? { ok: false, kind: 'none', reason: 'no Fleet service runs yet' } : await verify($, info)
+  const verdict: Verdict = info === null ? { ok: false, kind: 'none', reason: 'no Herd service runs yet' } : await verify($, info)
   if (info === null || !verdict.ok) {
     $.ui.status(undefined)
     const reason = verdict.ok ? '' : verdict.reason
     // A newer service is not ours to replace; a refusing one may be a stranger on the port.
     if (!verdict.ok && (verdict.kind === 'newer' || verdict.kind === 'refused')) {
-      await update($, connectionAtom, (): FleetConnection => ({ status: 'down', reason }))
+      await update($, connectionAtom, (): HerdConnection => ({ status: 'down', reason }))
       return false
     }
     if (!mayStart) {
-      await update($, connectionAtom, (): FleetConnection => STARTING)
+      await update($, connectionAtom, (): HerdConnection => STARTING)
       return false
     }
     const now = await $.clock.now()
     const last = (await $.state.get({ plugin: 'fleet', key: 'lastStart' } as const)).value ?? 0
     if (last !== 0 && now - last < START_EVERY_MS) {
-      await update($, connectionAtom, (): FleetConnection => ({ status: 'down', reason }))
+      await update($, connectionAtom, (): HerdConnection => ({ status: 'down', reason }))
       return false
     }
     await update($, lastStartAtom, () => now)
     if (info !== null && !verdict.ok && verdict.kind === 'old') await askToStop($, info)
     const failed = await startService($)
-    await update($, connectionAtom, (): FleetConnection => (failed === null ? STARTING : { status: 'down', reason: failed }))
+    await update($, connectionAtom, (): HerdConnection => (failed === null ? STARTING : { status: 'down', reason: failed }))
     return false
   }
   const text = await fetchSnapshot($, info)
   if (text === null) {
-    await update($, connectionAtom, (): FleetConnection => ({ status: 'down', reason: 'the service did not send its state' }))
+    await update($, connectionAtom, (): HerdConnection => ({ status: 'down', reason: 'the service did not send its state' }))
     $.ui.status(undefined)
     return false
   }
   await update($, snapshotAtom, () => text)
-  await update($, connectionAtom, (): FleetConnection => ({ status: 'ok' }))
+  await update($, connectionAtom, (): HerdConnection => ({ status: 'ok' }))
   const view = modView(parse(text), { order: 'needs', expanded: [] }, await $.clock.now())
   if ('error' in view) {
     $.ui.status(undefined)

@@ -1,4 +1,4 @@
-import type { Agent } from '@fleet/model';
+import type { Agent } from '@herd/model';
 import { expect, test } from 'vitest';
 import { chatTarget } from './chat-target.js';
 

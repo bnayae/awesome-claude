@@ -1,8 +1,8 @@
-import type { Disposable, FleetApi } from '@fleet/api';
-import { badgeStats, type Agent, type BadgeStats, type FleetState, type StreakMode } from '@fleet/model';
+import type { Disposable, HerdApi } from '@herd/api';
+import { badgeStats, type Agent, type BadgeStats, type HerdState, type StreakMode } from '@herd/model';
 import * as vscode from 'vscode';
 import { composeView, ExtrasCache, publicRegistries, Registries, SafeCaller, watchSources, type Extras } from './registry.js';
-import type { FleetConnection } from './service.js';
+import type { HerdConnection } from './service.js';
 
 function streakMode(): StreakMode {
   return vscode.workspace.getConfiguration('fleet').get<string>('streak', 'calendar') === 'workdays' ? 'workdays' : 'calendar';
@@ -12,7 +12,7 @@ function streakMode(): StreakMode {
  * The extension's state for views and add-ons: the service state plus agent sources, the
  * registries, and the badge numbers. One per window.
  */
-export class FleetCore implements vscode.Disposable {
+export class HerdCore implements vscode.Disposable {
   readonly registries = new Registries();
   readonly safe: SafeCaller;
   private readonly changed = new vscode.EventEmitter<void>();
@@ -20,11 +20,11 @@ export class FleetCore implements vscode.Disposable {
   readonly onDidChange = this.changed.event;
   private readonly subs: Disposable[];
   private readonly extrasCache = new ExtrasCache();
-  private viewCache: { readonly base: FleetState | undefined; readonly version: number; readonly sourceTick: number; readonly state: FleetState } | undefined;
+  private viewCache: { readonly base: HerdState | undefined; readonly version: number; readonly sourceTick: number; readonly state: HerdState } | undefined;
   private sourceTick = 0;
 
   constructor(
-    readonly connection: FleetConnection,
+    readonly connection: HerdConnection,
     log: (line: string) => void,
   ) {
     this.safe = new SafeCaller(log);
@@ -44,7 +44,7 @@ export class FleetCore implements vscode.Disposable {
   }
 
   /** The state views draw: the service's, plus agents from registered sources. */
-  viewState(): FleetState | undefined {
+  viewState(): HerdState | undefined {
     const base = this.connection.state;
     // Same object while nothing changed, so the extras cache can hold (sources are asked once per change).
     const c = this.viewCache;
@@ -60,7 +60,7 @@ export class FleetCore implements vscode.Disposable {
     return state === undefined ? undefined : badgeStats(state, this.connection.days, nowMs, streakMode());
   }
 
-  extras(state: FleetState, badge: BadgeStats): Extras {
+  extras(state: HerdState, badge: BadgeStats): Extras {
     return this.extrasCache.get(state, this.registries, badge, this.safe);
   }
 
@@ -94,7 +94,7 @@ export class FleetCore implements vscode.Disposable {
   }
 
   /** The public API object (spec 8). */
-  api(log: (line: string) => void): FleetApi {
+  api(log: (line: string) => void): HerdApi {
     const pub = publicRegistries(this.registries, log);
     return {
       version: 1,

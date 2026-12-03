@@ -1,8 +1,8 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { computeSetup, listAgents, listPlugins, type Exec, type SetupState } from '@fleet/claude-cli';
-import { resolvePlace, type GitRun } from '@fleet/git';
-import { addUsage, applyAgentsPoll, applyHookEvent, dayKey, EMPTY_FLEET, isRecord, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type FleetState, type HookEvent, type Place, type UsageDays } from '@fleet/model';
+import { computeSetup, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
+import { resolvePlace, type GitRun } from '@herd/git';
+import { addUsage, applyAgentsPoll, applyHookEvent, dayKey, EMPTY_HERD, isRecord, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { loadHistory, saveHistory } from './history-store.js';
@@ -104,7 +104,7 @@ function send(res: ServerResponse, status: number, body?: object): void {
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 }
 
-/** Starts the fleet service: HTTP for hooks, WebSocket for clients (spec 5.1). */
+/** Starts the herd service: HTTP for hooks, WebSocket for clients (spec 5.1). */
 export async function startServer(options: ServerOptions): Promise<RunningServer> {
   const now = options.now ?? Date.now;
   const log = options.log ?? (() => undefined);
@@ -120,7 +120,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return place;
   };
 
-  let state: FleetState = EMPTY_FLEET;
+  let state: HerdState = EMPTY_HERD;
   // Per-day numbers for the streak (spec 5.1, 6.5). Today's entry follows state.today.
   const stored = loadStats(options.home, log);
   let days: Record<DayKey, DayStats> = stored.days;
@@ -191,7 +191,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const text = JSON.stringify(message);
     for (const ws of clients.keys()) ws.send(text);
   };
-  const update = (next: FleetState): void => {
+  const update = (next: HerdState): void => {
     if (next === state) return;
     const todayChanged = next.today !== state.today;
     const historyChanged = next.history !== state.history;
@@ -209,7 +209,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
 
   const authorized = (req: IncomingMessage): boolean => {
-    const header = req.headers['x-fleet-token'];
+    const header = req.headers['x-herd-token'];
     let fromQuery = '';
     try {
       fromQuery = new URL(req.url ?? '/', 'http://x').searchParams.get('token') ?? '';
@@ -228,7 +228,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ws.send(JSON.stringify((message === undefined ? { type: 'stopped', sessionId, ok } : { type: 'stopped', sessionId, ok, message }) satisfies ServerMessage));
     };
     if (state.kinds[sessionId] !== 'background') {
-      reply(false, 'Only background sessions can be stopped from Fleet.');
+      reply(false, 'Only background sessions can be stopped from Herd.');
       return;
     }
     try {
@@ -283,7 +283,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return;
       }
       if (req.method === 'GET' && route === '/health') {
-        const challenge = req.headers['x-fleet-challenge'];
+        const challenge = req.headers['x-herd-challenge'];
         const proof = typeof challenge === 'string' && challenge !== '' ? { proof: proveChallenge(answerKey, challenge) } : {};
         send(res, 200, { protocol: PROTOCOL_VERSION, pid: process.pid, ...proof });
         return;
@@ -302,7 +302,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (route === '/permission') {
         const raw = parseJson(body);
         const event = parseHookEvent(raw);
-        const nonce = req.headers['x-fleet-nonce'];
+        const nonce = req.headers['x-herd-nonce'];
         if (event?.event !== 'PermissionRequest' || typeof nonce !== 'string' || nonce === '') {
           send(res, 200, {});
           return;
@@ -413,7 +413,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         done();
       });
     });
-    throw new Error(`Fleet service already running (pid ${String(existing.pid)})`);
+    throw new Error(`Herd service already running (pid ${String(existing.pid)})`);
   }
   writeServiceInfo(options.home, { port, token, answerKey, pid: process.pid, protocol: PROTOCOL_VERSION });
   // `claude plugin list` can take seconds; clients must not wait for it.

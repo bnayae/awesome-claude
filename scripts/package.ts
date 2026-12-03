@@ -37,7 +37,7 @@ function listEntries(vsixFile: string): Promise<string[]> {
 interface Manifest {
   readonly name: string;
   readonly version: string;
-  /** Files this extension's VSIX must contain, from `fleet.vsixRequires` in its package.json. */
+  /** Files this extension's VSIX must contain, from `herd.vsixRequires` in its package.json. */
   readonly vsixRequires: readonly string[];
 }
 
@@ -46,8 +46,8 @@ function readManifest(file: string): Manifest {
   if (typeof json !== 'object' || json === null || !('name' in json) || !('version' in json) || typeof json.name !== 'string' || typeof json.version !== 'string') {
     throw new Error(`${file}: name and version are required`);
   }
-  const fleet = 'fleet' in json && typeof json.fleet === 'object' && json.fleet !== null ? json.fleet : {};
-  const raw = 'vsixRequires' in fleet && Array.isArray(fleet.vsixRequires) ? fleet.vsixRequires : [];
+  const herd = 'herd' in json && typeof json.herd === 'object' && json.herd !== null ? json.herd : {};
+  const raw = 'vsixRequires' in herd && Array.isArray(herd.vsixRequires) ? herd.vsixRequires : [];
   return { name: json.name, version: json.version, vsixRequires: raw.filter((x): x is string => typeof x === 'string') };
 }
 

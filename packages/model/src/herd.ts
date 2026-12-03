@@ -22,7 +22,7 @@ export interface PolledAgent {
   readonly kind: string;
 }
 
-export interface FleetState {
+export interface HerdState {
   /** Agents that still run, keyed by id. Subagent ids are `<sessionId>/<agentId>`. */
   readonly agents: Readonly<Record<string, Agent>>;
   /** Ended agents, newest first, at most 50. */
@@ -39,7 +39,7 @@ export interface FleetState {
   readonly kinds: Readonly<Record<string, string>>;
 }
 
-export const EMPTY_FLEET: FleetState = { agents: {}, history: [], today: { day: '', shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
+export const EMPTY_HERD: HerdState = { agents: {}, history: [], today: { day: '', shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
 
 const HISTORY_LIMIT = 50;
 const RECENT_STEPS = 6;
@@ -62,17 +62,17 @@ function withoutKey<T>(record: Readonly<Record<string, T>>, key: string): Record
   return Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
 }
 
-function rollDay(state: FleetState, now: number): FleetState {
+function rollDay(state: HerdState, now: number): HerdState {
   const day = dayKey(now);
   return state.today.day === day ? state : { ...state, today: { day, shipped: 0, failed: 0, agentMs: 0 } };
 }
 
-function put(state: FleetState, agent: Agent): FleetState {
+function put(state: HerdState, agent: Agent): HerdState {
   return { ...state, agents: { ...state.agents, [agent.id]: agent } };
 }
 
 /** The running session for an event, created when unknown, or revived from history. */
-function session(state: FleetState, event: HookEvent, now: number, resolve: PlaceResolver): { state: FleetState; agent: Agent } {
+function session(state: HerdState, event: HookEvent, now: number, resolve: PlaceResolver): { state: HerdState; agent: Agent } {
   const running = state.agents[event.sessionId];
   // A hook always takes the session over from the poll (hook data wins, whichever came first).
   if (running !== undefined) {
@@ -84,7 +84,7 @@ function session(state: FleetState, event: HookEvent, now: number, resolve: Plac
     ended !== undefined
       ? reopen(ended, now)
       : newAgent(event.sessionId, 'session', event.sessionId, title ?? baseName(event.cwd), resolve(event.cwd), now, event.cwd);
-  const next: FleetState = {
+  const next: HerdState = {
     ...state,
     history: state.history.filter((h) => h.id !== event.sessionId),
     sources: { ...state.sources, [event.sessionId]: 'hook' },
@@ -97,7 +97,7 @@ function reopen(ended: Agent, now: number): Agent {
   return { ...rest, lastStepAt: now, turnStartedAt: now };
 }
 
-function dropSession(state: FleetState, sessionId: string): FleetState {
+function dropSession(state: HerdState, sessionId: string): HerdState {
   const ids = new Set(Object.values(state.agents).filter((a) => a.sessionId === sessionId).map((a) => a.id));
   return {
     ...state,
@@ -108,7 +108,7 @@ function dropSession(state: FleetState, sessionId: string): FleetState {
 }
 
 /** Moves an agent to history and counts it. Ending a session also drops its subagents, uncounted. */
-function end(state: FleetState, agent: Agent, now: number, failReason?: string): FleetState {
+function end(state: HerdState, agent: Agent, now: number, failReason?: string): HerdState {
   const done: Agent = failReason === undefined ? { ...agent, endedAt: now } : { ...agent, endedAt: now, failReason };
   const base = agent.kind === 'session' ? dropSession(state, agent.id) : state;
   return {
@@ -120,7 +120,7 @@ function end(state: FleetState, agent: Agent, now: number, failReason?: string):
   };
 }
 
-function countEnd(today: FleetState['today'], runMs: number, shipped: boolean): FleetState['today'] {
+function countEnd(today: HerdState['today'], runMs: number, shipped: boolean): HerdState['today'] {
   const agentMs = today.agentMs + Math.max(0, runMs);
   if (!shipped) return { ...today, failed: today.failed + 1, agentMs };
   const fastestMs = today.fastestMs === undefined ? runMs : Math.min(today.fastestMs, runMs);
@@ -136,7 +136,7 @@ function subagentId(sessionId: string, agentId: string): string {
   return `${sessionId}/${agentId}`;
 }
 
-function hasRunningSubagent(state: FleetState, sessionId: string): boolean {
+function hasRunningSubagent(state: HerdState, sessionId: string): boolean {
   return Object.values(state.agents).some((a) => a.kind === 'subagent' && a.sessionId === sessionId);
 }
 
@@ -151,7 +151,7 @@ function step(agent: Agent, summary: string, now: number): Agent {
 }
 
 /** Applies one hook event (spec 5.2 table). Unknown sessions are created from the event. */
-export function applyHookEvent(input: FleetState, event: HookEvent, now: number, resolve: PlaceResolver): FleetState {
+export function applyHookEvent(input: HerdState, event: HookEvent, now: number, resolve: PlaceResolver): HerdState {
   const rolled = rollDay(input, now);
   if (event.event === 'SessionEnd') {
     return { ...dropSession(rolled, event.sessionId), pids: withoutKey(rolled.pids, event.sessionId) };
@@ -218,7 +218,7 @@ export function applyHookEvent(input: FleetState, event: HookEvent, now: number,
 }
 
 /** Merges one `claude agents` poll. Hook sessions keep their data; poll-only sessions follow the poll. */
-export function applyAgentsPoll(input: FleetState, polled: readonly PolledAgent[], now: number, resolve: PlaceResolver): FleetState {
+export function applyAgentsPoll(input: HerdState, polled: readonly PolledAgent[], now: number, resolve: PlaceResolver): HerdState {
   let state = rollDay(input, now);
   const seen = new Set(polled.map((p) => p.sessionId));
   for (const [id, source] of Object.entries(state.sources)) {
@@ -240,7 +240,7 @@ export function applyAgentsPoll(input: FleetState, polled: readonly PolledAgent[
 }
 
 /** Drops sessions that stopped without an event (spec 5.2: interrupts that send nothing). */
-export function pruneStale(state: FleetState, now: number, alive: (pid: number) => boolean): FleetState {
+export function pruneStale(state: HerdState, now: number, alive: (pid: number) => boolean): HerdState {
   let next = state;
   for (const agent of Object.values(state.agents)) {
     if (agent.kind !== 'session') continue;
@@ -257,10 +257,10 @@ export function pruneStale(state: FleetState, now: number, alive: (pid: number) 
 }
 
 /**
- * Top-level shape check of a fleet state from another process. Its agents are trusted as `Agent`
+ * Top-level shape check of a herd state from another process. Its agents are trusted as `Agent`
  * values: the state comes from our own service (see the M1 ruling on shallow checks).
  */
-export function isFleetState(value: unknown): value is FleetState {
+export function isHerdState(value: unknown): value is HerdState {
   return (
     isRecord(value) &&
     isRecord(value['agents']) &&

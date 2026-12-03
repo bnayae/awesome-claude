@@ -1,4 +1,4 @@
-// pnpm check:mod — the Fleet mod's own gate. CI cannot run it (it needs the `claude` command), so run
+// pnpm check:mod — the Herd mod's own gate. CI cannot run it (it needs the `claude` command), so run
 // it before a merge that touches claude-plugins/fleet. `claude plugin validate` reports TypeScript
 // errors as warnings and still exits 0, so this script fails on any of them.
 import { spawnSync } from 'node:child_process';

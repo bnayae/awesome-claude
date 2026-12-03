@@ -1,5 +1,5 @@
 // The release gate (publish.yml): a v* tag publishes only when it names the version that every
-// published extension carries. One tag publishes Fleet and Context together, so they move in lockstep.
+// published extension carries. One tag publishes Herd and Context together, so they move in lockstep.
 
 export interface ReleaseManifest {
   readonly name: string;

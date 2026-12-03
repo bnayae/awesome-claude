@@ -1,12 +1,12 @@
-import { buildView, type StateSettings } from '@fleet/model';
+import { buildView, type StateSettings } from '@herd/model';
 import * as vscode from 'vscode';
-import type { FleetCore } from './core.js';
+import type { HerdCore } from './core.js';
 
 /**
  * Moment 1 (spec 6.1): `✻ N running`, and `? N needs you` on a warning background only above zero.
  * Hidden until the service first connects.
  */
-export class FleetStatusBar implements vscode.Disposable {
+export class HerdStatusBar implements vscode.Disposable {
   private readonly running = vscode.window.createStatusBarItem('fleet.running', vscode.StatusBarAlignment.Left, 50);
   private readonly needsYou = vscode.window.createStatusBarItem('fleet.needsYou', vscode.StatusBarAlignment.Left, 49);
   private readonly subscription: vscode.Disposable;
@@ -14,7 +14,7 @@ export class FleetStatusBar implements vscode.Disposable {
   private visible: string[] = [];
 
   constructor(
-    private readonly core: FleetCore,
+    private readonly core: HerdCore,
     private readonly settings: () => StateSettings,
   ) {
     this.running.name = 'Fleet: running agents';

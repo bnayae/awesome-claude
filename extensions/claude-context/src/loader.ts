@@ -13,8 +13,8 @@ import {
   type InstalledPlugin,
   type PluginDetails,
   type ScopeName,
-} from '@fleet/claude-cli';
-import { buildUnits, type Merge, type Sources, type Unit } from '@fleet/context-model';
+} from '@herd/claude-cli';
+import { buildUnits, type Merge, type Sources, type Unit } from '@herd/context-model';
 
 /** Spike S15 verdict: a scope's entry overrides only that entry. See docs/spikes/s15-scope-merge.md. */
 const MERGE: Merge = 'per-entry';

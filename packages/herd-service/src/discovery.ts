@@ -1,12 +1,12 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { isRecord, num, str } from '@fleet/model';
+import { isRecord, num, str } from '@herd/model';
 
-/** Where the service file lives: `$FLEET_HOME`, else `~/.claude-fleet`. */
-export function fleetHome(env: NodeJS.ProcessEnv): string {
-  const fromEnv = env['FLEET_HOME'];
-  return fromEnv !== undefined && fromEnv !== '' ? fromEnv : path.join(homedir(), '.claude-fleet');
+/** Where the service file lives: `$HERD_HOME`, else `~/.claude-herd`. */
+export function herdHome(env: NodeJS.ProcessEnv): string {
+  const fromEnv = env['HERD_HOME'];
+  return fromEnv !== undefined && fromEnv !== '' ? fromEnv : path.join(homedir(), '.claude-herd');
 }
 
 export interface ServiceInfo {

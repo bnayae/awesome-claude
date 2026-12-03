@@ -1,4 +1,4 @@
-import { computeSetup, execFileRunner, listPlugins, setupCommands, type PartState, type SetupState } from '@fleet/claude-cli';
+import { computeSetup, execFileRunner, listPlugins, setupCommands, type PartState, type SetupState } from '@herd/claude-cli';
 import * as vscode from 'vscode';
 
 const PLUGIN_VERSION = '0.0.1';

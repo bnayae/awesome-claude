@@ -12,7 +12,7 @@ const agent = (id: string, over: Record<string, unknown> = {}) => ({
   startedAt: 0, lastStepAt: Date.now(), toolCalls: 2, errors: 0, recentSteps: ['Read: a.ts', 'Edit: a.ts'], activity: [], currentStep: 'Edit: a.ts', ...over,
 })
 const snapshot = (agents: ReturnType<typeof agent>[], failed = 0) => JSON.stringify({
-  protocol: 2, setup: null, days: {},
+  protocol: 3, setup: null, days: {},
   state: { agents: Object.fromEntries(agents.map((a) => [a.id, a])), history: [], today: { day: '1970-01-01', shipped: 1, failed, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} },
 })
 
@@ -36,7 +36,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface}: not connected shows the reason`, async ($, on) => {
     on('state.get', stateFrom({ connection: { status: 'down', reason: 'no service answers' } }))
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /not connected/ }))?.text).toBe('Fleet service not connected: no service answers')
+    expect((await ui.find({ type: 'Text', text: /not connected/ }))?.text).toBe('Herd service not connected: no service answers')
     await ui.unmount()
   })
 

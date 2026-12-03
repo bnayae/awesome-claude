@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import type { Place } from '@fleet/model';
+import type { Place } from '@herd/model';
 
 /** Runs `git <args>` in `cwd`; returns trimmed stdout, or null on any failure. */
 export type GitRun = (args: readonly string[], cwd: string) => string | null;

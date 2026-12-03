@@ -1,18 +1,18 @@
-import { connect, ensureService, fleetHome, reconnectDelay, type Behavior, type ClientRole, type FleetClient, type ServerMessage } from '@fleet/fleet-service';
-import type { SetupState } from '@fleet/claude-cli';
-import type { DayKey, DayStats, FleetState } from '@fleet/model';
+import { connect, ensureService, herdHome, reconnectDelay, type Behavior, type ClientRole, type HerdClient, type ServerMessage } from '@herd/herd-service';
+import type { SetupState } from '@herd/claude-cli';
+import type { DayKey, DayStats, HerdState } from '@herd/model';
 import * as vscode from 'vscode';
 
 /**
- * Keeps one connection to the fleet service and the latest state. Starts the service when it
+ * Keeps one connection to the herd service and the latest state. Starts the service when it
  * does not run, and reconnects when the connection drops (for example after a service restart).
  */
-export class FleetConnection implements vscode.Disposable {
-  private client: FleetClient | undefined;
+export class HerdConnection implements vscode.Disposable {
+  private client: HerdClient | undefined;
   private disposed = false;
   private attempts = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
-  private latest: { state: FleetState; setup: SetupState | null } | undefined;
+  private latest: { state: HerdState; setup: SetupState | null } | undefined;
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
   private readonly messages = new vscode.EventEmitter<ServerMessage>();
@@ -49,7 +49,7 @@ export class FleetConnection implements vscode.Disposable {
     this.client?.stop(sessionId);
   }
 
-  get state(): FleetState | undefined {
+  get state(): HerdState | undefined {
     return this.latest?.state;
   }
 
@@ -59,12 +59,12 @@ export class FleetConnection implements vscode.Disposable {
 
   async start(): Promise<void> {
     if (this.disposed) return;
-    const home = fleetHome(process.env);
+    const home = herdHome(process.env);
     try {
       const info = await ensureService(home, this.serviceScript);
       // dispose() may have run while the service started (a method call, so TS does not keep the earlier narrowing).
       if (this.isDisposed()) return;
-      this.log(`Fleet service on port ${String(info.port)} (pid ${String(info.pid)}).`);
+      this.log(`Herd service on port ${String(info.port)} (pid ${String(info.pid)}).`);
       const client = connect(info, this.role, (message) => {
         this.attempts = 0;
         this.handle(message);
@@ -75,10 +75,10 @@ export class FleetConnection implements vscode.Disposable {
         this.client = undefined;
         this.connectedNow = false;
         this.changed.fire();
-        this.retry('Fleet service connection closed.');
+        this.retry('Herd service connection closed.');
       });
     } catch (error) {
-      this.retry(`Fleet service not available: ${error instanceof Error ? error.message : String(error)}`);
+      this.retry(`Herd service not available: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 

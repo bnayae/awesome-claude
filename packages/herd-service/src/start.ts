@@ -25,13 +25,13 @@ async function start(home: string, serviceScript: string, env: NodeJS.ProcessEnv
     const health = info === null ? null : await verifiedHealth(info, 500);
     if (info !== null && health !== null) {
       if (health.protocol >= PROTOCOL_VERSION) return info;
-      await fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-fleet-token': info.token } }).catch(() => undefined);
+      await fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-herd-token': info.token } }).catch(() => undefined);
     }
     if (!spawned) {
       spawned = true;
-      spawn(process.execPath, [serviceScript], { detached: true, stdio: 'ignore', env: { ...env, FLEET_HOME: home } }).unref();
+      spawn(process.execPath, [serviceScript], { detached: true, stdio: 'ignore', env: { ...env, HERD_HOME: home } }).unref();
     }
-    if (Date.now() > deadline) throw new Error(`Fleet service did not start within ${String(timeoutMs)} ms`);
+    if (Date.now() > deadline) throw new Error(`Herd service did not start within ${String(timeoutMs)} ms`);
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }

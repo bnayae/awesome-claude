@@ -1,9 +1,9 @@
-import type { Disposable } from '@fleet/api';
-import { avatarFor, formatElapsed } from '@fleet/model';
+import type { Disposable } from '@herd/api';
+import { avatarFor, formatElapsed } from '@herd/model';
 import * as vscode from 'vscode';
 import { chatTarget } from './chat-target.js';
 import { openInChat, openInTerminal } from './openers.js';
-import type { FleetCore } from './core.js';
+import type { HerdCore } from './core.js';
 import { SERVICE_SOURCE } from './registry.js';
 
 function openFolders(): string[] {
@@ -14,10 +14,10 @@ function openFolders(): string[] {
  * Fleet's own source, openers, actions, avatars, and badge stats, on the same registries as add-ons
  * (spec 8). `togglePin` reaches the open agent view, where pins live.
  */
-export function registerBuiltins(core: FleetCore, togglePin: (agentId: string) => void): Disposable[] {
+export function registerBuiltins(core: HerdCore, togglePin: (agentId: string) => void): Disposable[] {
   const { registries, connection } = core;
   return [
-    // The fleet service is the first agent source (spec 8); its agents keep their session ids.
+    // The herd service is the first agent source (spec 8); its agents keep their session ids.
     // Composition reads them from the connection on a typed path (registry.ts withSources).
     registries.agentSources.register({
       id: SERVICE_SOURCE,

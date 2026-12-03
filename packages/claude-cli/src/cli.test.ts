@@ -1,13 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import { computeSetup, installCommands, setupCommands, listAgents, listPlugins, parseAgentsList, parseAvailable, parseMarketplaceList, parsePluginList, type Exec, type ExecOptions } from './index.js';
 
-const agentRow = { pid: 4126, cwd: '/r/fleet', kind: 'interactive', startedAt: 1795700707528, sessionId: 'b877', name: 'fleet-67', status: 'busy' };
+const agentRow = { pid: 4126, cwd: '/r/herd', kind: 'interactive', startedAt: 1795700707528, sessionId: 'b877', name: 'herd-67', status: 'busy' };
 const pluginRow = { id: 'fleet@fleet-local', version: '0.0.1', scope: 'user', enabled: true, installPath: '/x', installedAt: '2026', lastUpdated: '2026', projectEnabled: false };
 
 describe('parsers', () => {
   test('parseAgentsList reads real rows and drops malformed ones', () => {
     expect(parseAgentsList([agentRow, { pid: 'x' }, 7])).toEqual([
-      { sessionId: 'b877', cwd: '/r/fleet', name: 'fleet-67', status: 'busy', startedAt: 1795700707528, pid: 4126, kind: 'interactive' },
+      { sessionId: 'b877', cwd: '/r/herd', name: 'herd-67', status: 'busy', startedAt: 1795700707528, pid: 4126, kind: 'interactive' },
     ]);
     expect(parseAgentsList({})).toEqual([]);
   });
@@ -90,30 +90,30 @@ describe('computeSetup', () => {
 });
 
 test('installCommands adds the marketplace then installs the plugin', () => {
-  expect(installCommands('/r/fleet')).toEqual([
-    ['claude', 'plugin', 'marketplace', 'add', '/r/fleet'],
+  expect(installCommands('/r/herd')).toEqual([
+    ['claude', 'plugin', 'marketplace', 'add', '/r/herd'],
     ['claude', 'plugin', 'install', 'fleet@fleet-local'],
   ]);
 });
 
 describe('setupCommands per plugin state', () => {
   test('missing: add the marketplace, then install', () => {
-    expect(setupCommands('missing', '/r/fleet')).toEqual([
-      ['claude', 'plugin', 'marketplace', 'add', '/r/fleet'],
+    expect(setupCommands('missing', '/r/herd')).toEqual([
+      ['claude', 'plugin', 'marketplace', 'add', '/r/herd'],
       ['claude', 'plugin', 'install', 'fleet@fleet-local'],
     ]);
   });
   test('disabled: enable', () => {
-    expect(setupCommands('disabled', '/r/fleet')).toEqual([['claude', 'plugin', 'enable', 'fleet@fleet-local']]);
+    expect(setupCommands('disabled', '/r/herd')).toEqual([['claude', 'plugin', 'enable', 'fleet@fleet-local']]);
   });
   test('outdated: refresh the marketplace, then update', () => {
-    expect(setupCommands('outdated', '/r/fleet')).toEqual([
+    expect(setupCommands('outdated', '/r/herd')).toEqual([
       ['claude', 'plugin', 'marketplace', 'update', 'fleet-local'],
       ['claude', 'plugin', 'update', 'fleet@fleet-local'],
     ]);
   });
   test('ready and unknown: nothing to run', () => {
-    expect(setupCommands('ready', '/r/fleet')).toEqual([]);
-    expect(setupCommands('unknown', '/r/fleet')).toEqual([]);
+    expect(setupCommands('ready', '/r/herd')).toEqual([]);
+    expect(setupCommands('unknown', '/r/herd')).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Agent } from './agent.js';
-import { EMPTY_FLEET, type FleetState } from './fleet.js';
+import { EMPTY_HERD, type HerdState } from './herd.js';
 import { avatarFor, buildView, formatElapsed, nowText, ORDERS, type ViewOptions } from './view.js';
 
 const NOW = 1_000_000;
@@ -10,14 +10,14 @@ function agent(id: string, over: Partial<Agent> = {}): Agent {
     startedAt: NOW - 60_000, lastStepAt: NOW - 1_000, toolCalls: 0, errors: 0, recentSteps: [], activity: [], ...over,
   };
 }
-function fleet(agents: Agent[], extra: Partial<FleetState> = {}): FleetState {
-  return { ...EMPTY_FLEET, agents: Object.fromEntries(agents.map((a) => [a.id, a])), sources: Object.fromEntries(agents.map((a) => [a.id, 'hook' as const])), ...extra };
+function herd(agents: Agent[], extra: Partial<HerdState> = {}): HerdState {
+  return { ...EMPTY_HERD, agents: Object.fromEntries(agents.map((a) => [a.id, a])), sources: Object.fromEntries(agents.map((a) => [a.id, 'hook' as const])), ...extra };
 }
 const opts = (over: Partial<ViewOptions> = {}): ViewOptions => ({ mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: new Set(), ...over });
-const ids = (state: FleetState, o: Partial<ViewOptions> = {}): string[] => buildView(state, opts(o), NOW).groups.flatMap((g) => g.ribbons.map((r) => r.agent.id));
+const ids = (state: HerdState, o: Partial<ViewOptions> = {}): string[] => buildView(state, opts(o), NOW).groups.flatMap((g) => g.ribbons.map((r) => r.agent.id));
 
 // One agent per state, plus a second running one.
-const six = fleet([
+const six = herd([
   agent('run1', { startedAt: NOW - 50_000, lastStepAt: NOW - 500 }),
   agent('near', { startedAt: NOW - 40_000, tasks: { done: 3, total: 4 } }),
   agent('wait', { startedAt: NOW - 30_000, question: 'Allow Bash: rm?', waitingSince: NOW - 35_000 }),
@@ -49,13 +49,13 @@ describe('order', () => {
     expect(ids(six)).toEqual(ids(six));
   });
   test('failed ranks after needs you', () => {
-    const s = fleet([agent('w', { question: 'q?' }), agent('r')], { history: [agent('f', { endedAt: NOW - 1_000, failReason: 'boom' })] });
+    const s = herd([agent('w', { question: 'q?' }), agent('r')], { history: [agent('f', { endedAt: NOW - 1_000, failReason: 'boom' })] });
     expect(ids(s)).toEqual(['w', 'f', 'r']);
   });
 });
 
 describe('modes and grouping', () => {
-  const s = fleet([agent('s1', { name: 'Fix login' }), agent('s1/a1', { kind: 'subagent', sessionId: 's1', name: 'Explore', agentType: 'Explore' }), agent('s2', { repo: { name: 'web', root: '/r/web' } })]);
+  const s = herd([agent('s1', { name: 'Fix login' }), agent('s1/a1', { kind: 'subagent', sessionId: 's1', name: 'Explore', agentType: 'Explore' }), agent('s2', { repo: { name: 'web', root: '/r/web' } })]);
   test('sessions mode nests subagents', () => {
     const v = buildView(s, opts(), NOW);
     const s1 = v.groups[0]?.ribbons.find((r) => r.agent.id === 's1');
@@ -77,7 +77,7 @@ describe('modes and grouping', () => {
 });
 
 describe('filter', () => {
-  const s = fleet([
+  const s = herd([
     agent('a', { name: 'Fix login' }),
     agent('b', { repo: { name: 'web', root: '/r/web' } }),
     agent('c', { currentStep: 'Edit: store.ts' }),
@@ -110,7 +110,7 @@ describe('nowText', () => {
 });
 
 test('a just-shipped agent shows for 4 s, then leaves', () => {
-  const s = fleet([], { history: [agent('done', { endedAt: NOW - 3_000 })] });
+  const s = herd([], { history: [agent('done', { endedAt: NOW - 3_000 })] });
   expect(ids(s)).toEqual(['done']);
   expect(buildView(s, opts(), NOW + 2_000).groups.flatMap((g) => g.ribbons)).toEqual([]);
 });
@@ -131,9 +131,9 @@ describe('avatarFor', () => {
 });
 
 test('counts and success percent', () => {
-  const s = fleet([agent('w', { question: 'q?' }), agent('r')], { today: { day: 'd', shipped: 3, failed: 1, agentMs: 0 } });
+  const s = herd([agent('w', { question: 'q?' }), agent('r')], { today: { day: 'd', shipped: 3, failed: 1, agentMs: 0 } });
   expect(buildView(s, opts(), NOW).counts).toEqual({ running: 2, needsYou: 1, shipped: 3, failed: 1, successPercent: 75 });
-  expect(buildView(fleet([]), opts(), NOW).counts.successPercent).toBeNull();
+  expect(buildView(herd([]), opts(), NOW).counts.successPercent).toBeNull();
 });
 
 test('needs-you list for the strip', () => {

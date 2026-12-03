@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Agent } from '@fleet/model';
-import { chooseRepo, fleetRepos, repoRoots } from './repos.js';
+import type { Agent } from '@herd/model';
+import { chooseRepo, herdRepos, repoRoots } from './repos.js';
 
 function agent(root: string): Agent {
   return {
@@ -15,9 +15,9 @@ describe('repoRoots', () => {
   });
 });
 
-describe('fleetRepos', () => {
+describe('herdRepos', () => {
   it('gives nothing when no service file exists, and never starts a service', async () => {
-    expect(await fleetRepos({ FLEET_HOME: '/nonexistent/fleet-home' })).toEqual([]);
+    expect(await herdRepos({ HERD_HOME: '/nonexistent/herd-home' })).toEqual([]);
   });
 });
 

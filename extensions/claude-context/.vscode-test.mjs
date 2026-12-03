@@ -8,7 +8,7 @@ import { join } from 'node:path';
 const userDataDir = mkdtempSync(join(tmpdir(), 'ctx-vt-'));
 // The catalog reads skills from this folder instead of the real home, and never starts Fleet.
 const contextHome = mkdtempSync(join(tmpdir(), 'ctx-vt-home-'));
-const fleetHome = mkdtempSync(join(tmpdir(), 'ctx-vt-fleet-'));
+const herdHome = mkdtempSync(join(tmpdir(), 'ctx-vt-herd-'));
 mkdirSync(join(contextHome, '.claude', 'skills', 'vt-skill'), { recursive: true });
 writeFileSync(join(contextHome, '.claude', 'skills', 'vt-skill', 'SKILL.md'), '---\nname: vt-skill\ndescription: A skill for the extension test\n---\nBody\n');
 
@@ -17,5 +17,5 @@ export default defineConfig({
   version: '1.148.0',
   launchArgs: ['--disable-extensions', `--user-data-dir=${userDataDir}`],
   // `false` as the claude command makes every CLI call fail, so tests never run the real CLI.
-  env: { CLAUDE_CONTEXT_HOME: contextHome, FLEET_HOME: fleetHome, FLEET_CLAUDE: 'false' },
+  env: { CLAUDE_CONTEXT_HOME: contextHome, HERD_HOME: herdHome, HERD_CLAUDE: 'false' },
 });

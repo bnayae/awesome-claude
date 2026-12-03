@@ -3,7 +3,7 @@ import { checkBundle, checkVsixEntries } from './vsix-check.ts';
 
 test('accepts a clean bundle', () => {
   expect(
-    checkVsixEntries(['extension/package.json', 'extension/dist/extension.js', 'extension/dist/fleet-service.cjs', 'extension/dist/webview/agent-view.js', 'extension/README.md']),
+    checkVsixEntries(['extension/package.json', 'extension/dist/extension.js', 'extension/dist/herd-service.cjs', 'extension/dist/webview/agent-view.js', 'extension/README.md']),
   ).toEqual({ ok: true, problems: [] });
 });
 
@@ -12,7 +12,7 @@ test('rejects node_modules', () => {
     checkVsixEntries([
       'extension/package.json',
       'extension/dist/extension.js',
-      'extension/node_modules/@fleet/model/index.js',
+      'extension/node_modules/@herd/model/index.js',
     ]).ok,
   ).toBe(false);
 });
@@ -26,7 +26,7 @@ test('rejects sources and source maps', () => {
     checkVsixEntries([
       'extension/package.json',
       'extension/dist/extension.js',
-      'extension/dist/fleet-service.cjs', 'extension/dist/webview/agent-view.js',
+      'extension/dist/herd-service.cjs', 'extension/dist/webview/agent-view.js',
       'extension/src/extension.ts',
       'extension/dist/extension.js.map',
     ]).problems,
@@ -38,13 +38,13 @@ test('accepts a bundle with workspace packages inlined', () => {
 });
 
 test('rejects a bundle that requires a workspace package at runtime', () => {
-  expect(checkBundle('var model = require("@fleet/model");')).toEqual([
-    'bundle requires workspace package @fleet/model at runtime',
+  expect(checkBundle('var model = require("@herd/model");')).toEqual([
+    'bundle requires workspace package @herd/model at runtime',
   ]);
 });
 
 test('extra required files come from the extension', () => {
   const base = ['extension/package.json', 'extension/dist/extension.js'];
   expect(checkVsixEntries(base).ok).toBe(true);
-  expect(checkVsixEntries(base, ['extension/dist/fleet-service.cjs']).problems).toEqual(['missing extension/dist/fleet-service.cjs']);
+  expect(checkVsixEntries(base, ['extension/dist/herd-service.cjs']).problems).toEqual(['missing extension/dist/herd-service.cjs']);
 });

@@ -26,7 +26,7 @@
     "test": "vscode-test"
   },
   "devDependencies": {
-    "@fleet/api": "workspace:*",
+    "@herd/api": "workspace:*",
     "@types/mocha": "10.0.10",
     "@types/node": "26.6.10",
     "@types/vscode": "1.146.0",

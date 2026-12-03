@@ -1,5 +1,5 @@
 {
-  "name": "@fleet/fleet-service",
+  "name": "@herd/herd-service",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -11,9 +11,9 @@
     "build": "node esbuild.mjs"
   },
   "dependencies": {
-    "@fleet/claude-cli": "workspace:*",
-    "@fleet/git": "workspace:*",
-    "@fleet/model": "workspace:*",
+    "@herd/claude-cli": "workspace:*",
+    "@herd/git": "workspace:*",
+    "@herd/model": "workspace:*",
     "ws": "8.22.1"
   },
   "devDependencies": {

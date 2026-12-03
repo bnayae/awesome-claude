@@ -1,4 +1,4 @@
-import type { FleetState } from './fleet.js';
+import type { HerdState } from './herd.js';
 import { isRecord, num } from './guards.js';
 
 /** One day's numbers, as kept in the stats file. */
@@ -87,7 +87,7 @@ export function streak(days: Readonly<Record<DayKey, DayStats>>, today: DayKey, 
   return n;
 }
 
-export function badgeStats(state: FleetState, days: Readonly<Record<DayKey, DayStats>>, nowMs: number, mode: StreakMode): BadgeStats {
+export function badgeStats(state: HerdState, days: Readonly<Record<DayKey, DayStats>>, nowMs: number, mode: StreakMode): BadgeStats {
   const todayKey = dayKey(nowMs);
   const isToday = state.today.day === todayKey;
   const live: DayStats = isToday ? state.today : { shipped: 0, failed: 0, agentMs: 0 };

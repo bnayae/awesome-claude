@@ -1,4 +1,4 @@
-import { parseUsageDays, type JsonRecord, type UsageDays } from '@fleet/model';
+import { parseUsageDays, type JsonRecord, type UsageDays } from '@herd/model';
 import { loadVersioned, saveVersioned, type VersionedFile } from './versioned-file.js';
 
 /** Raised with a new entry in USAGE_MIGRATIONS whenever the file shape changes. */

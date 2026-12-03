@@ -1,5 +1,5 @@
 {
-  "name": "@fleet/webview-context",
+  "name": "@herd/webview-context",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -11,8 +11,8 @@
     "build": "vite build"
   },
   "dependencies": {
-    "@fleet/context-model": "workspace:*",
-    "@fleet/model": "workspace:*",
+    "@herd/context-model": "workspace:*",
+    "@herd/model": "workspace:*",
     "lit": "3.3.3"
   },
   "devDependencies": {

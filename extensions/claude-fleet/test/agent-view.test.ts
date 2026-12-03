@@ -20,14 +20,14 @@ function probeOf(exports: unknown): unknown {
 async function serviceUp(): Promise<boolean> {
   try {
     const info = serviceInfo();
-    return (await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-fleet-token': info.token } })).ok;
+    return (await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-herd-token': info.token } })).ok;
   } catch {
     return false;
   }
 }
 
 function serviceInfo(): { port: number; token: string } {
-  const home = process.env['FLEET_HOME'] ?? '';
+  const home = process.env['HERD_HOME'] ?? '';
   const info: unknown = JSON.parse(readFileSync(path.join(home, 'service.json'), 'utf8'));
   if (typeof info === 'object' && info !== null && 'port' in info && 'token' in info && typeof info.port === 'number' && typeof info.token === 'string') return { port: info.port, token: info.token };
   throw new Error('bad service file');
@@ -43,7 +43,7 @@ async function until(check: () => boolean, timeoutMs: number, what: string): Pro
 
 async function hook(body: object): Promise<void> {
   const info = serviceInfo();
-  await fetch(`http://127.0.0.1:${String(info.port)}/hook`, { method: 'POST', headers: { 'x-fleet-token': info.token }, body: JSON.stringify(body) });
+  await fetch(`http://127.0.0.1:${String(info.port)}/hook`, { method: 'POST', headers: { 'x-herd-token': info.token }, body: JSON.stringify(body) });
 }
 
 const tabs = (): string[] => vscode.window.tabGroups.all.flatMap((g) => g.tabs).map((t) => t.label);
@@ -93,7 +93,7 @@ suite('agent view', function () {
   test('a service restart with the view open: disconnects, then reconnects and fills again', async () => {
     await vscode.commands.executeCommand('fleet.openAgentView');
     const info = serviceInfo();
-    await fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-fleet-token': info.token } });
+    await fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-herd-token': info.token } });
     await until(() => !api.connected(), 5_000, 'disconnect seen');
     const deadline = Date.now() + 15_000;
     while (!(api.connected() && (await serviceUp()))) {

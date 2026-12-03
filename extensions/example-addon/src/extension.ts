@@ -1,16 +1,16 @@
 // A template for Fleet add-ons: one session opener and one agent action through the public API.
 // Copy this folder, rename the ids, and change what open() and run() do.
-// Types only: `@fleet/api` is not on npm yet, so an add-on outside this repository copies its
+// Types only: `@herd/api` is not on npm yet, so an add-on outside this repository copies its
 // src/index.ts. The version is a plain number here, not a runtime import.
-import type { FleetApi } from '@fleet/api';
+import type { HerdApi } from '@herd/api';
 import * as vscode from 'vscode';
 
-const FLEET_ID = 'BnayaEshet.claude-fleet';
+const HERD_ID = 'BnayaEshet.claude-fleet';
 /** The Fleet API version this add-on was written for. */
 const API_VERSION = 1;
 
 /** The Fleet API, if Fleet is installed and speaks the version this add-on was written for. */
-function isFleetApi(value: unknown): value is FleetApi {
+function isHerdApi(value: unknown): value is HerdApi {
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -23,8 +23,8 @@ function isFleetApi(value: unknown): value is FleetApi {
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   // `extensionDependencies` makes VS Code activate Fleet first; activate() returns its API.
-  const exports: unknown = await vscode.extensions.getExtension(FLEET_ID)?.activate();
-  if (!isFleetApi(exports)) {
+  const exports: unknown = await vscode.extensions.getExtension(HERD_ID)?.activate();
+  if (!isHerdApi(exports)) {
     void vscode.window.showWarningMessage(`Fleet example add-on: Fleet API version ${String(API_VERSION)} not found.`);
     return;
   }

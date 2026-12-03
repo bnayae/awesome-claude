@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { HookEvent } from '@fleet/model';
+import type { HookEvent } from '@herd/model';
 
 export const FAKE_TICK_MS = 1_500;
 const CYCLE = 20;
@@ -12,11 +12,11 @@ const TOOLS = [
 ] as const;
 
 /**
- * A lively fleet with no real agents, for `pnpm dev`, screenshots, and docs (spec 9, 9a).
+ * A lively herd with no real agents, for `pnpm dev`, screenshots, and docs (spec 9, 9a).
  * Three sessions in `api`, `web`, and `infra` under `root` replay a 20-tick script:
  * `api` ships a turn, `web` runs a subagent and waits for a permission, `infra` gets near done.
  */
-export function startFakeSource(emit: (event: HookEvent) => void, root = '/fleet-fake'): () => void {
+export function startFakeSource(emit: (event: HookEvent) => void, root = '/herd-fake'): () => void {
   const at = (name: string) => ({ sessionId: `fake-${name}`, cwd: path.join(root, name) });
   const api = at('api');
   const web = at('web');

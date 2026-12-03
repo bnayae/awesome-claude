@@ -24,7 +24,7 @@ async function serve(handler: Parameters<typeof createServer>[1]): Promise<Servi
 test('returns the days and sends the token', async () => {
   let token: string | string[] | undefined;
   const info = await serve((req, res) => {
-    token = req.headers['x-fleet-token'];
+    token = req.headers['x-herd-token'];
     res.end(JSON.stringify({ protocol: 2, days: { '2026-11-29': { 'skill:x': 3, bad: 'y' } } }));
   });
   expect(await fetchUsage(info, 1_000)).toEqual({ '2026-11-29': { 'skill:x': 3 } });

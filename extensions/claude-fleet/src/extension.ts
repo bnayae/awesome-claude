@@ -1,12 +1,12 @@
-import { DEFAULT_STATE_SETTINGS, deriveState, EMPTY_FLEET, type Agent, type StateSettings } from '@fleet/model';
-import type { KeyAction } from '@fleet/webview-agent-view';
+import { DEFAULT_STATE_SETTINGS, deriveState, EMPTY_HERD, type Agent, type StateSettings } from '@herd/model';
+import type { KeyAction } from '@herd/webview-agent-view';
 import * as vscode from 'vscode';
 import { AgentViewPanel, type PanelDeps } from './agent-view-panel.js';
-import type { FleetApi } from '@fleet/api';
+import type { HerdApi } from '@herd/api';
 import { registerBuiltins } from './builtins.js';
-import { FleetCore } from './core.js';
-import { FleetConnection } from './service.js';
-import { FleetStatusBar } from './status-bar.js';
+import { HerdCore } from './core.js';
+import { HerdConnection } from './service.js';
+import { HerdStatusBar } from './status-bar.js';
 import { UiStore } from './ui-store.js';
 
 const KEY_COMMANDS: readonly (readonly [string, KeyAction])[] = [
@@ -29,22 +29,22 @@ function stateSettings(): StateSettings {
 }
 
 /** Internal probe for the extension tests, under `_test` on the API object. Not part of the public API. */
-export interface FleetTestProbe {
+export interface HerdTestProbe {
   readonly statusBarTexts: () => readonly string[];
   readonly connected: () => boolean;
   readonly extrasFor: (agentId: string) => { actions: readonly { id: string }[]; avatar: string | undefined };
   readonly addAgent: (id: string) => void;
 }
 
-export function activate(context: vscode.ExtensionContext): FleetApi & { readonly _test: FleetTestProbe | undefined } {
+export function activate(context: vscode.ExtensionContext): HerdApi & { readonly _test: HerdTestProbe | undefined } {
   const output = vscode.window.createOutputChannel('Fleet');
   const log = (line: string): void => {
     output.appendLine(line);
   };
-  const serviceScript = context.asAbsolutePath('dist/fleet-service.cjs');
-  const connection = new FleetConnection(serviceScript, log);
-  const core = new FleetCore(connection, log);
-  const statusBar = new FleetStatusBar(core, stateSettings);
+  const serviceScript = context.asAbsolutePath('dist/herd-service.cjs');
+  const connection = new HerdConnection(serviceScript, log);
+  const core = new HerdCore(connection, log);
+  const statusBar = new HerdStatusBar(core, stateSettings);
   const deps: PanelDeps = {
     extensionUri: context.extensionUri,
     serviceScript,
@@ -103,11 +103,11 @@ export function activate(context: vscode.ExtensionContext): FleetApi & { readonl
 
   // Test probe: a fake agent source, and the extras the view would get for one of its agents.
   const testAgents: Agent[] = [];
-  const probe: FleetTestProbe = {
+  const probe: HerdTestProbe = {
     statusBarTexts: () => statusBar.texts(),
     connected: () => connection.connected,
     extrasFor: (agentId) => {
-      const state = core.viewState() ?? { ...EMPTY_FLEET };
+      const state = core.viewState() ?? { ...EMPTY_HERD };
       const withTest = { ...state, agents: { ...state.agents, ...Object.fromEntries(testAgents.map((a) => [`fleet.test:${a.id}`, { ...a, id: `fleet.test:${a.id}` }])) } };
       const extras = core.extras(withTest, core.badge() ?? { shipped: 0, successPercent: null, streak: 0, agentMs: 0 });
       const id = `fleet.test:${agentId}`;
@@ -123,11 +123,11 @@ export function activate(context: vscode.ExtensionContext): FleetApi & { readonl
 }
 
 /** Writes the running agents to the output channel. A plain view until the agent view (M2). */
-function showState(connection: FleetConnection, output: vscode.OutputChannel): void {
+function showState(connection: HerdConnection, output: vscode.OutputChannel): void {
   const state = connection.state;
   output.show(true);
   if (state === undefined) {
-    output.appendLine('Fleet service: no data yet.');
+    output.appendLine('Herd service: no data yet.');
     return;
   }
   const now = Date.now();

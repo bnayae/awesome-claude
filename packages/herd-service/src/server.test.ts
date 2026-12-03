@@ -3,23 +3,23 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Exec } from '@fleet/claude-cli';
-import { isRecord, type FleetState } from '@fleet/model';
+import type { Exec } from '@herd/claude-cli';
+import { isRecord, type HerdState } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { connect, type FleetClient } from './client.js';
+import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { PROTOCOL_VERSION, type ClientRole, type ServerMessage } from './protocol.js';
 import { startServer, type RunningServer } from './server.js';
 
 let home: string;
 let server: RunningServer | undefined;
-let clients: FleetClient[] = [];
+let clients: HerdClient[] = [];
 let polled: string = '[]';
 const exec: Exec = (_file, args) => (args[0] === 'agents' ? Promise.resolve({ stdout: polled }) : Promise.resolve({ stdout: '[]' }));
 const gitRun = () => null;
 
 beforeEach(() => {
-  home = mkdtempSync(path.join(tmpdir(), 'fleet-home-'));
+  home = mkdtempSync(path.join(tmpdir(), 'herd-home-'));
   polled = '[]';
 });
 afterEach(async () => {
@@ -38,11 +38,11 @@ async function start(over: Partial<Parameters<typeof startServer>[0]> = {}): Pro
 }
 
 function post(info: ServiceInfo, route: string, body: object, token = info.token, nonce = 'n0'): Promise<Response> {
-  return fetch(`http://127.0.0.1:${String(info.port)}${route}`, { method: 'POST', headers: { 'x-fleet-token': token, 'x-fleet-nonce': nonce, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return fetch(`http://127.0.0.1:${String(info.port)}${route}`, { method: 'POST', headers: { 'x-herd-token': token, 'x-herd-nonce': nonce, 'content-type': 'application/json' }, body: JSON.stringify(body) });
 }
 
 /** Connects and resolves with the first message that matches. */
-function waitFor(info: ServiceInfo, role: ClientRole, match: (m: ServerMessage) => boolean): { client: FleetClient; message: Promise<ServerMessage> } {
+function waitFor(info: ServiceInfo, role: ClientRole, match: (m: ServerMessage) => boolean): { client: HerdClient; message: Promise<ServerMessage> } {
   let resolve: (m: ServerMessage) => void = () => undefined;
   const message = new Promise<ServerMessage>((r) => { resolve = r; });
   const client = connect(info, role, (m) => { if (match(m)) resolve(m); });
@@ -51,12 +51,12 @@ function waitFor(info: ServiceInfo, role: ClientRole, match: (m: ServerMessage) 
 }
 
 const hasAgent = (id: string) => (m: ServerMessage): boolean => (m.type === 'snapshot' || m.type === 'state') && stateOf(m).agents[id] !== undefined;
-function stateOf(m: ServerMessage): FleetState {
+function stateOf(m: ServerMessage): HerdState {
   if (m.type === 'snapshot' || m.type === 'state') return m.state;
   throw new Error(`no state in ${m.type}`);
 }
 
-describe('fleet service', () => {
+describe('herd service', () => {
   test('service file is private and has the token', async () => {
     const info = await start();
     expect(statSync(path.join(home, 'service.json')).mode & 0o777).toBe(0o600);
@@ -72,8 +72,8 @@ describe('fleet service', () => {
 
   test('health answers protocol and pid', async () => {
     const info = await start();
-    const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-fleet-token': info.token } });
-    expect(await res.json()).toEqual({ protocol: 2, pid: process.pid });
+    const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-herd-token': info.token } });
+    expect(await res.json()).toEqual({ protocol: 3, pid: process.pid });
   });
 
   test('a hook event reaches a client snapshot', async () => {
@@ -85,7 +85,7 @@ describe('fleet service', () => {
 
   test('unparsable hook input still answers 204', async () => {
     const info = await start();
-    const res = await fetch(`http://127.0.0.1:${String(info.port)}/hook`, { method: 'POST', headers: { 'x-fleet-token': info.token }, body: 'nope' });
+    const res = await fetch(`http://127.0.0.1:${String(info.port)}/hook`, { method: 'POST', headers: { 'x-herd-token': info.token }, body: 'nope' });
     expect(res.status).toBe(204);
   });
 
@@ -202,7 +202,7 @@ describe('idle stop', () => {
 
 describe('robustness (review fixes)', () => {
   const health = async (info: ServiceInfo): Promise<number> =>
-    (await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-fleet-token': info.token } })).status;
+    (await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-herd-token': info.token } })).status;
 
   test('a tokenless upgrade to // does not crash the service', async () => {
     const info = await start();
@@ -231,7 +231,7 @@ describe('robustness (review fixes)', () => {
     const { client } = waitFor(info, 'view', (m) => m.type === 'snapshot');
     await new Promise((r) => setTimeout(r, 100));
     const { WebSocket } = await import('ws');
-    const raw = new WebSocket(`ws://127.0.0.1:${String(info.port)}/`, { headers: { 'x-fleet-token': info.token } });
+    const raw = new WebSocket(`ws://127.0.0.1:${String(info.port)}/`, { headers: { 'x-herd-token': info.token } });
     await new Promise<void>((r) => { raw.on('open', () => { r(); }); });
     raw.send('x'.repeat(200_000));
     await new Promise<void>((r) => { raw.on('close', () => { r(); }); });
@@ -241,7 +241,7 @@ describe('robustness (review fixes)', () => {
 
   test('health proves the answer key when asked with a challenge', async () => {
     const info = await start();
-    const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-fleet-token': info.token, 'x-fleet-challenge': 'c1' } });
+    const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-herd-token': info.token, 'x-herd-challenge': 'c1' } });
     const body: unknown = await res.json();
     expect(body).toMatchObject({ proof: createHmac('sha256', info.answerKey).update('challenge:c1').digest('hex') });
   });
@@ -333,7 +333,7 @@ describe('stop and permission cancel', () => {
     const controller = new AbortController();
     await new Promise((r) => setTimeout(r, 100));
     const body = { session_id: 's1', cwd: '/r', hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm x' } };
-    void fetch(`http://127.0.0.1:${String(info.port)}/permission`, { method: 'POST', headers: { 'x-fleet-token': info.token, 'x-fleet-nonce': 'n' }, body: JSON.stringify(body), signal: controller.signal }).catch(() => undefined);
+    void fetch(`http://127.0.0.1:${String(info.port)}/permission`, { method: 'POST', headers: { 'x-herd-token': info.token, 'x-herd-nonce': 'n' }, body: JSON.stringify(body), signal: controller.signal }).catch(() => undefined);
     expect(await cancelled).toBe(requestId);
   });
 });
@@ -353,7 +353,7 @@ describe('review fixes (M2)', () => {
 
   test('an answered prompt is cancelled in the other views', async () => {
     const info = await start();
-    const answerer: FleetClient = connect(info, 'view', (m) => { if (m.type === 'permission') answerer.answer(m.requestId, 'deny'); });
+    const answerer: HerdClient = connect(info, 'view', (m) => { if (m.type === 'permission') answerer.answer(m.requestId, 'deny'); });
     clients.push(answerer);
     const cancelled = new Promise<boolean>((resolve) => {
       clients.push(connect(info, 'view', (m) => { if (m.type === 'permission-cancel') resolve(true); }));
@@ -463,9 +463,9 @@ describe('GET /snapshot (M4)', () => {
   test('answers the snapshot without type; refuses without the token', async () => {
     const info = await start();
     await post(info, '/hook', { session_id: 's1', cwd: '/r', hook_event_name: 'SessionStart' });
-    const res = await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-fleet-token': info.token } });
+    const res = await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } });
     const body: unknown = await res.json();
-    expect(isRecord(body) && body['protocol']).toBe(2);
+    expect(isRecord(body) && body['protocol']).toBe(3);
     expect(isRecord(body) && isRecord(body['state']) && isRecord(body['state']['agents']) && 's1' in body['state']['agents']).toBe(true);
     expect(isRecord(body) && 'days' in body && 'setup' in body && !('type' in body)).toBe(true);
     expect((await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`)).status).toBe(401);
@@ -485,7 +485,7 @@ describe('start race (M4 review)', () => {
 
 describe('usage (M5)', () => {
   const get = (info: ServiceInfo, token = info.token): Promise<Response> =>
-    fetch(`http://127.0.0.1:${String(info.port)}/usage`, { headers: { 'x-fleet-token': token } });
+    fetch(`http://127.0.0.1:${String(info.port)}/usage`, { headers: { 'x-herd-token': token } });
   const pre = (toolName: string, toolInput: object) => ({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: '/w', tool_name: toolName, tool_input: toolInput });
 
   test('GET /usage returns counts after PreToolUse hooks', async () => {
@@ -498,7 +498,7 @@ describe('usage (M5)', () => {
     const res = await get(info);
     expect(res.status).toBe(200);
     const body: unknown = await res.json();
-    expect(isRecord(body) ? body['protocol'] : undefined).toBe(2);
+    expect(isRecord(body) ? body['protocol'] : undefined).toBe(3);
     const days = isRecord(body) && isRecord(body['days']) ? Object.values(body['days']) : [];
     expect(days).toEqual([{ 'skill:superpowers:writing-plans': 2, 'mcp:plugin_postman_postman': 1 }]);
   });
@@ -509,7 +509,7 @@ describe('usage (M5)', () => {
   });
 
   test('protocol stays 2', () => {
-    expect(PROTOCOL_VERSION).toBe(2);
+    expect(PROTOCOL_VERSION).toBe(3);
   });
 
   test('counts reach usage.json', async () => {

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { EMPTY_FLEET, type Agent } from '@fleet/model';
+import { EMPTY_HERD, type Agent } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { AgentView } from './app.js';
 import type { SetupState, ViewMessage } from './messages.js';
@@ -29,14 +29,14 @@ afterEach(() => {
 async function show(setup: SetupState | null, extra: { setupHiddenAt?: SetupState | null; readyAcknowledged?: boolean } = {}): Promise<void> {
   view.receive({
     type: 'state',
-    state: { ...EMPTY_FLEET, agents: { p1: polled }, sources: { p1: 'poll' } },
+    state: { ...EMPTY_HERD, agents: { p1: polled }, sources: { p1: 'poll' } },
     setup,
     connected: true,
     answerFromView: false,
     nowMs: NOW,
     setupHiddenAt: extra.setupHiddenAt ?? null,
     readyAcknowledged: extra.readyAcknowledged ?? false,
-    setupCommands: ['claude plugin marketplace add owner/repo', 'claude plugin install fleet@fleet-local'],
+    setupCommands: ['claude plugin marketplace add owner/repo', 'claude plugin install herd@herd-local'],
   });
   await view.updateComplete;
 }
@@ -105,7 +105,7 @@ describe('card', () => {
     click('.chip');
     await view.updateComplete;
     expect([...view.querySelectorAll('.card .part')].map((r) => r.getAttribute('data-part'))).toEqual(['extension', 'reporter', 'mod']);
-    expect(text('.card')).toContain('claude plugin install fleet@fleet-local');
+    expect(text('.card')).toContain('claude plugin install herd@herd-local');
     expect(text('.card')).toContain('/reload-plugins');
     click('.card [data-part=reporter] [data-act=setup-install]');
     expect(sent).toContainEqual({ type: 'setup-install' });

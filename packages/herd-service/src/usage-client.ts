@@ -1,4 +1,4 @@
-import { isRecord, parseUsageDays, type UsageDays } from '@fleet/model';
+import { isRecord, parseUsageDays, type UsageDays } from '@herd/model';
 import type { ServiceInfo } from './discovery.js';
 
 /**
@@ -12,7 +12,7 @@ export async function fetchUsage(info: ServiceInfo, timeoutMs: number): Promise<
   }, timeoutMs);
   try {
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/usage`, {
-      headers: { 'x-fleet-token': info.token },
+      headers: { 'x-herd-token': info.token },
       signal: controller.signal,
     });
     if (!res.ok) return null;

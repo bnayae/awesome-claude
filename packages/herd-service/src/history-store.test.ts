@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Agent } from '@fleet/model';
+import type { Agent } from '@herd/model';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { HISTORY_VERSION, loadHistory, saveHistory } from './history-store.js';
 
@@ -14,7 +14,7 @@ const ended = (id: string): Agent => ({
 });
 
 beforeEach(() => {
-  home = mkdtempSync(path.join(tmpdir(), 'fleet-history-'));
+  home = mkdtempSync(path.join(tmpdir(), 'herd-history-'));
 });
 afterEach(() => {
   rmSync(home, { recursive: true, force: true });

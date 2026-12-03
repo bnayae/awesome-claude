@@ -1,5 +1,5 @@
-import type { Agent } from '@fleet/model';
-import { EMPTY_FLEET } from '@fleet/model';
+import type { Agent } from '@herd/model';
+import { EMPTY_HERD } from '@herd/model';
 import { describe, expect, test } from 'vitest';
 import { composeView, computeExtras, ExtrasCache, publicRegistries, Registries, Registry, SafeCaller, watchSources, withSources } from './registry.js';
 
@@ -60,7 +60,7 @@ describe('computeExtras', () => {
     reg.avatars.register({ id: 'x.av', avatar: (a) => (a.id === 's1' ? '🦊' : undefined) });
     reg.badgeStats.register({ id: 'x.stat', label: 'Coffee', value: () => '3 cups' });
     reg.badgeStats.register({ id: 'x.hidden', label: 'Hidden', value: () => undefined });
-    const state = { ...EMPTY_FLEET, agents: { s1: agent('s1'), s2: agent('s2') } };
+    const state = { ...EMPTY_HERD, agents: { s1: agent('s1'), s2: agent('s2') } };
     const extras = computeExtras(state, reg, { shipped: 1, successPercent: 100, streak: 1, agentMs: 0 }, new SafeCaller(log));
     expect(extras.actions['s1']).toEqual([{ id: 'x.copy', label: 'Copy id', danger: false }]);
     expect(extras.openers['s1']).toEqual([{ id: 'x.finder', label: 'Finder' }]);
@@ -71,7 +71,7 @@ describe('computeExtras', () => {
   test('a disposed action is gone from the next extras', () => {
     const reg = new Registries();
     const d = reg.agentActions.register({ id: 'x.copy', label: 'Copy id', when: () => true, run: () => undefined });
-    const state = { ...EMPTY_FLEET, agents: { s1: agent('s1') } };
+    const state = { ...EMPTY_HERD, agents: { s1: agent('s1') } };
     d.dispose();
     expect(computeExtras(state, reg, { shipped: 0, successPercent: null, streak: 0, agentMs: 0 }, new SafeCaller(log)).actions['s1']).toEqual([]);
   });
@@ -98,10 +98,10 @@ describe('review fixes (M3)', () => {
     const notArray: unknown = { nope: true };
     reg.agentSources.register({ id: 'x.junk', agents: () => notArray as never, onDidChange: () => noop });
     reg.agentSources.register({ id: 'x.bad', agents: () => [{ ...apiAgent, repo: undefined } as never, apiAgent], onDidChange: () => noop });
-    const state = withSources({ ...EMPTY_FLEET }, reg, safe);
+    const state = withSources({ ...EMPTY_HERD }, reg, safe);
     expect(Object.keys(state.agents)).toEqual(['x.bad:x']);
     expect(state.agents['x.bad:x']?.activity).toEqual([]);
-    withSources({ ...EMPTY_FLEET }, reg, safe);
+    withSources({ ...EMPTY_HERD }, reg, safe);
     expect(logs).toHaveLength(2);
   });
 
@@ -140,7 +140,7 @@ describe('review fixes (M3)', () => {
     let calls = 0;
     reg.agentActions.register({ id: 'x.a', label: 'A', when: () => { calls += 1; return true; }, run: () => undefined });
     const cache = new ExtrasCache();
-    const state = { ...EMPTY_FLEET, agents: { s1: agent('s1') } };
+    const state = { ...EMPTY_HERD, agents: { s1: agent('s1') } };
     const badge = { shipped: 0, successPercent: null, streak: 0, agentMs: 0 };
     const safe = new SafeCaller(log);
     cache.get(state, reg, { ...badge }, safe);
@@ -157,7 +157,7 @@ describe('review fixes (M3)', () => {
     const d = reg.badgeStats.register({ id: 'x.gone', label: 'Gone', value: () => 'v' });
     reg.badgeStats.register({ id: 'x.ok', label: 'Ok', value: () => '1' });
     d.dispose();
-    expect(computeExtras({ ...EMPTY_FLEET }, reg, { shipped: 0, successPercent: null, streak: 0, agentMs: 0 }, new SafeCaller(log)).stats).toEqual([{ id: 'x.ok', label: 'Ok', value: '1' }]);
+    expect(computeExtras({ ...EMPTY_HERD }, reg, { shipped: 0, successPercent: null, streak: 0, agentMs: 0 }, new SafeCaller(log)).stats).toEqual([{ id: 'x.ok', label: 'Ok', value: '1' }]);
   });
 });
 
@@ -170,7 +170,7 @@ describe('the service as a source (follow-up)', () => {
     reg.agentSources.register({ id: 'fleet.service', agents: () => [], onDidChange: () => noop });
     reg.agentSources.register({ id: 'x.src', agents: () => [apiAgent('a')], onDidChange: () => noop });
     const s1 = { ...agent('s1'), turnStartedAt: 5, activity: [1, 2] };
-    const meta = { ...EMPTY_FLEET, today: { day: 'd', shipped: 2, failed: 0, agentMs: 0 }, agents: { s1 } };
+    const meta = { ...EMPTY_HERD, today: { day: 'd', shipped: 2, failed: 0, agentMs: 0 }, agents: { s1 } };
     const s = withSources(meta, reg, new SafeCaller(log));
     expect(Object.keys(s.agents).sort()).toEqual(['s1', 'x.src:a']);
     expect(s.agents['s1']).toBe(s1);
@@ -205,6 +205,6 @@ describe('the service as a source (follow-up)', () => {
     const d = reg.agentSources.register({ id: 'fleet.service', agents: () => [apiAgent('s1')], onDidChange: () => noop });
     reg.agentSources.register({ id: 'x.src', agents: () => [apiAgent('a')], onDidChange: () => noop });
     d.dispose();
-    expect(Object.keys(withSources({ ...EMPTY_FLEET }, reg, new SafeCaller(log)).agents)).toEqual(['x.src:a']);
+    expect(Object.keys(withSources({ ...EMPTY_HERD }, reg, new SafeCaller(log)).agents)).toEqual(['x.src:a']);
   });
 });

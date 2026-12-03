@@ -53,7 +53,7 @@ function opt<K extends string>(key: K, value: string | undefined): Partial<Recor
   return out;
 }
 
-/** Parses one hook's stdin JSON. Returns null for anything Fleet does not use. */
+/** Parses one hook's stdin JSON. Returns null for anything Herd does not use. */
 export function parseHookEvent(input: unknown): HookEvent | null {
   if (!isRecord(input)) return null;
   const sessionId = str(input, 'session_id');

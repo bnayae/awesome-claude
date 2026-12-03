@@ -9,7 +9,7 @@ import { ensureSandbox } from './sandbox.ts';
 let tmp: string;
 
 beforeEach(async () => {
-  tmp = await mkdtemp(path.join(tmpdir(), 'fleet-sandbox-test-'));
+  tmp = await mkdtemp(path.join(tmpdir(), 'herd-sandbox-test-'));
 });
 
 afterEach(async () => {

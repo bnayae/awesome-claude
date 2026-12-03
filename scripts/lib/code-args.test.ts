@@ -3,9 +3,9 @@ import { buildCodeArgs, type CodeLaunch } from './code-args.ts';
 
 const launch: CodeLaunch = {
   codeCli: '/usr/local/bin/code',
-  repoRoot: '/Users/me/My Repos/fleet',
-  extensionDirs: ['/Users/me/My Repos/fleet/extensions/claude-fleet'],
-  workspaceFile: '/Users/me/My Repos/fleet/.dev/sandbox/fleet-sandbox.code-workspace',
+  repoRoot: '/Users/me/My Repos/herd',
+  extensionDirs: ['/Users/me/My Repos/herd/extensions/herd'],
+  workspaceFile: '/Users/me/My Repos/herd/.dev/sandbox/herd-sandbox.code-workspace',
   tempRoot: '/var/folders/xy/T',
 };
 
@@ -18,12 +18,12 @@ function userDataDir(args: readonly string[]): string {
 test('isolates user data and extensions', () => {
   const args = buildCodeArgs(launch);
   expect(args).toContain('--new-window');
-  expect(userDataDir(args).startsWith('/var/folders/xy/T/fleet-dev-')).toBe(true);
-  expect(args).toContain('--extensions-dir=/Users/me/My Repos/fleet/.dev/extensions');
+  expect(userDataDir(args).startsWith('/var/folders/xy/T/herd-dev-')).toBe(true);
+  expect(args).toContain('--extensions-dir=/Users/me/My Repos/herd/.dev/extensions');
 });
 
 test('user-data dir stays short for a long repo root (macOS 104-byte socket limit)', () => {
-  const longRoot = `/Users/me/${'deep/'.repeat(20)}fleet/.claude/worktrees/m1-agent-view`;
+  const longRoot = `/Users/me/${'deep/'.repeat(20)}herd/.claude/worktrees/m1-agent-view`;
   const socket = `${userDataDir(buildCodeArgs({ ...launch, repoRoot: longRoot }))}/1.148.0-main.sock`;
   expect(socket.length).toBeLessThan(104);
 });
@@ -31,7 +31,7 @@ test('user-data dir stays short for a long repo root (macOS 104-byte socket limi
 test('different repo roots get different user-data dirs, same root the same', () => {
   const a = userDataDir(buildCodeArgs(launch));
   expect(userDataDir(buildCodeArgs(launch))).toBe(a);
-  expect(userDataDir(buildCodeArgs({ ...launch, repoRoot: '/other/fleet' }))).not.toBe(a);
+  expect(userDataDir(buildCodeArgs({ ...launch, repoRoot: '/other/herd' }))).not.toBe(a);
 });
 
 test('one --extensionDevelopmentPath per extension, path with spaces kept whole', () => {

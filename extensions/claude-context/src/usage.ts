@@ -2,9 +2,9 @@ import { createReadStream } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import type { Usage } from '@fleet/context-model';
-import { fetchUsage, fleetHome, readServiceInfo, verifiedHealth } from '@fleet/fleet-service';
-import { dayKey, isRecord, usageKeyOf, type ToolInput } from '@fleet/model';
+import type { Usage } from '@herd/context-model';
+import { fetchUsage, herdHome, readServiceInfo, verifiedHealth } from '@herd/herd-service';
+import { dayKey, isRecord, usageKeyOf, type ToolInput } from '@herd/model';
 import type { CatalogStore } from './store.js';
 
 export const USAGE_DAYS = 30;
@@ -14,15 +14,15 @@ const USAGE_TIMEOUT_MS = 1_000;
 
 /** Fleet's last 30 days (today is day 1), else the stored import, else null. Never starts Fleet, never throws. */
 export async function readUsage(env: NodeJS.ProcessEnv, store: CatalogStore, now: number): Promise<Usage | null> {
-  const fromFleet = await fleetUsage(env, now);
-  if (fromFleet !== null) return { counts: fromFleet, partial: false };
+  const fromHerd = await herdUsage(env, now);
+  if (fromHerd !== null) return { counts: fromHerd, partial: false };
   const imported = store.usageImport();
   return imported === undefined ? null : { counts: imported.counts, partial: true };
 }
 
-async function fleetUsage(env: NodeJS.ProcessEnv, now: number): Promise<Record<string, number> | null> {
+async function herdUsage(env: NodeJS.ProcessEnv, now: number): Promise<Record<string, number> | null> {
   try {
-    const info = readServiceInfo(fleetHome(env));
+    const info = readServiceInfo(herdHome(env));
     if (info === null) return null;
     if ((await verifiedHealth(info, HEALTH_TIMEOUT_MS)) === null) return null;
     const days = await fetchUsage(info, USAGE_TIMEOUT_MS);

@@ -11,7 +11,7 @@ export const STYLES = `
   --input: var(--vscode-input-background, #2a2a2a); }
 * { box-sizing:border-box; }
 body { margin:0; background: var(--vscode-editor-background, #1e1e1e); color:var(--txt); font: var(--vscode-font-size, 13px)/1.45 var(--vscode-font-family, -apple-system, "Segoe UI", sans-serif); }
-fleet-context-catalog { display:block; position:relative; max-width:900px; margin:0 auto; }
+herd-context-catalog { display:block; position:relative; max-width:900px; margin:0 auto; }
 button { font:inherit; color:inherit; cursor:pointer; }
 button:disabled { cursor:default; }
 .bar { padding:8px 10px; border-bottom:1px solid var(--line); display:flex; gap:6px; align-items:center; flex-wrap:wrap; position:relative; }

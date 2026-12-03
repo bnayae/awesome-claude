@@ -1,5 +1,5 @@
 import type { Agent } from './agent.js';
-import type { FleetState } from './fleet.js';
+import type { HerdState } from './herd.js';
 import { DEFAULT_STATE_SETTINGS, deriveState, type AgentState, type StateSettings } from './state.js';
 
 export type ViewMode = 'sessions' | 'agents';
@@ -150,7 +150,7 @@ function compare(order: Order): (a: RibbonModel, b: RibbonModel) => number {
   return (a, b) => Number(b.pinned) - Number(a.pinned) || byOrder(a, b) || tie(a, b);
 }
 
-function lingering(state: FleetState, nowMs: number): Agent[] {
+function lingering(state: HerdState, nowMs: number): Agent[] {
   return state.history.filter((a) => {
     if (a.endedAt === undefined) return false;
     const age = nowMs - a.endedAt;
@@ -158,8 +158,8 @@ function lingering(state: FleetState, nowMs: number): Agent[] {
   });
 }
 
-/** Everything the agent view draws, from the fleet state and the header choices (spec 6.3, 6.4). */
-export function buildView(state: FleetState, options: ViewOptions, nowMs: number): ViewModel {
+/** Everything the agent view draws, from the herd state and the header choices (spec 6.3, 6.4). */
+export function buildView(state: HerdState, options: ViewOptions, nowMs: number): ViewModel {
   const settings = options.settings ?? DEFAULT_STATE_SETTINGS;
   const running = Object.values(state.agents);
   const all = [...running, ...lingering(state, nowMs)];

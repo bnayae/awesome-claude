@@ -1,4 +1,4 @@
-import { defaultStates, formatQuery, listView, parseQuery, type Kind, type Query, type Row, type ScopeName, type SortId, type StateChip, type Unit, type Usage } from '@fleet/context-model';
+import { defaultStates, formatQuery, listView, parseQuery, type Kind, type Query, type Row, type ScopeName, type SortId, type StateChip, type Unit, type Usage } from '@herd/context-model';
 import { html, LitElement, nothing, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 import { DEFAULT_UI, parseToWebview, type CatalogUi, type ClearPlace, type FromWebview } from './messages.js';
@@ -10,7 +10,7 @@ const SCOPE_FILE: Readonly<Record<ScopeName, string>> = { user: '~/.claude/setti
 const SCOPE_NAME: Readonly<Record<ScopeName, string>> = { user: 'user (everywhere)', project: 'project (this repository, everyone)', local: 'local (this repository, just me)' };
 const ADD_CHOICE: Readonly<Record<ScopeName, string>> = { user: 'User (everywhere)', project: 'This repository, for everyone', local: 'This repository, just for me' };
 const NO_REPO = 'Open a folder to use project and local scopes';
-const NEEDS_USAGE = 'needs Fleet or an import';
+const NEEDS_USAGE = 'needs Herd or an import';
 const ROW_PAGE = 200;
 const PICKER_CAP = 50;
 
@@ -68,7 +68,7 @@ interface Clearing {
   readonly checked: ReadonlySet<number>;
 }
 
-/** Mirrors `commandText` in @fleet/claude-cli (node-only, so not imported here). */
+/** Mirrors `commandText` in @herd/claude-cli (node-only, so not imported here). */
 function commandLine(verb: 'install' | 'uninstall', id: string, scope: ScopeName): string {
   return `claude plugin ${verb} ${id} --scope ${scope}`;
 }
@@ -572,4 +572,4 @@ export class CatalogView extends LitElement {
   }
 }
 
-if (!customElements.get('fleet-context-catalog')) customElements.define('fleet-context-catalog', CatalogView);
+if (!customElements.get('herd-context-catalog')) customElements.define('herd-context-catalog', CatalogView);

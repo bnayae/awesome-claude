@@ -10,5 +10,5 @@
     "types": ["node", "vscode"]
   },
   "include": ["src"],
-  "references": [{ "path": "../../packages/model" }, { "path": "../../packages/claude-cli" }, { "path": "../../packages/context-model" }, { "path": "../../packages/fleet-service" }, { "path": "../../packages/webview-context" }]
+  "references": [{ "path": "../../packages/model" }, { "path": "../../packages/claude-cli" }, { "path": "../../packages/context-model" }, { "path": "../../packages/herd-service" }, { "path": "../../packages/webview-context" }]
 }

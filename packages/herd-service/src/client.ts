@@ -3,7 +3,7 @@ import type { ServiceInfo } from './discovery.js';
 import { rawText } from './ws-text.js';
 import { parseServerMessage, PROTOCOL_VERSION, type Behavior, type ClientMessage, type ClientRole, type ServerMessage } from './protocol.js';
 
-export interface FleetClient {
+export interface HerdClient {
   readonly answer: (requestId: string, behavior: Behavior) => void;
   /** Asks the service to stop a background session (`claude stop`). The reply is a `stopped` message. */
   readonly stop: (sessionId: string) => void;
@@ -13,8 +13,8 @@ export interface FleetClient {
 }
 
 /** Connects to the service, says hello, and passes each valid message to `onMessage`. */
-export function connect(info: ServiceInfo, role: ClientRole, onMessage: (message: ServerMessage) => void): FleetClient {
-  const ws = new WebSocket(`ws://127.0.0.1:${String(info.port)}/`, { headers: { 'x-fleet-token': info.token } });
+export function connect(info: ServiceInfo, role: ClientRole, onMessage: (message: ServerMessage) => void): HerdClient {
+  const ws = new WebSocket(`ws://127.0.0.1:${String(info.port)}/`, { headers: { 'x-herd-token': info.token } });
   const sendMessage = (message: ClientMessage): void => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
   };

@@ -2,9 +2,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, w
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Exec, ExecOptions } from '@fleet/claude-cli';
-import type { Unit } from '@fleet/context-model';
-import type { Place } from '@fleet/webview-context';
+import type { Exec, ExecOptions } from '@herd/claude-cli';
+import type { Unit } from '@herd/context-model';
+import type { Place } from '@herd/webview-context';
 import { addPlugin, chosenPlaces, clearAction, ClearablePlaces, clearPlaces, movePlugin, places, sameDialogRepo, toggle, WriteTracker, type ToggleDeps, type Toggled } from './actions.js';
 
 interface Call {

@@ -1,4 +1,4 @@
-import type { AvailablePlugin, InstalledPlugin, McpEntry, OwnItem, PluginDetails, ScopeName, ScopeSettings } from '@fleet/claude-cli';
+import type { AvailablePlugin, InstalledPlugin, McpEntry, OwnItem, PluginDetails, ScopeName, ScopeSettings } from '@herd/claude-cli';
 
 export type Kind = 'plugin' | 'skill' | 'mcp' | 'agent';
 export type Seg = 'on' | 'off' | 'unset' | 'locked';

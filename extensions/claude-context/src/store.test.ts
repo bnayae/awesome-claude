@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_UI } from '@fleet/webview-context';
+import { DEFAULT_UI } from '@herd/webview-context';
 import { CatalogStore, type Memento } from './store.js';
 
 function memento(): Memento & { readonly data: Map<string, unknown> } {

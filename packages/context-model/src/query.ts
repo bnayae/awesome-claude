@@ -1,4 +1,4 @@
-import type { ScopeName } from '@fleet/claude-cli';
+import type { ScopeName } from '@herd/claude-cli';
 import type { Kind } from './unit.js';
 
 export type StateChip = 'active' | 'inactive' | 'not-installed';

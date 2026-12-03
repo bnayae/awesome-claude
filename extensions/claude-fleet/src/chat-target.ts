@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { Agent } from '@fleet/model';
+import type { Agent } from '@herd/model';
 
 export type ChatTarget = { readonly kind: 'chat' } | { readonly kind: 'terminal'; readonly cwd: string };
 

@@ -1,5 +1,5 @@
 // pnpm dev [--only <extension-folder-name>]
-// Builds the packages, watch-builds the extensions, starts a fleet service with the fake source,
+// Builds the packages, watch-builds the extensions, starts a herd service with the fake source,
 // then opens an isolated VS Code dev window on a sandbox workspace.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
@@ -45,7 +45,7 @@ async function main(): Promise<void> {
   }
   const sandboxRoot = path.join(repoRoot, '.dev', 'sandbox');
   // The dev window, the fake service, and any `claude --plugin-dir` session you start share this home.
-  const fleetHomeDir = path.join(repoRoot, '.dev', 'fleet-home');
+  const herdHomeDir = path.join(repoRoot, '.dev', 'herd-home');
   let service: ChildProcess | undefined;
   // Remove old bundles so the window never opens on a stale or broken build.
   for (const dir of extensionDirs) rmSync(path.join(dir, 'dist', 'extension.js'), { force: true });
@@ -90,13 +90,13 @@ async function main(): Promise<void> {
       ),
     );
     const { workspaceFile } = await ensureSandbox(sandboxRoot);
-    const devEnv = { ...process.env, FLEET_HOME: fleetHomeDir };
-    service = spawn(process.execPath, [path.join(repoRoot, 'packages', 'fleet-service', 'dist', 'fleet-service.cjs'), '--fake'], {
-      env: { ...devEnv, FLEET_FAKE_ROOT: sandboxRoot },
+    const devEnv = { ...process.env, HERD_HOME: herdHomeDir };
+    service = spawn(process.execPath, [path.join(repoRoot, 'packages', 'herd-service', 'dist', 'herd-service.cjs'), '--fake'], {
+      env: { ...devEnv, HERD_FAKE_ROOT: sandboxRoot },
       stdio: 'inherit',
     });
     service.on('error', (error) => {
-      fail(`Could not start the fleet service: ${error.message}`);
+      fail(`Could not start the herd service: ${error.message}`);
     });
     const args = buildCodeArgs({ codeCli, repoRoot, extensionDirs, workspaceFile, tempRoot: tmpdir() });
     const code = spawn(codeCli, args, { stdio: 'inherit', env: devEnv });
@@ -107,7 +107,7 @@ async function main(): Promise<void> {
     fail(error instanceof Error ? error.message : String(error));
   }
   console.log('Dev window opening. After a rebuild, run "Developer: Reload Window" in it. Ctrl+C stops the watchers and the service.');
-  console.log(`To report a real Claude session to this dev service, run:\n  FLEET_HOME=${fleetHomeDir} claude --plugin-dir ${path.join(repoRoot, 'claude-plugins', 'fleet')}\nThen type /fleet in that session to open the Fleet pane.`);
+  console.log(`To report a real Claude session to this dev service, run:\n  HERD_HOME=${herdHomeDir} claude --plugin-dir ${path.join(repoRoot, 'claude-plugins', 'fleet')}\nThen type /fleet in that session to open the Herd pane.`);
 }
 
 await main();

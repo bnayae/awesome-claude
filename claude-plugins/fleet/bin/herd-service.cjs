@@ -3847,8 +3847,8 @@ function dayKey(ms) {
   return `${String(d.getFullYear())}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-// ../model/src/fleet.ts
-var EMPTY_FLEET = { agents: {}, history: [], today: { day: "", shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
+// ../model/src/herd.ts
+var EMPTY_HERD = { agents: {}, history: [], today: { day: "", shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
 var HISTORY_LIMIT = 50;
 var RECENT_STEPS = 6;
 var QUIET_WITH_DEAD_PROCESS_MS = 10 * 6e4;
@@ -4244,9 +4244,9 @@ function resolvePlace(cwd, run) {
 var import_node_fs = require("node:fs");
 var import_node_os = require("node:os");
 var import_node_path2 = __toESM(require("node:path"), 1);
-function fleetHome(env) {
-  const fromEnv = env["FLEET_HOME"];
-  return fromEnv !== void 0 && fromEnv !== "" ? fromEnv : import_node_path2.default.join((0, import_node_os.homedir)(), ".claude-fleet");
+function herdHome(env) {
+  const fromEnv = env["HERD_HOME"];
+  return fromEnv !== void 0 && fromEnv !== "" ? fromEnv : import_node_path2.default.join((0, import_node_os.homedir)(), ".claude-herd");
 }
 var FILE = "service.json";
 function writeServiceInfo(home, info) {
@@ -4284,7 +4284,7 @@ var TOOLS = [
   { toolName: "Edit", toolInput: { file_path: "src/routes/login.ts" } },
   { toolName: "Bash", toolInput: { command: "pnpm test --filter login" } }
 ];
-function startFakeSource(emit, root = "/fleet-fake") {
+function startFakeSource(emit, root = "/herd-fake") {
   const at = (name) => ({ sessionId: `fake-${name}`, cwd: import_node_path3.default.join(root, name) });
   const api = at("api");
   const web = at("web");
@@ -4392,7 +4392,7 @@ function loadVersioned(home, spec, log) {
   }
   if (!isRecord(json)) return { data: null, writable: keepBad(file, spec.name, log, "had an unknown shape") };
   if ((num(json, "version") ?? 0) > spec.version) {
-    log(`${spec.name} is from a newer Fleet; reading nothing and not writing it`);
+    log(`${spec.name} is from a newer Herd; reading nothing and not writing it`);
     return { data: null, writable: false };
   }
   return { data: migrate(json, spec.migrations), writable: true };
@@ -4457,7 +4457,7 @@ function rawText(data) {
 
 // src/protocol.ts
 var import_node_crypto = require("node:crypto");
-var PROTOCOL_VERSION = 2;
+var PROTOCOL_VERSION = 3;
 function parseClientMessage(json) {
   if (!isRecord(json)) return null;
   const type = str(json, "type");
@@ -4489,7 +4489,7 @@ async function verifiedHealth(info, timeoutMs) {
   const challenge = (0, import_node_crypto.randomBytes)(16).toString("hex");
   try {
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, {
-      headers: { "x-fleet-token": info.token, "x-fleet-challenge": challenge },
+      headers: { "x-herd-token": info.token, "x-herd-challenge": challenge },
       signal: AbortSignal.timeout(timeoutMs)
     });
     const body = res.ok ? await res.json() : null;
@@ -4574,7 +4574,7 @@ async function startServer(options) {
     places.set(cwd, place);
     return place;
   };
-  let state = EMPTY_FLEET;
+  let state = EMPTY_HERD;
   const stored = loadStats(options.home, log);
   let days = stored.days;
   const startDay = dayKey(now());
@@ -4657,7 +4657,7 @@ async function startServer(options) {
     update(applyHookEvent(state, event, now(), resolve));
   };
   const authorized = (req) => {
-    const header = req.headers["x-fleet-token"];
+    const header = req.headers["x-herd-token"];
     let fromQuery = "";
     try {
       fromQuery = new URL(req.url ?? "/", "http://x").searchParams.get("token") ?? "";
@@ -4672,7 +4672,7 @@ async function startServer(options) {
       ws.send(JSON.stringify(message === void 0 ? { type: "stopped", sessionId, ok } : { type: "stopped", sessionId, ok, message }));
     };
     if (state.kinds[sessionId] !== "background") {
-      reply(false, "Only background sessions can be stopped from Fleet.");
+      reply(false, "Only background sessions can be stopped from Herd.");
       return;
     }
     try {
@@ -4722,7 +4722,7 @@ async function startServer(options) {
         return;
       }
       if (req.method === "GET" && route === "/health") {
-        const challenge = req.headers["x-fleet-challenge"];
+        const challenge = req.headers["x-herd-challenge"];
         const proof = typeof challenge === "string" && challenge !== "" ? { proof: proveChallenge(answerKey, challenge) } : {};
         send(res, 200, { protocol: PROTOCOL_VERSION, pid: process.pid, ...proof });
         return;
@@ -4741,7 +4741,7 @@ async function startServer(options) {
       if (route === "/permission") {
         const raw = parseJson(body);
         const event = parseHookEvent(raw);
-        const nonce = req.headers["x-fleet-nonce"];
+        const nonce = req.headers["x-herd-nonce"];
         if (event?.event !== "PermissionRequest" || typeof nonce !== "string" || nonce === "") {
           send(res, 200, {});
           return;
@@ -4844,7 +4844,7 @@ async function startServer(options) {
         done();
       });
     });
-    throw new Error(`Fleet service already running (pid ${String(existing.pid)})`);
+    throw new Error(`Herd service already running (pid ${String(existing.pid)})`);
   }
   writeServiceInfo(options.home, { port, token, answerKey, pid: process.pid, protocol: PROTOCOL_VERSION });
   void refreshSetup();
@@ -4913,8 +4913,8 @@ async function startServer(options) {
 
 // src/main.ts
 async function main() {
-  const home = fleetHome(process.env);
-  const claude = process.env["FLEET_CLAUDE"] ?? "claude";
+  const home = herdHome(process.env);
+  const claude = process.env["HERD_CLAUDE"] ?? "claude";
   const exec = (_file, args) => execFileRunner(claude, args);
   const fake = process.argv.includes("--fake");
   const server = await startServer({
@@ -4922,14 +4922,14 @@ async function main() {
     exec,
     gitRun: gitRunner,
     pollMs: 3e3,
-    // FLEET_IDLE_STOP_MS: tests set a few seconds, so services from a test run do not linger.
-    idleStopMs: fake ? Number.POSITIVE_INFINITY : Number(process.env["FLEET_IDLE_STOP_MS"] ?? "") || 10 * 6e4,
-    permissionWaitMs: Number(process.env["FLEET_PERMISSION_WAIT_MS"] ?? 12e4),
+    // HERD_IDLE_STOP_MS: tests set a few seconds, so services from a test run do not linger.
+    idleStopMs: fake ? Number.POSITIVE_INFINITY : Number(process.env["HERD_IDLE_STOP_MS"] ?? "") || 10 * 6e4,
+    permissionWaitMs: Number(process.env["HERD_PERMISSION_WAIT_MS"] ?? 12e4),
     log: (line) => {
-      console.error(`[fleet-service] ${line}`);
+      console.error(`[herd-service] ${line}`);
     },
     onIdleStop: () => process.exit(0),
-    ...fake ? { source: (emit) => startFakeSource(emit, process.env["FLEET_FAKE_ROOT"]) } : {}
+    ...fake ? { source: (emit) => startFakeSource(emit, process.env["HERD_FAKE_ROOT"]) } : {}
   });
   const stop = () => {
     void server.stop().then(() => process.exit(0));
@@ -4938,6 +4938,6 @@ async function main() {
   process.on("SIGTERM", stop);
 }
 main().catch((error) => {
-  console.error(`[fleet-service] ${error instanceof Error ? error.message : String(error)}`);
+  console.error(`[herd-service] ${error instanceof Error ? error.message : String(error)}`);
   process.exit(0);
 });

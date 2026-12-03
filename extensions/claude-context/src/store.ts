@@ -1,6 +1,6 @@
-import type { AvailablePlugin, PluginDetails, PluginPartCost } from '@fleet/claude-cli';
-import { isRecord, num, str } from '@fleet/model';
-import { DEFAULT_UI, parseFromWebview, type CatalogUi } from '@fleet/webview-context';
+import type { AvailablePlugin, PluginDetails, PluginPartCost } from '@herd/claude-cli';
+import { isRecord, num, str } from '@herd/model';
+import { DEFAULT_UI, parseFromWebview, type CatalogUi } from '@herd/webview-context';
 import type { AvailableCache, DetailsCache } from './loader.js';
 
 /** The part of `vscode.Memento` the store uses, so tests need no VS Code. */

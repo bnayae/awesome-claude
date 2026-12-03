@@ -1,7 +1,7 @@
 import { accessSync, constants, existsSync } from 'node:fs';
-import { commandText, listPlugins, pluginCommand, readScopeSettings, setDeniedAgent, setEntry, setSkillOverride, settingsPath, type Exec, type InstalledPlugin, type ScopeName, type ScopeSettings } from '@fleet/claude-cli';
-import type { Unit } from '@fleet/context-model';
-import type { Place, PlaceRef } from '@fleet/webview-context';
+import { commandText, listPlugins, pluginCommand, readScopeSettings, setDeniedAgent, setEntry, setSkillOverride, settingsPath, type Exec, type InstalledPlugin, type ScopeName, type ScopeSettings } from '@herd/claude-cli';
+import type { Unit } from '@herd/context-model';
+import type { Place, PlaceRef } from '@herd/webview-context';
 import { rowAppliesTo } from './loader.js';
 
 export interface ToggleDeps {

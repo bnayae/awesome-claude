@@ -1,4 +1,4 @@
-import { parseDays, type DayKey, type DayStats, type JsonRecord } from '@fleet/model';
+import { parseDays, type DayKey, type DayStats, type JsonRecord } from '@herd/model';
 import { loadVersioned, migrate as migrateData, saveVersioned, type VersionedFile } from './versioned-file.js';
 
 /** Raised with a new entry in MIGRATIONS whenever the file shape changes. */

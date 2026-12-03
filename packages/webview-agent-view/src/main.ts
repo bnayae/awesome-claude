@@ -1,4 +1,4 @@
-// Webview entry: styles, the <fleet-agent-view> element, and the message bridge to the extension.
+// Webview entry: styles, the <herd-agent-view> element, and the message bridge to the extension.
 import { AgentView } from './app.js';
 import type { ViewMessage } from './messages.js';
 import { STYLES } from './styles.js';

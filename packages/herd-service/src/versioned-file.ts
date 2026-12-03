@@ -1,11 +1,11 @@
 import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { isRecord, num, type JsonRecord } from '@fleet/model';
+import { isRecord, num, type JsonRecord } from '@herd/model';
 
 /**
- * Small JSON files the service keeps in FLEET_HOME (spec 5.1). Rules for every file:
+ * Small JSON files the service keeps in HERD_HOME (spec 5.1). Rules for every file:
  * missing or empty is empty; corrupt or wrong-shaped is kept as `<file>.bad`; unreadable or from a
- * newer Fleet is never overwritten; older versions go through ordered migrations; writes are
+ * newer Herd is never overwritten; older versions go through ordered migrations; writes are
  * 0600 and atomic (by rename).
  */
 export interface VersionedFile {
@@ -67,7 +67,7 @@ export function loadVersioned(home: string, spec: VersionedFile, log: (line: str
   }
   if (!isRecord(json)) return { data: null, writable: keepBad(file, spec.name, log, 'had an unknown shape') };
   if ((num(json, 'version') ?? 0) > spec.version) {
-    log(`${spec.name} is from a newer Fleet; reading nothing and not writing it`);
+    log(`${spec.name} is from a newer Herd; reading nothing and not writing it`);
     return { data: null, writable: false };
   }
   return { data: migrate(json, spec.migrations), writable: true };
