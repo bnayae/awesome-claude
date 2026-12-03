@@ -5,7 +5,8 @@ import { parseViewMessage, type HostMessage, type KeyAction } from '@herd/webvie
 import * as vscode from 'vscode';
 import { HostQueue } from './host-queue.js';
 import type { HerdCore } from './core.js';
-import { installCommandLines, legacyRemoveLines, readSetup, runInstall, runLegacyRemove } from './setup.js';
+import { installCommandLines, readSetup, runInstall, runLegacyRemove } from './setup.js';
+import { legacyRemoveLines } from './setup-lines.js';
 import { HerdConnection } from './service.js';
 import type { UiStore } from './ui-store.js';
 
@@ -158,7 +159,7 @@ export class AgentViewPanel implements vscode.Disposable {
       nowMs: Date.now(),
       setupHiddenAt: this.deps.global.get<SetupState>(HIDDEN_KEY) ?? null,
       readyAcknowledged: this.deps.readyAcknowledged,
-      setupCommands: installCommandLines(setup?.reporter ?? 'missing'),
+      setupCommands: installCommandLines(setup?.reporter ?? 'missing', setup?.legacy === true),
       legacyCommands: legacyRemoveLines(),
       quietAfterMs: this.deps.settings().quietAfterMs,
       badge,
@@ -224,11 +225,13 @@ export class AgentViewPanel implements vscode.Disposable {
       case 'copy':
         void vscode.env.clipboard.writeText(message.text);
         break;
-      case 'setup-install':
+      case 'setup-install': {
         // The click in the card is the consent (spec 5.5 step 7).
-        runInstall((this.localSetup ?? this.deps.status.setup)?.reporter ?? 'missing', this.deps.log);
+        const current = this.localSetup ?? this.deps.status.setup;
+        runInstall(current?.reporter ?? 'missing', current?.legacy === true, this.deps.log);
         this.watchSetup();
         break;
+      }
       case 'setup-remove-legacy':
         // The click in the card is the consent, as for Install.
         runLegacyRemove(this.deps.log);
