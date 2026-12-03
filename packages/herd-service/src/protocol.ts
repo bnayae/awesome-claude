@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { SetupState } from '@herd/claude-cli';
+import type { PartState, SetupState } from '@herd/claude-cli';
 import { isHerdState, isRecord, num, parseDays, str, type DayKey, type DayStats, type HerdState } from '@herd/model';
 
 /** Raised on any breaking change to the messages or HTTP routes below. */
@@ -53,8 +53,10 @@ export function parseClientMessage(json: unknown): ClientMessage | null {
 }
 
 const PART_STATES: ReadonlySet<string> = new Set(['missing', 'disabled', 'outdated', 'ready', 'unknown']);
-function isSetupState(value: unknown): value is SetupState {
-  return isRecord(value) && ['extension', 'reporter', 'mod'].every((k) => PART_STATES.has(str(value, k) ?? ''));
+/** A message from an older service has no `legacy`: that reads as false. */
+function parseSetupState(value: unknown): SetupState | null {
+  if (!isRecord(value) || !['extension', 'reporter', 'mod'].every((k) => PART_STATES.has(str(value, k) ?? ''))) return null;
+  return { extension: value['extension'] as PartState, reporter: value['reporter'] as PartState, mod: value['mod'] as PartState, legacy: value['legacy'] === true };
 }
 
 /**
@@ -69,7 +71,7 @@ export function parseServerMessage(json: unknown): ServerMessage | null {
     const protocol = num(json, 'protocol');
     const setup = json['setup'];
     if (protocol === undefined) return null;
-    return { type, protocol, state, setup: isSetupState(setup) ? setup : null, days: parseDays(json['days']) };
+    return { type, protocol, state, setup: parseSetupState(setup), days: parseDays(json['days']) };
   }
   if (type === 'state' && isHerdState(state)) return { type, state };
   if (type === 'stats') return { type, days: parseDays(json['days']) };
@@ -83,7 +85,8 @@ export function parseServerMessage(json: unknown): ServerMessage | null {
   }
   if (type === 'setup') {
     const setup = json['setup'];
-    return isSetupState(setup) ? { type, setup } : null;
+    const parsed = parseSetupState(setup);
+    return parsed === null ? null : { type, setup: parsed };
   }
   if (type === 'permission-cancel') {
     const requestId = str(json, 'requestId');

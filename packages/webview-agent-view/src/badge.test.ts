@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 async function show(b: BadgeStats | null, extras: Extras = { ...none, stats: builtinStats }, expanded: string[] = []): Promise<void> {
-  view.receive({ type: 'state', state: { ...EMPTY_HERD, agents: { a1 } }, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], quietAfterMs: 25_000, badge: b, extras });
+  view.receive({ type: 'state', state: { ...EMPTY_HERD, agents: { a1 } }, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], legacyCommands: [], quietAfterMs: 25_000, badge: b, extras });
   view.receive({ type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded, collapsedRepos: [] } });
   await view.updateComplete;
 }
@@ -121,7 +121,7 @@ describe('built-in actions through the registry (follow-up)', () => {
   });
 
   test('Pin is labelled Unpin when pinned', async () => {
-    view.receive({ type: 'state', state: { ...EMPTY_HERD, agents: { a1 } }, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], quietAfterMs: 25_000, badge, extras: { ...none, actions } });
+    view.receive({ type: 'state', state: { ...EMPTY_HERD, agents: { a1 } }, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], legacyCommands: [], quietAfterMs: 25_000, badge, extras: { ...none, actions } });
     view.receive({ type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: ['a1'], expanded: [], collapsedRepos: [] } });
     await view.updateComplete;
     expect(text('[data-action="herd.pin"]')).toBe('Unpin');

@@ -5,7 +5,7 @@ import { parseViewMessage, type HostMessage, type KeyAction } from '@herd/webvie
 import * as vscode from 'vscode';
 import { HostQueue } from './host-queue.js';
 import type { HerdCore } from './core.js';
-import { installCommandLines, readSetup, runInstall } from './setup.js';
+import { installCommandLines, legacyRemoveLines, readSetup, runInstall, runLegacyRemove } from './setup.js';
 import { HerdConnection } from './service.js';
 import type { UiStore } from './ui-store.js';
 
@@ -148,7 +148,7 @@ export class AgentViewPanel implements vscode.Disposable {
     if (state === undefined) return;
     const badge = this.deps.core.badge() ?? null;
     const setup = this.localSetup ?? this.deps.status.setup;
-    if (setup !== null && setup.extension === 'ready' && setup.reporter === 'ready' && setup.mod === 'ready') void this.deps.global.update(READY_KEY, true);
+    if (setup !== null && setup.extension === 'ready' && setup.reporter === 'ready' && setup.mod === 'ready' && !setup.legacy) void this.deps.global.update(READY_KEY, true);
     this.post({
       type: 'state',
       state,
@@ -159,6 +159,7 @@ export class AgentViewPanel implements vscode.Disposable {
       setupHiddenAt: this.deps.global.get<SetupState>(HIDDEN_KEY) ?? null,
       readyAcknowledged: this.deps.readyAcknowledged,
       setupCommands: installCommandLines(setup?.reporter ?? 'missing'),
+      legacyCommands: legacyRemoveLines(),
       quietAfterMs: this.deps.settings().quietAfterMs,
       badge,
       extras: this.deps.core.extras(state, badge ?? { shipped: 0, successPercent: null, streak: 0, agentMs: 0 }),
@@ -226,6 +227,11 @@ export class AgentViewPanel implements vscode.Disposable {
       case 'setup-install':
         // The click in the card is the consent (spec 5.5 step 7).
         runInstall((this.localSetup ?? this.deps.status.setup)?.reporter ?? 'missing', this.deps.log);
+        this.watchSetup();
+        break;
+      case 'setup-remove-legacy':
+        // The click in the card is the consent, as for Install.
+        runLegacyRemove(this.deps.log);
         this.watchSetup();
         break;
       case 'setup-hide': {

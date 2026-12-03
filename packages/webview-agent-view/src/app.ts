@@ -64,6 +64,7 @@ export class AgentView extends LitElement {
   private setupHiddenAt: SetupState | null = null;
   private readyAcknowledged = false;
   private setupCommands: readonly string[] = [];
+  private legacyCommands: readonly string[] = [];
   private cardOpen = false;
   private quietAfterMs = DEFAULT_STATE_SETTINGS.quietAfterMs;
   private connected = true;
@@ -108,6 +109,7 @@ export class AgentView extends LitElement {
         this.setupHiddenAt = message.setupHiddenAt;
         this.readyAcknowledged = message.readyAcknowledged;
         this.setupCommands = message.setupCommands;
+        this.legacyCommands = message.legacyCommands;
         this.quietAfterMs = message.quietAfterMs;
         this.badge = message.badge;
         this.extras = message.extras;
@@ -262,7 +264,7 @@ export class AgentView extends LitElement {
       <div class="vl ${this.connected ? '' : 'stale'}">
         ${this.connected ? nothing : html`<div class="offline">Herd service not connected. Retrying…</div>`}
         ${this.cardOpen && this.setup !== null
-          ? setupCard(this.setup, this.setupCommands, () => { this.post({ type: 'setup-install' }); }, () => { this.cardOpen = false; this.requestUpdate(); })
+          ? setupCard(this.setup, this.setupCommands, this.legacyCommands, () => { this.post({ type: 'setup-install' }); }, () => { this.post({ type: 'setup-remove-legacy' }); }, () => { this.cardOpen = false; this.requestUpdate(); })
           : nothing}
         ${this.note()}
         ${view === undefined ? html`<div class="empty">Waiting for the Herd service…</div>` : this.list(view)}
@@ -304,7 +306,7 @@ export class AgentView extends LitElement {
   private chip(): TemplateResult | typeof nothing {
     const setup = this.setup;
     if (setup === null || !this.setupShown()) return nothing;
-    if (readyCount(setup) === 3 && this.readyAcknowledged) return nothing;
+    if (readyCount(setup) === 3 && !setup.legacy && this.readyAcknowledged) return nothing;
     return html`<button class="chip" title="Herd setup" @click=${() => { this.cardOpen = !this.cardOpen; this.requestUpdate(); }}>${chipLabel(setup)}</button>`;
   }
 

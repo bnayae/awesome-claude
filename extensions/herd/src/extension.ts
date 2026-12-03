@@ -7,6 +7,7 @@ import type { DataMessage } from './context/panel.js';
 import { registerBuiltins } from './builtins.js';
 import { registerContext } from './context/register.js';
 import { HerdCore } from './core.js';
+import { copyLegacySettingsOnce } from './migrate-settings.js';
 import { HerdConnection } from './service.js';
 import { HerdStatusBar } from './status-bar.js';
 import { UiStore } from './ui-store.js';
@@ -44,6 +45,22 @@ export function activate(context: vscode.ExtensionContext): HerdApi & { readonly
   const log = (line: string): void => {
     output.appendLine(line);
   };
+  // Copy the user's old fleet.* values first, once, so herd.* reads below see them. Not awaited.
+  void copyLegacySettingsOnce(
+    context.globalState,
+    (key) => ({
+      legacy: vscode.workspace.getConfiguration('fleet').inspect(key)?.globalValue,
+      current: vscode.workspace.getConfiguration('herd').inspect(key)?.globalValue,
+    }),
+    (key, value) => Promise.resolve(vscode.workspace.getConfiguration('herd').update(key, value, vscode.ConfigurationTarget.Global)),
+  ).then(
+    (copied) => {
+      if (copied > 0) log(`Copied ${String(copied)} setting(s) from the old extension.`);
+    },
+    (error: unknown) => {
+      log(`Could not copy the old settings: ${error instanceof Error ? error.message : String(error)}`);
+    },
+  );
   const serviceScript = context.asAbsolutePath('dist/herd-service.cjs');
   const connection = new HerdConnection(serviceScript, log);
   const core = new HerdCore(connection, log);

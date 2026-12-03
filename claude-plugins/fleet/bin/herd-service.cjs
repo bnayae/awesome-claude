@@ -4190,8 +4190,8 @@ function listPlugins(exec, cwd) {
 }
 
 // ../claude-cli/src/setup.ts
-var FLEET_MARKETPLACE = "fleet-local";
-var FLEET_PLUGIN_ID = `fleet@${FLEET_MARKETPLACE}`;
+var HERD_PLUGIN_ID = "herd@awesome-claude";
+var LEGACY_PLUGIN_ID = "fleet@fleet-local";
 function compareVersions(a, b) {
   const pa = a.split(".").map((p) => Number.parseInt(p, 10) || 0);
   const pb = b.split(".").map((p) => Number.parseInt(p, 10) || 0);
@@ -4203,11 +4203,12 @@ function compareVersions(a, b) {
 }
 function computeSetup(plugins, expectedVersion) {
   const reporter = pluginState(plugins, expectedVersion);
-  return { extension: "ready", reporter, mod: reporter };
+  const legacy = !(plugins instanceof Error) && plugins.some((p) => p.id === LEGACY_PLUGIN_ID);
+  return { extension: "ready", reporter, mod: reporter, legacy };
 }
 function pluginState(plugins, expectedVersion) {
   if (plugins instanceof Error) return "unknown";
-  const plugin = plugins.find((p) => p.id === FLEET_PLUGIN_ID);
+  const plugin = plugins.find((p) => p.id === HERD_PLUGIN_ID);
   if (plugin === void 0) return "missing";
   if (!plugin.enabled) return "disabled";
   if (compareVersions(plugin.version, expectedVersion) < 0) return "outdated";
@@ -4529,7 +4530,7 @@ async function verifiedHealth(info, timeoutMs) {
 var SETUP_EVERY_POLLS = 20;
 var RACE_CHECK_MS = 300;
 var KEEP_DAYS = 400;
-var SETUP_PARTS = ["extension", "reporter", "mod"];
+var SETUP_PARTS = ["extension", "reporter", "mod", "legacy"];
 var MAX_BODY = 1024 * 1024;
 var MAX_CLIENT_MESSAGE = 64 * 1024;
 async function otherServiceAlive(info, ownPort) {

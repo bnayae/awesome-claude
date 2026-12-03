@@ -6,6 +6,8 @@ export interface SetupState {
   readonly extension: PartState;
   readonly reporter: PartState;
   readonly mod: PartState;
+  /** True while the old Fleet plugin is installed. */
+  readonly legacy: boolean;
 }
 
 export type KeyAction = 'next' | 'prev' | 'expand' | 'pin' | 'allow' | 'deny' | 'order' | 'mode' | 'grouping' | 'filter' | 'escape';
@@ -52,6 +54,8 @@ export type HostMessage =
       readonly readyAcknowledged: boolean;
       /** The exact install commands, for the setup card. */
       readonly setupCommands: readonly string[];
+      /** The commands that remove the old Fleet plugin, shown while `setup.legacy` is true. */
+      readonly legacyCommands: readonly string[];
       /** `herd.quietAfterSeconds`, in ms, so the view and the status bar agree. */
       readonly quietAfterMs: number;
       /** The badge card's numbers (spec 6.5). */
@@ -73,14 +77,17 @@ export type ViewMessage =
   | { readonly type: 'stop'; readonly sessionId: string }
   | { readonly type: 'ui'; readonly ui: UiState }
   | { readonly type: 'setup-install' }
+  | { readonly type: 'setup-remove-legacy' }
   | { readonly type: 'setup-hide' }
   | { readonly type: 'copy'; readonly text: string }
   | { readonly type: 'action'; readonly agentId: string; readonly actionId: string }
   | { readonly type: 'open-with'; readonly agentId: string; readonly openerId: string };
 
 const PARTS: ReadonlySet<string> = new Set(['missing', 'disabled', 'outdated', 'ready', 'unknown']);
-function isSetup(value: unknown): value is SetupState {
-  return isRecord(value) && ['extension', 'reporter', 'mod'].every((k) => PARTS.has(str(value, k) ?? ''));
+/** A message from an older sender has no `legacy`: that reads as false. */
+function parseSetup(value: unknown): SetupState | null {
+  if (!isRecord(value) || !['extension', 'reporter', 'mod'].every((k) => PARTS.has(str(value, k) ?? ''))) return null;
+  return { extension: value['extension'] as PartState, reporter: value['reporter'] as PartState, mod: value['mod'] as PartState, legacy: value['legacy'] === true };
 }
 
 function parseBadge(value: unknown): BadgeStats | null {
@@ -169,13 +176,14 @@ export function parseHostMessage(json: unknown): HostMessage | null {
       return {
         type: 'state',
         state,
-        setup: isSetup(setup) ? setup : null,
+        setup: parseSetup(setup),
         connected,
         answerFromView,
         nowMs,
-        setupHiddenAt: isSetup(hiddenAt) ? hiddenAt : null,
+        setupHiddenAt: parseSetup(hiddenAt),
         readyAcknowledged: json['readyAcknowledged'] === true,
         setupCommands: strings(json['setupCommands']) ?? [],
+        legacyCommands: strings(json['legacyCommands']) ?? [],
         quietAfterMs: num(json, 'quietAfterMs') ?? 25_000,
         badge: parseBadge(json['badge']),
         extras: parseExtras(json['extras']),
@@ -221,11 +229,13 @@ export function parseViewMessage(json: unknown): ViewMessage | null {
   if (!isRecord(json)) return null;
   switch (str(json, 'type')) {
     case 'ready':
+      return { type: 'ready' };
     case 'setup-install':
-    case 'setup-hide': {
-      const type = str(json, 'type');
-      return type === 'ready' ? { type } : type === 'setup-install' ? { type } : { type: 'setup-hide' };
-    }
+      return { type: 'setup-install' };
+    case 'setup-remove-legacy':
+      return { type: 'setup-remove-legacy' };
+    case 'setup-hide':
+      return { type: 'setup-hide' };
     case 'answer': {
       const requestId = str(json, 'requestId');
       const behavior = str(json, 'behavior');

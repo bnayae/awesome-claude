@@ -42,7 +42,7 @@ const SETUP_EVERY_POLLS = 20;
 const RACE_CHECK_MS = 300;
 /** Days kept in the stats file: enough for a long streak, small enough to read at once. */
 const KEEP_DAYS = 400;
-const SETUP_PARTS: readonly (keyof SetupState)[] = ['extension', 'reporter', 'mod'];
+const SETUP_PARTS: readonly (keyof SetupState)[] = ['extension', 'reporter', 'mod', 'legacy'];
 const MAX_BODY = 1024 * 1024;
 /** Client messages are small (hello, answer). Larger frames close that client. */
 const MAX_CLIENT_MESSAGE = 64 * 1024;

@@ -21,16 +21,16 @@ export function readyCount(setup: SetupState): number {
 /** The chip and line show unless hidden at a setup that is the same or worse than now (spec 5.5 step 7). */
 export function setupVisible(current: SetupState, hiddenAt: SetupState | null): boolean {
   if (hiddenAt === null) return true;
-  return PARTS.some((p) => DISTANCE[current[p]] > DISTANCE[hiddenAt[p]]);
+  return PARTS.some((p) => DISTANCE[current[p]] > DISTANCE[hiddenAt[p]]) || (current.legacy && !hiddenAt.legacy);
 }
 
 export function chipLabel(setup: SetupState): string {
   const n = readyCount(setup);
-  if (n === 3) return '✓ ready';
+  if (n === 3 && !setup.legacy) return '✓ ready';
   return `${n <= 1 ? '◐' : '◕'} ${String(n)}/3 ready`;
 }
 
-export function setupCard(setup: SetupState, commands: readonly string[], install: () => void, close: () => void): TemplateResult {
+export function setupCard(setup: SetupState, commands: readonly string[], legacyCommands: readonly string[], install: () => void, removeLegacy: () => void, close: () => void): TemplateResult {
   return html`<div class="card">
     <div class="card-h"><b>Herd setup</b><span class="sp"></span><button class="ib" title="Close" @click=${close}>✕</button></div>
     ${PARTS.map((part) => {
@@ -46,6 +46,17 @@ export function setupCard(setup: SetupState, commands: readonly string[], instal
         ${installable ? html`<button class="btn pri" data-act="setup-install" @click=${install}>${state === 'missing' ? 'Install' : state === 'disabled' ? 'Enable' : 'Update'}</button>` : nothing}
       </div>`;
     })}
+    ${setup.legacy
+      ? html`<div class="part" data-legacy>
+          <span class="ps">○</span>
+          <div class="pt">
+            <div><b>Remove the old Fleet plugin</b></div>
+            <div class="dim">It is still installed next to Herd. Removing it runs, in a terminal:</div>
+            <pre class="cmds">${legacyCommands.join('\n')}</pre>
+          </div>
+          <button class="btn pri" data-act="setup-remove-legacy" @click=${removeLegacy}>Remove</button>
+        </div>`
+      : nothing}
     <div class="dim">The reporter and the mod ship in one Claude plugin. Install runs, in a terminal:</div>
     <pre class="cmds">${commands.join('\n')}</pre>
     <div class="dim">Sessions that already run need <code>/reload-plugins</code> or a restart. Claude Desktop needs a restart.</div>

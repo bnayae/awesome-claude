@@ -108,7 +108,7 @@ describe('herd service', () => {
     const info = await start();
     const { message } = waitFor(info, 'view', (m) => m.type === 'snapshot');
     const m = await message;
-    expect(m.type === 'snapshot' ? m.setup : null).toEqual({ extension: 'ready', reporter: 'missing', mod: 'missing' });
+    expect(m.type === 'snapshot' ? m.setup : null).toEqual({ extension: 'ready', reporter: 'missing', mod: 'missing', legacy: false });
   });
 });
 
@@ -373,7 +373,7 @@ describe('review fixes (M2)', () => {
     });
     await new Promise((r) => setTimeout(r, 100));
     releaseSetup();
-    expect(await pushed).toEqual({ type: 'setup', setup: { extension: 'ready', reporter: 'missing', mod: 'missing' } });
+    expect(await pushed).toEqual({ type: 'setup', setup: { extension: 'ready', reporter: 'missing', mod: 'missing', legacy: false } });
   });
 });
 

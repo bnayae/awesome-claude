@@ -7,10 +7,15 @@ export interface SetupState {
   readonly extension: PartState;
   readonly reporter: PartState;
   readonly mod: PartState;
+  /** True while the old Fleet plugin is installed (spec 6.5). */
+  readonly legacy: boolean;
 }
 
-export const FLEET_MARKETPLACE = 'fleet-local';
-export const FLEET_PLUGIN_ID = `fleet@${FLEET_MARKETPLACE}`;
+export const HERD_MARKETPLACE = 'awesome-claude';
+export const HERD_PLUGIN_ID = 'herd@awesome-claude';
+/** The plugin and marketplace Herd replaces. Named here only so they can be removed. */
+export const LEGACY_MARKETPLACE = 'fleet-local';
+export const LEGACY_PLUGIN_ID = 'fleet@fleet-local';
 
 /** Compares dotted numeric versions. Non-numeric parts count as 0. */
 export function compareVersions(a: string, b: string): number {
@@ -29,12 +34,13 @@ export function compareVersions(a: string, b: string): number {
  */
 export function computeSetup(plugins: readonly InstalledPlugin[] | Error, expectedVersion: string): SetupState {
   const reporter = pluginState(plugins, expectedVersion);
-  return { extension: 'ready', reporter, mod: reporter };
+  const legacy = !(plugins instanceof Error) && plugins.some((p) => p.id === LEGACY_PLUGIN_ID);
+  return { extension: 'ready', reporter, mod: reporter, legacy };
 }
 
 function pluginState(plugins: readonly InstalledPlugin[] | Error, expectedVersion: string): PartState {
   if (plugins instanceof Error) return 'unknown';
-  const plugin = plugins.find((p) => p.id === FLEET_PLUGIN_ID);
+  const plugin = plugins.find((p) => p.id === HERD_PLUGIN_ID);
   if (plugin === undefined) return 'missing';
   if (!plugin.enabled) return 'disabled';
   if (compareVersions(plugin.version, expectedVersion) < 0) return 'outdated';
@@ -45,21 +51,33 @@ function pluginState(plugins: readonly InstalledPlugin[] | Error, expectedVersio
 export function installCommands(marketplaceSource: string): readonly (readonly string[])[] {
   return [
     ['claude', 'plugin', 'marketplace', 'add', marketplaceSource],
-    ['claude', 'plugin', 'install', FLEET_PLUGIN_ID],
+    ['claude', 'plugin', 'install', HERD_PLUGIN_ID],
   ];
 }
 
-/** What to run for the plugin's current state (spec 5.5 step 4: Install, Enable, or Update). */
-export function setupCommands(state: PartState, marketplaceSource: string): readonly (readonly string[])[] {
+/** Commands that remove the old Fleet plugin and its marketplace. Run only after a user click. */
+export function legacyRemoveCommands(): readonly (readonly string[])[] {
+  return [
+    ['claude', 'plugin', 'uninstall', LEGACY_PLUGIN_ID],
+    ['claude', 'plugin', 'marketplace', 'remove', LEGACY_MARKETPLACE],
+  ];
+}
+
+/** What to run for the plugin's current state (spec 5.5 step 4: Install, Enable, or Update). Removal of the old plugin comes first. */
+export function setupCommands(state: PartState, marketplaceSource: string, legacy: boolean): readonly (readonly string[])[] {
+  return [...(legacy ? legacyRemoveCommands() : []), ...stateCommands(state, marketplaceSource)];
+}
+
+function stateCommands(state: PartState, marketplaceSource: string): readonly (readonly string[])[] {
   switch (state) {
     case 'missing':
       return installCommands(marketplaceSource);
     case 'disabled':
-      return [['claude', 'plugin', 'enable', FLEET_PLUGIN_ID]];
+      return [['claude', 'plugin', 'enable', HERD_PLUGIN_ID]];
     case 'outdated':
       return [
-        ['claude', 'plugin', 'marketplace', 'update', FLEET_MARKETPLACE],
-        ['claude', 'plugin', 'update', FLEET_PLUGIN_ID],
+        ['claude', 'plugin', 'marketplace', 'update', HERD_MARKETPLACE],
+        ['claude', 'plugin', 'update', HERD_PLUGIN_ID],
       ];
     case 'ready':
     case 'unknown':
