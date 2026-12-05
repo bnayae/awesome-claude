@@ -320,6 +320,11 @@ function applyHookEvent(input, event, now, resolve) {
       return end(state, agent, now, event.error ?? "failed");
   }
 }
+function applyMonitorLink(state, sessionId, url) {
+  const agent = state.agents[sessionId];
+  if (agent === void 0 || agent.kind !== "session") return null;
+  return put(state, { ...agent, monitorUrl: url });
+}
 function applyAgentsPoll(input, polled, now, resolve) {
   let state = rollDay(input, now);
   const seen = new Set(polled.map((p) => p.sessionId));
@@ -353,8 +358,11 @@ function pruneStale(state, now, alive) {
   for (const orphan of orphans) next = { ...next, agents: withoutKey(next.agents, orphan.id), sources: withoutKey(next.sources, orphan.id) };
   return next;
 }
+function hasValidMonitorUrl(agent) {
+  return isRecord(agent) && (agent["monitorUrl"] === void 0 || typeof agent["monitorUrl"] === "string");
+}
 function isHerdState(value) {
-  return isRecord(value) && isRecord(value["agents"]) && Array.isArray(value["history"]) && isRecord(value["today"]) && isRecord(value["sources"]) && isRecord(value["pids"]) && isRecord(value["turnEnded"]) && isRecord(value["kinds"]);
+  return isRecord(value) && isRecord(value["agents"]) && Object.values(value["agents"]).every(hasValidMonitorUrl) && Array.isArray(value["history"]) && value["history"].every(hasValidMonitorUrl) && isRecord(value["today"]) && isRecord(value["sources"]) && isRecord(value["pids"]) && isRecord(value["turnEnded"]) && isRecord(value["kinds"]);
 }
 
 // ../../packages/model/src/view.ts
@@ -612,6 +620,20 @@ function parseUsageDays(value) {
   }
   return days;
 }
+
+// ../../packages/model/src/monitor-url.ts
+var MAX_LENGTH = 512;
+var PATH = /^\/(artifact|artifacts|public\/artifacts)\/[A-Za-z0-9_-]+\/?$/;
+function isMonitorUrl(url) {
+  if (url.length > MAX_LENGTH) return false;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === "https:" && parsed.hostname === "claude.ai" && parsed.username === "" && parsed.password === "" && parsed.port === "" && PATH.test(parsed.pathname);
+}
 export {
   DEFAULT_STATE_SETTINGS,
   EMPTY_HERD,
@@ -620,6 +642,7 @@ export {
   addUsage,
   applyAgentsPoll,
   applyHookEvent,
+  applyMonitorLink,
   avatarFor,
   badgeMarkdown,
   badgeStats,
@@ -629,6 +652,7 @@ export {
   deriveState,
   formatElapsed,
   isHerdState,
+  isMonitorUrl,
   isRecord,
   modView,
   nowText,

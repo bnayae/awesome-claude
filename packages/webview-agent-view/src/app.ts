@@ -425,6 +425,7 @@ export class AgentView extends LitElement {
           ${orderedActions(this.extras.actions[a.id] ?? []).map(
             (x) => html`<button class="btn ${x.danger ? 'dng' : ''}" data-action=${x.id} @click=${() => { this.post({ type: 'action', agentId: a.id, actionId: x.id }); }}>${x.id === 'herd.pin' && r.pinned ? 'Unpin' : x.label}</button>`,
           )}
+          ${a.monitorUrl === undefined ? nothing : html`<button class="btn" data-act="open-monitor" @click=${() => { this.post({ type: 'open-monitor', agentId: a.id }); }}>Open monitor</button>`}
           ${(this.extras.openers[a.id] ?? []).map((o) => html`<button class="btn" data-opener=${o.id} @click=${() => { this.post({ type: 'open-with', agentId: a.id, openerId: o.id }); }}>Open in ${o.label}</button>`)}
         </span>
       </div>

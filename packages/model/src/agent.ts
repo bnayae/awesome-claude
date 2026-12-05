@@ -33,4 +33,6 @@ export interface Agent {
   /** Tool calls per second, last 30 seconds. */
   readonly activity: readonly number[];
   readonly failReason?: string;
+  /** The claude.ai page that shows this session's task monitor. Sessions only; checked with `isMonitorUrl`. */
+  readonly monitorUrl?: string;
 }

@@ -4,6 +4,7 @@ import type { StateSettings } from '@herd/model';
 import { parseViewMessage, type HostMessage, type KeyAction } from '@herd/webview-agent-view';
 import * as vscode from 'vscode';
 import { HostQueue } from './host-queue.js';
+import { monitorUrlToOpen } from './monitor-open.js';
 import type { HerdCore } from './core.js';
 import { installCommandLines, readSetup, runInstall, runLegacyRemove } from './setup.js';
 import { legacyRemoveLines } from './setup-lines.js';
@@ -192,6 +193,12 @@ export class AgentViewPanel implements vscode.Disposable {
     this.pushState();
   }
 
+  /** The link comes from this window's own state, never from the webview message, and is checked again. */
+  private openMonitor(agentId: string): void {
+    const url = monitorUrlToOpen(this.deps.core.viewState(), agentId);
+    if (url !== null) void vscode.env.openExternal(vscode.Uri.parse(url));
+  }
+
   private onViewMessage(json: unknown): void {
     const message = parseViewMessage(json);
     if (message === null) return;
@@ -221,6 +228,9 @@ export class AgentViewPanel implements vscode.Disposable {
         break;
       case 'open-with':
         void this.deps.core.openWith(message.agentId, message.openerId);
+        break;
+      case 'open-monitor':
+        this.openMonitor(message.agentId);
         break;
       case 'copy':
         void vscode.env.clipboard.writeText(message.text);

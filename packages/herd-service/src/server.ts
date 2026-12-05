@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyHookEvent, dayKey, EMPTY_HERD, isRecord, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyHookEvent, applyMonitorLink, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { loadHistory, saveHistory } from './history-store.js';
@@ -296,6 +296,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (route === '/hook') {
         const event = parseHookEvent(parseJson(body));
         if (event !== null) emit(event);
+        send(res, 204);
+        return;
+      }
+      if (route === '/monitor') {
+        const raw = parseJson(body);
+        const sessionId = isRecord(raw) ? raw['sessionId'] : undefined;
+        const url = isRecord(raw) ? raw['url'] : undefined;
+        if (typeof sessionId !== 'string' || sessionId === '' || typeof url !== 'string' || !isMonitorUrl(url)) {
+          send(res, 400);
+          return;
+        }
+        const next = applyMonitorLink(state, sessionId, url);
+        if (next === null) {
+          send(res, 404);
+          return;
+        }
+        update(next);
         send(res, 204);
         return;
       }

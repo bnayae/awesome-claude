@@ -11,6 +11,7 @@ export interface ModAgent {
   readonly place: { readonly kind: 'worktree' | 'branch'; readonly name: string; readonly path: string }
   readonly cwd?: string
   readonly question?: string
+  readonly monitorUrl?: string
   readonly tasks?: { readonly done: number; readonly total: number }
   readonly toolCalls: number
   readonly errors: number

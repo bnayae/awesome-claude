@@ -217,6 +217,13 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
   }
 }
 
+/** Sets the monitor page on a session. Null when the session is not running here. The caller checks the URL. */
+export function applyMonitorLink(state: HerdState, sessionId: string, url: string): HerdState | null {
+  const agent = state.agents[sessionId];
+  if (agent === undefined || agent.kind !== 'session') return null;
+  return put(state, { ...agent, monitorUrl: url });
+}
+
 /** Merges one `claude agents` poll. Hook sessions keep their data; poll-only sessions follow the poll. */
 export function applyAgentsPoll(input: HerdState, polled: readonly PolledAgent[], now: number, resolve: PlaceResolver): HerdState {
   let state = rollDay(input, now);
@@ -256,6 +263,11 @@ export function pruneStale(state: HerdState, now: number, alive: (pid: number) =
   return next;
 }
 
+/** An agent may omit `monitorUrl`; when present it must be a string (the host re-checks the URL itself). */
+function hasValidMonitorUrl(agent: unknown): boolean {
+  return isRecord(agent) && (agent['monitorUrl'] === undefined || typeof agent['monitorUrl'] === 'string');
+}
+
 /**
  * Top-level shape check of a herd state from another process. Its agents are trusted as `Agent`
  * values: the state comes from our own service (see the M1 ruling on shallow checks).
@@ -264,7 +276,9 @@ export function isHerdState(value: unknown): value is HerdState {
   return (
     isRecord(value) &&
     isRecord(value['agents']) &&
+    Object.values(value['agents']).every(hasValidMonitorUrl) &&
     Array.isArray(value['history']) &&
+    value['history'].every(hasValidMonitorUrl) &&
     isRecord(value['today']) &&
     isRecord(value['sources']) &&
     isRecord(value['pids']) &&

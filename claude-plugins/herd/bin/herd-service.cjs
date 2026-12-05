@@ -3997,6 +3997,11 @@ function applyHookEvent(input, event, now, resolve) {
       return end(state, agent, now, event.error ?? "failed");
   }
 }
+function applyMonitorLink(state, sessionId, url) {
+  const agent = state.agents[sessionId];
+  if (agent === void 0 || agent.kind !== "session") return null;
+  return put(state, { ...agent, monitorUrl: url });
+}
 function applyAgentsPoll(input, polled, now, resolve) {
   let state = rollDay(input, now);
   const seen = new Set(polled.map((p) => p.sessionId));
@@ -4121,6 +4126,20 @@ function parseUsageDays(value) {
     days[day] = counts;
   }
   return days;
+}
+
+// ../model/src/monitor-url.ts
+var MAX_LENGTH = 512;
+var PATH = /^\/(artifact|artifacts|public\/artifacts)\/[A-Za-z0-9_-]+\/?$/;
+function isMonitorUrl(url) {
+  if (url.length > MAX_LENGTH) return false;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === "https:" && parsed.hostname === "claude.ai" && parsed.username === "" && parsed.password === "" && parsed.port === "" && PATH.test(parsed.pathname);
 }
 
 // ../claude-cli/src/run.ts
@@ -4756,6 +4775,23 @@ async function startServer(options) {
       if (route === "/hook") {
         const event = parseHookEvent(parseJson(body));
         if (event !== null) emit(event);
+        send(res, 204);
+        return;
+      }
+      if (route === "/monitor") {
+        const raw = parseJson(body);
+        const sessionId = isRecord(raw) ? raw["sessionId"] : void 0;
+        const url = isRecord(raw) ? raw["url"] : void 0;
+        if (typeof sessionId !== "string" || sessionId === "" || typeof url !== "string" || !isMonitorUrl(url)) {
+          send(res, 400);
+          return;
+        }
+        const next = applyMonitorLink(state, sessionId, url);
+        if (next === null) {
+          send(res, 404);
+          return;
+        }
+        update(next);
         send(res, 204);
         return;
       }

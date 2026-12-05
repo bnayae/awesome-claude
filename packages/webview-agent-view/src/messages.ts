@@ -81,7 +81,8 @@ export type ViewMessage =
   | { readonly type: 'setup-hide' }
   | { readonly type: 'copy'; readonly text: string }
   | { readonly type: 'action'; readonly agentId: string; readonly actionId: string }
-  | { readonly type: 'open-with'; readonly agentId: string; readonly openerId: string };
+  | { readonly type: 'open-with'; readonly agentId: string; readonly openerId: string }
+  | { readonly type: 'open-monitor'; readonly agentId: string };
 
 const PARTS: ReadonlySet<string> = new Set(['missing', 'disabled', 'outdated', 'ready', 'unknown']);
 /** A message from an older sender has no `legacy`: that reads as false. */
@@ -261,6 +262,10 @@ export function parseViewMessage(json: unknown): ViewMessage | null {
       const agentId = str(json, 'agentId');
       const openerId = str(json, 'openerId');
       return agentId === undefined || openerId === undefined ? null : { type: 'open-with', agentId, openerId };
+    }
+    case 'open-monitor': {
+      const agentId = str(json, 'agentId');
+      return agentId === undefined ? null : { type: 'open-monitor', agentId };
     }
     case 'copy': {
       const text = str(json, 'text');

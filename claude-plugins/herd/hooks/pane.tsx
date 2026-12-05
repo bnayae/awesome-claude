@@ -127,6 +127,7 @@ export function registerPane(on: On, options: PluginOptions): void {
                   <Text dimColor>{`Progress  ${t === undefined || t.total === 0 ? 'no task list' : `${String(t.done)} / ${String(t.total)} tasks`}`}</Text>
                   <Text dimColor>{`Health    ${String(r.agent.toolCalls)} tool calls · ${String(r.agent.errors)} errors`}</Text>
                   <Text dimColor>{`Steps     ${r.agent.recentSteps.slice(-3).join(' · ') || 'none reported'}`}</Text>
+                  {r.agent.monitorUrl !== undefined && <Text dimColor>{`Monitor: ${r.agent.monitorUrl}`}</Text>}
                 </Box>
               )}
             </Box>

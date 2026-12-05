@@ -33,6 +33,19 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
+  test(`${surface}: the agent detail shows "Monitor: <url>" when the agent has a monitor link`, async ($, on) => {
+    const url = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17'
+    on('state.get', stateFrom({
+      ui: { shape: 'ui-1', value: { order: 'needs', expanded: ['Docs', 'Plain'] } },
+      connection: { status: 'ok' },
+      snapshot: snapshot([agent('Docs', { monitorUrl: url }), agent('Plain')]),
+    }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /^Monitor: / }))?.text).toBe(`Monitor: ${url}`)
+    expect(await ui.findAll({ type: 'Text', text: /^Monitor: / })).toHaveLength(1)
+    await ui.unmount()
+  })
+
   test(`${surface}: not connected shows the reason`, async ($, on) => {
     on('state.get', stateFrom({ connection: { status: 'down', reason: 'no service answers' } }))
     const ui = await $.ui.mount({ ...PANE, surface })

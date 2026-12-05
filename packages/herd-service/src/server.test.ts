@@ -83,6 +83,23 @@ describe('herd service', () => {
     expect(stateOf(await message).agents['s1']?.name).toBe('api');
   });
 
+  test('POST /monitor: 204 stores, 400 refuses a bad URL, 404 for an unknown session, 401 without token', async () => {
+    const info = await start();
+    const url = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17';
+    await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
+    expect((await post(info, '/monitor', { sessionId: 's1', url: 'https://claude.ai.evil.com/artifact/abc' })).status).toBe(400);
+    expect((await post(info, '/monitor', { sessionId: 's1', url: 'javascript:alert(1)' })).status).toBe(400);
+    expect((await post(info, '/monitor', { sessionId: 's1' })).status).toBe(400);
+    expect((await post(info, '/monitor', { sessionId: 'ghost', url })).status).toBe(404);
+    expect((await post(info, '/monitor', { sessionId: 's1', url }, 'wrong')).status).toBe(401);
+    const snap = async (): Promise<HerdState> => ((await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState }).state;
+    expect((await snap()).agents['s1']?.monitorUrl).toBeUndefined();
+    const { message } = waitFor(info, 'view', (m) => (m.type === 'state' || m.type === 'snapshot') && stateOf(m).agents['s1']?.monitorUrl === url);
+    expect((await post(info, '/monitor', { sessionId: 's1', url })).status).toBe(204);
+    expect(stateOf(await message).agents['s1']?.monitorUrl).toBe(url);
+    expect((await snap()).agents['s1']?.monitorUrl).toBe(url);
+  });
+
   test('unparsable hook input still answers 204', async () => {
     const info = await start();
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/hook`, { method: 'POST', headers: { 'x-herd-token': info.token }, body: 'nope' });

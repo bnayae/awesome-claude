@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { applyAgentsPoll, applyHookEvent, EMPTY_HERD, pruneStale, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
+import { applyAgentsPoll, applyHookEvent, applyMonitorLink, EMPTY_HERD, isHerdState, pruneStale, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
 import type { HookEvent } from './hook-event.js';
 
 const resolve: PlaceResolver = (cwd) => ({
@@ -219,5 +219,26 @@ describe('pruneStale', () => {
     const s = ev({ event: 'SessionStart', ...b });
     expect(pruneStale(s, T0 + 59 * 60_000, () => false).agents['s1']).toBeDefined();
     expect(pruneStale(s, T0 + 60 * 60_000, () => false).agents['s1']).toBeUndefined();
+  });
+});
+
+describe('monitor link', () => {
+  const URL_OK = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17';
+  test('applyMonitorLink sets the link on a known session and refuses an unknown one', () => {
+    const s = ev({ event: 'SessionStart', ...b });
+    const withSub = ev({ event: 'SubagentStart', ...b, agentId: 'x', agentType: 'Explore' }, s);
+    const linked = applyMonitorLink(withSub, 's1', URL_OK);
+    expect(linked?.agents['s1']?.monitorUrl).toBe(URL_OK);
+    expect(linked?.agents['s1/x']?.monitorUrl).toBeUndefined();
+    expect(applyMonitorLink(s, 'nope', URL_OK)).toBeNull();
+    expect(s.agents['s1']?.monitorUrl).toBeUndefined();
+  });
+  test('isHerdState accepts an agent with monitorUrl and rejects a non-string monitorUrl', () => {
+    const s = ev({ event: 'SessionStart', ...b });
+    const agent = s.agents['s1'];
+    if (agent === undefined) throw new Error('no agent');
+    expect(isHerdState({ ...s, agents: { s1: { ...agent, monitorUrl: URL_OK } } })).toBe(true);
+    expect(isHerdState({ ...s, agents: { s1: { ...agent, monitorUrl: 5 } } })).toBe(false);
+    expect(isHerdState({ ...s, history: [{ ...agent, monitorUrl: {} }] })).toBe(false);
   });
 });

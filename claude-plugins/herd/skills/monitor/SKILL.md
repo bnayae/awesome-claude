@@ -50,9 +50,15 @@ The page never changes after publish. All state lives in its `db`:
    ]}}
    ```
    `write: "admin"` lets only the owner and Editors answer the ask card.
+   2b. Tell Herd where the page is, so the agents view and the `/herd` pane can link to it:
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/monitor-link.mjs" "${CLAUDE_SESSION_ID}" "<artifact url>"
+   ```
+   It prints nothing and never fails the job: Herd may be off, or may not know the session.
 3. Seed every task in one `ArtifactData` `batch` of `set` writes, all `status: "pending"`. New docs take no `if_version`.
 4. Run one `ArtifactData` `list` on `tasks` to verify the page's data. Give the user the link in one line.
 5. Save the artifact URL in the plan, handoff, or todo list. A later session reuses it: `Artifact` `read` the URL first, then keep writing rows.
+   Run the same `monitor-link.mjs` line again with the reused URL, so this session links to it too.
 
 ## Updating rows
 

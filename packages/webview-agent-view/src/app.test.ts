@@ -249,4 +249,18 @@ describe('review fixes', () => {
     expect(qa('.rib.s-quiet')).toHaveLength(0);
     expect(qa('.rib.s-running')).toHaveLength(1);
   });
+describe('monitor link', () => {
+  const expandedUi = (id: string): unknown => ({ type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded: [id], collapsedRepos: [] } });
+  test('an expanded ribbon with monitorUrl shows Open monitor and posts open-monitor with the agent id', async () => {
+    await show(stateMsg(herd([agent('m', { monitorUrl: 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17' })])), expandedUi('m'));
+    expect(text('[data-act=open-monitor]')).toBe('Open monitor');
+    click('[data-act=open-monitor]');
+    expect(sent.at(-1)).toEqual({ type: 'open-monitor', agentId: 'm' });
+  });
+  test('no monitorUrl, no button', async () => {
+    await show(stateMsg(herd([agent('m')])), expandedUi('m'));
+    expect(q('[data-act=open-monitor]')).toBeNull();
+  });
+});
+
 });
