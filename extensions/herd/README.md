@@ -163,7 +163,7 @@ Herd runs on your machine only. It sends nothing to any server. The Herd service
 
 ## Moving from Fleet
 
-Herd replaces the old Fleet and Context builds. It moves `~/.claude-fleet` to `~/.claude-herd` and copies your `fleet.*` settings by itself, once. The setup card offers to remove the old Fleet plugin. If you installed a local `claude-fleet` or `claude-context` build, uninstall it by hand. Context favorites from those builds do not carry over, because VS Code keeps them per extension.
+Herd replaces the old Fleet and Context builds. It moves `~/.claude-fleet` to `~/.claude-herd` and copies your `fleet.*` settings by itself, once. If the old Fleet service is still running, Herd asks it to stop first. If the folder still cannot move, Herd starts with a new folder and moves the old one at a later start, when no Herd or Fleet service is running; what Herd saved in between is kept in `~/.claude-herd.pending-<number>`. The setup card offers to remove the old Fleet plugin. If you installed a local `claude-fleet` or `claude-context` build, uninstall it by hand. Context favorites from those builds do not carry over, because VS Code keeps them per extension.
 
 ## Not made by Anthropic
 

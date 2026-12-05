@@ -4354,20 +4354,81 @@ function startFakeSource(emit, root = "/herd-fake") {
 var import_node_fs2 = require("node:fs");
 var import_node_os2 = require("node:os");
 var import_node_path4 = __toESM(require("node:path"), 1);
+var LEGACY_MARKER = "legacy-pending";
 function legacyHome() {
   return import_node_path4.default.join((0, import_node_os2.homedir)(), ".claude-fleet");
 }
-function migrateLegacyHome(home, legacy, alive) {
+function defaultHerdHome() {
+  return import_node_path4.default.join((0, import_node_os2.homedir)(), ".claude-herd");
+}
+var MOVED = "data folder: moved from ~/.claude-fleet";
+function migrateLegacyHome(home, legacy, alive, options = {}) {
+  const rename = options.rename ?? import_node_fs2.renameSync;
+  const log = options.log ?? (() => void 0);
   if (!(0, import_node_fs2.existsSync)(legacy)) return "no-legacy";
-  if ((0, import_node_fs2.existsSync)(home)) return "exists";
-  const pid = readServiceInfo(legacy)?.pid;
-  if (pid !== void 0 && alive(pid)) return "busy";
-  try {
-    (0, import_node_fs2.renameSync)(legacy, home);
-    return "moved";
-  } catch {
-    return "busy";
+  const pending = (0, import_node_fs2.existsSync)(home);
+  if (pending && !(0, import_node_fs2.existsSync)(import_node_path4.default.join(home, LEGACY_MARKER))) return "exists";
+  if (pending) {
+    const owner = readServiceInfo(home)?.pid;
+    if (owner !== void 0 && alive(owner)) return "home-busy";
   }
+  const pid = readServiceInfo(legacy)?.pid;
+  if (pid !== void 0 && alive(pid)) return "legacy-busy";
+  if (!pending) {
+    try {
+      rename(legacy, home);
+      log(MOVED);
+      return "moved";
+    } catch {
+      return "failed";
+    }
+  }
+  const aside = `${home}.pending-${String((options.now ?? Date.now)())}`;
+  try {
+    rename(home, aside);
+  } catch {
+    return "failed";
+  }
+  try {
+    rename(legacy, home);
+  } catch {
+    try {
+      rename(aside, home);
+    } catch {
+      log(`data folder: earlier data kept in ${aside}`);
+    }
+    return "failed";
+  }
+  log(MOVED);
+  log(`data folder: earlier data kept in ${aside}`);
+  return "moved";
+}
+async function askLegacyToStop(info) {
+  await fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: "POST", headers: { "x-fleet-token": info.token }, signal: AbortSignal.timeout(1e3) }).catch(() => void 0);
+}
+async function prepareHome(options) {
+  const { home, alive, log } = options;
+  if (import_node_path4.default.resolve(home) !== import_node_path4.default.resolve(options.defaultHome ?? defaultHerdHome())) return "skipped";
+  const legacy = options.legacy ?? legacyHome();
+  const migrate2 = () => migrateLegacyHome(home, legacy, alive, { now: options.now ?? Date.now, log });
+  let result = migrate2();
+  if (result === "legacy-busy") {
+    const info = readServiceInfo(legacy);
+    if (info !== null) {
+      await (options.stopLegacy ?? askLegacyToStop)(info);
+      const deadline = Date.now() + (options.waitMs ?? 3e3);
+      while (alive(info.pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, options.pollMs ?? 100));
+    }
+    result = migrate2();
+  }
+  if (result === "no-legacy") (0, import_node_fs2.rmSync)(import_node_path4.default.join(home, LEGACY_MARKER), { force: true });
+  if (result === "legacy-busy" || result === "failed") {
+    (0, import_node_fs2.mkdirSync)(home, { recursive: true, mode: 448 });
+    (0, import_node_fs2.writeFileSync)(import_node_path4.default.join(home, LEGACY_MARKER), `${legacy}
+`);
+    log("data folder: not moved yet from ~/.claude-fleet");
+  }
+  return result;
 }
 
 // src/server.ts
@@ -4979,10 +5040,10 @@ function isAlive2(pid) {
 }
 async function main() {
   const home = herdHome(process.env);
-  if (!process.env["HERD_HOME"]) {
-    const moved = migrateLegacyHome(home, legacyHome(), isAlive2);
-    if (moved === "moved" || moved === "busy") console.error(`[herd-service] data folder: ${moved === "moved" ? "moved from" : "not moved yet from"} ~/.claude-fleet`);
-  }
+  const log = (line) => {
+    console.error(`[herd-service] ${line}`);
+  };
+  await prepareHome({ home, alive: isAlive2, log });
   const claude = process.env["HERD_CLAUDE"] ?? "claude";
   const exec = (_file, args) => execFileRunner(claude, args);
   const fake = process.argv.includes("--fake");
@@ -4994,9 +5055,7 @@ async function main() {
     // HERD_IDLE_STOP_MS: tests set a few seconds, so services from a test run do not linger.
     idleStopMs: fake ? Number.POSITIVE_INFINITY : Number(process.env["HERD_IDLE_STOP_MS"] ?? "") || 10 * 6e4,
     permissionWaitMs: Number(process.env["HERD_PERMISSION_WAIT_MS"] ?? 12e4),
-    log: (line) => {
-      console.error(`[herd-service] ${line}`);
-    },
+    log,
     onIdleStop: () => process.exit(0),
     ...fake ? { source: (emit) => startFakeSource(emit, process.env["HERD_FAKE_ROOT"]) } : {}
   });
