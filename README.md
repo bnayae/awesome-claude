@@ -10,7 +10,7 @@ Herd is not made by Anthropic. It works beside the official Claude Code extensio
 - **Context**: every plugin, skill, subagent and MCP server Claude can use, with one search, a switch per scope, and cost and usage.
 - **Monitor**: a live progress page for one long job, with an ask card you can answer from a browser. Start it with `/herd:monitor`.
 
-Each of the two packages works alone. Together they give the best experience.
+Herd ships as two packages, the VS Code extension and the Claude plugin. Each works alone. Together they give the best experience.
 
 ## Install
 

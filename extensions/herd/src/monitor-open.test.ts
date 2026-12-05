@@ -12,6 +12,10 @@ test('opens a good link from the host state', () => {
   expect(monitorUrlToOpen(stateWith(agent('https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17')), 's1')).toBe('https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17');
 });
 
+test('returns the parsed form that was checked, not the raw string', () => {
+  expect(monitorUrlToOpen(stateWith(agent('HTTPS://Claude.AI/artifact/abc')), 's1')).toBe('https://claude.ai/artifact/abc');
+});
+
 test.each(['https://claude.ai.evil.com/artifact/abc', 'https://user@claude.ai/artifact/abc', 'http://claude.ai/artifact/abc', 'javascript:alert(1)', `https://claude.ai/artifact/${'a'.repeat(600)}`])(
   'refuses %s even when it is in the state',
   (u) => {

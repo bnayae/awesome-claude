@@ -1,1 +1,1 @@
-export function contextLine(probe: { code: boolean; extension: boolean }): { open: boolean; line: string };
+export function contextLine(probe: { code: boolean; extension: boolean }, open: () => boolean): string;

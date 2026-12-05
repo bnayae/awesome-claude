@@ -13,6 +13,8 @@ export interface SetupState {
 
 export const HERD_MARKETPLACE = 'awesome-claude';
 export const HERD_PLUGIN_ID = 'herd@awesome-claude';
+/** The version in claude-plugins/herd/.claude-plugin/plugin.json; a test keeps the two equal. Older installs need an update. */
+export const HERD_PLUGIN_VERSION = '1.0.0';
 /** The plugin and marketplace Herd replaces. Named here only so they can be removed. */
 export const LEGACY_MARKETPLACE = 'fleet-local';
 export const LEGACY_PLUGIN_ID = 'fleet@fleet-local';
@@ -32,7 +34,7 @@ export function compareVersions(a: string, b: string): number {
  * Setup as seen from the extension. Reporter and mod ship in one plugin (spec 5.3), and the
  * mod pane option arrives in M4, so the mod mirrors the reporter for now.
  */
-export function computeSetup(plugins: readonly InstalledPlugin[] | Error, expectedVersion: string): SetupState {
+export function computeSetup(plugins: readonly InstalledPlugin[] | Error, expectedVersion: string = HERD_PLUGIN_VERSION): SetupState {
   const reporter = pluginState(plugins, expectedVersion);
   const legacy = !(plugins instanceof Error) && plugins.some((p) => p.id === LEGACY_PLUGIN_ID);
   return { extension: 'ready', reporter, mod: reporter, legacy };

@@ -155,6 +155,20 @@ describe('old Fleet plugin', () => {
     expect(view.querySelector('.chip')).not.toBeNull();
   });
 
+  test('the chip does not claim ready while the old plugin is installed', async () => {
+    await show(legacy, { legacyCommands });
+    expect(text('.chip')).toBe('◕ remove old plugin');
+    await show({ ...partial, legacy: true }, { legacyCommands });
+    expect(text('.chip')).toBe('◕ 2/3 ready');
+  });
+
+  test('the mod row names no milestone', async () => {
+    await show(legacy, { legacyCommands });
+    click('.chip');
+    await view.updateComplete;
+    expect(text('.card [data-part=mod]')).not.toMatch(/\bM\d\b/);
+  });
+
   test('setupVisible: legacy appearing after the chip was hidden shows it again', () => {
     expect(setupVisible(legacy, ready)).toBe(true);
     expect(setupVisible(legacy, legacy)).toBe(false);

@@ -4210,6 +4210,7 @@ function listPlugins(exec, cwd) {
 
 // ../claude-cli/src/setup.ts
 var HERD_PLUGIN_ID = "herd@awesome-claude";
+var HERD_PLUGIN_VERSION = "1.0.0";
 var LEGACY_PLUGIN_ID = "fleet@fleet-local";
 function compareVersions(a, b) {
   const pa = a.split(".").map((p) => Number.parseInt(p, 10) || 0);
@@ -4220,7 +4221,7 @@ function compareVersions(a, b) {
   }
   return 0;
 }
-function computeSetup(plugins, expectedVersion) {
+function computeSetup(plugins, expectedVersion = HERD_PLUGIN_VERSION) {
   const reporter = pluginState(plugins, expectedVersion);
   const legacy = !(plugins instanceof Error) && plugins.some((p) => p.id === LEGACY_PLUGIN_ID);
   return { extension: "ready", reporter, mod: reporter, legacy };
@@ -4921,7 +4922,7 @@ async function startServer(options) {
     });
   }
   const refreshSetup = async () => {
-    const next = computeSetup(await listPlugins(options.exec), options.pluginVersion ?? "0.0.1");
+    const next = computeSetup(await listPlugins(options.exec), options.pluginVersion ?? HERD_PLUGIN_VERSION);
     const changed = setup === null || SETUP_PARTS.some((k) => next[k] !== setup?.[k]);
     setup = next;
     if (changed) broadcast({ type: "setup", setup });

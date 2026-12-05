@@ -9,14 +9,16 @@ const CONTEXT_URL = 'vscode://BnayaEshet.herd/context';
 const LIMIT_MS = 3_000;
 
 /**
- * The line to print, and whether to open the view, for what the probe found.
+ * The line to print for what the probe found. `open` runs only when VS Code and Herd are there,
+ * and says whether `code --open-url` worked.
  * @param {{ code: boolean, extension: boolean }} probe
- * @returns {{ open: boolean, line: string }}
+ * @param {() => boolean} open
+ * @returns {string}
  */
-export function contextLine(probe) {
-  if (!probe.code) return { open: false, line: 'The Context view needs VS Code.' };
-  if (!probe.extension) return { open: false, line: `Context needs Herd for VS Code. Install it with: code --install-extension ${EXTENSION_ID}` };
-  return { open: true, line: 'Opened Context in VS Code.' };
+export function contextLine(probe, open) {
+  if (!probe.code) return 'The Context view needs VS Code.';
+  if (!probe.extension) return `Context needs Herd for VS Code. Install it with: code --install-extension ${EXTENSION_ID}`;
+  return open() ? 'Opened Context in VS Code.' : `Could not open VS Code. Run: code --open-url ${CONTEXT_URL}`;
 }
 
 /** @param {string[]} args */
@@ -32,9 +34,7 @@ function probe() {
 }
 
 function main() {
-  const { open, line } = contextLine(probe());
-  if (open) code(['--open-url', CONTEXT_URL]);
-  console.log(line);
+  console.log(contextLine(probe(), () => code(['--open-url', CONTEXT_URL]).ok));
 }
 
 // Importing this file (the tests do) must not probe or open anything.

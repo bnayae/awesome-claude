@@ -1,8 +1,6 @@
-import { computeSetup, execFileRunner, listPlugins, type PartState, type SetupState } from '@herd/claude-cli';
+import { computeSetup, execFileRunner, HERD_PLUGIN_VERSION, listPlugins, type PartState, type SetupState } from '@herd/claude-cli';
 import * as vscode from 'vscode';
 import { commandLines, DEFAULT_SOURCE, legacyRemoveLines } from './setup-lines.js';
-
-const PLUGIN_VERSION = '0.0.1';
 
 /** The exact commands the setup card shows and runs for the plugin's state (spec 5.5 step 4). */
 export function installCommandLines(state: PartState, legacy: boolean): readonly string[] {
@@ -14,7 +12,7 @@ export function installCommandLines(state: PartState, legacy: boolean): readonly
 
 /** Reads the plugin state from `claude plugin list` now, without waiting for the service. */
 export async function readSetup(): Promise<SetupState> {
-  return computeSetup(await listPlugins(execFileRunner), PLUGIN_VERSION);
+  return computeSetup(await listPlugins(execFileRunner), HERD_PLUGIN_VERSION);
 }
 
 /** Runs the install commands in a terminal the user sees. Called only from a click (spec 5.5 step 7). */

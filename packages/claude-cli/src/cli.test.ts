@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { computeSetup, installCommands, legacyRemoveCommands, setupCommands, listAgents, listPlugins, parseAgentsList, parseAvailable, parseMarketplaceList, parsePluginList, type Exec, type ExecOptions } from './index.js';
+import { computeSetup, HERD_PLUGIN_VERSION, installCommands, legacyRemoveCommands, setupCommands, listAgents, listPlugins, parseAgentsList, parseAvailable, parseMarketplaceList, parsePluginList, type Exec, type ExecOptions } from './index.js';
 
 const agentRow = { pid: 4126, cwd: '/r/herd', kind: 'interactive', startedAt: 1795700707528, sessionId: 'b877', name: 'herd-67', status: 'busy' };
 const pluginRow = { id: 'herd@awesome-claude', version: '0.0.1', scope: 'user', enabled: true, installPath: '/x', installedAt: '2026', lastUpdated: '2026', projectEnabled: false };
@@ -83,6 +85,14 @@ describe('computeSetup', () => {
   });
   test('ready', () => {
     expect(computeSetup(plugin(), '0.0.1')).toEqual({ extension: 'ready', reporter: 'ready', mod: 'ready', legacy: false });
+  });
+  test('expects the version in the plugin manifest', () => {
+    const manifest: unknown = JSON.parse(readFileSync(path.join(import.meta.dirname, '../../../claude-plugins/herd/.claude-plugin/plugin.json'), 'utf8'));
+    expect(manifest).toMatchObject({ version: HERD_PLUGIN_VERSION });
+  });
+  test('by default an installed 1.0.0 is ready and an older one needs an update', () => {
+    expect(computeSetup(plugin({ version: '1.0.0' })).reporter).toBe('ready');
+    expect(computeSetup(plugin({ version: '0.0.1' })).reporter).toBe('outdated');
   });
   test('unknown when the list failed', () => {
     expect(computeSetup(new Error('no claude'), '0.0.1')).toEqual({ extension: 'ready', reporter: 'unknown', mod: 'unknown', legacy: false });

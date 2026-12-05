@@ -10,7 +10,7 @@ const DISTANCE: Readonly<Record<PartState, number>> = { ready: 0, unknown: 0, ou
 const ROWS: Readonly<Record<Part, { readonly title: string; readonly adds: string }>> = {
   extension: { title: 'VS Code extension', adds: 'Status bar, agent view, history, and background sessions.' },
   reporter: { title: 'Reporter plugin', adds: 'Every session live: needs you, current step, subagents, progress.' },
-  mod: { title: 'Herd mod', adds: 'The agent view inside Claude itself: Desktop, the chat panel, the terminal (from M4).' },
+  mod: { title: 'Herd mod', adds: 'The agent view inside Claude itself: Desktop, the chat panel, the terminal.' },
 };
 const WORDS: Readonly<Record<PartState, string>> = { ready: 'ready', missing: 'not installed', disabled: 'installed, turned off', outdated: 'needs an update', unknown: 'unknown' };
 
@@ -26,7 +26,8 @@ export function setupVisible(current: SetupState, hiddenAt: SetupState | null): 
 
 export function chipLabel(setup: SetupState): string {
   const n = readyCount(setup);
-  if (n === 3 && !setup.legacy) return '✓ ready';
+  // Not ready while the old plugin is installed: the card's last step is removing it.
+  if (n === 3) return setup.legacy ? '◕ remove old plugin' : '✓ ready';
   return `${n <= 1 ? '◐' : '◕'} ${String(n)}/3 ready`;
 }
 

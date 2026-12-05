@@ -22,7 +22,7 @@ scripts/         dev and packaging scripts, run by Node directly
 docs/            research, design, plans, spikes
 ```
 
-The full target layout is in the [design, section 9](docs/superpowers/specs/2026-12-03-herd-design.md).
+The folder names and what each part holds are in the [Herd design, sections 5 and 6](docs/superpowers/specs/2026-12-03-herd-design.md).
 
 ## Commands
 
@@ -47,7 +47,7 @@ To debug with breakpoints, use the "Run Herd" launch configuration in VS Code (F
 
 ## Add a feature through the API
 
-Herd's own Open chat, Stop, and avatars go through the same public API as outside add-ons (design section 8). To add a feature, prefer a registration over a change inside the extension:
+Herd's own Open chat, Stop, and avatars go through the same public API as outside add-ons ([Fleet design, section 8](docs/superpowers/specs/2026-11-26-claude-fleet-design.md)). To add a feature, prefer a registration over a change inside the extension:
 
 | Registry | Add | Shows as |
 |---|---|---|

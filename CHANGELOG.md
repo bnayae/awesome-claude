@@ -7,10 +7,10 @@
 - Names changed: settings `herd.*`, environment variables `HERD_*` (for example `HERD_HOME`, `HERD_CLAUDE`, `HERD_PERMISSION_WAIT_MS`), packages `@herd/*`, add-on ids `herd.*`. Add-ons that depend on `BnayaEshet.claude-fleet` must depend on `BnayaEshet.herd` and import `@herd/api`.
 - A session started with `/herd:monitor` shows an **Open monitor** button in the agent view and a `Monitor: <url>` line in the `/herd` pane.
 
-## Unreleased
+## Before Herd (Fleet and Context, never published)
 
-- Release 1.0.0: Fleet and Context publish to the Marketplace release channel, not pre-release. The v0.1.0 pre-release was never published to the Marketplace. The Fleet mod's install chip now runs `code --install-extension BnayaEshet.claude-fleet` without `--pre-release`.
-- The Fleet plugin (now 1.0.0) adds the skill `fleet:task-monitor`: a live claude.ai Artifact page for one job's tasks, with an ask card that takes answers from the page. The plugin also has an icon now (`.claude-plugin/icon.png`, 512 px).
+- The planned Fleet and Context 1.0.0 release became Herd 1.0.0, above: one extension on the Marketplace release channel, not pre-release. The v0.1.0 pre-release was never published to the Marketplace. The mod's install chip runs `code --install-extension` without `--pre-release`.
+- The Fleet plugin gained the skill `fleet:task-monitor` (in Herd: `/herd:monitor`): a live claude.ai Artifact page for one job's tasks, with an ask card that takes answers from the page. The plugin also has an icon now (`.claude-plugin/icon.png`, 512 px).
 
 - M4: the Fleet mod in `claude-plugins/fleet`: `/fleet` opens the agent pane inside Claude (terminal, Desktop, VS Code chat panel), a status line with the counts, ⧉ to the VS Code editor tab, and an offer of the extension. The mod finds or starts the Fleet service itself and checks its identity (challenge proof).
 - Service: `GET /snapshot` for pull clients.

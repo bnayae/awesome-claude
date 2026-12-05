@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { computeSetup, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
+import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { resolvePlace, type GitRun } from '@herd/git';
 import { addUsage, applyAgentsPoll, applyHookEvent, applyMonitorLink, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -386,7 +386,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   const refreshSetup = async (): Promise<void> => {
-    const next = computeSetup(await listPlugins(options.exec), options.pluginVersion ?? '0.0.1');
+    const next = computeSetup(await listPlugins(options.exec), options.pluginVersion ?? HERD_PLUGIN_VERSION);
     const changed = setup === null || SETUP_PARTS.some((k) => next[k] !== setup?.[k]);
     setup = next;
     if (changed) broadcast({ type: 'setup', setup });
