@@ -1,21 +1,41 @@
-# Fleet (working name)
+# Herd
 
-Fleet shows every running Claude Code agent on your machine in one place: across repositories, worktrees, and branches. It tells you at once when an agent waits for your answer, and lets you follow one agent without losing your place.
+Herd shows every running Claude Code agent on your machine in one place, tells you at once when one waits for you, and shows what Claude can use. It has three parts: Agents, Context and Monitor.
 
-**Better together, useful alone.** Fleet has two parts: a VS Code extension and a Claude Code plugin with a mod. Each part works on its own. Together they give the best experience.
+Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. Nothing leaves your machine.
 
-> **Status: M4.** The agent view and status bar in VS Code, the badge card, the add-on API, and the Fleet pane inside Claude itself (`/fleet`) all work. Either part works alone; together they give the best experience. See the [design](docs/superpowers/specs/2026-11-26-claude-fleet-design.md) for what is coming, and the [research](docs/research/2026-11-26-feature-research.md) for why.
+## What it does
 
-Fleet is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. Nothing leaves your machine.
+- **Agents**: every session across repositories, worktrees and branches, with who needs you, what each does now, and what finished.
+- **Context**: every plugin, skill, subagent and MCP server Claude can use, with one search, a switch per scope, and cost and usage.
+- **Monitor**: a live progress page for one long job, with an ask card you can answer from a browser. Start it with `/herd:monitor`.
+
+Each of the two packages works alone. Together they give the best experience.
+
+## Install
+
+The VS Code extension:
+
+```sh
+code --install-extension BnayaEshet.herd
+```
+
+The Claude Code plugin:
+
+```sh
+claude plugin marketplace add bnayae/awesome-claude
+claude plugin install herd@awesome-claude
+```
+
+The extension also offers the plugin under "Herd: Check setup". Nothing installs without your click.
 
 ## Parts
 
 | Part | Folder | Docs |
 |---|---|---|
-| VS Code extension | `extensions/claude-fleet` | [README](extensions/claude-fleet/README.md) |
-| Claude Code plugin (reporter hooks, later the mod) | `claude-plugins/herd` | [README](claude-plugins/herd/README.md) |
-| Context catalog: search, scope toggle, cost and usage for plugins, skills, MCP and agents | `extensions/claude-context` | [README](extensions/claude-context/README.md) |
-| Fleet service (local, started by either part) | `packages/fleet-service` | [design 5.1](docs/superpowers/specs/2026-11-26-claude-fleet-design.md) |
+| VS Code extension `BnayaEshet.herd` (Agents and Context tabs) | `extensions/herd` | [README](extensions/herd/README.md) |
+| Claude Code plugin `herd@awesome-claude` (`/herd`, `/herd:context`, `/herd:monitor`) | `claude-plugins/herd` | [README](claude-plugins/herd/README.md) |
+| Local service, started by either part | `packages/herd-service` | [CONTRIBUTING](CONTRIBUTING.md) |
 
 ## Contribute
 
@@ -23,7 +43,7 @@ You need Node 24 or later, pnpm 12, VS Code with the `code` command on your PATH
 
 ```sh
 pnpm install
-pnpm dev      # opens a separate VS Code window with Fleet loaded
+pnpm dev      # opens a separate VS Code window with Herd loaded
 pnpm check    # lint, typecheck, build, and all tests
 ```
 

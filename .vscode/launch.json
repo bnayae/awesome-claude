@@ -2,15 +2,15 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Run Fleet",
+      "name": "Run Herd",
       "type": "extensionHost",
       "request": "launch",
       "args": [
         "--extensionDevelopmentPath=${workspaceFolder}/extensions/herd",
-        "${workspaceFolder}/.dev/sandbox/fleet-sandbox.code-workspace"
+        "${workspaceFolder}/.dev/sandbox/herd-sandbox.code-workspace"
       ],
       "outFiles": ["${workspaceFolder}/extensions/herd/dist/**/*.js"],
-      "preLaunchTask": "fleet: watch"
+      "preLaunchTask": "herd: watch"
     }
   ]
 }

@@ -2,7 +2,7 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "fleet: watch",
+      "label": "herd: watch",
       "type": "shell",
       "command": "pnpm --filter herd run watch",
       "isBackground": true,

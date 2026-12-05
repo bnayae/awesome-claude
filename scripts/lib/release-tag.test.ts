@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 import { releaseProblems } from './release-tag.ts';
 
 const BOTH = [
-  { name: 'claude-fleet', version: '0.1.0' },
-  { name: 'claude-context', version: '0.1.0' },
+  { name: 'herd-a', version: '0.1.0' },
+  { name: 'herd-b', version: '0.1.0' },
 ] as const;
 
 describe('releaseProblems', () => {
@@ -14,17 +14,17 @@ describe('releaseProblems', () => {
   test('a tag ahead of the manifests names each extension that was not bumped', () => {
     const problems = releaseProblems('v0.2.0', BOTH);
     expect(problems).toHaveLength(2);
-    expect(problems.some((p) => p.includes('claude-fleet'))).toBe(true);
-    expect(problems.some((p) => p.includes('claude-context'))).toBe(true);
+    expect(problems.some((p) => p.includes('herd-a'))).toBe(true);
+    expect(problems.some((p) => p.includes('herd-b'))).toBe(true);
   });
 
   test('one extension left behind stops the release', () => {
     const problems = releaseProblems('v0.2.0', [
-      { name: 'claude-fleet', version: '0.2.0' },
-      { name: 'claude-context', version: '0.1.0' },
+      { name: 'herd-a', version: '0.2.0' },
+      { name: 'herd-b', version: '0.1.0' },
     ]);
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toContain('claude-context');
+    expect(problems[0]).toContain('herd-b');
   });
 
   test('a tag without the leading v is not a release tag', () => {

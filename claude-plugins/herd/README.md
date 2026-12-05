@@ -2,7 +2,7 @@
 
 Reports every Claude Code session on this machine to the local Herd service. With it, Herd shows each session live: when it needs you, what it does now, its subagents, and its task progress.
 
-> **Status: M4, early development.** The hooks report every session, and the Herd pane shows your agents inside Claude itself.
+> **Status: 1.0.0.** The hooks report every session, and the Herd pane shows your agents inside Claude itself.
 
 ## Install
 
@@ -49,6 +49,8 @@ Pick the view that fits:
 | Every session on this machine at a glance, and who needs you | `/herd` pane and the status line |
 | All agents in a VS Code editor tab | ⧉, with the Herd extension |
 | One job's tasks in detail, answerable from a browser or your phone | `/herd:monitor`, or ask for a task monitor |
+
+A session started with `/herd:monitor` is linked to its page: the agent view shows an **Open monitor** button, and the `/herd` pane shows a `Monitor: <url>` line.
 
 The page starts private to you, and only you (and people you give edit access) can answer its ask card. Claude treats an answer as data, never as a command to run. The skill needs Claude Code signed in to claude.ai, because Artifacts and their data live there.
 

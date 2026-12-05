@@ -1,5 +1,12 @@
 # Changelog
 
+## Herd 1.0.0
+
+- Fleet, Context and the task monitor become one product, Herd. One VS Code extension, `BnayaEshet.herd` ("Herd for Claude Code"), with an Agents tab and a Context tab. One Claude plugin, `herd@awesome-claude`, with `/herd`, `/herd:context` and `/herd:monitor`.
+- Neither Fleet nor Context was published under its old name, so there is nothing to migrate on the Marketplace. Herd moves `~/.claude-fleet` to `~/.claude-herd` and copies `fleet.*` settings by itself, once. Setup offers to remove the old `fleet@fleet-local` plugin. Context favorites do not carry over.
+- Names changed: settings `herd.*`, environment variables `HERD_*` (for example `HERD_HOME`, `HERD_CLAUDE`, `HERD_PERMISSION_WAIT_MS`), packages `@herd/*`, add-on ids `herd.*`. Add-ons that depend on `BnayaEshet.claude-fleet` must depend on `BnayaEshet.herd` and import `@herd/api`.
+- A session started with `/herd:monitor` shows an **Open monitor** button in the agent view and a `Monitor: <url>` line in the `/herd` pane.
+
 ## Unreleased
 
 - Release 1.0.0: Fleet and Context publish to the Marketplace release channel, not pre-release. The v0.1.0 pre-release was never published to the Marketplace. The Fleet mod's install chip now runs `code --install-extension BnayaEshet.claude-fleet` without `--pre-release`.
