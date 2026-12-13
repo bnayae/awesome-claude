@@ -4,7 +4,7 @@ See every running Claude Code agent across your repositories and worktrees, know
 
 > **Status: 1.0.0.** Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. Nothing leaves your machine.
 
-Herd has two tabs, **Agents** and **Context**, and a link to **Monitor**. Install the Claude plugin too (`claude plugin install herd@awesome-claude`) for the best experience; the extension works without it. The [install guide](https://github.com/bnayae/awesome-claude/blob/main/docs/install.md) has both steps, sharing with your team, updating and troubleshooting.
+Herd has two tabs, **Agents** and **Context**, and a link to **Monitor**. Install the Claude plugin too (`claude plugin marketplace add bnayae/awesome-claude`, then `claude plugin install herd@awesome-claude`) for the best experience; the extension works without it. The [install guide](https://github.com/bnayae/awesome-claude/blob/main/docs/install.md) has both steps, sharing with your team, updating and troubleshooting.
 
 ## Agents
 
