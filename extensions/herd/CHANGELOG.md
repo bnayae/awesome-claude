@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - The agent view now lives in its own sidebar, with a Herd icon in the activity bar. **Herd: Open agents**, the status bar and the `/agents` link open it there.
 - **Herd: Open agents in a tab** (also the ↗ button on the sidebar) still opens the editor tab, for **Move into New Window**.

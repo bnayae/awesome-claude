@@ -1,5 +1,10 @@
 # Changelog
 
+## Herd 1.1.0
+
+- Extension: the agent view moves to its own Herd sidebar (**Herd: Open agents in a tab** keeps the tab). A word filter and an **Active ≤ 24h** window narrow the list. Quiet times read `1d 3h 12m` and fade to grey. Each row has an **Open ▾** menu (chat, terminal, task monitor), Pin and **Archive**, with Undo, an **Archived** group and **Restore**. "Open in new window" is gone. Details in [the extension changelog](extensions/herd/CHANGELOG.md).
+- Claude plugin 1.1.0: the `/herd` pane is drawn like the agent view (Sessions/Agents, By repo/Flat, repo headings). A session with a task monitor shows a row above the prompt with its progress, "waiting for you" only while a question is open, and a link to the page. The monitor page no longer shows an empty "Waiting for you" card, and its template publishes as is.
+
 ## Herd 1.0.2
 
 - The extension README links to the new [install guide](docs/install.md) and gives both commands to install the Claude plugin. No code change. The Claude plugin stays at 1.0.0.
