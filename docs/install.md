@@ -1,0 +1,112 @@
+# Install Herd
+
+Herd shows every Claude Code session on your machine in one place, tells you when one waits for you, and shows what Claude can use. It comes in two parts. Each works alone; together they give the full experience.
+
+| Part | What it adds | Where it comes from |
+|---|---|---|
+| **Claude Code plugin** `herd@awesome-claude` | The hooks that report each session, the `/herd` pane and status line, `/herd:monitor` and `/herd:context` | This repository, used as a plugin marketplace |
+| **VS Code extension** `BnayaEshet.herd` | The Agents and Context tabs in VS Code | The [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=BnayaEshet.herd) |
+
+Herd is not made by Anthropic, and it is not in Anthropic's plugin directory. You install the plugin straight from this repository.
+
+## Before you start
+
+- **Claude Code**, in the terminal, Claude Desktop, or the VS Code extension.
+- **Node.js on your PATH.** The plugin's hooks and the local Herd service run with `node`. Check with `node --version`.
+- **VS Code**, only for the extension.
+- **macOS or Linux.** Windows is not supported yet.
+
+## 1. Install the Claude Code plugin
+
+In a terminal:
+
+```sh
+claude plugin marketplace add bnayae/awesome-claude
+claude plugin install herd@awesome-claude
+```
+
+Or inside a Claude Code session:
+
+```text
+/plugin marketplace add bnayae/awesome-claude
+/plugin install herd@awesome-claude
+```
+
+The first command adds this repository as a plugin marketplace named `awesome-claude`. The second installs the `herd` plugin from it for your user, so it works in every project.
+
+Then load it:
+
+- Sessions that are already running need `/reload-plugins`, or a restart.
+- Claude Desktop needs a restart.
+
+**Check it works:** `claude plugin list` shows `herd@awesome-claude` as enabled. In a session, type `/herd` to open the pane.
+
+The install may say that one option is not set yet. That option is **Agent pane**, and it is on by default, so you can ignore the message.
+
+## 2. Install the VS Code extension
+
+Pick one:
+
+- Open the [Marketplace page](https://marketplace.visualstudio.com/items?itemName=BnayaEshet.herd) and select **Install**.
+- In VS Code, open the Extensions view and search for `BnayaEshet.herd`.
+- In a terminal: `code --install-extension BnayaEshet.herd`
+
+If the plugin is missing, the extension says so. **Herd: Check setup** shows the commands above with an **Install** button. Nothing installs until you click.
+
+## Share it with your team
+
+To have Claude Code offer Herd to everyone who opens a project, add this to the project's `.claude/settings.json` and commit it:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "awesome-claude": {
+      "source": { "source": "github", "repo": "bnayae/awesome-claude" }
+    }
+  },
+  "enabledPlugins": {
+    "herd@awesome-claude": true
+  }
+}
+```
+
+When teammates trust the project folder, Claude Code asks them to install the marketplace and the plugin.
+
+## Options
+
+- **Turn the pane off:** set **Agent pane** to off with `/plugin configure herd@awesome-claude`, or set `pluginConfigs.herd.pane` to `false` in your settings. The hooks keep reporting; `/herd` and the pane go away.
+- **VS Code settings** are listed in the [extension README](../extensions/herd/README.md#settings).
+
+## Update
+
+```sh
+claude plugin marketplace update awesome-claude
+claude plugin update herd@awesome-claude
+```
+
+Then `/reload-plugins` or restart. VS Code updates the extension by itself.
+
+## Uninstall
+
+```sh
+claude plugin uninstall herd@awesome-claude
+claude plugin marketplace remove awesome-claude
+code --uninstall-extension BnayaEshet.herd
+```
+
+Herd keeps its local state in `~/.claude-herd/`: sessions, stats and history. Delete that folder to remove it too.
+
+## Troubleshooting
+
+| You see | Do this |
+|---|---|
+| The `/herd` pane says the service cannot start | Make sure `node` is on the PATH that Claude Code sees. Claude Desktop does not read your shell profile, so start it from a terminal or add Node to the system PATH. |
+| `/herd` is not a command | Run `/reload-plugins`, or restart Claude Code. Check that `claude plugin list` shows the plugin as enabled. |
+| A session is missing from Herd | Sessions that started before the plugin was installed report after `/reload-plugins`. Without the plugin, the VS Code extension still sees running sessions through `claude agents`, with less detail. |
+| `claude plugin install` cannot find `herd` | Run `claude plugin marketplace update awesome-claude`, then install again. |
+
+## What Herd runs and sends
+
+The plugin runs hooks and a small local service. Everything stays on `127.0.0.1` except the page you ask `/herd:monitor` to publish on claude.ai. The details are in the [plugin README](../claude-plugins/herd/README.md#what-runs-and-what-is-sent).
+
+Questions and bugs: [open an issue](https://github.com/bnayae/awesome-claude/issues).

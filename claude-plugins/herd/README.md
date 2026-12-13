@@ -15,6 +15,8 @@ claude plugin install herd@awesome-claude
 
 The Herd VS Code extension offers the same commands under "Herd: Check setup". Nothing installs without your click.
 
+The [install guide](../../docs/install.md) covers requirements, sharing with your team, updating and troubleshooting.
+
 After you install, sessions that already run need `/reload-plugins` or a restart. Claude Desktop needs a restart.
 
 ## The Herd pane inside Claude

@@ -14,13 +14,15 @@ Herd ships as two packages, the VS Code extension and the Claude plugin. Each wo
 
 ## Install
 
-The VS Code extension:
+**→ [Install guide](docs/install.md)**: what you need, both parts, sharing with your team, updating, and troubleshooting.
+
+In short, the VS Code extension ([Marketplace page](https://marketplace.visualstudio.com/items?itemName=BnayaEshet.herd)):
 
 ```sh
 code --install-extension BnayaEshet.herd
 ```
 
-The Claude Code plugin:
+The Claude Code plugin, installed from this repository (Node.js must be on your PATH):
 
 ```sh
 claude plugin marketplace add bnayae/awesome-claude
