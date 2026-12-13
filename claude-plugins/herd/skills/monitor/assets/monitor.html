@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<meta charset="utf-8">
 <title>__TITLE__</title>
 <meta name="claude:search" content="A live task monitor for one coding job: a list of tasks grouped in sections, each with a status such as pending, running, review or done, and a short note. A card at the top appears only when the agent is blocked and waits for an answer, which can be given by button or text. Similar to a progress board or checklist.">
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -76,6 +77,8 @@ tr.done-fold td { padding: 0; }
 .btn[disabled] { opacity: .5; cursor: default; }
 textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); resize: vertical; }
 .ask-status { font-size: .85rem; color: var(--muted); }
+.needs-item { display: grid; gap: 2px; }
+.needs-item + .needs-item { margin-top: 8px; }
 .ask.answered { border-color: var(--ok); }
 .ask.answered .ask-head { color: var(--ok); }
 .ask.answered .pulse { background: var(--ok); animation: none; }
@@ -100,6 +103,13 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
     <textarea id="askText" placeholder="Your answer…"></textarea>
     <div class="ask-opts"><button class="btn secondary" id="askSend" type="button">Send reply</button></div>
     <div class="ask-status" id="askStatus"></div>
+  </div>
+
+  <!-- A task is blocked but no question is open: say so, so a blocked row never waits unseen. Read-only. -->
+  <div class="ask" id="needs" hidden aria-live="polite">
+    <div class="ask-head"><span class="pulse"></span><span>Needs you</span></div>
+    <div id="needsList"></div>
+    <div class="ask-status">No question is open on this page: answer in the Claude chat.</div>
   </div>
 
   <div class="summary" aria-live="polite">
@@ -137,6 +147,20 @@ function fmtTime(v) {
 const COLLAPSE_KEY = "task-monitor:collapse-done";
 let collapseDone = false;
 try { collapseDone = localStorage.getItem(COLLAPSE_KEY) === "1"; } catch (e) {}
+// The fallback card: blocked tasks show in "Needs you" while no question is open.
+let askOpen = false;
+let blocked = [];
+function syncNeeds() {
+  const show = !askOpen && blocked.length > 0;
+  document.getElementById("needs").hidden = !show;
+  const list = document.getElementById("needsList"); list.replaceChildren();
+  if (show) blocked.forEach(t => {
+    const item = el("div", "needs-item"); item.append(el("div", "ask-q", t.title));
+    if (t.note) item.append(el("div", "ask-d", t.note));
+    list.appendChild(item);
+  });
+  if (!askOpen) document.title = show ? "● Needs you · " + BASE_TITLE : BASE_TITLE;
+}
 const expandedGroups = new Set(); // groups whose done rows the viewer opened while collapse is on
 let lastRows = [];
 
@@ -162,6 +186,8 @@ function render(rows) {
     status: ORDER.includes(r.status) ? r.status : "pending", note: String(r.note ?? ""),
     order: Number(r.order) || 0, updatedAt: r.updatedAt
   })).sort((a, b) => a.order - b.order);
+  blocked = tasks.filter(t => t.status === "blocked");
+  syncNeeds();
   if (!tasks.length) return;
 
   const counts = Object.fromEntries(ORDER.map(s => [s, 0]));
@@ -253,7 +279,9 @@ function setLive(on, text) {
     // Nothing is waiting unless the ask is open and has a question: an open ask without one shows nothing.
     const open = a.open === true && String(a.question || "").trim() !== "";
     ask.hidden = !open;
-    if (!open) { document.title = BASE_TITLE; return; }
+    askOpen = open;
+    syncNeeds();
+    if (!open) return;
     const answered = typeof a.answer === "string" && a.answer.length > 0;
     ask.classList.toggle("answered", answered);
     document.getElementById("askHead").textContent = answered ? "Answer sent. Claude picks it up at its next check" : "Waiting for you";
