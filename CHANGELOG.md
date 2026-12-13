@@ -1,5 +1,9 @@
 # Changelog
 
+## Claude plugin 1.1.1
+
+- The task monitor shows a blocked task with no open question in a read-only "Needs you" card, so it never waits unseen. Claude keeps checking for an answer typed on the page while a question is open, instead of giving up. The extension is unchanged (still 1.1.0).
+
 ## Herd 1.1.0
 
 - Extension: the agent view moves to its own Herd sidebar (**Herd: Open agents in a tab** keeps the tab). A word filter and an **Active ≤ 24h** window narrow the list. Quiet times read `1d 3h 12m` and fade to grey. Each row has an **Open ▾** menu (chat, terminal, task monitor), Pin and **Archive**, with Undo, an **Archived** group and **Restore**. "Open in new window" is gone. Details in [the extension changelog](extensions/herd/CHANGELOG.md).
