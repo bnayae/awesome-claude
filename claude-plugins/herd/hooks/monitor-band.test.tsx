@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 const BAND = {
   plugin: 'herd',
   component: 'AbovePrompt',
-  props: { hasSurvey: false, isCollapsed: false, isWorking: true, bodyColumns: 80, maxRows: 10, scroll: { offset: 0, bodyRows: 10 } },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: true, bodyColumns: 80, maxRows: 10, scroll: { offset: 0, bodyRows: 10 }, view: {} },
 } as const
 
 const URL_ = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17'

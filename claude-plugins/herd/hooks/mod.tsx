@@ -1,13 +1,14 @@
 // The Herd mod (spec 5.3): Herd inside Claude itself, without VS Code. One plugin with the reporter
-// hooks (spike S10). This file: the poll loop and the status line. The pane is in pane.tsx.
+// hooks (spike S10). This file: the poll loop. The pane is in pane.tsx; the status line, this
+// session's own tasks, in session-tasks.ts.
 import { atom, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { HerdConnection } from '../types'
 import { askToStop, fetchSnapshot, readServiceInfo, startService, verify, type Verdict } from './connection'
-import { modView } from './lib/herd-view.js'
 import { registerMonitorBand } from './monitor-band'
 import { paneEnabled, registerPane, startPane } from './pane'
+import { registerSessionTasks, restoreStatus } from './session-tasks'
 import { detectVsCode } from './vscode'
 import { STARTING, UNCHECKED } from './defaults'
 
@@ -30,7 +31,6 @@ export async function tick($: EngineInterface, mayStart: boolean): Promise<boole
   const info = await readServiceInfo($)
   const verdict: Verdict = info === null ? { ok: false, kind: 'none', reason: 'no Herd service runs yet' } : await verify($, info)
   if (info === null || !verdict.ok) {
-    $.ui.status(undefined)
     const reason = verdict.ok ? '' : verdict.reason
     // A newer service is not ours to replace; a refusing one may be a stranger on the port.
     if (!verdict.ok && (verdict.kind === 'newer' || verdict.kind === 'refused')) {
@@ -56,18 +56,10 @@ export async function tick($: EngineInterface, mayStart: boolean): Promise<boole
   const text = await fetchSnapshot($, info)
   if (text === null) {
     await update($, connectionAtom, (): HerdConnection => ({ status: 'down', reason: 'the service did not send its state' }))
-    $.ui.status(undefined)
     return false
   }
   await update($, snapshotAtom, () => text)
   await update($, connectionAtom, (): HerdConnection => ({ status: 'ok' }))
-  const view = modView(parse(text), { order: 'needs', expanded: [] }, await $.clock.now())
-  if ('error' in view) {
-    $.ui.status(undefined)
-  } else {
-    // Moment 1 inside Claude: `✻ 3 running`, and `? 1` only above zero (spec 6.1).
-    $.ui.status(`✻ ${String(view.counts.running)} running${view.counts.needsYou > 0 ? ` · ? ${String(view.counts.needsYou)}` : ''}`)
-  }
   return true
 }
 
@@ -113,6 +105,8 @@ export const register: Register = (on, options) => {
         .then((found) => update($, vscodeAtom, () => found))
         .catch(() => undefined)
     }
+    // The status line is this session's own tasks; a reload or a resume brings it back.
+    await restoreStatus($).catch(() => undefined)
     // The /herd command is extra: if registering it fails, polling and the status line go on.
     if (paneEnabled(options)) await startPane($).catch(() => undefined)
     return next(e)
@@ -120,4 +114,6 @@ export const register: Register = (on, options) => {
   registerPane(on, options)
   // The task monitor's row above the prompt: drawn only while this session has a monitor page.
   registerMonitorBand(on)
+  // The status line under the prompt: this session's tasks (done, in progress, pending, share done).
+  registerSessionTasks(on)
 }

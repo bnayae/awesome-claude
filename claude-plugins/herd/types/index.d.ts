@@ -10,6 +10,9 @@ export type HerdModUi = {
   /** Repository groups folded shut, by repo name. */
   readonly collapsed?: readonly string[];
 };
+export type HerdTaskStatus = 'pending' | 'in_progress' | 'completed';
+/** This session's own tasks, as its task tools reported them: TodoWrite's whole list, and TaskCreate/TaskUpdate by id. */
+export type HerdSessionTasks = { readonly todos: readonly HerdTaskStatus[]; readonly tasks: Readonly<Record<string, HerdTaskStatus>> };
 export type HerdVsCode = { readonly checked: boolean; readonly code: boolean; readonly extension: boolean };
 
 declare module 'claude-code' {
@@ -26,6 +29,8 @@ declare module 'claude-code' {
       /** True once /herd opened the pane in this session: polls every 2 s instead of 10 s. */
       paneOpened: boolean;
       vscode: HerdVsCode;
+      /** This session's tasks, for the status line under the prompt. */
+      sessionTasks: HerdSessionTasks;
     };
   }
 }

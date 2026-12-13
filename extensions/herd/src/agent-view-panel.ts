@@ -36,6 +36,31 @@ export interface PanelDeps {
 const HIDDEN_KEY = 'herd.setup.hiddenAt';
 /** Archived sessions, by session id: global, so every window and the tab and sidebar agree. */
 const ARCHIVED_KEY = 'herd.archived';
+const archivedChanged = new vscode.EventEmitter<void>();
+/** Fires after an Archive or a Restore is written, so the status bar recounts at once. */
+export const onDidChangeArchived = archivedChanged.event;
+/** The archived sessions as stored, for whoever counts agents (the status bar). */
+export function readArchived(global: vscode.Memento): Archived {
+  return parseArchived(global.get<unknown>(ARCHIVED_KEY));
+}
+
+/** Writes the archive, then redraws every open agent view (the tab and the sidebar) and the status bar. */
+async function writeArchived(global: vscode.Memento, next: Archived): Promise<void> {
+  await global.update(ARCHIVED_KEY, next);
+  for (const v of views) v.pushState();
+  archivedChanged.fire();
+}
+
+/** Archive: the session leaves the list and the counts until it takes a new step. */
+export function archiveSession(deps: Pick<PanelDeps, 'core' | 'global'>, sessionId: string): Promise<void> {
+  const state = deps.core.viewState();
+  const agents = state === undefined ? [] : [...Object.values(state.agents), ...state.history];
+  return writeArchived(deps.global, archive(readArchived(deps.global), sessionId, agents, Date.now()));
+}
+
+export function restoreSession(deps: Pick<PanelDeps, 'global'>, sessionId: string): Promise<void> {
+  return writeArchived(deps.global, restore(readArchived(deps.global), sessionId));
+}
 const READY_KEY = 'herd.setup.readyShown';
 const SETUP_POLL_MS = 5_000;
 const SETUP_POLL_LIMIT_MS = 120_000;
@@ -191,14 +216,7 @@ export class AgentView implements vscode.Disposable {
   }
 
   private archived(): Archived {
-    return parseArchived(this.deps.global.get<unknown>(ARCHIVED_KEY));
-  }
-
-  /** Writes the archive, then redraws every open agent view (the tab and the sidebar) at once. */
-  private setArchived(next: Archived): void {
-    void Promise.resolve(this.deps.global.update(ARCHIVED_KEY, next)).then(() => {
-      for (const v of views) v.pushState();
-    });
+    return readArchived(this.deps.global);
   }
 
   /** Elapsed times and quiet states move with the clock, so redraw every second while visible. */
@@ -268,14 +286,11 @@ export class AgentView implements vscode.Disposable {
       case 'copy':
         void vscode.env.clipboard.writeText(message.text);
         break;
-      case 'archive': {
-        const state = this.deps.core.viewState();
-        const agents = state === undefined ? [] : [...Object.values(state.agents), ...state.history];
-        this.setArchived(archive(this.archived(), message.sessionId, agents, Date.now()));
+      case 'archive':
+        void archiveSession(this.deps, message.sessionId);
         break;
-      }
       case 'restore':
-        this.setArchived(restore(this.archived(), message.sessionId));
+        void restoreSession(this.deps, message.sessionId);
         break;
       case 'setup-install': {
         // The click in the card is the consent (spec 5.5 step 7).

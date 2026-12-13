@@ -57,7 +57,7 @@ test('a service that cannot prove itself is down; no snapshot is asked for', asy
   expect(urls.some((u) => u.endsWith('/snapshot'))).toBe(false)
 })
 
-test('a proven service: the snapshot lands in state and the status line shows the counts', async ($, on) => {
+test('a proven service: the snapshot lands in state, and the status line leaves other sessions out', async ($, on) => {
   mock.env(on, { HOME })
   const clock = mock.clock(on, { now: 1_000 })
   const statuses: (string | undefined)[] = []
@@ -74,7 +74,8 @@ test('a proven service: the snapshot lands in state and the status line shows th
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.advance(1)
   expect(writes['connection']).toEqual({ status: 'ok' })
-  expect(statuses.at(-1)).toBe('✻ 1 running · ? 1')
+  // The status line is this session's own tasks; counts across all sessions are not shown there.
+  expect(statuses.some((t) => t?.includes('running') === true)).toBe(false)
 })
 
 test('a second start (a reload) leaves one poll loop', async ($, on) => {

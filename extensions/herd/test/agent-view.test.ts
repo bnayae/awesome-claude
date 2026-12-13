@@ -7,6 +7,8 @@ interface TestApi {
   readonly statusBarTexts: () => readonly string[];
   readonly connected: () => boolean;
   readonly agentViews: () => readonly { readonly kind: 'tab' | 'sidebar'; readonly visible: boolean }[];
+  readonly archive: (sessionId: string) => Promise<void>;
+  readonly restore: (sessionId: string) => Promise<void>;
 }
 
 function isTestApi(value: unknown): value is TestApi {
@@ -73,6 +75,15 @@ suite('agent view', function () {
     await hook({ session_id: 'vt-1', cwd: '/tmp/outside-repo', hook_event_name: 'Notification', message: 'Pick a branch', notification_type: 'elicitation_dialog' });
     await until(() => api.statusBarTexts().includes('? 1 needs you'), 5_000, 'needs-you item');
     assert.ok(api.statusBarTexts().includes('✻ 1 running'), api.statusBarTexts().join(' | '));
+  });
+
+  test('an archived session leaves the status bar counts; restoring it brings it back', async () => {
+    await until(() => api.statusBarTexts().includes('? 1 needs you'), 5_000, 'needs-you item');
+    await api.archive('vt-1');
+    assert.ok(api.statusBarTexts().includes('✻ 0 running'), api.statusBarTexts().join(' | '));
+    assert.ok(!api.statusBarTexts().includes('? 1 needs you'), api.statusBarTexts().join(' | '));
+    await api.restore('vt-1');
+    assert.ok(api.statusBarTexts().includes('? 1 needs you'), api.statusBarTexts().join(' | '));
   });
 
   const sidebarShown = (): boolean => api.agentViews().some((v) => v.kind === 'sidebar' && v.visible);

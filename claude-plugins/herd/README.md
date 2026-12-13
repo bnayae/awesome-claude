@@ -27,7 +27,7 @@ Type `/herd` to open the pane. It never opens by itself. It works in the termina
 - **One line per agent**: state, name, what it does now, time since it started. Press a line to see where it runs, its progress, its health, and its last steps.
 - **⇅** changes the order: needs you first, near done first, started first, latest activity.
 - **Badge line** at the bottom: `agents | N running | N shipped | N ✕`.
-- **Status line**: `✻ 3 running · ? 1`, even while the pane is closed.
+- **Status line**: this session's own tasks, `◉ 38% · 3/8 done · 1 in progress · 4 pending`, from its task list (TodoWrite, or TaskCreate and TaskUpdate). Nothing shows while the session has no tasks. Every session at once is in the `/herd` pane.
 - **⧉** opens the full agent view in VS Code (in the Herd sidebar), when VS Code and the Herd extension are installed. When VS Code is installed without the extension, the pane shows how to get it. Nothing installs without your press.
 
 The plugin starts the local Herd service itself when none runs, so the pane works with VS Code closed. It reads `~/.claude-herd/service.json` and asks the service for its state every 2 seconds once you have opened the pane in a session (every 10 seconds before that). If the service cannot start, the pane says why, for example when `node` is not on the PATH Claude Code sees. It answers no permission prompts.
@@ -48,7 +48,8 @@ Pick the view that fits:
 
 | You want | Use |
 |---|---|
-| Every session on this machine at a glance, and who needs you | `/herd` pane and the status line |
+| Every session on this machine at a glance, and who needs you | `/herd` pane |
+| How far this session's own tasks are | the status line |
 | All agents in a VS Code editor tab | ⧉, with the Herd extension |
 | One job's tasks in detail, answerable from a browser or your phone | `/herd:monitor`, or ask for a task monitor |
 

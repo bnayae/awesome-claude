@@ -1,7 +1,7 @@
 import { DEFAULT_STATE_SETTINGS, deriveState, EMPTY_HERD, type Agent, type StateSettings } from '@herd/model';
 import type { KeyAction } from '@herd/webview-agent-view';
 import * as vscode from 'vscode';
-import { AGENT_SIDEBAR_VIEW, AgentSidebar, AgentView, disposeAgentViews, openAgentViews, showAgentTab, type PanelDeps } from './agent-view-panel.js';
+import { AGENT_SIDEBAR_VIEW, AgentSidebar, AgentView, archiveSession, disposeAgentViews, onDidChangeArchived, openAgentViews, readArchived, restoreSession, showAgentTab, type PanelDeps } from './agent-view-panel.js';
 import type { HerdApi } from '@herd/api';
 import type { DataMessage } from './context/panel.js';
 import { registerBuiltins } from './builtins.js';
@@ -39,6 +39,9 @@ export interface HerdTestProbe {
   readonly addAgent: (id: string) => void;
   readonly contextData: () => DataMessage | undefined;
   readonly agentViews: typeof openAgentViews;
+  /** Archive or restore a session as the row's buttons do. */
+  readonly archive: (sessionId: string) => Promise<void>;
+  readonly restore: (sessionId: string) => Promise<void>;
 }
 
 export function activate(context: vscode.ExtensionContext): HerdApi & { readonly _test: HerdTestProbe | undefined } {
@@ -65,7 +68,7 @@ export function activate(context: vscode.ExtensionContext): HerdApi & { readonly
   const serviceScript = context.asAbsolutePath('dist/herd-service.cjs');
   const connection = new HerdConnection(serviceScript, log);
   const core = new HerdCore(connection, log);
-  const statusBar = new HerdStatusBar(core, stateSettings);
+  const statusBar = new HerdStatusBar(core, stateSettings, () => readArchived(context.globalState), onDidChangeArchived);
   const deps: PanelDeps = {
     extensionUri: context.extensionUri,
     serviceScript,
@@ -143,6 +146,8 @@ export function activate(context: vscode.ExtensionContext): HerdApi & { readonly
     statusBarTexts: () => statusBar.texts(),
     contextData: ctx.data,
     agentViews: openAgentViews,
+    archive: (sessionId) => archiveSession(deps, sessionId),
+    restore: (sessionId) => restoreSession(deps, sessionId),
     connected: () => connection.connected,
     extrasFor: (agentId) => {
       const state = core.viewState() ?? { ...EMPTY_HERD };
