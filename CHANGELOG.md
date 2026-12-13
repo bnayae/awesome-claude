@@ -1,5 +1,9 @@
 # Changelog
 
+## Herd 1.0.2
+
+- The extension README links to the new [install guide](docs/install.md) and gives both commands to install the Claude plugin. No code change. The Claude plugin stays at 1.0.0.
+
 ## Herd 1.0.1
 
 - First release on the Marketplace. The extension's display name is now "Herd", not "Herd for Claude Code", which the Marketplace refused as too close to another extension's name. Herd 1.0.0 was tagged but never reached the Marketplace.
