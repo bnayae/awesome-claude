@@ -1,4 +1,6 @@
+<!DOCTYPE html>
 <title>__TITLE__</title>
+<meta name="claude:search" content="A live task monitor for one coding job: a list of tasks grouped in sections, each with a status such as pending, running, review or done, and a short note. A card at the top appears only when the agent is blocked and waits for an answer, which can be given by button or text. Similar to a progress board or checklist.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
@@ -18,6 +20,8 @@
   --bg: #11161d; --surface: #18202a; --fg: #e6ebf1; --muted: #98a3b1; --line: #2a3440;
   --accent: #6ea2ff; --ok: #4cc283; --run: #6ea2ff; --review: #e0b453; --fix: #f08a62; --block: #ff7a70; --wait: #8b97a6;
   color-scheme: dark; }
+/* `hidden` must win over the display rules below (.ask is a grid, .ask-cmd a block). */
+[hidden] { display: none !important; }
 body { background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 15px; line-height: 1.5; }
 .wrap { max-width: 980px; margin: 0 auto; padding-block: 28px 48px;
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
@@ -246,7 +250,8 @@ function setLive(on, text) {
 
   askRef.onSnapshot(snap => {
     const a = snap.exists ? (snap.data() || {}) : {};
-    const open = a.open === true;
+    // Nothing is waiting unless the ask is open and has a question: an open ask without one shows nothing.
+    const open = a.open === true && String(a.question || "").trim() !== "";
     ask.hidden = !open;
     if (!open) { document.title = BASE_TITLE; return; }
     const answered = typeof a.answer === "string" && a.answer.length > 0;
