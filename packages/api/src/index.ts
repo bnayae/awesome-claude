@@ -1,13 +1,13 @@
 /**
- * The Fleet extension's public API (spec 8). Get it from the extension's exports:
+ * The Herd extension's public API (spec 8). Get it from the extension's exports:
  *
- *   const api = vscode.extensions.getExtension<FleetApi>('BnayaEshet.claude-fleet')?.exports;
+ *   const api = vscode.extensions.getExtension<HerdApi>('BnayaEshet.herd')?.exports;
  *
  * Check `api.version` first. A breaking change raises it and gets a CHANGELOG entry.
  * Every `register` returns a Disposable: push it to your extension's subscriptions.
  */
 // Self-contained: this file is the whole contract, so it can be copied or published alone.
-// Fleet's internal model must keep fitting these types (checked by a type test).
+// Herd's internal model must keep fitting these types (checked by a type test).
 
 export type AgentState = 'running' | 'near' | 'needs-you' | 'quiet' | 'shipped' | 'failed';
 
@@ -63,7 +63,7 @@ export interface Registry<T> {
   list(): readonly T[];
 }
 
-/** Supplies agents Fleet cannot see on its own. Ids are shown with the source id in front. */
+/** Supplies agents Herd cannot see on its own. Ids are shown with the source id in front. */
 export interface AgentSource {
   readonly id: string;
   agents(): readonly Agent[];
@@ -105,14 +105,14 @@ export interface BadgeStatProvider {
   value(stats: BadgeStats): string | undefined;
 }
 
-export interface FleetApi {
+export interface HerdApi {
   readonly version: 1;
   readonly agentSources: Registry<AgentSource>;
   readonly sessionOpeners: Registry<SessionOpener>;
   readonly agentActions: Registry<AgentAction>;
   readonly avatars: Registry<AvatarProvider>;
   readonly badgeStats: Registry<BadgeStatProvider>;
-  /** Every agent Fleet shows now, from the service and from agent sources. */
+  /** Every agent Herd shows now, from the service and from agent sources. */
   agents(): readonly Agent[];
   onDidChangeAgents(listener: () => void): Disposable;
 }

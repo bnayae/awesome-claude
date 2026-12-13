@@ -1,5 +1,5 @@
-import type { Kind, ScopeName, Seg, SortId, Unit, Usage } from '@fleet/context-model';
-import { bool, isRecord, num, str } from '@fleet/model';
+import type { Kind, ScopeName, Seg, SortId, Unit, Usage } from '@herd/context-model';
+import { bool, isRecord, num, str } from '@herd/model';
 
 /** The host stores these choices (per machine) and sends them back on open. */
 export interface CatalogUi {

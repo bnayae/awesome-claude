@@ -4,7 +4,7 @@ const REQUIRED = ['extension/package.json', 'extension/dist/extension.js'] as co
  * Checks the file list of a packaged VSIX. Everything must be bundled into dist/, so
  * node_modules, sources, tests, and source maps in the package mean the build went wrong.
  */
-/** `extraRequired`: files one extension must ship, from its package.json `fleet.vsixRequires`. */
+/** `extraRequired`: files one extension must ship, from its package.json `herd.vsixRequires`. */
 export function checkVsixEntries(entries: readonly string[], extraRequired: readonly string[] = []): { ok: boolean; problems: string[] } {
   const problems: string[] = [];
   for (const required of [...REQUIRED, ...extraRequired]) {
@@ -19,7 +19,7 @@ export function checkVsixEntries(entries: readonly string[], extraRequired: read
   return { ok: problems.length === 0, problems };
 }
 
-const WORKSPACE_REQUIRE = /require\(\s*["'](@fleet\/[^"'/]+)/g;
+const WORKSPACE_REQUIRE = /require\(\s*["'](@herd\/[^"'/]+)/g;
 
 /**
  * Checks the production bundle. Workspace packages must be inlined by esbuild: the VSIX ships

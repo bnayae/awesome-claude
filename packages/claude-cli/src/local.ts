@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isRecord, type JsonRecord } from '@fleet/model';
+import { isRecord, type JsonRecord } from '@herd/model';
 import type { McpEntry, OwnItem, ScopeName, ScopeSettings } from './types.js';
 
 const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [] };

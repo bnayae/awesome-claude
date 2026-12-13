@@ -5,7 +5,7 @@ import path from 'node:path';
 import { releaseProblems, type ReleaseManifest } from './lib/release-tag.ts';
 
 /** The extensions a v* tag publishes. example-addon is a template and is never published. */
-export const PUBLISHED = ['claude-fleet', 'claude-context'] as const;
+export const PUBLISHED = ['herd'] as const;
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 

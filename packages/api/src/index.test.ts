@@ -1,19 +1,19 @@
-import type { Agent as ModelAgent, BadgeStats as ModelBadgeStats } from '@fleet/model';
+import type { Agent as ModelAgent, BadgeStats as ModelBadgeStats } from '@herd/model';
 import { expect, expectTypeOf, test } from 'vitest';
-import { API_VERSION, type Agent, type AgentAction, type BadgeStats, type AgentSource, type AvatarProvider, type BadgeStatProvider, type Disposable, type FleetApi, type Registry, type SessionOpener } from './index.js';
+import { API_VERSION, type Agent, type AgentAction, type BadgeStats, type AgentSource, type AvatarProvider, type BadgeStatProvider, type Disposable, type HerdApi, type Registry, type SessionOpener } from './index.js';
 
 test('version 1', () => {
   expect(API_VERSION).toBe(1);
-  expectTypeOf<FleetApi['version']>().toEqualTypeOf<1>();
+  expectTypeOf<HerdApi['version']>().toEqualTypeOf<1>();
 });
 
 test('registries return a Disposable from register', () => {
   expectTypeOf<Registry<SessionOpener>['register']>().returns.toEqualTypeOf<Disposable>();
-  expectTypeOf<FleetApi['sessionOpeners']>().toEqualTypeOf<Registry<SessionOpener>>();
-  expectTypeOf<FleetApi['agentActions']>().toEqualTypeOf<Registry<AgentAction>>();
-  expectTypeOf<FleetApi['avatars']>().toEqualTypeOf<Registry<AvatarProvider>>();
-  expectTypeOf<FleetApi['badgeStats']>().toEqualTypeOf<Registry<BadgeStatProvider>>();
-  expectTypeOf<FleetApi['agentSources']>().toEqualTypeOf<Registry<AgentSource>>();
+  expectTypeOf<HerdApi['sessionOpeners']>().toEqualTypeOf<Registry<SessionOpener>>();
+  expectTypeOf<HerdApi['agentActions']>().toEqualTypeOf<Registry<AgentAction>>();
+  expectTypeOf<HerdApi['avatars']>().toEqualTypeOf<Registry<AvatarProvider>>();
+  expectTypeOf<HerdApi['badgeStats']>().toEqualTypeOf<Registry<BadgeStatProvider>>();
+  expectTypeOf<HerdApi['agentSources']>().toEqualTypeOf<Registry<AgentSource>>();
 });
 
 test('an opener and an action can be written against the types', () => {
@@ -30,5 +30,5 @@ test('the API owns its Agent and BadgeStats; the model must keep fitting them', 
 
 test('the package imports nothing at run time but itself', async () => {
   const source = await import('node:fs').then((fs) => fs.readFileSync(new URL('./index.ts', import.meta.url), 'utf8'));
-  expect(source).not.toMatch(/from '@fleet\/model'/);
+  expect(source).not.toMatch(/from '@herd\/model'/);
 });

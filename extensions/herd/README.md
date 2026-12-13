@@ -1,0 +1,170 @@
+# Herd for Claude Code
+
+See every running Claude Code agent across your repositories and worktrees, know at once when one needs you, and choose what Claude can use.
+
+> **Status: 1.0.0.** Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. Nothing leaves your machine.
+
+Herd has two tabs, **Agents** and **Context**, and a link to **Monitor**. Install the Claude plugin too (`claude plugin install herd@awesome-claude`) for the best experience; the extension works without it.
+
+## Agents
+
+### What you get
+
+| Moment | Where |
+|---|---|
+| Does anything need me? Is anything still busy? | Status bar: `✻ 3 running`, and `? 1 needs you` on a warning background when an agent waits. |
+| An agent needs me: who, what, where? | The amber strip at the top of the agent view, with **Open chat**. |
+| Follow one agent | Click a ribbon to expand it: where it runs, progress, health, last steps, subagents. Pin it to keep it open. |
+| What finished? What broke? | **history** in the view's footer, with reasons. |
+| How did today go? | Click the badge in the footer: Shipped, Success %, Streak, Fastest, Agent time, and **Copy badge as Markdown**. |
+
+Open the view with **Herd: Open agents** or by clicking the status bar. It is an editor tab, so **Move into New Window** puts it on another screen.
+
+### States
+
+| Icon | State | Meaning |
+|---|---|---|
+| ✻ coral | Running | The agent works. |
+| ✻ teal | Near done | Running, with 75% or more of its tasks done. Only with a task list. |
+| ? amber | Needs you | Claude waits for your answer or a permission. |
+| ⏸ grey | Quiet | Running, but no step for 25 seconds or more (a setting). |
+| ✓ green | Shipped | Finished successfully. Shown for 4 seconds, then in history. |
+| ✕ red | Failed | Ended with an error. |
+
+**Running count**: running, near done, quiet, and needs you. **Today**: since local midnight.
+
+### Keys
+
+When the agent view has focus: `j`/`k` move, `Enter` expand, `p` pin, `a` allow, `d` deny, `o` change order, `s` sessions or agents, `g` by repo or flat, `/` filter, `Esc` close the filter. Typing in the filter, and shortcuts with Cmd, Ctrl, or Alt, never trigger these keys. Each key is also a command ("Herd: Agents: …") with no default binding, so you can bind your own keys.
+
+### Open chat
+
+For a session in a folder of this window, **Open chat** opens it in the official Claude Code chat. For a session in another folder, it opens a terminal that resumes the session there (`claude --resume`).
+
+**Stop** shows only for background sessions from `claude agents`.
+
+### Setup
+
+The extension works alone: it reads `claude agents --json --all`, so it sees your running sessions and whether they are busy. While the Claude plugin is missing, the view shows a setup chip (`◐ 1/3 ready`) and one line with what you miss. **Herd: Check setup** or the chip opens the setup card, with the exact commands and an **Install** button. Nothing installs without your click. You can hide the chip; it comes back only if something gets worse.
+
+### Settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `herd.streak` | `calendar` | How the streak counts: `calendar` days, or `workdays` (weekends neither break nor add). |
+| `herd.quietAfterSeconds` | `25` | An agent with no step for this long shows as quiet. |
+| `herd.experimental.answerFromView` | `false` | Shows **Allow** and **Deny** for permission prompts in the needs-you strip, next to the full request. Claude Code's own dialog keeps working; the first answer wins. Off until it is checked with interactive sessions. |
+| `herd.marketplaceSource` | `bnayae/awesome-claude` | Where setup adds the plugin marketplace from: GitHub `owner/repo`, a git URL, or a local folder. Only your user settings count, never a workspace's. |
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| Herd: Open agents | Opens the agent view tab. |
+| Herd: Go to the first agent that needs you | Opens the view at the first waiting agent. |
+| Herd: Check setup | Opens the setup card. |
+| Herd: Show service state | Writes the agents Herd sees to the "Herd" output channel. |
+
+### Badge
+
+The badge card copies a [shields.io](https://shields.io) badge as Markdown, for example `![agents](https://img.shields.io/badge/agents-12%20shipped%20%C2%B7%2092%25-d97757)`. Herd never loads or sends it; it only goes somewhere if you paste it. Daily numbers are kept in `~/.claude-herd/stats.json` so the streak survives restarts.
+
+### Add-ons
+
+Other extensions can add session openers, agent actions, avatars, badge stats, and agent sources through Herd's API (version 1). Herd's own Open chat, Stop, and avatars use the same API. See the [example add-on](https://github.com/bnayae/awesome-claude/tree/main/extensions/example-addon).
+
+## Context
+
+See every plugin, skill, subagent and MCP server Claude Code can use. Find them with one search, and switch them on or off where you choose. It reads local files and runs `claude plugin` commands.
+
+### What you get
+
+- **One search line.** It really filters: what does not match is gone. Typed filters work next to the chips: `type:skill`, `is:active`, `plugin:<name>`, `marketplace:<name>`, `scope:project`, `is:fav`.
+- **Chips with counts**: kind (All, Plugins, Skills, MCP, Agents), state (Active, Inactive, Not installed), plugin, marketplace and scope. Counts follow the other active filters.
+- **Seven sort orders**: Best match, A-Z, Popularity, Most used, Context cost, Least used, Recently added or updated. Each row shows the number its order uses.
+- **Favorites shelf.** Star a unit. The shelf folds to one line, and Herd remembers it.
+- **Expanded row**: description, where it is on in every scope, its parts, and their cost.
+
+Empty search sorts A-Z and hides "Not installed". With search text, it sorts by best match.
+
+### Scopes and the toggle
+
+Each switchable unit shows three segments:
+
+| Segment | Scope | File |
+|---|---|---|
+| **U** | User, everywhere | `~/.claude/settings.json` |
+| **P** | Project, this repository, shared | `<repo>/.claude/settings.json` |
+| **L** | Local, this repository, only you | `<repo>/.claude/settings.local.json` |
+
+A segment is blue when on, red when off, grey when not set. A click flips that one scope at once. A toast names the scope and the repository, and has **Undo**. Claude Code's precedence decides the effective state: local over project over user.
+
+"This repository" is the folder of the active editor, or the one you pick in the header. With no folder open, only U works.
+
+### Add, Move, Clear
+
+- **+ Add** (not installed): pick a scope. A confirm shows the exact `claude plugin install <id> --scope ...` command.
+- **Move** (plugins): installs at the new scope, then uninstalls at the old one, in one confirmed step.
+- **Clear from other places** (plugins): lists every scope and repository where the plugin is installed or enabled. Tick what to remove. One confirm, then one command per place, run in that repository.
+
+Nothing installs, uninstalls or moves without a confirm that shows the command. A failed command shows its message and leaves the list as it was.
+
+### Read-only items, and why
+
+| Item | Why |
+|---|---|
+| MCP servers | Their on/off lives in `~/.claude.json`, which has no documented writer. The state is shown, not changed. |
+| Skills, hooks and subagents of a plugin | Claude Code switches them only with their plugin. The row says so and offers the plugin. |
+| Managed and synced plugins | Set by your organization or by sync. The segments show, with the reason. |
+| A scope that holds `name-only` or `user-invocable-only` for a skill | Herd writes only `on` or `off`, and never overwrites these values. |
+
+Hooks are listed inside their plugin and never switched.
+
+### Cost and usage
+
+- **Cost** comes only from `claude plugin details`. If its text cannot be parsed, the row says "details unavailable". Your own skills and own MCP servers show "-". Herd makes no estimates.
+- **Usage** (Most used, Least used) counts calls in the last 30 days. If the Herd service runs, Herd reads `GET /usage` from it and never starts it for this. Without it, you can run a one-time, opt-in import of your session files. It shows as "partial" with its date. Only counts are kept.
+
+### Safety
+
+- Settings writes keep every unknown key, refuse a file that does not parse, and use a temp file that is exclusive, then an atomic rename.
+- Project and local writes refuse a symlink that leaves the repository.
+- The host trusts only places it computed itself, never a path from the webview.
+
+### Known limits
+
+- MCP on/off is read-only.
+- Plugin subagents switch only with their plugin.
+- Not-installed plugins are listed at plugin level only, matched on name and description.
+- Cost shows only for installed plugins.
+- MCP server names that Claude Code rewrites in tool names (for example dots) may not match usage counts.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| Herd: Open context | Opens the Context tab. A second call shows the same tab. |
+| Herd: Refresh context | Reads everything again, including the list of available plugins. |
+
+### Where the data comes from
+
+- `claude plugin list --json`, `claude plugin list --available --json` and `claude plugin details <id>`. `claude mcp list` is never run, because it health-checks remote servers.
+- Your settings files, your own skills and agents, and your MCP configuration.
+- Repositories: your workspace folders, folders you add by hand, and repositories the Herd service knows.
+- Plugin details are cached per `id@version`. A failed read is kept for the session; Refresh tries again. The available list is cached for 24 hours.
+
+## Monitor
+
+To follow one long job task by task, run `/herd:monitor` in Claude (or ask for a task monitor). Claude publishes a private claude.ai page with every task, a progress meter and an ask card you can answer from a browser or your phone. A session started this way gets an **Open monitor** button in the agent view, and a `Monitor: <url>` line in the `/herd` pane. See the [plugin README](https://github.com/bnayae/awesome-claude/tree/main/claude-plugins/herd).
+
+## Privacy
+
+Herd runs on your machine only. It sends nothing to any server. The Herd service listens on `127.0.0.1` only and needs a token stored in `~/.claude-herd/service.json`, readable only by you.
+
+## Moving from Fleet
+
+Herd replaces the old Fleet and Context builds. It moves `~/.claude-fleet` to `~/.claude-herd` and copies your `fleet.*` settings by itself, once. If the old Fleet service is still running, Herd asks it to stop first. If the folder still cannot move, Herd starts with a new folder and moves the old one at a later start, when no Herd or Fleet service is running; what Herd saved in between is kept in `~/.claude-herd.pending-<number>`. The setup card offers to remove the old Fleet plugin. If you installed a local `claude-fleet` or `claude-context` build, uninstall it by hand. Context favorites from those builds do not carry over, and the agent view starts fresh too: pins, order and the other view choices, and a hidden setup chip. VS Code keeps all of these per extension.
+
+## Not made by Anthropic
+
+Herd works beside the official Claude Code extension. It does not replace its chat.

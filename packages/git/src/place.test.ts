@@ -12,7 +12,7 @@ const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTE
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env });
 
 beforeAll(() => {
-  root = realpathSync(mkdtempSync(path.join(tmpdir(), 'fleet-git-')));
+  root = realpathSync(mkdtempSync(path.join(tmpdir(), 'herd-git-')));
   repo = path.join(root, 'api');
   git(root, 'init', '--initial-branch=main', repo);
   writeFileSync(path.join(repo, 'a.txt'), 'a');

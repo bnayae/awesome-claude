@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+        "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "../herd/hooks/hmac.ts"],
+  "references": [{ "path": "../../packages/herd-service" }]
+}

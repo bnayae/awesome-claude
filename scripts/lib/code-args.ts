@@ -23,7 +23,7 @@ export function buildCodeArgs(launch: CodeLaunch): string[] {
   const key = createHash('sha1').update(launch.repoRoot).digest('hex').slice(0, 8);
   return [
     '--new-window',
-    `--user-data-dir=${path.join(launch.tempRoot, `fleet-dev-${key}`)}`,
+    `--user-data-dir=${path.join(launch.tempRoot, `herd-dev-${key}`)}`,
     `--extensions-dir=${path.join(devDir, 'extensions')}`,
     ...launch.extensionDirs.map((dir) => `--extensionDevelopmentPath=${dir}`),
     launch.workspaceFile,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { EMPTY_FLEET, type FleetState } from './fleet.js';
+import { EMPTY_HERD, type HerdState } from './herd.js';
 import { badgeMarkdown, badgeStats, dayKey, streak, type DayStats } from './stats.js';
 
 const day = (shipped: number, failed = 0): DayStats => ({ shipped, failed, agentMs: 0 });
@@ -43,7 +43,7 @@ describe('streak, working days', () => {
 
 describe('badgeStats', () => {
   const now = at(2026, 11, 30, 15);
-  const state: FleetState = { ...EMPTY_FLEET, today: { day: '2026-11-30', shipped: 3, failed: 1, agentMs: 600_000, fastestMs: 72_000 } };
+  const state: HerdState = { ...EMPTY_HERD, today: { day: '2026-11-30', shipped: 3, failed: 1, agentMs: 600_000, fastestMs: 72_000 } };
   test('today from the state, the streak from earlier days', () => {
     expect(badgeStats(state, { '2026-11-29': day(4) }, now, 'calendar')).toEqual({ shipped: 3, successPercent: 75, streak: 2, fastestMs: 72_000, agentMs: 600_000 });
   });
@@ -51,17 +51,17 @@ describe('badgeStats', () => {
     expect(badgeStats(state, { '2026-11-30': day(0) }, now, 'calendar').streak).toBe(1);
   });
   test('a state from yesterday counts as an empty today', () => {
-    const old: FleetState = { ...state, today: { ...state.today, day: '2026-11-29' } };
+    const old: HerdState = { ...state, today: { ...state.today, day: '2026-11-29' } };
     expect(badgeStats(old, {}, now, 'calendar')).toMatchObject({ shipped: 0, successPercent: null, agentMs: 0 });
   });
 });
 
-describe('fleet today', () => {
+describe('herd today', () => {
   test('shipped runs set fastest and add agent time; failed runs add time only', async () => {
-    const { applyHookEvent } = await import('./fleet.js');
+    const { applyHookEvent } = await import('./herd.js');
     const resolve = (cwd: string) => ({ repo: { name: 'r', root: cwd }, place: { kind: 'branch' as const, name: 'm', path: cwd } });
     const t0 = at(2026, 11, 30, 10);
-    let s = applyHookEvent(EMPTY_FLEET, { event: 'SessionStart', sessionId: 'a', cwd: '/r' }, t0, resolve);
+    let s = applyHookEvent(EMPTY_HERD, { event: 'SessionStart', sessionId: 'a', cwd: '/r' }, t0, resolve);
     s = applyHookEvent(s, { event: 'Stop', sessionId: 'a', cwd: '/r' }, t0 + 90_000, resolve);
     s = applyHookEvent(s, { event: 'SessionStart', sessionId: 'b', cwd: '/r' }, t0, resolve);
     s = applyHookEvent(s, { event: 'Stop', sessionId: 'b', cwd: '/r' }, t0 + 30_000, resolve);
@@ -70,10 +70,10 @@ describe('fleet today', () => {
     expect(s.today).toMatchObject({ day: '2026-11-30', shipped: 2, failed: 1, fastestMs: 30_000, agentMs: 130_000 });
   });
   test('a revived turn is timed from its new prompt', async () => {
-    const { applyHookEvent } = await import('./fleet.js');
+    const { applyHookEvent } = await import('./herd.js');
     const resolve = (cwd: string) => ({ repo: { name: 'r', root: cwd }, place: { kind: 'branch' as const, name: 'm', path: cwd } });
     const t0 = at(2026, 11, 30, 10);
-    let s = applyHookEvent(EMPTY_FLEET, { event: 'SessionStart', sessionId: 'a', cwd: '/r' }, t0, resolve);
+    let s = applyHookEvent(EMPTY_HERD, { event: 'SessionStart', sessionId: 'a', cwd: '/r' }, t0, resolve);
     s = applyHookEvent(s, { event: 'Stop', sessionId: 'a', cwd: '/r' }, t0 + 60_000, resolve);
     s = applyHookEvent(s, { event: 'UserPromptSubmit', sessionId: 'a', cwd: '/r' }, t0 + 600_000, resolve);
     s = applyHookEvent(s, { event: 'Stop', sessionId: 'a', cwd: '/r' }, t0 + 605_000, resolve);

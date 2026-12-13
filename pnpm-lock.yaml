@@ -216,104 +216,71 @@ importers:
         specifier: 3.4.0
         version: 3.4.0
 
-  claude-plugins/fleet:
+  claude-plugins/herd:
     devDependencies:
-      '@fleet/model':
+      '@herd/model':
         specifier: workspace:*
         version: link:../../packages/model
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
 
-  claude-plugins/fleet-tests:
+  claude-plugins/herd-tests:
     devDependencies:
-      '@fleet/fleet-service':
+      '@herd/herd-service':
         specifier: workspace:*
-        version: link:../../packages/fleet-service
-
-  extensions/claude-context:
-    devDependencies:
-      '@fleet/claude-cli':
-        specifier: workspace:*
-        version: link:../../packages/claude-cli
-      '@fleet/context-model':
-        specifier: workspace:*
-        version: link:../../packages/context-model
-      '@fleet/fleet-service':
-        specifier: workspace:*
-        version: link:../../packages/fleet-service
-      '@fleet/model':
-        specifier: workspace:*
-        version: link:../../packages/model
-      '@fleet/webview-context':
-        specifier: workspace:*
-        version: link:../../packages/webview-context
-      '@types/mocha':
-        specifier: 10.0.10
-        version: 10.0.10
-      '@types/node':
-        specifier: 26.6.10
-        version: 26.6.10
-      '@types/vscode':
-        specifier: 1.146.0
-        version: 1.146.0
-      '@vscode/test-cli':
-        specifier: 0.0.15
-        version: 0.0.15
-      '@vscode/test-electron':
-        specifier: 3.1.0
-        version: 3.1.0(supports-color@8.1.1)
-      esbuild:
-        specifier: 0.28.2
-        version: 0.28.2
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-
-  extensions/claude-fleet:
-    devDependencies:
-      '@fleet/api':
-        specifier: workspace:*
-        version: link:../../packages/api
-      '@fleet/claude-cli':
-        specifier: workspace:*
-        version: link:../../packages/claude-cli
-      '@fleet/fleet-service':
-        specifier: workspace:*
-        version: link:../../packages/fleet-service
-      '@fleet/model':
-        specifier: workspace:*
-        version: link:../../packages/model
-      '@fleet/webview-agent-view':
-        specifier: workspace:*
-        version: link:../../packages/webview-agent-view
-      '@types/mocha':
-        specifier: 10.0.10
-        version: 10.0.10
-      '@types/node':
-        specifier: 26.6.10
-        version: 26.6.10
-      '@types/vscode':
-        specifier: 1.146.0
-        version: 1.146.0
-      '@vscode/test-cli':
-        specifier: 0.0.15
-        version: 0.0.15
-      '@vscode/test-electron':
-        specifier: 3.1.0
-        version: 3.1.0(supports-color@8.1.1)
-      esbuild:
-        specifier: 0.28.2
-        version: 0.28.2
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
+        version: link:../../packages/herd-service
 
   extensions/example-addon:
     devDependencies:
-      '@fleet/api':
+      '@herd/api':
         specifier: workspace:*
         version: link:../../packages/api
+      '@types/mocha':
+        specifier: 10.0.10
+        version: 10.0.10
+      '@types/node':
+        specifier: 26.6.10
+        version: 26.6.10
+      '@types/vscode':
+        specifier: 1.146.0
+        version: 1.146.0
+      '@vscode/test-cli':
+        specifier: 0.0.15
+        version: 0.0.15
+      '@vscode/test-electron':
+        specifier: 3.1.0
+        version: 3.1.0(supports-color@8.1.1)
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  extensions/herd:
+    devDependencies:
+      '@herd/api':
+        specifier: workspace:*
+        version: link:../../packages/api
+      '@herd/claude-cli':
+        specifier: workspace:*
+        version: link:../../packages/claude-cli
+      '@herd/context-model':
+        specifier: workspace:*
+        version: link:../../packages/context-model
+      '@herd/herd-service':
+        specifier: workspace:*
+        version: link:../../packages/herd-service
+      '@herd/model':
+        specifier: workspace:*
+        version: link:../../packages/model
+      '@herd/webview-agent-view':
+        specifier: workspace:*
+        version: link:../../packages/webview-agent-view
+      '@herd/webview-context':
+        specifier: workspace:*
+        version: link:../../packages/webview-context
       '@types/mocha':
         specifier: 10.0.10
         version: 10.0.10
@@ -338,31 +305,37 @@ importers:
 
   packages/api:
     devDependencies:
-      '@fleet/model':
+      '@herd/model':
         specifier: workspace:*
         version: link:../model
 
   packages/claude-cli:
     dependencies:
-      '@fleet/model':
+      '@herd/model':
         specifier: workspace:*
         version: link:../model
 
   packages/context-model:
     dependencies:
-      '@fleet/claude-cli':
+      '@herd/claude-cli':
         specifier: workspace:*
         version: link:../claude-cli
 
-  packages/fleet-service:
+  packages/git:
     dependencies:
-      '@fleet/claude-cli':
+      '@herd/model':
+        specifier: workspace:*
+        version: link:../model
+
+  packages/herd-service:
+    dependencies:
+      '@herd/claude-cli':
         specifier: workspace:*
         version: link:../claude-cli
-      '@fleet/git':
+      '@herd/git':
         specifier: workspace:*
         version: link:../git
-      '@fleet/model':
+      '@herd/model':
         specifier: workspace:*
         version: link:../model
       ws:
@@ -379,17 +352,11 @@ importers:
         specifier: 0.28.2
         version: 0.28.2
 
-  packages/git:
-    dependencies:
-      '@fleet/model':
-        specifier: workspace:*
-        version: link:../model
-
   packages/model: {}
 
   packages/webview-agent-view:
     dependencies:
-      '@fleet/model':
+      '@herd/model':
         specifier: workspace:*
         version: link:../model
       lit:
@@ -405,10 +372,10 @@ importers:
 
   packages/webview-context:
     dependencies:
-      '@fleet/context-model':
+      '@herd/context-model':
         specifier: workspace:*
         version: link:../context-model
-      '@fleet/model':
+      '@herd/model':
         specifier: workspace:*
         version: link:../model
       lit:

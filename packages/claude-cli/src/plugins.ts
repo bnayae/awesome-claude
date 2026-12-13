@@ -1,4 +1,4 @@
-import { bool, isRecord, num, str } from '@fleet/model';
+import { bool, isRecord, num, str } from '@herd/model';
 import { parsePluginDetails } from './details.js';
 import { claudeJson, claudeText, type Exec } from './run.js';
 import type { AvailablePlugin, InstalledPlugin, PluginDetails } from './types.js';

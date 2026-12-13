@@ -1,0 +1,89 @@
+import * as assert from 'node:assert';
+import * as vscode from 'vscode';
+
+interface UnitLike {
+  readonly id: string;
+  readonly name: string;
+}
+interface Probe {
+  readonly contextData: () => { readonly units: readonly UnitLike[]; readonly notes: readonly string[] } | undefined;
+}
+
+function isUnitLike(value: unknown): value is UnitLike {
+  return typeof value === 'object' && value !== null && 'id' in value && typeof value.id === 'string' && 'name' in value && typeof value.name === 'string';
+}
+
+function isProbe(value: unknown): value is Probe {
+  return typeof value === 'object' && value !== null && 'contextData' in value && typeof value.contextData === 'function';
+}
+
+function dataOf(probe: Probe): { units: UnitLike[]; notes: string[] } | undefined {
+  const data: unknown = probe.contextData();
+  if (typeof data !== 'object' || data === null || !('units' in data) || !('notes' in data)) return undefined;
+  const { units, notes } = data;
+  if (!Array.isArray(units) || !Array.isArray(notes)) return undefined;
+  return { units: units.filter(isUnitLike), notes: notes.filter((n): n is string => typeof n === 'string') };
+}
+
+const catalogTabs = (): vscode.Tab[] => vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => t.label === 'Context');
+
+async function until(check: () => boolean, timeoutMs: number, what: string): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+suite('context', function () {
+  this.timeout(20_000);
+  let probe: Probe;
+
+  suiteSetup(async () => {
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  });
+
+  suiteSetup(async () => {
+    const exports: unknown = await vscode.extensions.getExtension('BnayaEshet.herd')?.activate();
+    const candidate = typeof exports === 'object' && exports !== null && '_test' in exports ? exports._test : undefined;
+    assert.ok(isProbe(candidate), 'activate() returns the probe under _test');
+    probe = candidate;
+  });
+
+  test('Context does no work until it opens', () => {
+    assert.strictEqual(dataOf(probe), undefined);
+    assert.strictEqual(catalogTabs().length, 0);
+  });
+
+  test('Open context opens one panel', async () => {
+    await vscode.commands.executeCommand('herd.openContext');
+    await vscode.commands.executeCommand('herd.openContext');
+    await until(() => catalogTabs().length > 0, 5_000, 'Context tab');
+    assert.strictEqual(catalogTabs().length, 1);
+  });
+
+  test('vscode://BnayaEshet.herd/context opens the Context tab', async () => {
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await until(() => catalogTabs().length === 0, 5_000, 'tabs closed');
+    await vscode.env.openExternal(vscode.Uri.parse(`${vscode.env.uriScheme}://BnayaEshet.herd/context`));
+    await until(() => catalogTabs().length > 0, 5_000, 'Context tab from URI');
+  });
+
+  test('Refresh context reloads an open panel', async () => {
+    await vscode.commands.executeCommand('herd.refreshContext');
+    await until(() => dataOf(probe) !== undefined, 10_000, 'data after refresh');
+  });
+
+  test('the panel gets data with units', async () => {
+    await vscode.commands.executeCommand('herd.openContext');
+    await until(() => dataOf(probe) !== undefined, 10_000, 'data message');
+    const data = dataOf(probe);
+    // The fake claude (`false`) fails every CLI call: the notes say so, and own skills still show.
+    assert.ok(data?.notes.some((n) => n.startsWith('Installed plugins: ')), String(data?.notes));
+    assert.ok(data?.units.some((u) => u.id === 'skill:own/user/vt-skill'), String(data?.units.map((u) => u.id)));
+  });
+
+  suiteTeardown(async () => {
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  });
+});

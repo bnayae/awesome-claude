@@ -1,5 +1,5 @@
 {
-  "name": "@fleet/context-model",
+  "name": "@herd/context-model",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -8,6 +8,6 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@fleet/claude-cli": "workspace:*"
+    "@herd/claude-cli": "workspace:*"
   }
 }

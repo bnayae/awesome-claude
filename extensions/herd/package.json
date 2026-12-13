@@ -1,0 +1,275 @@
+{
+  "name": "herd",
+  "displayName": "Herd for Claude Code",
+  "description": "See every Claude Code agent across your repositories, know at once when one needs you, and choose what Claude can use.",
+  "publisher": "BnayaEshet",
+  "version": "1.0.0",
+  "license": "MIT",
+  "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#f3f3f3",
+    "theme": "light"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bnayae/awesome-claude.git",
+    "directory": "extensions/herd"
+  },
+  "homepage": "https://github.com/bnayae/awesome-claude#readme",
+  "bugs": {
+    "url": "https://github.com/bnayae/awesome-claude/issues"
+  },
+  "engines": {
+    "vscode": "^1.148.0"
+  },
+  "categories": [
+    "AI",
+    "Visualization"
+  ],
+  "keywords": [
+    "claude",
+    "claude code",
+    "anthropic",
+    "agents",
+    "ai agents",
+    "worktrees",
+    "sessions",
+    "dashboard",
+    "plugins",
+    "skills",
+    "subagents",
+    "mcp",
+    "catalog"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onUri",
+    "onWebviewPanel:herd.agents",
+    "onWebviewPanel:herd.context"
+  ],
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "pretest": "tsc -b tsconfig.test.json && node esbuild.mjs",
+    "test": "vscode-test"
+  },
+  "devDependencies": {
+    "@herd/api": "workspace:*",
+    "@herd/claude-cli": "workspace:*",
+    "@herd/context-model": "workspace:*",
+    "@herd/herd-service": "workspace:*",
+    "@herd/model": "workspace:*",
+    "@herd/webview-agent-view": "workspace:*",
+    "@herd/webview-context": "workspace:*",
+    "@types/mocha": "10.0.10",
+    "@types/node": "26.6.10",
+    "@types/vscode": "1.146.0",
+    "@vscode/test-cli": "0.0.15",
+    "@vscode/test-electron": "3.1.0",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "herd.openAgents",
+        "title": "Open agents",
+        "category": "Herd",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "herd.openFirstWaiting",
+        "title": "Go to the first agent that needs you",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.showState",
+        "title": "Show service state",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.checkSetup",
+        "title": "Check setup",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.openChat",
+        "title": "Open chat for a session",
+        "category": "Herd",
+        "enablement": "false"
+      },
+      {
+        "command": "herd.agents.next",
+        "title": "Agents: next ribbon",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.agents.prev",
+        "title": "Agents: previous ribbon",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.agents.expand",
+        "title": "Agents: expand or collapse",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.agents.pin",
+        "title": "Agents: pin or unpin",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.agents.allow",
+        "title": "Agents: allow",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.agents.deny",
+        "title": "Agents: deny",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.agents.order",
+        "title": "Agents: change order",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.agents.mode",
+        "title": "Agents: sessions or agents",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.agents.grouping",
+        "title": "Agents: by repo or flat",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.agents.filter",
+        "title": "Agents: filter",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.agents.escape",
+        "title": "Agents: close filter",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.openContext",
+        "title": "Open context",
+        "category": "Herd"
+      },
+      {
+        "command": "herd.refreshContext",
+        "title": "Refresh context",
+        "category": "Herd"
+      }
+    ],
+    "configuration": {
+      "title": "Herd",
+      "properties": {
+        "herd.marketplaceSource": {
+          "type": "string",
+          "default": "bnayae/awesome-claude",
+          "description": "Where \"Herd: Check setup\" adds the Herd plugin marketplace from: a GitHub owner/repo, a git URL, or a local folder.",
+          "scope": "machine"
+        },
+        "herd.quietAfterSeconds": {
+          "type": "number",
+          "default": 25,
+          "minimum": 5,
+          "description": "An agent with no step for this many seconds shows as quiet (⏸)."
+        },
+        "herd.experimental.answerFromView": {
+          "type": "boolean",
+          "default": false,
+          "description": "Experimental: show Allow and Deny for permission prompts in the agent view. Claude Code's own dialog keeps working; the first answer wins. Off until the interactive check is done (spec 5.2)."
+        },
+        "herd.streak": {
+          "type": "string",
+          "enum": [
+            "calendar",
+            "workdays"
+          ],
+          "enumDescriptions": [
+            "Every calendar day counts.",
+            "Monday to Friday count; weekends neither break nor add to the streak."
+          ],
+          "default": "calendar",
+          "description": "How the badge card counts the streak: days in a row with at least one shipped agent."
+        }
+      }
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "herd.openChat",
+          "when": "false"
+        }
+      ]
+    },
+    "walkthroughs": [
+      {
+        "id": "herd.start",
+        "title": "Get started with Herd",
+        "description": "See every Claude Code agent in one place, and know at once when one needs you.",
+        "steps": [
+          {
+            "id": "open",
+            "title": "Open the agents tab",
+            "description": "See all agents, grouped by repository.\n[Open agents](command:herd.openAgents)",
+            "media": {
+              "markdown": "media/walkthrough/open-view.md"
+            },
+            "completionEvents": [
+              "onCommand:herd.openAgents"
+            ]
+          },
+          {
+            "id": "window",
+            "title": "Put it on another screen",
+            "description": "Move the tab into its own window.",
+            "media": {
+              "markdown": "media/walkthrough/own-window.md"
+            }
+          },
+          {
+            "id": "plugin",
+            "title": "Install the Claude plugin",
+            "description": "Live status for every session.\n[Check setup](command:herd.checkSetup)",
+            "media": {
+              "markdown": "media/walkthrough/plugin.md"
+            },
+            "completionEvents": [
+              "onCommand:herd.checkSetup"
+            ]
+          },
+          {
+            "id": "states",
+            "title": "Read the states",
+            "description": "Six states, one meaning each.",
+            "media": {
+              "markdown": "media/walkthrough/states.md"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Herd ignores the plugin marketplace source set by a workspace.",
+      "restrictedConfigurations": [
+        "herd.marketplaceSource"
+      ]
+    }
+  },
+  "herd": {
+    "vsixRequires": [
+      "extension/dist/herd-service.cjs",
+      "extension/dist/webview/agent-view.js",
+      "extension/dist/webview/context.js"
+    ]
+  }
+}

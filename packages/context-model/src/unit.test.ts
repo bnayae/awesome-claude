@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AvailablePlugin, InstalledPlugin, PluginDetails, ScopeName, ScopeSettings } from '@fleet/claude-cli';
+import type { AvailablePlugin, InstalledPlugin, PluginDetails, ScopeName, ScopeSettings } from '@herd/claude-cli';
 import { buildUnits, effectiveState, usageKeyFor, type Seg, type Sources, type Unit } from './unit.js';
 
 const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [] };

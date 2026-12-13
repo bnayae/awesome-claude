@@ -1,9 +1,16 @@
 # Changelog
 
-## Unreleased
+## Herd 1.0.0
 
-- Release 1.0.0: Fleet and Context publish to the Marketplace release channel, not pre-release. The v0.1.0 pre-release was never published to the Marketplace. The Fleet mod's install chip now runs `code --install-extension BnayaEshet.claude-fleet` without `--pre-release`.
-- The Fleet plugin (now 1.0.0) adds the skill `fleet:task-monitor`: a live claude.ai Artifact page for one job's tasks, with an ask card that takes answers from the page. The plugin also has an icon now (`.claude-plugin/icon.png`, 512 px).
+- Fleet, Context and the task monitor become one product, Herd. One VS Code extension, `BnayaEshet.herd` ("Herd for Claude Code"), with an Agents tab and a Context tab. One Claude plugin, `herd@awesome-claude`, with `/herd`, `/herd:context` and `/herd:monitor`.
+- Neither Fleet nor Context was published under its old name, so there is nothing to migrate on the Marketplace. Herd moves `~/.claude-fleet` to `~/.claude-herd` and copies `fleet.*` settings by itself, once. Setup offers to remove the old `fleet@fleet-local` plugin. Context favorites do not carry over.
+- Names changed: settings `herd.*`, environment variables `HERD_*` (for example `HERD_HOME`, `HERD_CLAUDE`, `HERD_PERMISSION_WAIT_MS`), packages `@herd/*`, add-on ids `herd.*`. Add-ons that depend on `BnayaEshet.claude-fleet` must depend on `BnayaEshet.herd` and import `@herd/api`.
+- A session started with `/herd:monitor` shows an **Open monitor** button in the agent view and a `Monitor: <url>` line in the `/herd` pane.
+
+## Before Herd (Fleet and Context, never published)
+
+- The planned Fleet and Context 1.0.0 release became Herd 1.0.0, above: one extension on the Marketplace release channel, not pre-release. The v0.1.0 pre-release was never published to the Marketplace. The mod's install chip runs `code --install-extension` without `--pre-release`.
+- The Fleet plugin gained the skill `fleet:task-monitor` (in Herd: `/herd:monitor`): a live claude.ai Artifact page for one job's tasks, with an ask card that takes answers from the page. The plugin also has an icon now (`.claude-plugin/icon.png`, 512 px).
 
 - M4: the Fleet mod in `claude-plugins/fleet`: `/fleet` opens the agent pane inside Claude (terminal, Desktop, VS Code chat panel), a status line with the counts, ⧉ to the VS Code editor tab, and an offer of the extension. The mod finds or starts the Fleet service itself and checks its identity (challenge proof).
 - Service: `GET /snapshot` for pull clients.

@@ -1,5 +1,5 @@
 {
-  "name": "@fleet/webview-agent-view",
+  "name": "@herd/webview-agent-view",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
     "build": "vite build"
   },
   "dependencies": {
-    "@fleet/model": "workspace:*",
+    "@herd/model": "workspace:*",
     "lit": "3.3.3"
   },
   "devDependencies": {

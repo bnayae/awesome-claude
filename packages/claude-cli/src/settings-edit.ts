@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { accessSync, closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { isRecord, type JsonRecord } from '@fleet/model';
+import { isRecord, type JsonRecord } from '@herd/model';
 
 const toError = (e: unknown): Error => (e instanceof Error ? e : new Error(String(e)));
 const isMissing = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'ENOENT';

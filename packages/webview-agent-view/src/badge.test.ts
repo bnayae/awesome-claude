@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { EMPTY_FLEET, type Agent, type BadgeStats } from '@fleet/model';
+import { EMPTY_HERD, type Agent, type BadgeStats } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { AgentView } from './app.js';
 import type { Extras, ViewMessage } from './messages.js';
@@ -11,8 +11,8 @@ const a1: Agent = {
 };
 const badge: BadgeStats = { shipped: 12, successPercent: 92, streak: 4, fastestMs: 72_000, agentMs: 5_400_000 };
 const none: Extras = { actions: {}, openers: {}, avatars: {}, stats: [] };
-// Streak and Fastest come from Fleet's own badge-stat providers (spec 8), as the host sends them.
-const builtinStats = [{ id: 'fleet.streak', label: 'Streak', value: '🔥 4 days' }, { id: 'fleet.fastest', label: 'Fastest', value: '⚡ 1m 12s' }];
+// Streak and Fastest come from Herd's own badge-stat providers (spec 8), as the host sends them.
+const builtinStats = [{ id: 'herd.streak', label: 'Streak', value: '🔥 4 days' }, { id: 'herd.fastest', label: 'Fastest', value: '⚡ 1m 12s' }];
 
 let view: AgentView;
 let sent: ViewMessage[];
@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 async function show(b: BadgeStats | null, extras: Extras = { ...none, stats: builtinStats }, expanded: string[] = []): Promise<void> {
-  view.receive({ type: 'state', state: { ...EMPTY_FLEET, agents: { a1 } }, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], quietAfterMs: 25_000, badge: b, extras });
+  view.receive({ type: 'state', state: { ...EMPTY_HERD, agents: { a1 } }, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], legacyCommands: [], quietAfterMs: 25_000, badge: b, extras });
   view.receive({ type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded, collapsedRepos: [] } });
   await view.updateComplete;
 }
@@ -88,8 +88,8 @@ describe('badge card', () => {
 
 describe('add-on extras in the view', () => {
   test('an action button posts action; danger is red', async () => {
-    await show(badge, { ...none, actions: { a1: [{ id: 'x.copy', label: 'Copy id', danger: false }, { id: 'fleet.stop', label: 'Stop', danger: true }] } }, ['a1']);
-    expect(view.querySelector('[data-action="fleet.stop"]')?.classList.contains('dng')).toBe(true);
+    await show(badge, { ...none, actions: { a1: [{ id: 'x.copy', label: 'Copy id', danger: false }, { id: 'herd.stop', label: 'Stop', danger: true }] } }, ['a1']);
+    expect(view.querySelector('[data-action="herd.stop"]')?.classList.contains('dng')).toBe(true);
     click('[data-action="x.copy"]');
     expect(sent).toContainEqual({ type: 'action', agentId: 'a1', actionId: 'x.copy' });
   });
@@ -110,21 +110,21 @@ describe('add-on extras in the view', () => {
 describe('built-in actions through the registry (follow-up)', () => {
   const actions = { a1: [
     { id: 'x.copy', label: 'Copy id', danger: false },
-    { id: 'fleet.stop', label: 'Stop', danger: true },
-    { id: 'fleet.openChat', label: 'Open chat', danger: false },
-    { id: 'fleet.pin', label: 'Pin', danger: false },
+    { id: 'herd.stop', label: 'Stop', danger: true },
+    { id: 'herd.openChat', label: 'Open chat', danger: false },
+    { id: 'herd.pin', label: 'Pin', danger: false },
   ] };
 
   test('Pin, Open chat, Stop come first, in the spec order, then add-ons', async () => {
     await show(badge, { ...none, actions }, ['a1']);
-    expect([...view.querySelectorAll('.rib[data-id="a1"] [data-action]')].map((b) => b.getAttribute('data-action'))).toEqual(['fleet.pin', 'fleet.openChat', 'fleet.stop', 'x.copy']);
+    expect([...view.querySelectorAll('.rib[data-id="a1"] [data-action]')].map((b) => b.getAttribute('data-action'))).toEqual(['herd.pin', 'herd.openChat', 'herd.stop', 'x.copy']);
   });
 
   test('Pin is labelled Unpin when pinned', async () => {
-    view.receive({ type: 'state', state: { ...EMPTY_FLEET, agents: { a1 } }, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], quietAfterMs: 25_000, badge, extras: { ...none, actions } });
+    view.receive({ type: 'state', state: { ...EMPTY_HERD, agents: { a1 } }, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], legacyCommands: [], quietAfterMs: 25_000, badge, extras: { ...none, actions } });
     view.receive({ type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: ['a1'], expanded: [], collapsedRepos: [] } });
     await view.updateComplete;
-    expect(text('[data-action="fleet.pin"]')).toBe('Unpin');
+    expect(text('[data-action="herd.pin"]')).toBe('Unpin');
   });
 
   test('toggle-pin from the host toggles the pin and stores it', async () => {

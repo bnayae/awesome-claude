@@ -17,7 +17,7 @@
       "path": "packages/git"
     },
     {
-      "path": "packages/fleet-service"
+      "path": "packages/herd-service"
     },
     {
       "path": "packages/webview-agent-view"
@@ -26,13 +26,10 @@
       "path": "packages/webview-context"
     },
     {
-      "path": "claude-plugins/fleet-tests"
+      "path": "claude-plugins/herd-tests"
     },
     {
-      "path": "extensions/claude-fleet"
-    },
-    {
-      "path": "extensions/claude-context"
+      "path": "extensions/herd"
     },
     {
       "path": "scripts"

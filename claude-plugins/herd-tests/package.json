@@ -1,0 +1,10 @@
+{
+  "name": "@herd/claude-plugin-herd-tests",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Vitest tests for the herd Claude plugin (kept outside the plugin: `claude plugin test` loads every *.test.ts inside it).",
+  "devDependencies": {
+    "@herd/herd-service": "workspace:*"
+  }
+}

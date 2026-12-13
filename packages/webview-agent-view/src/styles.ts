@@ -11,7 +11,7 @@ export const STYLES = `
   --focus: var(--vscode-focusBorder, #3794ff); --mono: var(--vscode-editor-font-family, Menlo, Consolas, monospace); }
 * { box-sizing:border-box; }
 body { margin:0; padding:0; background: var(--vscode-editor-background, #1e1e1e); color:var(--txt); font: var(--vscode-font-size, 13px)/1.45 var(--vscode-font-family, -apple-system, "Segoe UI", sans-serif); overflow:hidden; }
-fleet-agent-view { display:flex; flex-direction:column; height:100vh; }
+herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .view { display:flex; flex-direction:column; min-height:0; flex:1; outline:none; position:relative; }
 .vh { display:flex; align-items:center; gap:6px; padding:6px 10px; border-bottom:1px solid var(--line); flex:none; flex-wrap:wrap; }
 .vh .title { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); margin-right:4px; }

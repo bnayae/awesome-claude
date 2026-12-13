@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { Unit, Usage } from '@fleet/context-model';
+import type { Unit, Usage } from '@herd/context-model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { CatalogView } from './app.js';
 import type { FromWebview, ToWebview } from './messages.js';
@@ -133,8 +133,8 @@ describe('catalog view', () => {
     await show(dataMsg());
     await click('.sortb');
     expect(qa('.sortmenu .opt').map((o) => o.getAttribute('data-sort'))).toEqual(['best', 'az', 'popularity', 'most-used', 'cost', 'least-used', 'recent']);
-    expect(text('.sortmenu [data-sort="most-used"]')).toBe('Most used needs Fleet or an import');
-    expect(text('.sortmenu [data-sort="least-used"]')).toBe('Least used needs Fleet or an import');
+    expect(text('.sortmenu [data-sort="most-used"]')).toBe('Most used needs Herd or an import');
+    expect(text('.sortmenu [data-sort="least-used"]')).toBe('Least used needs Herd or an import');
     expect(text('.sortmenu [data-sort="recent"]')).toBe('Recently added or updated');
     await click('.sortmenu [data-sort="cost"]');
     expect(lastUi()?.ui.sort).toBe('cost');
@@ -347,7 +347,7 @@ describe('catalog view', () => {
     await click('[data-chip="state:not-installed"]');
     await click('.l1');
     expect(text('.detail')).toContain('Parts are listed after install.');
-    expect(text('.detail .usage')).toBe('Usage: needs Fleet or an import');
+    expect(text('.detail .usage')).toBe('Usage: needs Herd or an import');
   });
 
   test('busy rows disable their segments', async () => {

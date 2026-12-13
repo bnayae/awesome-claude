@@ -1,4 +1,4 @@
-import { isRecord, num, str, type PolledAgent } from '@fleet/model';
+import { isRecord, num, str, type PolledAgent } from '@herd/model';
 import { claudeJson, type Exec } from './run.js';
 
 /** Parses `claude agents --json --all`. Rows with missing fields are dropped. */

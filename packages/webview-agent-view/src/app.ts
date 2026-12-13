@@ -1,4 +1,4 @@
-import { avatarFor, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatElapsed, type BadgeStats, ORDERS, type Avatar, type FleetState, type RibbonModel, type ViewModel } from '@fleet/model';
+import { avatarFor, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatElapsed, type BadgeStats, ORDERS, type Avatar, type HerdState, type RibbonModel, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
@@ -33,8 +33,8 @@ function cssom(styles: Readonly<Record<string, string>>): DirectiveResult {
   return ref(apply);
 }
 
-/** Spec 6.4 Actions order: Pin, Open chat, Stop (Fleet's own, from the registry), then add-on actions. */
-const BUILTIN_ACTION_ORDER: readonly string[] = ['fleet.pin', 'fleet.openChat', 'fleet.stop'];
+/** Spec 6.4 Actions order: Pin, Open chat, Stop (Herd's own, from the registry), then add-on actions. */
+const BUILTIN_ACTION_ORDER: readonly string[] = ['herd.pin', 'herd.openChat', 'herd.stop'];
 function orderedActions<T extends { readonly id: string }>(actions: readonly T[]): T[] {
   const rank = (id: string): number => {
     const i = BUILTIN_ACTION_ORDER.indexOf(id);
@@ -59,11 +59,12 @@ export class AgentView extends LitElement {
   /** Sends a message to the extension. Set by `main.ts` (or a test). */
   post: (message: ViewMessage) => void = () => undefined;
 
-  private fleet: FleetState | undefined;
+  private herd: HerdState | undefined;
   private setup: SetupState | null = null;
   private setupHiddenAt: SetupState | null = null;
   private readyAcknowledged = false;
   private setupCommands: readonly string[] = [];
+  private legacyCommands: readonly string[] = [];
   private cardOpen = false;
   private quietAfterMs = DEFAULT_STATE_SETTINGS.quietAfterMs;
   private connected = true;
@@ -100,7 +101,7 @@ export class AgentView extends LitElement {
     if (message === null) return;
     switch (message.type) {
       case 'state':
-        this.fleet = message.state;
+        this.herd = message.state;
         this.setup = message.setup;
         this.connected = message.connected;
         this.answerFromView = message.answerFromView;
@@ -108,6 +109,7 @@ export class AgentView extends LitElement {
         this.setupHiddenAt = message.setupHiddenAt;
         this.readyAcknowledged = message.readyAcknowledged;
         this.setupCommands = message.setupCommands;
+        this.legacyCommands = message.legacyCommands;
         this.quietAfterMs = message.quietAfterMs;
         this.badge = message.badge;
         this.extras = message.extras;
@@ -167,7 +169,7 @@ export class AgentView extends LitElement {
   /** Prompts for sessions that no longer wait are gone (answered elsewhere, timed out, or ended). */
   private dropStalePermissions(): void {
     for (const [id, p] of this.permissions) {
-      if (this.fleet?.agents[p.sessionId]?.question === undefined) this.permissions.delete(id);
+      if (this.herd?.agents[p.sessionId]?.question === undefined) this.permissions.delete(id);
     }
   }
 
@@ -214,7 +216,7 @@ export class AgentView extends LitElement {
         break;
       case 'allow':
       case 'deny': {
-        const agent = focused === undefined ? undefined : this.fleet?.agents[focused];
+        const agent = focused === undefined ? undefined : this.herd?.agents[focused];
         if (agent !== undefined) this.answer(agent.sessionId, action);
         break;
       }
@@ -255,17 +257,17 @@ export class AgentView extends LitElement {
   }
 
   protected override render(): TemplateResult {
-    const view = this.fleet === undefined ? undefined : buildView(this.fleet, { ...this.ui, pinned: new Set(this.ui.pinned), settings: { ...DEFAULT_STATE_SETTINGS, quietAfterMs: this.quietAfterMs } }, this.nowMs);
+    const view = this.herd === undefined ? undefined : buildView(this.herd, { ...this.ui, pinned: new Set(this.ui.pinned), settings: { ...DEFAULT_STATE_SETTINGS, quietAfterMs: this.quietAfterMs } }, this.nowMs);
     this.order = view === undefined ? [] : view.groups.flatMap((g) => (this.ui.collapsedRepos.includes(g.repo) ? [] : g.ribbons.map((r) => r.agent.id)));
     return html`<div class="view ${this.motion ? 'motion' : ''}" tabindex="0">
       ${this.header()} ${this.filterOpen || this.ui.filter !== '' ? this.filterBox() : nothing}
       <div class="vl ${this.connected ? '' : 'stale'}">
-        ${this.connected ? nothing : html`<div class="offline">Fleet service not connected. Retrying…</div>`}
+        ${this.connected ? nothing : html`<div class="offline">Herd service not connected. Retrying…</div>`}
         ${this.cardOpen && this.setup !== null
-          ? setupCard(this.setup, this.setupCommands, () => { this.post({ type: 'setup-install' }); }, () => { this.cardOpen = false; this.requestUpdate(); })
+          ? setupCard(this.setup, this.setupCommands, this.legacyCommands, () => { this.post({ type: 'setup-install' }); }, () => { this.post({ type: 'setup-remove-legacy' }); }, () => { this.cardOpen = false; this.requestUpdate(); })
           : nothing}
         ${this.note()}
-        ${view === undefined ? html`<div class="empty">Waiting for the Fleet service…</div>` : this.list(view)}
+        ${view === undefined ? html`<div class="empty">Waiting for the Herd service…</div>` : this.list(view)}
       </div>
       ${this.historyOpen ? this.history() : nothing} ${this.badgeCard()} ${view === undefined ? nothing : this.footer(view)}
     </div>`;
@@ -304,14 +306,14 @@ export class AgentView extends LitElement {
   private chip(): TemplateResult | typeof nothing {
     const setup = this.setup;
     if (setup === null || !this.setupShown()) return nothing;
-    if (readyCount(setup) === 3 && this.readyAcknowledged) return nothing;
-    return html`<button class="chip" title="Fleet setup" @click=${() => { this.cardOpen = !this.cardOpen; this.requestUpdate(); }}>${chipLabel(setup)}</button>`;
+    if (readyCount(setup) === 3 && !setup.legacy && this.readyAcknowledged) return nothing;
+    return html`<button class="chip" title="Herd setup" @click=${() => { this.cardOpen = !this.cardOpen; this.requestUpdate(); }}>${chipLabel(setup)}</button>`;
   }
 
   /** The missing-parts line (spec 5.5 step 3), in the user's own numbers. */
   private note(): TemplateResult | typeof nothing {
     if (this.setup === null || this.setup.reporter === 'ready' || this.setup.reporter === 'unknown' || !this.setupShown()) return nothing;
-    const polled = Object.values(this.fleet?.sources ?? {}).filter((s) => s === 'poll').length;
+    const polled = Object.values(this.herd?.sources ?? {}).filter((s) => s === 'poll').length;
     return html`<div class="note">
       <span>Showing ${polled} ${polled === 1 ? 'session' : 'sessions'} from claude agents. Install the Claude plugin for live status of every session.</span>
       <span class="sp"></span>
@@ -421,8 +423,9 @@ export class AgentView extends LitElement {
         <b>Actions</b>
         <span class="acts" ${cssom({ 'margin-top': '0' })}>
           ${orderedActions(this.extras.actions[a.id] ?? []).map(
-            (x) => html`<button class="btn ${x.danger ? 'dng' : ''}" data-action=${x.id} @click=${() => { this.post({ type: 'action', agentId: a.id, actionId: x.id }); }}>${x.id === 'fleet.pin' && r.pinned ? 'Unpin' : x.label}</button>`,
+            (x) => html`<button class="btn ${x.danger ? 'dng' : ''}" data-action=${x.id} @click=${() => { this.post({ type: 'action', agentId: a.id, actionId: x.id }); }}>${x.id === 'herd.pin' && r.pinned ? 'Unpin' : x.label}</button>`,
           )}
+          ${a.monitorUrl === undefined ? nothing : html`<button class="btn" data-act="open-monitor" @click=${() => { this.post({ type: 'open-monitor', agentId: a.id }); }}>Open monitor</button>`}
           ${(this.extras.openers[a.id] ?? []).map((o) => html`<button class="btn" data-opener=${o.id} @click=${() => { this.post({ type: 'open-with', agentId: a.id, openerId: o.id }); }}>Open in ${o.label}</button>`)}
         </span>
       </div>
@@ -445,9 +448,9 @@ export class AgentView extends LitElement {
       <h4>Today</h4>
       <div class="card-stats">
         ${cell('Shipped', String(b.shipped))} ${cell('Success', b.successPercent === null ? '–' : `${String(b.successPercent)}%`)}
-        ${this.extras.stats.filter((x) => x.id.startsWith('fleet.')).map((x) => cell(x.label, x.value))}
+        ${this.extras.stats.filter((x) => x.id.startsWith('herd.')).map((x) => cell(x.label, x.value))}
         ${cell('Agent time', formatElapsed(b.agentMs))} ${b.tokens === undefined ? nothing : cell('Tokens', b.tokens.toLocaleString())}
-        ${this.extras.stats.filter((x) => !x.id.startsWith('fleet.')).map((x) => cell(x.label, x.value))}
+        ${this.extras.stats.filter((x) => !x.id.startsWith('herd.')).map((x) => cell(x.label, x.value))}
       </div>
       <div class="md">${md}</div>
       <button class="btn pri" data-act="copy-badge" @click=${() => { this.post({ type: 'copy', text: md }); }}>Copy badge as Markdown</button>
@@ -471,7 +474,7 @@ export class AgentView extends LitElement {
   }
 
   private history(): TemplateResult {
-    const list = this.fleet?.history ?? [];
+    const list = this.herd?.history ?? [];
     return html`<div class="histp">
       ${list.length === 0 ? html`<div class="empty">Nothing finished yet today.</div>` : nothing}
       ${list.map((a) => {
@@ -486,4 +489,4 @@ export class AgentView extends LitElement {
   }
 }
 
-if (customElements.get('fleet-agent-view') === undefined) customElements.define('fleet-agent-view', AgentView);
+if (customElements.get('herd-agent-view') === undefined) customElements.define('herd-agent-view', AgentView);
