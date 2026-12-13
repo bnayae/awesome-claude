@@ -21,7 +21,7 @@ function stateFrom(values: Record<string, unknown>) {
   return (_: unknown, e: { key: string }) => ({ value: { value: values[e.key], version: e.key in values ? 1 : 0 } })
 }
 
-for (const surface of ['terminal', 'desktop'] as const) {
+for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
   test(`${surface}: the strip shows the waiting agent and the badge line`, async ($, on) => {
     on('state.get', stateFrom({
       connection: { status: 'ok' },
@@ -29,7 +29,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     }))
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Text', text: /Allow Bash: rm -rf dist\?/ }))?.text).toMatch(/Fix login · api/)
-    expect((await ui.find({ type: 'Text', text: /^agents \|/ }))?.text).toBe('agents | 2 running | 1 shipped | 2 ✕')
+    // The footer is the tab's badge: one coloured segment per figure.
+    for (const part of [' agents ', ' 2 running ', ' 1 shipped ', ' 2 ✕ ']) expect(await ui.find({ type: 'Text', text: part })).toBeTruthy()
     await ui.unmount()
   })
 
@@ -73,6 +74,44 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(writes['ui']).toMatchObject({ value: { order: 'near' } })
     await ui.press({ key: 'rib:Docs' })
     expect(writes['ui']).toMatchObject({ value: { expanded: ['Docs'] } })
+    await ui.unmount()
+  })
+
+  test(`${surface}: ribbons sit under a heading per repository, with its letter badge and counts`, async ($, on) => {
+    on('state.get', stateFrom({
+      connection: { status: 'ok' },
+      snapshot: snapshot([agent('Docs'), agent('Site', { repo: { name: 'web', root: '/r/web' }, place: { kind: 'branch', name: 'main', path: '/r/web' } })]),
+    }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: ' api ' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: ' web ' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: ' W ' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'Edit: a.ts' })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: the switches set mode and grouping, and a heading folds its repository`, async ($, on) => {
+    const writes: Record<string, unknown> = {}
+    const store: Record<string, { value: unknown; version: number }> = {
+      ui: { value: { shape: 'ui-1', value: { order: 'needs', expanded: [] } }, version: 1 },
+      connection: { value: { status: 'ok' }, version: 1 },
+      snapshot: { value: snapshot([agent('Docs')]), version: 1 },
+    }
+    on('state.get', (_, e) => ({ value: store[e.key] ?? { value: undefined, version: 0 } }))
+    on('state.set', (_, e) => {
+      const version = (store[e.key]?.version ?? 0) + 1
+      store[e.key] = { value: e.value, version }
+      writes[e.key] = e.value
+      return { value: { isSet: true, version } }
+    })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'mode:agents' })
+    expect(writes['ui']).toMatchObject({ value: { mode: 'agents' } })
+    await ui.press({ key: 'group:flat' })
+    expect(writes['ui']).toMatchObject({ value: { mode: 'agents', grouping: 'flat' } })
+    await ui.press({ key: 'group:repo' })
+    await ui.press({ key: 'grp:api' })
+    expect(writes['ui']).toMatchObject({ value: { collapsed: ['api'] } })
     await ui.unmount()
   })
 }

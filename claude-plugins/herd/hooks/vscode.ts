@@ -1,4 +1,4 @@
-// VS Code from inside Claude (spec 5.3, 5.5 second entry point): ⧉ opens the editor tab when the
+// VS Code from inside Claude (spec 5.3, 5.5 second entry point): ⧉ opens the agent view when the
 // extension is there; when VS Code is there without it, the pane offers it. Nothing runs without a press.
 import type { EngineInterface } from 'claude-code'
 
@@ -23,7 +23,7 @@ export async function detectVsCode($: EngineInterface): Promise<HerdVsCode> {
   return { checked: true, code: true, extension: list.ok && list.stdout.split(/\r?\n/).some((l) => l.trim().toLowerCase() === EXTENSION_ID.toLowerCase()) }
 }
 
-/** ⧉: the agent view in a VS Code editor tab (spike S5). Never an anthropic.claude-code URI with prompt=. */
+/** ⧉: the agent view in VS Code (spike S5): its sidebar from Herd 1.1, an editor tab before. Never an anthropic.claude-code URI with prompt=. */
 export async function openEditorTab($: EngineInterface): Promise<void> {
   const r = await code($, ['--open-url', AGENTS_URL])
   if (!r.ok) $.ui.toast(`Could not open VS Code: ${r.stderr.trim() || 'no answer'}`)

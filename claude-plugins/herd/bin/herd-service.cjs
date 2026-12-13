@@ -4036,6 +4036,18 @@ function pruneStale(state, now, alive) {
   return next;
 }
 
+// ../model/src/view.ts
+var WINDOWS = [
+  { id: "5m", label: "5m", ms: 5 * 6e4 },
+  { id: "15m", label: "15m", ms: 15 * 6e4 },
+  { id: "1h", label: "1h", ms: 36e5 },
+  { id: "4h", label: "4h", ms: 4 * 36e5 },
+  { id: "24h", label: "24h", ms: 24 * 36e5 },
+  { id: "7d", label: "7d", ms: 7 * 24 * 36e5 },
+  { id: "all", label: "Any time", ms: void 0 }
+];
+var TONE_TO_MS = 4 * 36e5;
+
 // ../model/src/parse-agent.ts
 function parseAgent(value) {
   if (!isRecord(value)) return null;

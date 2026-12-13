@@ -372,6 +372,37 @@ var ORDERS = [
   { id: "started", label: "Started first" },
   { id: "active", label: "Latest activity" }
 ];
+var WINDOWS = [
+  { id: "5m", label: "5m", ms: 5 * 6e4 },
+  { id: "15m", label: "15m", ms: 15 * 6e4 },
+  { id: "1h", label: "1h", ms: 36e5 },
+  { id: "4h", label: "4h", ms: 4 * 36e5 },
+  { id: "24h", label: "24h", ms: 24 * 36e5 },
+  { id: "7d", label: "7d", ms: 7 * 24 * 36e5 },
+  { id: "all", label: "Any time", ms: void 0 }
+];
+function activityAt(agent) {
+  return agent.waitingSince === void 0 ? agent.lastStepAt : Math.max(agent.lastStepAt, agent.waitingSince);
+}
+function formatAge(ms) {
+  const total = Math.max(0, Math.floor(ms / 1e3));
+  const parts = [
+    [Math.floor(total / 86400), "d"],
+    [Math.floor(total % 86400 / 3600), "h"],
+    [Math.floor(total % 3600 / 60), "m"],
+    [total % 60, "s"]
+  ];
+  const first = parts.findIndex(([n]) => n > 0);
+  if (first === -1) return "0s";
+  return parts.slice(first, first + 3).filter(([n]) => n > 0).map(([n, u]) => `${String(n)}${u}`).join(" ");
+}
+var TONE_FROM_MS = 6e4;
+var TONE_TO_MS = 4 * 36e5;
+function ageTone(ms) {
+  if (ms < TONE_FROM_MS) return 0;
+  const t = Math.log(ms / TONE_FROM_MS) / Math.log(TONE_TO_MS / TONE_FROM_MS);
+  return t >= 1 ? 3 : t < 0.5 ? 1 : 2;
+}
 var SHIPPED_LINGER_MS = 4e3;
 var FAILED_LINGER_MS = 6e4;
 var AVATARS = {
@@ -405,15 +436,12 @@ function formatElapsed(ms) {
   if (m > 0) return `${String(m)}m ${pad(s)}s`;
   return `${String(s)}s`;
 }
-function seconds(ms) {
-  return `${String(Math.max(0, Math.floor(ms / 1e3)))}s`;
-}
 function nowText(agent, state, nowMs) {
   switch (state) {
     case "needs-you":
-      return `Waiting ${seconds(nowMs - (agent.waitingSince ?? agent.lastStepAt))} \xB7 ${agent.question ?? "Claude is waiting for you"}`;
+      return `Waiting ${formatAge(nowMs - (agent.waitingSince ?? agent.lastStepAt))} \xB7 ${agent.question ?? "Claude is waiting for you"}`;
     case "quiet": {
-      const quiet = `no step for ${seconds(nowMs - agent.lastStepAt)}`;
+      const quiet = formatAge(nowMs - agent.lastStepAt);
       return agent.currentStep === void 0 ? quiet : `${agent.currentStep} \xB7 ${quiet}`;
     }
     case "shipped":
@@ -473,11 +501,18 @@ function buildView(state, options, nowMs) {
       subagents
     };
   };
-  const query = options.filter.trim().toLowerCase();
+  const words = options.filter.trim().toLowerCase().split(/\s+/).filter((w) => w !== "");
   const matches = (agent) => {
-    if (query === "") return true;
-    const fields = [agent.name, agent.repo.name, agent.currentStep ?? "", sessionName(agent.sessionId) ?? ""];
-    return fields.some((f) => f.toLowerCase().includes(query));
+    if (words.length === 0) return true;
+    const hay = [agent.name, agent.repo.name, agent.place.name, agent.currentStep ?? "", agent.question ?? "", sessionName(agent.sessionId) ?? ""].join("\n").toLowerCase();
+    return words.every((w) => hay.includes(w));
+  };
+  const archivedEntries = options.archived ?? {};
+  const isArchived = (agent) => {
+    const entry = archivedEntries[agent.sessionId];
+    if (entry === void 0) return false;
+    const latest = Math.max(...all.filter((a) => a.sessionId === agent.sessionId).map(activityAt));
+    return latest <= entry.activityAt;
   };
   let ribbons;
   if (options.mode === "sessions") {
@@ -486,7 +521,16 @@ function buildView(state, options, nowMs) {
     ribbons = all.map((a) => ribbon(a));
   }
   ribbons = ribbons.filter((r) => matches(r.agent) || r.subagents.some((sub) => matches(sub.agent))).sort(sort);
-  const live = running.map((a) => deriveState(a, nowMs, settings));
+  const archived = ribbons.filter((r) => isArchived(r.agent)).sort((a, b) => (archivedEntries[b.agent.sessionId]?.at ?? 0) - (archivedEntries[a.agent.sessionId]?.at ?? 0));
+  ribbons = ribbons.filter((r) => !isArchived(r.agent));
+  const windowMs = options.activeWithinMs;
+  const latestOf = (r) => Math.max(activityAt(r.agent), ...r.subagents.map((x) => activityAt(x.agent)));
+  const inWindow = (r) => windowMs === void 0 || r.state === "needs-you" || r.subagents.some((x) => x.state === "needs-you") || nowMs - latestOf(r) <= windowMs;
+  const before = ribbons.length;
+  ribbons = ribbons.filter(inWindow);
+  const hidden = before - ribbons.length;
+  const open = running.filter((a) => !isArchived(a));
+  const live = open.map((a) => deriveState(a, nowMs, settings));
   const runningCount = (states) => states.filter((s) => s !== "shipped" && s !== "failed").length;
   const needsCount = (states) => states.filter((s) => s === "needs-you").length;
   let groups;
@@ -496,21 +540,23 @@ function buildView(state, options, nowMs) {
     const byRepo = /* @__PURE__ */ new Map();
     for (const r of ribbons) byRepo.set(r.agent.repo.name, [...byRepo.get(r.agent.repo.name) ?? [], r]);
     groups = [...byRepo.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([repo, list]) => {
-      const states = running.filter((a) => a.repo.name === repo).map((a) => deriveState(a, nowMs, settings));
+      const states = open.filter((a) => a.repo.name === repo).map((a) => deriveState(a, nowMs, settings));
       return { repo, root: list[0]?.agent.repo.root ?? "", ribbons: list, running: runningCount(states), needsYou: needsCount(states) };
     });
   }
   const ended = state.today.shipped + state.today.failed;
   return {
     groups,
-    needsYou: running.filter((a) => deriveState(a, nowMs, settings) === "needs-you").map((a) => ribbon(a)).sort(compare("started")),
+    needsYou: open.filter((a) => deriveState(a, nowMs, settings) === "needs-you").map((a) => ribbon(a)).sort(compare("started")),
     counts: {
       running: runningCount(live),
       needsYou: needsCount(live),
       shipped: state.today.shipped,
       failed: state.today.failed,
       successPercent: ended === 0 ? null : Math.round(state.today.shipped / ended * 100)
-    }
+    },
+    hidden,
+    archived
   };
 }
 
@@ -571,11 +617,11 @@ function modView(snapshot, ui, nowMs) {
   if (protocol < MIN_PROTOCOL) return { error: "the running Herd service is too old" };
   const state = snapshot["state"];
   if (!isHerdState(state)) return { error: "the Herd service sent data this mod cannot read" };
-  const view = buildView(state, { mode: "sessions", grouping: "flat", order: ui.order, filter: "", pinned: /* @__PURE__ */ new Set() }, nowMs);
+  const view = buildView(state, { mode: ui.mode ?? "sessions", grouping: ui.grouping ?? "repo", order: ui.order, filter: "", pinned: /* @__PURE__ */ new Set() }, nowMs);
   const badge = badgeStats(state, parseDays(snapshot["days"]), nowMs, "calendar");
   const c = view.counts;
   const badgeLine = `agents | ${String(c.running)} running | ${String(c.shipped)} shipped${c.failed > 0 ? ` | ${String(c.failed)} \u2715` : ""}`;
-  return { needsYou: view.needsYou, ribbons: view.groups.flatMap((g) => g.ribbons), counts: c, badge, badgeLine };
+  return { needsYou: view.needsYou, ribbons: view.groups.flatMap((g) => g.ribbons), groups: view.groups, counts: c, badge, badgeLine };
 }
 
 // ../../packages/model/src/usage.ts
@@ -639,7 +685,10 @@ export {
   EMPTY_HERD,
   ORDERS,
   USAGE_KEEP_DAYS,
+  WINDOWS,
+  activityAt,
   addUsage,
+  ageTone,
   applyAgentsPoll,
   applyHookEvent,
   applyMonitorLink,
@@ -650,6 +699,7 @@ export {
   buildView,
   dayKey,
   deriveState,
+  formatAge,
   formatElapsed,
   isHerdState,
   isMonitorUrl,

@@ -6,6 +6,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { HerdConnection } from '../types'
 import { askToStop, fetchSnapshot, readServiceInfo, startService, verify, type Verdict } from './connection'
 import { modView } from './lib/herd-view.js'
+import { registerMonitorBand } from './monitor-band'
 import { paneEnabled, registerPane, startPane } from './pane'
 import { detectVsCode } from './vscode'
 import { STARTING, UNCHECKED } from './defaults'
@@ -117,4 +118,6 @@ export const register: Register = (on, options) => {
     return next(e)
   })
   registerPane(on, options)
+  // The task monitor's row above the prompt: drawn only while this session has a monitor page.
+  registerMonitorBand(on)
 }

@@ -28,7 +28,7 @@ Type `/herd` to open the pane. It never opens by itself. It works in the termina
 - **⇅** changes the order: needs you first, near done first, started first, latest activity.
 - **Badge line** at the bottom: `agents | N running | N shipped | N ✕`.
 - **Status line**: `✻ 3 running · ? 1`, even while the pane is closed.
-- **⧉** opens the full agent view in a VS Code editor tab, when VS Code and the Herd extension are installed. When VS Code is installed without the extension, the pane shows how to get it. Nothing installs without your press.
+- **⧉** opens the full agent view in VS Code (in the Herd sidebar), when VS Code and the Herd extension are installed. When VS Code is installed without the extension, the pane shows how to get it. Nothing installs without your press.
 
 The plugin starts the local Herd service itself when none runs, so the pane works with VS Code closed. It reads `~/.claude-herd/service.json` and asks the service for its state every 2 seconds once you have opened the pane in a session (every 10 seconds before that). If the service cannot start, the pane says why, for example when `node` is not on the PATH Claude Code sees. It answers no permission prompts.
 
@@ -38,7 +38,7 @@ Set the plugin option **Agent pane** to off (in `/config`, or `pluginConfigs.her
 
 ## Watch one job in detail: the monitor skill
 
-The pane gives one line per agent. To follow one long job task by task, ask Claude for a task monitor ("track this plan on a live progress page"). The `herd:monitor` skill then publishes a private claude.ai Artifact page and keeps it current:
+The pane is drawn like the agent view in VS Code: Sessions or Agents, By repo or Flat, the order, the needs-you strip, a heading per repository and one line per agent. To follow one long job task by task, ask Claude for a task monitor ("track this plan on a live progress page"). The `herd:monitor` skill then publishes a private claude.ai Artifact page and keeps it current:
 
 - **Every task as a row**, grouped by plan, with its status (pending, running, in review, fixing, blocked, done, skipped), a one-line note such as a commit or a failing test, and when it last changed.
 - **A progress meter** with counts per status, and "Collapse done tasks" (saved per viewer).
@@ -52,7 +52,7 @@ Pick the view that fits:
 | All agents in a VS Code editor tab | ⧉, with the Herd extension |
 | One job's tasks in detail, answerable from a browser or your phone | `/herd:monitor`, or ask for a task monitor |
 
-A session started with `/herd:monitor` is linked to its page: the agent view shows an **Open monitor** button, and the `/herd` pane shows a `Monitor: <url>` line.
+A session started with `/herd:monitor` is linked to its page: the agent view offers **Monitor in browser** in the row's Open menu, the `/herd` pane shows a `Monitor: <url>` line, and in that session Claude shows a row above the prompt, next to the model and the status line: `◉ Task monitor ▰▰▰▱▱ 3/5 tasks · Open monitor ↗`, with `? waiting for you` only while a question is open.
 
 The page starts private to you, and only you (and people you give edit access) can answer its ask card. Claude treats an answer as data, never as a command to run. The skill needs Claude Code signed in to claude.ai, because Artifacts and their data live there.
 

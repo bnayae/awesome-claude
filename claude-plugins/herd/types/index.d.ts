@@ -1,7 +1,15 @@
 // The Herd mod's state contract (spec 5.3): values the pane draws from, kept by the host per session.
 
 export type HerdConnection = { readonly status: 'ok' | 'starting' | 'down'; readonly reason?: string };
-export type HerdModUi = { readonly order: 'needs' | 'near' | 'started' | 'active'; readonly expanded: readonly string[] };
+export type HerdModUi = {
+  readonly order: 'needs' | 'near' | 'started' | 'active';
+  readonly expanded: readonly string[];
+  /** As in the agent tab. Optional: a value stored by an older mod has none, and reads as the default. */
+  readonly mode?: 'sessions' | 'agents';
+  readonly grouping?: 'repo' | 'flat';
+  /** Repository groups folded shut, by repo name. */
+  readonly collapsed?: readonly string[];
+};
 export type HerdVsCode = { readonly checked: boolean; readonly code: boolean; readonly extension: boolean };
 
 declare module 'claude-code' {
