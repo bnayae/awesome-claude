@@ -1,5 +1,10 @@
 # Changelog
 
+## Herd 1.1.1 (extension) and Claude plugin 1.1.2
+
+- Claude plugin: the status line shows this session's own tasks (share done, done, in progress, pending) instead of every session's running count. Nothing shows while the session has no tasks.
+- Extension: the status bar no longer counts archived sessions.
+
 ## Claude plugin 1.1.1
 
 - The task monitor shows a blocked task with no open question in a read-only "Needs you" card, so it never waits unseen. Claude keeps checking for an answer typed on the page while a question is open, instead of giving up. The extension is unchanged (still 1.1.0).

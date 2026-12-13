@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- The status bar no longer counts archived sessions, and recounts as soon as one is archived or restored.
+
 ## 1.1.0
 
 - The agent view now lives in its own sidebar, with a Herd icon in the activity bar. **Herd: Open agents**, the status bar and the `/agents` link open it there.
