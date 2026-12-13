@@ -15,7 +15,7 @@ function agent(id: string, over: Partial<Agent> = {}): Agent {
 function herd(agents: Agent[], extra: Partial<HerdState> = {}): HerdState {
   return { ...EMPTY_HERD, agents: Object.fromEntries(agents.map((a) => [a.id, a])), sources: Object.fromEntries(agents.map((a) => [a.id, 'hook' as const])), ...extra };
 }
-const stateMsg = (state: HerdState, over: Partial<Extract<HostMessage, { type: 'state' }>> = {}): HostMessage => ({ type: 'state', state, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], legacyCommands: [], quietAfterMs: 25_000, badge: null, extras: { actions: {}, openers: {}, avatars: {}, stats: [] }, ...over });
+const stateMsg = (state: HerdState, over: Partial<Extract<HostMessage, { type: 'state' }>> = {}): HostMessage => ({ type: 'state', state, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], legacyCommands: [], quietAfterMs: 25_000, badge: null, extras: { actions: {}, openers: {}, avatars: {}, stats: [] }, archived: {}, ...over });
 
 let view: AgentView;
 let sent: ViewMessage[];
@@ -46,6 +46,7 @@ function click(sel: string): void {
 }
 const text = (sel: string): string => (q(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
+const baseUi = { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded: [], collapsedRepos: [] };
 const waiting = agent('w', { question: 'Allow Bash: rm -rf dist?', waitingSince: NOW - 35_000 });
 
 describe('needs-you strip', () => {
@@ -72,19 +73,32 @@ describe('needs-you strip', () => {
 });
 
 describe('ribbons', () => {
-  test('click expands with labelled fields in the fixed order', async () => {
-    await show(stateMsg(herd([agent('a', { tasks: { done: 1, total: 4 } })])));
+  test('click expands to chips for what was reported, then the steps', async () => {
+    await show(stateMsg(herd([agent('a', { tasks: { done: 1, total: 4 }, errors: 2 })])));
     click('.rib[data-id="a"] .l1');
     await view.updateComplete;
-    expect(qa('.rib[data-id="a"] .det .row > b').map((b) => b.textContent)).toEqual(['Where', 'Progress', 'Health', 'Activity', 'Steps', 'Actions']);
+    expect(qa('.rib[data-id="a"] .det .ch').map((c) => c.getAttribute('title'))).toEqual(['Branch main', 'Tasks: 1 of 4 done', 'Tool calls', 'Errors']);
+    expect(qa('.rib[data-id="a"] .det .tl div').map((d) => d.textContent)).toEqual(['Read: a.ts', 'Edit: a.ts']);
     expect(sent.at(-1)).toMatchObject({ type: 'ui', ui: { expanded: ['a'] } });
   });
 
-  test('Stop shows where the host actions offer it (background sessions, spec 8 built-in)', async () => {
+  test('nothing reported, nothing drawn: no zero chips, no empty sparkline, no labels', async () => {
+    await show(stateMsg(herd([agent('a', { toolCalls: 0, recentSteps: [], place: { kind: 'branch', name: '', path: '/r' } })])), { type: 'ui', ui: { ...baseUi, grouping: 'repo', expanded: ['a'] } });
+    expect(qa('.rib[data-id="a"] .det .ch')).toHaveLength(0);
+    expect(qa('.rib[data-id="a"] .det .spark')).toHaveLength(0);
+    expect(qa('.rib[data-id="a"] .det .tl')).toHaveLength(0);
+    expect(text('.rib[data-id="a"] .det')).toBe('Nothing reported yet.');
+  });
+
+  test('Stop is in the Open ▾ menu where the host actions offer it (background sessions)', async () => {
     const extras = { actions: { bg: [{ id: 'herd.stop', label: 'Stop', danger: true }], in: [] }, openers: {}, avatars: {}, stats: [] };
-    await show(stateMsg(herd([agent('bg'), agent('in')], { kinds: { bg: 'background', in: 'interactive' } }), { extras }), { type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded: ['bg', 'in'], collapsedRepos: [] } });
-    expect(qa('.rib[data-id="bg"] [data-action="herd.stop"]')).toHaveLength(1);
-    expect(qa('.rib[data-id="in"] [data-action="herd.stop"]')).toHaveLength(0);
+    await show(stateMsg(herd([agent('bg'), agent('in')], { kinds: { bg: 'background', in: 'interactive' } }), { extras }));
+    click('.rib[data-id="bg"] [data-act=menu]');
+    await view.updateComplete;
+    expect(qa('.rib[data-id="bg"] .menu [data-action="herd.stop"]')).toHaveLength(1);
+    click('.rib[data-id="in"] [data-act=menu]');
+    await view.updateComplete;
+    expect(qa('.rib[data-id="in"] .menu [data-action="herd.stop"]')).toHaveLength(0);
   });
 
   test('60 agents with long names render one line each', async () => {
@@ -169,8 +183,6 @@ describe('review fixes', () => {
 
   test('typing in the filter never answers a prompt', async () => {
     await show(stateMsg(herd([waiting]), { answerFromView: true }), permission, { type: 'focus-agent', id: 'w' });
-    click('[data-act=filter]');
-    await view.updateComplete;
     const input = q('.vf input');
     if (!(input instanceof HTMLInputElement)) throw new Error('no filter input');
     key(input, 'a');
@@ -249,17 +261,116 @@ describe('review fixes', () => {
     expect(qa('.rib.s-quiet')).toHaveLength(0);
     expect(qa('.rib.s-running')).toHaveLength(1);
   });
-describe('monitor link', () => {
-  const expandedUi = (id: string): unknown => ({ type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded: [id], collapsedRepos: [] } });
-  test('an expanded ribbon with monitorUrl shows Open monitor and posts open-monitor with the agent id', async () => {
-    await show(stateMsg(herd([agent('m', { monitorUrl: 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17' })])), expandedUi('m'));
-    expect(text('[data-act=open-monitor]')).toBe('Open monitor');
-    click('[data-act=open-monitor]');
+describe('Open ▾ menu', () => {
+  const extras = (id: string) => ({ actions: { [id]: [{ id: 'herd.pin', label: 'Pin', danger: false }, { id: 'herd.openChat', label: 'Open chat', danger: false }] }, openers: { [id]: [{ id: 'herd.terminal', label: 'terminal' }] }, avatars: {}, stats: [] });
+  test('lists chat, the other openers and the monitor; a press posts and closes the menu', async () => {
+    await show(stateMsg(herd([agent('m', { monitorUrl: 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17' })]), { extras: extras('m') }));
+    click('.rib[data-id="m"] [data-act=menu]');
+    await view.updateComplete;
+    expect(qa('.menu .mi').map((b) => b.textContent.trim())).toEqual(['Open chat', 'Open in terminal', 'Monitor in browser']);
+    click('.menu [data-mi=monitor]');
+    await view.updateComplete;
     expect(sent.at(-1)).toEqual({ type: 'open-monitor', agentId: 'm' });
+    expect(q('.menu')).toBeNull();
+    click('.rib[data-id="m"] [data-act=menu]');
+    await view.updateComplete;
+    click('.menu [data-mi="opener:herd.terminal"]');
+    expect(sent.at(-1)).toEqual({ type: 'open-with', agentId: 'm', openerId: 'herd.terminal' });
   });
-  test('no monitorUrl, no button', async () => {
-    await show(stateMsg(herd([agent('m')])), expandedUi('m'));
-    expect(q('[data-act=open-monitor]')).toBeNull();
+  test('no monitor link: Monitor is disabled and says why', async () => {
+    await show(stateMsg(herd([agent('m')]), { extras: extras('m') }));
+    click('.rib[data-id="m"] [data-act=menu]');
+    await view.updateComplete;
+    const mon = q('.menu [data-mi=monitor]');
+    expect(mon instanceof HTMLButtonElement && mon.disabled).toBe(true);
+    expect(mon?.getAttribute('title')).toMatch(/No task monitor page/);
+  });
+  test('a row button does not expand the ribbon', async () => {
+    await show(stateMsg(herd([agent('m')]), { extras: extras('m') }));
+    click('.rib[data-id="m"] [data-act=pin]');
+    await view.updateComplete;
+    expect(sent.at(-1)).toMatchObject({ type: 'ui', ui: { pinned: ['m'], expanded: [] } });
+  });
+  test('the state redraw keeps the menu open; Escape closes it', async () => {
+    await show(stateMsg(herd([agent('m')]), { extras: extras('m') }));
+    click('.rib[data-id="m"] [data-act=menu]');
+    await show(stateMsg(herd([agent('m')]), { extras: extras('m'), nowMs: NOW + 1_000 }));
+    expect(q('.menu')).not.toBeNull();
+    view.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await view.updateComplete;
+    expect(q('.menu')).toBeNull();
+  });
+});
+
+describe('archive', () => {
+  test('Archive posts, shows the toast, and Undo restores', async () => {
+    await show(stateMsg(herd([agent('s')])));
+    click('.rib[data-id="s"] [data-act=archive]');
+    await view.updateComplete;
+    expect(sent.at(-1)).toEqual({ type: 'archive', sessionId: 's' });
+    expect(text('.toast')).toContain('“Session s” archived');
+    click('.toast [data-act=undo]');
+    await view.updateComplete;
+    expect(sent.at(-1)).toEqual({ type: 'restore', sessionId: 's' });
+    expect(q('.toast')).toBeNull();
+  });
+  test('the archive icon is never a ✓, and says what it does on hover', async () => {
+    await show(stateMsg(herd([agent('s')])));
+    const b = q('.rib[data-id="s"] [data-act=archive]');
+    expect(b?.textContent.trim()).toBe('');
+    expect(b?.getAttribute('title')).toBe('Archive · keeps it under Archived');
+  });
+  test('subagent rows offer no Archive (it archives a session)', async () => {
+    await show(stateMsg(herd([agent('s'), agent('s/a', { kind: 'subagent', sessionId: 's' })])), { type: 'ui', ui: { ...baseUi, mode: 'agents' } });
+    expect(qa('.rib[data-id="s/a"] [data-act=archive]')).toHaveLength(0);
+  });
+  test('archived sessions leave the list for a collapsed Archived (n) group with Restore', async () => {
+    const archived = { s: { at: NOW - 3_600_000, activityAt: NOW - 1_000 } };
+    await show(stateMsg(herd([agent('s'), agent('t')]), { archived }));
+    expect(qa('.vl > .rib, .vl .rib:not(.cl)').map((r) => r.getAttribute('data-id'))).toEqual(['t']);
+    expect(text('.arch-h .rn')).toBe('Archived');
+    expect(text('.arch-h')).toMatch(/^▸\s*Archived\s*1$/);
+    click('.arch-h');
+    await view.updateComplete;
+    expect(text('.rib.cl[data-id="s"] .inl')).toBe('archived 1h ago');
+    click('.rib.cl[data-id="s"] [data-act=restore]');
+    expect(sent.at(-1)).toEqual({ type: 'restore', sessionId: 's' });
+  });
+});
+
+describe('filter row', () => {
+  test('the window hides old agents, says how many, and show all brings them back', async () => {
+    await show(stateMsg(herd([agent('new'), agent('old', { lastStepAt: NOW - 2 * 3_600_000 })])), { type: 'ui', ui: { ...baseUi, activeWithin: '1h' } });
+    expect(qa('.rib').map((r) => r.getAttribute('data-id'))).toEqual(['new']);
+    expect(text('.hidn')).toBe('1 older agent hidden · show all');
+    click('[data-act=show-all]');
+    await view.updateComplete;
+    expect(sent.at(-1)).toMatchObject({ type: 'ui', ui: { activeWithin: 'all' } });
+  });
+  test('the window defaults to 24h, also for a stored UI from before it existed', async () => {
+    await show(stateMsg(herd([agent('a')])), { type: 'ui', ui: baseUi });
+    const sel = q('[data-act=window]');
+    expect(sel instanceof HTMLSelectElement && sel.value).toBe('24h');
+  });
+  test('keys typed in the window list are not view keys', async () => {
+    await show(stateMsg(herd([waiting]), { answerFromView: true }), { type: 'permission', requestId: 'p1', sessionId: 'w', question: 'q', detail: '' }, { type: 'focus-agent', id: 'w' });
+    q('[data-act=window]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    expect(sent.some((m) => m.type === 'answer')).toBe(false);
+  });
+  test('quiet time fades in steps with age', async () => {
+    await show(stateMsg(herd([agent('a', { lastStepAt: NOW - 30_000 }), agent('b', { lastStepAt: NOW - 5 * 3_600_000 })]), { quietAfterMs: 25_000 }), { type: 'ui', ui: { ...baseUi, activeWithin: 'all' } });
+    expect(q('.rib[data-id="a"] .inl')?.className).not.toMatch(/age-[123]/);
+    expect(q('.rib[data-id="b"] .inl')?.className).toMatch(/age-3/);
+    expect(text('.rib[data-id="b"] .inl')).toBe('Edit: a.ts · 5h');
+  });
+});
+
+describe('hover descriptions', () => {
+  test('every icon in a row says what it is', async () => {
+    await show(stateMsg(herd([agent('a')])));
+    for (const sel of ['.ico', '.mono, .av', '[data-act=menu]', '[data-act=pin]', '[data-act=archive]']) {
+      expect(q(`.rib[data-id="a"] ${sel}`)?.getAttribute('title') ?? '', sel).not.toBe('');
+    }
   });
 });
 

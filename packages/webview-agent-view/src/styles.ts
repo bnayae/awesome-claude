@@ -22,8 +22,9 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .ib, .sortb { background:none; border:none; color:var(--dim); cursor:pointer; font:inherit; font-size:12px; padding:2px 6px; border-radius:4px; }
 .ib:hover, .sortb:hover { background:var(--hover); color:var(--hi); }
 .chip { font-size:11px; padding:1px 8px; border-radius:10px; border:1px solid var(--line); color:var(--dim); cursor:pointer; background:none; }
-.vf { padding:6px 10px 0; flex:none; }
-.vf input { width:100%; background: var(--vscode-input-background, #2a2a2a); border:1px solid var(--focus); color: var(--vscode-input-foreground, #eee); border-radius:4px; padding:4px 6px; font:inherit; font-size:12px; }
+.vf { padding:6px 10px 0; flex:none; display:flex; gap:6px; align-items:center; }
+.vf .win { flex:none; background: var(--vscode-dropdown-background, #2a2a2a); color: var(--vscode-dropdown-foreground, #ddd); border:1px solid var(--vscode-dropdown-border, var(--line)); border-radius:4px; font:inherit; font-size:11.5px; padding:3px 4px; max-width:120px; }
+.vf input { flex:1; min-width:0; width:auto; background: var(--vscode-input-background, #2a2a2a); border:1px solid var(--focus); color: var(--vscode-input-foreground, #eee); border-radius:4px; padding:4px 6px; font:inherit; font-size:12px; }
 .vl { flex:1; overflow:auto; overflow-x:hidden; padding:8px 10px; min-height:0; }
 .offline { color:var(--dim); font-size:12px; padding:6px 0 8px; }
 .stale .rib, .stale .strip { opacity:.5; }
@@ -37,7 +38,7 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .strip .at { color:#f0c674; font-weight:600; white-space:nowrap; }
 .strip .ap { color:#d9c49a; font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1; }
 .strip .detail { font-family:var(--mono); font-size:10.5px; color:var(--txt); white-space:pre-wrap; word-break:break-all; margin:4px 0 0 26px; max-height:120px; overflow:auto; }
-.rib { border-left:3px solid var(--run); background:var(--rib); border-radius:4px; padding:4px 8px; margin-bottom:3px; transition:opacity .8s; }
+.rib { position:relative; border-left:3px solid var(--run); background:var(--rib); border-radius:4px; padding:4px 8px; margin-bottom:3px; transition:opacity .8s; }
 .rib:hover { background:var(--hover); }
 .rib.focus { outline:1px solid var(--focus); }
 .rib.s-needs-you { border-left-color:var(--amber); background:linear-gradient(90deg, rgba(226,160,63,.12), var(--rib) 60%); }
@@ -122,4 +123,40 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .card-stats .val { color:var(--hi); font-size:16px; font-weight:700; font-variant-numeric:tabular-nums; }
 .pop .md { font-family:var(--mono); font-size:10px; color:var(--dim); background: var(--vscode-textCodeBlock-background, #1b1b1b); border-radius:4px; padding:4px 6px; word-break:break-all; margin-bottom:6px; }
 .badge { cursor:pointer; }
+/* Quiet time fades to grey with age (ageTone 1..3). */
+.inl.age-1 { color:#749aaf; } .inl.age-2 { color:#6f8291; } .inl.age-3 { color:#6a6a6a; }
+.hidn { font-size:11px; color:var(--dim); margin:0 0 6px; }
+.lnk { color: var(--vscode-textLink-foreground, #6cb6ff); cursor:pointer; background:none; border:none; font:inherit; padding:0; }
+/* Row actions: over the end of the line, on hover or keyboard focus, so they take no room otherwise. */
+.racts { position:absolute; right:4px; top:3px; display:flex; gap:2px; align-items:center; padding-left:18px; background:linear-gradient(90deg, transparent, var(--hover) 16px); opacity:0; transition:opacity .1s; }
+.rib:hover .racts, .rib:focus-within .racts, .racts.held { opacity:1; }
+.obtn { background:none; border:1px solid var(--line); color:var(--txt); border-radius:4px; font:inherit; font-size:11px; padding:0 6px; cursor:pointer; white-space:nowrap; }
+.obtn:hover, .racts .ib:hover { color:var(--hi); background:var(--hover); }
+.racts .ib { display:inline-flex; align-items:center; }
+.ib.on { color:var(--hi); }
+.i16 { width:14px; height:14px; } .i12 { width:12px; height:12px; }
+.menu { position:absolute; right:6px; top:24px; z-index:5; min-width:200px; background: var(--vscode-menu-background, #252526); border:1px solid var(--vscode-menu-border, #454545); border-radius:5px; box-shadow:0 6px 18px #0008; padding:4px 0; }
+.menu hr { border:none; border-top:1px solid var(--vscode-menu-separatorBackground, #454545); margin:4px 0; }
+.mi { display:flex; align-items:center; gap:8px; width:100%; text-align:left; background:none; border:none; color: var(--vscode-menu-foreground, #ccc); font:inherit; font-size:12px; padding:4px 12px; cursor:pointer; }
+.mi:hover:not(:disabled), .mi:focus-visible { background: var(--vscode-menu-selectionBackground, #04395e); color: var(--vscode-menu-selectionForeground, #fff); outline:none; }
+.mi:disabled { opacity:.45; cursor:default; }
+.mi.dng { color:#ffaba5; }
+/* Expanded ribbon: small chips, only for what was reported. */
+.det .chips { display:flex; flex-wrap:wrap; gap:4px 6px; align-items:center; margin-bottom:4px; }
+.ch { display:inline-flex; align-items:center; gap:4px; font-size:10.5px; color:var(--txt); background: var(--vscode-badge-background, #2f2f2f); border-radius:9px; padding:0 7px; line-height:16px; white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+.ch b { color:var(--hi); font-weight:600; }
+.ch.err { color:#ffaba5; }
+.ch .pb { width:46px; }
+.subs { margin-top:4px; }
+/* Archived: the state it ended in, the row dimmed. */
+.rh.arch-h { margin-top:12px; }
+.rib.cl { opacity:.6; border-left-color:#555; }
+.rib.cl .ico { opacity:.7; }
+.rib.cl .name { font-weight:500; }
+.rib.cl .inl { color:var(--dim); font-family:inherit; }
+.restore { flex:none; display:inline-flex; gap:4px; align-items:center; background:none; border:1px solid var(--line); color:var(--txt); border-radius:4px; font:inherit; font-size:11px; padding:0 6px; cursor:pointer; }
+.restore:hover { color:var(--hi); background:var(--hover); }
+.toast { position:absolute; left:10px; right:10px; bottom:40px; z-index:6; display:flex; gap:8px; align-items:center; background: var(--vscode-notifications-background, #252526); border:1px solid var(--vscode-notifications-border, #454545); border-radius:5px; padding:6px 10px; font-size:12px; box-shadow:0 6px 18px #0008; }
+.toast .ti { color:var(--dim); display:inline-flex; }
+.toast .tt { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 `;

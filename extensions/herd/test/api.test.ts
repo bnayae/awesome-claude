@@ -32,7 +32,7 @@ suite('public API', function () {
   test('version 1 with five registries and the built-in openers', () => {
     assert.strictEqual(api.version, 1);
     for (const key of ['agentSources', 'sessionOpeners', 'agentActions', 'avatars', 'badgeStats'] as const) assert.ok(key in api, key);
-    assert.deepStrictEqual(api.sessionOpeners.list().map((o) => o.id).sort(), ['herd.newWindow', 'herd.officialChat', 'herd.terminal']);
+    assert.deepStrictEqual(api.sessionOpeners.list().map((o) => o.id).sort(), ['herd.officialChat', 'herd.terminal']);
     const actions = api.agentActions.list().map((a) => a.id);
     for (const id of ['herd.pin', 'herd.openChat', 'herd.stop']) assert.ok(actions.includes(id), id);
   });

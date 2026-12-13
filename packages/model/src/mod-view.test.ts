@@ -39,4 +39,23 @@ describe('modView', () => {
     const v = modView(snapshot([agent('old', { startedAt: NOW - 90_000 }), agent('new', { startedAt: NOW - 10_000, lastStepAt: NOW })]), { order: 'active', expanded: [] }, NOW);
     expect('error' in v ? [] : v.ribbons.map((r) => r.agent.id)).toEqual(['new', 'old']);
   });
+  test('groups by repo by default, and flat on request', () => {
+    const agents = [agent('a1'), agent('w1', { repo: { name: 'web', root: '/r/web' } }), agent('a2')];
+    const byRepo = modView(snapshot(agents), { order: 'started', expanded: [] }, NOW);
+    const flat = modView(snapshot(agents), { order: 'started', expanded: [], grouping: 'flat' }, NOW);
+    if ('error' in byRepo || 'error' in flat) throw new Error('bad view');
+    expect(byRepo.groups.map((g) => [g.repo, g.ribbons.length])).toEqual(expect.arrayContaining([['api', 2], ['web', 1]]));
+    expect(flat.groups).toHaveLength(1);
+    expect(flat.groups[0]?.repo).toBe('');
+  });
+
+  test('agents mode lists a subagent as its own ribbon, sessions mode nests it', () => {
+    const agents = [agent('s'), agent('sub', { kind: 'subagent', sessionId: 's' })];
+    const sessions = modView(snapshot(agents), { order: 'started', expanded: [] }, NOW);
+    const all = modView(snapshot(agents), { order: 'started', expanded: [], mode: 'agents' }, NOW);
+    if ('error' in sessions || 'error' in all) throw new Error('bad view');
+    expect(sessions.ribbons.map((r) => r.agent.id)).toEqual(['s']);
+    expect(sessions.ribbons[0]?.subagents.map((r) => r.agent.id)).toEqual(['sub']);
+    expect(all.ribbons.map((r) => r.agent.id).sort()).toEqual(['s', 'sub']);
+  });
 });

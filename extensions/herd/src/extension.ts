@@ -1,7 +1,7 @@
 import { DEFAULT_STATE_SETTINGS, deriveState, EMPTY_HERD, type Agent, type StateSettings } from '@herd/model';
 import type { KeyAction } from '@herd/webview-agent-view';
 import * as vscode from 'vscode';
-import { AgentViewPanel, type PanelDeps } from './agent-view-panel.js';
+import { AGENT_SIDEBAR_VIEW, AgentSidebar, AgentView, disposeAgentViews, openAgentViews, showAgentTab, type PanelDeps } from './agent-view-panel.js';
 import type { HerdApi } from '@herd/api';
 import type { DataMessage } from './context/panel.js';
 import { registerBuiltins } from './builtins.js';
@@ -38,6 +38,7 @@ export interface HerdTestProbe {
   readonly extrasFor: (agentId: string) => { actions: readonly { id: string }[]; avatar: string | undefined };
   readonly addAgent: (id: string) => void;
   readonly contextData: () => DataMessage | undefined;
+  readonly agentViews: typeof openAgentViews;
 }
 
 export function activate(context: vscode.ExtensionContext): HerdApi & { readonly _test: HerdTestProbe | undefined } {
@@ -77,7 +78,11 @@ export function activate(context: vscode.ExtensionContext): HerdApi & { readonly
     settings: stateSettings,
   };
   const ctx = registerContext(context);
-  const openView = (): AgentViewPanel => AgentViewPanel.show(deps);
+  const sidebar = new AgentSidebar(deps);
+  /** The sidebar is the agent view's home; a tab is only opened on request. */
+  const openView = (then?: (view: AgentView) => void): void => {
+    sidebar.show(then);
+  };
   // Counts change with the clock too (quiet after 25 s), not only with events.
   const refresh = setInterval(() => {
     statusBar.update();
@@ -91,16 +96,24 @@ export function activate(context: vscode.ExtensionContext): HerdApi & { readonly
     vscode.commands.registerCommand('herd.showState', () => {
       showState(connection, output);
     }),
+    sidebar,
+    vscode.window.registerWebviewViewProvider(AGENT_SIDEBAR_VIEW, sidebar, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.commands.registerCommand('herd.checkSetup', () => {
-      openView().openSetup();
+      openView((view) => {
+        view.openSetup();
+      });
     }),
     vscode.commands.registerCommand('herd.openAgents', () => {
       openView();
     }),
+    vscode.commands.registerCommand('herd.openAgentsInTab', () => {
+      showAgentTab(deps);
+    }),
     vscode.commands.registerCommand('herd.openFirstWaiting', () => {
-      const panel = openView();
       const waiting = Object.values(core.viewState()?.agents ?? {}).find((a) => deriveState(a, Date.now(), stateSettings()) === 'needs-you');
-      if (waiting !== undefined) panel.focusAgent(waiting.id);
+      openView((view) => {
+        if (waiting !== undefined) view.focusAgent(waiting.id);
+      });
     }),
     vscode.commands.registerCommand('herd.openChat', async (sessionId: unknown) => {
       const opened = typeof sessionId === 'string' && (await core.openChat(sessionId));
@@ -108,7 +121,7 @@ export function activate(context: vscode.ExtensionContext): HerdApi & { readonly
     }),
     ...KEY_COMMANDS.map(([command, action]) =>
       vscode.commands.registerCommand(command, () => {
-        AgentViewPanel.open?.key(action);
+        AgentView.active?.key(action);
       }),
     ),
     // vscode://BnayaEshet.herd/agents opens Agents, /context opens Context (spec 5.3, spike S5).
@@ -119,9 +132,9 @@ export function activate(context: vscode.ExtensionContext): HerdApi & { readonly
       },
     }),
     ...ctx.disposables,
-    { dispose: () => { AgentViewPanel.open?.dispose(); } },
+    { dispose: disposeAgentViews },
   );
-  context.subscriptions.push(core, ...registerBuiltins(core, (id) => AgentViewPanel.open?.togglePin(id)));
+  context.subscriptions.push(core, ...registerBuiltins(core, (id) => AgentView.active?.togglePin(id)));
   void connection.start();
 
   // Test probe: a fake agent source, and the extras the view would get for one of its agents.
@@ -129,6 +142,7 @@ export function activate(context: vscode.ExtensionContext): HerdApi & { readonly
   const probe: HerdTestProbe = {
     statusBarTexts: () => statusBar.texts(),
     contextData: ctx.data,
+    agentViews: openAgentViews,
     connected: () => connection.connected,
     extrasFor: (agentId) => {
       const state = core.viewState() ?? { ...EMPTY_HERD };

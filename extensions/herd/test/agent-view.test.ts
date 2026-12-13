@@ -6,10 +6,11 @@ import * as vscode from 'vscode';
 interface TestApi {
   readonly statusBarTexts: () => readonly string[];
   readonly connected: () => boolean;
+  readonly agentViews: () => readonly { readonly kind: 'tab' | 'sidebar'; readonly visible: boolean }[];
 }
 
 function isTestApi(value: unknown): value is TestApi {
-  return typeof value === 'object' && value !== null && 'statusBarTexts' in value && typeof value.statusBarTexts === 'function' && 'connected' in value && typeof value.connected === 'function';
+  return typeof value === 'object' && value !== null && 'statusBarTexts' in value && typeof value.statusBarTexts === 'function' && 'connected' in value && typeof value.connected === 'function' && 'agentViews' in value && typeof value.agentViews === 'function';
 }
 
 /** The internal probe lives under `_test` on the public API object. */
@@ -74,15 +75,27 @@ suite('agent view', function () {
     assert.ok(api.statusBarTexts().includes('✻ 1 running'), api.statusBarTexts().join(' | '));
   });
 
-  test('open agent view opens a tab named Agents', async () => {
+  const sidebarShown = (): boolean => api.agentViews().some((v) => v.kind === 'sidebar' && v.visible);
+
+  test('open agents shows the sidebar view, not a tab', async () => {
     await vscode.commands.executeCommand('herd.openAgents');
-    await until(() => tabs().includes('Agents'), 5_000, 'Agents tab');
+    await until(sidebarShown, 5_000, 'Agents sidebar');
+    assert.ok(!tabs().includes('Agents'), 'no Agents tab');
   });
 
-  test('the /agents link opens the view', async () => {
-    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  test('the /agents link opens the sidebar view', async () => {
+    await vscode.commands.executeCommand('workbench.action.closeSidebar');
+    await until(() => !sidebarShown(), 5_000, 'sidebar hidden');
     await vscode.env.openExternal(vscode.Uri.parse(`${vscode.env.uriScheme}://BnayaEshet.herd/agents`));
-    await until(() => tabs().includes('Agents'), 5_000, 'Agents tab from URI');
+    await until(sidebarShown, 5_000, 'Agents sidebar from URI');
+  });
+
+  test('open agents in a tab opens a tab named Agents, once', async () => {
+    await vscode.commands.executeCommand('herd.openAgentsInTab');
+    await vscode.commands.executeCommand('herd.openAgentsInTab');
+    await until(() => tabs().includes('Agents'), 5_000, 'Agents tab');
+    assert.strictEqual(tabs().filter((t) => t === 'Agents').length, 1);
+    assert.strictEqual(api.agentViews().filter((v) => v.kind === 'tab').length, 1);
   });
 
   test('no default letter keys: VS Code would run them while typing in the view', () => {

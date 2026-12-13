@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import type { SetupState } from '@herd/claude-cli';
 import type { StateSettings } from '@herd/model';
-import { parseViewMessage, type HostMessage, type KeyAction } from '@herd/webview-agent-view';
+import { parseArchived, parseViewMessage, type HostMessage, type KeyAction } from '@herd/webview-agent-view';
+import { archive, restore, type Archived } from './archive-store.js';
 import * as vscode from 'vscode';
 import { HostQueue } from './host-queue.js';
 import { monitorUrlToOpen } from './monitor-open.js';
@@ -12,6 +13,8 @@ import { HerdConnection } from './service.js';
 import type { UiStore } from './ui-store.js';
 
 export const AGENT_VIEW_TYPE = 'herd.agents';
+/** The sidebar view (activity bar container `herd`). Not `herd.agents`: that is the tab's type and the key commands' prefix. */
+export const AGENT_SIDEBAR_VIEW = 'herd.agentsView';
 const TICK_MS = 1_000;
 
 export interface PanelDeps {
@@ -31,6 +34,8 @@ export interface PanelDeps {
 }
 
 const HIDDEN_KEY = 'herd.setup.hiddenAt';
+/** Archived sessions, by session id: global, so every window and the tab and sidebar agree. */
+const ARCHIVED_KEY = 'herd.archived';
 const READY_KEY = 'herd.setup.readyShown';
 const SETUP_POLL_MS = 5_000;
 const SETUP_POLL_LIMIT_MS = 120_000;
@@ -39,29 +44,31 @@ function answerFromView(): boolean {
   return vscode.workspace.getConfiguration('herd').get<boolean>('experimental.answerFromView', false);
 }
 
+/** Where an agent view is drawn: an editor tab or the sidebar view. Both carry the same webview. */
+interface Surface {
+  readonly kind: 'tab' | 'sidebar';
+  readonly webview: vscode.Webview;
+  readonly visible: boolean;
+  readonly onDidChangeVisibility: vscode.Event<unknown>;
+  readonly onDidDispose: vscode.Event<void>;
+  reveal(): void;
+  dispose(): void;
+}
+
+/** Every live agent view, tab and sidebar; the key commands go to the one shown last. */
+const views: AgentView[] = [];
+
 /**
- * The agent view in an editor tab (spec 5.4, 6). One per window. VS Code's "Move into New Window"
- * gives the "another screen" behaviour. With answering turned on, the tab keeps its own `view`
- * connection so the service knows a view can answer permission prompts (spec 5.2).
+ * One agent view (spec 5.4, 6) on a surface: the sidebar view by default, or an editor tab, which
+ * VS Code's "Move into New Window" puts on another screen. With answering turned on, each view
+ * keeps its own `view` connection so the service knows a view can answer permission prompts (spec 5.2).
  */
-export class AgentViewPanel implements vscode.Disposable {
-  private static current: AgentViewPanel | undefined;
-
-  static show(deps: PanelDeps): AgentViewPanel {
-    if (AgentViewPanel.current !== undefined) {
-      AgentViewPanel.current.panel.reveal();
-      return AgentViewPanel.current;
-    }
-    AgentViewPanel.current = new AgentViewPanel(deps);
-    return AgentViewPanel.current;
+export class AgentView implements vscode.Disposable {
+  /** The view the key commands and pins go to: the visible one shown last, else any. */
+  static get active(): AgentView | undefined {
+    return views.find((v) => v.surface.visible) ?? views[0];
   }
 
-  /** The open panel, if any. */
-  static get open(): AgentViewPanel | undefined {
-    return AgentViewPanel.current;
-  }
-
-  private readonly panel: vscode.WebviewPanel;
   private readonly disposables: vscode.Disposable[] = [];
   private answering: HerdConnection | undefined;
   private ready = false;
@@ -70,24 +77,26 @@ export class AgentViewPanel implements vscode.Disposable {
   /** A fresher setup than the service's, read right after an install (the service re-checks every minute). */
   private localSetup: SetupState | undefined;
   private setupPoll: ReturnType<typeof setInterval> | undefined;
+  private disposed = false;
 
-  private constructor(private readonly deps: PanelDeps) {
+  constructor(
+    private readonly surface: Surface,
+    private readonly deps: PanelDeps,
+  ) {
     const webviewRoot = vscode.Uri.joinPath(deps.extensionUri, 'dist', 'webview');
-    this.panel = vscode.window.createWebviewPanel(AGENT_VIEW_TYPE, 'Agents', vscode.ViewColumn.Active, {
-      enableScripts: true,
-      retainContextWhenHidden: true,
-      localResourceRoots: [webviewRoot],
-    });
-    this.panel.iconPath = new vscode.ThemeIcon('pulse');
-    this.panel.webview.html = this.html(webviewRoot);
+    surface.webview.options = { enableScripts: true, localResourceRoots: [webviewRoot] };
+    surface.webview.html = this.html(webviewRoot);
+    views.unshift(this);
     this.disposables.push(
-      this.panel.onDidDispose(() => {
+      surface.onDidDispose(() => {
         this.dispose();
       }),
-      this.panel.webview.onDidReceiveMessage((json: unknown) => {
+      surface.webview.onDidReceiveMessage((json: unknown) => {
         this.onViewMessage(json);
       }),
-      this.panel.onDidChangeViewState(() => {
+      surface.onDidChangeVisibility(() => {
+        // The view just shown takes the key commands.
+        if (surface.visible) views.unshift(...views.splice(views.indexOf(this), 1));
         this.syncTimer();
       }),
       deps.status.onMessage((m) => {
@@ -113,6 +122,18 @@ export class AgentViewPanel implements vscode.Disposable {
         () => undefined,
       );
     }
+  }
+
+  get kind(): Surface['kind'] {
+    return this.surface.kind;
+  }
+
+  reveal(): void {
+    this.surface.reveal();
+  }
+
+  get visibleNow(): boolean {
+    return this.surface.visible;
   }
 
   /** Sends a key action (spec 6.8) from a VS Code command. */
@@ -145,7 +166,7 @@ export class AgentViewPanel implements vscode.Disposable {
     this.queue.send(message);
   }
 
-  private pushState(): void {
+  pushState(): void {
     const state = this.deps.core.viewState();
     if (state === undefined) return;
     const badge = this.deps.core.badge() ?? null;
@@ -165,13 +186,25 @@ export class AgentViewPanel implements vscode.Disposable {
       quietAfterMs: this.deps.settings().quietAfterMs,
       badge,
       extras: this.deps.core.extras(state, badge ?? { shipped: 0, successPercent: null, streak: 0, agentMs: 0 }),
+      archived: this.archived(),
+    });
+  }
+
+  private archived(): Archived {
+    return parseArchived(this.deps.global.get<unknown>(ARCHIVED_KEY));
+  }
+
+  /** Writes the archive, then redraws every open agent view (the tab and the sidebar) at once. */
+  private setArchived(next: Archived): void {
+    void Promise.resolve(this.deps.global.update(ARCHIVED_KEY, next)).then(() => {
+      for (const v of views) v.pushState();
     });
   }
 
   /** Elapsed times and quiet states move with the clock, so redraw every second while visible. */
   private syncTimer(): void {
     clearInterval(this.timer);
-    this.timer = this.panel.visible
+    this.timer = this.surface.visible
       ? setInterval(() => {
           this.pushState();
         }, TICK_MS)
@@ -206,7 +239,7 @@ export class AgentViewPanel implements vscode.Disposable {
       case 'ready':
         this.ready = true;
         this.queue.ready((m) => {
-          void this.panel.webview.postMessage(m);
+          void this.surface.webview.postMessage(m);
         });
         this.post({ type: 'ui', ui: this.deps.ui.get() });
         this.pushState();
@@ -234,6 +267,15 @@ export class AgentViewPanel implements vscode.Disposable {
         break;
       case 'copy':
         void vscode.env.clipboard.writeText(message.text);
+        break;
+      case 'archive': {
+        const state = this.deps.core.viewState();
+        const agents = state === undefined ? [] : [...Object.values(state.agents), ...state.history];
+        this.setArchived(archive(this.archived(), message.sessionId, agents, Date.now()));
+        break;
+      }
+      case 'restore':
+        this.setArchived(restore(this.archived(), message.sessionId));
         break;
       case 'setup-install': {
         // The click in the card is the consent (spec 5.5 step 7).
@@ -269,7 +311,7 @@ export class AgentViewPanel implements vscode.Disposable {
   }
 
   private html(root: vscode.Uri): string {
-    const webview = this.panel.webview;
+    const webview = this.surface.webview;
     const nonce = randomBytes(16).toString('base64');
     const script = webview.asWebviewUri(vscode.Uri.joinPath(root, 'agent-view.js'));
     // No inline styles or scripts: styles come from a constructable stylesheet inside the script.
@@ -289,11 +331,106 @@ export class AgentViewPanel implements vscode.Disposable {
   }
 
   dispose(): void {
-    if (AgentViewPanel.current === this) AgentViewPanel.current = undefined;
+    if (this.disposed) return;
+    this.disposed = true;
+    const i = views.indexOf(this);
+    if (i >= 0) views.splice(i, 1);
     clearInterval(this.timer);
     clearInterval(this.setupPoll);
     this.answering?.dispose();
+    this.answering = undefined;
     for (const d of this.disposables.splice(0)) d.dispose();
-    this.panel.dispose();
+    this.surface.dispose();
   }
+}
+
+/** The agent view in an editor tab: one per window, for "Move into New Window" (Herd: Open agents in a tab). */
+export function showAgentTab(deps: PanelDeps): AgentView {
+  const tab = views.find((v) => v.kind === 'tab');
+  if (tab !== undefined) {
+    tab.reveal();
+    return tab;
+  }
+  const panel = vscode.window.createWebviewPanel(AGENT_VIEW_TYPE, 'Agents', vscode.ViewColumn.Active, { retainContextWhenHidden: true });
+  panel.iconPath = new vscode.ThemeIcon('pulse');
+  return new AgentView(
+    {
+      kind: 'tab',
+      webview: panel.webview,
+      get visible() {
+        return panel.visible;
+      },
+      onDidChangeVisibility: panel.onDidChangeViewState,
+      onDidDispose: panel.onDidDispose,
+      reveal: () => {
+        panel.reveal();
+      },
+      dispose: () => {
+        panel.dispose();
+      },
+    },
+    deps,
+  );
+}
+
+/**
+ * The agent view in the sidebar. VS Code resolves it lazily, when it is first shown, and again after
+ * the user drags it to another container; each resolve gets a fresh AgentView. Work asked for before
+ * the view exists (the setup card, a focused agent) waits for it.
+ */
+export class AgentSidebar implements vscode.WebviewViewProvider, vscode.Disposable {
+  private view: AgentView | undefined;
+  private waiting: ((view: AgentView) => void)[] = [];
+
+  constructor(private readonly deps: PanelDeps) {}
+
+  resolveWebviewView(webviewView: vscode.WebviewView): void {
+    this.view?.dispose();
+    const view = new AgentView(
+      {
+        kind: 'sidebar',
+        webview: webviewView.webview,
+        get visible() {
+          return webviewView.visible;
+        },
+        onDidChangeVisibility: webviewView.onDidChangeVisibility,
+        onDidDispose: webviewView.onDidDispose,
+        reveal: () => {
+          webviewView.show(true);
+        },
+        // VS Code owns the view itself; nothing to close.
+        dispose: () => undefined,
+      },
+      this.deps,
+    );
+    this.view = view;
+    webviewView.onDidDispose(() => {
+      if (this.view === view) this.view = undefined;
+    });
+    for (const run of this.waiting.splice(0)) run(view);
+  }
+
+  /** Shows the sidebar view, then runs `then` on it once it exists. */
+  show(then?: (view: AgentView) => void): void {
+    void vscode.commands.executeCommand(`${AGENT_SIDEBAR_VIEW}.focus`);
+    if (then === undefined) return;
+    if (this.view !== undefined) then(this.view);
+    else this.waiting.push(then);
+  }
+
+  dispose(): void {
+    this.waiting = [];
+    this.view?.dispose();
+    this.view = undefined;
+  }
+}
+
+/** Every agent view still open, for disposal at deactivation and for the test probe. */
+export function openAgentViews(): readonly { readonly kind: 'tab' | 'sidebar'; readonly visible: boolean }[] {
+  return views.map((v) => ({ kind: v.kind, visible: v.visibleNow }));
+}
+
+/** Closes every agent view: the tab, and the sidebar's connections (VS Code keeps the view itself). */
+export function disposeAgentViews(): void {
+  for (const v of [...views]) v.dispose();
 }

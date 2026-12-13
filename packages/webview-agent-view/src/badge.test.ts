@@ -89,6 +89,8 @@ describe('badge card', () => {
 describe('add-on extras in the view', () => {
   test('an action button posts action; danger is red', async () => {
     await show(badge, { ...none, actions: { a1: [{ id: 'x.copy', label: 'Copy id', danger: false }, { id: 'herd.stop', label: 'Stop', danger: true }] } }, ['a1']);
+    click('.rib[data-id="a1"] [data-act=menu]');
+    await view.updateComplete;
     expect(view.querySelector('[data-action="herd.stop"]')?.classList.contains('dng')).toBe(true);
     click('[data-action="x.copy"]');
     expect(sent).toContainEqual({ type: 'action', agentId: 'a1', actionId: 'x.copy' });
@@ -96,8 +98,10 @@ describe('add-on extras in the view', () => {
 
   test('"Open in X" posts open-with', async () => {
     await show(badge, { ...none, openers: { a1: [{ id: 'x.finder', label: 'Finder' }] } }, ['a1']);
-    expect(text('[data-opener="x.finder"]')).toBe('Open in Finder');
-    click('[data-opener="x.finder"]');
+    click('.rib[data-id="a1"] [data-act=menu]');
+    await view.updateComplete;
+    expect(text('[data-mi="opener:x.finder"]')).toBe('Open in Finder');
+    click('[data-mi="opener:x.finder"]');
     expect(sent).toContainEqual({ type: 'open-with', agentId: 'a1', openerId: 'x.finder' });
   });
 
@@ -115,16 +119,20 @@ describe('built-in actions through the registry (follow-up)', () => {
     { id: 'herd.pin', label: 'Pin', danger: false },
   ] };
 
-  test('Pin, Open chat, Stop come first, in the spec order, then add-ons', async () => {
+  test('Pin and Open chat are on the line; the menu lists Stop first, then add-ons', async () => {
     await show(badge, { ...none, actions }, ['a1']);
-    expect([...view.querySelectorAll('.rib[data-id="a1"] [data-action]')].map((b) => b.getAttribute('data-action'))).toEqual(['herd.pin', 'herd.openChat', 'herd.stop', 'x.copy']);
+    click('.rib[data-id="a1"] [data-act=menu]');
+    await view.updateComplete;
+    expect([...view.querySelectorAll('.rib[data-id="a1"] .menu [data-action]')].map((b) => b.getAttribute('data-action'))).toEqual(['herd.stop', 'x.copy']);
+    expect(view.querySelector('.rib[data-id="a1"] .menu [data-mi=chat]')).not.toBeNull();
+    expect(view.querySelector('.rib[data-id="a1"] [data-act=pin]')).not.toBeNull();
   });
 
-  test('Pin is labelled Unpin when pinned', async () => {
+  test('Pin says Unpin on hover when pinned', async () => {
     view.receive({ type: 'state', state: { ...EMPTY_HERD, agents: { a1 } }, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], legacyCommands: [], quietAfterMs: 25_000, badge, extras: { ...none, actions } });
     view.receive({ type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: ['a1'], expanded: [], collapsedRepos: [] } });
     await view.updateComplete;
-    expect(text('[data-action="herd.pin"]')).toBe('Unpin');
+    expect(view.querySelector('[data-act=pin]')?.getAttribute('title')).toBe('Unpin (p)');
   });
 
   test('toggle-pin from the host toggles the pin and stores it', async () => {

@@ -46,7 +46,8 @@
     "onStartupFinished",
     "onUri",
     "onWebviewPanel:herd.agents",
-    "onWebviewPanel:herd.context"
+    "onWebviewPanel:herd.context",
+    "onView:herd.agentsView"
   ],
   "scripts": {
     "build": "node esbuild.mjs",
@@ -77,6 +78,12 @@
         "title": "Open agents",
         "category": "Herd",
         "icon": "$(pulse)"
+      },
+      {
+        "command": "herd.openAgentsInTab",
+        "title": "Open agents in a tab",
+        "category": "Herd",
+        "icon": "$(link-external)"
       },
       {
         "command": "herd.openFirstWaiting",
@@ -206,6 +213,13 @@
           "command": "herd.openChat",
           "when": "false"
         }
+      ],
+      "view/title": [
+        {
+          "command": "herd.openAgentsInTab",
+          "when": "view == herd.agentsView",
+          "group": "navigation"
+        }
       ]
     },
     "walkthroughs": [
@@ -216,8 +230,8 @@
         "steps": [
           {
             "id": "open",
-            "title": "Open the agents tab",
-            "description": "See all agents, grouped by repository.\n[Open agents](command:herd.openAgents)",
+            "title": "Open the agents sidebar",
+            "description": "See all agents, grouped by repository, in the Herd sidebar.\n[Open agents](command:herd.openAgents)",
             "media": {
               "markdown": "media/walkthrough/open-view.md"
             },
@@ -228,10 +242,13 @@
           {
             "id": "window",
             "title": "Put it on another screen",
-            "description": "Move the tab into its own window.",
+            "description": "Open the agents in a tab, then move the tab into its own window.\n[Open agents in a tab](command:herd.openAgentsInTab)",
             "media": {
               "markdown": "media/walkthrough/own-window.md"
-            }
+            },
+            "completionEvents": [
+              "onCommand:herd.openAgentsInTab"
+            ]
           },
           {
             "id": "plugin",
@@ -254,7 +271,26 @@
           }
         ]
       }
-    ]
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "herd",
+          "title": "Herd",
+          "icon": "images/activity-bar.svg"
+        }
+      ]
+    },
+    "views": {
+      "herd": [
+        {
+          "type": "webview",
+          "id": "herd.agentsView",
+          "name": "Agents",
+          "icon": "images/activity-bar.svg"
+        }
+      ]
+    }
   },
   "capabilities": {
     "untrustedWorkspaces": {

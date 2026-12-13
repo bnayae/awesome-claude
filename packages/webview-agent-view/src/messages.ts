@@ -1,4 +1,4 @@
-import { isHerdState, isRecord, num, str, type BadgeStats, type HerdState, type Grouping, type Order, type ViewMode } from '@herd/model';
+import { isHerdState, isRecord, num, str, WINDOWS, type BadgeStats, type ArchivedEntry, type HerdState, type Grouping, type Order, type ViewMode } from '@herd/model';
 
 export type PartState = 'missing' | 'disabled' | 'outdated' | 'ready' | 'unknown';
 /** Same shape as `SetupState` in `@herd/claude-cli` (kept here so the webview has no Node imports). */
@@ -36,9 +36,13 @@ export interface UiState {
   readonly pinned: readonly string[];
   readonly expanded: readonly string[];
   readonly collapsedRepos: readonly string[];
+  /** The "active within" window, a `WINDOWS` id. */
+  readonly activeWithin: string;
+  /** Whether the Archived group at the bottom is open. */
+  readonly archivedOpen: boolean;
 }
 
-export const DEFAULT_UI: UiState = { mode: 'sessions', grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: [], collapsedRepos: [] };
+export const DEFAULT_UI: UiState = { mode: 'sessions', grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: [], collapsedRepos: [], activeWithin: '24h', archivedOpen: false };
 
 export type HostMessage =
   | {
@@ -61,6 +65,8 @@ export type HostMessage =
       /** The badge card's numbers (spec 6.5). */
       readonly badge: BadgeStats | null;
       readonly extras: Extras;
+      /** Sessions the user archived, by session id (kept by the host across windows). */
+      readonly archived: Readonly<Record<string, ArchivedEntry>>;
     }
   | { readonly type: 'ui'; readonly ui: UiState }
   | { readonly type: 'permission'; readonly requestId: string; readonly sessionId: string; readonly question: string; readonly detail: string }
@@ -82,7 +88,9 @@ export type ViewMessage =
   | { readonly type: 'copy'; readonly text: string }
   | { readonly type: 'action'; readonly agentId: string; readonly actionId: string }
   | { readonly type: 'open-with'; readonly agentId: string; readonly openerId: string }
-  | { readonly type: 'open-monitor'; readonly agentId: string };
+  | { readonly type: 'open-monitor'; readonly agentId: string }
+  | { readonly type: 'archive'; readonly sessionId: string }
+  | { readonly type: 'restore'; readonly sessionId: string };
 
 const PARTS: ReadonlySet<string> = new Set(['missing', 'disabled', 'outdated', 'ready', 'unknown']);
 /** A message from an older sender has no `legacy`: that reads as false. */
@@ -159,7 +167,23 @@ function parseUi(value: unknown): UiState | null {
   if ((mode !== 'sessions' && mode !== 'agents') || (grouping !== 'repo' && grouping !== 'flat')) return null;
   if (order !== 'needs' && order !== 'near' && order !== 'started' && order !== 'active') return null;
   if (pinned === null || expanded === null || collapsedRepos === null) return null;
-  return { mode, grouping, order, filter, pinned, expanded, collapsedRepos };
+  // Fields added later are read leniently: a value stored before them keeps its pins and choices.
+  const window = str(value, 'activeWithin');
+  const activeWithin = window !== undefined && WINDOWS.some((w) => w.id === window) ? window : DEFAULT_UI.activeWithin;
+  return { mode, grouping, order, filter, pinned, expanded, collapsedRepos, activeWithin, archivedOpen: value['archivedOpen'] === true };
+}
+
+/** The host's archived sessions; bad entries are dropped one by one. */
+export function parseArchived(value: unknown): Record<string, ArchivedEntry> {
+  const out: Record<string, ArchivedEntry> = {};
+  if (!isRecord(value)) return out;
+  for (const [id, entry] of Object.entries(value)) {
+    if (!isRecord(entry)) continue;
+    const at = num(entry, 'at');
+    const activityAt = num(entry, 'activityAt');
+    if (at !== undefined && activityAt !== undefined) out[id] = { at, activityAt };
+  }
+  return out;
 }
 
 /** Parses a message from the extension. Anything malformed is null and must be ignored. */
@@ -188,6 +212,7 @@ export function parseHostMessage(json: unknown): HostMessage | null {
         quietAfterMs: num(json, 'quietAfterMs') ?? 25_000,
         badge: parseBadge(json['badge']),
         extras: parseExtras(json['extras']),
+        archived: parseArchived(json['archived']),
       };
     }
     case 'ui': {
@@ -270,6 +295,12 @@ export function parseViewMessage(json: unknown): ViewMessage | null {
     case 'copy': {
       const text = str(json, 'text');
       return text === undefined ? null : { type: 'copy', text };
+    }
+    case 'archive':
+    case 'restore': {
+      const sessionId = str(json, 'sessionId');
+      if (sessionId === undefined) return null;
+      return str(json, 'type') === 'archive' ? { type: 'archive', sessionId } : { type: 'restore', sessionId };
     }
     default:
       return null;

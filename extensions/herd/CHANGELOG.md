@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- The agent view now lives in its own sidebar, with a Herd icon in the activity bar. **Herd: Open agents**, the status bar and the `/agents` link open it there.
+- **Herd: Open agents in a tab** (also the ↗ button on the sidebar) still opens the editor tab, for **Move into New Window**.
+- A filter box, always shown: every word must match a name, repo, branch, step or question. Beside it, **Active ≤ 24h** (5m to 7d, or any time) hides agents with no recent step; agents that need you always show, and a line says how many are hidden.
+- Quiet times read `1d 3h 12m` instead of raw seconds, and fade to grey as they age.
+- Each row, on hover: **Open ▾** (Open chat, Open in terminal, Monitor in browser, then Stop and add-on actions), 📌 Pin, and **Archive**. Archive takes a session off the list and remembers it across windows, with Undo; **Archived (n)** at the bottom has **Restore**. An archived session that takes a new step or asks a question comes back by itself.
+- The expanded row shows only what the agent reported, as small chips (branch, tasks, calls, errors, activity), then its steps. "Open in new window" is gone.
+- Every icon describes itself on hover.
+
 ## 1.0.2
 
 - README only, no code change: a link to the install guide, and both commands to install the Claude plugin (`claude plugin marketplace add bnayae/awesome-claude`, then `claude plugin install herd@awesome-claude`).

@@ -20,6 +20,61 @@ export interface ViewOptions {
   readonly filter: string;
   readonly pinned: ReadonlySet<string>;
   readonly settings?: StateSettings;
+  /** Hide agents with no step or question for longer than this; absent shows all. Agents that need you always show. */
+  readonly activeWithinMs?: number;
+  /** Sessions the user archived, by session id. A session with activity after `activityAt` is live again. */
+  readonly archived?: Readonly<Record<string, ArchivedEntry>>;
+}
+
+/** A session the user took off the live list (remembered by the host across windows). */
+export interface ArchivedEntry {
+  /** When it was archived (ms). */
+  readonly at: number;
+  /** The session's latest activity when it was archived (`activityAt`). */
+  readonly activityAt: number;
+}
+
+/** The "active within" choices, as the agent view offers them. */
+export const WINDOWS: readonly { readonly id: string; readonly label: string; readonly ms: number | undefined }[] = [
+  { id: '5m', label: '5m', ms: 5 * 60_000 },
+  { id: '15m', label: '15m', ms: 15 * 60_000 },
+  { id: '1h', label: '1h', ms: 3_600_000 },
+  { id: '4h', label: '4h', ms: 4 * 3_600_000 },
+  { id: '24h', label: '24h', ms: 24 * 3_600_000 },
+  { id: '7d', label: '7d', ms: 7 * 24 * 3_600_000 },
+  { id: 'all', label: 'Any time', ms: undefined },
+];
+
+/** The agent's latest sign of life: its last step, or the moment it started waiting for you. */
+export function activityAt(agent: Agent): number {
+  return agent.waitingSince === undefined ? agent.lastStepAt : Math.max(agent.lastStepAt, agent.waitingSince);
+}
+
+/** An age in its three largest units, zeros left out: `1d 3h 12m`, `3h 5s`, `31s`. */
+export function formatAge(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const parts: readonly (readonly [number, string])[] = [
+    [Math.floor(total / 86_400), 'd'],
+    [Math.floor((total % 86_400) / 3600), 'h'],
+    [Math.floor((total % 3600) / 60), 'm'],
+    [total % 60, 's'],
+  ];
+  const first = parts.findIndex(([n]) => n > 0);
+  if (first === -1) return '0s';
+  return parts
+    .slice(first, first + 3)
+    .filter(([n]) => n > 0)
+    .map(([n, u]) => `${String(n)}${u}`)
+    .join(' ');
+}
+
+const TONE_FROM_MS = 60_000;
+const TONE_TO_MS = 4 * 3_600_000;
+/** How faded a quiet time is drawn, 0 (fresh) to 3 (grey): steps on a log scale from 1 minute to 4 hours. */
+export function ageTone(ms: number): 0 | 1 | 2 | 3 {
+  if (ms < TONE_FROM_MS) return 0;
+  const t = Math.log(ms / TONE_FROM_MS) / Math.log(TONE_TO_MS / TONE_FROM_MS);
+  return t >= 1 ? 3 : t < 0.5 ? 1 : 2;
 }
 
 export type Avatar = { readonly kind: 'emoji'; readonly emoji: string } | { readonly kind: 'letter'; readonly letter: string; readonly colour: string };
@@ -61,6 +116,10 @@ export interface ViewModel {
   readonly groups: readonly GroupModel[];
   readonly needsYou: readonly RibbonModel[];
   readonly counts: Counts;
+  /** Live ribbons the "active within" window hid (after the text filter). */
+  readonly hidden: number;
+  /** Archived sessions that match the text filter, most recently archived first. */
+  readonly archived: readonly RibbonModel[];
 }
 
 /** A shipped agent shows `✓ shipped` this long, then leaves the list (spec 6.6). */
@@ -103,16 +162,12 @@ export function formatElapsed(ms: number): string {
   return `${String(s)}s`;
 }
 
-function seconds(ms: number): string {
-  return `${String(Math.max(0, Math.floor(ms / 1000)))}s`;
-}
-
 export function nowText(agent: Agent, state: AgentState, nowMs: number): string {
   switch (state) {
     case 'needs-you':
-      return `Waiting ${seconds(nowMs - (agent.waitingSince ?? agent.lastStepAt))} · ${agent.question ?? 'Claude is waiting for you'}`;
+      return `Waiting ${formatAge(nowMs - (agent.waitingSince ?? agent.lastStepAt))} · ${agent.question ?? 'Claude is waiting for you'}`;
     case 'quiet': {
-      const quiet = `no step for ${seconds(nowMs - agent.lastStepAt)}`;
+      const quiet = formatAge(nowMs - agent.lastStepAt);
       return agent.currentStep === undefined ? quiet : `${agent.currentStep} · ${quiet}`;
     }
     case 'shipped':
@@ -181,11 +236,20 @@ export function buildView(state: HerdState, options: ViewOptions, nowMs: number)
     };
   };
 
-  const query = options.filter.trim().toLowerCase();
+  // Every word must match somewhere: name, repo, branch or worktree, step, question, or its session's name.
+  const words = options.filter.trim().toLowerCase().split(/\s+/).filter((w) => w !== '');
   const matches = (agent: Agent): boolean => {
-    if (query === '') return true;
-    const fields = [agent.name, agent.repo.name, agent.currentStep ?? '', sessionName(agent.sessionId) ?? ''];
-    return fields.some((f) => f.toLowerCase().includes(query));
+    if (words.length === 0) return true;
+    const hay = [agent.name, agent.repo.name, agent.place.name, agent.currentStep ?? '', agent.question ?? '', sessionName(agent.sessionId) ?? ''].join('\n').toLowerCase();
+    return words.every((w) => hay.includes(w));
+  };
+  const archivedEntries = options.archived ?? {};
+  /** Archived, unless it showed activity after it was archived. */
+  const isArchived = (agent: Agent): boolean => {
+    const entry = archivedEntries[agent.sessionId];
+    if (entry === undefined) return false;
+    const latest = Math.max(...all.filter((a) => a.sessionId === agent.sessionId).map(activityAt));
+    return latest <= entry.activityAt;
   };
 
   let ribbons: RibbonModel[];
@@ -197,8 +261,18 @@ export function buildView(state: HerdState, options: ViewOptions, nowMs: number)
     ribbons = all.map((a) => ribbon(a));
   }
   ribbons = ribbons.filter((r) => matches(r.agent) || r.subagents.some((sub) => matches(sub.agent))).sort(sort);
+  const archived = ribbons.filter((r) => isArchived(r.agent)).sort((a, b) => (archivedEntries[b.agent.sessionId]?.at ?? 0) - (archivedEntries[a.agent.sessionId]?.at ?? 0));
+  ribbons = ribbons.filter((r) => !isArchived(r.agent));
+  const windowMs = options.activeWithinMs;
+  const latestOf = (r: RibbonModel): number => Math.max(activityAt(r.agent), ...r.subagents.map((x) => activityAt(x.agent)));
+  const inWindow = (r: RibbonModel): boolean => windowMs === undefined || r.state === 'needs-you' || r.subagents.some((x) => x.state === 'needs-you') || nowMs - latestOf(r) <= windowMs;
+  const before = ribbons.length;
+  ribbons = ribbons.filter(inWindow);
+  const hidden = before - ribbons.length;
 
-  const live = running.map((a) => deriveState(a, nowMs, settings));
+  // Archived sessions (and their subagents) count nowhere: not in the totals, the repo headings or the strip.
+  const open = running.filter((a) => !isArchived(a));
+  const live = open.map((a) => deriveState(a, nowMs, settings));
   const runningCount = (states: readonly AgentState[]): number => states.filter((s) => s !== 'shipped' && s !== 'failed').length;
   const needsCount = (states: readonly AgentState[]): number => states.filter((s) => s === 'needs-you').length;
 
@@ -211,7 +285,7 @@ export function buildView(state: HerdState, options: ViewOptions, nowMs: number)
     groups = [...byRepo.entries()]
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([repo, list]) => {
-        const states = running.filter((a) => a.repo.name === repo).map((a) => deriveState(a, nowMs, settings));
+        const states = open.filter((a) => a.repo.name === repo).map((a) => deriveState(a, nowMs, settings));
         return { repo, root: list[0]?.agent.repo.root ?? '', ribbons: list, running: runningCount(states), needsYou: needsCount(states) };
       });
   }
@@ -219,7 +293,7 @@ export function buildView(state: HerdState, options: ViewOptions, nowMs: number)
   const ended = state.today.shipped + state.today.failed;
   return {
     groups,
-    needsYou: running.filter((a) => deriveState(a, nowMs, settings) === 'needs-you').map((a) => ribbon(a)).sort(compare('started')),
+    needsYou: open.filter((a) => deriveState(a, nowMs, settings) === 'needs-you').map((a) => ribbon(a)).sort(compare('started')),
     counts: {
       running: runningCount(live),
       needsYou: needsCount(live),
@@ -227,5 +301,7 @@ export function buildView(state: HerdState, options: ViewOptions, nowMs: number)
       failed: state.today.failed,
       successPercent: ended === 0 ? null : Math.round((state.today.shipped / ended) * 100),
     },
+    hidden,
+    archived,
   };
 }

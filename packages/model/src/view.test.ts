@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Agent } from './agent.js';
 import { EMPTY_HERD, type HerdState } from './herd.js';
-import { avatarFor, buildView, formatElapsed, nowText, ORDERS, type ViewOptions } from './view.js';
+import { activityAt, ageTone, avatarFor, buildView, formatAge, formatElapsed, nowText, ORDERS, WINDOWS, type ViewOptions } from './view.js';
 
 const NOW = 1_000_000;
 function agent(id: string, over: Partial<Agent> = {}): Agent {
@@ -96,8 +96,9 @@ describe('nowText', () => {
     expect(nowText(agent('x', { question: 'Allow Bash: rm?', waitingSince: NOW - 35_000 }), 'needs-you', NOW)).toBe('Waiting 35s · Allow Bash: rm?');
   });
   test('quiet with and without a step', () => {
-    expect(nowText(agent('x', { currentStep: 'Grep: x', lastStepAt: NOW - 31_000 }), 'quiet', NOW)).toBe('Grep: x · no step for 31s');
-    expect(nowText(agent('x', { lastStepAt: NOW - 31_000 }), 'quiet', NOW)).toBe('no step for 31s');
+    expect(nowText(agent('x', { currentStep: 'Grep: x', lastStepAt: NOW - 31_000 }), 'quiet', NOW)).toBe('Grep: x · 31s');
+    expect(nowText(agent('x', { lastStepAt: NOW - 31_000 }), 'quiet', NOW)).toBe('31s');
+    expect(nowText(agent('x', { lastStepAt: NOW - (86_400 + 3 * 3600 + 12 * 60 + 5) * 1000 }), 'quiet', NOW)).toBe('1d 3h 12m');
   });
   test('shipped and failed', () => {
     expect(nowText(agent('x'), 'shipped', NOW)).toBe('✓ shipped');
@@ -138,4 +139,89 @@ test('counts and success percent', () => {
 
 test('needs-you list for the strip', () => {
   expect(buildView(six, opts(), NOW).needsYou.map((r) => r.agent.id)).toEqual(['wait']);
+});
+
+describe('formatAge', () => {
+  test.each([
+    [0, '0s'],
+    [31_000, '31s'],
+    [(4 * 60 + 5) * 1000, '4m 5s'],
+    [(3 * 3600 + 12 * 60) * 1000, '3h 12m'],
+    [(3 * 3600 + 5) * 1000, '3h 5s'],
+    [(86_400 + 3 * 3600 + 12 * 60 + 5) * 1000, '1d 3h 12m'],
+    [(7 * 86_400 + 5) * 1000, '7d'],
+    [-5_000, '0s'],
+  ])('%i ms is %s (three largest units)', (ms, out) => {
+    expect(formatAge(ms)).toBe(out);
+  });
+});
+
+describe('ageTone', () => {
+  test('three steps from 1 minute to 4 hours', () => {
+    expect([30_000, 60_000, 5 * 60_000, 30 * 60_000, 3 * 3600_000, 4 * 3600_000, 86_400_000].map((ms) => ageTone(ms))).toEqual([0, 1, 1, 2, 2, 3, 3]);
+  });
+});
+
+describe('active within', () => {
+  const old = agent('old', { lastStepAt: NOW - 2 * 3600_000 });
+  const fresh = agent('fresh', { lastStepAt: NOW - 60_000 });
+  const asking = agent('asking', { lastStepAt: NOW - 5 * 3600_000, question: 'Pick?', waitingSince: NOW - 5 * 3600_000 });
+  test('hides agents with no activity inside the window, and counts them', () => {
+    const v = buildView(herd([old, fresh]), opts({ activeWithinMs: 3600_000 }), NOW);
+    expect(v.groups.flatMap((g) => g.ribbons.map((r) => r.agent.id))).toEqual(['fresh']);
+    expect(v.hidden).toBe(1);
+  });
+  test('no window hides nothing', () => {
+    expect(buildView(herd([old, fresh]), opts(), NOW).hidden).toBe(0);
+  });
+  test('an agent that needs you always shows', () => {
+    expect(ids(herd([asking]), { activeWithinMs: 60_000 })).toEqual(['asking']);
+  });
+  test('a session counts the activity of its subagents', () => {
+    const s = agent('s', { lastStepAt: NOW - 3 * 3600_000 });
+    const sub = agent('s/a', { kind: 'subagent', sessionId: 's', lastStepAt: NOW - 1_000 });
+    expect(ids(herd([s, sub]), { activeWithinMs: 3600_000 })).toEqual(['s']);
+  });
+  test('the windows offered', () => {
+    expect(WINDOWS.map((w) => w.id)).toEqual(['5m', '15m', '1h', '4h', '24h', '7d', 'all']);
+  });
+});
+
+describe('filter words', () => {
+  const a = agent('a', { name: 'Kafka sink tests', repo: { name: 'EvDb', root: '/r/e' }, place: { kind: 'worktree', name: 'fix/kafka', path: '/r/e2' } });
+  const b = agent('b', { name: 'Docs', question: 'Allow Bash: npm publish?', waitingSince: NOW - 1_000 });
+  test('every word must match, across name, repo and branch', () => {
+    expect(ids(herd([a, b]), { filter: 'kafka evdb' })).toEqual(['a']);
+    expect(ids(herd([a, b]), { filter: 'kafka docs' })).toEqual([]);
+    expect(ids(herd([a, b]), { filter: 'fix/kafka' })).toEqual(['a']);
+  });
+  test('the question matches too', () => {
+    expect(ids(herd([a, b]), { filter: 'publish' })).toEqual(['b']);
+  });
+});
+
+describe('archived sessions', () => {
+  const s = agent('s', { lastStepAt: NOW - 10_000 });
+  const t = agent('t');
+  test('a archived session leaves the live list and is listed as archived', () => {
+    const v = buildView(herd([s, t]), opts({ archived: { s: { at: NOW - 5_000, activityAt: NOW - 10_000 } } }), NOW);
+    expect(v.groups.flatMap((g) => g.ribbons.map((r) => r.agent.id))).toEqual(['t']);
+    expect(v.archived.map((r) => r.agent.id)).toEqual(['s']);
+    expect(v.counts.running).toBe(1);
+  });
+  test('it comes back by itself after a new step', () => {
+    const later = agent('s', { lastStepAt: NOW - 1_000 });
+    const v = buildView(herd([later]), opts({ archived: { s: { at: NOW - 5_000, activityAt: NOW - 10_000 } } }), NOW);
+    expect(v.archived).toEqual([]);
+    expect(v.groups.flatMap((g) => g.ribbons.map((r) => r.agent.id))).toEqual(['s']);
+  });
+  test('it comes back when it asks a question', () => {
+    const asks = agent('s', { lastStepAt: NOW - 10_000, question: 'Pick?', waitingSince: NOW - 1_000 });
+    expect(activityAt(asks)).toBe(NOW - 1_000);
+    expect(buildView(herd([asks]), opts({ archived: { s: { at: NOW - 5_000, activityAt: NOW - 10_000 } } }), NOW).archived).toEqual([]);
+  });
+  test('the text filter applies to archived sessions too', () => {
+    const v = buildView(herd([s, t]), opts({ filter: 'zzz', archived: { s: { at: NOW - 5_000, activityAt: NOW - 10_000 } } }), NOW);
+    expect(v.archived).toEqual([]);
+  });
 });

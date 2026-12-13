@@ -1,4 +1,4 @@
-import { avatarFor, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatElapsed, type BadgeStats, ORDERS, type Avatar, type HerdState, type RibbonModel, type ViewModel } from '@herd/model';
+import { ageTone, avatarFor, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, type BadgeStats, type ArchivedEntry, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
@@ -33,15 +33,35 @@ function cssom(styles: Readonly<Record<string, string>>): DirectiveResult {
   return ref(apply);
 }
 
-/** Spec 6.4 Actions order: Pin, Open chat, Stop (Herd's own, from the registry), then add-on actions. */
-const BUILTIN_ACTION_ORDER: readonly string[] = ['herd.pin', 'herd.openChat', 'herd.stop'];
-function orderedActions<T extends { readonly id: string }>(actions: readonly T[]): T[] {
-  const rank = (id: string): number => {
-    const i = BUILTIN_ACTION_ORDER.indexOf(id);
-    return i === -1 ? BUILTIN_ACTION_ORDER.length : i;
-  };
-  return [...actions].sort((x, y) => rank(x.id) - rank(y.id));
+/** Actions the row draws itself (📌, Open ▾): the menu lists the other actions (Stop, add-ons) after a separator. */
+const ROW_ACTIONS: ReadonlySet<string> = new Set(['herd.pin', 'herd.openChat']);
+/** Stop (Herd's own) first, then add-on actions in registry order. */
+function menuActions<T extends { readonly id: string }>(actions: readonly T[]): T[] {
+  return actions.filter((a) => !ROW_ACTIONS.has(a.id)).sort((x, y) => Number(y.id === 'herd.stop') - Number(x.id === 'herd.stop'));
 }
+
+/**
+ * Archive: takes a session off the live list. It says nothing about success (a session can end
+ * without succeeding), so never a ✓. One place for its icon and words.
+ */
+const ARCHIVE = {
+  title: 'Archive · keeps it under Archived',
+  group: 'Archived',
+  restore: 'Restore',
+  past: 'archived',
+  icon: svg`<svg class="i16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z"/><circle cx="8" cy="8" r="1.8"/><path d="M3 13L13 3"/></svg>`,
+} as const;
+const RESTORE_ICON = svg`<svg class="i12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a5 5 0 1 0 1.5-3.5"/><path d="M3 2.5V5h2.5"/></svg>`;
+/** Menu icons, in the same 16px line style as the archive icon (no icon font, no emoji fallbacks). */
+const ico = (d: TemplateResult): TemplateResult => svg`<svg class="i16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const MENU_ICONS = {
+  chat: ico(svg`<path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/>`),
+  terminal: ico(svg`<rect x="2" y="3" width="12" height="10" rx="1"/><path d="M4.5 6.5l2 1.5-2 1.5M8 10h3"/>`),
+  open: ico(svg`<path d="M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5"/>`),
+  monitor: ico(svg`<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.8 2 1.8 9 0 11M8 2.5c-1.8 2-1.8 9 0 11"/>`),
+};
+/** How long the Undo toast stays. */
+const TOAST_MS = 4_000;
 
 /** Digit height in the rolling badge numbers, in pixels (matches `.roll .col span`). */
 const DIGIT_PX = 18;
@@ -76,8 +96,12 @@ export class AgentView extends LitElement {
   private badgeOpen = false;
   private badge: BadgeStats | null = null;
   private extras: Extras = NO_EXTRAS;
-  private filterOpen = false;
   private focusId: string | undefined;
+  private archived: Readonly<Record<string, ArchivedEntry>> = {};
+  /** The ribbon whose Open ▾ menu is open. Survives the once-a-second state redraw. */
+  private menuId: string | undefined;
+  private toast: { readonly sessionId: string; readonly name: string } | undefined;
+  private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly motion = !motion.reduced();
   private order: readonly string[] = [];
 
@@ -88,10 +112,13 @@ export class AgentView extends LitElement {
   override connectedCallback(): void {
     super.connectedCallback();
     this.addEventListener('keydown', this.onKeyDown);
+    document.addEventListener('click', this.onOutsideClick);
   }
 
   override disconnectedCallback(): void {
     this.removeEventListener('keydown', this.onKeyDown);
+    document.removeEventListener('click', this.onOutsideClick);
+    clearTimeout(this.toastTimer);
     super.disconnectedCallback();
   }
 
@@ -113,6 +140,7 @@ export class AgentView extends LitElement {
         this.quietAfterMs = message.quietAfterMs;
         this.badge = message.badge;
         this.extras = message.extras;
+        this.archived = message.archived;
         this.dropStalePermissions();
         break;
       case 'ui':
@@ -181,8 +209,41 @@ export class AgentView extends LitElement {
     this.requestUpdate();
   }
 
+  /** A click outside the open menu closes it. */
+  private readonly onOutsideClick = (event: MouseEvent): void => {
+    if (this.menuId === undefined) return;
+    if (event.target instanceof Element && event.target.closest('.menu, [data-act=menu]') !== null) return;
+    this.menuId = undefined;
+    this.requestUpdate();
+  };
+
+  /** Takes a session off the live list; the toast offers Undo for a few seconds. */
+  private archiveSession(r: RibbonModel): void {
+    this.menuId = undefined;
+    this.post({ type: 'archive', sessionId: r.agent.sessionId });
+    this.toast = { sessionId: r.agent.sessionId, name: r.agent.name };
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      this.toast = undefined;
+      this.requestUpdate();
+    }, TOAST_MS);
+    this.requestUpdate();
+  }
+
+  private restore(sessionId: string): void {
+    this.post({ type: 'restore', sessionId });
+    if (this.toast?.sessionId === sessionId) this.toast = undefined;
+    this.requestUpdate();
+  }
+
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    // Typing in the filter, pressing a button, or a shortcut with a modifier is never a view key.
+    // Typing in the filter or a list box, pressing a button, or a shortcut with a modifier is never a view key.
+    if (event.key === 'Escape' && this.menuId !== undefined) {
+      this.menuId = undefined;
+      this.requestUpdate();
+      return;
+    }
+    if (event.target instanceof HTMLSelectElement || (event.target instanceof Element && event.target.closest('.menu') !== null)) return;
     if (event.target instanceof HTMLInputElement) {
       if (event.key === 'Escape') this.key('escape');
       return;
@@ -230,15 +291,13 @@ export class AgentView extends LitElement {
         this.setUi({ ...this.ui, grouping: this.ui.grouping === 'repo' ? 'flat' : 'repo' });
         break;
       case 'filter':
-        this.filterOpen = true;
         void this.updateComplete.then(() => {
-          this.querySelector('.vf input')?.dispatchEvent(new FocusEvent('focus'));
           const input = this.querySelector('.vf input');
           if (input instanceof HTMLInputElement) input.focus();
         });
         break;
       case 'escape':
-        this.filterOpen = false;
+        this.menuId = undefined;
         this.historyOpen = false;
         this.badgeOpen = false;
         if (this.ui.filter !== '') this.setUi({ ...this.ui, filter: '' });
@@ -256,19 +315,34 @@ export class AgentView extends LitElement {
     });
   }
 
+  /** The window list's choice is set after its options exist (Lit binds the select before its options). */
+  protected override updated(): void {
+    const select = this.querySelector('.vf .win');
+    if (select instanceof HTMLSelectElement && select.value !== this.ui.activeWithin) select.value = this.ui.activeWithin;
+  }
+
   protected override render(): TemplateResult {
-    const view = this.herd === undefined ? undefined : buildView(this.herd, { ...this.ui, pinned: new Set(this.ui.pinned), settings: { ...DEFAULT_STATE_SETTINGS, quietAfterMs: this.quietAfterMs } }, this.nowMs);
+    const activeWithinMs = WINDOWS.find((w) => w.id === this.ui.activeWithin)?.ms;
+    const view =
+      this.herd === undefined
+        ? undefined
+        : buildView(
+            this.herd,
+            { ...this.ui, pinned: new Set(this.ui.pinned), settings: { ...DEFAULT_STATE_SETTINGS, quietAfterMs: this.quietAfterMs }, archived: this.archived, ...(activeWithinMs === undefined ? {} : { activeWithinMs }) },
+            this.nowMs,
+          );
     this.order = view === undefined ? [] : view.groups.flatMap((g) => (this.ui.collapsedRepos.includes(g.repo) ? [] : g.ribbons.map((r) => r.agent.id)));
     return html`<div class="view ${this.motion ? 'motion' : ''}" tabindex="0">
-      ${this.header()} ${this.filterOpen || this.ui.filter !== '' ? this.filterBox() : nothing}
+      ${this.header()} ${this.filterBox()}
       <div class="vl ${this.connected ? '' : 'stale'}">
         ${this.connected ? nothing : html`<div class="offline">Herd service not connected. Retrying…</div>`}
         ${this.cardOpen && this.setup !== null
           ? setupCard(this.setup, this.setupCommands, this.legacyCommands, () => { this.post({ type: 'setup-install' }); }, () => { this.post({ type: 'setup-remove-legacy' }); }, () => { this.cardOpen = false; this.requestUpdate(); })
           : nothing}
         ${this.note()}
-        ${view === undefined ? html`<div class="empty">Waiting for the Herd service…</div>` : this.list(view)}
+        ${view === undefined ? html`<div class="empty">Waiting for the Herd service…</div>` : html`${this.hiddenNote(view)}${this.list(view)}${this.archivedGroup(view)}`}
       </div>
+      ${this.toastBar()}
       ${this.historyOpen ? this.history() : nothing} ${this.badgeCard()} ${view === undefined ? nothing : this.footer(view)}
     </div>`;
   }
@@ -288,7 +362,6 @@ export class AgentView extends LitElement {
       <span class="sp"></span>
       ${this.chip()}
       <button class="sortb" data-act="order" title="Change order (o)" @click=${() => { this.cycleOrder(); }}>⇅ ${order}</button>
-      <button class="ib" data-act="filter" title="Filter (/)" @click=${() => { this.key('filter'); this.requestUpdate(); }}>⌕</button>
     </div>`;
   }
 
@@ -322,14 +395,61 @@ export class AgentView extends LitElement {
     </div>`;
   }
 
+  /** The text filter (every word must match) and the "active within" window, on one row. */
   private filterBox(): TemplateResult {
     return html`<div class="vf">
       <input
-        placeholder="Filter agents, repos, steps…"
+        placeholder="Filter: name, repo, branch, step… (/)"
         .value=${this.ui.filter}
         @input=${(e: Event) => { if (e.target instanceof HTMLInputElement) this.setFilter(e.target.value); }}
       />
+      <select
+        class="win"
+        data-act="window"
+        title="Show agents active within"
+        @change=${(e: Event) => { if (e.target instanceof HTMLSelectElement) this.setUi({ ...this.ui, activeWithin: e.target.value }); }}
+      >
+        ${WINDOWS.map((w) => html`<option value=${w.id} >${w.ms === undefined ? w.label : `Active ≤ ${w.label}`}</option>`)}
+      </select>
     </div>`;
+  }
+
+  private hiddenNote(view: ViewModel): TemplateResult | typeof nothing {
+    if (view.hidden === 0) return nothing;
+    return html`<div class="hidn">
+      ${view.hidden} older ${view.hidden === 1 ? 'agent' : 'agents'} hidden ·
+      <button class="lnk" data-act="show-all" @click=${() => { this.setUi({ ...this.ui, activeWithin: 'all' }); }}>show all</button>
+    </div>`;
+  }
+
+  /** Archived sessions, collapsed at the bottom; the text filter applies to them too. */
+  private archivedGroup(view: ViewModel): TemplateResult | typeof nothing {
+    if (view.archived.length === 0) return nothing;
+    const open = this.ui.archivedOpen;
+    return html`<div class="rh arch-h" data-act="archived" @click=${() => { this.setUi({ ...this.ui, archivedOpen: !open }); }}>
+        <span>${open ? '▾' : '▸'}</span><span class="rn">${ARCHIVE.group}</span><span>${view.archived.length}</span>
+      </div>
+      ${open ? html`<div class="archived">${view.archived.map((r) => this.archivedRow(r))}</div>` : nothing}`;
+  }
+
+  /** An archived row keeps the state it was in (dimmed), so the list still says how each one ended. */
+  private archivedRow(r: RibbonModel): TemplateResult {
+    const entry = this.archived[r.agent.sessionId];
+    const when = entry === undefined ? '' : `${ARCHIVE.past} ${formatAge(this.nowMs - entry.at)} ago`;
+    return html`<div class="rib cl" data-id=${r.agent.id}>
+      <div class="l1">
+        ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
+        <span class="inl" title=${when}>${when}</span>
+        <button class="restore" data-act="restore" title="Restore: put it back on the live list" @click=${(e: Event) => { e.stopPropagation(); this.restore(r.agent.sessionId); }}>${RESTORE_ICON}${ARCHIVE.restore}</button>
+      </div>
+    </div>`;
+  }
+
+  private toastBar(): TemplateResult | typeof nothing {
+    const t = this.toast;
+    if (t === undefined) return nothing;
+    return html`<div class="toast" role="status"><span class="ti" title="Archived">${ARCHIVE.icon}</span><span class="tt" title=${t.name}>“${t.name}” ${ARCHIVE.past}</span>
+      <button class="lnk" data-act="undo" @click=${() => { this.restore(t.sessionId); }}>Undo</button></div>`;
   }
 
   private list(view: ViewModel): TemplateResult {
@@ -341,8 +461,8 @@ export class AgentView extends LitElement {
       const collapsed = this.ui.collapsedRepos.includes(g.repo);
       const first = g.ribbons[0];
       return html`<div class="rh" @click=${() => { this.setUi({ ...this.ui, collapsedRepos: this.toggle(this.ui.collapsedRepos, g.repo) }); }}>
-          <span>${collapsed ? '▸' : '▾'}</span>${first === undefined ? nothing : this.avatar(first.avatar.kind === 'letter' ? first.avatar : { kind: 'letter', letter: g.repo.at(0)?.toUpperCase() ?? '?', colour: '#aaa' })}
-          <span class="rn">${g.repo}</span>${g.running > 0 ? html`<span class="c-run">✻ ${g.running}</span>` : nothing}${g.needsYou > 0 ? html`<span class="c-need">? ${g.needsYou}</span>` : nothing}
+          <span>${collapsed ? '▸' : '▾'}</span>${first === undefined ? nothing : this.avatar(first.avatar.kind === 'letter' ? first.avatar : { kind: 'letter', letter: g.repo.at(0)?.toUpperCase() ?? '?', colour: '#aaa' }, `Repository ${g.repo}`)}
+          <span class="rn">${g.repo}</span>${g.running > 0 ? html`<span class="c-run" title=${`${String(g.running)} running`}>✻ ${g.running}</span>` : nothing}${g.needsYou > 0 ? html`<span class="c-need" title=${`${String(g.needsYou)} need you`}>? ${g.needsYou}</span>` : nothing}
         </div>
         ${collapsed ? nothing : g.ribbons.map((r) => this.ribbon(r))}`;
     })}`;
@@ -368,8 +488,9 @@ export class AgentView extends LitElement {
     return html`<span class="ico st-${r.state}" title=${STATE_TITLE[r.state]}>${ring}<span class="g">${STATE_GLYPH[r.state]}</span></span>`;
   }
 
-  private avatar(a: Avatar): TemplateResult {
-    return a.kind === 'emoji' ? html`<span class="av">${a.emoji}</span>` : html`<span class="mono" ${cssom({ background: a.colour })}>${a.letter}</span>`;
+  /** Every icon says what it is on hover: the repository for a letter, the agent type for an emoji. */
+  private avatar(a: Avatar, title: string): TemplateResult {
+    return a.kind === 'emoji' ? html`<span class="av" title=${title}>${a.emoji}</span>` : html`<span class="mono" title=${title} ${cssom({ background: a.colour })}>${a.letter}</span>`;
   }
 
   private ribbon(r: RibbonModel): TemplateResult {
@@ -377,11 +498,45 @@ export class AgentView extends LitElement {
     const open = this.ui.expanded.includes(id) || r.pinned;
     return html`<div class="rib s-${r.state} ${this.focusId === id ? 'focus' : ''}" data-id=${id}>
       <div class="l1" @click=${() => { this.focusId = id; this.setUi({ ...this.ui, expanded: this.toggle(this.ui.expanded, id) }); }}>
-        ${this.icon(r)}${this.avatar(this.avatarOf(r))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
-        ${r.session === undefined ? nothing : html`<span class="parent">↳ ${r.session}</span>`} ${r.pinned ? html`<span class="pinm" title="pinned">📌</span>` : nothing}
-        <span class="inl" title=${r.now}>${r.now}</span><span class="el">${r.elapsed}</span>
+        ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
+        ${r.session === undefined ? nothing : html`<span class="parent">↳ ${r.session}</span>`} ${r.pinned ? html`<span class="pinm" title="Pinned: stays open">📌</span>` : nothing}
+        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${r.now}>${r.now}</span><span class="el">${r.elapsed}</span>
+        ${this.rowActions(r)}
       </div>
+      ${this.menuId === id ? this.menu(r) : nothing}
       ${r.state === 'needs-you' && !open ? html`<div class="acts">${this.answerButtons(r)}</div>` : nothing} ${open ? this.details(r) : nothing}
+    </div>`;
+  }
+
+  /** Open ▾, 📌 and Archive: shown on hover and keyboard focus, over the end of the line. */
+  private rowActions(r: RibbonModel): TemplateResult {
+    const id = r.agent.id;
+    const stop = (act: () => void) => (e: Event): void => {
+      // The line's own click expands the ribbon; a button press must not.
+      e.stopPropagation();
+      act();
+    };
+    return html`<span class="racts ${this.menuId === id ? 'held' : ''}">
+      <button class="obtn" data-act="menu" title="Open: chat, terminal, task monitor" aria-haspopup="menu" aria-expanded=${this.menuId === id ? 'true' : 'false'} @click=${stop(() => { this.menuId = this.menuId === id ? undefined : id; this.requestUpdate(); })}>Open ▾</button>
+      <button class="ib ${r.pinned ? 'on' : ''}" data-act="pin" title=${r.pinned ? 'Unpin (p)' : 'Pin: keep it open (p)'} @click=${stop(() => { this.setUi({ ...this.ui, pinned: this.toggle(this.ui.pinned, id) }); })}>📌</button>
+      ${r.agent.kind === 'session' ? html`<button class="ib" data-act="archive" title=${ARCHIVE.title} @click=${stop(() => { this.archiveSession(r); })}>${ARCHIVE.icon}</button>` : nothing}
+    </span>`;
+  }
+
+  /** Every way to open the agent, then its other actions (Stop, add-ons) after a separator. */
+  private menu(r: RibbonModel): TemplateResult {
+    const a = r.agent;
+    const actions = this.extras.actions[a.id] ?? [];
+    const canChat = actions.some((x) => x.id === 'herd.openChat');
+    const openers = this.extras.openers[a.id] ?? [];
+    const others = menuActions(actions);
+    const item = (key: string, icon: TemplateResult, label: string, run: () => void, disabled = false, title = label): TemplateResult =>
+      html`<button role="menuitem" class="mi" data-mi=${key} ?disabled=${disabled} title=${title} @click=${(e: Event) => { e.stopPropagation(); this.menuId = undefined; run(); this.requestUpdate(); }}>${icon}<span>${label}</span></button>`;
+    return html`<div class="menu" role="menu">
+      ${item('chat', MENU_ICONS.chat, 'Open chat', () => { this.post({ type: 'open-chat', sessionId: a.sessionId }); }, !canChat, canChat ? 'Open chat: the Claude Code chat for this session' : 'This session cannot be opened from here')}
+      ${openers.map((o) => item(`opener:${o.id}`, o.id === 'herd.terminal' ? MENU_ICONS.terminal : MENU_ICONS.open, `Open in ${o.label}`, () => { this.post({ type: 'open-with', agentId: a.id, openerId: o.id }); }))}
+      ${item('monitor', MENU_ICONS.monitor, 'Monitor in browser', () => { this.post({ type: 'open-monitor', agentId: a.id }); }, a.monitorUrl === undefined, a.monitorUrl === undefined ? 'No task monitor page: ask Claude to "track this on a live progress page"' : `Monitor in browser: ${a.monitorUrl}`)}
+      ${others.length === 0 ? nothing : html`<hr />${others.map((x) => html`<button role="menuitem" class="mi ${x.danger ? 'dng' : ''}" data-action=${x.id} @click=${(e: Event) => { e.stopPropagation(); this.menuId = undefined; this.post({ type: 'action', agentId: a.id, actionId: x.id }); this.requestUpdate(); }}>${x.label}</button>`)}`}
     </div>`;
   }
 
@@ -390,45 +545,36 @@ export class AgentView extends LitElement {
     return html`<button class="btn" data-act="open-chat" @click=${() => { this.post({ type: 'open-chat', sessionId: r.agent.sessionId }); }}>Open chat</button>`;
   }
 
+  /**
+   * The expanded ribbon: only what this agent reported, drawn small. Where (branch or worktree),
+   * a task bar, calls and errors when there are any, recent activity when there was some, cost,
+   * then the last steps and subagents. Actions live on the line (Open ▾).
+   */
   private details(r: RibbonModel): TemplateResult {
     const a = r.agent;
     const t = a.tasks;
-    const quiet = r.state === 'quiet' ? html` · <span ${cssom({ color: '#e2b86f' })}>quiet ${formatElapsed(this.nowMs - a.lastStepAt)}</span>` : nothing;
     const steps = a.recentSteps.slice(-6);
+    const activity = a.activity.slice(-30);
+    const chips = [
+      a.place.name === '' && this.ui.grouping !== 'flat'
+        ? nothing
+        : html`<span class="ch" title=${`${a.place.kind === 'worktree' ? 'Worktree' : 'Branch'} ${a.place.name}`}>${this.ui.grouping === 'flat' ? html`<b>${a.repo.name}</b> ` : nothing}${a.place.kind === 'worktree' ? '⎇' : '⑂'} ${a.place.name}</span>`,
+      t === undefined || t.total === 0
+        ? nothing
+        : html`<span class="ch" title=${`Tasks: ${String(t.done)} of ${String(t.total)} done`}><span class="pb"><i ${cssom({ width: `${String(Math.round((t.done / t.total) * 100))}%` })}></i></span>${t.done}/${t.total}</span>`,
+      a.toolCalls === 0 ? nothing : html`<span class="ch" title="Tool calls">⚙ ${a.toolCalls}</span>`,
+      a.errors === 0 ? nothing : html`<span class="ch err" title="Errors">⚠ ${a.errors}</span>`,
+      a.tokens === undefined ? nothing : html`<span class="ch" title=${`Tokens${a.model === undefined ? '' : ` · ${a.model}`}`}>◔ ${a.tokens.toLocaleString()}</span>`,
+      activity.some((v) => v > 0)
+        ? html`<span class="spark" title="tool calls per second, last 30 s">${activity.map((v) => html`<i ${cssom({ height: `${String(v > 0 ? 3 + v * 3 : 1)}px` })}></i>`)}</span>`
+        : nothing,
+    ].filter((c) => c !== nothing);
+    const subagents = this.ui.mode === 'sessions' ? r.subagents : [];
+    if (chips.length === 0 && steps.length === 0 && subagents.length === 0) return html`<div class="det"><span class="dim">Nothing reported yet.</span></div>`;
     return html`<div class="det">
-      <div class="row"><b>Where</b><span class="v">${a.repo.name}</span>${a.place.kind === 'worktree' ? '⎇ worktree' : '⑂ branch'} <span class="v">${a.place.name}</span></div>
-      <div class="row">
-        <b>Progress</b>${t === undefined || t.total === 0
-          ? html`<span>no task list</span>`
-          : html`<span class="pb"><i ${cssom({ width: `${String(Math.round((t.done / t.total) * 100))}%` })}></i></span><span class="v">${t.done} / ${t.total} tasks</span>`}
-      </div>
-      <div class="row"><b>Health</b><span class="v">${a.toolCalls}</span> tool calls · <span class=${a.errors > 0 ? 'v' : ''}>${a.errors} errors</span>${quiet}</div>
-      <div class="row">
-        <b>Activity</b><span class="spark" title="tool calls per second, last 30 s">${a.activity.slice(-30).map((v) => html`<i ${cssom({ height: `${String(v > 0 ? 4 + v * 4 : 1)}px` })}></i>`)}</span>
-      </div>
-      ${a.tokens === undefined ? nothing : html`<div class="row"><b>Cost</b><span class="v">${a.tokens}</span> tokens · ${a.model ?? ''}</div>`}
-      <div class="row" ${cssom({ 'align-items': 'flex-start' })}>
-        <b>Steps</b>
-        <div class="tl">${steps.length === 0 ? html`<div>no steps reported</div>` : steps.map((s, i) => html`<div class=${i === steps.length - 1 && a.endedAt === undefined ? 'now' : ''}>${s}</div>`)}</div>
-      </div>
-      ${this.ui.mode === 'sessions' && r.subagents.length > 0
-        ? html`<div class="row" ${cssom({ 'align-items': 'flex-start' })}>
-            <b>Subagents</b>
-            <div ${cssom({ flex: '1', 'min-width': '0' })}>
-              ${r.subagents.map((s) => html`<div class="subr">${this.icon(s)}${this.avatar(s.avatar)}<span class="sn">${s.agent.name}</span><span class="ss">${s.now}</span><span class="el">${s.elapsed}</span></div>`)}
-            </div>
-          </div>`
-        : nothing}
-      <div class="row">
-        <b>Actions</b>
-        <span class="acts" ${cssom({ 'margin-top': '0' })}>
-          ${orderedActions(this.extras.actions[a.id] ?? []).map(
-            (x) => html`<button class="btn ${x.danger ? 'dng' : ''}" data-action=${x.id} @click=${() => { this.post({ type: 'action', agentId: a.id, actionId: x.id }); }}>${x.id === 'herd.pin' && r.pinned ? 'Unpin' : x.label}</button>`,
-          )}
-          ${a.monitorUrl === undefined ? nothing : html`<button class="btn" data-act="open-monitor" @click=${() => { this.post({ type: 'open-monitor', agentId: a.id }); }}>Open monitor</button>`}
-          ${(this.extras.openers[a.id] ?? []).map((o) => html`<button class="btn" data-opener=${o.id} @click=${() => { this.post({ type: 'open-with', agentId: a.id, openerId: o.id }); }}>Open in ${o.label}</button>`)}
-        </span>
-      </div>
+      ${chips.length === 0 ? nothing : html`<div class="chips">${chips}</div>`}
+      ${steps.length === 0 ? nothing : html`<div class="tl">${steps.map((st, i) => html`<div class=${i === steps.length - 1 && a.endedAt === undefined ? 'now' : ''}>${st}</div>`)}</div>`}
+      ${subagents.length === 0 ? nothing : html`<div class="subs">${subagents.map((sub) => html`<div class="subr">${this.icon(sub)}${this.avatar(sub.avatar, this.avatarTitle(sub.agent))}<span class="sn">${sub.agent.name}</span><span class="ss">${sub.now}</span><span class="el">${sub.elapsed}</span></div>`)}</div>`}
     </div>`;
   }
 
@@ -458,6 +604,10 @@ export class AgentView extends LitElement {
   }
 
   /** An avatar from the registry (spec 8) wins: add-ons first, then the built-in set (which gives sessions none). */
+  private avatarTitle(a: { readonly kind: string; readonly agentType?: string; readonly repo: { readonly name: string } }): string {
+    return a.kind === 'subagent' ? `${a.agentType ?? 'Subagent'} subagent · ${a.repo.name}` : `Session in ${a.repo.name}`;
+  }
+
   private avatarOf(r: RibbonModel): Avatar {
     const emoji = this.extras.avatars[r.agent.id];
     return emoji === undefined ? r.avatar : { kind: 'emoji', emoji };
@@ -480,7 +630,7 @@ export class AgentView extends LitElement {
       ${list.map((a) => {
         const failed = a.failReason !== undefined;
         return html`<div class="dr" data-id=${a.id}>
-          <span class=${failed ? 'st-failed' : 'st-shipped'}>${failed ? '✕' : '✓'}</span>${this.avatar(avatarFor(a))}<span>${a.name}</span><span class="v">${a.repo.name}</span>
+          <span class=${failed ? 'st-failed' : 'st-shipped'} title=${failed ? 'Failed' : 'Shipped'}>${failed ? '✕' : '✓'}</span>${this.avatar(avatarFor(a), this.avatarTitle(a))}<span>${a.name}</span><span class="v">${a.repo.name}</span>
           ${failed ? html`<span class="why">${a.failReason}</span>` : nothing}
           <span class="dm">${formatElapsed((a.endedAt ?? a.startedAt) - a.startedAt)} · <button class="lnk" @click=${() => { this.post({ type: 'open-chat', sessionId: a.sessionId }); }}>open</button></span>
         </div>`;

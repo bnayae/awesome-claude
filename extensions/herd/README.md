@@ -18,7 +18,7 @@ Herd has two tabs, **Agents** and **Context**, and a link to **Monitor**. Instal
 | What finished? What broke? | **history** in the view's footer, with reasons. |
 | How did today go? | Click the badge in the footer: Shipped, Success %, Streak, Fastest, Agent time, and **Copy badge as Markdown**. |
 
-Open the view with **Herd: Open agents** or by clicking the status bar. It is an editor tab, so **Move into New Window** puts it on another screen.
+The view lives in its own sidebar: click the Herd icon in the activity bar, run **Herd: Open agents**, or click the status bar. To put it on another screen, run **Herd: Open agents in a tab** (or the ↗ button on the sidebar), then **Move into New Window** on the tab.
 
 ### States
 

@@ -13,7 +13,7 @@ suite('activation', () => {
     const ext = vscode.extensions.getExtension('BnayaEshet.herd');
     assert.ok(ext);
     const cmds = await vscode.commands.getCommands(true);
-    for (const c of ['herd.openAgents', 'herd.openContext', 'herd.refreshContext', 'herd.checkSetup']) assert.ok(cmds.includes(c), c);
+    for (const c of ['herd.openAgents', 'herd.openAgentsInTab', 'herd.openContext', 'herd.refreshContext', 'herd.checkSetup']) assert.ok(cmds.includes(c), c);
     assert.ok(!cmds.some((c) => c.startsWith('fleet.') || c.startsWith('context.')));
   });
 

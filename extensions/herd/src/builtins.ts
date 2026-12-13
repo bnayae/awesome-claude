@@ -60,17 +60,6 @@ export function registerBuiltins(core: HerdCore, togglePin: (agentId: string) =>
         await core.openChat(agent.sessionId);
       },
     }),
-    // Opens the session's folder in a new window. Not the default: spike S1's next step (open the
-    // chat in that window) is not proven, so "Open chat" stays with the terminal for other folders.
-    registries.sessionOpeners.register({
-      id: 'herd.newWindow',
-      label: 'new window',
-      priority: -5,
-      canOpen: (agent) => agent.kind === 'session' && !registries.isSourceAgent(agent.id) && chatTarget(agent, openFolders()).kind === 'terminal',
-      open: async (agent) => {
-        await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(agent.cwd ?? agent.place.path), { forceNewWindow: true });
-      },
-    }),
     registries.agentActions.register({
       id: 'herd.stop',
       label: 'Stop',
