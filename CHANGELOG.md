@@ -1,5 +1,9 @@
 # Changelog
 
+## Herd 1.0.1
+
+- First release on the Marketplace. The extension's display name is now "Herd", not "Herd for Claude Code", which the Marketplace refused as too close to another extension's name. Herd 1.0.0 was tagged but never reached the Marketplace.
+
 ## Herd 1.0.0
 
 - Fleet, Context and the task monitor become one product, Herd. One VS Code extension, `BnayaEshet.herd` ("Herd for Claude Code"), with an Agents tab and a Context tab. One Claude plugin, `herd@awesome-claude`, with `/herd`, `/herd:context` and `/herd:monitor`.

@@ -1,4 +1,4 @@
-# Herd for Claude Code
+# Herd
 
 See every running Claude Code agent across your repositories and worktrees, know at once when one needs you, and choose what Claude can use.
 
