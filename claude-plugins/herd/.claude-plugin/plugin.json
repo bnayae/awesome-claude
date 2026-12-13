@@ -1,11 +1,14 @@
 {
   "name": "herd",
+  "displayName": "Herd",
   "version": "1.0.0",
   "description": "Reports every Claude Code session on this machine to the local Herd service, so you see all your agents in one place.",
   "license": "MIT",
   "author": {
     "name": "The Herd authors"
   },
+  "homepage": "https://github.com/bnayae/awesome-claude/tree/main/claude-plugins/herd#readme",
+  "repository": "https://github.com/bnayae/awesome-claude",
   "types": "./types/index.d.ts",
   "userConfig": {
     "pane": {

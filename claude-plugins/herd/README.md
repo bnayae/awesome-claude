@@ -72,9 +72,14 @@ Each hook sends its event to the Herd service on `127.0.0.1` and exits at once. 
 
 One exception to "exits at once": the `PermissionRequest` hook waits up to 120 seconds for Allow or Deny from an open Herd view. Your own permission dialog stays open and works while it waits; whichever answers first applies. With no Herd view open, it exits at once. Change the limit with the `HERD_PERMISSION_WAIT_MS` environment variable.
 
-## Privacy
+## What runs and what is sent
 
-Everything stays on your machine. The service listens on `127.0.0.1` only and needs a token that is stored in `~/.claude-herd/service.json` with owner-only permissions.
+- **Hooks** run `node` on the scripts in `scripts/`. They send each event to the Herd service on `127.0.0.1` and nowhere else.
+- **The Herd service** is `bin/herd-service.cjs`, a background `node` process the plugin starts when none runs. It listens on `127.0.0.1` only, needs a token stored in `~/.claude-herd/service.json` with owner-only permissions, and keeps its state (sessions, stats, history) in `~/.claude-herd/`. It also runs `claude` and `git` commands on this machine, to list sessions and plugins and to name each session's branch. The file is generated, not minified, from the readable source in [`packages/herd-service`](../../packages/herd-service) by `pnpm build`; CI fails when it is stale. `hooks/lib/herd-view.js` is generated the same way from [`packages/model`](../../packages/model).
+- **The pane** (`hooks/mod.tsx`) reads the service's state on `127.0.0.1`, and ⧉ opens a `vscode://` link.
+- **The monitor skill** is the only part that publishes anything: it creates a private claude.ai Artifact page for the job you asked it to track, and reports that page's URL to the local service. The service accepts only `https://claude.ai/` artifact URLs.
+
+Nothing else leaves your machine. Herd collects no analytics.
 
 ## Remove
 
