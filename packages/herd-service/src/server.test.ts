@@ -597,7 +597,8 @@ describe('ask and page URLs (session monitor)', () => {
   test('the snapshot has a page URL per session', async () => {
     const info = await start1();
     const body = await snapshot(info);
-    expect(body.pages?.['s1']).toMatch(/^http:\/\/localhost:\d+\/m\/s1\?t=[0-9a-f]{64}$/);
+    // localhost, or 127.0.0.1 when another process holds ::1 on this port.
+    expect(body.pages?.['s1']).toMatch(/^http:\/\/(localhost|127\.0\.0\.1):\d+\/m\/s1\?t=[0-9a-f]{64}$/);
     const { message } = waitFor(info, 'view', (m) => m.type === 'snapshot');
     const first = await message;
     expect(first.type === 'snapshot' ? first.pages?.['s1'] : undefined).toBe(body.pages?.['s1']);
@@ -635,6 +636,16 @@ describe('ask and page URLs (session monitor)', () => {
     await server?.stop();
     server = undefined;
     expect(await (await second).json()).toEqual({ error: 'herd unavailable' });
+  });
+
+  test('a session that ends while its ask is held answers the ask with herd unavailable', async () => {
+    const info = await start1();
+    const held = post(info, '/ask', { sessionId: 's1', spec });
+    await until(() => askOpen(info));
+    await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionEnd' });
+    const res = await held;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ error: 'herd unavailable' });
   });
 
   test('stop() answers a waiting ask with herd unavailable', async () => {

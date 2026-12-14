@@ -1,4 +1,5 @@
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 
 // `import script from 'session-page-bundle'` is the built session page (a dependency build, so it runs first),
@@ -7,7 +8,7 @@ const sessionPageBundle = {
   name: 'session-page-bundle',
   setup(build) {
     build.onResolve({ filter: /^session-page-bundle$/ }, () => ({
-      path: new URL('../webview-session-page/dist/session-page.js', import.meta.url).pathname,
+      path: fileURLToPath(new URL('../webview-session-page/dist/session-page.js', import.meta.url)),
     }));
     build.onLoad({ filter: /session-page\.js$/ }, (args) => ({ contents: readFileSync(args.path, 'utf8'), loader: 'text' }));
   },

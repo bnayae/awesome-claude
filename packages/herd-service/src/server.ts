@@ -241,6 +241,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     broadcast({ type: 'state', state, pages: pagesOf(state) });
     pages.push();
+    // A session that left (ended, pruned) cannot be answered any more: let its held ask go.
+    for (const [sessionId, held] of [...asks]) {
+      if (state.agents[sessionId] === undefined) held.finish({ error: 'herd unavailable' });
+    }
   };
   const emit = (event: HookEvent): void => {
     countUsage(event);
