@@ -1,4 +1,4 @@
-import { ANSWER_MAX, avatarFor, deriveState, formatElapsed, type Agent, type AgentState, type Ask, type AskAnswer, type PageClientMessage, type PagePermission, type PageServerMessage, parsePageServerMessage } from '@herd/model';
+import { ANSWER_MAX, avatarFor, deriveState, formatElapsed, type Agent, type AgentState, type Ask, type AskAnswer, type PageClientMessage, type PageServerMessage, parsePageServerMessage } from '@herd/model';
 import { css, html, LitElement, nothing, unsafeCSS, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { AVATAR_COLOURS, PAGE_STYLES } from './styles.js';
@@ -72,7 +72,6 @@ export class SessionPage extends LitElement {
 
   private body(m: PageServerMessage, session: Agent): TemplateResult {
     return html`
-      ${m.permissions.map((p) => this.permission(p))}
       ${m.ask === null ? nothing : this.askCard(m.ask)}
       ${this.sessionCard(m, session)}
       ${m.subagents.length === 0 ? nothing : html`<h2>Subagents</h2><div class="card">${m.subagents.map((s) => this.subagent(s))}</div>`}`;
@@ -92,7 +91,7 @@ export class SessionPage extends LitElement {
       <div class="head">${this.avatar(s)}<span class="name">${s.name}</span><span class="state ${state}">${STATE_LABEL[state]}</span></div>
       <div class="meta">${s.repo.name} · ${s.place.name} · ${formatElapsed((s.endedAt ?? m.nowMs) - s.startedAt)} · ${String(s.toolCalls)} tool calls${s.errors > 0 ? html` · ${String(s.errors)} errors` : nothing}</div>
       ${s.currentStep === undefined ? nothing : html`<div class="now">${s.currentStep}</div>`}
-      ${s.question === undefined ? nothing : html`<div class="q">${s.question}</div>`}
+      ${s.question === undefined ? nothing : html`<div class="q">${s.question}</div>${s.ask === undefined ? html`<div class="meta">Answer it in the terminal or VS Code.</div>` : nothing}`}
       ${tasks === undefined || tasks.total === 0 ? nothing : html`<div class="tasks"><progress max=${tasks.total} value=${tasks.done}></progress><span>${String(tasks.done)}/${String(tasks.total)} tasks</span></div>`}
       ${s.recentSteps.length === 0 ? nothing : html`<ul class="steps">${s.recentSteps.map((step) => html`<li>${step}</li>`)}</ul>`}
       ${s.monitorUrl === undefined ? nothing : html`<p><a href=${s.monitorUrl} target="_blank" rel="noopener noreferrer">Task page on claude.ai ↗</a></p>`}
@@ -101,15 +100,6 @@ export class SessionPage extends LitElement {
 
   private subagent(s: Agent): TemplateResult {
     return html`<div class="sub">${this.avatar(s)}<span class="sn">${s.name}</span><span class="ss">${s.currentStep ?? ''}</span></div>`;
-  }
-
-  private permission(p: PagePermission): TemplateResult {
-    const answer = (behavior: 'allow' | 'deny'): void => { this.post({ type: 'answer', requestId: p.requestId, behavior }); };
-    return html`<div class="card ask">
-      <p class="q">${p.question}</p>
-      <pre class="detail">${p.detail}</pre>
-      <div class="acts"><button class="pri" ?disabled=${!this.live} @click=${() => { answer('allow'); }}>Allow</button><button ?disabled=${!this.live} @click=${() => { answer('deny'); }}>Deny</button></div>
-    </div>`;
   }
 
   /** Answers go out only on an open socket; a press while it is down would be lost. */

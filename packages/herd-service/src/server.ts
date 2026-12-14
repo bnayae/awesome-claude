@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyHookEvent, applyMonitorLink, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, type AskAnswer, type PagePermission, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyHookEvent, applyMonitorLink, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, type AskAnswer, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { pageHostFor, pageTicket, pageUrl, SESSION_ID, type PageHost } from './page-access.js';
@@ -191,8 +191,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
   let setup: SetupState | null = null;
   const clients = new Map<WebSocket, ClientRole>();
-  /** Open permission prompts, with the session each belongs to: a page answers only its own. */
-  const pending = new Map<string, PagePermission & { readonly sessionId: string; readonly finish: (behavior: Behavior | undefined) => void }>();
+  /** Open permission prompts, answered by a view only. */
+  const pending = new Map<string, { readonly finish: (behavior: Behavior | undefined) => void }>();
   /** The held `/ask` per session. `finish` ends it with the reply body and closes the card. */
   const asks = new Map<string, { readonly id: string; readonly finish: (reply: AskReply) => void }>();
   let lastBusyAt = now();
@@ -211,14 +211,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     for (const ws of clients.keys()) ws.send(text);
   };
   const pages = createPageClients({
-    message: (sessionId) => {
-      const open = [...pending.values()].filter((p) => p.sessionId === sessionId).map(({ requestId, question, detail }) => ({ requestId, question, detail }));
-      return pageMessage(state, sessionId, open, now());
-    },
-    answer: (sessionId, requestId, behavior) => {
-      const prompt = pending.get(requestId);
-      if (prompt?.sessionId === sessionId) prompt.finish(behavior);
-    },
+    message: (sessionId) => pageMessage(state, sessionId, now()),
     askAnswer: (sessionId, askId, raw) => {
       const held = asks.get(sessionId);
       const ask = state.agents[sessionId]?.ask;
@@ -283,7 +276,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
 
   const waitForAnswer = (event: HookEvent & { event: 'PermissionRequest' }, detail: string, gone: Promise<void>): Promise<Behavior | undefined> => {
-    if (!viewConnected() && !pages.connected(event.sessionId)) return Promise.resolve(undefined);
+    if (!viewConnected()) return Promise.resolve(undefined);
     const requestId = randomBytes(8).toString('hex');
     return new Promise((done) => {
       const timer = setTimeout(() => {
@@ -294,17 +287,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         clearTimeout(timer);
         pending.delete(requestId);
         broadcast({ type: 'permission-cancel', requestId });
-        pages.push(event.sessionId);
         done(behavior);
       };
       const question = `Allow ${summarizeTool(event.toolName, event.toolInput)}?`;
-      pending.set(requestId, { requestId, sessionId: event.sessionId, question, detail, finish });
+      pending.set(requestId, { finish });
       // The hook process went away (the user answered in the session).
       void gone.then(() => {
         if (pending.has(requestId)) finish(undefined);
       });
       broadcast({ type: 'permission', requestId, sessionId: event.sessionId, question, detail });
-      pages.push(event.sessionId);
     });
   };
 

@@ -11,7 +11,7 @@ function agent(id: string, over: Partial<Agent> = {}): Agent {
   };
 }
 function page(over: Partial<PageServerMessage> = {}): PageServerMessage {
-  return { type: 'page', session: agent('s1'), subagents: [], ask: null, permissions: [], nowMs: NOW, ...over };
+  return { type: 'page', session: agent('s1'), subagents: [], ask: null, nowMs: NOW, ...over };
 }
 
 let el: SessionPage;
@@ -185,13 +185,12 @@ describe('answers while the socket is down', () => {
   test('every button that sends is disabled until the connection is live', async () => {
     el.connection = 'retrying';
     await show(page({
-      permissions: [{ requestId: 'r1', question: 'Run Bash?', detail: '{}' }],
       ask: { id: 'k1', openedAt: NOW, spec: { kind: 'choice', question: 'Keep it?', options: ['Keep it', 'Drop it'] } },
     }));
-    for (const label of ['Allow', 'Deny', 'Keep it', 'Drop it']) expect(button(label).disabled).toBe(true);
+    for (const label of ['Keep it', 'Drop it']) expect(button(label).disabled).toBe(true);
     el.connection = 'live';
     await el.updateComplete;
-    for (const label of ['Allow', 'Deny', 'Keep it', 'Drop it']) expect(button(label).disabled).toBe(false);
+    for (const label of ['Keep it', 'Drop it']) expect(button(label).disabled).toBe(false);
   });
 
   test('approve and send are disabled while lost; reject still opens the reason', async () => {
@@ -220,19 +219,11 @@ describe('answers while the socket is down', () => {
   });
 });
 
-describe('permissions', () => {
-  test('shows the full detail and posts allow', async () => {
-    const detail = '{"command":"rm -rf build"}';
-    await show(page({ permissions: [{ requestId: 'r1', question: 'Run Bash?', detail }] }));
-    expect(text()).toContain('Run Bash?');
-    expect(text()).toContain(detail);
-    button('Allow').click();
-    expect(sent).toEqual([{ type: 'answer', requestId: 'r1', behavior: 'allow' }]);
-  });
-
-  test('deny', async () => {
-    await show(page({ permissions: [{ requestId: 'r1', question: 'Run Bash?', detail: '{}' }] }));
-    button('Deny').click();
-    expect(sent).toEqual([{ type: 'answer', requestId: 'r1', behavior: 'deny' }]);
+describe('tool permissions', () => {
+  test('show read-only: the question and a hint, no Allow or Deny', async () => {
+    await show(page({ session: agent('s1', { question: 'Allow Bash: rm?', waitingSince: NOW }) }));
+    expect(text()).toContain('Allow Bash: rm?');
+    expect(text()).toContain('Answer it in the terminal or VS Code.');
+    expect(root().querySelectorAll('button')).toHaveLength(0);
   });
 });

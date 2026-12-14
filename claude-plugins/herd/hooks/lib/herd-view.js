@@ -779,39 +779,19 @@ function isAgent(value) {
 function isAsk(value) {
   return isRecord(value) && str(value, "id") !== void 0 && isRecord(value["spec"]);
 }
-function parsePermissions(value) {
-  if (!Array.isArray(value)) return null;
-  const out = [];
-  for (const item of value) {
-    if (!isRecord(item)) return null;
-    const requestId = str(item, "requestId");
-    const question = str(item, "question");
-    const detail = str(item, "detail");
-    if (requestId === void 0 || question === void 0 || detail === void 0) return null;
-    out.push({ requestId, question, detail });
-  }
-  return out;
-}
 function parsePageServerMessage(json) {
   if (!isRecord(json) || json["type"] !== "page") return null;
   const { session: session2, subagents, ask } = json;
   const nowMs = num(json, "nowMs");
-  const permissions = parsePermissions(json["permissions"]);
-  if (nowMs === void 0 || permissions === null) return null;
+  if (nowMs === void 0) return null;
   if (session2 !== null && !isAgent(session2)) return null;
   if (!Array.isArray(subagents) || !subagents.every(isAgent)) return null;
   if (ask !== null && !isAsk(ask)) return null;
-  return { type: "page", session: session2, subagents, ask, permissions, nowMs };
+  return { type: "page", session: session2, subagents, ask, nowMs };
 }
 function parsePageClientMessage(json) {
   if (!isRecord(json)) return null;
   const type = str(json, "type");
-  if (type === "answer") {
-    const requestId = str(json, "requestId");
-    const behavior = str(json, "behavior");
-    if (requestId === void 0 || behavior !== "allow" && behavior !== "deny") return null;
-    return { type, requestId, behavior };
-  }
   if (type === "ask-answer") {
     const askId = str(json, "askId");
     if (askId === void 0 || !("answer" in json)) return null;

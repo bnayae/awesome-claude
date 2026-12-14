@@ -1,5 +1,11 @@
 # Changelog
 
+## Claude plugin 1.2.2
+
+- Claude plugin: the Herd page answers asks only. Tool Allow/Deny moved off the page, because answering it needs a secret Claude cannot read, which Herd cannot offer. A pending permission prompt still shows read-only; answer it in the terminal or VS Code. The page protocol drops `permissions` and the `answer` message.
+- Claude plugin: a connected Herd page no longer holds the terminal prompt. Only an open VS Code view makes the `PermissionRequest` hook wait.
+- Extension: unchanged, still 1.2.1.
+
 ## Herd 1.2.1 (extension) and Claude plugin 1.2.1
 
 - Claude plugin: the `SessionStart` note no longer holds the page URL. The URL carries a ticket that can answer Allow/Deny, so it stays out of the model's context. People still open the page from the band, the `/herd` pane and the extension. The docs now state that Herd treats Claude on this machine as trusted.

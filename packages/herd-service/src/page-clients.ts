@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { parsePageClientMessage, type Agent, type HerdState, type PagePermission, type PageServerMessage } from '@herd/model';
+import { parsePageClientMessage, type Agent, type HerdState, type PageServerMessage } from '@herd/model';
 import type { WebSocket } from 'ws';
 import { cookieTicket, hostAllowed, originAllowed, SESSION_ID, ticketValid } from './page-access.js';
 import { rawText } from './ws-text.js';
@@ -97,17 +97,16 @@ export function pageSocketSession(req: IncomingMessage, route: string, access: P
   return cookieValid(req, access, path.sessionId) ? path.sessionId : null;
 }
 
-/** One session's view: the running agent or its newest history entry, its subagents, ask and open permissions. */
-export function pageMessage(state: HerdState, sessionId: string, permissions: readonly PagePermission[], nowMs: number): PageServerMessage {
+/** One session's view: the running agent or its newest history entry, its subagents and ask. */
+export function pageMessage(state: HerdState, sessionId: string, nowMs: number): PageServerMessage {
   const running = state.agents[sessionId];
   const session: Agent | null = running ?? state.history.find((h) => h.id === sessionId) ?? null;
   const subagents = Object.values(state.agents).filter((a) => a.kind === 'subagent' && a.sessionId === sessionId);
-  return { type: 'page', session, subagents, ask: running?.ask ?? null, permissions, nowMs };
+  return { type: 'page', session, subagents, ask: running?.ask ?? null, nowMs };
 }
 
 export interface PageHandlers {
   readonly message: (sessionId: string) => PageServerMessage;
-  readonly answer: (sessionId: string, requestId: string, behavior: 'allow' | 'deny') => void;
   readonly askAnswer: (sessionId: string, askId: string, answer: unknown) => void;
 }
 
@@ -126,16 +125,12 @@ export function createPageClients(handlers: PageHandlers) {
       ws.on('message', (data) => {
         // Only page messages, and only for the socket's own session: a page never says hello or stops a session.
         const message = parsePageClientMessage(parseText(rawText(data)));
-        if (message?.type === 'answer') handlers.answer(sessionId, message.requestId, message.behavior);
-        else if (message?.type === 'ask-answer') handlers.askAnswer(sessionId, message.askId, message.answer);
+        if (message?.type === 'ask-answer') handlers.askAnswer(sessionId, message.askId, message.answer);
       });
       ws.on('close', () => {
         sockets.delete(ws);
       });
       sendTo(ws, sessionId);
-    },
-    connected(sessionId: string): boolean {
-      return [...sockets.values()].includes(sessionId);
     },
     /** Sends each page its view; with a session id, only the pages of that session. */
     push(only?: string): void {

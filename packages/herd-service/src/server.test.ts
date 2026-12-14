@@ -852,29 +852,25 @@ describe('local session page (session monitor)', () => {
     expect(stopped).toBe(true);
   });
 
-  test('a permission waits for a page of its session; only that page can answer it', async () => {
-    const info = await sessions('s1', 's2');
-    const page1 = await pageFor(info, 's1');
-    const page2 = await pageFor(info, 's2');
-    await page2.next(() => true);
+  test('a page message has no permissions, and a page `answer` does not resolve a permission', async () => {
+    const info = await sessions('s1');
+    const page = await pageFor(info, 's1');
+    const { client, message } = waitFor(info, 'view', (m) => m.type === 'permission');
+    await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
     const pending = post(info, '/permission', { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm x' } });
-    const shown = await page1.next((m) => m.permissions.length > 0);
-    const asked = shown.permissions[0];
-    if (asked === undefined) throw new Error('no permission');
-    expect(asked.question).toBe('Allow Bash: rm x?');
-    expect(JSON.parse(asked.detail)).toEqual({ command: 'rm x' });
-    expect(page2.messages.every((m) => m.permissions.length === 0)).toBe(true);
-    page2.send({ type: 'answer', requestId: asked.requestId, behavior: 'allow' });
-    await new Promise((r) => setTimeout(r, 50));
-    page1.send({ type: 'answer', requestId: asked.requestId, behavior: 'deny' });
+    const m = await message;
+    if (m.type !== 'permission') throw new Error('expected permission');
+    page.send({ type: 'answer', requestId: m.requestId, behavior: 'allow' });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(page.texts.every((t) => !('permissions' in JSON.parse(t)))).toBe(true);
+    client.answer(m.requestId, 'deny');
     const sig = createHmac('sha256', info.answerKey).update('n0:deny').digest('hex');
     expect(await (await pending).json()).toEqual({ behavior: 'deny', sig });
-    await page1.next((m) => m.permissions.length === 0, page1.messages.indexOf(shown) + 1);
   });
 
-  test('a page of another session does not make a permission wait', async () => {
-    const info = await sessions('s1', 's2');
-    await (await pageFor(info, 's2')).next(() => true);
+  test('a connected page alone does not make a permission wait', async () => {
+    const info = await sessions('s1');
+    await (await pageFor(info, 's1')).next(() => true);
     const t = Date.now();
     expect(await (await post(info, '/permission', { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: {} })).json()).toEqual({});
     expect(Date.now() - t).toBeLessThan(500);
