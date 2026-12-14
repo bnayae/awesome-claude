@@ -88,6 +88,25 @@ describe('sessionSummary', () => {
   });
 });
 
+describe('bar fit', () => {
+  it('shows every minute of a mid-minute session in 48 bars (size 2)', () => {
+    const start = 720 * MIN + 30_000;
+    const s = sessionSummary(agent({ startedAt: start, timeline: { working: [], waiting: [] } }), [], 768 * MIN + 10_000);
+    expect(s?.barMinutes).toBe(2);
+    expect(s?.bars).toHaveLength(25);
+    expect(s?.bars[0]?.minute).toBe(720);
+  });
+  it('48 h session: 48 bars of 30, last contains now', () => {
+    const now = T0 + 48 * 60 * MIN;
+    const s = sessionSummary(agent({ timeline: { working: [], waiting: [] } }), [], now);
+    expect(s?.barMinutes).toBe(30);
+    expect(s?.bars).toHaveLength(48);
+    const last = s?.bars[47];
+    const nowMin = Math.floor(now / MIN);
+    expect(last !== undefined && last.minute <= nowMin && nowMin <= last.minute + 29).toBe(true);
+  });
+});
+
 describe('barTone and barHeight', () => {
   it('tones', () => {
     expect(barTone({ minute: 0, working: 0.2, waiting: 0.6 })).toBe('waiting');

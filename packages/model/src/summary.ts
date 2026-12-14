@@ -89,7 +89,7 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
   const durationMs = Math.max(0, endMs - agent.startedAt);
   const startMin = minuteOf(agent.startedAt);
   const endMin = Math.max(startMin, minuteOf(endMs));
-  const size = barMinutesFor(durationMs);
+  const size = barMinutesFor((endMin - startMin + 1) * MS_PER_MINUTE);
 
   const openWait: readonly MinuteRun[] =
     agent.waitingSince !== undefined && agent.endedAt === undefined ? [[minuteOf(agent.waitingSince), endMin]] : [];

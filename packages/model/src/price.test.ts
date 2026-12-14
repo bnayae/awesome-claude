@@ -19,4 +19,12 @@ describe('estimateCost', () => {
     expect(cost('claude-opus-5-5')).toBeGreaterThan(cost('claude-sonnet-5-5'));
     expect(cost('claude-sonnet-5-5')).toBeGreaterThan(cost('claude-haiku-5-5'));
   });
+  it('pins the blended rate: sonnet 5.5 is (3*2+10)/4 = $4 per 1M tokens', () => {
+    expect(estimateCost('claude-sonnet-5-5', 1_000_000)).toBeCloseTo(4, 10);
+  });
+  it('prices model versions separately', () => {
+    expect(estimateCost('claude-opus-5-5', 1_000_000)).toBeCloseTo(8, 10);
+    expect(estimateCost('claude-opus-4-8', 1_000_000)).toBeCloseTo(10, 10);
+    expect(estimateCost('claude-haiku-4-5', 1_000_000)).toBeCloseTo(2, 10);
+  });
 });
