@@ -52,9 +52,39 @@ export interface Agent {
   readonly kind: 'session' | 'subagent'
   readonly sessionId: string
 }
+export type TaskState = 'done' | 'running' | 'review' | 'fixing' | 'blocked' | 'failed' | 'pending'
+export interface SessionTask {
+  readonly id: string
+  readonly subject?: string
+  readonly state: TaskState
+  readonly since: number
+  readonly doneAt?: number
+  readonly reviewRounds: number
+  readonly note?: string
+  readonly blockedReason?: string
+}
+export interface Bar {
+  readonly minute: number
+  readonly working: number
+  readonly waiting: number
+}
 export interface SessionSummary {
+  readonly counts: Record<TaskState, number>
   readonly total: number
   readonly done: number
+  readonly pct: number
+  readonly tasks: readonly SessionTask[]
+  readonly bars: readonly Bar[]
+  readonly barMinutes: number
+  readonly durationMs: number
+  readonly kpis: {
+    readonly waitedMs: number
+    readonly subagents: number
+    readonly tokens?: number
+    readonly cost?: number
+    readonly commits?: number
+    readonly lastDoneAt?: number
+  }
 }
 export declare function parseAgent(value: unknown): Agent | null
 export declare function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs: number): SessionSummary | null

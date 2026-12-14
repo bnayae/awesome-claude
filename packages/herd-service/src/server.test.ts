@@ -948,6 +948,42 @@ describe('branch commits on a step change', () => {
     expect(calls.filter((c) => c === 'rev-list')).toHaveLength(2);
   });
 
+  const historyCommits = async (info: ServiceInfo): Promise<number | undefined> => {
+    const res = await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } });
+    const body: unknown = await res.json();
+    if (!isRecord(body) || !isRecord(body['state']) || !Array.isArray(body['state']['history'])) return undefined;
+    const entry: unknown = body['state']['history'].find((h: unknown) => isRecord(h) && h['id'] === 's1');
+    return isRecord(entry) && typeof entry['commits'] === 'number' ? entry['commits'] : undefined;
+  };
+
+  test('a Stop refreshes the count past the throttle, so history carries the last commits', async () => {
+    let clock = 1_000_000;
+    let count = 7;
+    const calls: string[] = [];
+    const run = (args: readonly string[]): string | null => {
+      calls.push(args[0] ?? '');
+      return args[0] === 'rev-list' ? String(count) : args[0] === 'symbolic-ref' ? 'origin/main' : null;
+    };
+    const info = await start({ now: () => clock, gitRun: run });
+    await post(info, '/hook', { session_id: 's1', cwd: '/w', hook_event_name: 'SessionStart' });
+    await post(info, '/hook', pre('ls'));
+    clock += 10_000;
+    await post(info, '/hook', pre('git commit'));
+    expect(calls.filter((c) => c === 'rev-list')).toHaveLength(1);
+    count = 9;
+    clock += 10_000;
+    await post(info, '/hook', { session_id: 's1', cwd: '/w', hook_event_name: 'Stop' });
+    expect(calls.filter((c) => c === 'rev-list')).toHaveLength(2);
+    expect(await historyCommits(info)).toBe(9);
+  });
+
+  test('a Stop for an unknown session runs no git', async () => {
+    const calls: string[] = [];
+    const info = await start({ gitRun: (args) => (calls.push(args[0] ?? ''), null) });
+    await post(info, '/hook', { session_id: 'nope', cwd: '/w', hook_event_name: 'Stop' });
+    expect(calls.filter((c) => c === 'rev-list')).toHaveLength(0);
+  });
+
   test('a git failure leaves commits unset', async () => {
     const info = await start({ gitRun: () => null });
     await post(info, '/hook', pre('ls'));

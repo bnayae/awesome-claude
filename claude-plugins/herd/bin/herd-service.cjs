@@ -5280,18 +5280,23 @@ async function startServer(options) {
     }
   };
   const gitRanAt = /* @__PURE__ */ new Map();
-  const refreshCommits = (sessionId, stepBefore) => {
+  const runCommits = (sessionId) => {
     const agent = state.agents[sessionId];
-    if (agent === void 0 || agent.currentStep === stepBefore) return;
-    const at = now();
-    const last = gitRanAt.get(sessionId);
-    if (last !== void 0 && at - last < GIT_EVERY_MS) return;
-    gitRanAt.set(sessionId, at);
+    if (agent === void 0) return;
+    gitRanAt.set(sessionId, now());
     const commits = countBranchCommits(agent.place.path, options.gitRun);
     if (commits !== null) update(applyCommits(state, sessionId, commits));
   };
+  const refreshCommits = (sessionId, stepBefore) => {
+    const agent = state.agents[sessionId];
+    if (agent === void 0 || agent.currentStep === stepBefore) return;
+    const last = gitRanAt.get(sessionId);
+    if (last !== void 0 && now() - last < GIT_EVERY_MS) return;
+    runCommits(sessionId);
+  };
   const emit = (event) => {
     countUsage(event);
+    if (event.event === "Stop" || event.event === "StopFailure") runCommits(event.sessionId);
     const stepBefore = state.agents[event.sessionId]?.currentStep;
     update(applyHookEvent(state, event, now(), resolve));
     refreshCommits(event.sessionId, stepBefore);

@@ -253,18 +253,24 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
   /** When git last ran for each running session. */
   const gitRanAt = new Map<string, number>();
-  const refreshCommits = (sessionId: string, stepBefore: string | undefined): void => {
+  const runCommits = (sessionId: string): void => {
     const agent = state.agents[sessionId];
-    if (agent === undefined || agent.currentStep === stepBefore) return;
-    const at = now();
-    const last = gitRanAt.get(sessionId);
-    if (last !== undefined && at - last < GIT_EVERY_MS) return;
-    gitRanAt.set(sessionId, at);
+    if (agent === undefined) return;
+    gitRanAt.set(sessionId, now());
     const commits = countBranchCommits(agent.place.path, options.gitRun);
     if (commits !== null) update(applyCommits(state, sessionId, commits));
   };
+  const refreshCommits = (sessionId: string, stepBefore: string | undefined): void => {
+    const agent = state.agents[sessionId];
+    if (agent === undefined || agent.currentStep === stepBefore) return;
+    const last = gitRanAt.get(sessionId);
+    if (last !== undefined && now() - last < GIT_EVERY_MS) return;
+    runCommits(sessionId);
+  };
   const emit = (event: HookEvent): void => {
     countUsage(event);
+    // The turn's last commits: count them before the session moves to history, past the throttle.
+    if (event.event === 'Stop' || event.event === 'StopFailure') runCommits(event.sessionId);
     const stepBefore = state.agents[event.sessionId]?.currentStep;
     update(applyHookEvent(state, event, now(), resolve));
     refreshCommits(event.sessionId, stepBefore);
