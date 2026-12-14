@@ -1,0 +1,221 @@
+// @vitest-environment happy-dom
+import type { Bar, SessionSummary, SessionTask, TaskState } from '@herd/model';
+import { render } from 'lit';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { activityChart, CARD_STYLES, kpiGrid, stateBar, taskList, type TaskListUi } from './card.js';
+
+const MIN = 60_000;
+const NOW = 1_000 * MIN;
+
+let host: HTMLElement;
+beforeEach(() => {
+  host = document.createElement('div');
+  document.body.append(host);
+});
+afterEach(() => {
+  host.remove();
+});
+
+const q = (sel: string): Element | null => host.querySelector(sel);
+const qa = (sel: string): Element[] => [...host.querySelectorAll(sel)];
+const text = (sel: string): string => (q(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+function el(sel: string): HTMLElement {
+  const found = q(sel);
+  if (!(found instanceof HTMLElement)) throw new Error(`no element ${sel}`);
+  return found;
+}
+
+const counts = (over: Partial<Record<TaskState, number>>): Record<TaskState, number> => ({ done: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 0, ...over });
+const idle: Bar = { minute: 0, working: 0, waiting: 0 };
+function summary(over: Partial<SessionSummary> = {}): SessionSummary {
+  return { counts: counts({}), total: 0, done: 0, pct: 0, tasks: [], bars: [idle], barMinutes: 1, durationMs: MIN, kpis: { waitedMs: 0, subagents: 0 }, ...over };
+}
+const task = (id: string, state: TaskState, over: Partial<SessionTask> = {}): SessionTask => ({ id, subject: `Task ${id}: work`, state, since: NOW - 9 * MIN, reviewRounds: 0, ...over });
+
+describe('stateBar', () => {
+  test('one segment per non-zero state, in order, with a label and tooltips', () => {
+    render(stateBar(counts({ done: 5, running: 1, review: 1, blocked: 1, pending: 2 }), 10), host);
+    const bar = el('.sbar');
+    expect(bar.getAttribute('role')).toBe('img');
+    expect(bar.getAttribute('aria-label')).toBe('5 done, 1 running, 1 in review, 1 blocked, 2 pending, of 10 tasks');
+    expect(qa('.sbar > i').map((s) => s.getAttribute('title'))).toEqual(['5 done', '1 running', '1 in review', '1 blocked', '2 pending']);
+    expect(qa('.sbar > i').map((s) => s.className)).toEqual(['st-done', 'st-running', 'st-review', 'st-blocked', 'st-pending']);
+    expect(el('.sbar > i.st-done').style.width).toBe('50%');
+  });
+
+  test('a tiny state still shows: every segment is at least 1 px', () => {
+    render(stateBar(counts({ done: 99, blocked: 1 }), 100), host);
+    expect(el('.sbar > i.st-blocked').style.minWidth).toBe('1px');
+    expect(el('.sbar > i.st-blocked').style.width).toBe('1%');
+  });
+
+  test('no tasks, no bar', () => {
+    render(stateBar(counts({}), 0), host);
+    expect(q('.sbar')).toBeNull();
+  });
+});
+
+describe('activityChart', () => {
+  // 20 bars of 5 minutes: 17 fully working, 3 idle; 20 minutes waited over 3h 23m.
+  const bars: Bar[] = Array.from({ length: 20 }, (_, i) => ({ minute: i * 5, working: i < 17 ? 1 : 0, waiting: 0 }));
+  const s = summary({ bars, barMinutes: 5, durationMs: (3 * 60 + 23) * MIN, kpis: { waitedMs: 20 * MIN, subagents: 0 } });
+
+  test('says what the chart shows', () => {
+    render(activityChart(s, 'full'), host);
+    const chart = el('.achart');
+    expect(chart.getAttribute('role')).toBe('img');
+    expect(chart.getAttribute('aria-label')).toBe('Activity over 3 hours 23 minutes: 85% working, 20 minutes waiting for you');
+  });
+
+  test('full chart: every bar and the axis', () => {
+    render(activityChart(s, 'full'), host);
+    expect(qa('.achart.full .bars > i')).toHaveLength(20);
+    expect(text('.achart .axis')).toBe('3h 23m ago · 1 bar = 5 min · now');
+  });
+
+  test('mini chart: the last 24 bars, no axis', () => {
+    const many = Array.from({ length: 41 }, (_, i): Bar => ({ minute: i * 5, working: 0.5, waiting: 0 }));
+    render(activityChart(summary({ bars: many, barMinutes: 5 }), 'mini'), host);
+    expect(qa('.achart.mini .bars > i')).toHaveLength(24);
+    expect(q('.achart .axis')).toBeNull();
+  });
+
+  test('bar colour and height follow the tone; the tooltip names time, busy share and waiting', () => {
+    const three: Bar[] = [
+      { minute: 0, working: 0.8, waiting: 0 },
+      { minute: 5, working: 0.2, waiting: 0.6 },
+      { minute: 10, working: 0, waiting: 0 },
+    ];
+    render(activityChart(summary({ bars: three, barMinutes: 5 }), 'full'), host);
+    const [work, wait, rest] = qa('.achart .bars > i').filter((x) => x instanceof HTMLElement);
+    expect([work?.className, wait?.className, rest?.className]).toEqual(['b-working', 'b-waiting', 'b-idle']);
+    expect(work?.style.height).toBe('80%');
+    expect(rest?.style.height).toBe('12%');
+    expect(work?.getAttribute('title')).toMatch(/^\d\d:\d\d–\d\d:\d\d · 80% busy · waiting 0 m$/);
+    expect(wait?.getAttribute('title')).toMatch(/ · 80% busy · waiting 3 m$/);
+  });
+});
+
+describe('kpiGrid', () => {
+  test('labels in order, values formatted', () => {
+    render(kpiGrid({ waitedMs: 20 * MIN, subagents: 1, tokens: 4_100_000, cost: 18.2, commits: 12, lastDoneAt: NOW - 26 * MIN }, NOW), host);
+    expect(qa('.kpis .k').map((k) => k.textContent)).toEqual(['Waited on you', 'Subagents', 'Tokens · cost', 'Commits', 'Last done']);
+    expect(qa('.kpis .v').map((v) => v.textContent)).toEqual(['20m', '1', '4.1 M · ≈ $18', '12', '26m ago']);
+  });
+
+  test('a missing value shows a dash; tokens without a price show tokens only', () => {
+    render(kpiGrid({ waitedMs: 0, subagents: 0 }, NOW), host);
+    expect(qa('.kpis .v').map((v) => v.textContent)).toEqual(['0m', '0', '—', '—', '—']);
+    render(kpiGrid({ waitedMs: 0, subagents: 0, tokens: 1500 }, NOW), host);
+    expect(qa('.kpis .v')[2]?.textContent).toBe('1.5 k');
+  });
+});
+
+describe('taskList', () => {
+  let openId: string | undefined;
+  let doneOpen: boolean;
+  const ui = (): TaskListUi => ({
+    openTaskId: openId,
+    doneOpen,
+    onToggleTask: (id) => { openId = openId === id ? undefined : id; draw(); },
+    onToggleDone: () => { doneOpen = !doneOpen; draw(); },
+  });
+  let tasks: SessionTask[] = [];
+  const draw = (): void => { render(taskList(tasks, NOW, ui()), host); };
+  beforeEach(() => {
+    openId = undefined;
+    doneOpen = false;
+  });
+
+  test('open rows first, then the done fold; the fold toggles', () => {
+    tasks = [task('6', 'review'), task('7', 'running', { since: NOW - 4 * MIN }), task('9', 'pending'), task('1', 'done'), task('2', 'done'), task('3', 'done')];
+    draw();
+    expect(qa('.trow').map((r) => r.getAttribute('data-task'))).toEqual(['6', '7', '9']);
+    expect(qa('.trow .tt').map((t) => t.textContent)).toEqual(['in review · 9m', 'running · 4m', 'pending']);
+    expect(text('.fold')).toBe('✓ 3 done tasks');
+    el('.fold').click();
+    expect(qa('.trow').map((r) => r.getAttribute('data-task'))).toEqual(['6', '7', '9', '1', '2', '3']);
+    expect(text('.fold')).toBe('Hide done tasks');
+    el('.fold').click();
+    expect(qa('.trow')).toHaveLength(3);
+  });
+
+  test('a long title keeps its full text in the tooltip', () => {
+    tasks = [task('1', 'running', { subject: 'A very long task title '.repeat(10) })];
+    draw();
+    expect(el('.trow .tn').getAttribute('title')).toBe('A very long task title '.repeat(10));
+    expect(el('.trow').getAttribute('title')).toBe('A very long task title '.repeat(10));
+  });
+
+  test('at most 20 open rows, then + N more', () => {
+    tasks = Array.from({ length: 25 }, (_, i) => task(String(i), 'pending'));
+    draw();
+    expect(qa('.trow')).toHaveLength(20);
+    expect(text('.more')).toBe('+ 5 more');
+  });
+
+  test('a click opens one drill-down; a second click closes it', () => {
+    tasks = [task('6', 'review', { reviewRounds: 1 }), task('7', 'running')];
+    draw();
+    el('.trow[data-task="6"]').click();
+    expect(qa('.drill')).toHaveLength(1);
+    expect(qa('.drill .flow > span')).toHaveLength(4);
+    expect(text('.drill')).toContain('review for 9m');
+    expect(text('.drill')).toContain('Review rounds: 1');
+    expect(text('.drill')).toContain('Commits: —');
+    expect(text('.drill')).not.toContain('Blocked:');
+    expect(el('.trow[data-task="6"]').getAttribute('aria-expanded')).toBe('true');
+    el('.trow[data-task="7"]').click();
+    expect(qa('.drill')).toHaveLength(1);
+    expect(text('.drill')).toContain('running for 9m');
+    el('.trow[data-task="7"]').click();
+    expect(qa('.drill')).toHaveLength(0);
+  });
+
+  test('blocked shows its reason', () => {
+    tasks = [task('8', 'blocked', { blockedReason: 'lint gate red' })];
+    draw();
+    el('.trow').click();
+    expect(text('.drill')).toContain('Blocked: lint gate red');
+  });
+
+  test('the flow strip fills up to the current step; fixing fills review in its own colour', () => {
+    tasks = [task('6', 'fixing')];
+    draw();
+    el('.trow').click();
+    expect(qa('.drill .flow > span').map((s) => s.className)).toEqual(['on st-pending', 'on st-running', 'on st-fixing', '']);
+  });
+
+  test('Enter and Space toggle; Escape closes and keeps focus on the row', () => {
+    tasks = [task('6', 'review')];
+    draw();
+    const row = el('.trow');
+    row.focus();
+    const key = (k: string): KeyboardEvent => {
+      const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+      row.dispatchEvent(e);
+      return e;
+    };
+    let reachedHost = 0;
+    host.addEventListener('keydown', () => { reachedHost += 1; });
+    key('Enter');
+    expect(qa('.drill')).toHaveLength(1);
+    expect(key(' ').defaultPrevented).toBe(true);
+    expect(qa('.drill')).toHaveLength(0);
+    key(' ');
+    key('Escape');
+    expect(qa('.drill')).toHaveLength(0);
+    expect(document.activeElement).toBe(row);
+    expect(reachedHost).toBe(0);
+  });
+});
+
+describe('CARD_STYLES', () => {
+  test('state and activity tokens, segment motion off under reduced motion, narrow layout', () => {
+    for (const token of ['--review:#c586c0', '--fixing:#ce9178', '--act:var(--focus)', '--idle:var(--line)']) expect(CARD_STYLES.replace(/\s/g, '')).toContain(token);
+    expect(CARD_STYLES).toMatch(/\.sbar\s*\{[^}]*flex:\s*1[^}]*min-width:\s*80px/);
+    expect(CARD_STYLES).toMatch(/transition:\s*width\s*\.2s\s*ease-out/);
+    expect(CARD_STYLES).toMatch(/prefers-reduced-motion[^{]*\{[^}]*\.sbar/);
+    expect(CARD_STYLES).toMatch(/@container\s*\(max-width:\s*299px\)/);
+  });
+});

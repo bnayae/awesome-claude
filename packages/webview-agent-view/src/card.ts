@@ -1,0 +1,212 @@
+/**
+ * Parts of the big-picture session card: state bar, activity chart, KPI grid and task list.
+ * Plain data and callbacks in, Lit templates out, so the Herd page can use them too.
+ * Widths and heights go through CSSOM, never a `style` attribute (the CSP forbids inline styles).
+ */
+import { barHeight, barTone, formatAge, formatElapsed, formatTokens, TASK_STATES, type Bar, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { html, nothing, type TemplateResult } from 'lit';
+import type { DirectiveResult } from 'lit/directive.js';
+import { ref, type RefOrCallback } from 'lit/directives/ref.js';
+
+/**
+ * Sets inline styles through CSSOM (`style.setProperty`). Lit's style-map directive writes a `style`
+ * attribute on first render, which the webview CSP (no 'unsafe-inline') blocks. Keys are CSS names.
+ */
+export function cssom(styles: Readonly<Record<string, string>>): DirectiveResult {
+  const apply: RefOrCallback = (el) => {
+    if (!(el instanceof HTMLElement)) return;
+    for (const [name, value] of Object.entries(styles)) el.style.setProperty(name, value);
+  };
+  return ref(apply);
+}
+
+const MIN = 60_000;
+const MINI_BARS = 24;
+const OPEN_ROWS = 20;
+const DASH = '—';
+
+/** How a state reads in counts and task rows. */
+const STATE_LABEL: Readonly<Record<TaskState, string>> = {
+  done: 'done',
+  running: 'running',
+  review: 'in review',
+  fixing: 'fixing',
+  blocked: 'blocked',
+  failed: 'failed',
+  pending: 'pending',
+};
+const DOT: Readonly<Record<TaskState, string>> = { done: '✓', running: '●', review: '●', fixing: '●', blocked: '●', failed: '●', pending: '○' };
+
+/** The drill-down flow: pending → running → review → done. */
+const FLOW: readonly TaskState[] = ['pending', 'running', 'review', 'done'];
+/** The flow step a state stands on. Blocked and failed stop while running. */
+const FLOW_STEP: Readonly<Record<TaskState, number>> = { pending: 0, running: 1, blocked: 1, failed: 1, review: 2, fixing: 2, done: 3 };
+
+/** Whole minutes, short: `9m`, `3h 23m`. */
+function minutesText(ms: number): string {
+  const whole = Math.floor(Math.max(0, ms) / MIN) * MIN;
+  return whole === 0 ? '0m' : formatAge(whole);
+}
+
+const plural = (n: number, word: string): string => `${String(n)} ${word}${n === 1 ? '' : 's'}`;
+
+/** Whole minutes, long: `3 hours 23 minutes`. */
+function minutesLong(ms: number): string {
+  const total = Math.floor(Math.max(0, ms) / MIN);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h === 0) return plural(m, 'minute');
+  return m === 0 ? plural(h, 'hour') : `${plural(h, 'hour')} ${plural(m, 'minute')}`;
+}
+
+function clock(minute: number): string {
+  const d = new Date(minute * MIN);
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Task states as one stacked bar. Nothing when there are no tasks. */
+export function stateBar(counts: Readonly<Record<TaskState, number>>, total: number): TemplateResult | typeof nothing {
+  if (total === 0) return nothing;
+  const shown = TASK_STATES.filter((s) => counts[s] > 0);
+  const label = `${shown.map((s) => `${String(counts[s])} ${STATE_LABEL[s]}`).join(', ')}, of ${String(total)} tasks`;
+  return html`<div class="sbar" role="img" aria-label=${label}>${shown.map(
+    (s) => html`<i class="st-${s}" title=${`${String(counts[s])} ${STATE_LABEL[s]}`} ${cssom({ width: `${String((counts[s] / total) * 100)}%`, 'min-width': '1px' })}></i>`,
+  )}</div>`;
+}
+
+function barTitle(b: Bar, barMinutes: number): string {
+  const busy = Math.round(Math.min(1, b.working + b.waiting) * 100);
+  return `${clock(b.minute)}–${clock(b.minute + barMinutes)} · ${String(busy)}% busy · waiting ${String(Math.round(b.waiting * barMinutes))} m`;
+}
+
+/** Activity bars. `mini`: the last 24, no axis. `full`: every bar, with an axis. */
+export function activityChart(s: SessionSummary, variant: 'mini' | 'full'): TemplateResult {
+  const bars = variant === 'mini' ? s.bars.slice(-MINI_BARS) : s.bars;
+  const working = s.bars.length === 0 ? 0 : Math.round((s.bars.reduce((sum, b) => sum + b.working, 0) / s.bars.length) * 100);
+  const label = `Activity over ${minutesLong(s.durationMs)}: ${String(working)}% working, ${minutesLong(s.kpis.waitedMs)} waiting for you`;
+  return html`<div class="achart ${variant}" role="img" aria-label=${label}>
+    <div class="bars">${bars.map((b) => html`<i class="b-${barTone(b)}" title=${barTitle(b, s.barMinutes)} ${cssom({ height: `${String(Math.round(barHeight(b) * 100))}%` })}></i>`)}</div>
+    ${variant === 'full' ? html`<div class="axis"><span>${formatElapsed(s.durationMs)} ago</span><span> · 1 bar = ${s.barMinutes} min · </span><span>now</span></div>` : nothing}
+  </div>`;
+}
+
+function costText(cost: number): string {
+  return cost >= 10 ? String(Math.round(cost)) : cost.toFixed(2);
+}
+
+/** Waited on you, subagents, tokens · cost, commits, last done. A missing value shows a dash. */
+export function kpiGrid(kpis: SessionSummary['kpis'], nowMs: number): TemplateResult {
+  const tokens = kpis.tokens === undefined ? DASH : `${formatTokens(kpis.tokens)}${kpis.cost === undefined ? '' : ` · ≈ $${costText(kpis.cost)}`}`;
+  const cells: readonly (readonly [string, string])[] = [
+    ['Waited on you', minutesText(kpis.waitedMs)],
+    ['Subagents', String(kpis.subagents)],
+    ['Tokens · cost', tokens],
+    ['Commits', kpis.commits === undefined ? DASH : String(kpis.commits)],
+    ['Last done', kpis.lastDoneAt === undefined ? DASH : `${minutesText(nowMs - kpis.lastDoneAt)} ago`],
+  ];
+  return html`<div class="kpis">${cells.map(([k, v]) => html`<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div></div>`)}</div>`;
+}
+
+/** Which drill-down and done fold are open (view state), and how to change them. */
+export interface TaskListUi {
+  readonly openTaskId: string | undefined;
+  readonly doneOpen: boolean;
+  readonly onToggleTask: (id: string) => void;
+  readonly onToggleDone: () => void;
+}
+
+const titleOf = (t: SessionTask): string => t.subject ?? `Task ${t.id}`;
+
+function drill(t: SessionTask, nowMs: number): TemplateResult {
+  const step = FLOW_STEP[t.state];
+  return html`<div class="drill">
+    <div class="flow">${FLOW.map((s, i) => html`<span class=${i > step ? '' : `on st-${i === step ? t.state : s}`} title=${s}></span>`)}</div>
+    <div>${t.state} for ${minutesText(nowMs - t.since)}</div>
+    <div>Review rounds: ${t.reviewRounds}</div>
+    ${t.state === 'blocked' ? html`<div>Blocked: ${t.blockedReason ?? DASH}</div>` : nothing}
+    <div>Commits: ${DASH}</div>
+  </div>`;
+}
+
+function taskRow(t: SessionTask, nowMs: number, ui: TaskListUi): TemplateResult {
+  const open = ui.openTaskId === t.id;
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+      ui.onToggleTask(t.id);
+    } else if (e.key === 'Escape' && open) {
+      e.stopPropagation();
+      ui.onToggleTask(t.id);
+      if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus();
+    }
+  };
+  const title = titleOf(t);
+  const time = t.state === 'pending' ? STATE_LABEL.pending : `${STATE_LABEL[t.state]} · ${minutesText(nowMs - t.since)}`;
+  return html`<div class="trow ${open ? 'sel' : ''}" data-task=${t.id} role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} title=${title} @click=${() => { ui.onToggleTask(t.id); }} @keydown=${onKey}>
+      <span class="dot st-${t.state}">${DOT[t.state]}</span><span class="tn" title=${title}>${title}</span><span class="tt">${time}</span>
+    </div>
+    ${open ? drill(t, nowMs) : nothing}`;
+}
+
+/** Open tasks first (at most 20, then `+ N more`); done tasks fold into one line. */
+export function taskList(tasks: readonly SessionTask[], nowMs: number, ui: TaskListUi): TemplateResult {
+  const open = tasks.filter((t) => t.state !== 'done');
+  const done = tasks.filter((t) => t.state === 'done');
+  const more = open.length - OPEN_ROWS;
+  return html`<div class="tasks">
+    ${open.slice(0, OPEN_ROWS).map((t) => taskRow(t, nowMs, ui))}
+    ${more > 0 ? html`<div class="more">+ ${more} more</div>` : nothing}
+    ${ui.doneOpen ? done.map((t) => taskRow(t, nowMs, ui)) : nothing}
+    ${done.length === 0 ? nothing : html`<button class="fold" @click=${() => { ui.onToggleDone(); }}>${ui.doneOpen ? 'Hide done tasks' : `✓ ${plural(done.length, 'done task')}`}</button>`}
+  </div>`;
+}
+
+/**
+ * Styles for the parts above. Scoped under `.hcard` (the card root). The page that uses the parts
+ * must give a full-width ancestor `container-type: inline-size` for the narrow layout.
+ */
+export const CARD_STYLES = `
+:root { --review:#c586c0; --fixing:#ce9178; --pending: color-mix(in srgb, var(--dim) 60%, transparent); --act: var(--focus); --idle: var(--line); }
+.hcard .st-done { color:var(--green); } .hcard .st-running { color:var(--run); } .hcard .st-review { color:var(--review); }
+.hcard .st-fixing { color:var(--fixing); } .hcard .st-blocked, .hcard .st-failed { color:var(--red); } .hcard .st-pending { color:var(--pending); }
+.hcard .ol { display:flex; align-items:center; gap:6px; min-width:0; margin-top:3px; }
+.hcard .sbar { display:flex; flex:1; min-width:80px; height:8px; border-radius:4px; overflow:hidden; background:var(--pending); }
+.hcard .sbar > i { display:block; height:100%; background:currentColor; }
+.hcard .sbar > i.st-failed { box-shadow: inset 0 0 0 1px var(--hi); }
+.hcard .sbar > i { transition: width .2s ease-out; }
+.hcard .dt { font-size:11px; color:var(--hi); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.hcard .achart .bars { display:flex; align-items:flex-end; gap:1px; }
+.hcard .achart .bars > i { display:block; border-radius:1px 1px 0 0; }
+.hcard .achart .b-working { background:var(--act); } .hcard .achart .b-waiting { background:var(--amber); } .hcard .achart .b-idle { background:var(--idle); }
+.hcard .achart.mini { flex:none; width:70px; }
+.hcard .achart.mini .bars { width:70px; height:14px; }
+.hcard .achart.mini .bars > i { flex:0 0 calc((70px - 23px) / 24); }
+.hcard .achart.full { margin:6px 0; }
+.hcard .achart.full .bars { height:28px; }
+.hcard .achart.full .bars > i { flex:1; min-width:1px; }
+.hcard .achart .axis { display:flex; justify-content:space-between; white-space:pre; font-size:10.5px; color:var(--dim); margin-top:2px; }
+.hcard .kpis { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:4px 8px; margin:6px 0; }
+.hcard .kpis .k { font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hcard .kpis .v { color:var(--hi); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
+.hcard .tasks { margin:4px 0; }
+.hcard .trow { display:flex; align-items:center; gap:6px; min-width:0; padding:1px 4px; border-radius:3px; cursor:pointer; outline:none; }
+.hcard .trow:hover, .hcard .trow.sel { background:var(--hover); }
+.hcard .trow:focus-visible { outline:1px solid var(--focus); }
+.hcard .trow .dot { flex:none; width:12px; text-align:center; font-size:10px; }
+.hcard .trow .tn { flex:1; min-width:0; color:var(--hi); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hcard .trow .tt { flex:none; font-size:11px; color:var(--dim); white-space:nowrap; }
+.hcard .more { font-size:11px; color:var(--dim); padding:1px 4px 1px 22px; }
+.hcard .fold { background:none; border:none; font:inherit; font-size:11px; color:var(--dim); cursor:pointer; padding:1px 4px; }
+.hcard .fold:hover { color:var(--hi); }
+.hcard .drill { margin:2px 0 4px 22px; padding:4px 6px; border-left:1px solid var(--line); font-size:11px; color:var(--dim); }
+.hcard .flow { display:flex; gap:2px; margin-bottom:3px; }
+.hcard .flow > span { flex:1; height:4px; border-radius:2px; background:var(--idle); }
+.hcard .flow > span.on { background:currentColor; }
+@container (max-width: 299px) {
+  .hcard .ol .achart.mini { display:none; }
+  .hcard .kpis { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) { .hcard .sbar > i { transition:none !important; } }
+`;

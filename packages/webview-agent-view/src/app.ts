@@ -1,7 +1,6 @@
-import { ageTone, avatarFor, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, type BadgeStats, type ArchivedEntry, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type ViewModel } from '@herd/model';
+import { ageTone, avatarFor, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, sessionSummary, type BadgeStats, type ArchivedEntry, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
-import type { DirectiveResult } from 'lit/directive.js';
-import { ref, type RefOrCallback } from 'lit/directives/ref.js';
+import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { chipLabel, readyCount, setupCard, setupVisible } from './setup-card.js';
 import { DEFAULT_UI, NO_EXTRAS, parseHostMessage, type Extras, type KeyAction, type SetupState, type UiState, type ViewMessage } from './messages.js';
 
@@ -21,17 +20,6 @@ const STATE_TITLE: Readonly<Record<RibbonModel['state'], string>> = {
   failed: 'Failed: error, or stopped by you',
 };
 const STATE_GLYPH: Readonly<Record<RibbonModel['state'], string>> = { running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', shipped: '✓', failed: '✕' };
-/**
- * Sets inline styles through CSSOM (`style.setProperty`). Lit's style-map directive writes a `style`
- * attribute on first render, which the webview CSP (no 'unsafe-inline') blocks. Keys are CSS names.
- */
-function cssom(styles: Readonly<Record<string, string>>): DirectiveResult {
-  const apply: RefOrCallback = (el) => {
-    if (!(el instanceof HTMLElement)) return;
-    for (const [name, value] of Object.entries(styles)) el.style.setProperty(name, value);
-  };
-  return ref(apply);
-}
 
 /** Actions the row draws itself (📌, Open ▾): the menu lists the other actions (Stop, add-ons) after a separator. */
 const ROW_ACTIONS: ReadonlySet<string> = new Set(['herd.pin', 'herd.openChat']);
@@ -104,6 +92,10 @@ export class AgentView extends LitElement {
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly motion = !motion.reduced();
   private order: readonly string[] = [];
+  /** The one open task drill-down (view state, not saved). */
+  private drill: { readonly sessionId: string; readonly taskId: string } | undefined;
+  /** Session cards whose done tasks are unfolded (view state, not saved). */
+  private readonly doneOpen = new Set<string>();
 
   protected override createRenderRoot(): HTMLElement {
     return this;
@@ -496,16 +488,39 @@ export class AgentView extends LitElement {
   private ribbon(r: RibbonModel): TemplateResult {
     const id = r.agent.id;
     const open = this.ui.expanded.includes(id) || r.pinned;
-    return html`<div class="rib s-${r.state} ${this.focusId === id ? 'focus' : ''}" data-id=${id}>
+    const session = r.agent.kind === 'session';
+    const summary = session ? this.summaryOf(r) : null;
+    const needsYou = session && (r.agent.question !== undefined || r.agent.ask !== undefined);
+    return html`<div class="rib s-${r.state} ${session ? 'hcard' : ''} ${this.focusId === id ? 'focus' : ''}" data-id=${id}>
       <div class="l1" @click=${() => { this.focusId = id; this.setUi({ ...this.ui, expanded: this.toggle(this.ui.expanded, id) }); }}>
         ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
         ${r.session === undefined ? nothing : html`<span class="parent">↳ ${r.session}</span>`} ${r.pinned ? html`<span class="pinm" title="Pinned: stays open">📌</span>` : nothing}
-        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${r.now}>${r.now}</span><span class="el">${r.elapsed}</span>
+        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${r.now}>${r.now}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}<span class="el">${r.elapsed}</span>
         ${this.rowActions(r)}
       </div>
+      ${session ? this.subLine(r, summary) : nothing} ${summary === null ? nothing : this.oneLine(summary)}
       ${this.menuId === id ? this.menu(r) : nothing}
-      ${r.state === 'needs-you' && !open ? html`<div class="acts">${this.answerButtons(r)}</div>` : nothing} ${open ? this.details(r) : nothing}
+      ${r.state === 'needs-you' && !open ? html`<div class="acts">${this.answerButtons(r)}</div>` : nothing} ${open ? this.details(r, summary) : nothing}
     </div>`;
+  }
+
+  /** The session's summary; Subagents counts its running subagents from the herd state, in either mode. */
+  private summaryOf(r: RibbonModel): SessionSummary | null {
+    const subagents = Object.values(this.herd?.agents ?? {}).filter((a) => a.kind === 'subagent' && a.sessionId === r.agent.sessionId && a.endedAt === undefined);
+    return sessionSummary(r.agent, subagents, this.nowMs);
+  }
+
+  /** `repo · place · N% done`; the place truncates first. */
+  private subLine(r: RibbonModel, summary: SessionSummary | null): TemplateResult {
+    const a = r.agent;
+    return html`<div class="sub">
+      <span>${a.repo.name}</span>${a.place.name === '' ? nothing : html`<span class="sw" title=${a.place.name}> · ${a.place.name}</span>`}${summary === null || summary.total === 0 ? nothing : html`<span> · ${summary.pct}% done</span>`}
+    </div>`;
+  }
+
+  /** State bar, `done/total` and the mini activity chart. */
+  private oneLine(s: SessionSummary): TemplateResult {
+    return html`<div class="ol">${stateBar(s.counts, s.total)}${s.total === 0 ? nothing : html`<span class="dt">${s.done}/${s.total}</span>`}${activityChart(s, 'mini')}</div>`;
   }
 
   /** Open ▾, 📌 and Archive: shown on hover and keyboard focus, over the end of the line. */
@@ -548,12 +563,15 @@ export class AgentView extends LitElement {
   /**
    * The expanded ribbon: only what this agent reported, drawn small. Where (branch or worktree),
    * a task bar, calls and errors when there are any, recent activity when there was some, cost,
-   * then the last steps and subagents. Actions live on the line (Open ▾).
+   * then the last steps and subagents. Actions live on the line (Open ▾). A session shows no tool calls
+   * and no steps; its card body (activity, KPIs, tasks) follows the chips instead.
    */
-  private details(r: RibbonModel): TemplateResult {
+  private details(r: RibbonModel, summary: SessionSummary | null): TemplateResult {
     const a = r.agent;
     const t = a.tasks;
-    const steps = a.recentSteps.slice(-6);
+    // A session card shows no tool calls and no steps (they leave the first view).
+    const session = a.kind === 'session';
+    const steps = session ? [] : a.recentSteps.slice(-6);
     const activity = a.activity.slice(-30);
     const chips = [
       a.place.name === '' && this.ui.grouping !== 'flat'
@@ -562,7 +580,7 @@ export class AgentView extends LitElement {
       t === undefined || t.total === 0
         ? nothing
         : html`<span class="ch" title=${`Tasks: ${String(t.done)} of ${String(t.total)} done`}><span class="pb"><i ${cssom({ width: `${String(Math.round((t.done / t.total) * 100))}%` })}></i></span>${t.done}/${t.total}</span>`,
-      a.toolCalls === 0 ? nothing : html`<span class="ch" title="Tool calls">⚙ ${a.toolCalls}</span>`,
+      session || a.toolCalls === 0 ? nothing : html`<span class="ch" title="Tool calls">⚙ ${a.toolCalls}</span>`,
       a.errors === 0 ? nothing : html`<span class="ch err" title="Errors">⚠ ${a.errors}</span>`,
       a.tokens === undefined ? nothing : html`<span class="ch" title=${`Tokens${a.model === undefined ? '' : ` · ${a.model}`}`}>◔ ${a.tokens.toLocaleString()}</span>`,
       activity.some((v) => v > 0)
@@ -570,12 +588,32 @@ export class AgentView extends LitElement {
         : nothing,
     ].filter((c) => c !== nothing);
     const subagents = this.ui.mode === 'sessions' ? r.subagents : [];
-    if (chips.length === 0 && steps.length === 0 && subagents.length === 0) return html`<div class="det"><span class="dim">Nothing reported yet.</span></div>`;
+    if (chips.length === 0 && steps.length === 0 && subagents.length === 0 && summary === null) return html`<div class="det"><span class="dim">Nothing reported yet.</span></div>`;
     return html`<div class="det">
       ${chips.length === 0 ? nothing : html`<div class="chips">${chips}</div>`}
+      ${summary === null ? nothing : this.cardBody(a.sessionId, summary)}
       ${steps.length === 0 ? nothing : html`<div class="tl">${steps.map((st, i) => html`<div class=${i === steps.length - 1 && a.endedAt === undefined ? 'now' : ''}>${st}</div>`)}</div>`}
       ${subagents.length === 0 ? nothing : html`<div class="subs">${subagents.map((sub) => html`<div class="subr">${this.icon(sub)}${this.avatar(sub.avatar, this.avatarTitle(sub.agent))}<span class="sn">${sub.agent.name}</span><span class="ss">${sub.now}</span><span class="el">${sub.elapsed}</span></div>`)}</div>`}
     </div>`;
+  }
+
+  /** Expanded session card: full activity chart, KPIs, task list. */
+  private cardBody(sessionId: string, s: SessionSummary): TemplateResult {
+    const redraw = (): void => { this.requestUpdate(); };
+    return html`${activityChart(s, 'full')}${kpiGrid(s.kpis, this.nowMs)}${s.tasks.length === 0
+      ? nothing
+      : taskList(s.tasks, this.nowMs, {
+          openTaskId: this.drill?.sessionId === sessionId ? this.drill.taskId : undefined,
+          doneOpen: this.doneOpen.has(sessionId),
+          onToggleTask: (taskId) => {
+            this.drill = this.drill?.sessionId === sessionId && this.drill.taskId === taskId ? undefined : { sessionId, taskId };
+            redraw();
+          },
+          onToggleDone: () => {
+            if (!this.doneOpen.delete(sessionId)) this.doneOpen.add(sessionId);
+            redraw();
+          },
+        })}`;
   }
 
   private roll(n: number): TemplateResult {

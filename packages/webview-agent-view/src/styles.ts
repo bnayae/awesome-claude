@@ -1,3 +1,5 @@
+import { CARD_STYLES } from './card.js';
+
 /**
  * Agent view styles, ported from the approved prototype (docs/design/agent-view-prototype.html).
  * Text and surfaces use VS Code theme colours; state colours are fixed by spec 6.2.
@@ -12,7 +14,7 @@ export const STYLES = `
 * { box-sizing:border-box; }
 body { margin:0; padding:0; background: var(--vscode-editor-background, #1e1e1e); color:var(--txt); font: var(--vscode-font-size, 13px)/1.45 var(--vscode-font-family, -apple-system, "Segoe UI", sans-serif); overflow:hidden; }
 herd-agent-view { display:flex; flex-direction:column; height:100vh; }
-.view { display:flex; flex-direction:column; min-height:0; flex:1; outline:none; position:relative; }
+.view { display:flex; flex-direction:column; min-height:0; flex:1; outline:none; position:relative; container-type:inline-size; }
 .vh { display:flex; align-items:center; gap:6px; padding:6px 10px; border-bottom:1px solid var(--line); flex:none; flex-wrap:wrap; }
 .vh .title { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); margin-right:4px; }
 .seg { display:inline-flex; background: var(--vscode-input-background, #2a2a2a); border-radius:5px; padding:2px; }
@@ -159,4 +161,10 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .toast { position:absolute; left:10px; right:10px; bottom:40px; z-index:6; display:flex; gap:8px; align-items:center; background: var(--vscode-notifications-background, #252526); border:1px solid var(--vscode-notifications-border, #454545); border-radius:5px; padding:6px 10px; font-size:12px; box-shadow:0 6px 18px #0008; }
 .toast .ti { color:var(--dim); display:inline-flex; }
 .toast .tt { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-`;
+/* Session card: needs-you pill on the head, then the sub line (repo · place · % done); the place truncates first. */
+.pill { flex:none; font-size:10.5px; line-height:15px; padding:0 6px; border-radius:8px; color:var(--amber); background:#4a3510; white-space:nowrap; }
+.sub { display:flex; min-width:0; font-size:11px; color:var(--dim); white-space:pre; padding-left:24px; }
+.sub > span { flex:none; }
+.sub > .sw { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.hcard .ol { padding-left:24px; }
+${CARD_STYLES}`;
