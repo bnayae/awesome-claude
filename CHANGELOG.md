@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Herd 1.2.0 (extension) and Claude plugin 1.2.0
 
 - Claude plugin: every session has a live Herd page on this machine (`http://localhost:<port>/m/<session>`). The `/herd` pane shows it as `Monitor: <url>`; a claude.ai task page moves to a `Task page: <url>` line. The row above the prompt shows for every session, and stays after the turn ends.
 - Claude plugin: new script `scripts/ask.mjs` opens a blocking question, choice or approval on the Herd page and prints the answer as one JSON line. A new `SessionStart` note (`scripts/session-note.mjs`) adds a short text to every session's context while the service runs: the page URL and how to use `ask.mjs`.
