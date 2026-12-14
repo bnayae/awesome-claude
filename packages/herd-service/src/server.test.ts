@@ -102,6 +102,22 @@ describe('herd service', () => {
     expect((await snap()).agents['s1']?.monitorUrl).toBe(url);
   });
 
+  test('POST /task-state: 401, 400 bad body or state, 404 unknown session, 204 puts the row in the next state', async () => {
+    const info = await start();
+    await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
+    expect((await post(info, '/task-state', { sessionId: 's1', taskId: '1', state: 'done' }, 'wrong')).status).toBe(401);
+    expect((await post(info, '/task-state', { sessionId: 's1', taskId: '1', state: 'nope' })).status).toBe(400);
+    expect((await post(info, '/task-state', { sessionId: 's1', taskId: '', state: 'done' })).status).toBe(400);
+    expect((await post(info, '/task-state', { sessionId: 's1', taskId: '1', state: 'done', note: 5 })).status).toBe(400);
+    expect((await post(info, '/task-state', { taskId: '1', state: 'done' })).status).toBe(400);
+    expect((await post(info, '/task-state', { sessionId: 'ghost', taskId: '1', state: 'done' })).status).toBe(404);
+    const hasRow = (m: ServerMessage): boolean => (m.type === 'state' || m.type === 'snapshot') && stateOf(m).agents['s1']?.taskList?.[0]?.note?.length === 200;
+    const { message } = waitFor(info, 'view', hasRow);
+    expect((await post(info, '/task-state', { sessionId: 's1', taskId: '1', state: 'review', note: 'x'.repeat(300) })).status).toBe(204);
+    expect(stateOf(await message).agents['s1']?.taskList?.[0]).toMatchObject({ id: '1', state: 'review' });
+    expect((await post(info, '/task-state', { sessionId: 's1', taskId: '2', state: 'skipped' })).status).toBe(204);
+  });
+
   test('unparsable hook input still answers 204', async () => {
     const info = await start();
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/hook`, { method: 'POST', headers: { 'x-herd-token': info.token }, body: 'nope' });
@@ -897,5 +913,44 @@ describe('local session page (session monitor)', () => {
     await server?.stop();
     server = undefined;
     expect(await (await again).json()).toEqual({ error: 'herd unavailable' });
+  });
+});
+
+describe('branch commits on a step change', () => {
+  const pre = (command: string) => ({ session_id: 's1', cwd: '/w', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
+  const commitsOf = async (info: ServiceInfo): Promise<number | undefined> => {
+    const res = await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } });
+    const body: unknown = await res.json();
+    return isRecord(body) && isRecord(body['state']) && isRecord(body['state']['agents']) && isRecord(body['state']['agents']['s1']) && typeof body['state']['agents']['s1']['commits'] === 'number' ? body['state']['agents']['s1']['commits'] : undefined;
+  };
+
+  test('git runs once a minute at most, only on a step change, and the count lands on the agent', async () => {
+    let clock = 1_000_000;
+    const calls: string[] = [];
+    const run = (args: readonly string[]): string | null => {
+      calls.push(args[0] ?? '');
+      return args[0] === 'rev-list' ? '7' : args[0] === 'symbolic-ref' ? 'origin/main' : null;
+    };
+    const info = await start({ now: () => clock, gitRun: run });
+    await post(info, '/hook', { session_id: 's1', cwd: '/w', hook_event_name: 'SessionStart' });
+    await post(info, '/hook', pre('ls'));
+    expect(calls.filter((c) => c === 'rev-list')).toHaveLength(1);
+    expect(await commitsOf(info)).toBe(7);
+    clock += 30_000;
+    await post(info, '/hook', pre('pwd'));
+    expect(calls.filter((c) => c === 'rev-list')).toHaveLength(1);
+    clock += 31_000;
+    await post(info, '/hook', pre('echo'));
+    expect(calls.filter((c) => c === 'rev-list')).toHaveLength(2);
+    // No step change (same step again): no git call.
+    clock += 120_000;
+    await post(info, '/hook', pre('echo'));
+    expect(calls.filter((c) => c === 'rev-list')).toHaveLength(2);
+  });
+
+  test('a git failure leaves commits unset', async () => {
+    const info = await start({ gitRun: () => null });
+    await post(info, '/hook', pre('ls'));
+    expect(await commitsOf(info)).toBeUndefined();
   });
 });

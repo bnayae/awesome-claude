@@ -2,7 +2,7 @@ export type { Agent } from './agent.js';
 export { DEFAULT_STATE_SETTINGS, deriveState, type AgentState, type StateSettings } from './state.js';
 export { parseHookEvent, summarizeTool, type HookEvent, type HookEventName, type ToolInput } from './hook-event.js';
 export { bool, isRecord, num, str, type JsonRecord } from './guards.js';
-export { applyAgentsPoll, applyAskClose, applyAskOpen, applyHookEvent, applyMonitorLink, EMPTY_HERD, isHerdState, pruneStale, type HerdState, type Place, type PlaceResolver, type PolledAgent } from './herd.js';
+export { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, EMPTY_HERD, isHerdState, pruneStale, type HerdState, type Place, type PlaceResolver, type PolledAgent } from './herd.js';
 export { activityAt, ageTone, avatarFor, buildView, formatAge, formatElapsed, nowText, ORDERS, WINDOWS, type Avatar, type ArchivedEntry, type Counts, type GroupModel, type Grouping, type Order, type RibbonModel, type ViewMode, type ViewModel, type ViewOptions } from './view.js';
 export { badgeMarkdown, badgeStats, dayKey, parseDays, parseDayStats, streak, type BadgeStats, type DayKey, type DayStats, type StreakMode } from './stats.js';
 export { parseAgent } from './parse-agent.js';

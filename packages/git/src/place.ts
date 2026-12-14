@@ -31,3 +31,10 @@ export function resolvePlace(cwd: string, run: GitRun): Place {
     place: { kind: isWorktree ? 'worktree' : 'branch', name: branch, path: top },
   };
 }
+
+/** Commits on HEAD that the default branch does not have, or null when git cannot tell. */
+export function countBranchCommits(cwd: string, run: GitRun): number | null {
+  const base = run(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], cwd);
+  const count = run(['rev-list', '--count', `${base === null || base === '' ? 'main' : base}..HEAD`], cwd);
+  return count !== null && /^\d+$/.test(count) ? Number(count) : null;
+}

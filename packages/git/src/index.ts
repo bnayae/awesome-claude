@@ -1,1 +1,1 @@
-export { gitRunner, resolvePlace, type GitRun } from './place.js';
+export { countBranchCommits, gitRunner, resolvePlace, type GitRun } from './place.js';

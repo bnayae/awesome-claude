@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, expect, test } from 'vitest';
-import { gitRunner, resolvePlace } from './index.js';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { countBranchCommits, gitRunner, resolvePlace, type GitRun } from './index.js';
 
 let root: string;
 let repo: string;
@@ -45,4 +45,29 @@ test('outside git uses the folder name', () => {
 
 test('a failing runner falls back the same way', () => {
   expect(resolvePlace('/x/y', () => null)).toEqual({ repo: { name: 'y', root: '/x/y' }, place: { kind: 'branch', name: '', path: '/x/y' } });
+});
+
+describe('countBranchCommits', () => {
+  test('counts commits ahead of main when there is no origin/HEAD', () => {
+    expect(countBranchCommits(worktree, gitRunner)).toBe(0);
+    writeFileSync(path.join(worktree, 'b.txt'), 'b');
+    git(worktree, 'add', '.');
+    git(worktree, 'commit', '-m', 'second');
+    expect(countBranchCommits(worktree, gitRunner)).toBe(1);
+  });
+
+  test('uses origin/HEAD as base when it exists', () => {
+    const calls: string[][] = [];
+    const run: GitRun = (args) => {
+      calls.push([...args]);
+      return args[0] === 'symbolic-ref' ? 'origin/trunk' : '4';
+    };
+    expect(countBranchCommits('/x', run)).toBe(4);
+    expect(calls[1]).toEqual(['rev-list', '--count', 'origin/trunk..HEAD']);
+  });
+
+  test('git failure or a non-number is null', () => {
+    expect(countBranchCommits('/x', () => null)).toBeNull();
+    expect(countBranchCommits('/x', (args) => (args[0] === 'rev-list' ? 'abc' : null))).toBeNull();
+  });
 });

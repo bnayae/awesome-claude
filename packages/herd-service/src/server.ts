@@ -1,8 +1,8 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
-import { resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyHookEvent, applyMonitorLink, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, type AskAnswer, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type UsageDays } from '@herd/model';
+import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { pageHostFor, pageTicket, pageUrl, SESSION_ID, type PageHost } from './page-access.js';
@@ -51,6 +51,10 @@ const RACE_CHECK_MS = 300;
 const KEEP_DAYS = 400;
 const SETUP_PARTS: readonly (keyof SetupState)[] = ['extension', 'reporter', 'mod', 'legacy'];
 const MAX_BODY = 1024 * 1024;
+/** A task note is a short line; longer text is cut. */
+const MAX_NOTE = 200;
+/** Least time between two git runs for one session. */
+const GIT_EVERY_MS = 60_000;
 /** Client messages are small (hello, answer). Larger frames close that client. */
 const MAX_CLIENT_MESSAGE = 64 * 1024;
 
@@ -101,6 +105,11 @@ function parseJson(text: string): unknown {
   } catch {
     return null;
   }
+}
+
+function parseTaskState(value: unknown): TaskState | 'skipped' | null {
+  if (value === 'skipped') return value;
+  return TASK_STATES.find((state) => state === value) ?? null;
 }
 
 function send(res: ServerResponse, status: number, body?: object): void {
@@ -234,14 +243,31 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     broadcast({ type: 'state', state, pages: pagesOf(state) });
     pages.push();
+    for (const sessionId of [...gitRanAt.keys()]) {
+      if (state.agents[sessionId] === undefined) gitRanAt.delete(sessionId);
+    }
     // A session that left (ended, pruned) cannot be answered any more: let its held ask go.
     for (const [sessionId, held] of [...asks]) {
       if (state.agents[sessionId] === undefined) held.finish({ error: 'herd unavailable' });
     }
   };
+  /** When git last ran for each running session. */
+  const gitRanAt = new Map<string, number>();
+  const refreshCommits = (sessionId: string, stepBefore: string | undefined): void => {
+    const agent = state.agents[sessionId];
+    if (agent === undefined || agent.currentStep === stepBefore) return;
+    const at = now();
+    const last = gitRanAt.get(sessionId);
+    if (last !== undefined && at - last < GIT_EVERY_MS) return;
+    gitRanAt.set(sessionId, at);
+    const commits = countBranchCommits(agent.place.path, options.gitRun);
+    if (commits !== null) update(applyCommits(state, sessionId, commits));
+  };
   const emit = (event: HookEvent): void => {
     countUsage(event);
+    const stepBefore = state.agents[event.sessionId]?.currentStep;
     update(applyHookEvent(state, event, now(), resolve));
+    refreshCommits(event.sessionId, stepBefore);
   };
 
   const authorized = (req: IncomingMessage): boolean => {
@@ -350,6 +376,25 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           return;
         }
         const next = applyMonitorLink(state, sessionId, url);
+        if (next === null) {
+          send(res, 404);
+          return;
+        }
+        update(next);
+        send(res, 204);
+        return;
+      }
+      if (route === '/task-state') {
+        const raw = parseJson(body);
+        const sessionId = isRecord(raw) ? raw['sessionId'] : undefined;
+        const taskId = isRecord(raw) ? raw['taskId'] : undefined;
+        const taskState = isRecord(raw) ? parseTaskState(raw['state']) : null;
+        const note = isRecord(raw) ? raw['note'] : undefined;
+        if (typeof sessionId !== 'string' || sessionId === '' || typeof taskId !== 'string' || taskId === '' || taskState === null || (note !== undefined && typeof note !== 'string')) {
+          send(res, 400);
+          return;
+        }
+        const next = applyTaskReport(state, sessionId, taskId, taskState, note?.slice(0, MAX_NOTE), now());
         if (next === null) {
           send(res, 404);
           return;
