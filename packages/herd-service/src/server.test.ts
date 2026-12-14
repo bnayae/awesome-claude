@@ -4,12 +4,13 @@ import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Exec } from '@herd/claude-cli';
-import { isRecord, type HerdState } from '@herd/model';
+import { isRecord, parsePageServerMessage, type HerdState, type PageServerMessage } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { parseServerMessage, PROTOCOL_VERSION, type ClientRole, type ServerMessage } from './protocol.js';
 import { startServer, type RunningServer } from './server.js';
+import { rawText } from './ws-text.js';
 
 let home: string;
 let server: RunningServer | undefined;
@@ -627,5 +628,240 @@ describe('parseServerMessage pages', () => {
     expect(parseServerMessage({ type: 'state', state, pages: { s1: 'u' } })).toEqual({ type: 'state', state, pages: { s1: 'u' } });
     expect(parseServerMessage({ type: 'state', state, pages: { s1: 1 } })).toEqual({ type: 'state', state });
     expect(parseServerMessage({ type: 'state', state })).toEqual({ type: 'state', state });
+  });
+});
+
+describe('local session page (session monitor)', () => {
+  type Reply = { status: number; headers: Record<string, string | string[] | undefined>; body: string };
+  /** Plain GET through node:http, so the Host header is exactly what the test says. */
+  const get = (info: ServiceInfo, route: string, headers: Record<string, string> = {}): Promise<Reply> =>
+    new Promise((done, fail) => {
+      const req = httpRequest({ host: '127.0.0.1', port: info.port, path: route, headers: { host: `127.0.0.1:${String(info.port)}`, ...headers } }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => { body += chunk; });
+        res.on('end', () => { done({ status: res.statusCode ?? 0, headers: res.headers, body }); });
+      });
+      req.on('error', fail);
+      req.end();
+    });
+  const hook = (info: ServiceInfo, body: object): Promise<Response> => post(info, '/hook', body);
+  const ticketOf = async (info: ServiceInfo, id: string): Promise<string> => {
+    const body = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { pages?: Record<string, string> };
+    const url = body.pages?.[id];
+    if (url === undefined) throw new Error(`no page for ${id}`);
+    return new URL(url).searchParams.get('t') ?? '';
+  };
+  const cookie = (ticket: string): string => `herd_page=${ticket}`;
+  const origin = (info: ServiceInfo): string => `http://127.0.0.1:${String(info.port)}`;
+  const sessions = async (...ids: string[]): Promise<ServiceInfo> => {
+    const info = await start();
+    for (const id of ids) await hook(info, { session_id: id, cwd: `/r/${id}-repo`, hook_event_name: 'SessionStart' });
+    return info;
+  };
+
+  interface PageSocket {
+    readonly messages: PageServerMessage[];
+    readonly texts: string[];
+    /** The first message from index `since` on that matches. */
+    readonly next: (match: (m: PageServerMessage) => boolean, since?: number) => Promise<PageServerMessage>;
+    readonly send: (message: object) => void;
+    readonly close: () => void;
+  }
+  const sockets: { close: () => void }[] = [];
+  afterEach(() => {
+    for (const s of sockets) s.close();
+    sockets.length = 0;
+  });
+  /** Opens a page socket; resolves once it is open, rejects when the service refuses it. */
+  const openPage = async (info: ServiceInfo, id: string, headers: Record<string, string>): Promise<PageSocket> => {
+    const { WebSocket } = await import('ws');
+    const raw = new WebSocket(`ws://127.0.0.1:${String(info.port)}/m/${id}/ws`, { headers });
+    sockets.push({ close: () => { raw.terminate(); } });
+    const messages: PageServerMessage[] = [];
+    const texts: string[] = [];
+    const waiters: { match: (m: PageServerMessage) => boolean; done: (m: PageServerMessage) => void }[] = [];
+    raw.on('message', (data) => {
+      const text = rawText(data);
+      texts.push(text);
+      const message = parsePageServerMessage(JSON.parse(text));
+      if (message === null) return;
+      messages.push(message);
+      for (const w of waiters.filter((x) => x.match(message))) {
+        waiters.splice(waiters.indexOf(w), 1);
+        w.done(message);
+      }
+    });
+    await new Promise<void>((done, fail) => {
+      raw.on('open', () => { done(); });
+      raw.on('error', fail);
+    });
+    return {
+      messages,
+      texts,
+      next: (match, since = 0) => {
+        const seen = messages.slice(since).find(match);
+        if (seen !== undefined) return Promise.resolve(seen);
+        return new Promise((done) => { waiters.push({ match, done }); });
+      },
+      send: (message) => { raw.send(JSON.stringify(message)); },
+      close: () => { raw.close(); },
+    };
+  };
+  const pageFor = async (info: ServiceInfo, id: string): Promise<PageSocket> =>
+    openPage(info, id, { origin: origin(info), cookie: cookie(await ticketOf(info, id)) });
+
+  test('a valid ticket redirects and sets a session-scoped HttpOnly cookie', async () => {
+    const info = await sessions('s1');
+    const ticket = await ticketOf(info, 's1');
+    const res = await get(info, `/m/s1?t=${ticket}`);
+    expect(res.status).toBe(302);
+    expect(res.headers['location']).toBe('/m/s1');
+    expect(res.headers['location']).not.toContain('t=');
+    expect(res.headers['set-cookie']).toEqual([`herd_page=${ticket}; Path=/m/s1; HttpOnly; SameSite=Strict`]);
+    expect(res.headers['referrer-policy']).toBe('no-referrer');
+  });
+
+  test('a wrong or missing ticket is refused; a bad session id is 404', async () => {
+    const info = await sessions('s1');
+    expect((await get(info, `/m/s1?t=${'0'.repeat(64)}`)).status).toBe(403);
+    expect((await get(info, '/m/s1')).status).toBe(403);
+    expect((await get(info, '/m/s1/app.js')).status).toBe(403);
+    expect((await get(info, '/m/bad.id')).status).toBe(404);
+  });
+
+  test('the shell and the script are served with the cookie, under a strict CSP', async () => {
+    const info = await start({ pageAsset: () => 'console.log("page")' });
+    await hook(info, { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
+    const c = cookie(await ticketOf(info, 's1'));
+    const shell = await get(info, '/m/s1', { cookie: c });
+    expect(shell.status).toBe(200);
+    expect(shell.headers['content-type']).toBe('text/html; charset=utf-8');
+    const port = String(info.port);
+    expect(shell.headers['content-security-policy']).toBe(`default-src 'none'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:${port} ws://localhost:${port}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
+    expect(shell.headers['referrer-policy']).toBe('no-referrer');
+    expect(shell.headers['cache-control']).toBe('no-store');
+    expect(shell.body).toContain('<title>Herd monitor</title>');
+    expect(shell.body).toContain('<script type="module" src="/m/s1/app.js"></script>');
+    const script = await get(info, '/m/s1/app.js', { cookie: c });
+    expect(script.status).toBe(200);
+    expect(script.headers['content-type']).toBe('text/javascript; charset=utf-8');
+    expect(script.body).toBe('console.log("page")');
+    expect((await get(info, '/m/s1/app.css', { cookie: c })).status).toBe(404);
+  });
+
+  test('the default page script is a stub', async () => {
+    const info = await sessions('s1');
+    expect((await get(info, '/m/s1/app.js', { cookie: cookie(await ticketOf(info, 's1')) })).body).toBe('// no page bundle');
+  });
+
+  test('a cookie for s1 is refused on /m/s2; a foreign Host is refused even with a valid cookie', async () => {
+    const info = await sessions('s1', 's2');
+    const c = cookie(await ticketOf(info, 's1'));
+    expect((await get(info, '/m/s2', { cookie: c })).status).toBe(403);
+    expect((await get(info, '/m/s1', { cookie: c, host: `evil.test:${String(info.port)}` })).status).toBe(403);
+    expect((await get(info, '/m/s1', { cookie: c, host: `localhost:${String(info.port)}` })).status).toBe(200);
+  });
+
+  test('other routes still need the token', async () => {
+    const info = await sessions('s1');
+    expect((await get(info, '/snapshot', { cookie: cookie(await ticketOf(info, 's1')) })).status).toBe(401);
+  });
+
+  test('the page socket refuses a foreign origin, a wrong cookie and a foreign host', async () => {
+    const info = await sessions('s1', 's2');
+    const c = cookie(await ticketOf(info, 's1'));
+    await expect(openPage(info, 's1', { origin: 'https://evil.test', cookie: c })).rejects.toThrow();
+    await expect(openPage(info, 's1', { cookie: c })).rejects.toThrow();
+    await expect(openPage(info, 's2', { origin: origin(info), cookie: c })).rejects.toThrow();
+    await expect(openPage(info, 's1', { origin: origin(info), cookie: c, host: `evil.test:${String(info.port)}` })).rejects.toThrow();
+  });
+
+  test('a page socket gets only its own session, never the full state', async () => {
+    const info = await sessions('s1', 's2');
+    await hook(info, { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'SubagentStart', agent_id: 'a1', agent_type: 'Explore' });
+    await hook(info, { session_id: 's2', cwd: '/r/s2-repo', hook_event_name: 'SubagentStart', agent_id: 'b2', agent_type: 'Plan' });
+    const page = await pageFor(info, 's1');
+    const first = await page.next(() => true);
+    expect(first.session?.id).toBe('s1');
+    expect(first.subagents.map((a) => a.sessionId)).toEqual(['s1']);
+    await hook(info, { session_id: 's2', cwd: '/r/s2-repo', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } });
+    await hook(info, { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'pwd' } });
+    await page.next((m) => m.session?.currentStep === 'Bash: pwd');
+    for (const text of page.texts) {
+      expect(JSON.parse(text)).toMatchObject({ type: 'page' });
+      expect(text).not.toContain('s2');
+    }
+  });
+
+  test('a page message sent as a view message (hello) is ignored', async () => {
+    const info = await sessions('s1');
+    const page = await pageFor(info, 's1');
+    await page.next(() => true);
+    page.send({ type: 'hello', role: 'view' });
+    await hook(info, { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'pwd' } });
+    await page.next((m) => m.session?.currentStep === 'Bash: pwd');
+    expect(page.texts.every((t) => parsePageServerMessage(JSON.parse(t)) !== null)).toBe(true);
+  });
+
+  test('a page client alone does not keep the service from its idle stop', async () => {
+    let stopped = false;
+    const info = await start({ idleStopMs: 150, onIdleStop: () => { stopped = true; } });
+    await hook(info, { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
+    await pageFor(info, 's1');
+    await hook(info, { session_id: 's1', cwd: '/r/api', hook_event_name: 'Stop' });
+    await new Promise((r) => setTimeout(r, 600));
+    expect(stopped).toBe(true);
+  });
+
+  test('a permission waits for a page of its session; only that page can answer it', async () => {
+    const info = await sessions('s1', 's2');
+    const page1 = await pageFor(info, 's1');
+    const page2 = await pageFor(info, 's2');
+    await page2.next(() => true);
+    const pending = post(info, '/permission', { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm x' } });
+    const shown = await page1.next((m) => m.permissions.length > 0);
+    const asked = shown.permissions[0];
+    if (asked === undefined) throw new Error('no permission');
+    expect(asked.question).toBe('Allow Bash: rm x?');
+    expect(JSON.parse(asked.detail)).toEqual({ command: 'rm x' });
+    expect(page2.messages.every((m) => m.permissions.length === 0)).toBe(true);
+    page2.send({ type: 'answer', requestId: asked.requestId, behavior: 'allow' });
+    await new Promise((r) => setTimeout(r, 50));
+    page1.send({ type: 'answer', requestId: asked.requestId, behavior: 'deny' });
+    const sig = createHmac('sha256', info.answerKey).update('n0:deny').digest('hex');
+    expect(await (await pending).json()).toEqual({ behavior: 'deny', sig });
+    await page1.next((m) => m.permissions.length === 0, page1.messages.indexOf(shown) + 1);
+  });
+
+  test('a page of another session does not make a permission wait', async () => {
+    const info = await sessions('s1', 's2');
+    await (await pageFor(info, 's2')).next(() => true);
+    const t = Date.now();
+    expect(await (await post(info, '/permission', { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: {} })).json()).toEqual({});
+    expect(Date.now() - t).toBeLessThan(500);
+  });
+
+  test('a page ask-answer resolves the held ask; a second answer finds no ask', async () => {
+    const info = await sessions('s1');
+    const page = await pageFor(info, 's1');
+    const held = post(info, '/ask', { sessionId: 's1', spec: { kind: 'approval', question: 'Ship it?' } });
+    const open = await page.next((m) => m.ask !== null);
+    const askId = open.ask?.id ?? '';
+    page.send({ type: 'ask-answer', askId: 'wrong', answer: { kind: 'approval', decision: 'approve' } });
+    page.send({ type: 'ask-answer', askId, answer: { kind: 'text', text: 'not this kind' } });
+    page.send({ type: 'ask-answer', askId, answer: { kind: 'approval', decision: 'reject', reason: 'too big' } });
+    const res = await held;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ answer: { kind: 'approval', decision: 'reject', reason: 'too big' } });
+    await page.next((m) => m.ask === null, page.messages.indexOf(open) + 1);
+    const again = post(info, '/ask', { sessionId: 's1', spec: { kind: 'approval', question: 'Again?' } });
+    const reopened = await page.next((m) => m.ask !== null && m.ask.id !== askId);
+    page.send({ type: 'ask-answer', askId, answer: { kind: 'approval', decision: 'approve' } });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(page.messages.at(-1)?.ask?.id).toBe(reopened.ask?.id);
+    await server?.stop();
+    server = undefined;
+    expect(await (await again).json()).toEqual({ error: 'herd unavailable' });
   });
 });

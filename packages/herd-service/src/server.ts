@@ -2,10 +2,11 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyHookEvent, applyMonitorLink, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskSpec, type AskAnswer, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyHookEvent, applyMonitorLink, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, type AskAnswer, type PagePermission, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { pageTicket, pageUrl, SESSION_ID } from './page-access.js';
+import { createPageClients, pageMessage, pageSocketSession, servePage, type PageAccess } from './page-clients.js';
 import { loadHistory, saveHistory } from './history-store.js';
 import { loadStats, saveStats } from './stats-store.js';
 import { loadUsage, saveUsage } from './usage-store.js';
@@ -29,6 +30,8 @@ export interface ServerOptions {
   readonly statsDebounceMs?: number;
   /** Extra event source, for example the fake source. Returns a stop function. */
   readonly source?: (emit: (event: HookEvent) => void) => () => void;
+  /** The monitor page script served at `/m/<sessionId>/app.js`. */
+  readonly pageAsset?: () => string;
 }
 
 /** How a held `/ask` ends. */
@@ -188,7 +191,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
   let setup: SetupState | null = null;
   const clients = new Map<WebSocket, ClientRole>();
-  const pending = new Map<string, (behavior: Behavior | undefined) => void>();
+  /** Open permission prompts, with the session each belongs to: a page answers only its own. */
+  const pending = new Map<string, PagePermission & { readonly sessionId: string; readonly finish: (behavior: Behavior | undefined) => void }>();
   /** The held `/ask` per session. `finish` ends it with the reply body and closes the card. */
   const asks = new Map<string, { readonly id: string; readonly finish: (reply: AskReply) => void }>();
   let lastBusyAt = now();
@@ -204,6 +208,25 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const text = JSON.stringify(message);
     for (const ws of clients.keys()) ws.send(text);
   };
+  const pages = createPageClients({
+    message: (sessionId) => {
+      const open = [...pending.values()].filter((p) => p.sessionId === sessionId).map(({ requestId, question, detail }) => ({ requestId, question, detail }));
+      return pageMessage(state, sessionId, open, now());
+    },
+    answer: (sessionId, requestId, behavior) => {
+      const prompt = pending.get(requestId);
+      if (prompt?.sessionId === sessionId) prompt.finish(behavior);
+    },
+    askAnswer: (sessionId, askId, raw) => {
+      const held = asks.get(sessionId);
+      const ask = state.agents[sessionId]?.ask;
+      if (held?.id !== askId || ask?.id !== askId) return;
+      // Checked against the spec the service stored, never one the page sends.
+      const answer = parseAskAnswer(raw, ask.spec);
+      if (answer !== null) held.finish({ answer });
+    },
+  });
+  const pageAccess = (): PageAccess => ({ port, pageKey, pageAsset: options.pageAsset ?? (() => '// no page bundle') });
   const update = (next: HerdState): void => {
     if (next === state) return;
     const todayChanged = next.today !== state.today;
@@ -215,6 +238,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       historyTimer = setTimeout(writeHistory, options.statsDebounceMs ?? 2_000);
     }
     broadcast({ type: 'state', state, pages: pagesOf(state) });
+    pages.push();
   };
   const emit = (event: HookEvent): void => {
     countUsage(event);
@@ -253,7 +277,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
 
   const waitForAnswer = (event: HookEvent & { event: 'PermissionRequest' }, detail: string, gone: Promise<void>): Promise<Behavior | undefined> => {
-    if (!viewConnected()) return Promise.resolve(undefined);
+    if (!viewConnected() && !pages.connected(event.sessionId)) return Promise.resolve(undefined);
     const requestId = randomBytes(8).toString('hex');
     return new Promise((done) => {
       const timer = setTimeout(() => {
@@ -264,24 +288,32 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         clearTimeout(timer);
         pending.delete(requestId);
         broadcast({ type: 'permission-cancel', requestId });
+        pages.push(event.sessionId);
         done(behavior);
       };
-      pending.set(requestId, finish);
+      const question = `Allow ${summarizeTool(event.toolName, event.toolInput)}?`;
+      pending.set(requestId, { requestId, sessionId: event.sessionId, question, detail, finish });
       // The hook process went away (the user answered in the session).
       void gone.then(() => {
         if (pending.has(requestId)) finish(undefined);
       });
-      broadcast({ type: 'permission', requestId, sessionId: event.sessionId, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, detail });
+      broadcast({ type: 'permission', requestId, sessionId: event.sessionId, question, detail });
+      pages.push(event.sessionId);
     });
   };
 
   const http = createServer((req, res) => {
     void (async () => {
+      const route = routeOf(req.url);
+      // Page routes carry a page ticket or cookie, not the token; every other route needs the token.
+      if (route?.startsWith('/m/') === true) {
+        servePage(req, res, route, pageAccess());
+        return;
+      }
       if (!authorized(req)) {
         send(res, 401);
         return;
       }
-      const route = routeOf(req.url);
       if (route === null) {
         send(res, 404);
         return;
@@ -394,6 +426,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   http.on('upgrade', (req, socket, head) => {
     // Any throw here would crash the process: every path ends in a destroyed socket instead.
     try {
+      const route = routeOf(req.url);
+      if (route?.startsWith('/m/') === true) {
+        const sessionId = pageSocketSession(req, route, pageAccess());
+        if (sessionId === null) {
+          socket.destroy();
+          return;
+        }
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          pages.add(ws, sessionId);
+        });
+        return;
+      }
       if (!authorized(req)) {
         socket.destroy();
         return;
@@ -420,7 +464,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           void stopSession(ws, message.sessionId);
         } else if (message?.type === 'answer' && clients.get(ws) === 'view') {
           // Only views answer, and only the first answer counts; later ones find no pending request.
-          pending.get(message.requestId)?.(message.behavior);
+          pending.get(message.requestId)?.finish(message.behavior);
         }
       });
       ws.on('close', () => {
@@ -530,9 +574,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearInterval(pollTimer);
       clearInterval(idleTimer);
       stopSource?.();
-      for (const finish of pending.values()) finish(undefined);
+      for (const { finish } of pending.values()) finish(undefined);
       for (const { finish } of [...asks.values()]) finish({ error: 'herd unavailable' });
       for (const ws of clients.keys()) ws.terminate();
+      pages.closeAll();
       removeServiceInfo(options.home, process.pid);
       wss.close();
       await new Promise<void>((done) => {
