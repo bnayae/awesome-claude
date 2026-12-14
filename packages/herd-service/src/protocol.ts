@@ -9,10 +9,13 @@ export const PROTOCOL_VERSION = 3;
 export type ClientRole = 'view' | 'mod' | 'status';
 export type Behavior = 'allow' | 'deny';
 
+/** Local monitor page URL per session id. */
+export type Pages = Readonly<Record<string, string>>;
+
 export type ServerMessage =
-  | { readonly type: 'snapshot'; readonly protocol: number; readonly state: HerdState; readonly setup: SetupState | null; readonly days: Readonly<Record<DayKey, DayStats>> }
+  | { readonly type: 'snapshot'; readonly protocol: number; readonly state: HerdState; readonly setup: SetupState | null; readonly days: Readonly<Record<DayKey, DayStats>>; readonly pages?: Pages }
   | { readonly type: 'stats'; readonly days: Readonly<Record<DayKey, DayStats>> }
-  | { readonly type: 'state'; readonly state: HerdState }
+  | { readonly type: 'state'; readonly state: HerdState; readonly pages?: Pages }
   | {
       readonly type: 'permission';
       readonly requestId: string;
@@ -59,6 +62,16 @@ function parseSetupState(value: unknown): SetupState | null {
   return { extension: value['extension'] as PartState, reporter: value['reporter'] as PartState, mod: value['mod'] as PartState, legacy: value['legacy'] === true };
 }
 
+function parsePages(value: unknown): Pages | undefined {
+  if (!isRecord(value)) return undefined;
+  const pages: Record<string, string> = {};
+  for (const [id, url] of Object.entries(value)) {
+    if (typeof url !== 'string') return undefined;
+    pages[id] = url;
+  }
+  return pages;
+}
+
 /**
  * Parses a message from the service. The service is our own code, so the herd state gets a
  * shape check of its top level only; its agents are trusted as `Agent` values.
@@ -71,9 +84,13 @@ export function parseServerMessage(json: unknown): ServerMessage | null {
     const protocol = num(json, 'protocol');
     const setup = json['setup'];
     if (protocol === undefined) return null;
-    return { type, protocol, state, setup: parseSetupState(setup), days: parseDays(json['days']) };
+    const pages = parsePages(json['pages']);
+    return { type, protocol, state, setup: parseSetupState(setup), days: parseDays(json['days']), ...(pages === undefined ? {} : { pages }) };
   }
-  if (type === 'state' && isHerdState(state)) return { type, state };
+  if (type === 'state' && isHerdState(state)) {
+    const pages = parsePages(json['pages']);
+    return pages === undefined ? { type, state } : { type, state, pages };
+  }
   if (type === 'stats') return { type, days: parseDays(json['days']) };
   if (type === 'permission') {
     const requestId = str(json, 'requestId');

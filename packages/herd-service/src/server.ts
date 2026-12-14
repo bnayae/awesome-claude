@@ -2,14 +2,15 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyHookEvent, applyMonitorLink, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyHookEvent, applyMonitorLink, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskSpec, type AskAnswer, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
+import { pageTicket, pageUrl, SESSION_ID } from './page-access.js';
 import { loadHistory, saveHistory } from './history-store.js';
 import { loadStats, saveStats } from './stats-store.js';
 import { loadUsage, saveUsage } from './usage-store.js';
 import { rawText } from './ws-text.js';
-import { parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, verifiedHealth, type Behavior, type ClientRole, type ServerMessage } from './protocol.js';
+import { parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, verifiedHealth, type Behavior, type ClientRole, type Pages, type ServerMessage } from './protocol.js';
 
 export interface ServerOptions {
   readonly home: string;
@@ -29,6 +30,9 @@ export interface ServerOptions {
   /** Extra event source, for example the fake source. Returns a stop function. */
   readonly source?: (emit: (event: HookEvent) => void) => () => void;
 }
+
+/** How a held `/ask` ends. */
+export type AskReply = { readonly answer: AskAnswer } | { readonly error: 'replaced' | 'herd unavailable' };
 
 export interface RunningServer {
   readonly port: number;
@@ -111,6 +115,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const token = randomBytes(32).toString('hex');
   const tokenBytes = Buffer.from(token);
   const answerKey = randomBytes(32).toString('hex');
+  // Signs page tickets. New per start and never written to disk.
+  const pageKey = randomBytes(32).toString('hex');
   const places = new Map<string, Place>();
   const resolve = (cwd: string): Place => {
     const known = places.get(cwd);
@@ -183,9 +189,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let setup: SetupState | null = null;
   const clients = new Map<WebSocket, ClientRole>();
   const pending = new Map<string, (behavior: Behavior | undefined) => void>();
+  /** The held `/ask` per session. `finish` ends it with the reply body and closes the card. */
+  const asks = new Map<string, { readonly id: string; readonly finish: (reply: AskReply) => void }>();
   let lastBusyAt = now();
   let polls = 0;
   let lastPollError = '';
+
+  const pagesOf = (from: HerdState): Pages => {
+    const ids = [...Object.values(from.agents), ...from.history].filter((a) => a.kind === 'session' && SESSION_ID.test(a.id)).map((a) => a.id);
+    return Object.fromEntries(ids.map((id) => [id, pageUrl(port, id, pageTicket(pageKey, id))]));
+  };
 
   const broadcast = (message: ServerMessage): void => {
     const text = JSON.stringify(message);
@@ -201,7 +214,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearTimeout(historyTimer);
       historyTimer = setTimeout(writeHistory, options.statsDebounceMs ?? 2_000);
     }
-    broadcast({ type: 'state', state });
+    broadcast({ type: 'state', state, pages: pagesOf(state) });
   };
   const emit = (event: HookEvent): void => {
     countUsage(event);
@@ -275,7 +288,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }
       if (req.method === 'GET' && route === '/snapshot') {
         // For pull clients such as the mod, which has no WebSocket (M4).
-        send(res, 200, { protocol: PROTOCOL_VERSION, state, setup, days });
+        send(res, 200, { protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state) });
         return;
       }
       if (req.method === 'GET' && route === '/usage') {
@@ -335,6 +348,36 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         send(res, 200, behavior === undefined ? {} : { behavior, sig: signAnswer(answerKey, nonce, behavior) });
         return;
       }
+      if (route === '/ask') {
+        const raw = parseJson(body);
+        const sessionId = isRecord(raw) ? raw['sessionId'] : undefined;
+        const spec = isRecord(raw) ? parseAskSpec(raw['spec']) : null;
+        if (typeof sessionId !== 'string' || sessionId === '' || spec === null) {
+          send(res, 400);
+          return;
+        }
+        const ask = { id: randomBytes(8).toString('hex'), spec, openedAt: now() };
+        const opened = applyAskOpen(state, sessionId, ask, now());
+        if (opened === null) {
+          send(res, 404);
+          return;
+        }
+        update(opened);
+        // `finish` answers on the spot: `stop()` closes the sockets right after it runs.
+        const finish = (reply: AskReply): void => {
+          if (asks.get(sessionId)?.id === ask.id) asks.delete(sessionId);
+          if (!res.writableEnded) send(res, 200, reply);
+          update(applyAskClose(state, sessionId, ask.id, now()));
+        };
+        // A newer ask for this session takes the card; the older caller learns it.
+        asks.get(sessionId)?.finish({ error: 'replaced' });
+        asks.set(sessionId, { id: ask.id, finish });
+        // The caller went away before an answer: close the card.
+        res.on('close', () => {
+          if (asks.get(sessionId)?.id === ask.id) finish({ error: 'herd unavailable' });
+        });
+        return;
+      }
       if (route === '/shutdown') {
         send(res, 204);
         void stop();
@@ -372,7 +415,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const message = parseClientMessage(parseJson(rawText(data)));
         if (message?.type === 'hello') {
           clients.set(ws, message.role);
-          ws.send(JSON.stringify({ type: 'snapshot', protocol: PROTOCOL_VERSION, state, setup, days } satisfies ServerMessage));
+          ws.send(JSON.stringify({ type: 'snapshot', protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state) } satisfies ServerMessage));
         } else if (message?.type === 'stop') {
           void stopSession(ws, message.sessionId);
         } else if (message?.type === 'answer' && clients.get(ws) === 'view') {
@@ -488,6 +531,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearInterval(idleTimer);
       stopSource?.();
       for (const finish of pending.values()) finish(undefined);
+      for (const { finish } of [...asks.values()]) finish({ error: 'herd unavailable' });
       for (const ws of clients.keys()) ws.terminate();
       removeServiceInfo(options.home, process.pid);
       wss.close();

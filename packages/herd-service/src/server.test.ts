@@ -8,7 +8,7 @@ import { isRecord, type HerdState } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
-import { PROTOCOL_VERSION, type ClientRole, type ServerMessage } from './protocol.js';
+import { parseServerMessage, PROTOCOL_VERSION, type ClientRole, type ServerMessage } from './protocol.js';
 import { startServer, type RunningServer } from './server.js';
 
 let home: string;
@@ -545,5 +545,87 @@ describe('usage (M5)', () => {
     await server?.stop();
     server = undefined;
     expect(readFileSync(path.join(home, 'usage.json'), 'utf8')).toBe(newer);
+  });
+});
+
+describe('ask and page URLs (session monitor)', () => {
+  const start1 = async (): Promise<ServiceInfo> => {
+    const info = await start();
+    await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
+    return info;
+  };
+  const snapshot = async (info: ServiceInfo): Promise<{ state: HerdState; pages?: Record<string, string> }> =>
+    (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState; pages?: Record<string, string> };
+  const spec = { kind: 'text', question: 'Name?' };
+  const askOpen = async (info: ServiceInfo, id = 's1'): Promise<boolean> => (await snapshot(info)).state.agents[id]?.ask !== undefined;
+  const until = async (check: () => Promise<boolean>): Promise<void> => {
+    for (let i = 0; i < 100; i += 1) {
+      if (await check()) return;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error('condition not met');
+  };
+
+  test('the snapshot has a page URL per session', async () => {
+    const info = await start1();
+    const body = await snapshot(info);
+    expect(body.pages?.['s1']).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/m\/s1\?t=[0-9a-f]{64}$/);
+    const { message } = waitFor(info, 'view', (m) => m.type === 'snapshot');
+    const first = await message;
+    expect(first.type === 'snapshot' ? first.pages?.['s1'] : undefined).toBe(body.pages?.['s1']);
+  });
+
+  test('POST /ask: 404 for an unknown session, 400 for a bad spec or body, 401 without token', async () => {
+    const info = await start1();
+    expect((await post(info, '/ask', { sessionId: 'ghost', spec })).status).toBe(404);
+    expect((await post(info, '/ask', { sessionId: 's1', spec: { kind: 'choice', question: 'Q?', options: ['a'] } })).status).toBe(400);
+    expect((await post(info, '/ask', { spec })).status).toBe(400);
+    expect((await post(info, '/ask', { sessionId: 's1', spec }, 'wrong')).status).toBe(401);
+  });
+
+  test('a client that disconnects closes its ask', async () => {
+    const info = await start1();
+    const abort = new AbortController();
+    const held = fetch(`http://127.0.0.1:${String(info.port)}/ask`, { method: 'POST', headers: { 'x-herd-token': info.token }, body: JSON.stringify({ sessionId: 's1', spec }), signal: abort.signal });
+    held.catch(() => undefined);
+    await until(() => askOpen(info));
+    abort.abort();
+    await until(async () => !(await askOpen(info)));
+  });
+
+  test('a second ask for the same session replaces the first', async () => {
+    const info = await start1();
+    const first = post(info, '/ask', { sessionId: 's1', spec });
+    await until(() => askOpen(info));
+    const firstId = (await snapshot(info)).state.agents['s1']?.ask?.id;
+    const second = post(info, '/ask', { sessionId: 's1', spec: { kind: 'text', question: 'Again?' } });
+    const replaced = await first;
+    expect(replaced.status).toBe(200);
+    expect(await replaced.json()).toEqual({ error: 'replaced' });
+    await until(async () => (await snapshot(info)).state.agents['s1']?.ask?.spec.question === 'Again?');
+    expect((await snapshot(info)).state.agents['s1']?.ask?.id).not.toBe(firstId);
+    await server?.stop();
+    server = undefined;
+    expect(await (await second).json()).toEqual({ error: 'herd unavailable' });
+  });
+
+  test('stop() answers a waiting ask with herd unavailable', async () => {
+    const info = await start1();
+    const held = post(info, '/ask', { sessionId: 's1', spec });
+    await until(() => askOpen(info));
+    await server?.stop();
+    server = undefined;
+    const res = await held;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ error: 'herd unavailable' });
+  });
+});
+
+describe('parseServerMessage pages', () => {
+  const state = { agents: {}, history: [], today: { day: '' }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
+  test('keeps pages only when every value is a string', () => {
+    expect(parseServerMessage({ type: 'state', state, pages: { s1: 'u' } })).toEqual({ type: 'state', state, pages: { s1: 'u' } });
+    expect(parseServerMessage({ type: 'state', state, pages: { s1: 1 } })).toEqual({ type: 'state', state });
+    expect(parseServerMessage({ type: 'state', state })).toEqual({ type: 'state', state });
   });
 });
