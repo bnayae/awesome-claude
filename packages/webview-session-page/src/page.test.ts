@@ -181,6 +181,45 @@ describe('ask', () => {
   });
 });
 
+describe('answers while the socket is down', () => {
+  test('every button that sends is disabled until the connection is live', async () => {
+    el.connection = 'retrying';
+    await show(page({
+      permissions: [{ requestId: 'r1', question: 'Run Bash?', detail: '{}' }],
+      ask: { id: 'k1', openedAt: NOW, spec: { kind: 'choice', question: 'Keep it?', options: ['Keep it', 'Drop it'] } },
+    }));
+    for (const label of ['Allow', 'Deny', 'Keep it', 'Drop it']) expect(button(label).disabled).toBe(true);
+    el.connection = 'live';
+    await el.updateComplete;
+    for (const label of ['Allow', 'Deny', 'Keep it', 'Drop it']) expect(button(label).disabled).toBe(false);
+  });
+
+  test('approve and send are disabled while lost; reject still opens the reason', async () => {
+    el.connection = 'lost';
+    await show(page({ ask: { id: 'k2', openedAt: NOW, spec: { kind: 'approval', question: 'Ship?' } } }));
+    expect(button('Approve').disabled).toBe(true);
+    button('Reject').click();
+    await el.updateComplete;
+    expect(button('Send').disabled).toBe(true);
+    await show(page({ ask: { id: 'k4', openedAt: NOW, spec: { kind: 'text', question: 'Name?' } } }));
+    const box = field('textarea');
+    box.value = 'Ada';
+    box.dispatchEvent(new Event('input'));
+    await el.updateComplete;
+    expect(button('Send').disabled).toBe(true);
+    expect(sent).toEqual([]);
+  });
+
+  test('answer boxes stop at 4000 characters', async () => {
+    await show(page({ ask: { id: 'k4', openedAt: NOW, spec: { kind: 'text', question: 'Name?' } } }));
+    expect(field('textarea').getAttribute('maxlength')).toBe('4000');
+    await show(page({ ask: { id: 'k2', openedAt: NOW, spec: { kind: 'approval', question: 'Ship?' } } }));
+    button('Reject').click();
+    await el.updateComplete;
+    expect(field('textarea').getAttribute('maxlength')).toBe('4000');
+  });
+});
+
 describe('permissions', () => {
   test('shows the full detail and posts allow', async () => {
     const detail = '{"command":"rm -rf build"}';

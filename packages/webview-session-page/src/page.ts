@@ -1,4 +1,4 @@
-import { avatarFor, deriveState, formatElapsed, type Agent, type AgentState, type Ask, type PageClientMessage, type PagePermission, type PageServerMessage, parsePageServerMessage } from '@herd/model';
+import { ANSWER_MAX, avatarFor, deriveState, formatElapsed, type Agent, type AgentState, type Ask, type AskAnswer, type PageClientMessage, type PagePermission, type PageServerMessage, parsePageServerMessage } from '@herd/model';
 import { css, html, LitElement, nothing, unsafeCSS, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { AVATAR_COLOURS, PAGE_STYLES } from './styles.js';
@@ -108,11 +108,16 @@ export class SessionPage extends LitElement {
     return html`<div class="card ask">
       <p class="q">${p.question}</p>
       <pre class="detail">${p.detail}</pre>
-      <div class="acts"><button class="pri" @click=${() => { answer('allow'); }}>Allow</button><button @click=${() => { answer('deny'); }}>Deny</button></div>
+      <div class="acts"><button class="pri" ?disabled=${!this.live} @click=${() => { answer('allow'); }}>Allow</button><button ?disabled=${!this.live} @click=${() => { answer('deny'); }}>Deny</button></div>
     </div>`;
   }
 
-  private send(ask: Ask, answer: unknown): void {
+  /** Answers go out only on an open socket; a press while it is down would be lost. */
+  private get live(): boolean {
+    return this.lostConnection === 'live';
+  }
+
+  private send(ask: Ask, answer: AskAnswer): void {
     this.post({ type: 'ask-answer', askId: ask.id, answer });
   }
 
@@ -121,7 +126,7 @@ export class SessionPage extends LitElement {
     return html`<div class="card ask">
       <p class="q">${spec.question}</p>
       ${spec.detail === undefined ? nothing : html`<pre class="detail">${spec.detail}</pre>`}
-      ${spec.kind === 'choice' ? html`<div class="acts">${spec.options.map((o) => html`<button @click=${() => { this.send(ask, { kind: 'choice', choice: o }); }}>${o}</button>`)}</div>` : nothing}
+      ${spec.kind === 'choice' ? html`<div class="acts">${spec.options.map((o) => html`<button ?disabled=${!this.live} @click=${() => { this.send(ask, { kind: 'choice', choice: o }); }}>${o}</button>`)}</div>` : nothing}
       ${spec.kind === 'approval' ? this.approval(ask, spec.link) : nothing}
       ${spec.kind === 'text' ? this.textAnswer(ask) : nothing}
     </div>`;
@@ -132,14 +137,14 @@ export class SessionPage extends LitElement {
     return html`
       ${link === undefined ? nothing : href === undefined ? html`<p>${link}</p>` : html`<p><a href=${href} target="_blank" rel="noopener noreferrer">${link}</a></p>`}
       ${this.rejecting
-        ? html`<textarea aria-label="Reason" placeholder="Reason (optional)" .value=${live(this.reason)} @input=${(e: Event) => { if (e.target instanceof HTMLTextAreaElement) this.reason = e.target.value; }}></textarea>
-          <div class="acts"><button class="pri" @click=${() => { this.send(ask, { kind: 'approval', decision: 'reject', reason: this.reason }); }}>Send</button><button @click=${() => { this.rejecting = false; this.requestUpdate(); }}>Cancel</button></div>`
-        : html`<div class="acts"><button class="pri" @click=${() => { this.send(ask, { kind: 'approval', decision: 'approve' }); }}>Approve</button><button @click=${() => { this.rejecting = true; this.requestUpdate(); }}>Reject</button></div>`}`;
+        ? html`<textarea aria-label="Reason" maxlength=${ANSWER_MAX} placeholder="Reason (optional)" .value=${live(this.reason)} @input=${(e: Event) => { if (e.target instanceof HTMLTextAreaElement) this.reason = e.target.value; }}></textarea>
+          <div class="acts"><button class="pri" ?disabled=${!this.live} @click=${() => { this.send(ask, { kind: 'approval', decision: 'reject', reason: this.reason }); }}>Send</button><button @click=${() => { this.rejecting = false; this.requestUpdate(); }}>Cancel</button></div>`
+        : html`<div class="acts"><button class="pri" ?disabled=${!this.live} @click=${() => { this.send(ask, { kind: 'approval', decision: 'approve' }); }}>Approve</button><button @click=${() => { this.rejecting = true; this.requestUpdate(); }}>Reject</button></div>`}`;
   }
 
   private textAnswer(ask: Ask): TemplateResult {
-    return html`<textarea aria-label="Answer" .value=${live(this.answerText)} @input=${(e: Event) => { if (e.target instanceof HTMLTextAreaElement) { this.answerText = e.target.value; this.requestUpdate(); } }}></textarea>
-      <div class="acts"><button class="pri" ?disabled=${this.answerText.trim() === ''} @click=${() => { this.send(ask, { kind: 'text', text: this.answerText }); }}>Send</button></div>`;
+    return html`<textarea aria-label="Answer" maxlength=${ANSWER_MAX} .value=${live(this.answerText)} @input=${(e: Event) => { if (e.target instanceof HTMLTextAreaElement) { this.answerText = e.target.value; this.requestUpdate(); } }}></textarea>
+      <div class="acts"><button class="pri" ?disabled=${!this.live || this.answerText.trim() === ''} @click=${() => { this.send(ask, { kind: 'text', text: this.answerText }); }}>Send</button></div>`;
   }
 }
 

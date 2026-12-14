@@ -26,7 +26,8 @@ const OPTIONS_MIN = 2;
 const OPTIONS_MAX = 6;
 const OPTION_MAX = 80;
 const LINK_MAX = 512;
-const ANSWER_MAX = 4000;
+/** Longest typed answer or reject reason the service takes. */
+export const ANSWER_MAX = 4000;
 
 function within(value: string, min: number, max: number): boolean {
   return value.length >= min && value.length <= max;

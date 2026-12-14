@@ -9,5 +9,5 @@ export { parseAgent } from './parse-agent.js';
 export { modView, type ModUi, type ModViewModel } from './mod-view.js';
 export { addUsage, parseUsageDays, USAGE_KEEP_DAYS, usageKeyOf, type UsageDays } from './usage.js';
 export { isMonitorUrl } from './monitor-url.js';
-export { parseAskAnswer, parseAskSpec, type Ask, type AskAnswer, type AskSpec } from './ask.js';
+export { ANSWER_MAX, parseAskAnswer, parseAskSpec, type Ask, type AskAnswer, type AskSpec } from './ask.js';
 export { parsePageClientMessage, parsePageServerMessage, type PageClientMessage, type PagePermission, type PageServerMessage } from './page-protocol.js';
