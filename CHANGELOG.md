@@ -1,5 +1,9 @@
 # Changelog
 
+## Claude plugin 1.2.3
+
+- When Herd runs, the claude.ai monitor page shows Claude's open question read-only, with "Answer it on the Herd page (the band, /herd or VS Code), or in the chat." The answer reaches Claude at once through `ask.mjs`, with no polling. Without Herd, the page's ask card works as before. The extension is unchanged (still 1.2.1).
+
 ## Claude plugin 1.2.2
 
 - Claude plugin: the Herd page answers asks only. Tool Allow/Deny moved off the page, because answering it needs a secret Claude cannot read, which Herd cannot offer. A pending permission prompt still shows read-only; answer it in the terminal or VS Code. The page protocol drops `permissions` and the `answer` message.

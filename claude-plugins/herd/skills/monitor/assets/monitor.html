@@ -99,9 +99,11 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
     <div class="ask-d" id="askD"></div>
     <code class="ask-cmd" id="askCmd" hidden></code>
     <div class="ask-opts" id="askOpts"></div>
-    <label for="askText" class="ask-status">Or write a reply</label>
-    <textarea id="askText" placeholder="Your answer…"></textarea>
-    <div class="ask-opts"><button class="btn secondary" id="askSend" type="button">Send reply</button></div>
+    <div id="askReply">
+      <label for="askText" class="ask-status">Or write a reply</label>
+      <textarea id="askText" placeholder="Your answer…"></textarea>
+      <div class="ask-opts"><button class="btn secondary" id="askSend" type="button">Send reply</button></div>
+    </div>
     <div class="ask-status" id="askStatus"></div>
   </div>
 
@@ -129,7 +131,8 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 <script>
 // Data contract (written by Claude through ArtifactData; this page only reads it, except `answer`):
 //   tasks/<id>   {id, title, group, status, note, order, updatedAt}
-//   asks/current {open, question, detail, command, options[], answer, answeredAt}
+//   asks/current {open, question, detail, command, options[], answerOn?, answer, answeredAt}
+//   answerOn "herd": Claude asked through Herd; the card is read-only and the page never writes `answer`.
 //   meta/page    {subtitle}   (optional; overrides the subtitle baked into the page)
 const ORDER = ["done", "review", "fixing", "running", "blocked", "pending", "skipped"];
 const LABEL = { done: "Done", review: "In review", fixing: "Fixing", running: "Running", blocked: "Blocked", pending: "Pending", skipped: "Skipped" };
@@ -260,9 +263,11 @@ function setLive(on, text) {
   const ask = document.getElementById("ask");
   const askRef = db.doc("asks/current");
 
+  // An ask Claude opened through Herd is answered on the Herd page or in the chat; this page only shows it.
+  let onHerd = false;
   async function answer(text) {
     const value = String(text || "").trim();
-    if (!value) return;
+    if (!value || onHerd) return;
     document.querySelectorAll("#ask button").forEach(b => b.disabled = true);
     document.getElementById("askStatus").textContent = "Sending…";
     try {
@@ -282,7 +287,9 @@ function setLive(on, text) {
     askOpen = open;
     syncNeeds();
     if (!open) return;
-    const answered = typeof a.answer === "string" && a.answer.length > 0;
+    onHerd = a.answerOn === "herd";
+    document.getElementById("askReply").hidden = onHerd;
+    const answered = !onHerd && typeof a.answer === "string" && a.answer.length > 0;
     ask.classList.toggle("answered", answered);
     document.getElementById("askHead").textContent = answered ? "Answer sent. Claude picks it up at its next check" : "Waiting for you";
     document.getElementById("askQ").textContent = String(a.question || "");
@@ -290,7 +297,7 @@ function setLive(on, text) {
     const cmd = document.getElementById("askCmd");
     cmd.hidden = !a.command; cmd.textContent = String(a.command || "");
     const opts = document.getElementById("askOpts"); opts.replaceChildren();
-    (Array.isArray(a.options) ? a.options : []).forEach(o => {
+    (onHerd ? [] : Array.isArray(a.options) ? a.options : []).forEach(o => {
       const label = String(o && o.label || o);
       const b = el("button", "btn", label); b.type = "button"; b.disabled = answered;
       b.addEventListener("click", () => answer(label));
@@ -299,7 +306,9 @@ function setLive(on, text) {
     if (!answered) document.getElementById("askText").value = "";
     document.getElementById("askText").disabled = answered;
     document.getElementById("askSend").disabled = answered;
-    document.getElementById("askStatus").textContent = answered ? "Your answer: " + a.answer : "";
+    document.getElementById("askStatus").textContent = onHerd
+      ? "Answer it on the Herd page (the band, /herd or VS Code), or in the chat."
+      : answered ? "Your answer: " + a.answer : "";
     document.title = answered ? BASE_TITLE : "● Waiting for you · " + BASE_TITLE;
   }, () => {});
 

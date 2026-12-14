@@ -43,7 +43,7 @@ The pane is drawn like the agent view in VS Code: Sessions or Agents, By repo or
 - **Every task as a row**, grouped by plan, with its status (pending, running, in review, fixing, blocked, done, skipped), a one-line note such as a commit or a failing test, and when it last changed.
 - **A progress meter** with counts per status, and "Collapse done tasks" (saved per viewer).
 - **An instant ask card** on each session's Herd page, when Herd runs. Claude opens a blocking question, a choice or an approval there with `scripts/ask.mjs`, and a `SessionStart` note tells it how. You answer on the page or in the chat; no polling. Stopping the script closes the ask. While the card is open the session shows as Needs you on every Herd surface.
-- **An ask card** on the claude.ai page when Claude is blocked and Herd does not run. Answer with a button or a typed reply on the page, or in the chat; whichever comes first counts. The tab title shows "● Waiting for you" until then.
+- **An ask card** on the claude.ai page. When Herd runs, it shows Claude's open question read-only and points you to the Herd page or the chat. When Herd does not run, it takes the answer itself: answer with a button or a typed reply on the page, or in the chat; whichever comes first counts. The tab title shows "● Waiting for you" until then.
 
 Pick the view that fits:
 
