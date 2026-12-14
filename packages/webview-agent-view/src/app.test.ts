@@ -435,21 +435,27 @@ describe('session card', () => {
     expect(qa('.rib[data-id="c"] .sbar > i').length).toBeLessThanOrEqual(7);
     expect(text('.rib[data-id="c"] .ol .dt')).toBe('5/10');
     expect(qa('.rib[data-id="c"] .ol .achart.mini .bars > i')).toHaveLength(24);
+    expect(q('.rib[data-id="c"] .l1 .achart')).toBeNull();
     expect(q('.rib[data-id="c"] .kpis')).toBeNull();
   });
 
-  test('no task list: the row has only the chart, first in the row; no % in the sub line', async () => {
+  test('no task list: the card stays one line, with the mini chart on the head line', async () => {
     await show(at(herd([bare({ timeline: { working: [[minute(start), minute(start) + 100]], waiting: [] } })])));
-    expect(text('.rib[data-id="c"] .sub')).toBe('api · main');
+    expect(q('.rib[data-id="c"] .sub')).toBeNull();
+    expect(q('.rib[data-id="c"] .ol')).toBeNull();
     expect(q('.rib[data-id="c"] .sbar')).toBeNull();
-    expect(q('.rib[data-id="c"] .dt')).toBeNull();
-    expect(q('.rib[data-id="c"] .ol')?.firstElementChild?.classList.contains('achart')).toBe(true);
+    const chart = q('.rib[data-id="c"] .l1 .achart.mini');
+    expect(chart?.getAttribute('role')).toBe('img');
+    expect(chart?.nextElementSibling?.classList.contains('el')).toBe(true);
+    expect(qa('.rib[data-id="c"] .l1 .achart.mini .bars > i')).toHaveLength(24);
   });
 
-  test('no task list and no activity: no row', async () => {
+  test('no task list and no activity: drawn as before, one line, no chart', async () => {
     await show(at(herd([bare()])));
-    expect(text('.rib[data-id="c"] .sub')).toBe('api · main');
+    expect(q('.rib[data-id="c"] .sub')).toBeNull();
     expect(q('.rib[data-id="c"] .ol')).toBeNull();
+    expect(q('.rib[data-id="c"] .achart')).toBeNull();
+    expect([...(q('.rib[data-id="c"]')?.children ?? [])].map((c) => c.className)).toEqual(['l1']);
   });
 
   test('expanded: full chart, KPI grid and task list; no tool calls, no steps', async () => {

@@ -491,14 +491,16 @@ export class AgentView extends LitElement {
     const session = r.agent.kind === 'session';
     const summary = session ? this.summaryOf(r) : null;
     const needsYou = session && (r.agent.question !== undefined || r.agent.ask !== undefined);
+    // A session with no tasks stays one line (spec anti-goal): its mini chart moves onto the head line.
+    const hasTasks = summary !== null && summary.total > 0;
     return html`<div class="rib s-${r.state} ${session ? 'hcard' : ''} ${this.focusId === id ? 'focus' : ''}" data-id=${id}>
       <div class="l1" @click=${() => { this.focusId = id; this.setUi({ ...this.ui, expanded: this.toggle(this.ui.expanded, id) }); }}>
         ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
         ${r.session === undefined ? nothing : html`<span class="parent">↳ ${r.session}</span>`} ${r.pinned ? html`<span class="pinm" title="Pinned: stays open">📌</span>` : nothing}
-        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${r.now}>${r.now}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}<span class="el">${r.elapsed}</span>
+        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${r.now}>${r.now}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}${summary !== null && !hasTasks ? activityChart(summary, 'mini') : nothing}<span class="el">${r.elapsed}</span>
         ${this.rowActions(r)}
       </div>
-      ${session ? this.subLine(r, summary) : nothing} ${summary === null ? nothing : this.oneLine(summary)}
+      ${hasTasks ? html`${this.subLine(r, summary)}${this.oneLine(summary)}` : nothing}
       ${this.menuId === id ? this.menu(r) : nothing}
       ${r.state === 'needs-you' && !open ? html`<div class="acts">${this.answerButtons(r)}</div>` : nothing} ${open ? this.details(r, summary) : nothing}
     </div>`;
@@ -510,17 +512,17 @@ export class AgentView extends LitElement {
     return sessionSummary(r.agent, subagents, this.nowMs);
   }
 
-  /** `repo · place · N% done`; the place truncates first. */
-  private subLine(r: RibbonModel, summary: SessionSummary | null): TemplateResult {
+  /** `repo · place · N% done`; the place truncates first. Only for a session with tasks. */
+  private subLine(r: RibbonModel, summary: SessionSummary): TemplateResult {
     const a = r.agent;
     return html`<div class="sub">
-      <span>${a.repo.name}</span>${a.place.name === '' ? nothing : html`<span class="sw" title=${a.place.name}> · ${a.place.name}</span>`}${summary === null || summary.total === 0 ? nothing : html`<span> · ${summary.pct}% done</span>`}
+      <span>${a.repo.name}</span>${a.place.name === '' ? nothing : html`<span class="sw" title=${a.place.name}> · ${a.place.name}</span>`}<span> · ${summary.pct}% done</span>
     </div>`;
   }
 
-  /** State bar, `done/total` and the mini activity chart. */
+  /** State bar, `done/total` and the mini activity chart. Only for a session with tasks. */
   private oneLine(s: SessionSummary): TemplateResult {
-    return html`<div class="ol">${stateBar(s.counts, s.total)}${s.total === 0 ? nothing : html`<span class="dt">${s.done}/${s.total}</span>`}${activityChart(s, 'mini')}</div>`;
+    return html`<div class="ol">${stateBar(s.counts, s.total)}<span class="dt">${s.done}/${s.total}</span>${activityChart(s, 'mini')}</div>`;
   }
 
   /** Open ▾, 📌 and Archive: shown on hover and keyboard focus, over the end of the line. */

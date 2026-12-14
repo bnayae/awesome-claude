@@ -205,7 +205,7 @@ export const CARD_STYLES = `
 .hcard .flow > span { flex:1; height:4px; border-radius:2px; background:var(--idle); }
 .hcard .flow > span.on { background:currentColor; }
 @container (max-width: 299px) {
-  .hcard .ol .achart.mini { display:none; }
+  .hcard .achart.mini { display:none; }
   .hcard .kpis { grid-template-columns:repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) { .hcard .sbar > i { transition:none !important; } }
