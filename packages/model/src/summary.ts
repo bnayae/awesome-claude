@@ -1,5 +1,6 @@
 import type { Agent } from './agent.js';
 import { estimateCost } from './price.js';
+import { formatAge } from './view.js';
 import { taskCounts, type SessionTask, type TaskState } from './task-list.js';
 import { barMinutesFor, MS_PER_MINUTE, minuteOf, type MinuteRun } from './timeline.js';
 
@@ -116,4 +117,36 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
       ...(doneTimes.length === 0 ? {} : { lastDoneAt: Math.max(...doneTimes) }),
     },
   };
+}
+
+const LEVELS = '▁▂▃▄▅▆▇█';
+
+/** `▰▰▰▰▰▱▱▱▱▱`: done tasks of the total, in `cells` cells. */
+export function stateBarText(s: SessionSummary, cells: number): string {
+  const n = Math.max(0, Math.floor(cells));
+  const filled = s.total === 0 ? 0 : Math.round((s.done / s.total) * n);
+  return '▰'.repeat(filled) + '▱'.repeat(n - filled);
+}
+
+/** The newest `cells` bars as `▁▂▃▄▅▆▇█`: idle is the lowest level, the rest follow the bar's height. */
+export function activityText(s: SessionSummary, cells: number): string {
+  const level = (b: Bar): number => (barTone(b) === 'idle' ? 0 : Math.min(7, Math.max(1, Math.round(barHeight(b) * 7))));
+  return s.bars
+    .slice(-Math.max(0, Math.floor(cells)))
+    .map((b) => LEVELS.charAt(level(b)))
+    .join('');
+}
+
+const plural = (n: number, word: string): string => `${String(n)} ${word}${n === 1 ? '' : 's'}`;
+
+/** `waited 20m · 1 subagent · 4.1M tok · 12 commits · last done 26m ago`; parts with an unknown value are left out. */
+export function kpiLine(s: SessionSummary, nowMs: number): string {
+  const { kpis } = s;
+  return [
+    `waited ${formatAge(kpis.waitedMs)}`,
+    plural(kpis.subagents, 'subagent'),
+    ...(kpis.tokens === undefined ? [] : [`${formatTokens(kpis.tokens).replace(' ', '')} tok`]),
+    ...(kpis.commits === undefined ? [] : [plural(kpis.commits, 'commit')]),
+    ...(kpis.lastDoneAt === undefined ? [] : [`last done ${formatAge(nowMs - kpis.lastDoneAt)} ago`]),
+  ].join(' · ');
 }

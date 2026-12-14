@@ -52,6 +52,36 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     await ui.unmount()
   })
 
+  test(`${surface}: an expanded session shows the big-picture row and the KPI line, not health or steps`, async ($, on) => {
+    const MIN = 60_000
+    const now = Date.now()
+    const tasks = [
+      ...Array.from({ length: 5 }, (_, i) => ({ id: `d${String(i)}`, state: 'done', since: now - 30 * MIN, reviewRounds: 0, doneAt: now - 26 * MIN })),
+      ...Array.from({ length: 5 }, (_, i) => ({ id: `p${String(i)}`, state: 'pending', since: now - 30 * MIN, reviewRounds: 0 })),
+    ]
+    const startedAt = (ago: number) => now - ago * MIN
+    const withSummary = (id: string, ago: number) => agent(id, { startedAt: startedAt(ago), taskList: tasks, tokens: 4_100_000, commits: 12, timeline: { working: [], waiting: [] } })
+    const idle = (text: string | undefined) => (text ?? '').split('  ')[1]?.length ?? 0
+    on('state.get', stateFrom({
+      ui: { shape: 'ui-1', value: { order: 'needs', expanded: ['Big', 'Old', 'Plain'] } },
+      connection: { status: 'ok' },
+      snapshot: snapshot([withSummary('Big', 5), withSummary('Old', 15), agent('Plain'), agent('Big-sub', { kind: 'subagent', sessionId: 'Big' })]),
+    }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const rows = await ui.findAll({ type: 'Text', text: /^▰/ })
+    expect(rows).toHaveLength(2)
+    const [big, old] = [rows.find((r) => idle(r.text) === 6), rows.find((r) => idle(r.text) === 16)]
+    expect(big?.text).toMatch(/^▰▰▰▰▰▱▱▱▱▱ 5\/10  ▁{6}$/)
+    expect(old?.text).toBeTruthy()
+    const kpis = (await ui.findAll({ type: 'Text', text: /^waited / })).map((t) => t.text)
+    expect(kpis).toHaveLength(2)
+    expect(kpis).toContain('waited 0s · 1 subagent · 4.1M tok · 12 commits · last done 26m ago')
+    expect(await ui.find({ type: 'Text', text: /tool calls/ })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /^Steps/ })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /^Progress/ })).toBeFalsy()
+    await ui.unmount()
+  })
+
   test(`${surface}: not connected shows the reason`, async ($, on) => {
     on('state.get', stateFrom({ connection: { status: 'down', reason: 'no service answers' } }))
     const ui = await $.ui.mount({ ...PANE, surface })

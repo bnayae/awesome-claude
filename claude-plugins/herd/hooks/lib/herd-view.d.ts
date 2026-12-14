@@ -47,3 +47,17 @@ export interface ModViewModel {
 }
 export declare const ORDERS: readonly { readonly id: Order; readonly label: string }[]
 export declare function modView(snapshot: unknown, ui: { readonly order: Order; readonly expanded: readonly string[]; readonly mode?: ViewMode; readonly grouping?: Grouping }, nowMs: number): ModViewModel | { readonly error: string }
+export interface Agent {
+  readonly id: string
+  readonly kind: 'session' | 'subagent'
+  readonly sessionId: string
+}
+export interface SessionSummary {
+  readonly total: number
+  readonly done: number
+}
+export declare function parseAgent(value: unknown): Agent | null
+export declare function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs: number): SessionSummary | null
+export declare function stateBarText(s: SessionSummary, cells: number): string
+export declare function activityText(s: SessionSummary, cells: number): string
+export declare function kpiLine(s: SessionSummary, nowMs: number): string

@@ -13,5 +13,5 @@ export { ANSWER_MAX, parseAskAnswer, parseAskSpec, type Ask, type AskAnswer, typ
 export { parsePageClientMessage, parsePageServerMessage, type PageClientMessage, type PageServerMessage } from './page-protocol.js';
 export { applyTaskChange, TASK_STATES, taskCounts, type SessionTask, type TaskChange, type TaskState } from './task-list.js';
 export { addWaiting, barMinutesFor, markWorking, type MinuteRun, type Timeline } from './timeline.js';
-export { barHeight, barTone, formatTokens, sessionSummary, type Bar, type SessionSummary } from './summary.js';
+export { activityText, barHeight, barTone, formatTokens, kpiLine, sessionSummary, stateBarText, type Bar, type SessionSummary } from './summary.js';
 export { estimateCost } from './price.js';

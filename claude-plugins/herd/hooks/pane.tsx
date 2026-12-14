@@ -8,7 +8,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { HerdModUi } from '../types'
-import { modView, ORDERS, type ModGroup, type ModRibbon } from './lib/herd-view.js'
+import { activityText, kpiLine, modView, ORDERS, parseAgent, sessionSummary, stateBarText, type Agent, type ModGroup, type ModRibbon } from './lib/herd-view.js'
 import { pageUrlOf } from './monitor-band'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
 import { installExtension, openEditorTab } from './vscode'
@@ -20,6 +20,7 @@ const paneOpenedAtom = atom({ plugin: 'herd', key: 'paneOpened' } as const, fals
 const vscodeAtom = atom({ plugin: 'herd', key: 'vscode' } as const, UNCHECKED)
 
 const PANE = 'herd'
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const GLYPH: Readonly<Record<ModRibbon['state'], string>> = { running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', shipped: '✓', failed: '✕' }
 // The tab's state colours (spec 6.2) and badge colours, so both views read the same.
 const STATE_COLOUR: Readonly<Record<ModRibbon['state'], string>> = { running: '#d97757', near: '#3fb9a0', 'needs-you': '#e2a03f', quiet: '#8a8a8a', shipped: '#3fb950', failed: '#f85149' }
@@ -36,6 +37,23 @@ function parse(text: string): unknown {
     return null
   }
 }
+
+/** The session's agent and its subagents from the snapshot's state, as the model reads them. */
+function sessionAgents(text: string, sessionId: string): { readonly session: Agent; readonly subagents: readonly Agent[] } | null {
+  const json = parse(text)
+  if (!isRecord(json) || !isRecord(json['state']) || !isRecord(json['state']['agents'])) return null
+  const all = Object.values(json['state']['agents']).flatMap((v) => {
+    const a = parseAgent(v)
+    return a === null ? [] : [a]
+  })
+  const session = all.find((a) => a.id === sessionId && a.kind === 'session')
+  if (session === undefined) return null
+  return { session, subagents: all.filter((a) => a.kind === 'subagent' && a.sessionId === sessionId) }
+}
+
+const DETAILS_INDENT = 4
+const STATE_CELLS = 10
+const ACTIVITY_MAX = 24
 
 type Ui = HerdModUi
 const cur = (u: Ui | undefined): Ui => u ?? DEFAULT_UI
@@ -122,7 +140,8 @@ export function registerPane(on: On, options: PluginOptions): void {
       )
     }
 
-    const view = modView(parse(snapshot), ui, Date.now())
+    const now = Date.now()
+    const view = modView(parse(snapshot), ui, now)
     if ('error' in view) {
       return (
         <Box flexDirection="column">
@@ -142,14 +161,19 @@ export function registerPane(on: On, options: PluginOptions): void {
     }
 
     const details = (r: ModRibbon) => {
-      const t = r.agent.tasks
+      const found = r.agent.kind === 'session' ? sessionAgents(snapshot, r.agent.sessionId) : null
+      const summary = found === null ? null : sessionSummary(found.session, found.subagents, now)
+      const room = Math.max(0, e.props.bodyColumns - DETAILS_INDENT)
+      const stateCells = summary === null || summary.total === 0 ? 0 : Math.min(STATE_CELLS, room)
+      const doneText = summary === null ? '' : ` ${String(summary.done)}/${String(summary.total)}`
+      const activityCells = Math.min(ACTIVITY_MAX, Math.max(0, room - stateCells - doneText.length - 2))
+      const row = summary === null ? '' : `${summary.total > 0 ? `${stateBarText(summary, stateCells)}${doneText}  ` : ''}${activityText(summary, activityCells)}`
       const page = r.agent.kind === 'session' ? pageUrlOf(snapshot, r.agent.sessionId) : null
       return (
-        <Box flexDirection="column" marginLeft={4}>
+        <Box flexDirection="column" marginLeft={DETAILS_INDENT}>
           <Text dimColor>{`Where     ${r.agent.repo.name} ${r.agent.place.kind === 'worktree' ? '⎇ worktree' : '⑂ branch'} ${r.agent.place.name}`}</Text>
-          <Text dimColor>{`Progress  ${t === undefined || t.total === 0 ? 'no task list' : `${String(t.done)} / ${String(t.total)} tasks`}`}</Text>
-          <Text dimColor>{`Health    ${String(r.agent.toolCalls)} tool calls · ${String(r.agent.errors)} errors`}</Text>
-          <Text dimColor>{`Steps     ${r.agent.recentSteps.slice(-3).join(' · ') || 'none reported'}`}</Text>
+          {summary !== null && <Text color={STATE_COLOUR[r.state]}>{row}</Text>}
+          {summary !== null && <Text dimColor>{kpiLine(summary, now)}</Text>}
           {page !== null && <Text dimColor>{`Monitor: ${page}`}</Text>}
           {r.agent.monitorUrl !== undefined && <Text dimColor>{`Task page: ${r.agent.monitorUrl}`}</Text>}
         </Box>

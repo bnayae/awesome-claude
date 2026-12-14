@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent } from './agent.js';
-import { barHeight, barTone, formatTokens, sessionSummary } from './summary.js';
+import { activityText, barHeight, barTone, formatTokens, kpiLine, sessionSummary, stateBarText } from './summary.js';
+import type { SessionSummary } from './summary.js';
 import type { SessionTask } from './task-list.js';
 
 const MIN = 60_000;
@@ -125,5 +126,32 @@ describe('formatTokens', () => {
     expect(formatTokens(4_100_000)).toBe('4.1 M');
     expect(formatTokens(830_000)).toBe('830 k');
     expect(formatTokens(950)).toBe('950');
+  });
+});
+
+describe('text form', () => {
+  const base = (over: Partial<SessionSummary['kpis']> = {}, extra: Partial<SessionSummary> = {}): SessionSummary => ({
+    counts: { done: 5, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 5 },
+    total: 10, done: 5, pct: 50, tasks: [], bars: [], barMinutes: 1, durationMs: 0,
+    kpis: { waitedMs: 20 * MIN, subagents: 1, ...over }, ...extra,
+  });
+
+  it('stateBarText fills done/total', () => {
+    expect(stateBarText(base(), 10)).toBe('▰▰▰▰▰▱▱▱▱▱');
+    expect(stateBarText(base({}, { total: 0, done: 0 }), 4)).toBe('▱▱▱▱');
+  });
+
+  it('activityText: one cell per bar, newest last, capped at the cells', () => {
+    const bar = (working: number, waiting: number) => ({ minute: 0, working, waiting });
+    const s = base({}, { bars: [bar(0, 0), bar(1, 0), bar(0.5, 0), bar(0, 1)] });
+    expect(activityText(s, 10)).toBe('▁█▅█');
+    expect(activityText(s, 2)).toBe('▅█');
+  });
+
+  it('kpiLine joins the known parts and pluralises', () => {
+    const now = 100 * MIN;
+    const all = base({ tokens: 4_100_000, commits: 12, lastDoneAt: now - 26 * MIN });
+    expect(kpiLine(all, now)).toBe('waited 20m · 1 subagent · 4.1M tok · 12 commits · last done 26m ago');
+    expect(kpiLine(base({ subagents: 2, commits: 1 }), now)).toBe('waited 20m · 2 subagents · 1 commit');
   });
 });

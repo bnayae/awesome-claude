@@ -1114,6 +1114,27 @@ function sessionSummary(agent, subagents, nowMs) {
     }
   };
 }
+var LEVELS = "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588";
+function stateBarText(s, cells) {
+  const n = Math.max(0, Math.floor(cells));
+  const filled = s.total === 0 ? 0 : Math.round(s.done / s.total * n);
+  return "\u25B0".repeat(filled) + "\u25B1".repeat(n - filled);
+}
+function activityText(s, cells) {
+  const level = (b) => barTone(b) === "idle" ? 0 : Math.min(7, Math.max(1, Math.round(barHeight(b) * 7)));
+  return s.bars.slice(-Math.max(0, Math.floor(cells))).map((b) => LEVELS.charAt(level(b))).join("");
+}
+var plural = (n, word) => `${String(n)} ${word}${n === 1 ? "" : "s"}`;
+function kpiLine(s, nowMs) {
+  const { kpis } = s;
+  return [
+    `waited ${formatAge(kpis.waitedMs)}`,
+    plural(kpis.subagents, "subagent"),
+    ...kpis.tokens === void 0 ? [] : [`${formatTokens(kpis.tokens).replace(" ", "")} tok`],
+    ...kpis.commits === void 0 ? [] : [plural(kpis.commits, "commit")],
+    ...kpis.lastDoneAt === void 0 ? [] : [`last done ${formatAge(nowMs - kpis.lastDoneAt)} ago`]
+  ].join(" \xB7 ");
+}
 export {
   ANSWER_MAX,
   DEFAULT_STATE_SETTINGS,
@@ -1123,6 +1144,7 @@ export {
   USAGE_KEEP_DAYS,
   WINDOWS,
   activityAt,
+  activityText,
   addUsage,
   addWaiting,
   ageTone,
@@ -1151,6 +1173,7 @@ export {
   isHerdState,
   isMonitorUrl,
   isRecord,
+  kpiLine,
   markWorking,
   modView,
   nowText,
@@ -1166,6 +1189,7 @@ export {
   parseUsageDays,
   pruneStale,
   sessionSummary,
+  stateBarText,
   str,
   streak,
   summarizeTool,
