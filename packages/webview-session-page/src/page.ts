@@ -1,4 +1,5 @@
-import { ANSWER_MAX, avatarFor, deriveState, formatElapsed, type Agent, type AgentState, type Ask, type AskAnswer, type PageClientMessage, type PageServerMessage, parsePageServerMessage } from '@herd/model';
+import { ANSWER_MAX, avatarFor, deriveState, formatElapsed, sessionSummary, type Agent, type AgentState, type Ask, type AskAnswer, type PageClientMessage, type PageServerMessage, parsePageServerMessage, type SessionSummary } from '@herd/model';
+import { activityChart, kpiGrid, stateBar, taskList } from '@herd/webview-agent-view/card';
 import { css, html, LitElement, nothing, unsafeCSS, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { AVATAR_COLOURS, PAGE_STYLES } from './styles.js';
@@ -36,6 +37,9 @@ export class SessionPage extends LitElement {
   private rejecting = false;
   private reason = '';
   private answerText = '';
+  /** The one open task drill-down and the done fold (view state). */
+  private openTaskId: string | undefined;
+  private doneOpen = false;
 
   get connection(): Connection {
     return this.lostConnection;
@@ -86,16 +90,36 @@ export class SessionPage extends LitElement {
 
   private sessionCard(m: PageServerMessage, s: Agent): TemplateResult {
     const state = deriveState(s, m.nowMs);
-    const tasks = s.tasks;
-    return html`<div class="card">
-      <div class="head">${this.avatar(s)}<span class="name">${s.name}</span><span class="state ${state}">${STATE_LABEL[state]}</span></div>
-      <div class="meta">${s.repo.name} · ${s.place.name} · ${formatElapsed((s.endedAt ?? m.nowMs) - s.startedAt)} · ${String(s.toolCalls)} tool calls${s.errors > 0 ? html` · ${String(s.errors)} errors` : nothing}</div>
+    const summary = sessionSummary(s, m.subagents, m.nowMs);
+    const needsYou = s.question !== undefined || s.ask !== undefined || m.ask !== null;
+    return html`<div class="card hcard">
+      <div class="head">${this.avatar(s)}<span class="name">${s.name}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}<span class="state ${state}">${STATE_LABEL[state]}</span></div>
+      <div class="meta">${s.repo.name} · ${s.place.name}${summary !== null && summary.total > 0 ? ` · ${String(summary.pct)}% done` : ''} · ${formatElapsed((s.endedAt ?? m.nowMs) - s.startedAt)}${s.errors > 0 ? html` · ${String(s.errors)} errors` : nothing}</div>
       ${s.currentStep === undefined ? nothing : html`<div class="now">${s.currentStep}</div>`}
       ${s.question === undefined ? nothing : html`<div class="q">${s.question}</div>${m.ask === null ? html`<div class="meta">Answer it in the terminal or VS Code.</div>` : nothing}`}
-      ${tasks === undefined || tasks.total === 0 ? nothing : html`<div class="tasks"><progress max=${tasks.total} value=${tasks.done}></progress><span>${String(tasks.done)}/${String(tasks.total)} tasks</span></div>`}
-      ${s.recentSteps.length === 0 ? nothing : html`<ul class="steps">${s.recentSteps.map((step) => html`<li>${step}</li>`)}</ul>`}
+      ${summary === null ? nothing : this.cardBody(summary, m.nowMs)}
       ${s.monitorUrl === undefined ? nothing : html`<p><a href=${s.monitorUrl} target="_blank" rel="noopener noreferrer">Task page on claude.ai ↗</a></p>`}
     </div>`;
+  }
+
+  /** State bar and `done/total`, the full chart, KPIs and the task list. Only when the session has a summary. */
+  private cardBody(summary: SessionSummary, nowMs: number): TemplateResult {
+    return html`${summary.total === 0 ? nothing : html`<div class="ol">${stateBar(summary.counts, summary.total)}<span class="dt">${String(summary.done)}/${String(summary.total)}</span></div>`}
+      ${activityChart(summary, 'full')}${kpiGrid(summary.kpis, nowMs)}
+      ${summary.tasks.length === 0
+        ? nothing
+        : taskList(summary.tasks, nowMs, {
+            openTaskId: this.openTaskId,
+            doneOpen: this.doneOpen,
+            onToggleTask: (id) => {
+              this.openTaskId = this.openTaskId === id ? undefined : id;
+              this.requestUpdate();
+            },
+            onToggleDone: () => {
+              this.doneOpen = !this.doneOpen;
+              this.requestUpdate();
+            },
+          })}`;
   }
 
   private subagent(s: Agent): TemplateResult {

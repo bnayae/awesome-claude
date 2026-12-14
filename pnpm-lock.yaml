@@ -397,6 +397,9 @@ importers:
       '@herd/model':
         specifier: workspace:*
         version: link:../model
+      '@herd/webview-agent-view':
+        specifier: workspace:*
+        version: link:../webview-agent-view
       lit:
         specifier: 3.3.3
         version: 3.3.3

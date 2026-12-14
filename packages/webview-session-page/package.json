@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@herd/model": "workspace:*",
+    "@herd/webview-agent-view": "workspace:*",
     "lit": "3.3.3"
   },
   "devDependencies": {

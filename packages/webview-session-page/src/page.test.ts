@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { Agent, PageClientMessage, PageServerMessage } from '@herd/model';
+import type { Agent, PageClientMessage, PageServerMessage, SessionTask } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { SessionPage } from './page.js';
 
@@ -46,15 +46,21 @@ beforeEach(() => {
 afterEach(() => { el.remove(); });
 
 describe('session', () => {
-  test('shows name, repo, state, steps and tasks', async () => {
-    await show(page({ session: agent('s1', { name: 'Fix login', tasks: { done: 2, total: 5 } }) }));
+  test('shows name, repo, state and the current step; no tool calls, no steps list', async () => {
+    await show(page({ session: agent('s1', { name: 'Fix login' }) }));
     const t = text();
     expect(t).toContain('Fix login');
     expect(t).toContain('api');
     expect(t).toContain('Running');
     expect(t).toContain('Edit: b.ts');
-    expect(t).toContain('Read: a.ts');
-    expect(t).toContain('2/5');
+    expect(t).not.toContain('tool calls');
+    expect(t).not.toContain('Read: a.ts');
+    expect(root().querySelector('.steps')).toBeNull();
+  });
+
+  test('keeps errors in the meta line', async () => {
+    await show(page({ session: agent('s1', { errors: 2 }) }));
+    expect(root().querySelector('.meta')?.textContent).toContain('2 errors');
   });
 
   test('shows subagent rows with their steps', async () => {
@@ -235,5 +241,118 @@ describe('tool permissions', () => {
     expect(text()).not.toContain('Answer it in the terminal or VS Code.');
     expect(text()).toContain('Keep it?');
     expect(button('Keep it')).toBeDefined();
+  });
+});
+
+describe('session card', () => {
+  const MIN = 60_000;
+  const minute = (ms: number): number => Math.floor(ms / MIN);
+  const row = (id: string, state: SessionTask['state'], over: Partial<SessionTask> = {}): SessionTask => ({ id, subject: `Task ${id}`, state, since: NOW - 9 * MIN, reviewRounds: 0, ...over });
+  const tasks: SessionTask[] = [
+    ...['1', '2', '3', '4', '5'].map((id) => row(id, 'done', { doneAt: NOW - 26 * MIN })),
+    row('6', 'review', { reviewRounds: 1 }),
+    row('7', 'running'),
+    row('8', 'blocked', { blockedReason: 'lint gate red' }),
+    row('9', 'pending'),
+    row('10', 'pending'),
+  ];
+  const start = NOW - 203 * MIN;
+  const card = (over: Partial<Agent> = {}): Agent =>
+    agent('s1', { startedAt: start, taskList: tasks, timeline: { working: [[minute(start), minute(start) + 100]], waiting: [] }, ...over });
+  const chartOnly = (from: number): Agent => agent('s1', { startedAt: from, timeline: { working: [[minute(from), minute(NOW)]], waiting: [] } });
+  const q = (sel: string): Element | null => root().querySelector(sel);
+  const qa = (sel: string): Element[] => [...root().querySelectorAll(sel)];
+  const txt = (sel: string): string => q(sel)?.textContent.trim() ?? '';
+
+  test('state bar, done/total, full chart, KPI grid and task rows', async () => {
+    await show(page({ session: card() }));
+    const bar = q('.sbar');
+    expect(bar?.getAttribute('role')).toBe('img');
+    expect(bar?.getAttribute('aria-label')).toBe('5 done, 1 running, 1 in review, 1 blocked, 2 pending, of 10 tasks');
+    expect(txt('.dt')).toBe('5/10');
+    expect(txt('.achart.full .axis')).toBe('3h 23m ago · 1 bar = 5 min · now');
+    expect(q('.achart.mini')).toBeNull();
+    expect(qa('.kpis .k').map((k) => k.textContent)).toEqual(['Waited on you', 'Subagents', 'Tokens · cost', 'Commits', 'Last done']);
+    expect(qa('.trow').map((r) => r.getAttribute('data-task'))).toEqual(['6', '7', '8', '9', '10']);
+    expect(txt('.trow[data-task="6"] .tt')).toBe('in review · 9m');
+    expect(txt('.fold')).toBe('✓ 5 done tasks');
+    expect(root().querySelector('progress')).toBeNull();
+  });
+
+  test('the chart shows without tasks, the rest of the task parts do not', async () => {
+    await show(page({ session: chartOnly(start) }));
+    expect(q('.achart.full')).not.toBeNull();
+    expect(q('.kpis')).not.toBeNull();
+    expect(q('.sbar')).toBeNull();
+    expect(q('.dt')).toBeNull();
+    expect(q('.trow')).toBeNull();
+  });
+
+  test('no summary: none of the new parts render', async () => {
+    await show(page());
+    for (const sel of ['.sbar', '.dt', '.achart', '.kpis', '.tasks']) expect(q(sel)).toBeNull();
+  });
+
+  test('a task row opens its drill-down, a second click and Escape close it', async () => {
+    await show(page({ session: card() }));
+    const taskRow = q('.trow[data-task="8"]');
+    if (!(taskRow instanceof HTMLElement)) throw new Error('no row');
+    expect(taskRow.getAttribute('aria-expanded')).toBe('false');
+    taskRow.click();
+    await el.updateComplete;
+    expect(txt('.drill')).toContain('Blocked: lint gate red');
+    expect(txt('.drill')).toContain('Commits: —');
+    expect(q('.trow[data-task="8"]')?.getAttribute('aria-expanded')).toBe('true');
+    taskRow.click();
+    await el.updateComplete;
+    expect(q('.drill')).toBeNull();
+    q('.trow[data-task="7"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await el.updateComplete;
+    expect(q('.drill')).not.toBeNull();
+    q('.trow[data-task="7"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await el.updateComplete;
+    expect(q('.drill')).toBeNull();
+  });
+
+  test('the done fold opens in place', async () => {
+    await show(page({ session: card() }));
+    const fold = q('.fold');
+    if (!(fold instanceof HTMLElement)) throw new Error('no fold');
+    fold.click();
+    await el.updateComplete;
+    expect(qa('.trow')).toHaveLength(10);
+    expect(txt('.fold')).toBe('Hide done tasks');
+  });
+
+  test('Subagents counts m.subagents', async () => {
+    const sub = agent('a1', { kind: 'subagent', sessionId: 's1', name: 'Explore' });
+    await show(page({ session: card(), subagents: [sub] }));
+    expect(qa('.kpis .v')[1]?.textContent).toBe('1');
+  });
+
+  test('bars advance with time: a second message 10 minutes later gives 10 more idle bars', async () => {
+    const short = chartOnly(NOW - 10 * MIN);
+    await show(page({ session: short }));
+    const before = qa('.achart.full .bars > i').length;
+    await show(page({ session: short, nowMs: NOW + 10 * MIN }));
+    const bars = qa('.achart.full .bars > i');
+    expect(bars.length).toBe(before + 10);
+    expect(bars.slice(-10).every((b) => b.className === 'b-idle')).toBe(true);
+  });
+
+  test('the needs-you pill shows for a question or an ask, and the ask card and question stay', async () => {
+    await show(page({ session: card({ question: 'Allow Bash?' }) }));
+    expect(txt('.head .pill')).toBe('needs you');
+    expect(txt('.q')).toBe('Allow Bash?');
+    await show(page({ session: card(), ask: { id: 'k', spec: { kind: 'text', question: 'Which name?' }, openedAt: NOW - MIN } }));
+    expect(txt('.head .pill')).toBe('needs you');
+    expect(q('.card.ask')).not.toBeNull();
+    await show(page({ session: card() }));
+    expect(q('.pill')).toBeNull();
+  });
+
+  test('the monitor link stays', async () => {
+    await show(page({ session: card({ monitorUrl: 'https://claude.ai/task/1' }) }));
+    expect(q('a')?.getAttribute('href')).toBe('https://claude.ai/task/1');
   });
 });
