@@ -303,6 +303,27 @@ describe('asks', () => {
     expect(applyAskClose(s, 's1', 'old', T0 + 10)).toBe(s);
     expect(applyAskClose(s, 'nope', 'a1', T0 + 10)).toBe(s);
   });
+  test('a tool step while an ask is open keeps the ask question and wait start', () => {
+    const a = ev({ event: 'PreToolUse', ...b, toolName: 'Bash', toolInput: { command: 'ls' } }, open(running()), T0 + 20).agents['s1'];
+    expect(a?.currentStep).toBe('Bash: ls');
+    expect(a?.question).toBe('Which name?');
+    expect(a?.waitingSince).toBe(T0 + 5);
+  });
+  test('after a permission prompt during an ask, the next step brings the ask question back', () => {
+    const asked = ev({ event: 'PermissionRequest', ...b, toolName: 'Bash', toolInput: { command: 'rm' } }, open(running()), T0 + 10);
+    expect(asked.agents['s1']?.question).toBe('Allow Bash: rm?');
+    const a = ev({ event: 'PreToolUse', ...b, toolName: 'Bash', toolInput: { command: 'rm' } }, asked, T0 + 20).agents['s1'];
+    expect(a?.question).toBe('Which name?');
+    expect(a?.waitingSince).toBeDefined();
+    const denied = ev({ event: 'PermissionDenied', ...b, toolName: 'Bash', toolInput: { command: 'rm' } }, asked, T0 + 20).agents['s1'];
+    expect(denied?.question).toBe('Which name?');
+  });
+  test('a new prompt while an ask is open keeps the ask and its question', () => {
+    const a = ev({ event: 'UserPromptSubmit', ...b }, open(running()), T0 + 20).agents['s1'];
+    expect(a?.ask?.id).toBe('a1');
+    expect(a?.question).toBe('Which name?');
+    expect(a?.waitingSince).toBe(T0 + 5);
+  });
   test('a failed turn does not keep the ask in history', () => {
     const failed = ev({ event: 'StopFailure', ...b, error: 'boom' }, open(running()));
     expect(failed.history[0]?.ask).toBeUndefined();

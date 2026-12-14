@@ -134,6 +134,12 @@ function clearQuestion(agent: Agent): Agent {
   return rest;
 }
 
+/** Ends a wait that Claude moved past. An open ask still waits for the user, so its question stays (or comes back). */
+function settleQuestion(agent: Agent): Agent {
+  if (agent.ask === undefined) return clearQuestion(agent);
+  return { ...agent, question: agent.ask.spec.question, waitingSince: agent.waitingSince ?? agent.ask.openedAt };
+}
+
 function subagentId(sessionId: string, agentId: string): string {
   return `${sessionId}/${agentId}`;
 }
@@ -144,7 +150,7 @@ function hasRunningSubagent(state: HerdState, sessionId: string): boolean {
 
 function step(agent: Agent, summary: string, now: number): Agent {
   return {
-    ...clearQuestion(agent),
+    ...settleQuestion(agent),
     currentStep: summary,
     lastStepAt: now,
     toolCalls: agent.toolCalls + 1,
@@ -168,9 +174,9 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
     case 'SessionStart':
       return put(state, { ...agent, lastStepAt: now, ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) });
     case 'UserPromptSubmit': {
-      // A new prompt means running again: no question, and a pending end of turn is void.
+      // A new prompt means running again: no question (but an open ask still waits), and a pending end of turn is void.
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
-      return put(next, { ...clearQuestion(agent), lastStepAt: now, ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) });
+      return put(next, { ...settleQuestion(agent), lastStepAt: now, ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) });
     }
     case 'PreToolUse': {
       const summary = summarizeTool(event.toolName, event.toolInput);
@@ -187,7 +193,7 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
     case 'Notification':
       return put(state, { ...agent, question: event.message ?? 'Claude is waiting for you', waitingSince: agent.waitingSince ?? now });
     case 'PermissionDenied':
-      return put(state, clearQuestion(agent));
+      return put(state, settleQuestion(agent));
     case 'SubagentStart': {
       if (event.agentId === undefined) return state;
       const id = subagentId(event.sessionId, event.agentId);
@@ -247,7 +253,8 @@ export function applyAskOpen(state: HerdState, sessionId: string, ask: Ask, now:
 export function applyAskClose(state: HerdState, sessionId: string, askId: string, now: number): HerdState {
   const agent = state.agents[sessionId];
   if (agent?.ask?.id !== askId) return state;
-  const { ask: _ask, ...rest } = clearQuestion(agent);
+  const { ask: _ask, ...withoutAsk } = agent;
+  const rest = clearQuestion(withoutAsk);
   const next = put(state, rest);
   return next.turnEnded[sessionId] && !hasRunningSubagent(next, sessionId) ? end(next, rest, now) : next;
 }
