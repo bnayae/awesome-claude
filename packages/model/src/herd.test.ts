@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { applyAgentsPoll, applyHookEvent, applyMonitorLink, EMPTY_HERD, isHerdState, pruneStale, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
+import type { Ask } from './ask.js';
+import { applyAgentsPoll, applyAskClose, applyAskOpen, applyHookEvent, applyMonitorLink, EMPTY_HERD, isHerdState, pruneStale, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
 import type { HookEvent } from './hook-event.js';
 
 const resolve: PlaceResolver = (cwd) => ({
@@ -240,5 +241,78 @@ describe('monitor link', () => {
     expect(isHerdState({ ...s, agents: { s1: { ...agent, monitorUrl: URL_OK } } })).toBe(true);
     expect(isHerdState({ ...s, agents: { s1: { ...agent, monitorUrl: 5 } } })).toBe(false);
     expect(isHerdState({ ...s, history: [{ ...agent, monitorUrl: {} }] })).toBe(false);
+  });
+});
+
+describe('asks', () => {
+  const ask: Ask = { id: 'a1', spec: { kind: 'text', question: 'Which name?' }, openedAt: T0 };
+  const open = (state: HerdState): HerdState => {
+    const next = applyAskOpen(state, 's1', ask, T0 + 5);
+    if (next === null) throw new Error('ask did not open');
+    return next;
+  };
+  const running = (): HerdState => ev({ event: 'SessionStart', ...b });
+
+  test('applyAskOpen sets the ask, the question and the wait start', () => {
+    const a = open(running()).agents['s1'];
+    expect(a?.ask?.id).toBe('a1');
+    expect(a?.question).toBe('Which name?');
+    expect(a?.waitingSince).toBe(T0 + 5);
+  });
+  test('applyAskOpen refuses an unknown session and a subagent', () => {
+    const withSub = ev({ event: 'SubagentStart', ...b, agentId: 'x' }, running());
+    expect(applyAskOpen(withSub, 'nope', ask, T0)).toBeNull();
+    expect(applyAskOpen(withSub, 's1/x', ask, T0)).toBeNull();
+  });
+  test('applyAskOpen brings a session from history back to running', () => {
+    const ended = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
+    expect(ended.history[0]?.id).toBe('s1');
+    const s = open(ended);
+    expect(s.history).toHaveLength(0);
+    expect(s.agents['s1']).toMatchObject({ id: 's1', ask: { id: 'a1' }, question: 'Which name?' });
+    expect(s.agents['s1']?.endedAt).toBeUndefined();
+    expect(s.sources['s1']).toBe('hook');
+  });
+  test('Stop with an open ask keeps the session until the ask closes', () => {
+    const stopped = ev({ event: 'Stop', ...b }, open(running()));
+    expect(stopped.agents['s1']).toBeDefined();
+    expect(stopped.turnEnded['s1']).toBe(true);
+    expect(stopped.history.find((h) => h.id === 's1')).toBeUndefined();
+    const closed = applyAskClose(stopped, 's1', 'a1', T0 + 10);
+    expect(closed.agents['s1']).toBeUndefined();
+    expect(closed.history[0]?.id).toBe('s1');
+    expect(closed.history[0]?.ask).toBeUndefined();
+    expect(closed.turnEnded['s1']).toBeUndefined();
+  });
+  test('applyAskClose with the turn still running clears the ask and the question', () => {
+    const closed = applyAskClose(open(running()), 's1', 'a1', T0 + 10);
+    const a = closed.agents['s1'];
+    expect(a).toBeDefined();
+    expect(a?.ask).toBeUndefined();
+    expect(a?.question).toBeUndefined();
+    expect(a?.waitingSince).toBeUndefined();
+  });
+  test('applyAskClose waits for a running subagent after the turn ended', () => {
+    const withSub = ev({ event: 'SubagentStart', ...b, agentId: 'x' }, open(running()));
+    const closed = applyAskClose(ev({ event: 'Stop', ...b }, withSub), 's1', 'a1', T0 + 10);
+    expect(closed.agents['s1']).toBeDefined();
+    expect(ev({ event: 'SubagentStop', ...b, agentId: 'x' }, closed).agents['s1']).toBeUndefined();
+  });
+  test('applyAskClose with a stale id returns the same state', () => {
+    const s = open(running());
+    expect(applyAskClose(s, 's1', 'old', T0 + 10)).toBe(s);
+    expect(applyAskClose(s, 'nope', 'a1', T0 + 10)).toBe(s);
+  });
+  test('a failed turn does not keep the ask in history', () => {
+    const failed = ev({ event: 'StopFailure', ...b, error: 'boom' }, open(running()));
+    expect(failed.history[0]?.ask).toBeUndefined();
+  });
+  test('isHerdState rejects an ask that is not an object with a string id', () => {
+    const agent = open(running()).agents['s1'];
+    const s = running();
+    if (agent === undefined) throw new Error('no agent');
+    expect(isHerdState({ ...s, agents: { s1: agent } })).toBe(true);
+    expect(isHerdState({ ...s, agents: { s1: { ...agent, ask: 'x' } } })).toBe(false);
+    expect(isHerdState({ ...s, agents: { s1: { ...agent, ask: { id: 5 } } } })).toBe(false);
   });
 });

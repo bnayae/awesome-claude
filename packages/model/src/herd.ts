@@ -1,4 +1,5 @@
 import type { Agent } from './agent.js';
+import type { Ask } from './ask.js';
 import { isRecord } from './guards.js';
 import { dayKey, type DayStats } from './stats.js';
 import { summarizeTool, type HookEvent } from './hook-event.js';
@@ -109,7 +110,8 @@ function dropSession(state: HerdState, sessionId: string): HerdState {
 
 /** Moves an agent to history and counts it. Ending a session also drops its subagents, uncounted. */
 function end(state: HerdState, agent: Agent, now: number, failReason?: string): HerdState {
-  const done: Agent = failReason === undefined ? { ...agent, endedAt: now } : { ...agent, endedAt: now, failReason };
+  const { ask: _ask, ...plain } = agent;
+  const done: Agent = failReason === undefined ? { ...plain, endedAt: now } : { ...plain, endedAt: now, failReason };
   const base = agent.kind === 'session' ? dropSession(state, agent.id) : state;
   return {
     ...base,
@@ -210,7 +212,8 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       return put(state, { ...agent, tasks: { done: tasks.done + 1, total: Math.max(tasks.total, tasks.done + 1) } });
     }
     case 'Stop':
-      if (hasRunningSubagent(state, event.sessionId)) return { ...state, turnEnded: { ...state.turnEnded, [event.sessionId]: true } };
+      // An open ask also defers the end: the user still has a card to answer.
+      if (hasRunningSubagent(state, event.sessionId) || agent.ask !== undefined) return { ...state, turnEnded: { ...state.turnEnded, [event.sessionId]: true } };
       return end(state, agent, now);
     case 'StopFailure':
       return end(state, agent, now, event.error ?? 'failed');
@@ -222,6 +225,31 @@ export function applyMonitorLink(state: HerdState, sessionId: string, url: strin
   const agent = state.agents[sessionId];
   if (agent === undefined || agent.kind !== 'session') return null;
   return put(state, { ...agent, monitorUrl: url });
+}
+
+/**
+ * Opens an ask card on a session. Null when the session is unknown. A session that only sits in
+ * history comes back to running, as a reviver event would bring it.
+ */
+export function applyAskOpen(state: HerdState, sessionId: string, ask: Ask, now: number): HerdState | null {
+  const running = state.agents[sessionId];
+  const ended = running === undefined ? state.history.find((h) => h.id === sessionId) : undefined;
+  const base = running ?? (ended === undefined ? undefined : reopen(ended, now));
+  if (base === undefined || base.kind !== 'session') return null;
+  const next: HerdState =
+    ended === undefined
+      ? state
+      : { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: 'hook' } };
+  return put(next, { ...base, ask, question: ask.spec.question, waitingSince: now });
+}
+
+/** Closes an ask card. A stale id changes nothing. If the turn ended while it was open, the session ends now. */
+export function applyAskClose(state: HerdState, sessionId: string, askId: string, now: number): HerdState {
+  const agent = state.agents[sessionId];
+  if (agent?.ask?.id !== askId) return state;
+  const { ask: _ask, ...rest } = clearQuestion(agent);
+  const next = put(state, rest);
+  return next.turnEnded[sessionId] && !hasRunningSubagent(next, sessionId) ? end(next, rest, now) : next;
 }
 
 /** Merges one `claude agents` poll. Hook sessions keep their data; poll-only sessions follow the poll. */
@@ -263,9 +291,14 @@ export function pruneStale(state: HerdState, now: number, alive: (pid: number) =
   return next;
 }
 
-/** An agent may omit `monitorUrl`; when present it must be a string (the host re-checks the URL itself). */
-function hasValidMonitorUrl(agent: unknown): boolean {
-  return isRecord(agent) && (agent['monitorUrl'] === undefined || typeof agent['monitorUrl'] === 'string');
+/**
+ * An agent may omit `monitorUrl` (a string when present; the host re-checks the URL itself) and
+ * `ask` (an object with a string `id` when present).
+ */
+function hasValidOptionalFields(agent: unknown): boolean {
+  if (!isRecord(agent)) return false;
+  const ask = agent['ask'];
+  return (agent['monitorUrl'] === undefined || typeof agent['monitorUrl'] === 'string') && (ask === undefined || (isRecord(ask) && typeof ask['id'] === 'string'));
 }
 
 /**
@@ -276,9 +309,9 @@ export function isHerdState(value: unknown): value is HerdState {
   return (
     isRecord(value) &&
     isRecord(value['agents']) &&
-    Object.values(value['agents']).every(hasValidMonitorUrl) &&
+    Object.values(value['agents']).every(hasValidOptionalFields) &&
     Array.isArray(value['history']) &&
-    value['history'].every(hasValidMonitorUrl) &&
+    value['history'].every(hasValidOptionalFields) &&
     isRecord(value['today']) &&
     isRecord(value['sources']) &&
     isRecord(value['pids']) &&

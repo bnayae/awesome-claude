@@ -20,7 +20,7 @@ export function loadHistory(home: string, log: (line: string) => void): { histor
  * stays in memory only.
  */
 function forDisk(agent: Agent): Agent {
-  const { question: _q, waitingSince: _w, currentStep: _c, ...kept } = agent;
+  const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, ...kept } = agent;
   return { ...kept, recentSteps: [], activity: [] };
 }
 

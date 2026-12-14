@@ -1,3 +1,5 @@
+import type { Ask } from './ask.js';
+
 /** One Claude Code agent: a session or a subagent inside it. Fields follow spec section 7. */
 export interface Agent {
   readonly id: string;
@@ -35,4 +37,6 @@ export interface Agent {
   readonly failReason?: string;
   /** The claude.ai page that shows this session's task monitor. Sessions only; checked with `isMonitorUrl`. */
   readonly monitorUrl?: string;
+  /** The ask card Claude opened on the monitor page. Sessions only; in memory, never saved. */
+  readonly ask?: Ask;
 }

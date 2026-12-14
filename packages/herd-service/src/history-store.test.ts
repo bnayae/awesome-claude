@@ -53,3 +53,10 @@ test('what a person typed or was asked is not written to disk', () => {
   expect(text).not.toContain('TOKEN');
   expect(loadHistory(home, log).history[0]).toMatchObject({ id: 'a', recentSteps: [] });
 });
+
+test('an open ask is not written to disk', () => {
+  saveHistory(home, [{ ...ended('a'), ask: { id: 'a1', spec: { kind: 'text', question: 'secret?' }, openedAt: 1 } }]);
+  const text = readFileSync(file(), 'utf8');
+  expect(text).not.toContain('"ask"');
+  expect(text).not.toContain('secret?');
+});
