@@ -1,5 +1,6 @@
 import type { Ask } from './ask.js';
 import type { SessionTask } from './task-list.js';
+import type { Timeline } from './timeline.js';
 
 /** One Claude Code agent: a session or a subagent inside it. Fields follow spec section 7. */
 export interface Agent {
@@ -28,6 +29,10 @@ export interface Agent {
   readonly tasks?: { readonly done: number; readonly total: number };
   /** Task rows for the session card. Sessions only. */
   readonly taskList?: readonly SessionTask[];
+  /** Minutes the session worked and waited, for the activity bars. Sessions only. */
+  readonly timeline?: Timeline;
+  /** Commits seen in the session. */
+  readonly commits?: number;
   readonly toolCalls: number;
   readonly errors: number;
   /** Only when a source gives it. */
