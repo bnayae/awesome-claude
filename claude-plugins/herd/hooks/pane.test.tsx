@@ -34,16 +34,21 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     await ui.unmount()
   })
 
-  test(`${surface}: the agent detail shows "Monitor: <url>" when the agent has a monitor link`, async ($, on) => {
+  test(`${surface}: the agent detail shows "Monitor: <page url>" for every session, "Task page: <url>" only when set`, async ($, on) => {
     const url = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17'
+    const page = (id: string) => `http://127.0.0.1:4821/m/${id}?t=${'a'.repeat(64)}`
+    const base = JSON.parse(snapshot([agent('Docs', { monitorUrl: url }), agent('Plain'), agent('Odd')])) as Record<string, unknown>
     on('state.get', stateFrom({
-      ui: { shape: 'ui-1', value: { order: 'needs', expanded: ['Docs', 'Plain'] } },
+      ui: { shape: 'ui-1', value: { order: 'needs', expanded: ['Docs', 'Plain', 'Odd'] } },
       connection: { status: 'ok' },
-      snapshot: snapshot([agent('Docs', { monitorUrl: url }), agent('Plain')]),
+      // "Odd" has a page for a different session: no link for it.
+      snapshot: JSON.stringify({ ...base, pages: { Docs: page('Docs'), Plain: page('Plain'), Odd: page('x') } }),
     }))
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /^Monitor: / }))?.text).toBe(`Monitor: ${url}`)
-    expect(await ui.findAll({ type: 'Text', text: /^Monitor: / })).toHaveLength(1)
+    const monitors = (await ui.findAll({ type: 'Text', text: /^Monitor: / })).map((t) => t.text).sort()
+    expect(monitors).toEqual([`Monitor: ${page('Docs')}`, `Monitor: ${page('Plain')}`])
+    expect((await ui.find({ type: 'Text', text: /^Task page: / }))?.text).toBe(`Task page: ${url}`)
+    expect(await ui.findAll({ type: 'Text', text: /^Task page: / })).toHaveLength(1)
     await ui.unmount()
   })
 

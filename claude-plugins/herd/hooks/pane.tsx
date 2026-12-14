@@ -9,6 +9,7 @@ import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { HerdModUi } from '../types'
 import { modView, ORDERS, type ModGroup, type ModRibbon } from './lib/herd-view.js'
+import { pageUrlOf } from './monitor-band'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
 import { installExtension, openEditorTab } from './vscode'
 
@@ -142,13 +143,15 @@ export function registerPane(on: On, options: PluginOptions): void {
 
     const details = (r: ModRibbon) => {
       const t = r.agent.tasks
+      const page = r.agent.kind === 'session' ? pageUrlOf(snapshot, r.agent.sessionId) : null
       return (
         <Box flexDirection="column" marginLeft={4}>
           <Text dimColor>{`Where     ${r.agent.repo.name} ${r.agent.place.kind === 'worktree' ? '⎇ worktree' : '⑂ branch'} ${r.agent.place.name}`}</Text>
           <Text dimColor>{`Progress  ${t === undefined || t.total === 0 ? 'no task list' : `${String(t.done)} / ${String(t.total)} tasks`}`}</Text>
           <Text dimColor>{`Health    ${String(r.agent.toolCalls)} tool calls · ${String(r.agent.errors)} errors`}</Text>
           <Text dimColor>{`Steps     ${r.agent.recentSteps.slice(-3).join(' · ') || 'none reported'}`}</Text>
-          {r.agent.monitorUrl !== undefined && <Text dimColor>{`Monitor: ${r.agent.monitorUrl}`}</Text>}
+          {page !== null && <Text dimColor>{`Monitor: ${page}`}</Text>}
+          {r.agent.monitorUrl !== undefined && <Text dimColor>{`Task page: ${r.agent.monitorUrl}`}</Text>}
         </Box>
       )
     }

@@ -7,42 +7,76 @@ const BAND = {
 } as const
 
 const URL_ = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17'
-const snapshot = (agent: Record<string, unknown> | null) => JSON.stringify({
-  protocol: 3, setup: null, days: {},
+const PAGE = 'http://127.0.0.1:4821/m/me?t=' + 'a'.repeat(64)
+const snapshot = (agent: Record<string, unknown> | null, pages: Record<string, string> = {}) => JSON.stringify({
+  protocol: 3, pages, setup: null, days: {},
   state: { agents: agent === null ? {} : { me: { id: 'me', kind: 'session', sessionId: 'me', name: 'me', ...agent } }, history: [], today: { day: '1970-01-01', shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} },
 })
 function stateFrom(values: Record<string, unknown>) {
   return (_: unknown, e: { key: string }) => ({ value: { value: values[e.key], version: e.key in values ? 1 : 0 } })
 }
 
+// Desktop and VS Code draw only https (or http://localhost) as a link, so there the engine shows the
+// 127.0.0.1 page as plain text. Only the terminal makes a link of it.
+function expectPageLink(link: { props: { href?: unknown } } | undefined | null, surface: string) {
+  if (surface === 'terminal') expect(link?.props.href).toBe(PAGE)
+  else expect(link).toBeFalsy()
+}
+
 for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
   test(`${surface}: the band shows the monitor's progress and its link`, async ($, on) => {
     on('session.id', () => ({ value: 'me' }))
-    on('state.get', stateFrom({ snapshot: snapshot({ monitorUrl: URL_, tasks: { done: 3, total: 5 } }) }))
+    on('state.get', stateFrom({ snapshot: snapshot({ monitorUrl: URL_, tasks: { done: 3, total: 5 } }, { me: PAGE }) }))
     const ui = await $.ui.mount({ ...BAND, surface })
     expect(await ui.find({ type: 'Text', text: 'Task monitor' })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: '3/5 tasks' })).toBeTruthy()
-    expect((await ui.find({ type: 'Link' }))?.props.href).toBe(URL_)
+    expectPageLink(await ui.find({ type: 'Link' }), surface)
     // Nothing waits, so no "waiting for you".
     expect(await ui.find({ type: 'Text', text: /waiting for you/ })).toBeFalsy()
     await ui.unmount()
   })
 
+  test(`${surface}: no task page and no tasks: session monitor with the step`, async ($, on) => {
+    on('session.id', () => ({ value: 'me' }))
+    on('state.get', stateFrom({ snapshot: snapshot({ currentStep: 'Edit: a.ts' }, { me: PAGE }) }))
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect(await ui.find({ type: 'Text', text: 'Session monitor' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'Edit: a.ts' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /tasks/ })).toBeFalsy()
+    const link = await ui.find({ type: 'Link' })
+    expectPageLink(link, surface)
+    if (surface === 'terminal') expect(link?.props.label).toBe('Open monitor ↗')
+    else expect(await ui.find({ type: 'Text', text: 'Open monitor ↗' })).toBeTruthy()
+    await ui.unmount()
+  })
+
   test(`${surface}: an open question shows "waiting for you"`, async ($, on) => {
     on('session.id', () => ({ value: 'me' }))
-    on('state.get', stateFrom({ snapshot: snapshot({ monitorUrl: URL_, question: 'Ship it?' }) }))
+    on('state.get', stateFrom({ snapshot: snapshot({ monitorUrl: URL_, question: 'Ship it?' }, { me: PAGE }) }))
     const ui = await $.ui.mount({ ...BAND, surface })
     expect((await ui.find({ type: 'Text', text: /waiting for you/ }))?.text).toBe('? waiting for you · Ship it?')
     await ui.unmount()
   })
 }
 
-for (const [label, agent] of [['no agent', null], ['no page', {}], ['http', { monitorUrl: 'http://claude.ai/x' }], ['script', { monitorUrl: 'javascript:alert(1)' }]] as const) {
+const OTHER = 'http://127.0.0.1:4821/m/other?t=' + 'a'.repeat(64)
+const NO_ROW = [
+  ['no agent', null, {}],
+  ['no page entry', {}, {}],
+  ['page of another session', {}, { other: OTHER }],
+  ['page entry holding another session path', {}, { me: OTHER }],
+  ['remote host', {}, { me: 'http://example.com/m/me?t=x' }],
+  ['https page', {}, { me: 'https://127.0.0.1:4821/m/me?t=x' }],
+  ['script page', {}, { me: 'javascript:alert(1)' }],
+  ['not a url', {}, { me: 'nope' }],
+] as const
+for (const [label, agent, pages] of NO_ROW) {
   test(`no row: ${label}`, async ($, on) => {
     on('session.id', () => ({ value: 'me' }))
-    on('state.get', stateFrom({ snapshot: snapshot(agent) }))
+    on('state.get', stateFrom({ snapshot: snapshot(agent, pages) }))
     const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    expect(await ui.find({ type: 'Text', text: 'Task monitor' })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /monitor$/ })).toBeFalsy()
+    expect(await ui.find({ type: 'Link' })).toBeFalsy()
     await ui.unmount()
   })
 }
