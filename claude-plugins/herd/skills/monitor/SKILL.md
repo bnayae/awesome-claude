@@ -70,6 +70,12 @@ The page never changes after publish. All state lives in its `db`:
 - Several rows change at once (one task done, next one running): one `batch`.
 - `note` is one short line: the commit SHA, the failing test, the reviewer verdict. Not a log.
 - Subagent-driven work maps to: `running` (implementer), `review` (reviewer), `fixing` (fix pass), `done`.
+- After each status write, tell Herd the same state, so its session card stays current:
+  ```bash
+  node "${CLAUDE_PLUGIN_ROOT}/scripts/task-state.mjs" "${CLAUDE_SESSION_ID}" "<id>" "<status>" "<note>"
+  ```
+  Pass the native task id (from `TaskCreate`) when the task has one, else the monitor row id. The note is optional.
+  It prints nothing and never fails the job: Herd may be off, or may not know the session.
 
 ## When Herd runs: ask with `ask.mjs`
 

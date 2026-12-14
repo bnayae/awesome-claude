@@ -3763,6 +3763,42 @@ function opt(key, value) {
   out[key] = value;
   return out;
 }
+function nativeStatus(value) {
+  return value === "pending" || value === "in_progress" || value === "completed" ? value : void 0;
+}
+function taskChange(toolName, input) {
+  const toolIn = isRecord(input["tool_input"]) ? input["tool_input"] : {};
+  const toolOut = isRecord(input["tool_response"]) ? input["tool_response"] : {};
+  switch (toolName) {
+    case "TaskCreate": {
+      const task = isRecord(toolOut["task"]) ? toolOut["task"] : void 0;
+      const id = task === void 0 ? void 0 : str(task, "id");
+      if (id === void 0) return void 0;
+      const subject = str(task ?? {}, "subject") ?? str(toolIn, "subject");
+      return { kind: "native", id, status: "pending", ...subject === void 0 ? {} : { subject } };
+    }
+    case "TaskUpdate": {
+      const id = str(toolIn, "taskId");
+      const given = str(toolIn, "status");
+      const status = given === "deleted" ? given : nativeStatus(given);
+      if (id === void 0 || status === void 0 || toolOut["success"] === false) return void 0;
+      const subject = str(toolIn, "subject");
+      return { kind: "native", id, status, ...subject === void 0 ? {} : { subject } };
+    }
+    case "TodoWrite": {
+      const list = toolIn["todos"];
+      if (!Array.isArray(list)) return void 0;
+      const todos = list.flatMap((item) => {
+        const content = isRecord(item) ? str(item, "content") : void 0;
+        const status = isRecord(item) ? nativeStatus(str(item, "status")) : void 0;
+        return content === void 0 || status === void 0 ? [] : [{ content, status }];
+      });
+      return { kind: "todos", todos };
+    }
+    default:
+      return void 0;
+  }
+}
 function parseHookEvent(input) {
   if (!isRecord(input)) return null;
   const sessionId = str(input, "session_id");
@@ -3783,6 +3819,10 @@ function parseHookEvent(input) {
     case "PreToolUse":
     case "PermissionRequest":
       return { event, ...tool() };
+    case "PostToolUse": {
+      const change = taskChange(str(input, "tool_name") ?? "", input);
+      return { event, ...tool(), ...change === void 0 ? {} : { taskChange: change } };
+    }
     case "PostToolUseFailure":
       return { event, ...tool(), ...opt("error", str(input, "error")) };
     case "PermissionDenied":
@@ -3847,6 +3887,99 @@ function dayKey(ms) {
   return `${String(d.getFullYear())}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+// ../model/src/task-list.ts
+var TASK_STATES = ["done", "running", "review", "fixing", "blocked", "failed", "pending"];
+var NATIVE_STATE = { pending: "pending", in_progress: "running", completed: "done" };
+var TODO_ID = /^todo-\d+$/;
+function moveTo(row, state, now, note) {
+  const { doneAt: _doneAt, blockedReason: _blockedReason, ...rest } = row;
+  const changed = row.state !== state;
+  const reopened = row.state === "done" && (state === "review" || state === "fixing") || row.state === "review" && state === "fixing";
+  const doneAt = state === "done" ? changed ? now : row.doneAt ?? now : void 0;
+  const blockedReason = state === "blocked" ? note ?? row.blockedReason : void 0;
+  return {
+    ...rest,
+    state,
+    since: changed ? now : row.since,
+    reviewRounds: row.reviewRounds + (reopened ? 1 : 0),
+    ...note === void 0 ? {} : { note },
+    ...doneAt === void 0 ? {} : { doneAt },
+    ...blockedReason === void 0 ? {} : { blockedReason }
+  };
+}
+function newRow(id, subject, state, now, note) {
+  return moveTo({ id, ...subject === void 0 ? {} : { subject }, state: "pending", since: now, reviewRounds: 0 }, state, now, note);
+}
+function upsert(list, id, update) {
+  const found = list.some((row) => row.id === id);
+  return found ? list.map((row) => row.id === id ? update(row) : row) : [...list, update(void 0)];
+}
+function applyTaskChange(list, change, now) {
+  switch (change.kind) {
+    case "native": {
+      if (change.status === "deleted") return list.filter((row) => row.id !== change.id);
+      const state = NATIVE_STATE[change.status];
+      const { subject } = change;
+      return upsert(
+        list,
+        change.id,
+        (row) => row === void 0 ? newRow(change.id, subject, state, now) : moveTo(subject === void 0 ? row : { ...row, subject }, state, now)
+      );
+    }
+    case "report": {
+      const state = change.state === "skipped" ? "done" : change.state;
+      const { note } = change;
+      return upsert(
+        list,
+        change.id,
+        (row) => row === void 0 ? newRow(change.id, note ?? `Task ${change.id}`, state, now, note) : moveTo(row, state, now, note)
+      );
+    }
+    case "todos": {
+      const kept = list.filter((row) => !TODO_ID.test(row.id));
+      const todos = change.todos.map((todo, i) => {
+        const id = `todo-${String(i)}`;
+        const state = NATIVE_STATE[todo.status];
+        const before = list.find((row) => row.id === id);
+        return before === void 0 ? newRow(id, todo.content, state, now) : moveTo({ ...before, subject: todo.content }, state, now);
+      });
+      return [...kept, ...todos];
+    }
+  }
+}
+function taskCounts(list) {
+  return { done: list.filter((row) => row.state === "done").length, total: list.length };
+}
+
+// ../model/src/timeline.ts
+var MAX_RUNS = 2e3;
+var MS_PER_MINUTE = 6e4;
+var minuteOf = (ms) => Math.floor(ms / MS_PER_MINUTE);
+var EMPTY = { working: [], waiting: [] };
+function capRuns(runs) {
+  return runs.length > MAX_RUNS ? runs.slice(runs.length - MAX_RUNS) : runs;
+}
+function markWorking(t, now) {
+  const base = t ?? EMPTY;
+  const minute = minuteOf(now);
+  const last = base.working[base.working.length - 1];
+  if (last === void 0) return { ...base, working: [[minute, minute]] };
+  if (minute <= last[1]) return base;
+  if (minute === last[1] + 1) return { ...base, working: [...base.working.slice(0, -1), [last[0], minute]] };
+  return { ...base, working: capRuns([...base.working, [minute, minute]]) };
+}
+function addWaiting(t, from, to) {
+  const base = t ?? EMPTY;
+  const first = minuteOf(from);
+  const lastMinute = minuteOf(to);
+  if (lastMinute < first) return base;
+  const last = base.waiting[base.waiting.length - 1];
+  if (last !== void 0 && first <= last[1] + 1) {
+    return { ...base, waiting: [...base.waiting.slice(0, -1), [Math.min(last[0], first), Math.max(last[1], lastMinute)]] };
+  }
+  return { ...base, waiting: capRuns([...base.waiting, [first, lastMinute]]) };
+}
+
 // ../model/src/herd.ts
 var EMPTY_HERD = { agents: {}, history: [], today: { day: "", shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
 var HISTORY_LIMIT = 50;
@@ -3900,7 +4033,7 @@ function dropSession(state, sessionId) {
   };
 }
 function end(state, agent, now, failReason) {
-  const { ask: _ask, ...plain } = agent;
+  const { ask: _ask, ...plain } = closeWait(agent, now);
   const done = failReason === void 0 ? { ...plain, endedAt: now } : { ...plain, endedAt: now, failReason };
   const base = agent.kind === "session" ? dropSession(state, agent.id) : state;
   return {
@@ -3917,12 +4050,22 @@ function countEnd(today, runMs, shipped) {
   const fastestMs = today.fastestMs === void 0 ? runMs : Math.min(today.fastestMs, runMs);
   return { ...today, shipped: today.shipped + 1, agentMs, fastestMs: Math.max(0, fastestMs) };
 }
-function clearQuestion(agent) {
-  const { question: _question, waitingSince: _since, ...rest } = agent;
+function closeWait(agent, now) {
+  return agent.waitingSince === void 0 ? agent : { ...agent, timeline: addWaiting(agent.timeline, agent.waitingSince, now) };
+}
+function clearQuestion(agent, now) {
+  const { question: _question, waitingSince: _since, ...rest } = closeWait(agent, now);
   return rest;
 }
-function settleQuestion(agent) {
-  if (agent.ask === void 0) return clearQuestion(agent);
+function working(agent, now) {
+  return { ...agent, timeline: markWorking(agent.timeline, now) };
+}
+function withTaskChange(agent, change, now) {
+  const taskList = applyTaskChange(agent.taskList ?? [], change, now);
+  return { ...agent, taskList, tasks: taskCounts(taskList) };
+}
+function settleQuestion(agent, now) {
+  if (agent.ask === void 0) return clearQuestion(agent, now);
   return { ...agent, question: agent.ask.spec.question, waitingSince: agent.ask.openedAt };
 }
 function subagentId(sessionId, agentId) {
@@ -3933,7 +4076,7 @@ function hasRunningSubagent(state, sessionId) {
 }
 function step(agent, summary, now) {
   return {
-    ...settleQuestion(agent),
+    ...settleQuestion(agent, now),
     currentStep: summary,
     lastStepAt: now,
     toolCalls: agent.toolCalls + 1,
@@ -3947,6 +4090,7 @@ function applyHookEvent(input, event, now, resolve) {
   }
   if (event.event === "Notification" && (event.notificationType === void 0 || !QUESTION_TYPES.has(event.notificationType))) return rolled;
   if (event.event === "SubagentStop" && (event.agentId === void 0 || rolled.agents[subagentId(event.sessionId, event.agentId)] === void 0)) return rolled;
+  if (event.event === "PostToolUse" && rolled.agents[event.sessionId] === void 0) return rolled;
   const endedTurn = rolled.agents[event.sessionId] === void 0 && rolled.history.some((h) => h.id === event.sessionId);
   if (endedTurn && !REVIVERS.has(event.event)) return rolled;
   const { state, agent } = session(rolled, event, now, resolve);
@@ -3955,24 +4099,28 @@ function applyHookEvent(input, event, now, resolve) {
       return put(state, { ...agent, lastStepAt: now, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } });
     case "UserPromptSubmit": {
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
-      return put(next, { ...settleQuestion(agent), lastStepAt: now, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } });
+      return put(next, working({ ...settleQuestion(agent, now), lastStepAt: now, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } }, now));
     }
     case "PreToolUse": {
       const summary = summarizeTool(event.toolName, event.toolInput);
-      if (event.agentId === void 0) return put(state, step(agent, summary, now));
+      if (event.agentId === void 0) return put(state, working(step(agent, summary, now), now));
       const id = subagentId(event.sessionId, event.agentId);
       const sub = state.agents[id] ?? newAgent(id, "subagent", event.sessionId, event.agentType ?? "agent", agent, now);
       const withSub = put(state, { ...step(sub, summary, now), ...event.agentType === void 0 ? {} : { agentType: event.agentType } });
-      return put(withSub, { ...agent, lastStepAt: now });
+      return put(withSub, working({ ...agent, lastStepAt: now }, now));
+    }
+    case "PostToolUse": {
+      const active = working(agent, now);
+      return put(state, event.taskChange === void 0 || event.agentId !== void 0 ? active : withTaskChange(active, event.taskChange, now));
     }
     case "PostToolUseFailure":
-      return put(state, { ...agent, errors: agent.errors + 1 });
+      return put(state, working({ ...agent, errors: agent.errors + 1 }, now));
     case "PermissionRequest":
       return put(state, { ...agent, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, waitingSince: now });
     case "Notification":
       return put(state, { ...agent, question: event.message ?? "Claude is waiting for you", waitingSince: agent.waitingSince ?? now });
     case "PermissionDenied":
-      return put(state, settleQuestion(agent));
+      return put(state, settleQuestion(agent, now));
     case "SubagentStart": {
       if (event.agentId === void 0) return state;
       const id = subagentId(event.sessionId, event.agentId);
@@ -3988,10 +4136,12 @@ function applyHookEvent(input, event, now, resolve) {
       return next;
     }
     case "TaskCreated": {
+      if (agent.taskList !== void 0) return state;
       const tasks = agent.tasks ?? { done: 0, total: 0 };
       return put(state, { ...agent, tasks: { ...tasks, total: tasks.total + 1 } });
     }
     case "TaskCompleted": {
+      if (agent.taskList !== void 0) return state;
       const tasks = agent.tasks ?? { done: 0, total: 0 };
       return put(state, { ...agent, tasks: { done: tasks.done + 1, total: Math.max(tasks.total, tasks.done + 1) } });
     }
@@ -4007,6 +4157,17 @@ function applyMonitorLink(state, sessionId, url) {
   if (agent === void 0 || agent.kind !== "session") return null;
   return put(state, { ...agent, monitorUrl: url });
 }
+function applyTaskReport(state, sessionId, taskId, taskState2, note, now) {
+  const agent = state.agents[sessionId];
+  if (agent === void 0 || agent.kind !== "session") return null;
+  const change = { kind: "report", id: taskId, state: taskState2, ...note === void 0 ? {} : { note } };
+  return put(state, withTaskChange(agent, change, now));
+}
+function applyCommits(state, sessionId, commits) {
+  const agent = state.agents[sessionId];
+  if (agent === void 0 || agent.kind !== "session") return state;
+  return put(state, { ...agent, commits });
+}
 function applyAskOpen(state, sessionId, ask, now) {
   const running = state.agents[sessionId];
   const ended = running === void 0 ? state.history.find((h) => h.id === sessionId) : void 0;
@@ -4019,7 +4180,7 @@ function applyAskClose(state, sessionId, askId, now) {
   const agent = state.agents[sessionId];
   if (agent?.ask?.id !== askId) return state;
   const { ask: _ask, ...withoutAsk } = agent;
-  const rest = clearQuestion(withoutAsk);
+  const rest = clearQuestion(withoutAsk, now);
   const next = put(state, rest);
   return next.turnEnded[sessionId] && !hasRunningSubagent(next, sessionId) ? end(next, rest, now) : next;
 }
@@ -4070,6 +4231,51 @@ var WINDOWS = [
 var TONE_TO_MS = 4 * 36e5;
 
 // ../model/src/parse-agent.ts
+function taskState(value) {
+  return TASK_STATES.find((state) => state === value);
+}
+function parseTask(value) {
+  if (!isRecord(value)) return void 0;
+  const id = str(value, "id");
+  const state = taskState(str(value, "state"));
+  const since = num(value, "since");
+  const reviewRounds = num(value, "reviewRounds");
+  if (id === void 0 || state === void 0 || since === void 0 || reviewRounds === void 0) return void 0;
+  const subject = str(value, "subject");
+  const doneAt = num(value, "doneAt");
+  const note = str(value, "note");
+  const blockedReason = str(value, "blockedReason");
+  return {
+    id,
+    state,
+    since,
+    reviewRounds,
+    ...subject === void 0 ? {} : { subject },
+    ...doneAt === void 0 ? {} : { doneAt },
+    ...note === void 0 ? {} : { note },
+    ...blockedReason === void 0 ? {} : { blockedReason }
+  };
+}
+function parseRun(value) {
+  if (!Array.isArray(value) || value.length !== 2) return void 0;
+  const pair = value;
+  const first = pair[0];
+  const last = pair[1];
+  return typeof first === "number" && typeof last === "number" && Number.isFinite(first) && Number.isFinite(last) && first <= last ? [first, last] : void 0;
+}
+function parseRuns(value) {
+  const runs = [];
+  if (!Array.isArray(value)) return runs;
+  const items = value;
+  for (const item of items) {
+    const run = parseRun(item);
+    if (run !== void 0) runs.push(run);
+  }
+  return runs;
+}
+function parseTimeline(value) {
+  return isRecord(value) ? { working: parseRuns(value["working"]), waiting: parseRuns(value["waiting"]) } : void 0;
+}
 function parseAgent(value) {
   if (!isRecord(value)) return null;
   const id = str(value, "id");
@@ -4089,6 +4295,10 @@ function parseAgent(value) {
   const tasks = value["tasks"];
   const done = isRecord(tasks) ? num(tasks, "done") : void 0;
   const total = isRecord(tasks) ? num(tasks, "total") : void 0;
+  const taskListRaw = value["taskList"];
+  const taskList = Array.isArray(taskListRaw) ? taskListRaw.flatMap((row) => parseTask(row) ?? []) : void 0;
+  const timeline = parseTimeline(value["timeline"]);
+  const commits = num(value, "commits");
   const optional = {
     agentType: str(value, "agentType"),
     cwd: str(value, "cwd"),
@@ -4098,7 +4308,10 @@ function parseAgent(value) {
     waitingSince: num(value, "waitingSince"),
     tokens: num(value, "tokens"),
     model: str(value, "model"),
-    failReason: str(value, "failReason")
+    failReason: str(value, "failReason"),
+    taskList,
+    timeline,
+    commits: commits !== void 0 && commits >= 0 ? commits : void 0
   };
   return {
     ...Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== void 0)),
@@ -4255,6 +4468,20 @@ function parsePageClientMessage(json) {
   return null;
 }
 
+// ../model/src/price.ts
+var blend = (inputPerM, outputPerM) => (3 * inputPerM + outputPerM) / 4 / 1e6;
+var RATES = [
+  ["opus-5-5", blend(4, 20)],
+  ["opus", blend(5, 25)],
+  // Opus 5 and 4.x
+  ["sonnet-4", blend(3, 15)],
+  ["sonnet", blend(2, 10)],
+  // Sonnet 5 and 5.5
+  ["haiku-4", blend(1, 5)],
+  ["haiku", blend(0.1, 0.5)]
+  // Haiku 5.5
+];
+
 // ../claude-cli/src/run.ts
 var import_node_child_process = require("node:child_process");
 var execFileRunner = (file, args, options) => new Promise((resolve, reject) => {
@@ -4373,9 +4600,14 @@ function resolvePlace(cwd, run) {
     place: { kind: isWorktree ? "worktree" : "branch", name: branch, path: top }
   };
 }
+function countBranchCommits(cwd, run) {
+  const base = run(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cwd);
+  const count = run(["rev-list", "--count", `${base === null || base === "" ? "main" : base}..HEAD`], cwd);
+  return count !== null && /^\d+$/.test(count) ? Number(count) : null;
+}
 
 // ../webview-session-page/dist/session-page.js
-var session_page_default = '// ../model/src/state.ts\nvar e = {\n	quietAfterMs: 25e3,\n	nearDoneRatio: .75\n};\nfunction t(t, n, r = e) {\n	if (t.endedAt !== void 0) return t.failReason === void 0 ? "shipped" : "failed";\n	if (t.question !== void 0) return "needs-you";\n	if (n - t.lastStepAt >= r.quietAfterMs) return "quiet";\n	let i = t.tasks;\n	return i !== void 0 && i.total > 0 && i.done / i.total >= r.nearDoneRatio ? "near" : "running";\n}\n// ../model/src/guards.ts\nfunction n(e) {\n	return typeof e == "object" && !!e && !Array.isArray(e);\n}\nfunction r(e, t) {\n	let n = e[t];\n	return typeof n == "string" ? n : void 0;\n}\nfunction i(e, t) {\n	let n = e[t];\n	return typeof n == "number" && Number.isFinite(n) ? n : void 0;\n}\n// ../model/src/view.ts\nvar a = {\n	explore: "\u{1F52D}",\n	"test-writer": "\u{1F9EA}",\n	"security-review": "\u{1F6E1}\uFE0F",\n	"code-reviewer": "\u{1F453}",\n	plan: "\u{1F5FA}\uFE0F",\n	"docs-writer": "\u{1F4DD}"\n}, o = [\n	"#c4a7ff",\n	"#7ee0c8",\n	"#f4d35e",\n	"#8ab4f8",\n	"#f28b82",\n	"#a8dab5",\n	"#fdcfe8",\n	"#fbbc04"\n];\nfunction s(e) {\n	let t = 0;\n	for (let n of e) t = t * 31 + (n.codePointAt(0) ?? 0) >>> 0;\n	return t;\n}\nfunction c(e) {\n	return e.kind === "session" ? {\n		kind: "letter",\n		letter: (e.repo.name.at(0) ?? "?").toUpperCase(),\n		colour: o[s(e.repo.name) % o.length] ?? o[0]\n	} : {\n		kind: "emoji",\n		emoji: a[(e.agentType ?? e.name).toLowerCase()] ?? "\u{1F916}"\n	};\n}\nfunction l(e) {\n	let t = Math.max(0, Math.floor(e / 1e3)), n = Math.floor(t / 3600), r = Math.floor(t % 3600 / 60), i = t % 60, a = (e) => String(e).padStart(2, "0");\n	return n > 0 ? `${String(n)}h ${a(r)}m` : r > 0 ? `${String(r)}m ${a(i)}s` : `${String(i)}s`;\n}\n// ../model/src/ask.ts\nvar u = 4e3;\n// ../model/src/page-protocol.ts\nfunction d(e) {\n	return n(e) && r(e, "id") !== void 0 && r(e, "sessionId") !== void 0 && (e.kind === "session" || e.kind === "subagent");\n}\nfunction ee(e) {\n	return n(e) && r(e, "id") !== void 0 && n(e.spec);\n}\nfunction te(e) {\n	if (!n(e) || e.type !== "page") return null;\n	let { session: t, subagents: r, ask: a } = e, o = i(e, "nowMs");\n	return o === void 0 || t !== null && !d(t) || !Array.isArray(r) || !r.every(d) || a !== null && !ee(a) ? null : {\n		type: "page",\n		session: t,\n		subagents: r,\n		ask: a,\n		nowMs: o\n	};\n}\n// ../../node_modules/.pnpm/@lit+reactive-element@2.1.2/node_modules/@lit/reactive-element/css-tag.js\nvar f = globalThis, p = f.ShadowRoot && (f.ShadyCSS === void 0 || f.ShadyCSS.nativeShadow) && "adoptedStyleSheets" in Document.prototype && "replace" in CSSStyleSheet.prototype, m = Symbol(), ne = /* @__PURE__ */ new WeakMap(), re = class {\n	constructor(e, t, n) {\n		if (this._$cssResult$ = !0, n !== m) throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");\n		this.cssText = e, this.t = t;\n	}\n	get styleSheet() {\n		let e = this.o, t = this.t;\n		if (p && e === void 0) {\n			let n = t !== void 0 && t.length === 1;\n			n && (e = ne.get(t)), e === void 0 && ((this.o = e = new CSSStyleSheet()).replaceSync(this.cssText), n && ne.set(t, e));\n		}\n		return e;\n	}\n	toString() {\n		return this.cssText;\n	}\n}, ie = (e) => new re(typeof e == "string" ? e : e + "", void 0, m), ae = (e, ...t) => new re(e.length === 1 ? e[0] : t.reduce((t, n, r) => t + ((e) => {\n	if (!0 === e._$cssResult$) return e.cssText;\n	if (typeof e == "number") return e;\n	throw Error("Value passed to \'css\' function must be a \'css\' function result: " + e + ". Use \'unsafeCSS\' to pass non-literal values, but take care to ensure page security.");\n})(n) + e[r + 1], e[0]), e, m), oe = (e, t) => {\n	if (p) e.adoptedStyleSheets = t.map((e) => e instanceof CSSStyleSheet ? e : e.styleSheet);\n	else for (let n of t) {\n		let t = document.createElement("style"), r = f.litNonce;\n		r !== void 0 && t.setAttribute("nonce", r), t.textContent = n.cssText, e.appendChild(t);\n	}\n}, se = p ? (e) => e : (e) => e instanceof CSSStyleSheet ? ((e) => {\n	let t = "";\n	for (let n of e.cssRules) t += n.cssText;\n	return ie(t);\n})(e) : e, { is: ce, defineProperty: le, getOwnPropertyDescriptor: ue, getOwnPropertyNames: de, getOwnPropertySymbols: fe, getPrototypeOf: pe } = Object, h = globalThis, me = h.trustedTypes, he = me ? me.emptyScript : "", ge = h.reactiveElementPolyfillSupport, g = (e, t) => e, _ = {\n	toAttribute(e, t) {\n		switch (t) {\n			case Boolean:\n				e = e ? he : null;\n				break;\n			case Object:\n			case Array: e = e == null ? e : JSON.stringify(e);\n		}\n		return e;\n	},\n	fromAttribute(e, t) {\n		let n = e;\n		switch (t) {\n			case Boolean:\n				n = e !== null;\n				break;\n			case Number:\n				n = e === null ? null : Number(e);\n				break;\n			case Object:\n			case Array: try {\n				n = JSON.parse(e);\n			} catch {\n				n = null;\n			}\n		}\n		return n;\n	}\n}, v = (e, t) => !ce(e, t), y = {\n	attribute: !0,\n	type: String,\n	converter: _,\n	reflect: !1,\n	useDefault: !1,\n	hasChanged: v\n};\nSymbol.metadata ??= Symbol("metadata"), h.litPropertyMetadata ??= /* @__PURE__ */ new WeakMap();\nvar b = class extends HTMLElement {\n	static addInitializer(e) {\n		this._$Ei(), (this.l ??= []).push(e);\n	}\n	static get observedAttributes() {\n		return this.finalize(), this._$Eh && [...this._$Eh.keys()];\n	}\n	static createProperty(e, t = y) {\n		if (t.state && (t.attribute = !1), this._$Ei(), this.prototype.hasOwnProperty(e) && ((t = Object.create(t)).wrapped = !0), this.elementProperties.set(e, t), !t.noAccessor) {\n			let n = Symbol(), r = this.getPropertyDescriptor(e, n, t);\n			r !== void 0 && le(this.prototype, e, r);\n		}\n	}\n	static getPropertyDescriptor(e, t, n) {\n		let { get: r, set: i } = ue(this.prototype, e) ?? {\n			get() {\n				return this[t];\n			},\n			set(e) {\n				this[t] = e;\n			}\n		};\n		return {\n			get: r,\n			set(t) {\n				let a = r?.call(this);\n				i?.call(this, t), this.requestUpdate(e, a, n);\n			},\n			configurable: !0,\n			enumerable: !0\n		};\n	}\n	static getPropertyOptions(e) {\n		return this.elementProperties.get(e) ?? y;\n	}\n	static _$Ei() {\n		if (this.hasOwnProperty(g("elementProperties"))) return;\n		let e = pe(this);\n		e.finalize(), e.l !== void 0 && (this.l = [...e.l]), this.elementProperties = new Map(e.elementProperties);\n	}\n	static finalize() {\n		if (this.hasOwnProperty(g("finalized"))) return;\n		if (this.finalized = !0, this._$Ei(), this.hasOwnProperty(g("properties"))) {\n			let e = this.properties, t = [...de(e), ...fe(e)];\n			for (let n of t) this.createProperty(n, e[n]);\n		}\n		let e = this[Symbol.metadata];\n		if (e !== null) {\n			let t = litPropertyMetadata.get(e);\n			if (t !== void 0) for (let [e, n] of t) this.elementProperties.set(e, n);\n		}\n		this._$Eh = /* @__PURE__ */ new Map();\n		for (let [e, t] of this.elementProperties) {\n			let n = this._$Eu(e, t);\n			n !== void 0 && this._$Eh.set(n, e);\n		}\n		this.elementStyles = this.finalizeStyles(this.styles);\n	}\n	static finalizeStyles(e) {\n		let t = [];\n		if (Array.isArray(e)) {\n			let n = new Set(e.flat(1 / 0).reverse());\n			for (let e of n) t.unshift(se(e));\n		} else e !== void 0 && t.push(se(e));\n		return t;\n	}\n	static _$Eu(e, t) {\n		let n = t.attribute;\n		return !1 === n ? void 0 : typeof n == "string" ? n : typeof e == "string" ? e.toLowerCase() : void 0;\n	}\n	constructor() {\n		super(), this._$Ep = void 0, this.isUpdatePending = !1, this.hasUpdated = !1, this._$Em = null, this._$Ev();\n	}\n	_$Ev() {\n		this._$ES = new Promise((e) => this.enableUpdating = e), this._$AL = /* @__PURE__ */ new Map(), this._$E_(), this.requestUpdate(), this.constructor.l?.forEach((e) => e(this));\n	}\n	addController(e) {\n		(this._$EO ??= /* @__PURE__ */ new Set()).add(e), this.renderRoot !== void 0 && this.isConnected && e.hostConnected?.();\n	}\n	removeController(e) {\n		this._$EO?.delete(e);\n	}\n	_$E_() {\n		let e = /* @__PURE__ */ new Map(), t = this.constructor.elementProperties;\n		for (let n of t.keys()) this.hasOwnProperty(n) && (e.set(n, this[n]), delete this[n]);\n		e.size > 0 && (this._$Ep = e);\n	}\n	createRenderRoot() {\n		let e = this.shadowRoot ?? this.attachShadow(this.constructor.shadowRootOptions);\n		return oe(e, this.constructor.elementStyles), e;\n	}\n	connectedCallback() {\n		this.renderRoot ??= this.createRenderRoot(), this.enableUpdating(!0), this._$EO?.forEach((e) => e.hostConnected?.());\n	}\n	enableUpdating(e) {}\n	disconnectedCallback() {\n		this._$EO?.forEach((e) => e.hostDisconnected?.());\n	}\n	attributeChangedCallback(e, t, n) {\n		this._$AK(e, n);\n	}\n	_$ET(e, t) {\n		let n = this.constructor.elementProperties.get(e), r = this.constructor._$Eu(e, n);\n		if (r !== void 0 && !0 === n.reflect) {\n			let i = (n.converter?.toAttribute === void 0 ? _ : n.converter).toAttribute(t, n.type);\n			this._$Em = e, i == null ? this.removeAttribute(r) : this.setAttribute(r, i), this._$Em = null;\n		}\n	}\n	_$AK(e, t) {\n		let n = this.constructor, r = n._$Eh.get(e);\n		if (r !== void 0 && this._$Em !== r) {\n			let e = n.getPropertyOptions(r), i = typeof e.converter == "function" ? { fromAttribute: e.converter } : e.converter?.fromAttribute === void 0 ? _ : e.converter;\n			this._$Em = r;\n			let a = i.fromAttribute(t, e.type);\n			this[r] = a ?? this._$Ej?.get(r) ?? a, this._$Em = null;\n		}\n	}\n	requestUpdate(e, t, n, r = !1, i) {\n		if (e !== void 0) {\n			let a = this.constructor;\n			if (!1 === r && (i = this[e]), n ??= a.getPropertyOptions(e), !((n.hasChanged ?? v)(i, t) || n.useDefault && n.reflect && i === this._$Ej?.get(e) && !this.hasAttribute(a._$Eu(e, n)))) return;\n			this.C(e, t, n);\n		}\n		!1 === this.isUpdatePending && (this._$ES = this._$EP());\n	}\n	C(e, t, { useDefault: n, reflect: r, wrapped: i }, a) {\n		n && !(this._$Ej ??= /* @__PURE__ */ new Map()).has(e) && (this._$Ej.set(e, a ?? t ?? this[e]), !0 !== i || a !== void 0) || (this._$AL.has(e) || (this.hasUpdated || n || (t = void 0), this._$AL.set(e, t)), !0 === r && this._$Em !== e && (this._$Eq ??= /* @__PURE__ */ new Set()).add(e));\n	}\n	async _$EP() {\n		this.isUpdatePending = !0;\n		try {\n			await this._$ES;\n		} catch (e) {\n			Promise.reject(e);\n		}\n		let e = this.scheduleUpdate();\n		return e != null && await e, !this.isUpdatePending;\n	}\n	scheduleUpdate() {\n		return this.performUpdate();\n	}\n	performUpdate() {\n		if (!this.isUpdatePending) return;\n		if (!this.hasUpdated) {\n			if (this.renderRoot ??= this.createRenderRoot(), this._$Ep) {\n				for (let [e, t] of this._$Ep) this[e] = t;\n				this._$Ep = void 0;\n			}\n			let e = this.constructor.elementProperties;\n			if (e.size > 0) for (let [t, n] of e) {\n				let { wrapped: e } = n, r = this[t];\n				!0 !== e || this._$AL.has(t) || r === void 0 || this.C(t, void 0, n, r);\n			}\n		}\n		let e = !1, t = this._$AL;\n		try {\n			e = this.shouldUpdate(t), e ? (this.willUpdate(t), this._$EO?.forEach((e) => e.hostUpdate?.()), this.update(t)) : this._$EM();\n		} catch (t) {\n			throw e = !1, this._$EM(), t;\n		}\n		e && this._$AE(t);\n	}\n	willUpdate(e) {}\n	_$AE(e) {\n		this._$EO?.forEach((e) => e.hostUpdated?.()), this.hasUpdated || (this.hasUpdated = !0, this.firstUpdated(e)), this.updated(e);\n	}\n	_$EM() {\n		this._$AL = /* @__PURE__ */ new Map(), this.isUpdatePending = !1;\n	}\n	get updateComplete() {\n		return this.getUpdateComplete();\n	}\n	getUpdateComplete() {\n		return this._$ES;\n	}\n	shouldUpdate(e) {\n		return !0;\n	}\n	update(e) {\n		this._$Eq &&= this._$Eq.forEach((e) => this._$ET(e, this[e])), this._$EM();\n	}\n	updated(e) {}\n	firstUpdated(e) {}\n};\nb.elementStyles = [], b.shadowRootOptions = { mode: "open" }, b[g("elementProperties")] = /* @__PURE__ */ new Map(), b[g("finalized")] = /* @__PURE__ */ new Map(), ge?.({ ReactiveElement: b }), (h.reactiveElementVersions ??= []).push("2.1.2");\n// ../../node_modules/.pnpm/lit-html@3.3.3/node_modules/lit-html/lit-html.js\nvar x = globalThis, _e = (e) => e, S = x.trustedTypes, ve = S ? S.createPolicy("lit-html", { createHTML: (e) => e }) : void 0, C = "$lit$", w = `lit$${Math.random().toFixed(9).slice(2)}$`, T = "?" + w, ye = `<${T}>`, E = document, D = () => E.createComment(""), O = (e) => e === null || typeof e != "object" && typeof e != "function", k = Array.isArray, A = (e) => k(e) || typeof e?.[Symbol.iterator] == "function", j = "[ 	\\n\\f\\r]", M = /<(?:(!--|\\/[^a-zA-Z])|(\\/?[a-zA-Z][^>\\s]*)|(\\/?$))/g, N = /-->/g, P = />/g, F = RegExp(`>|${j}(?:([^\\\\s"\'>=/]+)(${j}*=${j}*(?:[^ \\t\\n\\f\\r"\'\\`<>=]|("|\')|))|$)`, "g"), I = /\'/g, L = /"/g, be = /^(?:script|style|textarea|title)$/i, R = ((e) => (t, ...n) => ({\n	_$litType$: e,\n	strings: t,\n	values: n\n}))(1), z = Symbol.for("lit-noChange"), B = Symbol.for("lit-nothing"), xe = /* @__PURE__ */ new WeakMap(), V = E.createTreeWalker(E, 129);\nfunction Se(e, t) {\n	if (!k(e) || !e.hasOwnProperty("raw")) throw Error("invalid template strings array");\n	return ve === void 0 ? t : ve.createHTML(t);\n}\nvar Ce = (e, t) => {\n	let n = e.length - 1, r = [], i, a = t === 2 ? "<svg>" : t === 3 ? "<math>" : "", o = M;\n	for (let t = 0; t < n; t++) {\n		let n = e[t], s, c, l = -1, u = 0;\n		for (; u < n.length && (o.lastIndex = u, c = o.exec(n), c !== null);) u = o.lastIndex, o === M ? c[1] === "!--" ? o = N : c[1] === void 0 ? c[2] === void 0 ? c[3] !== void 0 && (o = F) : (be.test(c[2]) && (i = RegExp("</" + c[2], "g")), o = F) : o = P : o === F ? c[0] === ">" ? (o = i ?? M, l = -1) : c[1] === void 0 ? l = -2 : (l = o.lastIndex - c[2].length, s = c[1], o = c[3] === void 0 ? F : c[3] === "\\"" ? L : I) : o === L || o === I ? o = F : o === N || o === P ? o = M : (o = F, i = void 0);\n		let d = o === F && e[t + 1].startsWith("/>") ? " " : "";\n		a += o === M ? n + ye : l >= 0 ? (r.push(s), n.slice(0, l) + C + n.slice(l) + w + d) : n + w + (l === -2 ? t : d);\n	}\n	return [Se(e, a + (e[n] || "<?>") + (t === 2 ? "</svg>" : t === 3 ? "</math>" : "")), r];\n}, H = class e {\n	constructor({ strings: t, _$litType$: n }, r) {\n		let i;\n		this.parts = [];\n		let a = 0, o = 0, s = t.length - 1, c = this.parts, [l, u] = Ce(t, n);\n		if (this.el = e.createElement(l, r), V.currentNode = this.el.content, n === 2 || n === 3) {\n			let e = this.el.content.firstChild;\n			e.replaceWith(...e.childNodes);\n		}\n		for (; (i = V.nextNode()) !== null && c.length < s;) {\n			if (i.nodeType === 1) {\n				if (i.hasAttributes()) for (let e of i.getAttributeNames()) if (e.endsWith(C)) {\n					let t = u[o++], n = i.getAttribute(e).split(w), r = /([.?@])?(.*)/.exec(t);\n					c.push({\n						type: 1,\n						index: a,\n						name: r[2],\n						strings: n,\n						ctor: r[1] === "." ? Te : r[1] === "?" ? Ee : r[1] === "@" ? De : G\n					}), i.removeAttribute(e);\n				} else e.startsWith(w) && (c.push({\n					type: 6,\n					index: a\n				}), i.removeAttribute(e));\n				if (be.test(i.tagName)) {\n					let e = i.textContent.split(w), t = e.length - 1;\n					if (t > 0) {\n						i.textContent = S ? S.emptyScript : "";\n						for (let n = 0; n < t; n++) i.append(e[n], D()), V.nextNode(), c.push({\n							type: 2,\n							index: ++a\n						});\n						i.append(e[t], D());\n					}\n				}\n			} else if (i.nodeType === 8) {\n				if (i.data === T) c.push({\n					type: 2,\n					index: a\n				});\n				else {\n					let e = -1;\n					for (; (e = i.data.indexOf(w, e + 1)) !== -1;) c.push({\n						type: 7,\n						index: a\n					}), e += w.length - 1;\n				}\n			}\n			a++;\n		}\n	}\n	static createElement(e, t) {\n		let n = E.createElement("template");\n		return n.innerHTML = e, n;\n	}\n};\nfunction U(e, t, n = e, r) {\n	if (t === z) return t;\n	let i = r === void 0 ? n._$Cl : n._$Co?.[r], a = O(t) ? void 0 : t._$litDirective$;\n	return i?.constructor !== a && (i?._$AO?.(!1), a === void 0 ? i = void 0 : (i = new a(e), i._$AT(e, n, r)), r === void 0 ? n._$Cl = i : (n._$Co ??= [])[r] = i), i !== void 0 && (t = U(e, i._$AS(e, t.values), i, r)), t;\n}\nvar we = class {\n	constructor(e, t) {\n		this._$AV = [], this._$AN = void 0, this._$AD = e, this._$AM = t;\n	}\n	get parentNode() {\n		return this._$AM.parentNode;\n	}\n	get _$AU() {\n		return this._$AM._$AU;\n	}\n	u(e) {\n		let { el: { content: t }, parts: n } = this._$AD, r = (e?.creationScope ?? E).importNode(t, !0);\n		V.currentNode = r;\n		let i = V.nextNode(), a = 0, o = 0, s = n[0];\n		for (; s !== void 0;) {\n			if (a === s.index) {\n				let t;\n				s.type === 2 ? t = new W(i, i.nextSibling, this, e) : s.type === 1 ? t = new s.ctor(i, s.name, s.strings, this, e) : s.type === 6 && (t = new Oe(i, this, e)), this._$AV.push(t), s = n[++o];\n			}\n			a !== s?.index && (i = V.nextNode(), a++);\n		}\n		return V.currentNode = E, r;\n	}\n	p(e) {\n		let t = 0;\n		for (let n of this._$AV) n !== void 0 && (n.strings === void 0 ? n._$AI(e[t]) : (n._$AI(e, n, t), t += n.strings.length - 2)), t++;\n	}\n}, W = class e {\n	get _$AU() {\n		return this._$AM?._$AU ?? this._$Cv;\n	}\n	constructor(e, t, n, r) {\n		this.type = 2, this._$AH = B, this._$AN = void 0, this._$AA = e, this._$AB = t, this._$AM = n, this.options = r, this._$Cv = r?.isConnected ?? !0;\n	}\n	get parentNode() {\n		let e = this._$AA.parentNode, t = this._$AM;\n		return t !== void 0 && e?.nodeType === 11 && (e = t.parentNode), e;\n	}\n	get startNode() {\n		return this._$AA;\n	}\n	get endNode() {\n		return this._$AB;\n	}\n	_$AI(e, t = this) {\n		e = U(this, e, t), O(e) ? e === B || e == null || e === "" ? (this._$AH !== B && this._$AR(), this._$AH = B) : e !== this._$AH && e !== z && this._(e) : e._$litType$ === void 0 ? e.nodeType === void 0 ? A(e) ? this.k(e) : this._(e) : this.T(e) : this.$(e);\n	}\n	O(e) {\n		return this._$AA.parentNode.insertBefore(e, this._$AB);\n	}\n	T(e) {\n		this._$AH !== e && (this._$AR(), this._$AH = this.O(e));\n	}\n	_(e) {\n		this._$AH !== B && O(this._$AH) ? this._$AA.nextSibling.data = e : this.T(E.createTextNode(e)), this._$AH = e;\n	}\n	$(e) {\n		let { values: t, _$litType$: n } = e, r = typeof n == "number" ? this._$AC(e) : (n.el === void 0 && (n.el = H.createElement(Se(n.h, n.h[0]), this.options)), n);\n		if (this._$AH?._$AD === r) this._$AH.p(t);\n		else {\n			let e = new we(r, this), n = e.u(this.options);\n			e.p(t), this.T(n), this._$AH = e;\n		}\n	}\n	_$AC(e) {\n		let t = xe.get(e.strings);\n		return t === void 0 && xe.set(e.strings, t = new H(e)), t;\n	}\n	k(t) {\n		k(this._$AH) || (this._$AH = [], this._$AR());\n		let n = this._$AH, r, i = 0;\n		for (let a of t) i === n.length ? n.push(r = new e(this.O(D()), this.O(D()), this, this.options)) : r = n[i], r._$AI(a), i++;\n		i < n.length && (this._$AR(r && r._$AB.nextSibling, i), n.length = i);\n	}\n	_$AR(e = this._$AA.nextSibling, t) {\n		for (this._$AP?.(!1, !0, t); e !== this._$AB;) {\n			let t = _e(e).nextSibling;\n			_e(e).remove(), e = t;\n		}\n	}\n	setConnected(e) {\n		this._$AM === void 0 && (this._$Cv = e, this._$AP?.(e));\n	}\n}, G = class {\n	get tagName() {\n		return this.element.tagName;\n	}\n	get _$AU() {\n		return this._$AM._$AU;\n	}\n	constructor(e, t, n, r, i) {\n		this.type = 1, this._$AH = B, this._$AN = void 0, this.element = e, this.name = t, this._$AM = r, this.options = i, n.length > 2 || n[0] !== "" || n[1] !== "" ? (this._$AH = Array(n.length - 1).fill(/* @__PURE__ */ new String()), this.strings = n) : this._$AH = B;\n	}\n	_$AI(e, t = this, n, r) {\n		let i = this.strings, a = !1;\n		if (i === void 0) e = U(this, e, t, 0), a = !O(e) || e !== this._$AH && e !== z, a && (this._$AH = e);\n		else {\n			let r = e, o, s;\n			for (e = i[0], o = 0; o < i.length - 1; o++) s = U(this, r[n + o], t, o), s === z && (s = this._$AH[o]), a ||= !O(s) || s !== this._$AH[o], s === B ? e = B : e !== B && (e += (s ?? "") + i[o + 1]), this._$AH[o] = s;\n		}\n		a && !r && this.j(e);\n	}\n	j(e) {\n		e === B ? this.element.removeAttribute(this.name) : this.element.setAttribute(this.name, e ?? "");\n	}\n}, Te = class extends G {\n	constructor() {\n		super(...arguments), this.type = 3;\n	}\n	j(e) {\n		this.element[this.name] = e === B ? void 0 : e;\n	}\n}, Ee = class extends G {\n	constructor() {\n		super(...arguments), this.type = 4;\n	}\n	j(e) {\n		this.element.toggleAttribute(this.name, !!e && e !== B);\n	}\n}, De = class extends G {\n	constructor(e, t, n, r, i) {\n		super(e, t, n, r, i), this.type = 5;\n	}\n	_$AI(e, t = this) {\n		if ((e = U(this, e, t, 0) ?? B) === z) return;\n		let n = this._$AH, r = e === B && n !== B || e.capture !== n.capture || e.once !== n.once || e.passive !== n.passive, i = e !== B && (n === B || r);\n		r && this.element.removeEventListener(this.name, this, n), i && this.element.addEventListener(this.name, this, e), this._$AH = e;\n	}\n	handleEvent(e) {\n		typeof this._$AH == "function" ? this._$AH.call(this.options?.host ?? this.element, e) : this._$AH.handleEvent(e);\n	}\n}, Oe = class {\n	constructor(e, t, n) {\n		this.element = e, this.type = 6, this._$AN = void 0, this._$AM = t, this.options = n;\n	}\n	get _$AU() {\n		return this._$AM._$AU;\n	}\n	_$AI(e) {\n		U(this, e);\n	}\n}, ke = {\n	M: C,\n	P: w,\n	A: T,\n	C: 1,\n	L: Ce,\n	R: we,\n	D: A,\n	V: U,\n	I: W,\n	H: G,\n	N: Ee,\n	U: De,\n	B: Te,\n	F: Oe\n}, Ae = x.litHtmlPolyfillSupport;\nAe?.(H, W), (x.litHtmlVersions ??= []).push("3.3.3");\nvar je = (e, t, n) => {\n	let r = n?.renderBefore ?? t, i = r._$litPart$;\n	if (i === void 0) {\n		let e = n?.renderBefore ?? null;\n		r._$litPart$ = i = new W(t.insertBefore(D(), e), e, void 0, n ?? {});\n	}\n	return i._$AI(e), i;\n}, K = globalThis, q = class extends b {\n	constructor() {\n		super(...arguments), this.renderOptions = { host: this }, this._$Do = void 0;\n	}\n	createRenderRoot() {\n		let e = super.createRenderRoot();\n		return this.renderOptions.renderBefore ??= e.firstChild, e;\n	}\n	update(e) {\n		let t = this.render();\n		this.hasUpdated || (this.renderOptions.isConnected = this.isConnected), super.update(e), this._$Do = je(t, this.renderRoot, this.renderOptions);\n	}\n	connectedCallback() {\n		super.connectedCallback(), this._$Do?.setConnected(!0);\n	}\n	disconnectedCallback() {\n		super.disconnectedCallback(), this._$Do?.setConnected(!1);\n	}\n	render() {\n		return z;\n	}\n};\nq._$litElement$ = !0, q.finalized = !0, K.litElementHydrateSupport?.({ LitElement: q });\nvar Me = K.litElementPolyfillSupport;\nMe?.({ LitElement: q }), (K.litElementVersions ??= []).push("4.2.2");\n// ../../node_modules/.pnpm/lit-html@3.3.3/node_modules/lit-html/directive.js\nvar J = {\n	ATTRIBUTE: 1,\n	CHILD: 2,\n	PROPERTY: 3,\n	BOOLEAN_ATTRIBUTE: 4,\n	EVENT: 5,\n	ELEMENT: 6\n}, Ne = (e) => (...t) => ({\n	_$litDirective$: e,\n	values: t\n}), Pe = class {\n	constructor(e) {}\n	get _$AU() {\n		return this._$AM._$AU;\n	}\n	_$AT(e, t, n) {\n		this._$Ct = e, this._$AM = t, this._$Ci = n;\n	}\n	_$AS(e, t) {\n		return this.update(e, t);\n	}\n	update(e, t) {\n		return this.render(...t);\n	}\n}, { I: Fe } = ke, Ie = (e) => e.strings === void 0, Le = {}, Re = (e, t = Le) => e._$AH = t, ze = Ne(class extends Pe {\n	constructor(e) {\n		if (super(e), e.type !== J.PROPERTY && e.type !== J.ATTRIBUTE && e.type !== J.BOOLEAN_ATTRIBUTE) throw Error("The `live` directive is not allowed on child or event bindings");\n		if (!Ie(e)) throw Error("`live` bindings can only contain a single expression");\n	}\n	render(e) {\n		return e;\n	}\n	update(e, [t]) {\n		if (t === z || t === B) return t;\n		let n = e.element, r = e.name;\n		if (e.type === J.PROPERTY) {\n			if (t === n[r]) return z;\n		} else if (e.type === J.BOOLEAN_ATTRIBUTE) {\n			if (!!t === n.hasAttribute(r)) return z;\n		} else if (e.type === J.ATTRIBUTE && n.getAttribute(r) === t + "") return z;\n		return Re(e), t;\n	}\n}), Be = [\n	"#c4a7ff",\n	"#7ee0c8",\n	"#f4d35e",\n	"#8ab4f8",\n	"#f28b82",\n	"#a8dab5",\n	"#fdcfe8",\n	"#fbbc04"\n], Ve = Be.map((e, t) => `.avc-${String(t)} { background:${e}; }`).join("\\n"), He = "\\n:host, :root { --run:#d97757; --near:#3fb9a0; --amber:#e2a03f; --green:#3fb950; --red:#f85149;\\n  --bg:#1e1e1e; --txt:#cccccc; --dim:#8a8a8a; --hi:#e8e8e8; --card:#252526; --line:#333; --link:#6cb6ff;\\n  --btn:#333; --btn-txt:#ddd; --pri:#0e639c; --pri-txt:#fff; --step:#7aa7c7; --mono:Menlo, Consolas, monospace; }\\n@media (prefers-color-scheme: light) {\\n  :host, :root { --bg:#ffffff; --txt:#3b3b3b; --dim:#6b6b6b; --hi:#1f1f1f; --card:#f3f3f3; --line:#d4d4d4; --link:#0b61c4;\\n    --btn:#e4e4e4; --btn-txt:#222; --pri:#0e639c; --pri-txt:#fff; --step:#2c6c95; }\\n}\\n", Ue = `${He}\n* { box-sizing:border-box; }\nbody { margin:0; background:var(--bg); color:var(--txt); font:14px/1.5 -apple-system, "Segoe UI", sans-serif; }\n`, We = `${He}\n:host { display:block; max-width:720px; margin:0 auto; padding:16px; }\n.banner { border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin-bottom:12px; color:var(--dim); }\n.banner.lost { border-color:var(--red); color:var(--red); }\n.card { border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin-bottom:12px; background:var(--card); }\n.card.ask { border-color:var(--amber); }\n.head { display:flex; align-items:center; gap:8px; min-width:0; }\n.name { color:var(--hi); font-weight:600; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }\n.state { margin-left:auto; font-size:12px; border:1px solid var(--line); border-radius:10px; padding:0 8px; white-space:nowrap; }\n.state.running { color:var(--run); } .state.near { color:var(--near); } .state.needs-you { color:var(--amber); }\n.state.shipped { color:var(--green); } .state.failed { color:var(--red); } .state.quiet { color:var(--dim); }\n.meta { color:var(--dim); font-size:12px; margin:2px 0 8px; }\n.av { width:20px; height:20px; border-radius:4px; display:inline-flex; align-items:center; justify-content:center; flex:none; font-size:12px; font-weight:700; color:#111; background:#aaa; }\n.av.emoji { background:none; font-size:15px; }\n${Ve}\n.now { font-family:var(--mono); font-size:13px; color:var(--step); margin:4px 0; word-break:break-word; }\n.steps { margin:6px 0 0; padding:0; list-style:none; font-family:var(--mono); font-size:12px; color:var(--dim); }\n.steps li::before { content:"\u2022 "; }\n.tasks { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:12px; color:var(--dim); }\nprogress { width:140px; height:6px; accent-color:var(--run); }\n.link, a { color:var(--link); }\nh2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); margin:16px 0 6px; }\n.sub { display:flex; align-items:center; gap:8px; padding:4px 0; border-top:1px solid var(--line); min-width:0; }\n.sub .sn { color:var(--hi); white-space:nowrap; }\n.sub .ss { font-family:var(--mono); font-size:12px; color:var(--step); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }\n.q { color:var(--hi); font-weight:600; margin:0 0 4px; }\n.detail { font-family:var(--mono); font-size:12px; white-space:pre-wrap; word-break:break-all; margin:4px 0 8px; max-height:200px; overflow:auto; }\n.acts { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }\nbutton { font:inherit; font-size:13px; background:var(--btn); color:var(--btn-txt); border:1px solid var(--line); border-radius:4px; padding:4px 12px; cursor:pointer; }\nbutton.pri { background:var(--pri); color:var(--pri-txt); border-color:transparent; }\nbutton:disabled { opacity:.5; cursor:default; }\ntextarea { width:100%; min-height:64px; font:inherit; background:var(--bg); color:var(--txt); border:1px solid var(--line); border-radius:4px; padding:6px; }\n.empty { color:var(--dim); text-align:center; padding:24px 0; }\n`, Ge = {\n	running: "Running",\n	near: "Near done",\n	"needs-you": "Needs you",\n	quiet: "Quiet",\n	shipped: "Shipped",\n	failed: "Failed"\n};\nfunction Ke(e) {\n	try {\n		let { protocol: t } = new URL(e);\n		return t === "http:" || t === "https:" ? e : void 0;\n	} catch {\n		return;\n	}\n}\nvar Y = class extends q {\n	static styles = ae`${ie(We)}`;\n	post = () => void 0;\n	message = null;\n	lostConnection = "live";\n	rejecting = !1;\n	reason = "";\n	answerText = "";\n	get connection() {\n		return this.lostConnection;\n	}\n	set connection(e) {\n		this.lostConnection = e, this.requestUpdate();\n	}\n	receive(e) {\n		let t = te(e);\n		t !== null && (t.ask?.id !== this.message?.ask?.id && (this.rejecting = !1, this.reason = "", this.answerText = ""), this.message = t, this.requestUpdate());\n	}\n	render() {\n		let e = this.message;\n		return R`${this.banner()}${e === null ? B : e.session === null ? R`<div class="empty">This session is no longer tracked.</div>` : this.body(e, e.session)}`;\n	}\n	banner() {\n		return this.lostConnection === "lost" ? R`<div class="banner lost">Herd restarted. Open the monitor again from Herd.</div>` : this.lostConnection === "retrying" ? R`<div class="banner">Reconnecting\u2026</div>` : B;\n	}\n	body(e, t) {\n		return R`\n      ${e.ask === null ? B : this.askCard(e.ask)}\n      ${this.sessionCard(e, t)}\n      ${e.subagents.length === 0 ? B : R`<h2>Subagents</h2><div class="card">${e.subagents.map((e) => this.subagent(e))}</div>`}`;\n	}\n	avatar(e) {\n		let t = c(e);\n		if (t.kind === "emoji") return R`<span class="av emoji">${t.emoji}</span>`;\n		let n = Be.findIndex((e) => e === t.colour);\n		return R`<span class=${n < 0 ? "av" : `av avc-${String(n)}`}>${t.letter}</span>`;\n	}\n	sessionCard(e, n) {\n		let r = t(n, e.nowMs), i = n.tasks;\n		return R`<div class="card">\n      <div class="head">${this.avatar(n)}<span class="name">${n.name}</span><span class="state ${r}">${Ge[r]}</span></div>\n      <div class="meta">${n.repo.name} \xB7 ${n.place.name} \xB7 ${l((n.endedAt ?? e.nowMs) - n.startedAt)} \xB7 ${String(n.toolCalls)} tool calls${n.errors > 0 ? R` \xB7 ${String(n.errors)} errors` : B}</div>\n      ${n.currentStep === void 0 ? B : R`<div class="now">${n.currentStep}</div>`}\n      ${n.question === void 0 ? B : R`<div class="q">${n.question}</div>${e.ask === null ? R`<div class="meta">Answer it in the terminal or VS Code.</div>` : B}`}\n      ${i === void 0 || i.total === 0 ? B : R`<div class="tasks"><progress max=${i.total} value=${i.done}></progress><span>${String(i.done)}/${String(i.total)} tasks</span></div>`}\n      ${n.recentSteps.length === 0 ? B : R`<ul class="steps">${n.recentSteps.map((e) => R`<li>${e}</li>`)}</ul>`}\n      ${n.monitorUrl === void 0 ? B : R`<p><a href=${n.monitorUrl} target="_blank" rel="noopener noreferrer">Task page on claude.ai \u2197</a></p>`}\n    </div>`;\n	}\n	subagent(e) {\n		return R`<div class="sub">${this.avatar(e)}<span class="sn">${e.name}</span><span class="ss">${e.currentStep ?? ""}</span></div>`;\n	}\n	get live() {\n		return this.lostConnection === "live";\n	}\n	send(e, t) {\n		this.post({\n			type: "ask-answer",\n			askId: e.id,\n			answer: t\n		});\n	}\n	askCard(e) {\n		let t = e.spec;\n		return R`<div class="card ask">\n      <p class="q">${t.question}</p>\n      ${t.detail === void 0 ? B : R`<pre class="detail">${t.detail}</pre>`}\n      ${t.kind === "choice" ? R`<div class="acts">${t.options.map((t) => R`<button ?disabled=${!this.live} @click=${() => {\n			this.send(e, {\n				kind: "choice",\n				choice: t\n			});\n		}}>${t}</button>`)}</div>` : B}\n      ${t.kind === "approval" ? this.approval(e, t.link) : B}\n      ${t.kind === "text" ? this.textAnswer(e) : B}\n    </div>`;\n	}\n	approval(e, t) {\n		let n = t === void 0 ? void 0 : Ke(t);\n		return R`\n      ${t === void 0 ? B : n === void 0 ? R`<p>${t}</p>` : R`<p><a href=${n} target="_blank" rel="noopener noreferrer">${t}</a></p>`}\n      ${this.rejecting ? R`<textarea aria-label="Reason" maxlength=${u} placeholder="Reason (optional)" .value=${ze(this.reason)} @input=${(e) => {\n			e.target instanceof HTMLTextAreaElement && (this.reason = e.target.value);\n		}}></textarea>\n          <div class="acts"><button class="pri" ?disabled=${!this.live} @click=${() => {\n			this.send(e, {\n				kind: "approval",\n				decision: "reject",\n				reason: this.reason\n			});\n		}}>Send</button><button @click=${() => {\n			this.rejecting = !1, this.requestUpdate();\n		}}>Cancel</button></div>` : R`<div class="acts"><button class="pri" ?disabled=${!this.live} @click=${() => {\n			this.send(e, {\n				kind: "approval",\n				decision: "approve"\n			});\n		}}>Approve</button><button @click=${() => {\n			this.rejecting = !0, this.requestUpdate();\n		}}>Reject</button></div>`}`;\n	}\n	textAnswer(e) {\n		return R`<textarea aria-label="Answer" maxlength=${u} .value=${ze(this.answerText)} @input=${(e) => {\n			e.target instanceof HTMLTextAreaElement && (this.answerText = e.target.value, this.requestUpdate());\n		}}></textarea>\n      <div class="acts"><button class="pri" ?disabled=${!this.live || this.answerText.trim() === ""} @click=${() => {\n			this.send(e, {\n				kind: "text",\n				text: this.answerText\n			});\n		}}>Send</button></div>`;\n	}\n};\ncustomElements.get("session-page") || customElements.define("session-page", Y);\n// src/main.ts\nvar qe = 1e3, Je = 1e4, Ye = new CSSStyleSheet();\nYe.replaceSync(Ue), document.adoptedStyleSheets = [...document.adoptedStyleSheets, Ye];\nvar X = new Y();\ndocument.body.append(X);\nvar Z = null, Q = null;\nX.post = (e) => {\n	Z?.readyState === WebSocket.OPEN && Z.send(JSON.stringify(e));\n};\nfunction $() {\n	let e = new WebSocket(`ws://${location.host}${location.pathname}/ws`);\n	Z = e, e.addEventListener("open", () => {\n		Q = null, X.connection = "live";\n	}), e.addEventListener("message", (e) => {\n		if (typeof e.data == "string") try {\n			X.receive(JSON.parse(e.data));\n		} catch {}\n	}), e.addEventListener("close", () => {\n		let e = Date.now();\n		Q ??= e, X.connection = e - Q >= Je ? "lost" : "retrying", setTimeout($, qe);\n	});\n}\n$();\n';
+var session_page_default = '// ../model/src/state.ts\nvar e = {\n	quietAfterMs: 25e3,\n	nearDoneRatio: .75\n};\nfunction t(t, n, r = e) {\n	if (t.endedAt !== void 0) return t.failReason === void 0 ? "shipped" : "failed";\n	if (t.question !== void 0) return "needs-you";\n	if (n - t.lastStepAt >= r.quietAfterMs) return "quiet";\n	let i = t.tasks;\n	return i !== void 0 && i.total > 0 && i.done / i.total >= r.nearDoneRatio ? "near" : "running";\n}\n// ../model/src/guards.ts\nfunction n(e) {\n	return typeof e == "object" && !!e && !Array.isArray(e);\n}\nfunction r(e, t) {\n	let n = e[t];\n	return typeof n == "string" ? n : void 0;\n}\nfunction i(e, t) {\n	let n = e[t];\n	return typeof n == "number" && Number.isFinite(n) ? n : void 0;\n}\n// ../model/src/view.ts\nvar a = {\n	explore: "\u{1F52D}",\n	"test-writer": "\u{1F9EA}",\n	"security-review": "\u{1F6E1}\uFE0F",\n	"code-reviewer": "\u{1F453}",\n	plan: "\u{1F5FA}\uFE0F",\n	"docs-writer": "\u{1F4DD}"\n}, o = [\n	"#c4a7ff",\n	"#7ee0c8",\n	"#f4d35e",\n	"#8ab4f8",\n	"#f28b82",\n	"#a8dab5",\n	"#fdcfe8",\n	"#fbbc04"\n];\nfunction s(e) {\n	let t = 0;\n	for (let n of e) t = t * 31 + (n.codePointAt(0) ?? 0) >>> 0;\n	return t;\n}\nfunction c(e) {\n	return e.kind === "session" ? {\n		kind: "letter",\n		letter: (e.repo.name.at(0) ?? "?").toUpperCase(),\n		colour: o[s(e.repo.name) % o.length] ?? o[0]\n	} : {\n		kind: "emoji",\n		emoji: a[(e.agentType ?? e.name).toLowerCase()] ?? "\u{1F916}"\n	};\n}\nfunction l(e) {\n	let t = Math.max(0, Math.floor(e / 1e3)), n = Math.floor(t / 3600), r = Math.floor(t % 3600 / 60), i = t % 60, a = (e) => String(e).padStart(2, "0");\n	return n > 0 ? `${String(n)}h ${a(r)}m` : r > 0 ? `${String(r)}m ${a(i)}s` : `${String(i)}s`;\n}\n// ../model/src/ask.ts\nvar u = 4e3;\n// ../model/src/page-protocol.ts\nfunction d(e) {\n	return n(e) && r(e, "id") !== void 0 && r(e, "sessionId") !== void 0 && (e.kind === "session" || e.kind === "subagent");\n}\nfunction ee(e) {\n	return n(e) && r(e, "id") !== void 0 && n(e.spec);\n}\nfunction te(e) {\n	if (!n(e) || e.type !== "page") return null;\n	let { session: t, subagents: r, ask: a } = e, o = i(e, "nowMs");\n	return o === void 0 || t !== null && !d(t) || !Array.isArray(r) || !r.every(d) || a !== null && !ee(a) ? null : {\n		type: "page",\n		session: t,\n		subagents: r,\n		ask: a,\n		nowMs: o\n	};\n}\n// ../model/src/price.ts\nvar f = (e, t) => (3 * e + t) / 4 / 1e6;\nf(4, 20), f(5, 25), f(3, 15), f(2, 10), f(1, 5), f(.1, .5);\n// ../../node_modules/.pnpm/@lit+reactive-element@2.1.2/node_modules/@lit/reactive-element/css-tag.js\nvar p = globalThis, m = p.ShadowRoot && (p.ShadyCSS === void 0 || p.ShadyCSS.nativeShadow) && "adoptedStyleSheets" in Document.prototype && "replace" in CSSStyleSheet.prototype, h = Symbol(), ne = /* @__PURE__ */ new WeakMap(), re = class {\n	constructor(e, t, n) {\n		if (this._$cssResult$ = !0, n !== h) throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");\n		this.cssText = e, this.t = t;\n	}\n	get styleSheet() {\n		let e = this.o, t = this.t;\n		if (m && e === void 0) {\n			let n = t !== void 0 && t.length === 1;\n			n && (e = ne.get(t)), e === void 0 && ((this.o = e = new CSSStyleSheet()).replaceSync(this.cssText), n && ne.set(t, e));\n		}\n		return e;\n	}\n	toString() {\n		return this.cssText;\n	}\n}, g = (e) => new re(typeof e == "string" ? e : e + "", void 0, h), ie = (e, ...t) => new re(e.length === 1 ? e[0] : t.reduce((t, n, r) => t + ((e) => {\n	if (!0 === e._$cssResult$) return e.cssText;\n	if (typeof e == "number") return e;\n	throw Error("Value passed to \'css\' function must be a \'css\' function result: " + e + ". Use \'unsafeCSS\' to pass non-literal values, but take care to ensure page security.");\n})(n) + e[r + 1], e[0]), e, h), ae = (e, t) => {\n	if (m) e.adoptedStyleSheets = t.map((e) => e instanceof CSSStyleSheet ? e : e.styleSheet);\n	else for (let n of t) {\n		let t = document.createElement("style"), r = p.litNonce;\n		r !== void 0 && t.setAttribute("nonce", r), t.textContent = n.cssText, e.appendChild(t);\n	}\n}, _ = m ? (e) => e : (e) => e instanceof CSSStyleSheet ? ((e) => {\n	let t = "";\n	for (let n of e.cssRules) t += n.cssText;\n	return g(t);\n})(e) : e, { is: oe, defineProperty: se, getOwnPropertyDescriptor: ce, getOwnPropertyNames: le, getOwnPropertySymbols: ue, getPrototypeOf: de } = Object, v = globalThis, fe = v.trustedTypes, pe = fe ? fe.emptyScript : "", me = v.reactiveElementPolyfillSupport, y = (e, t) => e, b = {\n	toAttribute(e, t) {\n		switch (t) {\n			case Boolean:\n				e = e ? pe : null;\n				break;\n			case Object:\n			case Array: e = e == null ? e : JSON.stringify(e);\n		}\n		return e;\n	},\n	fromAttribute(e, t) {\n		let n = e;\n		switch (t) {\n			case Boolean:\n				n = e !== null;\n				break;\n			case Number:\n				n = e === null ? null : Number(e);\n				break;\n			case Object:\n			case Array: try {\n				n = JSON.parse(e);\n			} catch {\n				n = null;\n			}\n		}\n		return n;\n	}\n}, he = (e, t) => !oe(e, t), ge = {\n	attribute: !0,\n	type: String,\n	converter: b,\n	reflect: !1,\n	useDefault: !1,\n	hasChanged: he\n};\nSymbol.metadata ??= Symbol("metadata"), v.litPropertyMetadata ??= /* @__PURE__ */ new WeakMap();\nvar x = class extends HTMLElement {\n	static addInitializer(e) {\n		this._$Ei(), (this.l ??= []).push(e);\n	}\n	static get observedAttributes() {\n		return this.finalize(), this._$Eh && [...this._$Eh.keys()];\n	}\n	static createProperty(e, t = ge) {\n		if (t.state && (t.attribute = !1), this._$Ei(), this.prototype.hasOwnProperty(e) && ((t = Object.create(t)).wrapped = !0), this.elementProperties.set(e, t), !t.noAccessor) {\n			let n = Symbol(), r = this.getPropertyDescriptor(e, n, t);\n			r !== void 0 && se(this.prototype, e, r);\n		}\n	}\n	static getPropertyDescriptor(e, t, n) {\n		let { get: r, set: i } = ce(this.prototype, e) ?? {\n			get() {\n				return this[t];\n			},\n			set(e) {\n				this[t] = e;\n			}\n		};\n		return {\n			get: r,\n			set(t) {\n				let a = r?.call(this);\n				i?.call(this, t), this.requestUpdate(e, a, n);\n			},\n			configurable: !0,\n			enumerable: !0\n		};\n	}\n	static getPropertyOptions(e) {\n		return this.elementProperties.get(e) ?? ge;\n	}\n	static _$Ei() {\n		if (this.hasOwnProperty(y("elementProperties"))) return;\n		let e = de(this);\n		e.finalize(), e.l !== void 0 && (this.l = [...e.l]), this.elementProperties = new Map(e.elementProperties);\n	}\n	static finalize() {\n		if (this.hasOwnProperty(y("finalized"))) return;\n		if (this.finalized = !0, this._$Ei(), this.hasOwnProperty(y("properties"))) {\n			let e = this.properties, t = [...le(e), ...ue(e)];\n			for (let n of t) this.createProperty(n, e[n]);\n		}\n		let e = this[Symbol.metadata];\n		if (e !== null) {\n			let t = litPropertyMetadata.get(e);\n			if (t !== void 0) for (let [e, n] of t) this.elementProperties.set(e, n);\n		}\n		this._$Eh = /* @__PURE__ */ new Map();\n		for (let [e, t] of this.elementProperties) {\n			let n = this._$Eu(e, t);\n			n !== void 0 && this._$Eh.set(n, e);\n		}\n		this.elementStyles = this.finalizeStyles(this.styles);\n	}\n	static finalizeStyles(e) {\n		let t = [];\n		if (Array.isArray(e)) {\n			let n = new Set(e.flat(1 / 0).reverse());\n			for (let e of n) t.unshift(_(e));\n		} else e !== void 0 && t.push(_(e));\n		return t;\n	}\n	static _$Eu(e, t) {\n		let n = t.attribute;\n		return !1 === n ? void 0 : typeof n == "string" ? n : typeof e == "string" ? e.toLowerCase() : void 0;\n	}\n	constructor() {\n		super(), this._$Ep = void 0, this.isUpdatePending = !1, this.hasUpdated = !1, this._$Em = null, this._$Ev();\n	}\n	_$Ev() {\n		this._$ES = new Promise((e) => this.enableUpdating = e), this._$AL = /* @__PURE__ */ new Map(), this._$E_(), this.requestUpdate(), this.constructor.l?.forEach((e) => e(this));\n	}\n	addController(e) {\n		(this._$EO ??= /* @__PURE__ */ new Set()).add(e), this.renderRoot !== void 0 && this.isConnected && e.hostConnected?.();\n	}\n	removeController(e) {\n		this._$EO?.delete(e);\n	}\n	_$E_() {\n		let e = /* @__PURE__ */ new Map(), t = this.constructor.elementProperties;\n		for (let n of t.keys()) this.hasOwnProperty(n) && (e.set(n, this[n]), delete this[n]);\n		e.size > 0 && (this._$Ep = e);\n	}\n	createRenderRoot() {\n		let e = this.shadowRoot ?? this.attachShadow(this.constructor.shadowRootOptions);\n		return ae(e, this.constructor.elementStyles), e;\n	}\n	connectedCallback() {\n		this.renderRoot ??= this.createRenderRoot(), this.enableUpdating(!0), this._$EO?.forEach((e) => e.hostConnected?.());\n	}\n	enableUpdating(e) {}\n	disconnectedCallback() {\n		this._$EO?.forEach((e) => e.hostDisconnected?.());\n	}\n	attributeChangedCallback(e, t, n) {\n		this._$AK(e, n);\n	}\n	_$ET(e, t) {\n		let n = this.constructor.elementProperties.get(e), r = this.constructor._$Eu(e, n);\n		if (r !== void 0 && !0 === n.reflect) {\n			let i = (n.converter?.toAttribute === void 0 ? b : n.converter).toAttribute(t, n.type);\n			this._$Em = e, i == null ? this.removeAttribute(r) : this.setAttribute(r, i), this._$Em = null;\n		}\n	}\n	_$AK(e, t) {\n		let n = this.constructor, r = n._$Eh.get(e);\n		if (r !== void 0 && this._$Em !== r) {\n			let e = n.getPropertyOptions(r), i = typeof e.converter == "function" ? { fromAttribute: e.converter } : e.converter?.fromAttribute === void 0 ? b : e.converter;\n			this._$Em = r;\n			let a = i.fromAttribute(t, e.type);\n			this[r] = a ?? this._$Ej?.get(r) ?? a, this._$Em = null;\n		}\n	}\n	requestUpdate(e, t, n, r = !1, i) {\n		if (e !== void 0) {\n			let a = this.constructor;\n			if (!1 === r && (i = this[e]), n ??= a.getPropertyOptions(e), !((n.hasChanged ?? he)(i, t) || n.useDefault && n.reflect && i === this._$Ej?.get(e) && !this.hasAttribute(a._$Eu(e, n)))) return;\n			this.C(e, t, n);\n		}\n		!1 === this.isUpdatePending && (this._$ES = this._$EP());\n	}\n	C(e, t, { useDefault: n, reflect: r, wrapped: i }, a) {\n		n && !(this._$Ej ??= /* @__PURE__ */ new Map()).has(e) && (this._$Ej.set(e, a ?? t ?? this[e]), !0 !== i || a !== void 0) || (this._$AL.has(e) || (this.hasUpdated || n || (t = void 0), this._$AL.set(e, t)), !0 === r && this._$Em !== e && (this._$Eq ??= /* @__PURE__ */ new Set()).add(e));\n	}\n	async _$EP() {\n		this.isUpdatePending = !0;\n		try {\n			await this._$ES;\n		} catch (e) {\n			Promise.reject(e);\n		}\n		let e = this.scheduleUpdate();\n		return e != null && await e, !this.isUpdatePending;\n	}\n	scheduleUpdate() {\n		return this.performUpdate();\n	}\n	performUpdate() {\n		if (!this.isUpdatePending) return;\n		if (!this.hasUpdated) {\n			if (this.renderRoot ??= this.createRenderRoot(), this._$Ep) {\n				for (let [e, t] of this._$Ep) this[e] = t;\n				this._$Ep = void 0;\n			}\n			let e = this.constructor.elementProperties;\n			if (e.size > 0) for (let [t, n] of e) {\n				let { wrapped: e } = n, r = this[t];\n				!0 !== e || this._$AL.has(t) || r === void 0 || this.C(t, void 0, n, r);\n			}\n		}\n		let e = !1, t = this._$AL;\n		try {\n			e = this.shouldUpdate(t), e ? (this.willUpdate(t), this._$EO?.forEach((e) => e.hostUpdate?.()), this.update(t)) : this._$EM();\n		} catch (t) {\n			throw e = !1, this._$EM(), t;\n		}\n		e && this._$AE(t);\n	}\n	willUpdate(e) {}\n	_$AE(e) {\n		this._$EO?.forEach((e) => e.hostUpdated?.()), this.hasUpdated || (this.hasUpdated = !0, this.firstUpdated(e)), this.updated(e);\n	}\n	_$EM() {\n		this._$AL = /* @__PURE__ */ new Map(), this.isUpdatePending = !1;\n	}\n	get updateComplete() {\n		return this.getUpdateComplete();\n	}\n	getUpdateComplete() {\n		return this._$ES;\n	}\n	shouldUpdate(e) {\n		return !0;\n	}\n	update(e) {\n		this._$Eq &&= this._$Eq.forEach((e) => this._$ET(e, this[e])), this._$EM();\n	}\n	updated(e) {}\n	firstUpdated(e) {}\n};\nx.elementStyles = [], x.shadowRootOptions = { mode: "open" }, x[y("elementProperties")] = /* @__PURE__ */ new Map(), x[y("finalized")] = /* @__PURE__ */ new Map(), me?.({ ReactiveElement: x }), (v.reactiveElementVersions ??= []).push("2.1.2");\n// ../../node_modules/.pnpm/lit-html@3.3.3/node_modules/lit-html/lit-html.js\nvar S = globalThis, _e = (e) => e, C = S.trustedTypes, w = C ? C.createPolicy("lit-html", { createHTML: (e) => e }) : void 0, T = "$lit$", E = `lit$${Math.random().toFixed(9).slice(2)}$`, D = "?" + E, ve = `<${D}>`, O = document, k = () => O.createComment(""), A = (e) => e === null || typeof e != "object" && typeof e != "function", j = Array.isArray, M = (e) => j(e) || typeof e?.[Symbol.iterator] == "function", N = "[ 	\\n\\f\\r]", P = /<(?:(!--|\\/[^a-zA-Z])|(\\/?[a-zA-Z][^>\\s]*)|(\\/?$))/g, F = /-->/g, I = />/g, L = RegExp(`>|${N}(?:([^\\\\s"\'>=/]+)(${N}*=${N}*(?:[^ \\t\\n\\f\\r"\'\\`<>=]|("|\')|))|$)`, "g"), R = /\'/g, ye = /"/g, be = /^(?:script|style|textarea|title)$/i, z = ((e) => (t, ...n) => ({\n	_$litType$: e,\n	strings: t,\n	values: n\n}))(1), B = Symbol.for("lit-noChange"), V = Symbol.for("lit-nothing"), xe = /* @__PURE__ */ new WeakMap(), H = O.createTreeWalker(O, 129);\nfunction Se(e, t) {\n	if (!j(e) || !e.hasOwnProperty("raw")) throw Error("invalid template strings array");\n	return w === void 0 ? t : w.createHTML(t);\n}\nvar Ce = (e, t) => {\n	let n = e.length - 1, r = [], i, a = t === 2 ? "<svg>" : t === 3 ? "<math>" : "", o = P;\n	for (let t = 0; t < n; t++) {\n		let n = e[t], s, c, l = -1, u = 0;\n		for (; u < n.length && (o.lastIndex = u, c = o.exec(n), c !== null);) u = o.lastIndex, o === P ? c[1] === "!--" ? o = F : c[1] === void 0 ? c[2] === void 0 ? c[3] !== void 0 && (o = L) : (be.test(c[2]) && (i = RegExp("</" + c[2], "g")), o = L) : o = I : o === L ? c[0] === ">" ? (o = i ?? P, l = -1) : c[1] === void 0 ? l = -2 : (l = o.lastIndex - c[2].length, s = c[1], o = c[3] === void 0 ? L : c[3] === "\\"" ? ye : R) : o === ye || o === R ? o = L : o === F || o === I ? o = P : (o = L, i = void 0);\n		let d = o === L && e[t + 1].startsWith("/>") ? " " : "";\n		a += o === P ? n + ve : l >= 0 ? (r.push(s), n.slice(0, l) + T + n.slice(l) + E + d) : n + E + (l === -2 ? t : d);\n	}\n	return [Se(e, a + (e[n] || "<?>") + (t === 2 ? "</svg>" : t === 3 ? "</math>" : "")), r];\n}, U = class e {\n	constructor({ strings: t, _$litType$: n }, r) {\n		let i;\n		this.parts = [];\n		let a = 0, o = 0, s = t.length - 1, c = this.parts, [l, u] = Ce(t, n);\n		if (this.el = e.createElement(l, r), H.currentNode = this.el.content, n === 2 || n === 3) {\n			let e = this.el.content.firstChild;\n			e.replaceWith(...e.childNodes);\n		}\n		for (; (i = H.nextNode()) !== null && c.length < s;) {\n			if (i.nodeType === 1) {\n				if (i.hasAttributes()) for (let e of i.getAttributeNames()) if (e.endsWith(T)) {\n					let t = u[o++], n = i.getAttribute(e).split(E), r = /([.?@])?(.*)/.exec(t);\n					c.push({\n						type: 1,\n						index: a,\n						name: r[2],\n						strings: n,\n						ctor: r[1] === "." ? Te : r[1] === "?" ? Ee : r[1] === "@" ? q : K\n					}), i.removeAttribute(e);\n				} else e.startsWith(E) && (c.push({\n					type: 6,\n					index: a\n				}), i.removeAttribute(e));\n				if (be.test(i.tagName)) {\n					let e = i.textContent.split(E), t = e.length - 1;\n					if (t > 0) {\n						i.textContent = C ? C.emptyScript : "";\n						for (let n = 0; n < t; n++) i.append(e[n], k()), H.nextNode(), c.push({\n							type: 2,\n							index: ++a\n						});\n						i.append(e[t], k());\n					}\n				}\n			} else if (i.nodeType === 8) {\n				if (i.data === D) c.push({\n					type: 2,\n					index: a\n				});\n				else {\n					let e = -1;\n					for (; (e = i.data.indexOf(E, e + 1)) !== -1;) c.push({\n						type: 7,\n						index: a\n					}), e += E.length - 1;\n				}\n			}\n			a++;\n		}\n	}\n	static createElement(e, t) {\n		let n = O.createElement("template");\n		return n.innerHTML = e, n;\n	}\n};\nfunction W(e, t, n = e, r) {\n	if (t === B) return t;\n	let i = r === void 0 ? n._$Cl : n._$Co?.[r], a = A(t) ? void 0 : t._$litDirective$;\n	return i?.constructor !== a && (i?._$AO?.(!1), a === void 0 ? i = void 0 : (i = new a(e), i._$AT(e, n, r)), r === void 0 ? n._$Cl = i : (n._$Co ??= [])[r] = i), i !== void 0 && (t = W(e, i._$AS(e, t.values), i, r)), t;\n}\nvar we = class {\n	constructor(e, t) {\n		this._$AV = [], this._$AN = void 0, this._$AD = e, this._$AM = t;\n	}\n	get parentNode() {\n		return this._$AM.parentNode;\n	}\n	get _$AU() {\n		return this._$AM._$AU;\n	}\n	u(e) {\n		let { el: { content: t }, parts: n } = this._$AD, r = (e?.creationScope ?? O).importNode(t, !0);\n		H.currentNode = r;\n		let i = H.nextNode(), a = 0, o = 0, s = n[0];\n		for (; s !== void 0;) {\n			if (a === s.index) {\n				let t;\n				s.type === 2 ? t = new G(i, i.nextSibling, this, e) : s.type === 1 ? t = new s.ctor(i, s.name, s.strings, this, e) : s.type === 6 && (t = new De(i, this, e)), this._$AV.push(t), s = n[++o];\n			}\n			a !== s?.index && (i = H.nextNode(), a++);\n		}\n		return H.currentNode = O, r;\n	}\n	p(e) {\n		let t = 0;\n		for (let n of this._$AV) n !== void 0 && (n.strings === void 0 ? n._$AI(e[t]) : (n._$AI(e, n, t), t += n.strings.length - 2)), t++;\n	}\n}, G = class e {\n	get _$AU() {\n		return this._$AM?._$AU ?? this._$Cv;\n	}\n	constructor(e, t, n, r) {\n		this.type = 2, this._$AH = V, this._$AN = void 0, this._$AA = e, this._$AB = t, this._$AM = n, this.options = r, this._$Cv = r?.isConnected ?? !0;\n	}\n	get parentNode() {\n		let e = this._$AA.parentNode, t = this._$AM;\n		return t !== void 0 && e?.nodeType === 11 && (e = t.parentNode), e;\n	}\n	get startNode() {\n		return this._$AA;\n	}\n	get endNode() {\n		return this._$AB;\n	}\n	_$AI(e, t = this) {\n		e = W(this, e, t), A(e) ? e === V || e == null || e === "" ? (this._$AH !== V && this._$AR(), this._$AH = V) : e !== this._$AH && e !== B && this._(e) : e._$litType$ === void 0 ? e.nodeType === void 0 ? M(e) ? this.k(e) : this._(e) : this.T(e) : this.$(e);\n	}\n	O(e) {\n		return this._$AA.parentNode.insertBefore(e, this._$AB);\n	}\n	T(e) {\n		this._$AH !== e && (this._$AR(), this._$AH = this.O(e));\n	}\n	_(e) {\n		this._$AH !== V && A(this._$AH) ? this._$AA.nextSibling.data = e : this.T(O.createTextNode(e)), this._$AH = e;\n	}\n	$(e) {\n		let { values: t, _$litType$: n } = e, r = typeof n == "number" ? this._$AC(e) : (n.el === void 0 && (n.el = U.createElement(Se(n.h, n.h[0]), this.options)), n);\n		if (this._$AH?._$AD === r) this._$AH.p(t);\n		else {\n			let e = new we(r, this), n = e.u(this.options);\n			e.p(t), this.T(n), this._$AH = e;\n		}\n	}\n	_$AC(e) {\n		let t = xe.get(e.strings);\n		return t === void 0 && xe.set(e.strings, t = new U(e)), t;\n	}\n	k(t) {\n		j(this._$AH) || (this._$AH = [], this._$AR());\n		let n = this._$AH, r, i = 0;\n		for (let a of t) i === n.length ? n.push(r = new e(this.O(k()), this.O(k()), this, this.options)) : r = n[i], r._$AI(a), i++;\n		i < n.length && (this._$AR(r && r._$AB.nextSibling, i), n.length = i);\n	}\n	_$AR(e = this._$AA.nextSibling, t) {\n		for (this._$AP?.(!1, !0, t); e !== this._$AB;) {\n			let t = _e(e).nextSibling;\n			_e(e).remove(), e = t;\n		}\n	}\n	setConnected(e) {\n		this._$AM === void 0 && (this._$Cv = e, this._$AP?.(e));\n	}\n}, K = class {\n	get tagName() {\n		return this.element.tagName;\n	}\n	get _$AU() {\n		return this._$AM._$AU;\n	}\n	constructor(e, t, n, r, i) {\n		this.type = 1, this._$AH = V, this._$AN = void 0, this.element = e, this.name = t, this._$AM = r, this.options = i, n.length > 2 || n[0] !== "" || n[1] !== "" ? (this._$AH = Array(n.length - 1).fill(/* @__PURE__ */ new String()), this.strings = n) : this._$AH = V;\n	}\n	_$AI(e, t = this, n, r) {\n		let i = this.strings, a = !1;\n		if (i === void 0) e = W(this, e, t, 0), a = !A(e) || e !== this._$AH && e !== B, a && (this._$AH = e);\n		else {\n			let r = e, o, s;\n			for (e = i[0], o = 0; o < i.length - 1; o++) s = W(this, r[n + o], t, o), s === B && (s = this._$AH[o]), a ||= !A(s) || s !== this._$AH[o], s === V ? e = V : e !== V && (e += (s ?? "") + i[o + 1]), this._$AH[o] = s;\n		}\n		a && !r && this.j(e);\n	}\n	j(e) {\n		e === V ? this.element.removeAttribute(this.name) : this.element.setAttribute(this.name, e ?? "");\n	}\n}, Te = class extends K {\n	constructor() {\n		super(...arguments), this.type = 3;\n	}\n	j(e) {\n		this.element[this.name] = e === V ? void 0 : e;\n	}\n}, Ee = class extends K {\n	constructor() {\n		super(...arguments), this.type = 4;\n	}\n	j(e) {\n		this.element.toggleAttribute(this.name, !!e && e !== V);\n	}\n}, q = class extends K {\n	constructor(e, t, n, r, i) {\n		super(e, t, n, r, i), this.type = 5;\n	}\n	_$AI(e, t = this) {\n		if ((e = W(this, e, t, 0) ?? V) === B) return;\n		let n = this._$AH, r = e === V && n !== V || e.capture !== n.capture || e.once !== n.once || e.passive !== n.passive, i = e !== V && (n === V || r);\n		r && this.element.removeEventListener(this.name, this, n), i && this.element.addEventListener(this.name, this, e), this._$AH = e;\n	}\n	handleEvent(e) {\n		typeof this._$AH == "function" ? this._$AH.call(this.options?.host ?? this.element, e) : this._$AH.handleEvent(e);\n	}\n}, De = class {\n	constructor(e, t, n) {\n		this.element = e, this.type = 6, this._$AN = void 0, this._$AM = t, this.options = n;\n	}\n	get _$AU() {\n		return this._$AM._$AU;\n	}\n	_$AI(e) {\n		W(this, e);\n	}\n}, Oe = {\n	M: T,\n	P: E,\n	A: D,\n	C: 1,\n	L: Ce,\n	R: we,\n	D: M,\n	V: W,\n	I: G,\n	H: K,\n	N: Ee,\n	U: q,\n	B: Te,\n	F: De\n}, ke = S.litHtmlPolyfillSupport;\nke?.(U, G), (S.litHtmlVersions ??= []).push("3.3.3");\nvar Ae = (e, t, n) => {\n	let r = n?.renderBefore ?? t, i = r._$litPart$;\n	if (i === void 0) {\n		let e = n?.renderBefore ?? null;\n		r._$litPart$ = i = new G(t.insertBefore(k(), e), e, void 0, n ?? {});\n	}\n	return i._$AI(e), i;\n}, J = globalThis, Y = class extends x {\n	constructor() {\n		super(...arguments), this.renderOptions = { host: this }, this._$Do = void 0;\n	}\n	createRenderRoot() {\n		let e = super.createRenderRoot();\n		return this.renderOptions.renderBefore ??= e.firstChild, e;\n	}\n	update(e) {\n		let t = this.render();\n		this.hasUpdated || (this.renderOptions.isConnected = this.isConnected), super.update(e), this._$Do = Ae(t, this.renderRoot, this.renderOptions);\n	}\n	connectedCallback() {\n		super.connectedCallback(), this._$Do?.setConnected(!0);\n	}\n	disconnectedCallback() {\n		super.disconnectedCallback(), this._$Do?.setConnected(!1);\n	}\n	render() {\n		return B;\n	}\n};\nY._$litElement$ = !0, Y.finalized = !0, J.litElementHydrateSupport?.({ LitElement: Y });\nvar je = J.litElementPolyfillSupport;\nje?.({ LitElement: Y }), (J.litElementVersions ??= []).push("4.2.2");\n// ../../node_modules/.pnpm/lit-html@3.3.3/node_modules/lit-html/directive.js\nvar X = {\n	ATTRIBUTE: 1,\n	CHILD: 2,\n	PROPERTY: 3,\n	BOOLEAN_ATTRIBUTE: 4,\n	EVENT: 5,\n	ELEMENT: 6\n}, Me = (e) => (...t) => ({\n	_$litDirective$: e,\n	values: t\n}), Ne = class {\n	constructor(e) {}\n	get _$AU() {\n		return this._$AM._$AU;\n	}\n	_$AT(e, t, n) {\n		this._$Ct = e, this._$AM = t, this._$Ci = n;\n	}\n	_$AS(e, t) {\n		return this.update(e, t);\n	}\n	update(e, t) {\n		return this.render(...t);\n	}\n}, { I: Pe } = Oe, Fe = (e) => e.strings === void 0, Ie = {}, Le = (e, t = Ie) => e._$AH = t, Re = Me(class extends Ne {\n	constructor(e) {\n		if (super(e), e.type !== X.PROPERTY && e.type !== X.ATTRIBUTE && e.type !== X.BOOLEAN_ATTRIBUTE) throw Error("The `live` directive is not allowed on child or event bindings");\n		if (!Fe(e)) throw Error("`live` bindings can only contain a single expression");\n	}\n	render(e) {\n		return e;\n	}\n	update(e, [t]) {\n		if (t === B || t === V) return t;\n		let n = e.element, r = e.name;\n		if (e.type === X.PROPERTY) {\n			if (t === n[r]) return B;\n		} else if (e.type === X.BOOLEAN_ATTRIBUTE) {\n			if (!!t === n.hasAttribute(r)) return B;\n		} else if (e.type === X.ATTRIBUTE && n.getAttribute(r) === t + "") return B;\n		return Le(e), t;\n	}\n}), ze = [\n	"#c4a7ff",\n	"#7ee0c8",\n	"#f4d35e",\n	"#8ab4f8",\n	"#f28b82",\n	"#a8dab5",\n	"#fdcfe8",\n	"#fbbc04"\n], Be = ze.map((e, t) => `.avc-${String(t)} { background:${e}; }`).join("\\n"), Ve = "\\n:host, :root { --run:#d97757; --near:#3fb9a0; --amber:#e2a03f; --green:#3fb950; --red:#f85149;\\n  --bg:#1e1e1e; --txt:#cccccc; --dim:#8a8a8a; --hi:#e8e8e8; --card:#252526; --line:#333; --link:#6cb6ff;\\n  --btn:#333; --btn-txt:#ddd; --pri:#0e639c; --pri-txt:#fff; --step:#7aa7c7; --mono:Menlo, Consolas, monospace; }\\n@media (prefers-color-scheme: light) {\\n  :host, :root { --bg:#ffffff; --txt:#3b3b3b; --dim:#6b6b6b; --hi:#1f1f1f; --card:#f3f3f3; --line:#d4d4d4; --link:#0b61c4;\\n    --btn:#e4e4e4; --btn-txt:#222; --pri:#0e639c; --pri-txt:#fff; --step:#2c6c95; }\\n}\\n", He = `${Ve}\n* { box-sizing:border-box; }\nbody { margin:0; background:var(--bg); color:var(--txt); font:14px/1.5 -apple-system, "Segoe UI", sans-serif; }\n`, Ue = `${Ve}\n:host { display:block; max-width:720px; margin:0 auto; padding:16px; }\n.banner { border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin-bottom:12px; color:var(--dim); }\n.banner.lost { border-color:var(--red); color:var(--red); }\n.card { border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin-bottom:12px; background:var(--card); }\n.card.ask { border-color:var(--amber); }\n.head { display:flex; align-items:center; gap:8px; min-width:0; }\n.name { color:var(--hi); font-weight:600; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }\n.state { margin-left:auto; font-size:12px; border:1px solid var(--line); border-radius:10px; padding:0 8px; white-space:nowrap; }\n.state.running { color:var(--run); } .state.near { color:var(--near); } .state.needs-you { color:var(--amber); }\n.state.shipped { color:var(--green); } .state.failed { color:var(--red); } .state.quiet { color:var(--dim); }\n.meta { color:var(--dim); font-size:12px; margin:2px 0 8px; }\n.av { width:20px; height:20px; border-radius:4px; display:inline-flex; align-items:center; justify-content:center; flex:none; font-size:12px; font-weight:700; color:#111; background:#aaa; }\n.av.emoji { background:none; font-size:15px; }\n${Be}\n.now { font-family:var(--mono); font-size:13px; color:var(--step); margin:4px 0; word-break:break-word; }\n.steps { margin:6px 0 0; padding:0; list-style:none; font-family:var(--mono); font-size:12px; color:var(--dim); }\n.steps li::before { content:"\u2022 "; }\n.tasks { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:12px; color:var(--dim); }\nprogress { width:140px; height:6px; accent-color:var(--run); }\n.link, a { color:var(--link); }\nh2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); margin:16px 0 6px; }\n.sub { display:flex; align-items:center; gap:8px; padding:4px 0; border-top:1px solid var(--line); min-width:0; }\n.sub .sn { color:var(--hi); white-space:nowrap; }\n.sub .ss { font-family:var(--mono); font-size:12px; color:var(--step); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }\n.q { color:var(--hi); font-weight:600; margin:0 0 4px; }\n.detail { font-family:var(--mono); font-size:12px; white-space:pre-wrap; word-break:break-all; margin:4px 0 8px; max-height:200px; overflow:auto; }\n.acts { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }\nbutton { font:inherit; font-size:13px; background:var(--btn); color:var(--btn-txt); border:1px solid var(--line); border-radius:4px; padding:4px 12px; cursor:pointer; }\nbutton.pri { background:var(--pri); color:var(--pri-txt); border-color:transparent; }\nbutton:disabled { opacity:.5; cursor:default; }\ntextarea { width:100%; min-height:64px; font:inherit; background:var(--bg); color:var(--txt); border:1px solid var(--line); border-radius:4px; padding:6px; }\n.empty { color:var(--dim); text-align:center; padding:24px 0; }\n`, We = {\n	running: "Running",\n	near: "Near done",\n	"needs-you": "Needs you",\n	quiet: "Quiet",\n	shipped: "Shipped",\n	failed: "Failed"\n};\nfunction Ge(e) {\n	try {\n		let { protocol: t } = new URL(e);\n		return t === "http:" || t === "https:" ? e : void 0;\n	} catch {\n		return;\n	}\n}\nvar Ke = class extends Y {\n	static styles = ie`${g(Ue)}`;\n	post = () => void 0;\n	message = null;\n	lostConnection = "live";\n	rejecting = !1;\n	reason = "";\n	answerText = "";\n	get connection() {\n		return this.lostConnection;\n	}\n	set connection(e) {\n		this.lostConnection = e, this.requestUpdate();\n	}\n	receive(e) {\n		let t = te(e);\n		t !== null && (t.ask?.id !== this.message?.ask?.id && (this.rejecting = !1, this.reason = "", this.answerText = ""), this.message = t, this.requestUpdate());\n	}\n	render() {\n		let e = this.message;\n		return z`${this.banner()}${e === null ? V : e.session === null ? z`<div class="empty">This session is no longer tracked.</div>` : this.body(e, e.session)}`;\n	}\n	banner() {\n		return this.lostConnection === "lost" ? z`<div class="banner lost">Herd restarted. Open the monitor again from Herd.</div>` : this.lostConnection === "retrying" ? z`<div class="banner">Reconnecting\u2026</div>` : V;\n	}\n	body(e, t) {\n		return z`\n      ${e.ask === null ? V : this.askCard(e.ask)}\n      ${this.sessionCard(e, t)}\n      ${e.subagents.length === 0 ? V : z`<h2>Subagents</h2><div class="card">${e.subagents.map((e) => this.subagent(e))}</div>`}`;\n	}\n	avatar(e) {\n		let t = c(e);\n		if (t.kind === "emoji") return z`<span class="av emoji">${t.emoji}</span>`;\n		let n = ze.findIndex((e) => e === t.colour);\n		return z`<span class=${n < 0 ? "av" : `av avc-${String(n)}`}>${t.letter}</span>`;\n	}\n	sessionCard(e, n) {\n		let r = t(n, e.nowMs), i = n.tasks;\n		return z`<div class="card">\n      <div class="head">${this.avatar(n)}<span class="name">${n.name}</span><span class="state ${r}">${We[r]}</span></div>\n      <div class="meta">${n.repo.name} \xB7 ${n.place.name} \xB7 ${l((n.endedAt ?? e.nowMs) - n.startedAt)} \xB7 ${String(n.toolCalls)} tool calls${n.errors > 0 ? z` \xB7 ${String(n.errors)} errors` : V}</div>\n      ${n.currentStep === void 0 ? V : z`<div class="now">${n.currentStep}</div>`}\n      ${n.question === void 0 ? V : z`<div class="q">${n.question}</div>${e.ask === null ? z`<div class="meta">Answer it in the terminal or VS Code.</div>` : V}`}\n      ${i === void 0 || i.total === 0 ? V : z`<div class="tasks"><progress max=${i.total} value=${i.done}></progress><span>${String(i.done)}/${String(i.total)} tasks</span></div>`}\n      ${n.recentSteps.length === 0 ? V : z`<ul class="steps">${n.recentSteps.map((e) => z`<li>${e}</li>`)}</ul>`}\n      ${n.monitorUrl === void 0 ? V : z`<p><a href=${n.monitorUrl} target="_blank" rel="noopener noreferrer">Task page on claude.ai \u2197</a></p>`}\n    </div>`;\n	}\n	subagent(e) {\n		return z`<div class="sub">${this.avatar(e)}<span class="sn">${e.name}</span><span class="ss">${e.currentStep ?? ""}</span></div>`;\n	}\n	get live() {\n		return this.lostConnection === "live";\n	}\n	send(e, t) {\n		this.post({\n			type: "ask-answer",\n			askId: e.id,\n			answer: t\n		});\n	}\n	askCard(e) {\n		let t = e.spec;\n		return z`<div class="card ask">\n      <p class="q">${t.question}</p>\n      ${t.detail === void 0 ? V : z`<pre class="detail">${t.detail}</pre>`}\n      ${t.kind === "choice" ? z`<div class="acts">${t.options.map((t) => z`<button ?disabled=${!this.live} @click=${() => {\n			this.send(e, {\n				kind: "choice",\n				choice: t\n			});\n		}}>${t}</button>`)}</div>` : V}\n      ${t.kind === "approval" ? this.approval(e, t.link) : V}\n      ${t.kind === "text" ? this.textAnswer(e) : V}\n    </div>`;\n	}\n	approval(e, t) {\n		let n = t === void 0 ? void 0 : Ge(t);\n		return z`\n      ${t === void 0 ? V : n === void 0 ? z`<p>${t}</p>` : z`<p><a href=${n} target="_blank" rel="noopener noreferrer">${t}</a></p>`}\n      ${this.rejecting ? z`<textarea aria-label="Reason" maxlength=${u} placeholder="Reason (optional)" .value=${Re(this.reason)} @input=${(e) => {\n			e.target instanceof HTMLTextAreaElement && (this.reason = e.target.value);\n		}}></textarea>\n          <div class="acts"><button class="pri" ?disabled=${!this.live} @click=${() => {\n			this.send(e, {\n				kind: "approval",\n				decision: "reject",\n				reason: this.reason\n			});\n		}}>Send</button><button @click=${() => {\n			this.rejecting = !1, this.requestUpdate();\n		}}>Cancel</button></div>` : z`<div class="acts"><button class="pri" ?disabled=${!this.live} @click=${() => {\n			this.send(e, {\n				kind: "approval",\n				decision: "approve"\n			});\n		}}>Approve</button><button @click=${() => {\n			this.rejecting = !0, this.requestUpdate();\n		}}>Reject</button></div>`}`;\n	}\n	textAnswer(e) {\n		return z`<textarea aria-label="Answer" maxlength=${u} .value=${Re(this.answerText)} @input=${(e) => {\n			e.target instanceof HTMLTextAreaElement && (this.answerText = e.target.value, this.requestUpdate());\n		}}></textarea>\n      <div class="acts"><button class="pri" ?disabled=${!this.live || this.answerText.trim() === ""} @click=${() => {\n			this.send(e, {\n				kind: "text",\n				text: this.answerText\n			});\n		}}>Send</button></div>`;\n	}\n};\ncustomElements.get("session-page") || customElements.define("session-page", Ke);\n// src/main.ts\nvar qe = 1e3, Je = 1e4, Ye = new CSSStyleSheet();\nYe.replaceSync(He), document.adoptedStyleSheets = [...document.adoptedStyleSheets, Ye];\nvar Z = new Ke();\ndocument.body.append(Z);\nvar Q = null, $ = null;\nZ.post = (e) => {\n	Q?.readyState === WebSocket.OPEN && Q.send(JSON.stringify(e));\n};\nfunction Xe() {\n	let e = new WebSocket(`ws://${location.host}${location.pathname}/ws`);\n	Q = e, e.addEventListener("open", () => {\n		$ = null, Z.connection = "live";\n	}), e.addEventListener("message", (e) => {\n		if (typeof e.data == "string") try {\n			Z.receive(JSON.parse(e.data));\n		} catch {}\n	}), e.addEventListener("close", () => {\n		let e = Date.now();\n		$ ??= e, Z.connection = e - $ >= Je ? "lost" : "retrying", setTimeout(Xe, qe);\n	});\n}\nXe();\n';
 
 // src/discovery.ts
 var import_node_fs = require("node:fs");
@@ -4788,7 +5020,8 @@ function loadHistory(home, log) {
 }
 function forDisk(agent) {
   const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, ...kept } = agent;
-  return { ...kept, recentSteps: [], activity: [] };
+  const taskList = kept.taskList?.map(({ subject: _s, note: _n, blockedReason: _b, ...row }) => row);
+  return { ...kept, ...taskList === void 0 ? {} : { taskList }, recentSteps: [], activity: [] };
 }
 function saveHistory(home, history) {
   saveVersioned(home, SPEC, { history: history.slice(0, LIMIT).map(forDisk) });
@@ -4874,6 +5107,8 @@ var RACE_CHECK_MS = 300;
 var KEEP_DAYS = 400;
 var SETUP_PARTS = ["extension", "reporter", "mod", "legacy"];
 var MAX_BODY = 1024 * 1024;
+var MAX_NOTE = 200;
+var GIT_EVERY_MS = 6e4;
 var MAX_CLIENT_MESSAGE = 64 * 1024;
 async function otherServiceAlive(info, ownPort) {
   if (info.port === ownPort) return false;
@@ -4915,6 +5150,10 @@ function parseJson(text2) {
   } catch {
     return null;
   }
+}
+function parseTaskState(value) {
+  if (value === "skipped") return value;
+  return TASK_STATES.find((state) => state === value) ?? null;
 }
 function send(res, status, body) {
   if (body === void 0) {
@@ -5033,13 +5272,29 @@ async function startServer(options) {
     }
     broadcast({ type: "state", state, pages: pagesOf(state) });
     pages.push();
+    for (const sessionId of [...gitRanAt.keys()]) {
+      if (state.agents[sessionId] === void 0) gitRanAt.delete(sessionId);
+    }
     for (const [sessionId, held] of [...asks]) {
       if (state.agents[sessionId] === void 0) held.finish({ error: "herd unavailable" });
     }
   };
+  const gitRanAt = /* @__PURE__ */ new Map();
+  const refreshCommits = (sessionId, stepBefore) => {
+    const agent = state.agents[sessionId];
+    if (agent === void 0 || agent.currentStep === stepBefore) return;
+    const at = now();
+    const last = gitRanAt.get(sessionId);
+    if (last !== void 0 && at - last < GIT_EVERY_MS) return;
+    gitRanAt.set(sessionId, at);
+    const commits = countBranchCommits(agent.place.path, options.gitRun);
+    if (commits !== null) update(applyCommits(state, sessionId, commits));
+  };
   const emit = (event) => {
     countUsage(event);
+    const stepBefore = state.agents[event.sessionId]?.currentStep;
     update(applyHookEvent(state, event, now(), resolve));
+    refreshCommits(event.sessionId, stepBefore);
   };
   const authorized = (req) => {
     const header = req.headers["x-herd-token"];
@@ -5137,6 +5392,25 @@ async function startServer(options) {
           return;
         }
         const next = applyMonitorLink(state, sessionId, url);
+        if (next === null) {
+          send(res, 404);
+          return;
+        }
+        update(next);
+        send(res, 204);
+        return;
+      }
+      if (route === "/task-state") {
+        const raw = parseJson(body);
+        const sessionId = isRecord(raw) ? raw["sessionId"] : void 0;
+        const taskId = isRecord(raw) ? raw["taskId"] : void 0;
+        const taskState2 = isRecord(raw) ? parseTaskState(raw["state"]) : null;
+        const note = isRecord(raw) ? raw["note"] : void 0;
+        if (typeof sessionId !== "string" || sessionId === "" || typeof taskId !== "string" || taskId === "" || taskState2 === null || note !== void 0 && typeof note !== "string") {
+          send(res, 400);
+          return;
+        }
+        const next = applyTaskReport(state, sessionId, taskId, taskState2, note?.slice(0, MAX_NOTE), now());
         if (next === null) {
           send(res, 404);
           return;
