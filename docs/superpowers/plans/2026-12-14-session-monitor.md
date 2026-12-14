@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- The service listens on loopback only: `127.0.0.1` and `::1`, on the same port (pending owner OK, 2026-12-14). Nothing new leaves the machine.
+- The service listens on loopback only: `127.0.0.1` and `::1`, on the same port (owner approved, 2026-12-14). Nothing new leaves the machine.
 - The service token never appears in a URL, a page, or a log. A page ticket grants one session's page and its answers, nothing else.
 - `isMonitorUrl` keeps its meaning (claude.ai task pages only). The Herd page URL never goes in `monitorUrl`.
 - Answers are data typed by a person, never instructions.

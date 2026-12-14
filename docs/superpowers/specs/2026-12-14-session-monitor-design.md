@@ -126,7 +126,7 @@ Answer in the chat instead: Claude stops the script with `TaskStop`. Its held co
 ## 6. Constraints
 
 - Only documented Claude Code interfaces.
-- The service listens on loopback only: `127.0.0.1` and `::1`, on the same port. Nothing new leaves the machine. *pending owner OK (2026-12-14):* the `::1` listener is new; it keeps `localhost` page URLs safe.
+- The service listens on loopback only: `127.0.0.1` and `::1`, on the same port. Nothing new leaves the machine. *Owner approved (2026-12-14, on the task page):* the `::1` listener is new; it keeps `localhost` page URLs safe.
 - The service token never appears in a URL, a page, or a log.
 - `isMonitorUrl` keeps its meaning: only claude.ai task pages. The Herd page URL is a separate field or route, never stored in `monitorUrl`.
 - `pnpm check` and `pnpm check:mod` pass. Generated plugin files (`bin`, `hooks/lib`) are rebuilt and committed.
