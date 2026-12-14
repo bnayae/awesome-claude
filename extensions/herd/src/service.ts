@@ -20,6 +20,7 @@ export class HerdConnection implements vscode.Disposable {
   readonly onMessage = this.messages.event;
   private pagesNow: Readonly<Record<string, string>> = {};
   private connectedNow = false;
+  private starting = false;
   private daysNow: Readonly<Record<DayKey, DayStats>> = {};
 
   /**
@@ -63,8 +64,43 @@ export class HerdConnection implements vscode.Disposable {
     return this.latest?.setup ?? null;
   }
 
+  /**
+   * Connects now when not connected (a pending retry does not wait its turn), and resolves true once
+   * connected, or with the current answer after `timeoutMs`.
+   */
+  whenConnected(timeoutMs: number): Promise<boolean> {
+    if (this.connectedNow) return Promise.resolve(true);
+    if (this.disposed) return Promise.resolve(false);
+    if (this.client === undefined) {
+      clearTimeout(this.retryTimer);
+      void this.start();
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        sub.dispose();
+        resolve(this.connectedNow);
+      }, timeoutMs);
+      const sub = this.changed.event(() => {
+        if (!this.connectedNow) return;
+        clearTimeout(timer);
+        sub.dispose();
+        resolve(true);
+      });
+    });
+  }
+
   async start(): Promise<void> {
-    if (this.disposed) return;
+    // One start at a time: a retry and a "connect now" must not open two connections.
+    if (this.disposed || this.starting || this.client !== undefined) return;
+    this.starting = true;
+    try {
+      await this.connectOnce();
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  private async connectOnce(): Promise<void> {
     const home = herdHome(process.env);
     try {
       const info = await ensureService(home, this.serviceScript);

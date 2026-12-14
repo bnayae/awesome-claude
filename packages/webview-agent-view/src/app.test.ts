@@ -292,13 +292,14 @@ describe('Open ▾ menu', () => {
     const mon = q('.menu [data-mi=monitor]');
     expect(mon instanceof HTMLButtonElement && mon.disabled).toBe(false);
   });
-  test('Monitor is disabled only while the service is not connected', async () => {
+  test('Monitor stays enabled while the service is not connected: the host starts it', async () => {
     await show(stateMsg(herd([agent('m')]), { extras: extras('m'), connected: false }));
     click('.rib[data-id="m"] [data-act=menu]');
     await view.updateComplete;
     const mon = q('.menu [data-mi=monitor]');
-    expect(mon instanceof HTMLButtonElement && mon.disabled).toBe(true);
-    expect(mon?.getAttribute('title')).toBe('Herd service is not running');
+    expect(mon instanceof HTMLButtonElement && mon.disabled).toBe(false);
+    click('.menu [data-mi=monitor]');
+    expect(sent.at(-1)).toEqual({ type: 'open-monitor', agentId: 'm' });
   });
   test('a row button does not expand the ribbon', async () => {
     await show(stateMsg(herd([agent('m')]), { extras: extras('m') }));

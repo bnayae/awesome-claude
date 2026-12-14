@@ -535,7 +535,7 @@ export class AgentView extends LitElement {
     return html`<div class="menu" role="menu">
       ${item('chat', MENU_ICONS.chat, 'Open chat', () => { this.post({ type: 'open-chat', sessionId: a.sessionId }); }, !canChat, canChat ? 'Open chat: the Claude Code chat for this session' : 'This session cannot be opened from here')}
       ${openers.map((o) => item(`opener:${o.id}`, o.id === 'herd.terminal' ? MENU_ICONS.terminal : MENU_ICONS.open, `Open in ${o.label}`, () => { this.post({ type: 'open-with', agentId: a.id, openerId: o.id }); }))}
-      ${item('monitor', MENU_ICONS.monitor, 'Monitor in browser', () => { this.post({ type: 'open-monitor', agentId: a.id }); }, !this.connected, this.connected ? 'Monitor in browser' : 'Herd service is not running')}
+      ${item('monitor', MENU_ICONS.monitor, 'Monitor in browser', () => { this.post({ type: 'open-monitor', agentId: a.id }); })}
       ${others.length === 0 ? nothing : html`<hr />${others.map((x) => html`<button role="menuitem" class="mi ${x.danger ? 'dng' : ''}" data-action=${x.id} @click=${(e: Event) => { e.stopPropagation(); this.menuId = undefined; this.post({ type: 'action', agentId: a.id, actionId: x.id }); this.requestUpdate(); }}>${x.label}</button>`)}`}
     </div>`;
   }

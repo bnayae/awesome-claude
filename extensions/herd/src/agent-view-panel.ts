@@ -5,7 +5,7 @@ import { parseArchived, parseViewMessage, type HostMessage, type KeyAction } fro
 import { archive, restore, type Archived } from './archive-store.js';
 import * as vscode from 'vscode';
 import { HostQueue } from './host-queue.js';
-import { pageUrlToOpen } from './monitor-open.js';
+import { openMonitor } from './monitor-open.js';
 import type { HerdCore } from './core.js';
 import { installCommandLines, readSetup, runInstall, runLegacyRemove } from './setup.js';
 import { legacyRemoveLines } from './setup-lines.js';
@@ -244,10 +244,22 @@ export class AgentView implements vscode.Disposable {
     this.pushState();
   }
 
-  /** The page URL comes from this window's own service connection, never from the webview message, and is checked again. */
+  /**
+   * The page URL comes from this window's own service connection, never from the webview message, and
+   * is checked again. A service that is down is started first, as the window does at activation.
+   */
   private openMonitor(agentId: string): void {
-    const url = pageUrlToOpen(this.deps.core.viewState(), this.deps.core.connection.pages, agentId);
-    if (url !== null) void vscode.env.openExternal(vscode.Uri.parse(url));
+    const connection = this.deps.core.connection;
+    void openMonitor(
+      {
+        connect: (ms) => connection.whenConnected(ms),
+        state: () => this.deps.core.viewState(),
+        pages: () => connection.pages,
+        open: (url) => { void vscode.env.openExternal(vscode.Uri.parse(url)); },
+        warn: (text) => { void vscode.window.showWarningMessage(text); },
+      },
+      agentId,
+    );
   }
 
   private onViewMessage(json: unknown): void {
