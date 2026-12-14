@@ -35,5 +35,5 @@ export function cookieTicket(cookieHeader: string | undefined): string | null {
 }
 
 export function pageUrl(port: number, sessionId: string, ticket: string): string {
-  return `http://127.0.0.1:${String(port)}/m/${encodeURIComponent(sessionId)}?t=${ticket}`;
+  return `http://localhost:${String(port)}/m/${encodeURIComponent(sessionId)}?t=${ticket}`;
 }

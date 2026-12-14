@@ -4590,7 +4590,7 @@ function cookieTicket(cookieHeader) {
   return null;
 }
 function pageUrl(port, sessionId, ticket) {
-  return `http://127.0.0.1:${String(port)}/m/${encodeURIComponent(sessionId)}?t=${ticket}`;
+  return `http://localhost:${String(port)}/m/${encodeURIComponent(sessionId)}?t=${ticket}`;
 }
 
 // src/ws-text.ts

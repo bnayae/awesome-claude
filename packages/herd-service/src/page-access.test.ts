@@ -46,7 +46,7 @@ test('cookieTicket reads herd_page', () => {
 });
 
 test('pageUrl encodes the session id', () => {
-  expect(pageUrl(4000, 's 1', 'tt')).toBe('http://127.0.0.1:4000/m/s%201?t=tt');
+  expect(pageUrl(4000, 's 1', 'tt')).toBe('http://localhost:4000/m/s%201?t=tt');
 });
 
 test('SESSION_ID guards path parts', () => {

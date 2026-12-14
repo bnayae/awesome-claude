@@ -7,7 +7,7 @@ const base = { repo: { name: 'api', root: '/r' }, place: { kind: 'branch', name:
 const session: Agent = { ...base, id: 's1', kind: 'session', sessionId: 's1', name: 'x' };
 const sub: Agent = { ...base, id: 's1:sub', kind: 'subagent', sessionId: 's1', name: 'sub' };
 const state: HerdState = { ...EMPTY_HERD, agents: { s1: session, 's1:sub': sub } };
-const page = (id: string, port = 4000) => `http://127.0.0.1:${String(port)}/m/${id}?t=${TOKEN}`;
+const page = (id: string, port = 4000) => `http://localhost:${String(port)}/m/${id}?t=${TOKEN}`;
 
 test('opens the session page for a session', () => {
   expect(pageUrlToOpen(state, { s1: page('s1') }, 's1')).toBe(page('s1'));
@@ -18,15 +18,16 @@ test('a subagent row opens its session page', () => {
 });
 
 test('returns the parsed form that was checked, not the raw string', () => {
-  expect(pageUrlToOpen(state, { s1: `HTTP://127.0.0.1:4000/m/s1?t=${TOKEN}` }, 's1')).toBe(page('s1'));
+  expect(pageUrlToOpen(state, { s1: `HTTP://localhost:4000/m/s1?t=${TOKEN}` }, 's1')).toBe(page('s1'));
 });
 
 test.each([
   ['https://evil.test/m/s1', 'wrong host and scheme'],
-  [`https://127.0.0.1:4000/m/s1?t=${TOKEN}`, 'https'],
-  [`http://localhost:4000/m/s1?t=${TOKEN}`, 'other loopback name'],
-  [`http://user@127.0.0.1:4000/m/s1?t=${TOKEN}`, 'credentials'],
-  [`http://127.0.0.1:1/m/s2?t=${TOKEN}`, 'another session page'],
+  [`https://localhost:4000/m/s1?t=${TOKEN}`, 'https'],
+  [`http://127.0.0.1:4000/m/s1?t=${TOKEN}`, 'other loopback name'],
+  [`http://evil.test:4000/m/s1?t=${TOKEN}`, 'other host'],
+  [`http://user@localhost:4000/m/s1?t=${TOKEN}`, 'credentials'],
+  [`http://localhost:1/m/s2?t=${TOKEN}`, 'another session page'],
   ['javascript:alert(1)', 'not http'],
 ])('refuses %s (%s)', (u) => {
   expect(pageUrlToOpen(state, { s1: u }, 's1')).toBeNull();

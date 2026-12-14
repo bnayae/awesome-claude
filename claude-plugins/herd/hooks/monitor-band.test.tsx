@@ -7,7 +7,7 @@ const BAND = {
 } as const
 
 const URL_ = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17'
-const PAGE = 'http://127.0.0.1:4821/m/me?t=' + 'a'.repeat(64)
+const PAGE = 'http://localhost:4821/m/me?t=' + 'a'.repeat(64)
 const snapshot = (agent: Record<string, unknown> | null, pages: Record<string, string> = {}) => JSON.stringify({
   protocol: 3, pages, setup: null, days: {},
   state: { agents: agent === null ? {} : { me: { id: 'me', kind: 'session', sessionId: 'me', name: 'me', ...agent } }, history: [], today: { day: '1970-01-01', shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} },
@@ -16,11 +16,9 @@ function stateFrom(values: Record<string, unknown>) {
   return (_: unknown, e: { key: string }) => ({ value: { value: values[e.key], version: e.key in values ? 1 : 0 } })
 }
 
-// Desktop and VS Code draw only https (or http://localhost) as a link, so there the engine shows the
-// 127.0.0.1 page as plain text. Only the terminal makes a link of it.
-function expectPageLink(link: { props: { href?: unknown } } | undefined | null, surface: string) {
-  if (surface === 'terminal') expect(link?.props.href).toBe(PAGE)
-  else expect(link).toBeFalsy()
+// Every surface makes a link of it: Desktop and VS Code draw http://localhost as a link.
+function expectPageLink(link: { props: { href?: unknown } } | undefined | null) {
+  expect(link?.props.href).toBe(PAGE)
 }
 
 for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
@@ -30,7 +28,7 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
     expect(await ui.find({ type: 'Text', text: 'Task monitor' })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: '3/5 tasks' })).toBeTruthy()
-    expectPageLink(await ui.find({ type: 'Link' }), surface)
+    expectPageLink(await ui.find({ type: 'Link' }))
     // Nothing waits, so no "waiting for you".
     expect(await ui.find({ type: 'Text', text: /waiting for you/ })).toBeFalsy()
     await ui.unmount()
@@ -44,9 +42,8 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     expect(await ui.find({ type: 'Text', text: 'Edit: a.ts' })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /tasks/ })).toBeFalsy()
     const link = await ui.find({ type: 'Link' })
-    expectPageLink(link, surface)
-    if (surface === 'terminal') expect(link?.props.label).toBe('Open monitor ↗')
-    else expect(await ui.find({ type: 'Text', text: 'Open monitor ↗' })).toBeTruthy()
+    expectPageLink(link)
+    expect(link?.props.label).toBe('Open monitor ↗')
     await ui.unmount()
   })
 
@@ -59,14 +56,15 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
   })
 }
 
-const OTHER = 'http://127.0.0.1:4821/m/other?t=' + 'a'.repeat(64)
+const OTHER = 'http://localhost:4821/m/other?t=' + 'a'.repeat(64)
 const NO_ROW = [
   ['no agent', null, {}],
   ['no page entry', {}, {}],
   ['page of another session', {}, { other: OTHER }],
   ['page entry holding another session path', {}, { me: OTHER }],
   ['remote host', {}, { me: 'http://example.com/m/me?t=x' }],
-  ['https page', {}, { me: 'https://127.0.0.1:4821/m/me?t=x' }],
+  ['numeric loopback host', {}, { me: 'http://127.0.0.1:4821/m/me?t=x' }],
+  ['https page', {}, { me: 'https://localhost:4821/m/me?t=x' }],
   ['script page', {}, { me: 'javascript:alert(1)' }],
   ['not a url', {}, { me: 'nope' }],
 ] as const

@@ -570,7 +570,7 @@ describe('ask and page URLs (session monitor)', () => {
   test('the snapshot has a page URL per session', async () => {
     const info = await start1();
     const body = await snapshot(info);
-    expect(body.pages?.['s1']).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/m\/s1\?t=[0-9a-f]{64}$/);
+    expect(body.pages?.['s1']).toMatch(/^http:\/\/localhost:\d+\/m\/s1\?t=[0-9a-f]{64}$/);
     const { message } = waitFor(info, 'view', (m) => m.type === 'snapshot');
     const first = await message;
     expect(first.type === 'snapshot' ? first.pages?.['s1'] : undefined).toBe(body.pages?.['s1']);

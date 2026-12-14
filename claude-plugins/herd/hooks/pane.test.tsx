@@ -36,7 +36,7 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
 
   test(`${surface}: the agent detail shows "Monitor: <page url>" for every session, "Task page: <url>" only when set`, async ($, on) => {
     const url = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17'
-    const page = (id: string) => `http://127.0.0.1:4821/m/${id}?t=${'a'.repeat(64)}`
+    const page = (id: string) => `http://localhost:4821/m/${id}?t=${'a'.repeat(64)}`
     const base = JSON.parse(snapshot([agent('Docs', { monitorUrl: url }), agent('Plain'), agent('Odd')])) as Record<string, unknown>
     on('state.get', stateFrom({
       ui: { shape: 'ui-1', value: { order: 'needs', expanded: ['Docs', 'Plain', 'Odd'] } },
