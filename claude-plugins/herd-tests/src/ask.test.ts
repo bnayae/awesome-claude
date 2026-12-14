@@ -74,6 +74,14 @@ describe('ask.mjs', () => {
     expect(JSON.parse(seen.body)).toEqual({ sessionId: 's1', spec });
   });
 
+  test('a large answer is printed whole before the script exits', async () => {
+    const text = 'x'.repeat(400_000);
+    await startFake((_req, res) => { json(res, 200, { answer: { kind: 'text', text } }); });
+    const r = await run('ask.mjs', ['s1', JSON.stringify(spec)]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toBe(`${JSON.stringify({ answer: { kind: 'text', text } })}\n`);
+  });
+
   test('passes a replaced ask through', async () => {
     await startFake((_req, res) => { json(res, 200, { error: 'replaced' }); });
     expect(await run('ask.mjs', ['s1', JSON.stringify(spec)])).toEqual({ code: 0, stdout: '{"error":"replaced"}\n', stderr: '' });
