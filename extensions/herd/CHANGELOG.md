@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Monitor in browser works for every session: it opens a live Herd page with steps, tasks, subagents, Allow/Deny, and an ask card.
+
 ## 1.1.1
 
 - The status bar no longer counts archived sessions, and recounts as soon as one is archived or restored.

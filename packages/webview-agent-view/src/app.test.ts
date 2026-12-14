@@ -277,13 +277,28 @@ describe('Open ▾ menu', () => {
     click('.menu [data-mi="opener:herd.terminal"]');
     expect(sent.at(-1)).toEqual({ type: 'open-with', agentId: 'm', openerId: 'herd.terminal' });
   });
-  test('no monitor link: Monitor is disabled and says why', async () => {
+  test('Monitor is enabled for a session with no monitor link', async () => {
     await show(stateMsg(herd([agent('m')]), { extras: extras('m') }));
     click('.rib[data-id="m"] [data-act=menu]');
     await view.updateComplete;
     const mon = q('.menu [data-mi=monitor]');
+    expect(mon instanceof HTMLButtonElement && mon.disabled).toBe(false);
+    expect(mon?.getAttribute('title')).toBe('Monitor in browser');
+  });
+  test('Monitor is enabled for a subagent row', async () => {
+    await show(stateMsg(herd([agent('m'), agent('m:sub', { kind: 'subagent', sessionId: 'm' })]), { extras: extras('m:sub') }), { type: 'ui', ui: { ...baseUi, mode: 'agents' } });
+    click('.rib[data-id="m:sub"] [data-act=menu]');
+    await view.updateComplete;
+    const mon = q('.menu [data-mi=monitor]');
+    expect(mon instanceof HTMLButtonElement && mon.disabled).toBe(false);
+  });
+  test('Monitor is disabled only while the service is not connected', async () => {
+    await show(stateMsg(herd([agent('m')]), { extras: extras('m'), connected: false }));
+    click('.rib[data-id="m"] [data-act=menu]');
+    await view.updateComplete;
+    const mon = q('.menu [data-mi=monitor]');
     expect(mon instanceof HTMLButtonElement && mon.disabled).toBe(true);
-    expect(mon?.getAttribute('title')).toMatch(/No task monitor page/);
+    expect(mon?.getAttribute('title')).toBe('Herd service is not running');
   });
   test('a row button does not expand the ribbon', async () => {
     await show(stateMsg(herd([agent('m')]), { extras: extras('m') }));

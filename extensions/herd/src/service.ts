@@ -18,6 +18,7 @@ export class HerdConnection implements vscode.Disposable {
   private readonly messages = new vscode.EventEmitter<ServerMessage>();
   /** Every message from the service (permission prompts, cancels, stop replies, state). */
   readonly onMessage = this.messages.event;
+  private pagesNow: Readonly<Record<string, string>> = {};
   private connectedNow = false;
   private daysNow: Readonly<Record<DayKey, DayStats>> = {};
 
@@ -47,6 +48,11 @@ export class HerdConnection implements vscode.Disposable {
 
   stop(sessionId: string): void {
     this.client?.stop(sessionId);
+  }
+
+  /** Session id to its local live page URL, as the service last sent it. */
+  get pages(): Readonly<Record<string, string>> {
+    return this.pagesNow;
   }
 
   get state(): HerdState | undefined {
@@ -106,9 +112,11 @@ export class HerdConnection implements vscode.Disposable {
       this.connectedNow = true;
       this.daysNow = message.days;
       this.latest = { state: message.state, setup: message.setup };
+      this.pagesNow = message.pages ?? {};
       this.log(`Herd: ${String(Object.keys(message.state.agents).length)} agents running.`);
     } else if (message.type === 'state') {
       this.latest = { state: message.state, setup: this.latest?.setup ?? null };
+      if (message.pages !== undefined) this.pagesNow = message.pages;
     } else if (message.type === 'setup') {
       if (this.latest !== undefined) this.latest = { state: this.latest.state, setup: message.setup };
     } else {

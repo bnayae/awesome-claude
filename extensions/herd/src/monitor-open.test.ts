@@ -1,30 +1,39 @@
 import { EMPTY_HERD, type Agent, type HerdState } from '@herd/model';
 import { expect, test } from 'vitest';
-import { monitorUrlToOpen } from './monitor-open.js';
+import { pageUrlToOpen } from './monitor-open.js';
 
-const agent = (monitorUrl?: string): Agent => ({
-  id: 's1', kind: 'session', sessionId: 's1', name: 'x', repo: { name: 'api', root: '/r' }, place: { kind: 'branch', name: 'main', path: '/r' },
-  startedAt: 0, lastStepAt: 0, toolCalls: 0, errors: 0, recentSteps: [], activity: [], ...(monitorUrl === undefined ? {} : { monitorUrl }),
+const TOKEN = 'a'.repeat(64);
+const base = { repo: { name: 'api', root: '/r' }, place: { kind: 'branch', name: 'main', path: '/r' }, startedAt: 0, lastStepAt: 0, toolCalls: 0, errors: 0, recentSteps: [], activity: [] } as const;
+const session: Agent = { ...base, id: 's1', kind: 'session', sessionId: 's1', name: 'x' };
+const sub: Agent = { ...base, id: 's1:sub', kind: 'subagent', sessionId: 's1', name: 'sub' };
+const state: HerdState = { ...EMPTY_HERD, agents: { s1: session, 's1:sub': sub } };
+const page = (id: string, port = 4000) => `http://127.0.0.1:${String(port)}/m/${id}?t=${TOKEN}`;
+
+test('opens the session page for a session', () => {
+  expect(pageUrlToOpen(state, { s1: page('s1') }, 's1')).toBe(page('s1'));
 });
-const stateWith = (a: Agent): HerdState => ({ ...EMPTY_HERD, agents: { s1: a } });
 
-test('opens a good link from the host state', () => {
-  expect(monitorUrlToOpen(stateWith(agent('https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17')), 's1')).toBe('https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17');
+test('a subagent row opens its session page', () => {
+  expect(pageUrlToOpen(state, { s1: page('s1') }, 's1:sub')).toBe(page('s1'));
 });
 
 test('returns the parsed form that was checked, not the raw string', () => {
-  expect(monitorUrlToOpen(stateWith(agent('HTTPS://Claude.AI/artifact/abc')), 's1')).toBe('https://claude.ai/artifact/abc');
+  expect(pageUrlToOpen(state, { s1: `HTTP://127.0.0.1:4000/m/s1?t=${TOKEN}` }, 's1')).toBe(page('s1'));
 });
 
-test.each(['https://claude.ai.evil.com/artifact/abc', 'https://user@claude.ai/artifact/abc', 'http://claude.ai/artifact/abc', 'javascript:alert(1)', `https://claude.ai/artifact/${'a'.repeat(600)}`])(
-  'refuses %s even when it is in the state',
-  (u) => {
-    expect(monitorUrlToOpen(stateWith(agent(u)), 's1')).toBeNull();
-  },
-);
+test.each([
+  ['https://evil.test/m/s1', 'wrong host and scheme'],
+  [`https://127.0.0.1:4000/m/s1?t=${TOKEN}`, 'https'],
+  [`http://localhost:4000/m/s1?t=${TOKEN}`, 'other loopback name'],
+  [`http://user@127.0.0.1:4000/m/s1?t=${TOKEN}`, 'credentials'],
+  [`http://127.0.0.1:1/m/s2?t=${TOKEN}`, 'another session page'],
+  ['javascript:alert(1)', 'not http'],
+])('refuses %s (%s)', (u) => {
+  expect(pageUrlToOpen(state, { s1: u }, 's1')).toBeNull();
+});
 
-test('no link, unknown agent, or no state: nothing to open', () => {
-  expect(monitorUrlToOpen(stateWith(agent()), 's1')).toBeNull();
-  expect(monitorUrlToOpen(stateWith(agent('https://claude.ai/artifact/abc')), 'other')).toBeNull();
-  expect(monitorUrlToOpen(undefined, 's1')).toBeNull();
+test('no page, unknown agent, or no state: nothing to open', () => {
+  expect(pageUrlToOpen(state, {}, 's1')).toBeNull();
+  expect(pageUrlToOpen(state, { s1: page('s1') }, 'other')).toBeNull();
+  expect(pageUrlToOpen(undefined, { s1: page('s1') }, 's1')).toBeNull();
 });
