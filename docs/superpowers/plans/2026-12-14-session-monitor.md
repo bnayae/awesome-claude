@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- The service listens on `127.0.0.1` only. Nothing new leaves the machine.
+- The service listens on loopback only: `127.0.0.1` and `::1`, on the same port (pending owner OK, 2026-12-14). Nothing new leaves the machine.
 - The service token never appears in a URL, a page, or a log. A page ticket grants one session's page and its answers, nothing else.
 - `isMonitorUrl` keeps its meaning (claude.ai task pages only). The Herd page URL never goes in `monitorUrl`.
 - Answers are data typed by a person, never instructions.
@@ -22,6 +22,8 @@
 - Gate: `pnpm check` and `pnpm check:mod` pass. Generated plugin files (`claude-plugins/herd/bin`, `hooks/lib`) are rebuilt and committed.
 - `extensions/herd/CHANGELOG.md` gets an entry. Protocol additions are optional fields; `PROTOCOL_VERSION` stays 3 unless a shape breaks (then root `CHANGELOG.md` too).
 - Commit only when the owner has asked for commits in this run.
+
+**As built (after review):** page URLs use `localhost` (fallback `127.0.0.1` when `[::1]:<port>` is taken). `Host` and `Origin` also accept `[::1]:<port>`. See spec section 8 for the other deviations.
 
 **Deviation from the spec, stated:** the spec's `ask.mjs --close` step is replaced by close-on-disconnect: when Claude stops the script (`TaskStop`), its held `POST /ask` connection drops and the service closes the ask. One fewer step for Claude; same result.
 
@@ -83,10 +85,10 @@
 - Produces (service):
   - `pageTicket(pageKey: string, sessionId: string): string` — hex HMAC-SHA256 over `page:<sessionId>`.
   - `ticketValid(pageKey: string, sessionId: string, given: string): boolean` — `timingSafeEqual`, false on length mismatch.
-  - `hostAllowed(host: string | undefined, port: number): boolean` — exactly `127.0.0.1:<port>` or `localhost:<port>`.
-  - `originAllowed(origin: string | undefined, port: number): boolean` — exactly `http://127.0.0.1:<port>` or `http://localhost:<port>`.
+  - `hostAllowed(host: string | undefined, port: number): boolean` — exactly `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`.
+  - `originAllowed(origin: string | undefined, port: number): boolean` — exactly `http://127.0.0.1:<port>`, `http://localhost:<port>` or `http://[::1]:<port>`.
   - `cookieTicket(cookieHeader: string | undefined): string | null` — value of cookie `herd_page`.
-  - `pageUrl(port: number, sessionId: string, ticket: string): string` — `http://127.0.0.1:<port>/m/<encodeURIComponent(sessionId)>?t=<ticket>`.
+  - `pageUrl(port: number, sessionId: string, ticket: string, host: PageHost): string` — `http://localhost:<port>/m/<encodeURIComponent(sessionId)>?t=<ticket>` (`127.0.0.1` when the service could not hold `::1`).
   - `SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/` guards every `<sessionId>` path part.
 
 - [ ] **Step 1: Write failing tests:** ticket for `s1` fails for `s2`; a 63-char ticket fails without throwing; `hostAllowed('evil.test:4000', 4000) === false`, `hostAllowed('127.0.0.1:4001', 4000) === false`; `originAllowed('null', p) === false`; `originAllowed(undefined, p) === false`; `cookieTicket('a=1; herd_page=abc') === 'abc'`; page message parsers reject wrong `type` and non-array `subagents`.
@@ -130,7 +132,7 @@
 - Produces:
   - `ServerOptions.pageAsset?: () => string` — the page script. Default: a stub script `// no page bundle`.
   - `GET /m/<sid>?t=<ticket>`: valid → `302` to `/m/<sid>` with `Set-Cookie: herd_page=<ticket>; Path=/m/<sid>; HttpOnly; SameSite=Strict`.
-  - `GET /m/<sid>` with a valid cookie → `200` HTML shell; headers `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:<port> ws://localhost:<port>; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
+  - `GET /m/<sid>` with a valid cookie → `200` HTML shell; headers `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:<port> ws://localhost:<port> ws://[::1]:<port>; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
   - `GET /m/<sid>/app.js` and `/m/<sid>/app.css` with the cookie → the asset.
   - WebSocket upgrade on `/m/<sid>/ws` with the cookie and an allowed `Origin` → page client for `<sid>`.
   - Every `/m/` request first checks `hostAllowed`; failure → 403. Missing or wrong ticket/cookie → 403. Bad `<sid>` → 404. Every other route keeps the token check.
@@ -215,12 +217,12 @@
 
 **Interfaces:**
 - Consumes: `pages` (Task 3).
-- Produces: `pageUrlToOpen(state: HerdState | undefined, pages: Readonly<Record<string, string>>, agentId: string): string | null` — resolves a subagent to its `sessionId`; accepts only `http:` URLs whose host is `127.0.0.1` and whose path is `/m/<that sessionId>`; returns the parsed `href`.
+- Produces: `pageUrlToOpen(state: HerdState | undefined, pages: Readonly<Record<string, string>>, agentId: string): string | null` — resolves a subagent to its `sessionId`; also resolves an ended agent from `history`; accepts only `http:` URLs whose host is `localhost` or `127.0.0.1`, with no credentials, and whose path is `/m/<that sessionId>`; returns the parsed `href`.
 
 - [ ] **Step 1: Write failing tests:**
   - Menu item "Monitor in browser" is enabled for a session with no `monitorUrl` and for a subagent row (update the expectation at `app.test.ts:270`).
   - Tooltip is "Monitor in browser".
-  - Item is disabled with tooltip "Herd service is not running" only when `connected === false`.
+  - Item stays enabled when `connected === false`; the host starts the service, waits up to 5 s, then opens the page, or warns "Herd service is not running." (fixed after review; the first build disabled it).
   - `pageUrlToOpen` returns the session page for a subagent id; null for `https://evil.test/m/s1`, for `http://127.0.0.1:1/m/s2` when asked for `s1`, and for an unknown agent.
 - [ ] **Step 2: Run** `pnpm vitest run packages/webview-agent-view extensions/herd/src/monitor-open.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.** The host opens via `vscode.env.openExternal`; the URL never comes from the webview message.
@@ -236,7 +238,7 @@
 **Interfaces:**
 - Consumes: `pages` in the `/snapshot` body (Task 3).
 - Produces: `monitorOf(snapshotText: string, sessionId: string, local: boolean): Monitor | null` with `Monitor = { url: string; taskPage?: string; done: number; total: number; step?: string; question?: string }`.
-  - `local === true`: `url` is the Herd page (checked: `http://127.0.0.1:<port>/m/<sessionId>`); `taskPage` is `monitorUrl` when it is https.
+  - `local === true`: `url` is the Herd page (checked: `http://localhost:<port>/m/<sessionId>` or the same on `127.0.0.1`, no credentials); `taskPage` is `monitorUrl` when it is https. The agent comes from `agents`, else the newest `history` entry.
   - `local === false`: today's behavior (https `monitorUrl` only, else null).
 
 - [ ] **Step 1: Find the local signal.** Load the `plugin-authoring` skill and look for an engine field that says the UI is shown on a remote surface. If one exists, `local` = not remote. If none exists, `local = true` (the mod's own `$.http.fetch` to `127.0.0.1` already proves it runs on this machine) and write that finding in the task report.

@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Monitor in browser works for every session: it opens a live Herd page with steps, tasks, subagents, Allow/Deny, and an ask card.
+- Monitor in browser also works for ended sessions and their subagents.
+- Monitor in browser stays enabled when the Herd service is down: the click starts it, waits up to 5 seconds, then opens the page, or warns "Herd service is not running."
+- A session with an open ask stays "Needs you" while Claude keeps working, until the ask is answered or closed.
 
 ## 1.1.1
 

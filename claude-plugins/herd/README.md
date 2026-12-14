@@ -42,7 +42,7 @@ The pane is drawn like the agent view in VS Code: Sessions or Agents, By repo or
 
 - **Every task as a row**, grouped by plan, with its status (pending, running, in review, fixing, blocked, done, skipped), a one-line note such as a commit or a failing test, and when it last changed.
 - **A progress meter** with counts per status, and "Collapse done tasks" (saved per viewer).
-- **An instant ask card** on each session's Herd page, when Herd runs. Claude opens a blocking question or approval there with `scripts/ask.mjs`, and a `SessionStart` note tells it how. You answer on the page or in the chat; no polling. Stopping the script closes the ask.
+- **An instant ask card** on each session's Herd page, when Herd runs. Claude opens a blocking question, a choice or an approval there with `scripts/ask.mjs`, and a `SessionStart` note tells it how. You answer on the page or in the chat; no polling. Stopping the script closes the ask. While the card is open the session shows as Needs you on every Herd surface.
 - **An ask card** on the claude.ai page when Claude is blocked and Herd does not run. Answer with a button or a typed reply on the page, or in the chat; whichever comes first counts. The tab title shows "● Waiting for you" until then.
 
 Pick the view that fits:
@@ -54,9 +54,9 @@ Pick the view that fits:
 | All agents in a VS Code editor tab | ⧉, with the Herd extension |
 | One job's tasks in detail, answerable from a browser or your phone | `/herd:monitor`, or ask for a task monitor |
 
-A session started with `/herd:monitor` is linked to its page: the agent view offers **Monitor in browser** in the row's Open menu, the `/herd` pane shows a `Monitor: <url>` line, and in that session Claude shows a row above the prompt, next to the model and the status line: `◉ Task monitor ▰▰▰▱▱ 3/5 tasks · Open monitor ↗`, with `? waiting for you` only while a question is open.
+Every session has a live Herd page on this machine (`http://localhost:<port>/m/<session>`, or `127.0.0.1` when another program holds `::1` on that port). It shows the session's steps, tasks, subagents, Allow and Deny for its permission prompts, and its ask card. Open it from the agent view's **Monitor in browser** (row's Open menu, for running and ended sessions; it starts the Herd service when it is down), from the `/herd` pane's `Monitor: <url>` line, or from the row above the prompt, next to the model and the status line: `◉ Session monitor · <current step> · Open monitor ↗`, or `◉ Task monitor ▰▰▰▱▱ 3/5 tasks · Open monitor ↗` when the session has tasks, with `? waiting for you` only while a question is open. The row stays after Claude's turn ends. When a session also has a claude.ai page from `/herd:monitor`, the pane shows it as `Task page: <url>` and the Herd page links to it.
 
-The page starts private to you, and only you (and people you give edit access) can answer its ask card. Claude treats an answer as data, never as a command to run. The skill needs Claude Code signed in to claude.ai, because Artifacts and their data live there.
+The claude.ai page starts private to you, and only you (and people you give edit access) can answer its ask card. Claude treats an answer as data, never as a command to run. The skill needs Claude Code signed in to claude.ai, because Artifacts and their data live there.
 
 ## Open Context in VS Code
 
@@ -79,8 +79,11 @@ One exception to "exits at once": the `PermissionRequest` hook waits up to 120 s
 ## What runs and what is sent
 
 - **Hooks** run `node` on the scripts in `scripts/`. They send each event to the Herd service on `127.0.0.1` and nowhere else.
-- **The Herd service** is `bin/herd-service.cjs`, a background `node` process the plugin starts when none runs. It listens on `127.0.0.1` only, needs a token stored in `~/.claude-herd/service.json` with owner-only permissions, and keeps its state (sessions, stats, history) in `~/.claude-herd/`. It also runs `claude` and `git` commands on this machine, to list sessions and plugins and to name each session's branch. The file is generated, not minified, from the readable source in [`packages/herd-service`](../../packages/herd-service) by `pnpm build`; CI fails when it is stale. `hooks/lib/herd-view.js` is generated the same way from [`packages/model`](../../packages/model).
+- **The Herd service** is `bin/herd-service.cjs`, a background `node` process the plugin starts when none runs. It listens on loopback only (`127.0.0.1` and `::1`, same port), needs a token stored in `~/.claude-herd/service.json` with owner-only permissions, and keeps its state (sessions, stats, history) in `~/.claude-herd/`. It also runs `claude` and `git` commands on this machine, to list sessions and plugins and to name each session's branch. The file is generated, not minified, from the readable source in [`packages/herd-service`](../../packages/herd-service) by `pnpm build`; CI fails when it is stale. `hooks/lib/herd-view.js` is generated the same way from [`packages/model`](../../packages/model).
 - **The pane** (`hooks/mod.tsx`) reads the service's state on `127.0.0.1`, and ⧉ opens a `vscode://` link.
+- **The Herd page** is served by the service at `/m/<session>`. Its URL carries a page ticket: it opens that one session's page, and nothing else. It is not the service token. The service swaps the ticket for a cookie limited to that page and drops it from the address. The service checks `Host` and `Origin` on page requests, so other sites cannot reach the page. A service restart makes old page links stop working; Herd surfaces always hand out a fresh one.
+- **The `SessionStart` note** (`scripts/session-note.mjs`) adds a short text to every session's context while the service runs: the session's page URL and how to run `scripts/ask.mjs`. So the page URL is in the session's transcript and in the requests Claude Code sends to the model. The note never holds the service token.
+- **`scripts/ask.mjs`** posts one ask to the service on `127.0.0.1` and waits for the answer from the Herd page.
 - **The monitor skill** is the only part that publishes anything: it creates a private claude.ai Artifact page for the job you asked it to track, and reports that page's URL to the local service. The service accepts only `https://claude.ai/` artifact URLs.
 
 Nothing else leaves your machine. Herd collects no analytics.

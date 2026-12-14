@@ -63,10 +63,10 @@ Anti-goals (a failure even if it works):
 ### 5.2 Access ticket
 
 - The service derives a **page ticket** per session: HMAC-SHA256 over the session ID with a new random key made at service start. The ticket grants that one session's page and its Allow/Deny, nothing else. It is not the service token and cannot be turned into it.
-- Clients that already hold the service token (the extension, the mod) get the page URL from the snapshot or from a new route, `GET /page-url?session=<id>` (token required). The URL is `http://127.0.0.1:<port>/m/<sessionId>?t=<ticket>`.
-- On first load, the page exchanges the ticket for an `HttpOnly`, `SameSite=Strict` cookie scoped to `/m/<sessionId>`, and replaces the address with one without the ticket (`history.replaceState`), so the ticket leaves the address bar. The link in the band and pane keeps working for the life of the service, so a static link is fine.
+- Clients that already hold the service token (the extension, the mod) get the page URL from the snapshot or from a new route, `GET /page-url?session=<id>` (token required). The URL is `http://localhost:<port>/m/<sessionId>?t=<ticket>`. `localhost` because Claude Desktop and VS Code make a link of it. The service also holds `[::1]:<port>`, so no other process can answer `localhost` on that port. When `[::1]:<port>` is taken, the URL uses `127.0.0.1` instead.
+- On first load, the page exchanges the ticket for an `HttpOnly`, `SameSite=Strict` cookie scoped to `/m/<sessionId>`. As built, the service answers the ticket URL with a `302` to the address without the ticket, so the ticket leaves the address bar and never reaches page script. The link in the band and pane keeps working for the life of the service, so a static link is fine.
 - Requests to page routes and the `page` WebSocket must pass:
-  - `Host` equal to `127.0.0.1:<port>` or `localhost:<port>` (blocks DNS rebinding);
+  - `Host` equal to `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` (blocks DNS rebinding);
   - for the WebSocket and any `POST`, `Origin` equal to the page's own origin (blocks other sites);
   - a valid ticket or cookie for that session ID.
 - Every other route keeps today's token check unchanged. Deny by default stays.
@@ -109,7 +109,7 @@ Reject reason is optional; empty sends `reason: ""`.
 4. The user answers on the Herd page. The service records the answer, closes the ask, and replies to the waiting script.
 5. The script prints the answer as one JSON line and exits 0. Its exit wakes Claude at once. While waiting, no model turn runs.
 
-Answer in the chat instead: Claude stops the script with `TaskStop` and runs `ask.mjs --close <session>`, so the card closes. If the service is down or restarts, the script prints `{"error": "herd unavailable"}` and exits 0; Claude then asks in the chat. A restart closes open asks.
+Answer in the chat instead: Claude stops the script with `TaskStop`. Its held connection drops and the service closes the card (see 8c). If the service is down or restarts, the script prints `{"error": "herd unavailable"}` and exits 0; Claude then asks in the chat. A restart closes open asks.
 
 **Where answers are allowed.** The Herd page (with its session ticket) can answer. The agents view may show the card read-only with an "Open monitor" button; answering there is left to the builder. An answer for another session, or with no open ask, is refused.
 
@@ -126,7 +126,7 @@ Answer in the chat instead: Claude stops the script with `TaskStop` and runs `as
 ## 6. Constraints
 
 - Only documented Claude Code interfaces.
-- The service still listens on `127.0.0.1` only. Nothing new leaves the machine.
+- The service listens on loopback only: `127.0.0.1` and `::1`, on the same port. Nothing new leaves the machine. *Pending owner OK (2026-12-14):* the `::1` listener is new; it keeps `localhost` page URLs safe.
 - The service token never appears in a URL, a page, or a log.
 - `isMonitorUrl` keeps its meaning: only claude.ai task pages. The Herd page URL is a separate field or route, never stored in `monitorUrl`.
 - `pnpm check` and `pnpm check:mod` pass. Generated plugin files (`bin`, `hooks/lib`) are rebuilt and committed.
@@ -139,3 +139,11 @@ Answer in the chat instead: Claude stops the script with `TaskStop` and runs `as
 - The bundle layout (new package such as `packages/webview-session-page`, or inside `herd-service`).
 - Whether the page URL travels in the snapshot or comes from `GET /page-url`.
 - The order of work and the commit split.
+
+## 8. Deviations in the build
+
+- **(a) Monitor in browser while the service is down.** The first build disabled the item when the service was not connected. Now fixed as 5.4 says: the item stays enabled; a click starts the service, waits up to 5 seconds for the connection, then opens the page. If the service still does not connect, VS Code shows "Herd service is not running."
+- **(b) The band treats every surface as local.** The mod engine has no signal for a remote surface (`isWorkspaceRemote` is about the workspace). The band always links to the local Herd page. On a remote surface that link cannot open there.
+- **(c) No `ask.mjs --close`.** Close-on-disconnect replaces it: when Claude stops the script with `TaskStop`, its held `POST /ask` connection drops and the service closes the ask. One step fewer for Claude; same result.
+- **(d) Ended sessions.** The page, Monitor in browser and the band also work for a session in `history` (a session between turns). The band then shows the last step and no question.
+- **(e) An open ask keeps Needs you.** Steps and a new prompt while an ask is open keep the ask's question and wait start, because `ask.mjs` runs in the background and Claude keeps working. A session that leaves `agents` while its ask is held ends the ask with `{"error": "herd unavailable"}`.

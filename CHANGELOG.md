@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Claude plugin: every session has a live Herd page on this machine (`http://localhost:<port>/m/<session>`). The `/herd` pane shows it as `Monitor: <url>`; a claude.ai task page moves to a `Task page: <url>` line. The row above the prompt shows for every session, and stays after the turn ends.
+- Claude plugin: new script `scripts/ask.mjs` opens a blocking question, choice or approval on the Herd page and prints the answer as one JSON line. A new `SessionStart` note (`scripts/session-note.mjs`) adds a short text to every session's context while the service runs: the page URL and how to use `ask.mjs`.
+- Service: new routes `GET /m/<session>` (page, script, and a page WebSocket at `/m/<session>/ws`; access by a per-session page ticket, not the service token) and `POST /ask` (token required, held until answered). The service now also listens on `::1`, same port. The snapshot and `state` messages gain an optional `pages` field. Nothing breaks: `PROTOCOL_VERSION` stays 3 and `@herd/api` is unchanged.
+- Extension: see [the extension changelog](extensions/herd/CHANGELOG.md).
+
 ## Herd 1.1.1 (extension) and Claude plugin 1.1.2
 
 - Claude plugin: the status line shows this session's own tasks (share done, done, in progress, pending) instead of every session's running count. Nothing shows while the session has no tasks.
