@@ -1,0 +1,9 @@
+{
+  "session_id": "s1",
+  "transcript_path": "/t.jsonl",
+  "cwd": "/r/api",
+  "hook_event_name": "TaskCreated",
+  "task_id": "1",
+  "task_subject": "Write docs",
+  "task_description": "Write docs"
+}

@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
-import { applyAgentsPoll, applyAskClose, applyAskOpen, applyHookEvent, applyMonitorLink, EMPTY_HERD, isHerdState, pruneStale, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
+import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, EMPTY_HERD, isHerdState, pruneStale, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
 import type { HookEvent } from './hook-event.js';
+import type { TaskChange } from './task-list.js';
 
 const resolve: PlaceResolver = (cwd) => ({
   repo: { name: 'api', root: '/r/api' },
@@ -344,5 +345,99 @@ describe('asks', () => {
     expect(isHerdState({ ...s, agents: { s1: agent } })).toBe(true);
     expect(isHerdState({ ...s, agents: { s1: { ...agent, ask: 'x' } } })).toBe(false);
     expect(isHerdState({ ...s, agents: { s1: { ...agent, ask: { id: 5 } } } })).toBe(false);
+  });
+});
+
+describe('task tools feed the task list', () => {
+  const MIN = 60_000;
+  const post = (taskChange: TaskChange, extra: Partial<{ agentId: string }> = {}): HookEvent => ({ event: 'PostToolUse', ...b, ...extra, toolName: 'TaskCreate', toolInput: {}, taskChange });
+  const create: TaskChange = { kind: 'native', id: '1', status: 'pending', subject: 'Write docs' };
+  const started = (): HerdState => ev({ event: 'SessionStart', ...b });
+
+  test('a task change updates taskList and sets tasks from the counts', () => {
+    const s = ev(post({ kind: 'native', id: '1', status: 'completed', subject: 'Write docs' }), ev(post(create), started(), T0 + 1), T0 + 2);
+    const a = s.agents['s1'];
+    expect(a?.taskList).toMatchObject([{ id: '1', subject: 'Write docs', state: 'done' }]);
+    expect(a?.tasks).toEqual({ done: 1, total: 1 });
+  });
+  test('the same event from a subagent leaves taskList unchanged', () => {
+    const s = ev(post(create, { agentId: 'a1' }), started(), T0 + 1);
+    expect(s.agents['s1']?.taskList).toBeUndefined();
+    expect(s.agents['s1']?.tasks).toBeUndefined();
+  });
+  test('TaskCreated while taskList is set does not change tasks', () => {
+    const withList = ev(post(create), started(), T0 + 1);
+    const s = ev({ event: 'TaskCreated', ...b, taskId: '2' }, withList, T0 + 2);
+    expect(s.agents['s1']?.tasks).toEqual({ done: 0, total: 1 });
+    const done = ev({ event: 'TaskCompleted', ...b, taskId: '1' }, withList, T0 + 2);
+    expect(done.agents['s1']?.tasks).toEqual({ done: 0, total: 1 });
+  });
+  test('TaskCreated without taskList counts as before', () => {
+    expect(ev({ event: 'TaskCreated', ...b }, started()).agents['s1']?.tasks).toEqual({ done: 0, total: 1 });
+  });
+  test('PostToolUse does not add a tool call', () => {
+    expect(ev(post(create), started()).agents['s1']?.toolCalls).toBe(0);
+  });
+  test('PostToolUse does not create or revive a session', () => {
+    expect(ev(post(create)).agents['s1']).toBeUndefined();
+    const ended = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
+    const s = ev(post(create), ended);
+    expect(s.agents['s1']).toBeUndefined();
+    expect(s.history[0]?.taskList).toBeUndefined();
+  });
+
+  test.each<[string, HookEvent]>([
+    ['PreToolUse', { event: 'PreToolUse', ...b, toolName: 'Bash', toolInput: { command: 'ls' } }],
+    ['PostToolUse', { event: 'PostToolUse', ...b, toolName: 'Bash', toolInput: {} }],
+    ['UserPromptSubmit', { event: 'UserPromptSubmit', ...b }],
+    ['PostToolUseFailure', { event: 'PostToolUseFailure', ...b, toolName: 'Bash', toolInput: {} }],
+    ['subagent PreToolUse', { event: 'PreToolUse', ...b, agentId: 'a1', toolName: 'Bash', toolInput: {} }],
+    ['subagent PostToolUse', { event: 'PostToolUse', ...b, agentId: 'a1', toolName: 'Bash', toolInput: {} }],
+    ['subagent PostToolUseFailure', { event: 'PostToolUseFailure', ...b, agentId: 'a1', toolName: 'Bash', toolInput: {} }],
+  ])('%s marks the session timeline working', (_name, event) => {
+    const s = ev(event, started(), T0 + 5 * MIN);
+    expect(s.agents['s1']?.timeline?.working).toEqual([[Math.floor((T0 + 5 * MIN) / MIN), Math.floor((T0 + 5 * MIN) / MIN)]]);
+  });
+
+  test('a permission wait closed by the next step adds a waiting run', () => {
+    const asked = ev({ event: 'PermissionRequest', ...b, toolName: 'Bash', toolInput: {} }, started(), T0);
+    const s = ev({ event: 'PreToolUse', ...b, toolName: 'Bash', toolInput: {} }, asked, T0 + 3 * MIN);
+    const m = Math.floor(T0 / MIN);
+    expect(s.agents['s1']?.timeline?.waiting).toEqual([[m, m + 3]]);
+  });
+  test('an ask opened and closed adds a waiting run', () => {
+    const ask: Ask = { id: 'a1', spec: { kind: 'text', question: 'Which?' }, openedAt: T0 };
+    const opened = applyAskOpen(started(), 's1', ask, T0);
+    if (opened === null) throw new Error('ask did not open');
+    const m = Math.floor(T0 / MIN);
+    expect(applyAskClose(opened, 's1', 'a1', T0 + 2 * MIN).agents['s1']?.timeline?.waiting).toEqual([[m, m + 2]]);
+  });
+  test('a session that ends while waiting closes the run at endedAt', () => {
+    const asked = ev({ event: 'PermissionRequest', ...b, toolName: 'Bash', toolInput: {} }, started(), T0);
+    const ended = ev({ event: 'Stop', ...b }, asked, T0 + 4 * MIN);
+    const m = Math.floor(T0 / MIN);
+    expect(ended.history[0]?.timeline?.waiting).toEqual([[m, m + 4]]);
+  });
+  test('an ask kept open across a step adds no waiting run yet', () => {
+    const ask: Ask = { id: 'a1', spec: { kind: 'text', question: 'Which?' }, openedAt: T0 };
+    const opened = applyAskOpen(started(), 's1', ask, T0);
+    if (opened === null) throw new Error('ask did not open');
+    const s = ev({ event: 'PreToolUse', ...b, toolName: 'Bash', toolInput: {} }, opened, T0 + 2 * MIN);
+    expect(s.agents['s1']?.timeline?.waiting ?? []).toEqual([]);
+  });
+
+  test('applyTaskReport sets a task state and the counts', () => {
+    const s = applyTaskReport(started(), 's1', '7', 'done', 'finished', T0 + 1);
+    expect(s?.agents['s1']?.taskList).toMatchObject([{ id: '7', state: 'done', note: 'finished' }]);
+    expect(s?.agents['s1']?.tasks).toEqual({ done: 1, total: 1 });
+  });
+  test('applyTaskReport is null for an unknown or history-only session', () => {
+    expect(applyTaskReport(EMPTY_HERD, 'nope', '1', 'done', undefined, T0)).toBeNull();
+    const ended = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
+    expect(applyTaskReport(ended, 's1', '1', 'done', undefined, T0)).toBeNull();
+  });
+  test('applyCommits sets the count on a running session and ignores others', () => {
+    expect(applyCommits(started(), 's1', 3).agents['s1']?.commits).toBe(3);
+    expect(applyCommits(EMPTY_HERD, 'nope', 3)).toBe(EMPTY_HERD);
   });
 });

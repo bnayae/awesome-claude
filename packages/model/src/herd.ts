@@ -3,6 +3,8 @@ import type { Ask } from './ask.js';
 import { isRecord } from './guards.js';
 import { dayKey, type DayStats } from './stats.js';
 import { summarizeTool, type HookEvent } from './hook-event.js';
+import { applyTaskChange, taskCounts, type TaskChange, type TaskState } from './task-list.js';
+import { addWaiting, markWorking } from './timeline.js';
 
 /** Where an agent works. Resolved from its `cwd` by the caller (git lookup lives outside the model). */
 export interface Place {
@@ -110,7 +112,7 @@ function dropSession(state: HerdState, sessionId: string): HerdState {
 
 /** Moves an agent to history and counts it. Ending a session also drops its subagents, uncounted. */
 function end(state: HerdState, agent: Agent, now: number, failReason?: string): HerdState {
-  const { ask: _ask, ...plain } = agent;
+  const { ask: _ask, ...plain } = closeWait(agent, now);
   const done: Agent = failReason === undefined ? { ...plain, endedAt: now } : { ...plain, endedAt: now, failReason };
   const base = agent.kind === 'session' ? dropSession(state, agent.id) : state;
   return {
@@ -129,14 +131,29 @@ function countEnd(today: HerdState['today'], runMs: number, shipped: boolean): H
   return { ...today, shipped: today.shipped + 1, agentMs, fastestMs: Math.max(0, fastestMs) };
 }
 
-function clearQuestion(agent: Agent): Agent {
-  const { question: _question, waitingSince: _since, ...rest } = agent;
+/** Adds the wait that began at `waitingSince` and ends now to the timeline. No wait, no change. */
+function closeWait(agent: Agent, now: number): Agent {
+  return agent.waitingSince === undefined ? agent : { ...agent, timeline: addWaiting(agent.timeline, agent.waitingSince, now) };
+}
+
+function clearQuestion(agent: Agent, now: number): Agent {
+  const { question: _question, waitingSince: _since, ...rest } = closeWait(agent, now);
   return rest;
 }
 
+function working(agent: Agent, now: number): Agent {
+  return { ...agent, timeline: markWorking(agent.timeline, now) };
+}
+
+/** Applies a task change to a session. Its `tasks` counts follow the list from then on. */
+function withTaskChange(agent: Agent, change: TaskChange, now: number): Agent {
+  const taskList = applyTaskChange(agent.taskList ?? [], change, now);
+  return { ...agent, taskList, tasks: taskCounts(taskList) };
+}
+
 /** Ends a wait that Claude moved past. An open ask still waits for the user, so its question stays (or comes back). */
-function settleQuestion(agent: Agent): Agent {
-  if (agent.ask === undefined) return clearQuestion(agent);
+function settleQuestion(agent: Agent, now: number): Agent {
+  if (agent.ask === undefined) return clearQuestion(agent, now);
   // The wait counts from when the ask opened, also after a permission prompt set its own start.
   return { ...agent, question: agent.ask.spec.question, waitingSince: agent.ask.openedAt };
 }
@@ -151,7 +168,7 @@ function hasRunningSubagent(state: HerdState, sessionId: string): boolean {
 
 function step(agent: Agent, summary: string, now: number): Agent {
   return {
-    ...settleQuestion(agent),
+    ...settleQuestion(agent, now),
     currentStep: summary,
     lastStepAt: now,
     toolCalls: agent.toolCalls + 1,
@@ -168,6 +185,8 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
   // Events that change nothing must not create or revive a session.
   if (event.event === 'Notification' && (event.notificationType === undefined || !QUESTION_TYPES.has(event.notificationType))) return rolled;
   if (event.event === 'SubagentStop' && (event.agentId === undefined || rolled.agents[subagentId(event.sessionId, event.agentId)] === undefined)) return rolled;
+  // A finished tool call changes nothing for a session Herd does not track: it must not create or revive one.
+  if (event.event === 'PostToolUse' && rolled.agents[event.sessionId] === undefined) return rolled;
   const endedTurn = rolled.agents[event.sessionId] === undefined && rolled.history.some((h) => h.id === event.sessionId);
   if (endedTurn && !REVIVERS.has(event.event)) return rolled;
   const { state, agent } = session(rolled, event, now, resolve);
@@ -177,24 +196,29 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
     case 'UserPromptSubmit': {
       // A new prompt means running again: no question (but an open ask still waits), and a pending end of turn is void.
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
-      return put(next, { ...settleQuestion(agent), lastStepAt: now, ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) });
+      return put(next, working({ ...settleQuestion(agent, now), lastStepAt: now, ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) }, now));
     }
     case 'PreToolUse': {
       const summary = summarizeTool(event.toolName, event.toolInput);
-      if (event.agentId === undefined) return put(state, step(agent, summary, now));
+      if (event.agentId === undefined) return put(state, working(step(agent, summary, now), now));
       const id = subagentId(event.sessionId, event.agentId);
       const sub = state.agents[id] ?? newAgent(id, 'subagent', event.sessionId, event.agentType ?? 'agent', agent, now);
       const withSub = put(state, { ...step(sub, summary, now), ...(event.agentType === undefined ? {} : { agentType: event.agentType }) });
-      return put(withSub, { ...agent, lastStepAt: now });
+      return put(withSub, working({ ...agent, lastStepAt: now }, now));
+    }
+    case 'PostToolUse': {
+      const active = working(agent, now);
+      // A subagent's task tools are its own; the session's list changes only for the session's own calls.
+      return put(state, event.taskChange === undefined || event.agentId !== undefined ? active : withTaskChange(active, event.taskChange, now));
     }
     case 'PostToolUseFailure':
-      return put(state, { ...agent, errors: agent.errors + 1 });
+      return put(state, working({ ...agent, errors: agent.errors + 1 }, now));
     case 'PermissionRequest':
       return put(state, { ...agent, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, waitingSince: now });
     case 'Notification':
       return put(state, { ...agent, question: event.message ?? 'Claude is waiting for you', waitingSince: agent.waitingSince ?? now });
     case 'PermissionDenied':
-      return put(state, settleQuestion(agent));
+      return put(state, settleQuestion(agent, now));
     case 'SubagentStart': {
       if (event.agentId === undefined) return state;
       const id = subagentId(event.sessionId, event.agentId);
@@ -211,10 +235,12 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       return next;
     }
     case 'TaskCreated': {
+      if (agent.taskList !== undefined) return state;
       const tasks = agent.tasks ?? { done: 0, total: 0 };
       return put(state, { ...agent, tasks: { ...tasks, total: tasks.total + 1 } });
     }
     case 'TaskCompleted': {
+      if (agent.taskList !== undefined) return state;
       const tasks = agent.tasks ?? { done: 0, total: 0 };
       return put(state, { ...agent, tasks: { done: tasks.done + 1, total: Math.max(tasks.total, tasks.done + 1) } });
     }
@@ -232,6 +258,21 @@ export function applyMonitorLink(state: HerdState, sessionId: string, url: strin
   const agent = state.agents[sessionId];
   if (agent === undefined || agent.kind !== 'session') return null;
   return put(state, { ...agent, monitorUrl: url });
+}
+
+/** Sets a task's state from a report. Null when the session is not running here. */
+export function applyTaskReport(state: HerdState, sessionId: string, taskId: string, taskState: TaskState | 'skipped', note: string | undefined, now: number): HerdState | null {
+  const agent = state.agents[sessionId];
+  if (agent === undefined || agent.kind !== 'session') return null;
+  const change: TaskChange = { kind: 'report', id: taskId, state: taskState, ...(note === undefined ? {} : { note }) };
+  return put(state, withTaskChange(agent, change, now));
+}
+
+/** Sets the commit count of a running session. Any other session leaves the state as it was. */
+export function applyCommits(state: HerdState, sessionId: string, commits: number): HerdState {
+  const agent = state.agents[sessionId];
+  if (agent === undefined || agent.kind !== 'session') return state;
+  return put(state, { ...agent, commits });
 }
 
 /**
@@ -255,7 +296,7 @@ export function applyAskClose(state: HerdState, sessionId: string, askId: string
   const agent = state.agents[sessionId];
   if (agent?.ask?.id !== askId) return state;
   const { ask: _ask, ...withoutAsk } = agent;
-  const rest = clearQuestion(withoutAsk);
+  const rest = clearQuestion(withoutAsk, now);
   const next = put(state, rest);
   return next.turnEnded[sessionId] && !hasRunningSubagent(next, sessionId) ? end(next, rest, now) : next;
 }

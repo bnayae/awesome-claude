@@ -1,4 +1,5 @@
 import { isRecord, str, type JsonRecord } from './guards.js';
+import type { TaskChange } from './task-list.js';
 
 /** Scalar fields of a tool's input. Nested values are dropped: only short summaries are kept. */
 export type ToolInput = Readonly<Record<string, string | number | boolean | null>>;
@@ -21,6 +22,7 @@ export type HookEvent =
   | (Base & { readonly event: 'SessionStart'; readonly source?: string; readonly sessionTitle?: string })
   | (Base & { readonly event: 'UserPromptSubmit'; readonly sessionTitle?: string })
   | (ToolBase & { readonly event: 'PreToolUse' })
+  | (ToolBase & { readonly event: 'PostToolUse'; readonly taskChange?: TaskChange })
   | (ToolBase & { readonly event: 'PostToolUseFailure'; readonly error?: string })
   | (ToolBase & { readonly event: 'PermissionRequest' })
   | (ToolBase & { readonly event: 'PermissionDenied'; readonly reason?: string })
@@ -53,6 +55,47 @@ function opt<K extends string>(key: K, value: string | undefined): Partial<Recor
   return out;
 }
 
+type NativeStatus = 'pending' | 'in_progress' | 'completed';
+
+function nativeStatus(value: string | undefined): NativeStatus | undefined {
+  return value === 'pending' || value === 'in_progress' || value === 'completed' ? value : undefined;
+}
+
+/** The task change a task tool made, read from the hook's `tool_input` and `tool_response`. Other tools give none. */
+function taskChange(toolName: string, input: JsonRecord): TaskChange | undefined {
+  const toolIn = isRecord(input['tool_input']) ? input['tool_input'] : {};
+  const toolOut = isRecord(input['tool_response']) ? input['tool_response'] : {};
+  switch (toolName) {
+    case 'TaskCreate': {
+      const task = isRecord(toolOut['task']) ? toolOut['task'] : undefined;
+      const id = task === undefined ? undefined : str(task, 'id');
+      if (id === undefined) return undefined;
+      const subject = str(task ?? {}, 'subject') ?? str(toolIn, 'subject');
+      return { kind: 'native', id, status: 'pending', ...(subject === undefined ? {} : { subject }) };
+    }
+    case 'TaskUpdate': {
+      const id = str(toolIn, 'taskId');
+      const given = str(toolIn, 'status');
+      const status = given === 'deleted' ? given : nativeStatus(given);
+      if (id === undefined || status === undefined || toolOut['success'] === false) return undefined;
+      const subject = str(toolIn, 'subject');
+      return { kind: 'native', id, status, ...(subject === undefined ? {} : { subject }) };
+    }
+    case 'TodoWrite': {
+      const list = toolIn['todos'];
+      if (!Array.isArray(list)) return undefined;
+      const todos = list.flatMap((item: unknown) => {
+        const content = isRecord(item) ? str(item, 'content') : undefined;
+        const status = isRecord(item) ? nativeStatus(str(item, 'status')) : undefined;
+        return content === undefined || status === undefined ? [] : [{ content, status }];
+      });
+      return { kind: 'todos', todos };
+    }
+    default:
+      return undefined;
+  }
+}
+
 /** Parses one hook's stdin JSON. Returns null for anything Herd does not use. */
 export function parseHookEvent(input: unknown): HookEvent | null {
   if (!isRecord(input)) return null;
@@ -74,6 +117,10 @@ export function parseHookEvent(input: unknown): HookEvent | null {
     case 'PreToolUse':
     case 'PermissionRequest':
       return { event, ...tool() };
+    case 'PostToolUse': {
+      const change = taskChange(str(input, 'tool_name') ?? '', input);
+      return { event, ...tool(), ...(change === undefined ? {} : { taskChange: change }) };
+    }
     case 'PostToolUseFailure':
       return ({ event, ...tool(), ...opt('error', str(input, 'error')) });
     case 'PermissionDenied':

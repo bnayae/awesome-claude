@@ -1,5 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { parseHookEvent, summarizeTool } from './hook-event.js';
+
+const fixture = (name: string): unknown => {
+  const raw: unknown = JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
+  return raw;
+};
 
 const base = { session_id: 's1', cwd: '/r/api', transcript_path: '/t.jsonl' };
 
@@ -62,6 +68,43 @@ describe('parseHookEvent', () => {
     expect(parseHookEvent({ ...base, hook_event_name: 'Stop', stop_hook_active: false })).toEqual({ event: 'Stop', sessionId: 's1', cwd: '/r/api' });
     expect(parseHookEvent({ ...base, hook_event_name: 'StopFailure', error: 'rate_limit' })).toEqual({ event: 'StopFailure', sessionId: 's1', cwd: '/r/api', error: 'rate_limit' });
     expect(parseHookEvent({ ...base, hook_event_name: 'SessionEnd', reason: 'other' })).toEqual({ event: 'SessionEnd', sessionId: 's1', cwd: '/r/api', reason: 'other' });
+  });
+});
+
+describe('PostToolUse task changes (real hook stdin)', () => {
+  test('TaskCreate gives a native pending change with the id and subject', () => {
+    expect(parseHookEvent(fixture('post-tool-use-task-create'))).toMatchObject({
+      event: 'PostToolUse', sessionId: 's1', toolName: 'TaskCreate', taskChange: { kind: 'native', id: '1', status: 'pending', subject: 'Write docs' },
+    });
+  });
+  test('TaskUpdate gives a native change with the new status', () => {
+    expect(parseHookEvent(fixture('post-tool-use-task-update'))).toMatchObject({
+      event: 'PostToolUse', toolName: 'TaskUpdate', taskChange: { kind: 'native', id: '1', status: 'in_progress' },
+    });
+  });
+  test('TodoWrite gives a todos change', () => {
+    expect(parseHookEvent(fixture('post-tool-use-todo-write'))).toMatchObject({
+      event: 'PostToolUse', toolName: 'TodoWrite',
+      taskChange: { kind: 'todos', todos: [{ content: 'Write docs', status: 'in_progress' }, { content: 'Review docs', status: 'pending' }] },
+    });
+  });
+  test('TodoWrite drops a malformed item and keeps the rest', () => {
+    const e = parseHookEvent({ ...base, hook_event_name: 'PostToolUse', tool_name: 'TodoWrite', tool_input: { todos: [{ content: 'a', status: 'pending' }, { content: 3, status: 'pending' }, { content: 'b', status: 'nope' }] } });
+    expect(e).toMatchObject({ taskChange: { kind: 'todos', todos: [{ content: 'a', status: 'pending' }] } });
+  });
+  test('a failed or empty TaskUpdate has no change', () => {
+    expect(parseHookEvent({ ...base, hook_event_name: 'PostToolUse', tool_name: 'TaskUpdate', tool_input: { taskId: '1', status: 'completed' }, tool_response: { success: false } })).not.toHaveProperty('taskChange');
+    expect(parseHookEvent({ ...base, hook_event_name: 'PostToolUse', tool_name: 'TaskUpdate', tool_input: { taskId: '1', subject: 'x' }, tool_response: { success: true } })).not.toHaveProperty('taskChange');
+  });
+  test('TaskCreate without a response id has no change', () => {
+    expect(parseHookEvent({ ...base, hook_event_name: 'PostToolUse', tool_name: 'TaskCreate', tool_input: { subject: 'x' }, tool_response: {} })).not.toHaveProperty('taskChange');
+  });
+  test('PostToolUse for Bash has no taskChange', () => {
+    const e = parseHookEvent({ ...base, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'ls' }, tool_response: {} });
+    expect(e).toEqual({ event: 'PostToolUse', sessionId: 's1', cwd: '/r/api', toolName: 'Bash', toolInput: { command: 'ls' } });
+  });
+  test('TaskCreated stdin carries the id', () => {
+    expect(parseHookEvent(fixture('task-created'))).toEqual({ event: 'TaskCreated', sessionId: 's1', cwd: '/r/api', taskId: '1' });
   });
 });
 

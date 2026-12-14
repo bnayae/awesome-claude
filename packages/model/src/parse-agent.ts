@@ -1,5 +1,58 @@
 import type { Agent } from './agent.js';
 import { isRecord, num, str } from './guards.js';
+import { TASK_STATES, type SessionTask, type TaskState } from './task-list.js';
+import type { MinuteRun, Timeline } from './timeline.js';
+
+function taskState(value: string | undefined): TaskState | undefined {
+  return TASK_STATES.find((state) => state === value);
+}
+
+function parseTask(value: unknown): SessionTask | undefined {
+  if (!isRecord(value)) return undefined;
+  const id = str(value, 'id');
+  const state = taskState(str(value, 'state'));
+  const since = num(value, 'since');
+  const reviewRounds = num(value, 'reviewRounds');
+  if (id === undefined || state === undefined || since === undefined || reviewRounds === undefined) return undefined;
+  const subject = str(value, 'subject');
+  const doneAt = num(value, 'doneAt');
+  const note = str(value, 'note');
+  const blockedReason = str(value, 'blockedReason');
+  return {
+    id,
+    state,
+    since,
+    reviewRounds,
+    ...(subject === undefined ? {} : { subject }),
+    ...(doneAt === undefined ? {} : { doneAt }),
+    ...(note === undefined ? {} : { note }),
+    ...(blockedReason === undefined ? {} : { blockedReason }),
+  };
+}
+
+function parseRun(value: unknown): MinuteRun | undefined {
+  if (!Array.isArray(value) || value.length !== 2) return undefined;
+  const pair: readonly unknown[] = value;
+  const first = pair[0];
+  const last = pair[1];
+  return typeof first === 'number' && typeof last === 'number' && Number.isFinite(first) && Number.isFinite(last) && first <= last ? [first, last] : undefined;
+}
+
+function parseRuns(value: unknown): MinuteRun[] {
+  const runs: MinuteRun[] = [];
+  if (!Array.isArray(value)) return runs;
+  const items: readonly unknown[] = value;
+  for (const item of items) {
+    const run = parseRun(item);
+    if (run !== undefined) runs.push(run);
+  }
+  return runs;
+}
+
+function parseTimeline(value: unknown): Timeline | undefined {
+  return isRecord(value) ? { working: parseRuns(value['working']), waiting: parseRuns(value['waiting']) } : undefined;
+}
+
 
 /** Parses an agent from outside data (an add-on, a saved file), or null when a required field is missing. */
 export function parseAgent(value: unknown): Agent | null {
@@ -21,6 +74,10 @@ export function parseAgent(value: unknown): Agent | null {
   const tasks = value['tasks'];
   const done = isRecord(tasks) ? num(tasks, 'done') : undefined;
   const total = isRecord(tasks) ? num(tasks, 'total') : undefined;
+  const taskListRaw = value['taskList'];
+  const taskList = Array.isArray(taskListRaw) ? taskListRaw.flatMap((row: unknown) => parseTask(row) ?? []) : undefined;
+  const timeline = parseTimeline(value['timeline']);
+  const commits = num(value, 'commits');
   const optional = {
     agentType: str(value, 'agentType'),
     cwd: str(value, 'cwd'),
@@ -31,6 +88,9 @@ export function parseAgent(value: unknown): Agent | null {
     tokens: num(value, 'tokens'),
     model: str(value, 'model'),
     failReason: str(value, 'failReason'),
+    taskList,
+    timeline,
+    commits: commits !== undefined && commits >= 0 ? commits : undefined,
   };
   return {
     ...Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== undefined)),
