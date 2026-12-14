@@ -3900,7 +3900,8 @@ function dropSession(state, sessionId) {
   };
 }
 function end(state, agent, now, failReason) {
-  const done = failReason === void 0 ? { ...agent, endedAt: now } : { ...agent, endedAt: now, failReason };
+  const { ask: _ask, ...plain } = agent;
+  const done = failReason === void 0 ? { ...plain, endedAt: now } : { ...plain, endedAt: now, failReason };
   const base = agent.kind === "session" ? dropSession(state, agent.id) : state;
   return {
     ...base,
@@ -3991,7 +3992,7 @@ function applyHookEvent(input, event, now, resolve) {
       return put(state, { ...agent, tasks: { done: tasks.done + 1, total: Math.max(tasks.total, tasks.done + 1) } });
     }
     case "Stop":
-      if (hasRunningSubagent(state, event.sessionId)) return { ...state, turnEnded: { ...state.turnEnded, [event.sessionId]: true } };
+      if (hasRunningSubagent(state, event.sessionId) || agent.ask !== void 0) return { ...state, turnEnded: { ...state.turnEnded, [event.sessionId]: true } };
       return end(state, agent, now);
     case "StopFailure":
       return end(state, agent, now, event.error ?? "failed");
@@ -4001,6 +4002,21 @@ function applyMonitorLink(state, sessionId, url) {
   const agent = state.agents[sessionId];
   if (agent === void 0 || agent.kind !== "session") return null;
   return put(state, { ...agent, monitorUrl: url });
+}
+function applyAskOpen(state, sessionId, ask, now) {
+  const running = state.agents[sessionId];
+  const ended = running === void 0 ? state.history.find((h) => h.id === sessionId) : void 0;
+  const base = running ?? (ended === void 0 ? void 0 : reopen(ended, now));
+  if (base === void 0 || base.kind !== "session") return null;
+  const next = ended === void 0 ? state : { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: "hook" } };
+  return put(next, { ...base, ask, question: ask.spec.question, waitingSince: now });
+}
+function applyAskClose(state, sessionId, askId, now) {
+  const agent = state.agents[sessionId];
+  if (agent?.ask?.id !== askId) return state;
+  const { ask: _ask, ...rest } = clearQuestion(agent);
+  const next = put(state, rest);
+  return next.turnEnded[sessionId] && !hasRunningSubagent(next, sessionId) ? end(next, rest, now) : next;
 }
 function applyAgentsPoll(input, polled, now, resolve) {
   let state = rollDay(input, now);
@@ -4154,6 +4170,92 @@ function isMonitorUrl(url) {
   return parsed.protocol === "https:" && parsed.hostname === "claude.ai" && parsed.username === "" && parsed.password === "" && parsed.port === "" && PATH.test(parsed.pathname);
 }
 
+// ../model/src/ask.ts
+var QUESTION_MAX = 500;
+var DETAIL_MAX = 2e3;
+var OPTIONS_MIN = 2;
+var OPTIONS_MAX = 6;
+var OPTION_MAX = 80;
+var LINK_MAX = 512;
+var ANSWER_MAX = 4e3;
+function within(value, min, max) {
+  return value.length >= min && value.length <= max;
+}
+function optionalText(record, key, max) {
+  if (record[key] === void 0) return void 0;
+  const value = str(record, key);
+  return value !== void 0 && value.length <= max ? value : null;
+}
+function parseOptions(value) {
+  if (!Array.isArray(value) || value.length < OPTIONS_MIN || value.length > OPTIONS_MAX) return null;
+  const labels = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !within(item, 1, OPTION_MAX)) return null;
+    labels.push(item);
+  }
+  return labels;
+}
+function parseAskSpec(json) {
+  if (!isRecord(json)) return null;
+  const question = str(json, "question");
+  if (question === void 0 || !within(question, 1, QUESTION_MAX)) return null;
+  const detail = optionalText(json, "detail", DETAIL_MAX);
+  if (detail === null) return null;
+  const base = detail === void 0 ? { question } : { question, detail };
+  switch (str(json, "kind")) {
+    case "choice": {
+      const options = parseOptions(json["options"]);
+      return options === null ? null : { kind: "choice", ...base, options };
+    }
+    case "approval": {
+      const link = optionalText(json, "link", LINK_MAX);
+      if (link === null) return null;
+      return { kind: "approval", ...base, ...link === void 0 ? {} : { link } };
+    }
+    case "text":
+      return { kind: "text", ...base };
+    default:
+      return null;
+  }
+}
+function parseAskAnswer(json, spec) {
+  if (!isRecord(json) || str(json, "kind") !== spec.kind) return null;
+  switch (spec.kind) {
+    case "choice": {
+      const choice = str(json, "choice");
+      return choice !== void 0 && spec.options.includes(choice) ? { kind: "choice", choice } : null;
+    }
+    case "approval": {
+      const decision = str(json, "decision");
+      if (decision === "approve") return { kind: "approval", decision };
+      const reason = str(json, "reason");
+      return decision === "reject" && reason !== void 0 && reason.length <= ANSWER_MAX ? { kind: "approval", decision, reason } : null;
+    }
+    case "text": {
+      const text2 = str(json, "text");
+      return text2 !== void 0 && within(text2, 1, ANSWER_MAX) ? { kind: "text", text: text2 } : null;
+    }
+  }
+}
+
+// ../model/src/page-protocol.ts
+function parsePageClientMessage(json) {
+  if (!isRecord(json)) return null;
+  const type = str(json, "type");
+  if (type === "answer") {
+    const requestId = str(json, "requestId");
+    const behavior = str(json, "behavior");
+    if (requestId === void 0 || behavior !== "allow" && behavior !== "deny") return null;
+    return { type, requestId, behavior };
+  }
+  if (type === "ask-answer") {
+    const askId = str(json, "askId");
+    if (askId === void 0 || !("answer" in json)) return null;
+    return { type, askId, answer: json["answer"] };
+  }
+  return null;
+}
+
 // ../claude-cli/src/run.ts
 var import_node_child_process = require("node:child_process");
 var execFileRunner = (file, args, options) => new Promise((resolve, reject) => {
@@ -4272,6 +4374,9 @@ function resolvePlace(cwd, run) {
     place: { kind: isWorktree ? "worktree" : "branch", name: branch, path: top }
   };
 }
+
+// ../webview-session-page/dist/session-page.js
+var session_page_default = '// ../model/src/state.ts\nvar e = {\n	quietAfterMs: 25e3,\n	nearDoneRatio: .75\n};\nfunction t(t, n, r = e) {\n	if (t.endedAt !== void 0) return t.failReason === void 0 ? "shipped" : "failed";\n	if (t.question !== void 0) return "needs-you";\n	if (n - t.lastStepAt >= r.quietAfterMs) return "quiet";\n	let i = t.tasks;\n	return i !== void 0 && i.total > 0 && i.done / i.total >= r.nearDoneRatio ? "near" : "running";\n}\n// ../model/src/guards.ts\nfunction n(e) {\n	return typeof e == "object" && !!e && !Array.isArray(e);\n}\nfunction r(e, t) {\n	let n = e[t];\n	return typeof n == "string" ? n : void 0;\n}\nfunction i(e, t) {\n	let n = e[t];\n	return typeof n == "number" && Number.isFinite(n) ? n : void 0;\n}\n// ../model/src/view.ts\nvar a = {\n	explore: "\u{1F52D}",\n	"test-writer": "\u{1F9EA}",\n	"security-review": "\u{1F6E1}\uFE0F",\n	"code-reviewer": "\u{1F453}",\n	plan: "\u{1F5FA}\uFE0F",\n	"docs-writer": "\u{1F4DD}"\n}, o = [\n	"#c4a7ff",\n	"#7ee0c8",\n	"#f4d35e",\n	"#8ab4f8",\n	"#f28b82",\n	"#a8dab5",\n	"#fdcfe8",\n	"#fbbc04"\n];\nfunction s(e) {\n	let t = 0;\n	for (let n of e) t = t * 31 + (n.codePointAt(0) ?? 0) >>> 0;\n	return t;\n}\nfunction c(e) {\n	return e.kind === "session" ? {\n		kind: "letter",\n		letter: (e.repo.name.at(0) ?? "?").toUpperCase(),\n		colour: o[s(e.repo.name) % o.length] ?? o[0]\n	} : {\n		kind: "emoji",\n		emoji: a[(e.agentType ?? e.name).toLowerCase()] ?? "\u{1F916}"\n	};\n}\nfunction l(e) {\n	let t = Math.max(0, Math.floor(e / 1e3)), n = Math.floor(t / 3600), r = Math.floor(t % 3600 / 60), i = t % 60, a = (e) => String(e).padStart(2, "0");\n	return n > 0 ? `${String(n)}h ${a(r)}m` : r > 0 ? `${String(r)}m ${a(i)}s` : `${String(i)}s`;\n}\n// ../model/src/page-protocol.ts\nfunction u(e) {\n	return n(e) && r(e, "id") !== void 0 && r(e, "sessionId") !== void 0 && (e.kind === "session" || e.kind === "subagent");\n}\nfunction d(e) {\n	return n(e) && r(e, "id") !== void 0 && n(e.spec);\n}\nfunction ee(e) {\n	if (!Array.isArray(e)) return null;\n	let t = [];\n	for (let i of e) {\n		if (!n(i)) return null;\n		let e = r(i, "requestId"), a = r(i, "question"), o = r(i, "detail");\n		if (e === void 0 || a === void 0 || o === void 0) return null;\n		t.push({\n			requestId: e,\n			question: a,\n			detail: o\n		});\n	}\n	return t;\n}\nfunction te(e) {\n	if (!n(e) || e.type !== "page") return null;\n	let { session: t, subagents: r, ask: a } = e, o = i(e, "nowMs"), s = ee(e.permissions);\n	return o === void 0 || s === null || t !== null && !u(t) || !Array.isArray(r) || !r.every(u) || a !== null && !d(a) ? null : {\n		type: "page",\n		session: t,\n		subagents: r,\n		ask: a,\n		permissions: s,\n		nowMs: o\n	};\n}\n// ../../node_modules/.pnpm/@lit+reactive-element@2.1.2/node_modules/@lit/reactive-element/css-tag.js\nvar f = globalThis, p = f.ShadowRoot && (f.ShadyCSS === void 0 || f.ShadyCSS.nativeShadow) && "adoptedStyleSheets" in Document.prototype && "replace" in CSSStyleSheet.prototype, m = Symbol(), ne = /* @__PURE__ */ new WeakMap(), re = class {\n	constructor(e, t, n) {\n		if (this._$cssResult$ = !0, n !== m) throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");\n		this.cssText = e, this.t = t;\n	}\n	get styleSheet() {\n		let e = this.o, t = this.t;\n		if (p && e === void 0) {\n			let n = t !== void 0 && t.length === 1;\n			n && (e = ne.get(t)), e === void 0 && ((this.o = e = new CSSStyleSheet()).replaceSync(this.cssText), n && ne.set(t, e));\n		}\n		return e;\n	}\n	toString() {\n		return this.cssText;\n	}\n}, ie = (e) => new re(typeof e == "string" ? e : e + "", void 0, m), ae = (e, ...t) => new re(e.length === 1 ? e[0] : t.reduce((t, n, r) => t + ((e) => {\n	if (!0 === e._$cssResult$) return e.cssText;\n	if (typeof e == "number") return e;\n	throw Error("Value passed to \'css\' function must be a \'css\' function result: " + e + ". Use \'unsafeCSS\' to pass non-literal values, but take care to ensure page security.");\n})(n) + e[r + 1], e[0]), e, m), oe = (e, t) => {\n	if (p) e.adoptedStyleSheets = t.map((e) => e instanceof CSSStyleSheet ? e : e.styleSheet);\n	else for (let n of t) {\n		let t = document.createElement("style"), r = f.litNonce;\n		r !== void 0 && t.setAttribute("nonce", r), t.textContent = n.cssText, e.appendChild(t);\n	}\n}, se = p ? (e) => e : (e) => e instanceof CSSStyleSheet ? ((e) => {\n	let t = "";\n	for (let n of e.cssRules) t += n.cssText;\n	return ie(t);\n})(e) : e, { is: ce, defineProperty: le, getOwnPropertyDescriptor: ue, getOwnPropertyNames: de, getOwnPropertySymbols: fe, getPrototypeOf: pe } = Object, h = globalThis, me = h.trustedTypes, he = me ? me.emptyScript : "", ge = h.reactiveElementPolyfillSupport, g = (e, t) => e, _ = {\n	toAttribute(e, t) {\n		switch (t) {\n			case Boolean:\n				e = e ? he : null;\n				break;\n			case Object:\n			case Array: e = e == null ? e : JSON.stringify(e);\n		}\n		return e;\n	},\n	fromAttribute(e, t) {\n		let n = e;\n		switch (t) {\n			case Boolean:\n				n = e !== null;\n				break;\n			case Number:\n				n = e === null ? null : Number(e);\n				break;\n			case Object:\n			case Array: try {\n				n = JSON.parse(e);\n			} catch {\n				n = null;\n			}\n		}\n		return n;\n	}\n}, v = (e, t) => !ce(e, t), y = {\n	attribute: !0,\n	type: String,\n	converter: _,\n	reflect: !1,\n	useDefault: !1,\n	hasChanged: v\n};\nSymbol.metadata ??= Symbol("metadata"), h.litPropertyMetadata ??= /* @__PURE__ */ new WeakMap();\nvar b = class extends HTMLElement {\n	static addInitializer(e) {\n		this._$Ei(), (this.l ??= []).push(e);\n	}\n	static get observedAttributes() {\n		return this.finalize(), this._$Eh && [...this._$Eh.keys()];\n	}\n	static createProperty(e, t = y) {\n		if (t.state && (t.attribute = !1), this._$Ei(), this.prototype.hasOwnProperty(e) && ((t = Object.create(t)).wrapped = !0), this.elementProperties.set(e, t), !t.noAccessor) {\n			let n = Symbol(), r = this.getPropertyDescriptor(e, n, t);\n			r !== void 0 && le(this.prototype, e, r);\n		}\n	}\n	static getPropertyDescriptor(e, t, n) {\n		let { get: r, set: i } = ue(this.prototype, e) ?? {\n			get() {\n				return this[t];\n			},\n			set(e) {\n				this[t] = e;\n			}\n		};\n		return {\n			get: r,\n			set(t) {\n				let a = r?.call(this);\n				i?.call(this, t), this.requestUpdate(e, a, n);\n			},\n			configurable: !0,\n			enumerable: !0\n		};\n	}\n	static getPropertyOptions(e) {\n		return this.elementProperties.get(e) ?? y;\n	}\n	static _$Ei() {\n		if (this.hasOwnProperty(g("elementProperties"))) return;\n		let e = pe(this);\n		e.finalize(), e.l !== void 0 && (this.l = [...e.l]), this.elementProperties = new Map(e.elementProperties);\n	}\n	static finalize() {\n		if (this.hasOwnProperty(g("finalized"))) return;\n		if (this.finalized = !0, this._$Ei(), this.hasOwnProperty(g("properties"))) {\n			let e = this.properties, t = [...de(e), ...fe(e)];\n			for (let n of t) this.createProperty(n, e[n]);\n		}\n		let e = this[Symbol.metadata];\n		if (e !== null) {\n			let t = litPropertyMetadata.get(e);\n			if (t !== void 0) for (let [e, n] of t) this.elementProperties.set(e, n);\n		}\n		this._$Eh = /* @__PURE__ */ new Map();\n		for (let [e, t] of this.elementProperties) {\n			let n = this._$Eu(e, t);\n			n !== void 0 && this._$Eh.set(n, e);\n		}\n		this.elementStyles = this.finalizeStyles(this.styles);\n	}\n	static finalizeStyles(e) {\n		let t = [];\n		if (Array.isArray(e)) {\n			let n = new Set(e.flat(1 / 0).reverse());\n			for (let e of n) t.unshift(se(e));\n		} else e !== void 0 && t.push(se(e));\n		return t;\n	}\n	static _$Eu(e, t) {\n		let n = t.attribute;\n		return !1 === n ? void 0 : typeof n == "string" ? n : typeof e == "string" ? e.toLowerCase() : void 0;\n	}\n	constructor() {\n		super(), this._$Ep = void 0, this.isUpdatePending = !1, this.hasUpdated = !1, this._$Em = null, this._$Ev();\n	}\n	_$Ev() {\n		this._$ES = new Promise((e) => this.enableUpdating = e), this._$AL = /* @__PURE__ */ new Map(), this._$E_(), this.requestUpdate(), this.constructor.l?.forEach((e) => e(this));\n	}\n	addController(e) {\n		(this._$EO ??= /* @__PURE__ */ new Set()).add(e), this.renderRoot !== void 0 && this.isConnected && e.hostConnected?.();\n	}\n	removeController(e) {\n		this._$EO?.delete(e);\n	}\n	_$E_() {\n		let e = /* @__PURE__ */ new Map(), t = this.constructor.elementProperties;\n		for (let n of t.keys()) this.hasOwnProperty(n) && (e.set(n, this[n]), delete this[n]);\n		e.size > 0 && (this._$Ep = e);\n	}\n	createRenderRoot() {\n		let e = this.shadowRoot ?? this.attachShadow(this.constructor.shadowRootOptions);\n		return oe(e, this.constructor.elementStyles), e;\n	}\n	connectedCallback() {\n		this.renderRoot ??= this.createRenderRoot(), this.enableUpdating(!0), this._$EO?.forEach((e) => e.hostConnected?.());\n	}\n	enableUpdating(e) {}\n	disconnectedCallback() {\n		this._$EO?.forEach((e) => e.hostDisconnected?.());\n	}\n	attributeChangedCallback(e, t, n) {\n		this._$AK(e, n);\n	}\n	_$ET(e, t) {\n		let n = this.constructor.elementProperties.get(e), r = this.constructor._$Eu(e, n);\n		if (r !== void 0 && !0 === n.reflect) {\n			let i = (n.converter?.toAttribute === void 0 ? _ : n.converter).toAttribute(t, n.type);\n			this._$Em = e, i == null ? this.removeAttribute(r) : this.setAttribute(r, i), this._$Em = null;\n		}\n	}\n	_$AK(e, t) {\n		let n = this.constructor, r = n._$Eh.get(e);\n		if (r !== void 0 && this._$Em !== r) {\n			let e = n.getPropertyOptions(r), i = typeof e.converter == "function" ? { fromAttribute: e.converter } : e.converter?.fromAttribute === void 0 ? _ : e.converter;\n			this._$Em = r;\n			let a = i.fromAttribute(t, e.type);\n			this[r] = a ?? this._$Ej?.get(r) ?? a, this._$Em = null;\n		}\n	}\n	requestUpdate(e, t, n, r = !1, i) {\n		if (e !== void 0) {\n			let a = this.constructor;\n			if (!1 === r && (i = this[e]), n ??= a.getPropertyOptions(e), !((n.hasChanged ?? v)(i, t) || n.useDefault && n.reflect && i === this._$Ej?.get(e) && !this.hasAttribute(a._$Eu(e, n)))) return;\n			this.C(e, t, n);\n		}\n		!1 === this.isUpdatePending && (this._$ES = this._$EP());\n	}\n	C(e, t, { useDefault: n, reflect: r, wrapped: i }, a) {\n		n && !(this._$Ej ??= /* @__PURE__ */ new Map()).has(e) && (this._$Ej.set(e, a ?? t ?? this[e]), !0 !== i || a !== void 0) || (this._$AL.has(e) || (this.hasUpdated || n || (t = void 0), this._$AL.set(e, t)), !0 === r && this._$Em !== e && (this._$Eq ??= /* @__PURE__ */ new Set()).add(e));\n	}\n	async _$EP() {\n		this.isUpdatePending = !0;\n		try {\n			await this._$ES;\n		} catch (e) {\n			Promise.reject(e);\n		}\n		let e = this.scheduleUpdate();\n		return e != null && await e, !this.isUpdatePending;\n	}\n	scheduleUpdate() {\n		return this.performUpdate();\n	}\n	performUpdate() {\n		if (!this.isUpdatePending) return;\n		if (!this.hasUpdated) {\n			if (this.renderRoot ??= this.createRenderRoot(), this._$Ep) {\n				for (let [e, t] of this._$Ep) this[e] = t;\n				this._$Ep = void 0;\n			}\n			let e = this.constructor.elementProperties;\n			if (e.size > 0) for (let [t, n] of e) {\n				let { wrapped: e } = n, r = this[t];\n				!0 !== e || this._$AL.has(t) || r === void 0 || this.C(t, void 0, n, r);\n			}\n		}\n		let e = !1, t = this._$AL;\n		try {\n			e = this.shouldUpdate(t), e ? (this.willUpdate(t), this._$EO?.forEach((e) => e.hostUpdate?.()), this.update(t)) : this._$EM();\n		} catch (t) {\n			throw e = !1, this._$EM(), t;\n		}\n		e && this._$AE(t);\n	}\n	willUpdate(e) {}\n	_$AE(e) {\n		this._$EO?.forEach((e) => e.hostUpdated?.()), this.hasUpdated || (this.hasUpdated = !0, this.firstUpdated(e)), this.updated(e);\n	}\n	_$EM() {\n		this._$AL = /* @__PURE__ */ new Map(), this.isUpdatePending = !1;\n	}\n	get updateComplete() {\n		return this.getUpdateComplete();\n	}\n	getUpdateComplete() {\n		return this._$ES;\n	}\n	shouldUpdate(e) {\n		return !0;\n	}\n	update(e) {\n		this._$Eq &&= this._$Eq.forEach((e) => this._$ET(e, this[e])), this._$EM();\n	}\n	updated(e) {}\n	firstUpdated(e) {}\n};\nb.elementStyles = [], b.shadowRootOptions = { mode: "open" }, b[g("elementProperties")] = /* @__PURE__ */ new Map(), b[g("finalized")] = /* @__PURE__ */ new Map(), ge?.({ ReactiveElement: b }), (h.reactiveElementVersions ??= []).push("2.1.2");\n// ../../node_modules/.pnpm/lit-html@3.3.3/node_modules/lit-html/lit-html.js\nvar x = globalThis, _e = (e) => e, S = x.trustedTypes, ve = S ? S.createPolicy("lit-html", { createHTML: (e) => e }) : void 0, C = "$lit$", w = `lit$${Math.random().toFixed(9).slice(2)}$`, T = "?" + w, ye = `<${T}>`, E = document, D = () => E.createComment(""), O = (e) => e === null || typeof e != "object" && typeof e != "function", k = Array.isArray, A = (e) => k(e) || typeof e?.[Symbol.iterator] == "function", j = "[ 	\\n\\f\\r]", M = /<(?:(!--|\\/[^a-zA-Z])|(\\/?[a-zA-Z][^>\\s]*)|(\\/?$))/g, N = /-->/g, P = />/g, F = RegExp(`>|${j}(?:([^\\\\s"\'>=/]+)(${j}*=${j}*(?:[^ \\t\\n\\f\\r"\'\\`<>=]|("|\')|))|$)`, "g"), I = /\'/g, L = /"/g, be = /^(?:script|style|textarea|title)$/i, R = ((e) => (t, ...n) => ({\n	_$litType$: e,\n	strings: t,\n	values: n\n}))(1), z = Symbol.for("lit-noChange"), B = Symbol.for("lit-nothing"), xe = /* @__PURE__ */ new WeakMap(), V = E.createTreeWalker(E, 129);\nfunction Se(e, t) {\n	if (!k(e) || !e.hasOwnProperty("raw")) throw Error("invalid template strings array");\n	return ve === void 0 ? t : ve.createHTML(t);\n}\nvar Ce = (e, t) => {\n	let n = e.length - 1, r = [], i, a = t === 2 ? "<svg>" : t === 3 ? "<math>" : "", o = M;\n	for (let t = 0; t < n; t++) {\n		let n = e[t], s, c, l = -1, u = 0;\n		for (; u < n.length && (o.lastIndex = u, c = o.exec(n), c !== null);) u = o.lastIndex, o === M ? c[1] === "!--" ? o = N : c[1] === void 0 ? c[2] === void 0 ? c[3] !== void 0 && (o = F) : (be.test(c[2]) && (i = RegExp("</" + c[2], "g")), o = F) : o = P : o === F ? c[0] === ">" ? (o = i ?? M, l = -1) : c[1] === void 0 ? l = -2 : (l = o.lastIndex - c[2].length, s = c[1], o = c[3] === void 0 ? F : c[3] === "\\"" ? L : I) : o === L || o === I ? o = F : o === N || o === P ? o = M : (o = F, i = void 0);\n		let d = o === F && e[t + 1].startsWith("/>") ? " " : "";\n		a += o === M ? n + ye : l >= 0 ? (r.push(s), n.slice(0, l) + C + n.slice(l) + w + d) : n + w + (l === -2 ? t : d);\n	}\n	return [Se(e, a + (e[n] || "<?>") + (t === 2 ? "</svg>" : t === 3 ? "</math>" : "")), r];\n}, H = class e {\n	constructor({ strings: t, _$litType$: n }, r) {\n		let i;\n		this.parts = [];\n		let a = 0, o = 0, s = t.length - 1, c = this.parts, [l, u] = Ce(t, n);\n		if (this.el = e.createElement(l, r), V.currentNode = this.el.content, n === 2 || n === 3) {\n			let e = this.el.content.firstChild;\n			e.replaceWith(...e.childNodes);\n		}\n		for (; (i = V.nextNode()) !== null && c.length < s;) {\n			if (i.nodeType === 1) {\n				if (i.hasAttributes()) for (let e of i.getAttributeNames()) if (e.endsWith(C)) {\n					let t = u[o++], n = i.getAttribute(e).split(w), r = /([.?@])?(.*)/.exec(t);\n					c.push({\n						type: 1,\n						index: a,\n						name: r[2],\n						strings: n,\n						ctor: r[1] === "." ? Te : r[1] === "?" ? Ee : r[1] === "@" ? De : G\n					}), i.removeAttribute(e);\n				} else e.startsWith(w) && (c.push({\n					type: 6,\n					index: a\n				}), i.removeAttribute(e));\n				if (be.test(i.tagName)) {\n					let e = i.textContent.split(w), t = e.length - 1;\n					if (t > 0) {\n						i.textContent = S ? S.emptyScript : "";\n						for (let n = 0; n < t; n++) i.append(e[n], D()), V.nextNode(), c.push({\n							type: 2,\n							index: ++a\n						});\n						i.append(e[t], D());\n					}\n				}\n			} else if (i.nodeType === 8) {\n				if (i.data === T) c.push({\n					type: 2,\n					index: a\n				});\n				else {\n					let e = -1;\n					for (; (e = i.data.indexOf(w, e + 1)) !== -1;) c.push({\n						type: 7,\n						index: a\n					}), e += w.length - 1;\n				}\n			}\n			a++;\n		}\n	}\n	static createElement(e, t) {\n		let n = E.createElement("template");\n		return n.innerHTML = e, n;\n	}\n};\nfunction U(e, t, n = e, r) {\n	if (t === z) return t;\n	let i = r === void 0 ? n._$Cl : n._$Co?.[r], a = O(t) ? void 0 : t._$litDirective$;\n	return i?.constructor !== a && (i?._$AO?.(!1), a === void 0 ? i = void 0 : (i = new a(e), i._$AT(e, n, r)), r === void 0 ? n._$Cl = i : (n._$Co ??= [])[r] = i), i !== void 0 && (t = U(e, i._$AS(e, t.values), i, r)), t;\n}\nvar we = class {\n	constructor(e, t) {\n		this._$AV = [], this._$AN = void 0, this._$AD = e, this._$AM = t;\n	}\n	get parentNode() {\n		return this._$AM.parentNode;\n	}\n	get _$AU() {\n		return this._$AM._$AU;\n	}\n	u(e) {\n		let { el: { content: t }, parts: n } = this._$AD, r = (e?.creationScope ?? E).importNode(t, !0);\n		V.currentNode = r;\n		let i = V.nextNode(), a = 0, o = 0, s = n[0];\n		for (; s !== void 0;) {\n			if (a === s.index) {\n				let t;\n				s.type === 2 ? t = new W(i, i.nextSibling, this, e) : s.type === 1 ? t = new s.ctor(i, s.name, s.strings, this, e) : s.type === 6 && (t = new Oe(i, this, e)), this._$AV.push(t), s = n[++o];\n			}\n			a !== s?.index && (i = V.nextNode(), a++);\n		}\n		return V.currentNode = E, r;\n	}\n	p(e) {\n		let t = 0;\n		for (let n of this._$AV) n !== void 0 && (n.strings === void 0 ? n._$AI(e[t]) : (n._$AI(e, n, t), t += n.strings.length - 2)), t++;\n	}\n}, W = class e {\n	get _$AU() {\n		return this._$AM?._$AU ?? this._$Cv;\n	}\n	constructor(e, t, n, r) {\n		this.type = 2, this._$AH = B, this._$AN = void 0, this._$AA = e, this._$AB = t, this._$AM = n, this.options = r, this._$Cv = r?.isConnected ?? !0;\n	}\n	get parentNode() {\n		let e = this._$AA.parentNode, t = this._$AM;\n		return t !== void 0 && e?.nodeType === 11 && (e = t.parentNode), e;\n	}\n	get startNode() {\n		return this._$AA;\n	}\n	get endNode() {\n		return this._$AB;\n	}\n	_$AI(e, t = this) {\n		e = U(this, e, t), O(e) ? e === B || e == null || e === "" ? (this._$AH !== B && this._$AR(), this._$AH = B) : e !== this._$AH && e !== z && this._(e) : e._$litType$ === void 0 ? e.nodeType === void 0 ? A(e) ? this.k(e) : this._(e) : this.T(e) : this.$(e);\n	}\n	O(e) {\n		return this._$AA.parentNode.insertBefore(e, this._$AB);\n	}\n	T(e) {\n		this._$AH !== e && (this._$AR(), this._$AH = this.O(e));\n	}\n	_(e) {\n		this._$AH !== B && O(this._$AH) ? this._$AA.nextSibling.data = e : this.T(E.createTextNode(e)), this._$AH = e;\n	}\n	$(e) {\n		let { values: t, _$litType$: n } = e, r = typeof n == "number" ? this._$AC(e) : (n.el === void 0 && (n.el = H.createElement(Se(n.h, n.h[0]), this.options)), n);\n		if (this._$AH?._$AD === r) this._$AH.p(t);\n		else {\n			let e = new we(r, this), n = e.u(this.options);\n			e.p(t), this.T(n), this._$AH = e;\n		}\n	}\n	_$AC(e) {\n		let t = xe.get(e.strings);\n		return t === void 0 && xe.set(e.strings, t = new H(e)), t;\n	}\n	k(t) {\n		k(this._$AH) || (this._$AH = [], this._$AR());\n		let n = this._$AH, r, i = 0;\n		for (let a of t) i === n.length ? n.push(r = new e(this.O(D()), this.O(D()), this, this.options)) : r = n[i], r._$AI(a), i++;\n		i < n.length && (this._$AR(r && r._$AB.nextSibling, i), n.length = i);\n	}\n	_$AR(e = this._$AA.nextSibling, t) {\n		for (this._$AP?.(!1, !0, t); e !== this._$AB;) {\n			let t = _e(e).nextSibling;\n			_e(e).remove(), e = t;\n		}\n	}\n	setConnected(e) {\n		this._$AM === void 0 && (this._$Cv = e, this._$AP?.(e));\n	}\n}, G = class {\n	get tagName() {\n		return this.element.tagName;\n	}\n	get _$AU() {\n		return this._$AM._$AU;\n	}\n	constructor(e, t, n, r, i) {\n		this.type = 1, this._$AH = B, this._$AN = void 0, this.element = e, this.name = t, this._$AM = r, this.options = i, n.length > 2 || n[0] !== "" || n[1] !== "" ? (this._$AH = Array(n.length - 1).fill(/* @__PURE__ */ new String()), this.strings = n) : this._$AH = B;\n	}\n	_$AI(e, t = this, n, r) {\n		let i = this.strings, a = !1;\n		if (i === void 0) e = U(this, e, t, 0), a = !O(e) || e !== this._$AH && e !== z, a && (this._$AH = e);\n		else {\n			let r = e, o, s;\n			for (e = i[0], o = 0; o < i.length - 1; o++) s = U(this, r[n + o], t, o), s === z && (s = this._$AH[o]), a ||= !O(s) || s !== this._$AH[o], s === B ? e = B : e !== B && (e += (s ?? "") + i[o + 1]), this._$AH[o] = s;\n		}\n		a && !r && this.j(e);\n	}\n	j(e) {\n		e === B ? this.element.removeAttribute(this.name) : this.element.setAttribute(this.name, e ?? "");\n	}\n}, Te = class extends G {\n	constructor() {\n		super(...arguments), this.type = 3;\n	}\n	j(e) {\n		this.element[this.name] = e === B ? void 0 : e;\n	}\n}, Ee = class extends G {\n	constructor() {\n		super(...arguments), this.type = 4;\n	}\n	j(e) {\n		this.element.toggleAttribute(this.name, !!e && e !== B);\n	}\n}, De = class extends G {\n	constructor(e, t, n, r, i) {\n		super(e, t, n, r, i), this.type = 5;\n	}\n	_$AI(e, t = this) {\n		if ((e = U(this, e, t, 0) ?? B) === z) return;\n		let n = this._$AH, r = e === B && n !== B || e.capture !== n.capture || e.once !== n.once || e.passive !== n.passive, i = e !== B && (n === B || r);\n		r && this.element.removeEventListener(this.name, this, n), i && this.element.addEventListener(this.name, this, e), this._$AH = e;\n	}\n	handleEvent(e) {\n		typeof this._$AH == "function" ? this._$AH.call(this.options?.host ?? this.element, e) : this._$AH.handleEvent(e);\n	}\n}, Oe = class {\n	constructor(e, t, n) {\n		this.element = e, this.type = 6, this._$AN = void 0, this._$AM = t, this.options = n;\n	}\n	get _$AU() {\n		return this._$AM._$AU;\n	}\n	_$AI(e) {\n		U(this, e);\n	}\n}, ke = {\n	M: C,\n	P: w,\n	A: T,\n	C: 1,\n	L: Ce,\n	R: we,\n	D: A,\n	V: U,\n	I: W,\n	H: G,\n	N: Ee,\n	U: De,\n	B: Te,\n	F: Oe\n}, Ae = x.litHtmlPolyfillSupport;\nAe?.(H, W), (x.litHtmlVersions ??= []).push("3.3.3");\nvar je = (e, t, n) => {\n	let r = n?.renderBefore ?? t, i = r._$litPart$;\n	if (i === void 0) {\n		let e = n?.renderBefore ?? null;\n		r._$litPart$ = i = new W(t.insertBefore(D(), e), e, void 0, n ?? {});\n	}\n	return i._$AI(e), i;\n}, K = globalThis, q = class extends b {\n	constructor() {\n		super(...arguments), this.renderOptions = { host: this }, this._$Do = void 0;\n	}\n	createRenderRoot() {\n		let e = super.createRenderRoot();\n		return this.renderOptions.renderBefore ??= e.firstChild, e;\n	}\n	update(e) {\n		let t = this.render();\n		this.hasUpdated || (this.renderOptions.isConnected = this.isConnected), super.update(e), this._$Do = je(t, this.renderRoot, this.renderOptions);\n	}\n	connectedCallback() {\n		super.connectedCallback(), this._$Do?.setConnected(!0);\n	}\n	disconnectedCallback() {\n		super.disconnectedCallback(), this._$Do?.setConnected(!1);\n	}\n	render() {\n		return z;\n	}\n};\nq._$litElement$ = !0, q.finalized = !0, K.litElementHydrateSupport?.({ LitElement: q });\nvar Me = K.litElementPolyfillSupport;\nMe?.({ LitElement: q }), (K.litElementVersions ??= []).push("4.2.2");\n// ../../node_modules/.pnpm/lit-html@3.3.3/node_modules/lit-html/directive.js\nvar J = {\n	ATTRIBUTE: 1,\n	CHILD: 2,\n	PROPERTY: 3,\n	BOOLEAN_ATTRIBUTE: 4,\n	EVENT: 5,\n	ELEMENT: 6\n}, Ne = (e) => (...t) => ({\n	_$litDirective$: e,\n	values: t\n}), Pe = class {\n	constructor(e) {}\n	get _$AU() {\n		return this._$AM._$AU;\n	}\n	_$AT(e, t, n) {\n		this._$Ct = e, this._$AM = t, this._$Ci = n;\n	}\n	_$AS(e, t) {\n		return this.update(e, t);\n	}\n	update(e, t) {\n		return this.render(...t);\n	}\n}, { I: Fe } = ke, Ie = (e) => e.strings === void 0, Le = {}, Re = (e, t = Le) => e._$AH = t, ze = Ne(class extends Pe {\n	constructor(e) {\n		if (super(e), e.type !== J.PROPERTY && e.type !== J.ATTRIBUTE && e.type !== J.BOOLEAN_ATTRIBUTE) throw Error("The `live` directive is not allowed on child or event bindings");\n		if (!Ie(e)) throw Error("`live` bindings can only contain a single expression");\n	}\n	render(e) {\n		return e;\n	}\n	update(e, [t]) {\n		if (t === z || t === B) return t;\n		let n = e.element, r = e.name;\n		if (e.type === J.PROPERTY) {\n			if (t === n[r]) return z;\n		} else if (e.type === J.BOOLEAN_ATTRIBUTE) {\n			if (!!t === n.hasAttribute(r)) return z;\n		} else if (e.type === J.ATTRIBUTE && n.getAttribute(r) === t + "") return z;\n		return Re(e), t;\n	}\n}), Be = [\n	"#c4a7ff",\n	"#7ee0c8",\n	"#f4d35e",\n	"#8ab4f8",\n	"#f28b82",\n	"#a8dab5",\n	"#fdcfe8",\n	"#fbbc04"\n], Ve = Be.map((e, t) => `.avc-${String(t)} { background:${e}; }`).join("\\n"), He = "\\n:host, :root { --run:#d97757; --near:#3fb9a0; --amber:#e2a03f; --green:#3fb950; --red:#f85149;\\n  --bg:#1e1e1e; --txt:#cccccc; --dim:#8a8a8a; --hi:#e8e8e8; --card:#252526; --line:#333; --link:#6cb6ff;\\n  --btn:#333; --btn-txt:#ddd; --pri:#0e639c; --pri-txt:#fff; --step:#7aa7c7; --mono:Menlo, Consolas, monospace; }\\n@media (prefers-color-scheme: light) {\\n  :host, :root { --bg:#ffffff; --txt:#3b3b3b; --dim:#6b6b6b; --hi:#1f1f1f; --card:#f3f3f3; --line:#d4d4d4; --link:#0b61c4;\\n    --btn:#e4e4e4; --btn-txt:#222; --pri:#0e639c; --pri-txt:#fff; --step:#2c6c95; }\\n}\\n", Ue = `${He}\n* { box-sizing:border-box; }\nbody { margin:0; background:var(--bg); color:var(--txt); font:14px/1.5 -apple-system, "Segoe UI", sans-serif; }\n`, We = `${He}\n:host { display:block; max-width:720px; margin:0 auto; padding:16px; }\n.banner { border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin-bottom:12px; color:var(--dim); }\n.banner.lost { border-color:var(--red); color:var(--red); }\n.card { border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin-bottom:12px; background:var(--card); }\n.card.ask { border-color:var(--amber); }\n.head { display:flex; align-items:center; gap:8px; min-width:0; }\n.name { color:var(--hi); font-weight:600; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }\n.state { margin-left:auto; font-size:12px; border:1px solid var(--line); border-radius:10px; padding:0 8px; white-space:nowrap; }\n.state.running { color:var(--run); } .state.near { color:var(--near); } .state.needs-you { color:var(--amber); }\n.state.shipped { color:var(--green); } .state.failed { color:var(--red); } .state.quiet { color:var(--dim); }\n.meta { color:var(--dim); font-size:12px; margin:2px 0 8px; }\n.av { width:20px; height:20px; border-radius:4px; display:inline-flex; align-items:center; justify-content:center; flex:none; font-size:12px; font-weight:700; color:#111; background:#aaa; }\n.av.emoji { background:none; font-size:15px; }\n${Ve}\n.now { font-family:var(--mono); font-size:13px; color:var(--step); margin:4px 0; word-break:break-word; }\n.steps { margin:6px 0 0; padding:0; list-style:none; font-family:var(--mono); font-size:12px; color:var(--dim); }\n.steps li::before { content:"\u2022 "; }\n.tasks { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:12px; color:var(--dim); }\nprogress { width:140px; height:6px; accent-color:var(--run); }\n.link, a { color:var(--link); }\nh2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); margin:16px 0 6px; }\n.sub { display:flex; align-items:center; gap:8px; padding:4px 0; border-top:1px solid var(--line); min-width:0; }\n.sub .sn { color:var(--hi); white-space:nowrap; }\n.sub .ss { font-family:var(--mono); font-size:12px; color:var(--step); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }\n.q { color:var(--hi); font-weight:600; margin:0 0 4px; }\n.detail { font-family:var(--mono); font-size:12px; white-space:pre-wrap; word-break:break-all; margin:4px 0 8px; max-height:200px; overflow:auto; }\n.acts { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }\nbutton { font:inherit; font-size:13px; background:var(--btn); color:var(--btn-txt); border:1px solid var(--line); border-radius:4px; padding:4px 12px; cursor:pointer; }\nbutton.pri { background:var(--pri); color:var(--pri-txt); border-color:transparent; }\nbutton:disabled { opacity:.5; cursor:default; }\ntextarea { width:100%; min-height:64px; font:inherit; background:var(--bg); color:var(--txt); border:1px solid var(--line); border-radius:4px; padding:6px; }\n.empty { color:var(--dim); text-align:center; padding:24px 0; }\n`, Ge = {\n	running: "Running",\n	near: "Near done",\n	"needs-you": "Needs you",\n	quiet: "Quiet",\n	shipped: "Shipped",\n	failed: "Failed"\n};\nfunction Ke(e) {\n	try {\n		let { protocol: t } = new URL(e);\n		return t === "http:" || t === "https:" ? e : void 0;\n	} catch {\n		return;\n	}\n}\nvar Y = class extends q {\n	static styles = ae`${ie(We)}`;\n	post = () => void 0;\n	message = null;\n	lostConnection = "live";\n	rejecting = !1;\n	reason = "";\n	answerText = "";\n	get connection() {\n		return this.lostConnection;\n	}\n	set connection(e) {\n		this.lostConnection = e, this.requestUpdate();\n	}\n	receive(e) {\n		let t = te(e);\n		t !== null && (t.ask?.id !== this.message?.ask?.id && (this.rejecting = !1, this.reason = "", this.answerText = ""), this.message = t, this.requestUpdate());\n	}\n	render() {\n		let e = this.message;\n		return R`${this.banner()}${e === null ? B : e.session === null ? R`<div class="empty">This session is no longer tracked.</div>` : this.body(e, e.session)}`;\n	}\n	banner() {\n		return this.lostConnection === "lost" ? R`<div class="banner lost">Herd restarted. Open the monitor again from Herd.</div>` : this.lostConnection === "retrying" ? R`<div class="banner">Reconnecting\u2026</div>` : B;\n	}\n	body(e, t) {\n		return R`\n      ${e.permissions.map((e) => this.permission(e))}\n      ${e.ask === null ? B : this.askCard(e.ask)}\n      ${this.sessionCard(e, t)}\n      ${e.subagents.length === 0 ? B : R`<h2>Subagents</h2><div class="card">${e.subagents.map((e) => this.subagent(e))}</div>`}`;\n	}\n	avatar(e) {\n		let t = c(e);\n		if (t.kind === "emoji") return R`<span class="av emoji">${t.emoji}</span>`;\n		let n = Be.findIndex((e) => e === t.colour);\n		return R`<span class=${n < 0 ? "av" : `av avc-${String(n)}`}>${t.letter}</span>`;\n	}\n	sessionCard(e, n) {\n		let r = t(n, e.nowMs), i = n.tasks;\n		return R`<div class="card">\n      <div class="head">${this.avatar(n)}<span class="name">${n.name}</span><span class="state ${r}">${Ge[r]}</span></div>\n      <div class="meta">${n.repo.name} \xB7 ${n.place.name} \xB7 ${l((n.endedAt ?? e.nowMs) - n.startedAt)} \xB7 ${String(n.toolCalls)} tool calls${n.errors > 0 ? R` \xB7 ${String(n.errors)} errors` : B}</div>\n      ${n.currentStep === void 0 ? B : R`<div class="now">${n.currentStep}</div>`}\n      ${n.question === void 0 ? B : R`<div class="q">${n.question}</div>`}\n      ${i === void 0 || i.total === 0 ? B : R`<div class="tasks"><progress max=${i.total} value=${i.done}></progress><span>${String(i.done)}/${String(i.total)} tasks</span></div>`}\n      ${n.recentSteps.length === 0 ? B : R`<ul class="steps">${n.recentSteps.map((e) => R`<li>${e}</li>`)}</ul>`}\n      ${n.monitorUrl === void 0 ? B : R`<p><a href=${n.monitorUrl} target="_blank" rel="noopener noreferrer">Task page on claude.ai \u2197</a></p>`}\n    </div>`;\n	}\n	subagent(e) {\n		return R`<div class="sub">${this.avatar(e)}<span class="sn">${e.name}</span><span class="ss">${e.currentStep ?? ""}</span></div>`;\n	}\n	permission(e) {\n		let t = (t) => {\n			this.post({\n				type: "answer",\n				requestId: e.requestId,\n				behavior: t\n			});\n		};\n		return R`<div class="card ask">\n      <p class="q">${e.question}</p>\n      <pre class="detail">${e.detail}</pre>\n      <div class="acts"><button class="pri" @click=${() => {\n			t("allow");\n		}}>Allow</button><button @click=${() => {\n			t("deny");\n		}}>Deny</button></div>\n    </div>`;\n	}\n	send(e, t) {\n		this.post({\n			type: "ask-answer",\n			askId: e.id,\n			answer: t\n		});\n	}\n	askCard(e) {\n		let t = e.spec;\n		return R`<div class="card ask">\n      <p class="q">${t.question}</p>\n      ${t.detail === void 0 ? B : R`<pre class="detail">${t.detail}</pre>`}\n      ${t.kind === "choice" ? R`<div class="acts">${t.options.map((t) => R`<button @click=${() => {\n			this.send(e, {\n				kind: "choice",\n				choice: t\n			});\n		}}>${t}</button>`)}</div>` : B}\n      ${t.kind === "approval" ? this.approval(e, t.link) : B}\n      ${t.kind === "text" ? this.textAnswer(e) : B}\n    </div>`;\n	}\n	approval(e, t) {\n		let n = t === void 0 ? void 0 : Ke(t);\n		return R`\n      ${t === void 0 ? B : n === void 0 ? R`<p>${t}</p>` : R`<p><a href=${n} target="_blank" rel="noopener noreferrer">${t}</a></p>`}\n      ${this.rejecting ? R`<textarea aria-label="Reason" placeholder="Reason (optional)" .value=${ze(this.reason)} @input=${(e) => {\n			e.target instanceof HTMLTextAreaElement && (this.reason = e.target.value);\n		}}></textarea>\n          <div class="acts"><button class="pri" @click=${() => {\n			this.send(e, {\n				kind: "approval",\n				decision: "reject",\n				reason: this.reason\n			});\n		}}>Send</button><button @click=${() => {\n			this.rejecting = !1, this.requestUpdate();\n		}}>Cancel</button></div>` : R`<div class="acts"><button class="pri" @click=${() => {\n			this.send(e, {\n				kind: "approval",\n				decision: "approve"\n			});\n		}}>Approve</button><button @click=${() => {\n			this.rejecting = !0, this.requestUpdate();\n		}}>Reject</button></div>`}`;\n	}\n	textAnswer(e) {\n		return R`<textarea aria-label="Answer" .value=${ze(this.answerText)} @input=${(e) => {\n			e.target instanceof HTMLTextAreaElement && (this.answerText = e.target.value, this.requestUpdate());\n		}}></textarea>\n      <div class="acts"><button class="pri" ?disabled=${this.answerText.trim() === ""} @click=${() => {\n			this.send(e, {\n				kind: "text",\n				text: this.answerText\n			});\n		}}>Send</button></div>`;\n	}\n};\ncustomElements.get("session-page") || customElements.define("session-page", Y);\n// src/main.ts\nvar qe = 1e3, Je = 1e4, Ye = new CSSStyleSheet();\nYe.replaceSync(Ue), document.adoptedStyleSheets = [...document.adoptedStyleSheets, Ye];\nvar X = new Y();\ndocument.body.append(X);\nvar Z = null, Q = null;\nX.post = (e) => {\n	Z?.readyState === WebSocket.OPEN && Z.send(JSON.stringify(e));\n};\nfunction $() {\n	let e = new WebSocket(`ws://${location.host}${location.pathname}/ws`);\n	Z = e, e.addEventListener("open", () => {\n		Q = null, X.connection = "live";\n	}), e.addEventListener("message", (e) => {\n		if (typeof e.data == "string") try {\n			X.receive(JSON.parse(e.data));\n		} catch {}\n	}), e.addEventListener("close", () => {\n		let e = Date.now();\n		Q ??= e, X.connection = e - Q >= Je ? "lost" : "retrying", setTimeout($, qe);\n	});\n}\n$();\n';
 
 // src/discovery.ts
 var import_node_fs = require("node:fs");
@@ -4445,7 +4550,7 @@ async function prepareHome(options) {
 }
 
 // src/server.ts
-var import_node_crypto2 = require("node:crypto");
+var import_node_crypto3 = require("node:crypto");
 var import_node_http = require("node:http");
 
 // ../../node_modules/.pnpm/ws@8.22.1/node_modules/ws/wrapper.mjs
@@ -4457,6 +4562,158 @@ var import_sender = __toESM(require_sender(), 1);
 var import_subprotocol = __toESM(require_subprotocol(), 1);
 var import_websocket = __toESM(require_websocket(), 1);
 var import_websocket_server = __toESM(require_websocket_server(), 1);
+
+// src/page-access.ts
+var import_node_crypto = require("node:crypto");
+var SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+var HEX_SHA256 = /^[0-9a-f]{64}$/;
+var COOKIE = "herd_page";
+function pageTicket(pageKey, sessionId) {
+  return (0, import_node_crypto.createHmac)("sha256", pageKey).update(`page:${sessionId}`).digest("hex");
+}
+function ticketValid(pageKey, sessionId, given) {
+  if (!HEX_SHA256.test(given)) return false;
+  return (0, import_node_crypto.timingSafeEqual)(Buffer.from(pageTicket(pageKey, sessionId), "hex"), Buffer.from(given, "hex"));
+}
+function hostAllowed(host, port) {
+  return host === `127.0.0.1:${String(port)}` || host === `localhost:${String(port)}`;
+}
+function originAllowed(origin, port) {
+  return origin === `http://127.0.0.1:${String(port)}` || origin === `http://localhost:${String(port)}`;
+}
+function cookieTicket(cookieHeader) {
+  if (cookieHeader === void 0) return null;
+  for (const part of cookieHeader.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq !== -1 && part.slice(0, eq).trim() === COOKIE) return part.slice(eq + 1).trim();
+  }
+  return null;
+}
+function pageUrl(port, sessionId, ticket) {
+  return `http://127.0.0.1:${String(port)}/m/${encodeURIComponent(sessionId)}?t=${ticket}`;
+}
+
+// src/ws-text.ts
+function rawText(data) {
+  if (Array.isArray(data)) return Buffer.concat(data).toString("utf8");
+  if (data instanceof ArrayBuffer) return Buffer.from(data).toString("utf8");
+  return data.toString("utf8");
+}
+
+// src/page-clients.ts
+var PARTS = /* @__PURE__ */ new Map([["", "shell"], ["/app.js", "script"], ["/ws", "socket"]]);
+function pagePath(route) {
+  const match = /^\/m\/([^/]+)(\/[^/]*)?$/.exec(route);
+  const sessionId = match?.[1];
+  const part = PARTS.get(match?.[2] ?? "");
+  if (sessionId === void 0 || part === void 0 || !SESSION_ID.test(sessionId)) return null;
+  return { sessionId, part };
+}
+function cookieValid(req, access, sessionId) {
+  return ticketValid(access.pageKey, sessionId, cookieTicket(req.headers.cookie) ?? "");
+}
+function shell(sessionId) {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Herd monitor</title>
+</head>
+<body>
+<script type="module" src="/m/${sessionId}/app.js"></script>
+</body>
+</html>
+`;
+}
+function contentPolicy(port) {
+  const p = String(port);
+  return `default-src 'none'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:${p} ws://localhost:${p}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+}
+var PRIVATE = { "referrer-policy": "no-referrer", "cache-control": "no-store" };
+function servePage(req, res, route, access) {
+  if (!hostAllowed(req.headers.host, access.port)) {
+    res.writeHead(403).end();
+    return;
+  }
+  const path6 = pagePath(route);
+  if (path6 === null || path6.part === "socket" || req.method !== "GET") {
+    res.writeHead(404).end();
+    return;
+  }
+  const { sessionId } = path6;
+  const ticket = path6.part === "shell" ? new URL(req.url ?? "/", "http://x").searchParams.get("t") : null;
+  if (ticket !== null) {
+    if (!ticketValid(access.pageKey, sessionId, ticket)) {
+      res.writeHead(403).end();
+      return;
+    }
+    res.writeHead(302, { ...PRIVATE, location: `/m/${sessionId}`, "set-cookie": `herd_page=${ticket}; Path=/m/${sessionId}; HttpOnly; SameSite=Strict` }).end();
+    return;
+  }
+  if (!cookieValid(req, access, sessionId)) {
+    res.writeHead(403).end();
+    return;
+  }
+  if (path6.part === "shell") {
+    res.writeHead(200, { ...PRIVATE, "content-type": "text/html; charset=utf-8", "content-security-policy": contentPolicy(access.port) }).end(shell(sessionId));
+    return;
+  }
+  res.writeHead(200, { ...PRIVATE, "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff" }).end(access.pageAsset());
+}
+function pageSocketSession(req, route, access) {
+  const path6 = pagePath(route);
+  if (path6?.part !== "socket") return null;
+  if (!hostAllowed(req.headers.host, access.port) || !originAllowed(req.headers.origin, access.port)) return null;
+  return cookieValid(req, access, path6.sessionId) ? path6.sessionId : null;
+}
+function pageMessage(state, sessionId, permissions, nowMs) {
+  const running = state.agents[sessionId];
+  const session2 = running ?? state.history.find((h) => h.id === sessionId) ?? null;
+  const subagents = Object.values(state.agents).filter((a) => a.kind === "subagent" && a.sessionId === sessionId);
+  return { type: "page", session: session2, subagents, ask: running?.ask ?? null, permissions, nowMs };
+}
+function createPageClients(handlers) {
+  const sockets = /* @__PURE__ */ new Map();
+  const sendTo = (ws, sessionId) => {
+    ws.send(JSON.stringify(handlers.message(sessionId)));
+  };
+  return {
+    add(ws, sessionId) {
+      sockets.set(ws, sessionId);
+      ws.on("error", () => {
+        ws.terminate();
+      });
+      ws.on("message", (data) => {
+        const message = parsePageClientMessage(parseText(rawText(data)));
+        if (message?.type === "answer") handlers.answer(sessionId, message.requestId, message.behavior);
+        else if (message?.type === "ask-answer") handlers.askAnswer(sessionId, message.askId, message.answer);
+      });
+      ws.on("close", () => {
+        sockets.delete(ws);
+      });
+      sendTo(ws, sessionId);
+    },
+    connected(sessionId) {
+      return [...sockets.values()].includes(sessionId);
+    },
+    /** Sends each page its view; with a session id, only the pages of that session. */
+    push(only) {
+      for (const [ws, sessionId] of sockets) if (only === void 0 || only === sessionId) sendTo(ws, sessionId);
+    },
+    closeAll() {
+      for (const ws of sockets.keys()) ws.terminate();
+    }
+  };
+}
+function parseText(text2) {
+  try {
+    const json = JSON.parse(text2);
+    return json;
+  } catch {
+    return null;
+  }
+}
 
 // src/versioned-file.ts
 var import_node_fs3 = require("node:fs");
@@ -4531,7 +4788,7 @@ function loadHistory(home, log) {
   return { history, writable };
 }
 function forDisk(agent) {
-  const { question: _q, waitingSince: _w, currentStep: _c, ...kept } = agent;
+  const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, ...kept } = agent;
   return { ...kept, recentSteps: [], activity: [] };
 }
 function saveHistory(home, history) {
@@ -4562,15 +4819,8 @@ function saveUsage(home, days) {
   saveVersioned(home, SPEC3, { days });
 }
 
-// src/ws-text.ts
-function rawText(data) {
-  if (Array.isArray(data)) return Buffer.concat(data).toString("utf8");
-  if (data instanceof ArrayBuffer) return Buffer.from(data).toString("utf8");
-  return data.toString("utf8");
-}
-
 // src/protocol.ts
-var import_node_crypto = require("node:crypto");
+var import_node_crypto2 = require("node:crypto");
 var PROTOCOL_VERSION = 3;
 function parseClientMessage(json) {
   if (!isRecord(json)) return null;
@@ -4594,13 +4844,13 @@ function parseClientMessage(json) {
   return null;
 }
 function signAnswer(answerKey, nonce, behavior) {
-  return (0, import_node_crypto.createHmac)("sha256", answerKey).update(`${nonce}:${behavior}`).digest("hex");
+  return (0, import_node_crypto2.createHmac)("sha256", answerKey).update(`${nonce}:${behavior}`).digest("hex");
 }
 function proveChallenge(answerKey, challenge) {
-  return (0, import_node_crypto.createHmac)("sha256", answerKey).update(`challenge:${challenge}`).digest("hex");
+  return (0, import_node_crypto2.createHmac)("sha256", answerKey).update(`challenge:${challenge}`).digest("hex");
 }
 async function verifiedHealth(info, timeoutMs) {
-  const challenge = (0, import_node_crypto.randomBytes)(16).toString("hex");
+  const challenge = (0, import_node_crypto2.randomBytes)(16).toString("hex");
   try {
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, {
       headers: { "x-herd-token": info.token, "x-herd-challenge": challenge },
@@ -4612,7 +4862,7 @@ async function verifiedHealth(info, timeoutMs) {
     const pid = num(body, "pid");
     const proof = Buffer.from(str(body, "proof") ?? "");
     const expected = Buffer.from(proveChallenge(info.answerKey, challenge));
-    if (protocol === void 0 || pid !== info.pid || proof.length !== expected.length || !(0, import_node_crypto.timingSafeEqual)(proof, expected)) return null;
+    if (protocol === void 0 || pid !== info.pid || proof.length !== expected.length || !(0, import_node_crypto2.timingSafeEqual)(proof, expected)) return null;
     return { protocol, pid };
   } catch {
     return null;
@@ -4677,9 +4927,10 @@ function send(res, status, body) {
 async function startServer(options) {
   const now = options.now ?? Date.now;
   const log = options.log ?? (() => void 0);
-  const token = (0, import_node_crypto2.randomBytes)(32).toString("hex");
+  const token = (0, import_node_crypto3.randomBytes)(32).toString("hex");
   const tokenBytes = Buffer.from(token);
-  const answerKey = (0, import_node_crypto2.randomBytes)(32).toString("hex");
+  const answerKey = (0, import_node_crypto3.randomBytes)(32).toString("hex");
+  const pageKey = (0, import_node_crypto3.randomBytes)(32).toString("hex");
   const places = /* @__PURE__ */ new Map();
   const resolve = (cwd) => {
     const known = places.get(cwd);
@@ -4747,13 +4998,36 @@ async function startServer(options) {
   let setup = null;
   const clients = /* @__PURE__ */ new Map();
   const pending = /* @__PURE__ */ new Map();
+  const asks = /* @__PURE__ */ new Map();
   let lastBusyAt = now();
   let polls = 0;
   let lastPollError = "";
+  const pagesOf = (from) => {
+    const ids = [...Object.values(from.agents), ...from.history].filter((a) => a.kind === "session" && SESSION_ID.test(a.id)).map((a) => a.id);
+    return Object.fromEntries(ids.map((id) => [id, pageUrl(port, id, pageTicket(pageKey, id))]));
+  };
   const broadcast = (message) => {
     const text2 = JSON.stringify(message);
     for (const ws of clients.keys()) ws.send(text2);
   };
+  const pages = createPageClients({
+    message: (sessionId) => {
+      const open = [...pending.values()].filter((p) => p.sessionId === sessionId).map(({ requestId, question, detail }) => ({ requestId, question, detail }));
+      return pageMessage(state, sessionId, open, now());
+    },
+    answer: (sessionId, requestId, behavior) => {
+      const prompt = pending.get(requestId);
+      if (prompt?.sessionId === sessionId) prompt.finish(behavior);
+    },
+    askAnswer: (sessionId, askId, raw) => {
+      const held = asks.get(sessionId);
+      const ask = state.agents[sessionId]?.ask;
+      if (held?.id !== askId || ask?.id !== askId) return;
+      const answer = parseAskAnswer(raw, ask.spec);
+      if (answer !== null) held.finish({ answer });
+    }
+  });
+  const pageAccess = () => ({ port, pageKey, pageAsset: options.pageAsset ?? (() => "// no page bundle") });
   const update = (next) => {
     if (next === state) return;
     const todayChanged = next.today !== state.today;
@@ -4764,7 +5038,8 @@ async function startServer(options) {
       clearTimeout(historyTimer);
       historyTimer = setTimeout(writeHistory, options.statsDebounceMs ?? 2e3);
     }
-    broadcast({ type: "state", state });
+    broadcast({ type: "state", state, pages: pagesOf(state) });
+    pages.push();
   };
   const emit = (event) => {
     countUsage(event);
@@ -4778,7 +5053,7 @@ async function startServer(options) {
     } catch {
     }
     const given = Buffer.from(typeof header === "string" ? header : fromQuery);
-    return given.length === tokenBytes.length && (0, import_node_crypto2.timingSafeEqual)(given, tokenBytes);
+    return given.length === tokenBytes.length && (0, import_node_crypto3.timingSafeEqual)(given, tokenBytes);
   };
   const viewConnected = () => [...clients.values()].includes("view");
   const stopSession = async (ws, sessionId) => {
@@ -4797,8 +5072,8 @@ async function startServer(options) {
     }
   };
   const waitForAnswer = (event, detail, gone) => {
-    if (!viewConnected()) return Promise.resolve(void 0);
-    const requestId = (0, import_node_crypto2.randomBytes)(8).toString("hex");
+    if (!viewConnected() && !pages.connected(event.sessionId)) return Promise.resolve(void 0);
+    const requestId = (0, import_node_crypto3.randomBytes)(8).toString("hex");
     return new Promise((done) => {
       const timer = setTimeout(() => {
         finish(void 0);
@@ -4807,28 +5082,35 @@ async function startServer(options) {
         clearTimeout(timer);
         pending.delete(requestId);
         broadcast({ type: "permission-cancel", requestId });
+        pages.push(event.sessionId);
         done(behavior);
       };
-      pending.set(requestId, finish);
+      const question = `Allow ${summarizeTool(event.toolName, event.toolInput)}?`;
+      pending.set(requestId, { requestId, sessionId: event.sessionId, question, detail, finish });
       void gone.then(() => {
         if (pending.has(requestId)) finish(void 0);
       });
-      broadcast({ type: "permission", requestId, sessionId: event.sessionId, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, detail });
+      broadcast({ type: "permission", requestId, sessionId: event.sessionId, question, detail });
+      pages.push(event.sessionId);
     });
   };
   const http = (0, import_node_http.createServer)((req, res) => {
     void (async () => {
+      const route = routeOf(req.url);
+      if (route?.startsWith("/m/") === true) {
+        servePage(req, res, route, pageAccess());
+        return;
+      }
       if (!authorized(req)) {
         send(res, 401);
         return;
       }
-      const route = routeOf(req.url);
       if (route === null) {
         send(res, 404);
         return;
       }
       if (req.method === "GET" && route === "/snapshot") {
-        send(res, 200, { protocol: PROTOCOL_VERSION, state, setup, days });
+        send(res, 200, { protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state) });
         return;
       }
       if (req.method === "GET" && route === "/usage") {
@@ -4888,6 +5170,33 @@ async function startServer(options) {
         send(res, 200, behavior === void 0 ? {} : { behavior, sig: signAnswer(answerKey, nonce, behavior) });
         return;
       }
+      if (route === "/ask") {
+        const raw = parseJson(body);
+        const sessionId = isRecord(raw) ? raw["sessionId"] : void 0;
+        const spec = isRecord(raw) ? parseAskSpec(raw["spec"]) : null;
+        if (typeof sessionId !== "string" || sessionId === "" || spec === null) {
+          send(res, 400);
+          return;
+        }
+        const ask = { id: (0, import_node_crypto3.randomBytes)(8).toString("hex"), spec, openedAt: now() };
+        const opened = applyAskOpen(state, sessionId, ask, now());
+        if (opened === null) {
+          send(res, 404);
+          return;
+        }
+        update(opened);
+        const finish = (reply) => {
+          if (asks.get(sessionId)?.id === ask.id) asks.delete(sessionId);
+          if (!res.writableEnded) send(res, 200, reply);
+          update(applyAskClose(state, sessionId, ask.id, now()));
+        };
+        asks.get(sessionId)?.finish({ error: "replaced" });
+        asks.set(sessionId, { id: ask.id, finish });
+        res.on("close", () => {
+          if (asks.get(sessionId)?.id === ask.id) finish({ error: "herd unavailable" });
+        });
+        return;
+      }
       if (route === "/shutdown") {
         send(res, 204);
         void stop();
@@ -4902,6 +5211,18 @@ async function startServer(options) {
   const wss = new import_websocket_server.default({ noServer: true, maxPayload: MAX_CLIENT_MESSAGE });
   http.on("upgrade", (req, socket, head) => {
     try {
+      const route = routeOf(req.url);
+      if (route?.startsWith("/m/") === true) {
+        const sessionId = pageSocketSession(req, route, pageAccess());
+        if (sessionId === null) {
+          socket.destroy();
+          return;
+        }
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          pages.add(ws, sessionId);
+        });
+        return;
+      }
       if (!authorized(req)) {
         socket.destroy();
         return;
@@ -4922,11 +5243,11 @@ async function startServer(options) {
       const message = parseClientMessage(parseJson(rawText(data)));
       if (message?.type === "hello") {
         clients.set(ws, message.role);
-        ws.send(JSON.stringify({ type: "snapshot", protocol: PROTOCOL_VERSION, state, setup, days }));
+        ws.send(JSON.stringify({ type: "snapshot", protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state) }));
       } else if (message?.type === "stop") {
         void stopSession(ws, message.sessionId);
       } else if (message?.type === "answer" && clients.get(ws) === "view") {
-        pending.get(message.requestId)?.(message.behavior);
+        pending.get(message.requestId)?.finish(message.behavior);
       }
     });
     ws.on("close", () => {
@@ -5026,8 +5347,10 @@ async function startServer(options) {
       clearInterval(pollTimer);
       clearInterval(idleTimer);
       stopSource?.();
-      for (const finish of pending.values()) finish(void 0);
+      for (const { finish } of pending.values()) finish(void 0);
+      for (const { finish } of [...asks.values()]) finish({ error: "herd unavailable" });
       for (const ws of clients.keys()) ws.terminate();
+      pages.closeAll();
       removeServiceInfo(options.home, process.pid);
       wss.close();
       await new Promise((done) => {
@@ -5068,6 +5391,7 @@ async function main() {
     // HERD_IDLE_STOP_MS: tests set a few seconds, so services from a test run do not linger.
     idleStopMs: fake ? Number.POSITIVE_INFINITY : Number(process.env["HERD_IDLE_STOP_MS"] ?? "") || 10 * 6e4,
     permissionWaitMs: Number(process.env["HERD_PERMISSION_WAIT_MS"] ?? 12e4),
+    pageAsset: () => session_page_default,
     log,
     onIdleStop: () => process.exit(0),
     ...fake ? { source: (emit) => startFakeSource(emit, process.env["HERD_FAKE_ROOT"]) } : {}

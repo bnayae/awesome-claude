@@ -223,7 +223,8 @@ function dropSession(state, sessionId) {
   };
 }
 function end(state, agent, now, failReason) {
-  const done = failReason === void 0 ? { ...agent, endedAt: now } : { ...agent, endedAt: now, failReason };
+  const { ask: _ask, ...plain } = agent;
+  const done = failReason === void 0 ? { ...plain, endedAt: now } : { ...plain, endedAt: now, failReason };
   const base = agent.kind === "session" ? dropSession(state, agent.id) : state;
   return {
     ...base,
@@ -314,7 +315,7 @@ function applyHookEvent(input, event, now, resolve) {
       return put(state, { ...agent, tasks: { done: tasks.done + 1, total: Math.max(tasks.total, tasks.done + 1) } });
     }
     case "Stop":
-      if (hasRunningSubagent(state, event.sessionId)) return { ...state, turnEnded: { ...state.turnEnded, [event.sessionId]: true } };
+      if (hasRunningSubagent(state, event.sessionId) || agent.ask !== void 0) return { ...state, turnEnded: { ...state.turnEnded, [event.sessionId]: true } };
       return end(state, agent, now);
     case "StopFailure":
       return end(state, agent, now, event.error ?? "failed");
@@ -324,6 +325,21 @@ function applyMonitorLink(state, sessionId, url) {
   const agent = state.agents[sessionId];
   if (agent === void 0 || agent.kind !== "session") return null;
   return put(state, { ...agent, monitorUrl: url });
+}
+function applyAskOpen(state, sessionId, ask, now) {
+  const running = state.agents[sessionId];
+  const ended = running === void 0 ? state.history.find((h) => h.id === sessionId) : void 0;
+  const base = running ?? (ended === void 0 ? void 0 : reopen(ended, now));
+  if (base === void 0 || base.kind !== "session") return null;
+  const next = ended === void 0 ? state : { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: "hook" } };
+  return put(next, { ...base, ask, question: ask.spec.question, waitingSince: now });
+}
+function applyAskClose(state, sessionId, askId, now) {
+  const agent = state.agents[sessionId];
+  if (agent?.ask?.id !== askId) return state;
+  const { ask: _ask, ...rest } = clearQuestion(agent);
+  const next = put(state, rest);
+  return next.turnEnded[sessionId] && !hasRunningSubagent(next, sessionId) ? end(next, rest, now) : next;
 }
 function applyAgentsPoll(input, polled, now, resolve) {
   let state = rollDay(input, now);
@@ -358,11 +374,13 @@ function pruneStale(state, now, alive) {
   for (const orphan of orphans) next = { ...next, agents: withoutKey(next.agents, orphan.id), sources: withoutKey(next.sources, orphan.id) };
   return next;
 }
-function hasValidMonitorUrl(agent) {
-  return isRecord(agent) && (agent["monitorUrl"] === void 0 || typeof agent["monitorUrl"] === "string");
+function hasValidOptionalFields(agent) {
+  if (!isRecord(agent)) return false;
+  const ask = agent["ask"];
+  return (agent["monitorUrl"] === void 0 || typeof agent["monitorUrl"] === "string") && (ask === void 0 || isRecord(ask) && typeof ask["id"] === "string");
 }
 function isHerdState(value) {
-  return isRecord(value) && isRecord(value["agents"]) && Object.values(value["agents"]).every(hasValidMonitorUrl) && Array.isArray(value["history"]) && value["history"].every(hasValidMonitorUrl) && isRecord(value["today"]) && isRecord(value["sources"]) && isRecord(value["pids"]) && isRecord(value["turnEnded"]) && isRecord(value["kinds"]);
+  return isRecord(value) && isRecord(value["agents"]) && Object.values(value["agents"]).every(hasValidOptionalFields) && Array.isArray(value["history"]) && value["history"].every(hasValidOptionalFields) && isRecord(value["today"]) && isRecord(value["sources"]) && isRecord(value["pids"]) && isRecord(value["turnEnded"]) && isRecord(value["kinds"]);
 }
 
 // ../../packages/model/src/view.ts
@@ -680,6 +698,122 @@ function isMonitorUrl(url) {
   }
   return parsed.protocol === "https:" && parsed.hostname === "claude.ai" && parsed.username === "" && parsed.password === "" && parsed.port === "" && PATH.test(parsed.pathname);
 }
+
+// ../../packages/model/src/ask.ts
+var QUESTION_MAX = 500;
+var DETAIL_MAX = 2e3;
+var OPTIONS_MIN = 2;
+var OPTIONS_MAX = 6;
+var OPTION_MAX = 80;
+var LINK_MAX = 512;
+var ANSWER_MAX = 4e3;
+function within(value, min, max) {
+  return value.length >= min && value.length <= max;
+}
+function optionalText(record, key, max) {
+  if (record[key] === void 0) return void 0;
+  const value = str(record, key);
+  return value !== void 0 && value.length <= max ? value : null;
+}
+function parseOptions(value) {
+  if (!Array.isArray(value) || value.length < OPTIONS_MIN || value.length > OPTIONS_MAX) return null;
+  const labels = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !within(item, 1, OPTION_MAX)) return null;
+    labels.push(item);
+  }
+  return labels;
+}
+function parseAskSpec(json) {
+  if (!isRecord(json)) return null;
+  const question = str(json, "question");
+  if (question === void 0 || !within(question, 1, QUESTION_MAX)) return null;
+  const detail = optionalText(json, "detail", DETAIL_MAX);
+  if (detail === null) return null;
+  const base = detail === void 0 ? { question } : { question, detail };
+  switch (str(json, "kind")) {
+    case "choice": {
+      const options = parseOptions(json["options"]);
+      return options === null ? null : { kind: "choice", ...base, options };
+    }
+    case "approval": {
+      const link = optionalText(json, "link", LINK_MAX);
+      if (link === null) return null;
+      return { kind: "approval", ...base, ...link === void 0 ? {} : { link } };
+    }
+    case "text":
+      return { kind: "text", ...base };
+    default:
+      return null;
+  }
+}
+function parseAskAnswer(json, spec) {
+  if (!isRecord(json) || str(json, "kind") !== spec.kind) return null;
+  switch (spec.kind) {
+    case "choice": {
+      const choice = str(json, "choice");
+      return choice !== void 0 && spec.options.includes(choice) ? { kind: "choice", choice } : null;
+    }
+    case "approval": {
+      const decision = str(json, "decision");
+      if (decision === "approve") return { kind: "approval", decision };
+      const reason = str(json, "reason");
+      return decision === "reject" && reason !== void 0 && reason.length <= ANSWER_MAX ? { kind: "approval", decision, reason } : null;
+    }
+    case "text": {
+      const text2 = str(json, "text");
+      return text2 !== void 0 && within(text2, 1, ANSWER_MAX) ? { kind: "text", text: text2 } : null;
+    }
+  }
+}
+
+// ../../packages/model/src/page-protocol.ts
+function isAgent(value) {
+  return isRecord(value) && str(value, "id") !== void 0 && str(value, "sessionId") !== void 0 && (value["kind"] === "session" || value["kind"] === "subagent");
+}
+function isAsk(value) {
+  return isRecord(value) && str(value, "id") !== void 0 && isRecord(value["spec"]);
+}
+function parsePermissions(value) {
+  if (!Array.isArray(value)) return null;
+  const out = [];
+  for (const item of value) {
+    if (!isRecord(item)) return null;
+    const requestId = str(item, "requestId");
+    const question = str(item, "question");
+    const detail = str(item, "detail");
+    if (requestId === void 0 || question === void 0 || detail === void 0) return null;
+    out.push({ requestId, question, detail });
+  }
+  return out;
+}
+function parsePageServerMessage(json) {
+  if (!isRecord(json) || json["type"] !== "page") return null;
+  const { session: session2, subagents, ask } = json;
+  const nowMs = num(json, "nowMs");
+  const permissions = parsePermissions(json["permissions"]);
+  if (nowMs === void 0 || permissions === null) return null;
+  if (session2 !== null && !isAgent(session2)) return null;
+  if (!Array.isArray(subagents) || !subagents.every(isAgent)) return null;
+  if (ask !== null && !isAsk(ask)) return null;
+  return { type: "page", session: session2, subagents, ask, permissions, nowMs };
+}
+function parsePageClientMessage(json) {
+  if (!isRecord(json)) return null;
+  const type = str(json, "type");
+  if (type === "answer") {
+    const requestId = str(json, "requestId");
+    const behavior = str(json, "behavior");
+    if (requestId === void 0 || behavior !== "allow" && behavior !== "deny") return null;
+    return { type, requestId, behavior };
+  }
+  if (type === "ask-answer") {
+    const askId = str(json, "askId");
+    if (askId === void 0 || !("answer" in json)) return null;
+    return { type, askId, answer: json["answer"] };
+  }
+  return null;
+}
 export {
   DEFAULT_STATE_SETTINGS,
   EMPTY_HERD,
@@ -690,6 +824,8 @@ export {
   addUsage,
   ageTone,
   applyAgentsPoll,
+  applyAskClose,
+  applyAskOpen,
   applyHookEvent,
   applyMonitorLink,
   avatarFor,
@@ -708,9 +844,13 @@ export {
   nowText,
   num,
   parseAgent,
+  parseAskAnswer,
+  parseAskSpec,
   parseDayStats,
   parseDays,
   parseHookEvent,
+  parsePageClientMessage,
+  parsePageServerMessage,
   parseUsageDays,
   pruneStale,
   str,

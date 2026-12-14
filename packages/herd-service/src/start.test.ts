@@ -9,10 +9,19 @@ import { ensureService } from './start.js';
 let home: string;
 let script: string;
 
+// The page script comes from a separate build (esbuild.mjs); these tests do not serve it.
+const pageStub: esbuild.Plugin = {
+  name: 'session-page-stub',
+  setup(build) {
+    build.onResolve({ filter: /^session-page-bundle$/ }, () => ({ path: 'session-page-bundle', namespace: 'page-stub' }));
+    build.onLoad({ filter: /.*/, namespace: 'page-stub' }, () => ({ contents: '', loader: 'text' }));
+  },
+};
+
 beforeAll(async () => {
   home = mkdtempSync(path.join(tmpdir(), 'herd-start-'));
   script = path.join(home, 'herd-service.cjs');
-  await esbuild.build({ entryPoints: [path.join(import.meta.dirname, 'main.ts')], outfile: script, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent', external: ['bufferutil', 'utf-8-validate'] });
+  await esbuild.build({ entryPoints: [path.join(import.meta.dirname, 'main.ts')], outfile: script, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent', external: ['bufferutil', 'utf-8-validate'], plugins: [pageStub] });
 }, 30_000);
 
 afterAll(async () => {

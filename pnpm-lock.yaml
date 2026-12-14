@@ -342,6 +342,9 @@ importers:
         specifier: 8.22.1
         version: 8.22.1
     devDependencies:
+      '@herd/webview-session-page':
+        specifier: workspace:*
+        version: link:../webview-session-page
       '@types/node':
         specifier: 26.6.10
         version: 26.6.10

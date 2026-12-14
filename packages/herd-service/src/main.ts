@@ -1,6 +1,7 @@
 // Entry of the bundled herd service: `node herd-service.cjs [--fake]`.
 import { execFileRunner, type Exec } from '@herd/claude-cli';
 import { gitRunner } from '@herd/git';
+import sessionPageScript from 'session-page-bundle';
 import { herdHome } from './discovery.js';
 import { startFakeSource } from './fake-source.js';
 import { prepareHome } from './legacy-home.js';
@@ -35,6 +36,7 @@ async function main(): Promise<void> {
     // HERD_IDLE_STOP_MS: tests set a few seconds, so services from a test run do not linger.
     idleStopMs: fake ? Number.POSITIVE_INFINITY : Number(process.env['HERD_IDLE_STOP_MS'] ?? '') || 10 * 60_000,
     permissionWaitMs: Number(process.env['HERD_PERMISSION_WAIT_MS'] ?? 120_000),
+    pageAsset: () => sessionPageScript,
     log,
     onIdleStop: () => process.exit(0),
     ...(fake ? { source: (emit) => startFakeSource(emit, process.env['HERD_FAKE_ROOT']) } : {}),
