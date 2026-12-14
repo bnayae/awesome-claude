@@ -244,6 +244,10 @@ function clearQuestion(agent) {
   const { question: _question, waitingSince: _since, ...rest } = agent;
   return rest;
 }
+function settleQuestion(agent) {
+  if (agent.ask === void 0) return clearQuestion(agent);
+  return { ...agent, question: agent.ask.spec.question, waitingSince: agent.waitingSince ?? agent.ask.openedAt };
+}
 function subagentId(sessionId, agentId) {
   return `${sessionId}/${agentId}`;
 }
@@ -252,7 +256,7 @@ function hasRunningSubagent(state, sessionId) {
 }
 function step(agent, summary, now) {
   return {
-    ...clearQuestion(agent),
+    ...settleQuestion(agent),
     currentStep: summary,
     lastStepAt: now,
     toolCalls: agent.toolCalls + 1,
@@ -274,7 +278,7 @@ function applyHookEvent(input, event, now, resolve) {
       return put(state, { ...agent, lastStepAt: now, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } });
     case "UserPromptSubmit": {
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
-      return put(next, { ...clearQuestion(agent), lastStepAt: now, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } });
+      return put(next, { ...settleQuestion(agent), lastStepAt: now, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } });
     }
     case "PreToolUse": {
       const summary = summarizeTool(event.toolName, event.toolInput);
@@ -291,7 +295,7 @@ function applyHookEvent(input, event, now, resolve) {
     case "Notification":
       return put(state, { ...agent, question: event.message ?? "Claude is waiting for you", waitingSince: agent.waitingSince ?? now });
     case "PermissionDenied":
-      return put(state, clearQuestion(agent));
+      return put(state, settleQuestion(agent));
     case "SubagentStart": {
       if (event.agentId === void 0) return state;
       const id = subagentId(event.sessionId, event.agentId);
@@ -337,7 +341,8 @@ function applyAskOpen(state, sessionId, ask, now) {
 function applyAskClose(state, sessionId, askId, now) {
   const agent = state.agents[sessionId];
   if (agent?.ask?.id !== askId) return state;
-  const { ask: _ask, ...rest } = clearQuestion(agent);
+  const { ask: _ask, ...withoutAsk } = agent;
+  const rest = clearQuestion(withoutAsk);
   const next = put(state, rest);
   return next.turnEnded[sessionId] && !hasRunningSubagent(next, sessionId) ? end(next, rest, now) : next;
 }
@@ -815,6 +820,7 @@ function parsePageClientMessage(json) {
   return null;
 }
 export {
+  ANSWER_MAX,
   DEFAULT_STATE_SETTINGS,
   EMPTY_HERD,
   ORDERS,
