@@ -44,7 +44,7 @@ function noteFor(sessionId, page) {
   return [
     ...(page === null ? [] : [`Herd shows this session on a live page: ${page}`]),
     'When you are blocked on a question or an approval, open it on the Herd page.',
-    `Run Bash with run_in_background: true: node "${askScript}" ${sessionId} '<spec>'`,
+    `Run Bash with run_in_background: true: node "${askScript}" "${sessionId}" '<spec>'`,
     'Then post one chat line with the question. Say it can be answered on the Herd page or here.',
     'The spec is one of:',
     '{"kind":"choice","question":"...","detail":"...","options":["A","B"]} (2 to 6 options)',

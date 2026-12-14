@@ -1,7 +1,8 @@
 // The monitor in Claude's own panel: one row in the band above the prompt, beside the model and the
 // status line, for every session. The link opens the session's Herd page on this machine (a local
 // `http://localhost` address (`127.0.0.1` when the service could not hold `::1`) from the snapshot's `pages`). Its progress shows when the session has tasks,
-// "waiting for you" only while a question is open. No page for this session, no row.
+// "waiting for you" only while a question is open. After a turn ends the session is in `history`; the row stays,
+// drawn from its newest history entry. No page for this session, no row.
 // It draws from the snapshot the poll loop keeps (mod.tsx), so it needs no state of its own.
 import { atom, read } from 'claude-code'
 import type { On } from 'claude-code'
@@ -31,12 +32,13 @@ function httpsUrl(v: unknown): string | null {
   }
 }
 
-/** A session page only on this machine: `http://localhost:<port>/m/<sessionId>`, or the same on `127.0.0.1`. */
+/** A session page only on this machine: `http://localhost:<port>/m/<sessionId>`, or the same on `127.0.0.1`. No credentials. */
 function localPage(v: unknown, sessionId: string): string | null {
   if (typeof v !== 'string') return null
   try {
     const u = new URL(v)
-    return u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1') && u.pathname === `/m/${encodeURIComponent(sessionId)}` ? v : null
+    const host = u.hostname === 'localhost' || u.hostname === '127.0.0.1'
+    return u.protocol === 'http:' && host && u.username === '' && u.password === '' && u.pathname === `/m/${encodeURIComponent(sessionId)}` ? v : null
   } catch {
     return null
   }
@@ -66,7 +68,11 @@ export function monitorOf(snapshotText: string, sessionId: string, local: boolea
   const snapshot = parseSnapshot(snapshotText)
   if (snapshot === null || !isRecord(snapshot['state'])) return null
   const agents = snapshot['state']['agents']
-  const agent = isRecord(agents) ? agents[sessionId] : undefined
+  const running = isRecord(agents) ? agents[sessionId] : undefined
+  // Between turns the session sits in history (newest first); its last turn has ended, so no question waits.
+  const history = snapshot['state']['history']
+  const ended = isRecord(running) || !Array.isArray(history) ? undefined : history.find((h) => isRecord(h) && h['id'] === sessionId)
+  const agent = isRecord(running) ? running : ended
   if (!isRecord(agent)) return null
   const taskPage = httpsUrl(agent['monitorUrl'])
   const page = local ? pageUrlOf(snapshotText, sessionId) : taskPage
@@ -76,7 +82,7 @@ export function monitorOf(snapshotText: string, sessionId: string, local: boolea
   const done = Math.min(count(tasks['done']), total)
   const steps = Array.isArray(agent['recentSteps']) ? agent['recentSteps'] : []
   const step = text(agent['currentStep']) ?? text(steps.at(-1))
-  const question = text(agent['question'])
+  const question = agent === running ? text(agent['question']) : undefined
   return {
     url: page,
     ...(local && taskPage !== null ? { taskPage } : {}),

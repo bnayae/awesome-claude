@@ -133,6 +133,8 @@ describe('session-note.mjs', () => {
     expect(note).toContain('"kind":"choice"');
     expect(note).toContain('"kind":"approval"');
     expect(note).toContain('"kind":"text"');
+    expect(note).toContain('"s1" \'<spec>\'');
+    expect(note).not.toContain(token);
     expect(note.length).toBeLessThan(1_500);
   });
 

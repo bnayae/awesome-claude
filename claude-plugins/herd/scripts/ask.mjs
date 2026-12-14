@@ -4,10 +4,21 @@
 import { request } from 'node:http';
 import { readServiceInfo } from './lib.mjs';
 
+let printed = false;
+
+/**
+ * Prints the one output line, then exits once it is written (a pipe write may finish later).
+ * @param {unknown} body
+ */
+function print(body) {
+  if (printed) return;
+  printed = true;
+  process.stdout.write(`${JSON.stringify(body)}\n`, () => process.exit(0));
+}
+
 /** @param {string} message */
-function finish(message) {
-  process.stdout.write(`${JSON.stringify({ error: message })}\n`);
-  process.exit(0);
+function fail(message) {
+  print({ error: message });
 }
 
 const STATUS_REASON = { 400: 'bad request', 404: 'unknown session' };
@@ -15,13 +26,15 @@ const STATUS_REASON = { 400: 'bad request', 404: 'unknown session' };
 const [sessionId, specText] = process.argv.slice(2);
 /** @type {unknown} */
 let spec;
+let specOk = true;
 try {
   spec = JSON.parse(specText ?? '');
 } catch {
-  finish('bad ask spec');
+  specOk = false;
 }
-const info = readServiceInfo();
-if (!sessionId || info === null) finish('herd unavailable');
+const info = specOk ? readServiceInfo() : null;
+if (!specOk) fail('bad ask spec');
+else if (!sessionId || info === null) fail('herd unavailable');
 else {
   const body = JSON.stringify({ sessionId, spec });
   // node:http, not fetch: an ask waits for a person, so no header or body timeout may apply.
@@ -37,20 +50,22 @@ else {
       let text = '';
       res.setEncoding('utf8');
       res.on('data', (chunk) => { text += chunk; });
-      res.on('error', () => { finish('herd unavailable'); });
+      res.on('error', () => { fail('herd unavailable'); });
       res.on('close', () => {
-        if (!res.complete) return finish('herd unavailable');
+        if (!res.complete) return fail('herd unavailable');
         const status = res.statusCode ?? 0;
-        if (status < 200 || status > 299) return finish(`${String(status)} ${STATUS_REASON[status] ?? 'request failed'}`);
+        if (status < 200 || status > 299) return fail(`${String(status)} ${STATUS_REASON[status] ?? 'request failed'}`);
+        /** @type {unknown} */
+        let answer;
         try {
-          process.stdout.write(`${JSON.stringify(JSON.parse(text))}\n`);
-          process.exit(0);
+          answer = JSON.parse(text);
         } catch {
-          return finish('herd unavailable');
+          return fail('herd unavailable');
         }
+        print(answer);
       });
     },
   );
-  req.on('error', () => { finish('herd unavailable'); });
+  req.on('error', () => { fail('herd unavailable'); });
   req.end(body);
 }

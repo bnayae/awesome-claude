@@ -8,9 +8,10 @@ const BAND = {
 
 const URL_ = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17'
 const PAGE = 'http://localhost:4821/m/me?t=' + 'a'.repeat(64)
-const snapshot = (agent: Record<string, unknown> | null, pages: Record<string, string> = {}) => JSON.stringify({
+const me = (agent: Record<string, unknown>) => ({ id: 'me', kind: 'session', sessionId: 'me', name: 'me', ...agent })
+const snapshot = (agent: Record<string, unknown> | null, pages: Record<string, string> = {}, history: readonly Record<string, unknown>[] = []) => JSON.stringify({
   protocol: 3, pages, setup: null, days: {},
-  state: { agents: agent === null ? {} : { me: { id: 'me', kind: 'session', sessionId: 'me', name: 'me', ...agent } }, history: [], today: { day: '1970-01-01', shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} },
+  state: { agents: agent === null ? {} : { me: me(agent) }, history, today: { day: '1970-01-01', shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} },
 })
 function stateFrom(values: Record<string, unknown>) {
   return (_: unknown, e: { key: string }) => ({ value: { value: values[e.key], version: e.key in values ? 1 : 0 } })
@@ -65,6 +66,22 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
   })
 }
 
+test('the band stays after the turn ends: the newest history entry, no stale question', async ($, on) => {
+  on('session.id', () => ({ value: 'me' }))
+  const history = [
+    me({ recentSteps: ['Read: a.ts', 'Edit: b.ts'], question: 'Ship it?', endedAt: 2 }),
+    { id: 'other', kind: 'session', sessionId: 'other', name: 'other', currentStep: 'Bash: ls' },
+    me({ currentStep: 'Old step', endedAt: 1 }),
+  ]
+  on('state.get', stateFrom({ snapshot: snapshot(null, { me: PAGE }, history) }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'Session monitor' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'Edit: b.ts' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /waiting for you/ })).toBeFalsy()
+  expectPageLink(await ui.find({ type: 'Link' }))
+  await ui.unmount()
+})
+
 const OTHER = 'http://localhost:4821/m/other?t=' + 'a'.repeat(64)
 const NO_ROW = [
   ['no agent', null, {}],
@@ -74,6 +91,7 @@ const NO_ROW = [
   ['remote host', {}, { me: 'http://example.com/m/me?t=x' }],
   ['other loopback host', {}, { me: 'http://[::1]:4821/m/me?t=x' }],
   ['evil host', {}, { me: 'http://evil.test:4821/m/me?t=x' }],
+  ['credentials', {}, { me: 'http://user:pw@localhost:4821/m/me?t=x' }],
   ['https page', {}, { me: 'https://localhost:4821/m/me?t=x' }],
   ['script page', {}, { me: 'javascript:alert(1)' }],
   ['not a url', {}, { me: 'nope' }],
