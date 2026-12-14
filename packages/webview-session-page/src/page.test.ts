@@ -226,4 +226,14 @@ describe('tool permissions', () => {
     expect(text()).toContain('Answer it in the terminal or VS Code.');
     expect(root().querySelectorAll('button')).toHaveLength(0);
   });
+
+  test('the hint is hidden while an ask is open, and the ask card still shows its question', async () => {
+    await show(page({
+      session: agent('s1', { question: 'Keep it?', waitingSince: NOW }),
+      ask: { id: 'k1', openedAt: NOW, spec: { kind: 'choice', question: 'Keep it?', options: ['Keep it', 'Drop it'] } },
+    }));
+    expect(text()).not.toContain('Answer it in the terminal or VS Code.');
+    expect(text()).toContain('Keep it?');
+    expect(button('Keep it')).toBeDefined();
+  });
 });

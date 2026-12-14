@@ -91,7 +91,7 @@ export class SessionPage extends LitElement {
       <div class="head">${this.avatar(s)}<span class="name">${s.name}</span><span class="state ${state}">${STATE_LABEL[state]}</span></div>
       <div class="meta">${s.repo.name} · ${s.place.name} · ${formatElapsed((s.endedAt ?? m.nowMs) - s.startedAt)} · ${String(s.toolCalls)} tool calls${s.errors > 0 ? html` · ${String(s.errors)} errors` : nothing}</div>
       ${s.currentStep === undefined ? nothing : html`<div class="now">${s.currentStep}</div>`}
-      ${s.question === undefined ? nothing : html`<div class="q">${s.question}</div>${s.ask === undefined ? html`<div class="meta">Answer it in the terminal or VS Code.</div>` : nothing}`}
+      ${s.question === undefined ? nothing : html`<div class="q">${s.question}</div>${m.ask === null ? html`<div class="meta">Answer it in the terminal or VS Code.</div>` : nothing}`}
       ${tasks === undefined || tasks.total === 0 ? nothing : html`<div class="tasks"><progress max=${tasks.total} value=${tasks.done}></progress><span>${String(tasks.done)}/${String(tasks.total)} tasks</span></div>`}
       ${s.recentSteps.length === 0 ? nothing : html`<ul class="steps">${s.recentSteps.map((step) => html`<li>${step}</li>`)}</ul>`}
       ${s.monitorUrl === undefined ? nothing : html`<p><a href=${s.monitorUrl} target="_blank" rel="noopener noreferrer">Task page on claude.ai ↗</a></p>`}
