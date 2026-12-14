@@ -94,3 +94,10 @@ test('the service does not come up: a warning, nothing opened', async () => {
   expect(d.opened).toEqual([]);
   expect(d.warned).toEqual(['Herd service is not running.']);
 });
+
+test('connected but the service has no page for the session (older service): a warning, nothing opened', async () => {
+  const d = deps({ pages: () => ({}) });
+  await openMonitor(d, 's1');
+  expect(d.opened).toEqual([]);
+  expect(d.warned).toEqual(['No Herd page for this session. Update the Herd Claude plugin, then try again.']);
+});

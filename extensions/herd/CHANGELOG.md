@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1
+
+- Monitor in browser warns "No Herd page for this session. Update the Herd Claude plugin, then try again." when the running service is too old to have pages, instead of doing nothing.
+- An open ask keeps its wait time from when it opened, also after a permission prompt.
+
 ## 1.2.0
 
 - Monitor in browser works for every session: it opens a live Herd page with steps, tasks, subagents, Allow/Deny, and an ask card.

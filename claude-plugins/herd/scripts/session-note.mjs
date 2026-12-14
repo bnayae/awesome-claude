@@ -1,4 +1,6 @@
-// SessionStart hook: tells the session where its Herd page is and how to ask a blocking question there.
+// SessionStart hook: tells the session how to ask a blocking question on its Herd page.
+// The note never holds the page URL: that URL carries a ticket that can answer Allow/Deny, so it
+// stays out of the model's context. People reach the page from the band, the /herd pane and the extension.
 // Prints nothing when the service does not answer in time. Always exits 0.
 import path from 'node:path';
 import { readServiceInfo, readStdin, startServiceIfDown } from './lib.mjs';
@@ -23,26 +25,12 @@ async function get(route) {
 }
 
 /**
- * @param {unknown} snapshot
  * @param {string} sessionId
- * @returns {string | null}
  */
-function pageOf(snapshot, sessionId) {
-  if (typeof snapshot !== 'object' || snapshot === null || !('pages' in snapshot)) return null;
-  const pages = snapshot.pages;
-  if (typeof pages !== 'object' || pages === null || !(sessionId in pages)) return null;
-  const url = /** @type {Record<string, unknown>} */ (pages)[sessionId];
-  return typeof url === 'string' ? url : null;
-}
-
-/**
- * @param {string} sessionId
- * @param {string | null} page
- */
-function noteFor(sessionId, page) {
+function noteFor(sessionId) {
   const askScript = path.join(import.meta.dirname, 'ask.mjs');
   return [
-    ...(page === null ? [] : [`Herd shows this session on a live page: ${page}`]),
+    'Herd shows this session on a live page. The user opens it from Herd (the band, /herd or the VS Code extension).',
     'When you are blocked on a question or an approval, open it on the Herd page.',
     `Run Bash with run_in_background: true: node "${askScript}" "${sessionId}" '<spec>'`,
     'Then post one chat line with the question. Say it can be answered on the Herd page or here.',
@@ -67,18 +55,12 @@ try {
     await startServiceIfDown();
     const deadline = Date.now() + WAIT_MS;
     let healthy = false;
-    /** @type {string | null} */
-    let page = null;
-    // The page URL exists once the service has seen this session's own SessionStart event, so keep asking until the deadline.
-    while (page === null && Date.now() < deadline) {
-      if (await get('/health') !== null) {
-        healthy = true;
-        page = pageOf(await get('/snapshot'), sessionId);
-      }
-      if (page === null) await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    while (!healthy && Date.now() < deadline) {
+      healthy = await get('/health') !== null;
+      if (!healthy) await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
     if (healthy) {
-      process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: noteFor(sessionId, page) } })}\n`);
+      process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: noteFor(sessionId) } })}\n`);
     }
   }
 } catch {

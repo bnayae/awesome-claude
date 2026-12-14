@@ -1,5 +1,11 @@
 # Changelog
 
+## Herd 1.2.1 (extension) and Claude plugin 1.2.1
+
+- Claude plugin: the `SessionStart` note no longer holds the page URL. The URL carries a ticket that can answer Allow/Deny, so it stays out of the model's context. People still open the page from the band, the `/herd` pane and the extension. The docs now state that Herd treats Claude on this machine as trusted.
+- Model: while an ask is open, the wait time counts from when the ask opened, also after a permission prompt. An open ask keeps a session with no known process from being dropped after 60 quiet minutes.
+- Extension: see [the extension changelog](extensions/herd/CHANGELOG.md).
+
 ## Herd 1.2.0 (extension) and Claude plugin 1.2.0
 
 - Claude plugin: every session has a live Herd page on this machine (`http://localhost:<port>/m/<session>`). The `/herd` pane shows it as `Monitor: <url>`; a claude.ai task page moves to a `Task page: <url>` line. The row above the prompt shows for every session, and stays after the turn ends.

@@ -127,14 +127,16 @@ describe('session-note.mjs', () => {
     };
   }
 
-  test('prints the note with the page URL and the ask script', async () => {
+  test('prints the note with the ask script and never the page URL', async () => {
     await startFake(healthyService({ s1: pageUrl }));
     const r = await run('session-note.mjs', [], input);
     expect(r.code).toBe(0);
     const out = JSON.parse(r.stdout) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
     expect(out.hookSpecificOutput.hookEventName).toBe('SessionStart');
     const note = out.hookSpecificOutput.additionalContext;
-    expect(note).toContain(pageUrl);
+    // The page URL carries a ticket that can answer Allow/Deny, so it stays out of the model's context.
+    expect(note).not.toContain(pageUrl);
+    expect(note).not.toContain('http://');
     expect(note).toContain(path.join(plugin, 'scripts', 'ask.mjs'));
     expect(note).toContain('run_in_background');
     expect(note).toContain('TaskStop');
@@ -144,15 +146,6 @@ describe('session-note.mjs', () => {
     expect(note).toContain('"s1" \'<spec>\'');
     expect(note).not.toContain(token);
     expect(note.length).toBeLessThan(1_500);
-  });
-
-  test('without a page for the session it omits the page line but keeps the ask steps', async () => {
-    await startFake(healthyService({ other: 'http://127.0.0.1:4242/session/other' }));
-    const r = await run('session-note.mjs', [], input);
-    expect(r.code).toBe(0);
-    const note = (JSON.parse(r.stdout) as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput.additionalContext;
-    expect(note).not.toContain('http://');
-    expect(note).toContain('ask.mjs');
   });
 
   test('no service within 1.5 s: prints nothing and exits 0', async () => {

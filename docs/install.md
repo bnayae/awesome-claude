@@ -107,6 +107,6 @@ Herd keeps its local state in `~/.claude-herd/`: sessions, stats and history. De
 
 ## What Herd runs and sends
 
-The plugin runs hooks and a small local service. The service listens on loopback only (`127.0.0.1` and `::1`) and serves each session's Herd page there. Everything stays on this machine except the page you ask `/herd:monitor` to publish on claude.ai. A short note at the start of each session gives Claude that session's Herd page URL, so the URL is in the session's context. The details are in the [plugin README](../claude-plugins/herd/README.md#what-runs-and-what-is-sent).
+The plugin runs hooks and a small local service. The service listens on loopback only (`127.0.0.1` and `::1`) and serves each session's Herd page there. Everything stays on this machine except the page you ask `/herd:monitor` to publish on claude.ai. A short note at the start of each session tells Claude how to ask you a question on its Herd page. It does not hold the page URL. Herd treats Claude on this machine as trusted: a script Claude runs could read the service token. The details are in the [plugin README](../claude-plugins/herd/README.md#what-runs-and-what-is-sent).
 
 Questions and bugs: [open an issue](https://github.com/bnayae/awesome-claude/issues).

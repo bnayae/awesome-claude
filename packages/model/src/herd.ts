@@ -137,7 +137,8 @@ function clearQuestion(agent: Agent): Agent {
 /** Ends a wait that Claude moved past. An open ask still waits for the user, so its question stays (or comes back). */
 function settleQuestion(agent: Agent): Agent {
   if (agent.ask === undefined) return clearQuestion(agent);
-  return { ...agent, question: agent.ask.spec.question, waitingSince: agent.waitingSince ?? agent.ask.openedAt };
+  // The wait counts from when the ask opened, also after a permission prompt set its own start.
+  return { ...agent, question: agent.ask.spec.question, waitingSince: agent.ask.openedAt };
 }
 
 function subagentId(sessionId: string, agentId: string): string {
@@ -288,7 +289,8 @@ export function pruneStale(state: HerdState, now: number, alive: (pid: number) =
     if (agent.kind !== 'session') continue;
     const quiet = now - agent.lastStepAt;
     const pid = state.pids[agent.id];
-    const stale = pid === undefined ? quiet >= QUIET_WITHOUT_PROCESS_MS : quiet >= QUIET_WITH_DEAD_PROCESS_MS && !alive(pid);
+    // With no process to check, an open ask is the sign of life: the service closes the ask when ask.mjs drops its connection.
+    const stale = pid === undefined ? agent.ask === undefined && quiet >= QUIET_WITHOUT_PROCESS_MS : quiet >= QUIET_WITH_DEAD_PROCESS_MS && !alive(pid);
     if (!stale) continue;
     next = { ...dropSession(next, agent.id), pids: withoutKey(next.pids, agent.id) };
   }

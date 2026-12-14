@@ -90,9 +90,9 @@ describe('computeSetup', () => {
     const manifest: unknown = JSON.parse(readFileSync(path.join(import.meta.dirname, '../../../claude-plugins/herd/.claude-plugin/plugin.json'), 'utf8'));
     expect(manifest).toMatchObject({ version: HERD_PLUGIN_VERSION });
   });
-  test('by default an installed 1.2.0 is ready and an older one, 1.1.2 included, needs an update', () => {
-    expect(computeSetup(plugin({ version: '1.2.0' })).reporter).toBe('ready');
-    expect(computeSetup(plugin({ version: '1.1.2' })).reporter).toBe('outdated');
+  test('by default an installed 1.2.1 is ready and an older one, 1.2.0 included, needs an update', () => {
+    expect(computeSetup(plugin({ version: '1.2.1' })).reporter).toBe('ready');
+    expect(computeSetup(plugin({ version: '1.2.0' })).reporter).toBe('outdated');
     expect(computeSetup(plugin({ version: '0.0.1' })).reporter).toBe('outdated');
   });
   test('unknown when the list failed', () => {

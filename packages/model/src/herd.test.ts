@@ -221,6 +221,13 @@ describe('pruneStale', () => {
     expect(pruneStale(s, T0 + 59 * 60_000, () => false).agents['s1']).toBeDefined();
     expect(pruneStale(s, T0 + 60 * 60_000, () => false).agents['s1']).toBeUndefined();
   });
+  test('an open ask keeps a session with no known process past 60 quiet minutes', () => {
+    const asked = applyAskOpen(ev({ event: 'SessionStart', ...b }), 's1', { id: 'a1', spec: { kind: 'text', question: 'Name?' }, openedAt: T0 }, T0);
+    if (asked === null) throw new Error('ask did not open');
+    expect(pruneStale(asked, T0 + 2 * 60 * 60_000, () => false).agents['s1']).toBeDefined();
+    const closed = applyAskClose(asked, 's1', 'a1', T0 + 1);
+    expect(pruneStale(closed, T0 + 61 * 60_000, () => false).agents['s1']).toBeUndefined();
+  });
 });
 
 describe('monitor link', () => {
@@ -245,7 +252,7 @@ describe('monitor link', () => {
 });
 
 describe('asks', () => {
-  const ask: Ask = { id: 'a1', spec: { kind: 'text', question: 'Which name?' }, openedAt: T0 };
+  const ask: Ask = { id: 'a1', spec: { kind: 'text', question: 'Which name?' }, openedAt: T0 + 5 };
   const open = (state: HerdState): HerdState => {
     const next = applyAskOpen(state, 's1', ask, T0 + 5);
     if (next === null) throw new Error('ask did not open');
@@ -314,9 +321,11 @@ describe('asks', () => {
     expect(asked.agents['s1']?.question).toBe('Allow Bash: rm?');
     const a = ev({ event: 'PreToolUse', ...b, toolName: 'Bash', toolInput: { command: 'rm' } }, asked, T0 + 20).agents['s1'];
     expect(a?.question).toBe('Which name?');
-    expect(a?.waitingSince).toBeDefined();
+    // The wait counts from when the ask opened, not from the permission prompt.
+    expect(a?.waitingSince).toBe(T0 + 5);
     const denied = ev({ event: 'PermissionDenied', ...b, toolName: 'Bash', toolInput: { command: 'rm' } }, asked, T0 + 20).agents['s1'];
     expect(denied?.question).toBe('Which name?');
+    expect(denied?.waitingSince).toBe(T0 + 5);
   });
   test('a new prompt while an ask is open keeps the ask and its question', () => {
     const a = ev({ event: 'UserPromptSubmit', ...b }, open(running()), T0 + 20).agents['s1'];

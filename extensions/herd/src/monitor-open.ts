@@ -38,5 +38,10 @@ export async function openMonitor(deps: MonitorDeps, agentId: string): Promise<v
   }
   // Read after the wait: a fresh connection brings fresh state and pages.
   const url = pageUrlToOpen(deps.state(), deps.pages(), agentId);
-  if (url !== null) deps.open(url);
+  if (url === null) {
+    // Connected but no page: the running service predates session pages.
+    deps.warn('No Herd page for this session. Update the Herd Claude plugin, then try again.');
+    return;
+  }
+  deps.open(url);
 }
