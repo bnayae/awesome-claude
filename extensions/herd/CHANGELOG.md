@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0
+
+- The session card in the Herd sidebar shows the big picture: a task-state bar, done/total, an activity chart, KPIs (waited on you, subagents, tokens and cost estimate, commits, last task done) and a task list with a drill-down. A chat session keeps a one-line card with a mini chart.
+
 ## 1.2.1
 
 - Monitor in browser warns "No Herd page for this session. Update the Herd Claude plugin, then try again." when the running service is too old to have pages, instead of doing nothing.

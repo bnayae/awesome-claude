@@ -36,6 +36,12 @@ The plugin starts the local Herd service itself when none runs, so the pane work
 
 Set the plugin option **Agent pane** to off (in `/config`, or `pluginConfigs.herd.pane: false` in your settings). The hooks keep reporting; the pane and `/herd` go away.
 
+### The session card
+
+Each session card shows the big picture: a task-state bar with done/total, an activity chart (working, waiting, idle per minute, up to 48 bars), KPIs (waited on you, subagents, tokens and a cost estimate, commits on the branch, last task done) and a task list you can open. A chat session with no task list keeps a one-line card with a mini chart. The tokens KPI shows `—` until a source sets it.
+
+Task data comes from `TodoWrite`, or from `TaskCreate` and `TaskUpdate`. Claude Code has those two only with `CLAUDE_CODE_ENABLE_TASKS=1`. The monitor skill also runs `scripts/task-state.mjs <session> <taskId> <state> [note]` at each status change. It is silent and always exits 0.
+
 ## Watch one job in detail: the monitor skill
 
 The pane is drawn like the agent view in VS Code: Sessions or Agents, By repo or Flat, the order, the needs-you strip, a heading per repository and one line per agent. To follow one long job task by task, ask Claude for a task monitor ("track this plan on a live progress page"). The `herd:monitor` skill then publishes a private claude.ai Artifact page and keeps it current:
@@ -73,6 +79,7 @@ Each hook sends its event to the Herd service on `127.0.0.1` and exits at once. 
 | `PermissionRequest`, `PermissionDenied`, `Notification` | "Needs you" and the question Claude asks |
 | `SubagentStart`, `SubagentStop` | Subagents under their session |
 | `TaskCreated`, `TaskCompleted` | Task progress |
+| `PostToolUse` (`TaskCreate`, `TaskUpdate`, `TodoWrite` only) | Task list and states |
 
 One exception to "exits at once": the `PermissionRequest` hook waits up to 120 seconds for Allow or Deny from an open VS Code Herd view. An open Herd page does not hold it. Your own permission dialog stays open and works while it waits; whichever answers first applies. With no VS Code view open, it exits at once. Change the limit with the `HERD_PERMISSION_WAIT_MS` environment variable.
 
@@ -84,6 +91,7 @@ One exception to "exits at once": the `PermissionRequest` hook waits up to 120 s
 - **The Herd page** is served by the service at `/m/<session>`. Its URL carries a page ticket: it opens that one session's page, and nothing else. It is not the service token. The service swaps the ticket for a cookie limited to that page and drops it from the address. The service checks `Host` and `Origin` on page requests, so other sites cannot reach the page. A service restart makes old page links stop working; Herd surfaces always hand out a fresh one.
 - **The `SessionStart` note** (`scripts/session-note.mjs`) adds a short text to every session's context while the service runs: how to run `scripts/ask.mjs`. It holds neither the page URL nor the service token.
 - **Trust:** Herd treats Claude on this machine as trusted. Claude's tools run as you, so a script Claude starts can read `~/.claude-herd/service.json` and answer Herd's Allow/Deny prompts itself. Herd keeps the page URL out of the model's context, but does not stop a script that goes looking. A key that Claude cannot read is planned.
+- **`scripts/task-state.mjs`** posts one task state to the service on `127.0.0.1` and exits 0, also on failure.
 - **`scripts/ask.mjs`** posts one ask to the service on `127.0.0.1` and waits for the answer from the Herd page.
 - **The monitor skill** is the only part that publishes anything: it creates a private claude.ai Artifact page for the job you asked it to track, and reports that page's URL to the local service. The service accepts only `https://claude.ai/` artifact URLs.
 

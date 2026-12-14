@@ -1,5 +1,13 @@
 # Changelog
 
+## Herd 1.3.0 (extension) and Claude plugin 1.3.0
+
+- Claude plugin: a "big picture" session card on the VS Code sidebar, the Herd page and the `/herd` pane. It shows a task-state bar, done/total, an activity chart (working, waiting, idle per minute, up to 48 bars), KPIs (waited on you, subagents, tokens and a cost estimate, commits on the branch, last task done) and a task list with a drill-down. The tool-call count and step lines left the card body. A chat session (no task list) keeps a one-line card with a mini chart.
+- Claude plugin: new `PostToolUse` hook (matcher `TaskCreate|TaskUpdate|TodoWrite`) reports task changes. New script `scripts/task-state.mjs <session> <taskId> <state> [note]` (silent, always exits 0); the monitor skill calls it at each status change. Claude Code has `TaskCreate` and `TaskUpdate` only with `CLAUDE_CODE_ENABLE_TASKS=1`; `TodoWrite` works by default.
+- Service: new route `POST /task-state` (token required). It counts commits on the branch with git (`rev-list --count <default-branch>..HEAD`) when a session's step changes, at most once a minute. `history.json` keeps task rows (without subjects, notes or blocked reasons), activity runs and commits; old files still load. The tokens KPI shows `—` until a source sets tokens.
+- Model: new optional Agent fields `taskList`, `timeline` and `commits`. Nothing breaks: `PROTOCOL_VERSION` stays 3 and no message changes shape.
+- Extension: see [the extension changelog](extensions/herd/CHANGELOG.md).
+
 ## Claude plugin 1.2.3
 
 - When Herd runs, the claude.ai monitor page shows Claude's open question read-only, with "Answer it on the Herd page (the band, /herd or VS Code), or in the chat." The answer reaches Claude at once through `ask.mjs`, with no polling. Without Herd, the page's ask card works as before. The extension is unchanged (still 1.2.1).
