@@ -1,0 +1,159 @@
+import { spawn } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+
+const scripts = path.join(import.meta.dirname, '..', '..', 'herd', 'scripts');
+const token = 'a'.repeat(64);
+let home: string;
+let plugin: string;
+let fake: Server | undefined;
+
+type Handler = (req: IncomingMessage, res: ServerResponse, body: string) => void;
+
+beforeEach(() => {
+  home = mkdtempSync(path.join(tmpdir(), 'herd-ask-'));
+  // A copy of the plugin whose bundled service does nothing: session-note starts it when none runs.
+  plugin = mkdtempSync(path.join(tmpdir(), 'herd-ask-plugin-'));
+  mkdirSync(path.join(plugin, 'scripts'));
+  mkdirSync(path.join(plugin, 'bin'));
+  for (const f of ['lib.mjs', 'ask.mjs', 'session-note.mjs']) copyFileSync(path.join(scripts, f), path.join(plugin, 'scripts', f));
+  writeFileSync(path.join(plugin, 'bin', 'herd-service.cjs'), '');
+});
+afterEach(() => {
+  fake?.closeAllConnections();
+  fake?.close();
+  fake = undefined;
+  rmSync(home, { recursive: true, force: true });
+  rmSync(plugin, { recursive: true, force: true });
+});
+
+async function startFake(handler: Handler): Promise<void> {
+  fake = createServer((req, res) => {
+    let body = '';
+    req.on('data', (d: Buffer) => { body += d.toString('utf8'); });
+    req.on('end', () => { handler(req, res, body); });
+  });
+  const server = fake;
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('no port');
+  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token, answerKey: 'b'.repeat(64), pid: process.pid, protocol: 1 }));
+}
+
+const json = (res: ServerResponse, status: number, body: object): void => {
+  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+};
+
+function run(script: string, args: string[], stdin = ''): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [path.join(plugin, 'scripts', script), ...args], { env: { ...process.env, HERD_HOME: home } });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
+    child.stderr.on('data', (d: Buffer) => { stderr += d.toString('utf8'); });
+    child.on('close', (code) => { resolve({ code, stdout, stderr }); });
+    child.stdin.end(stdin);
+  });
+}
+
+const spec = { kind: 'text', question: 'Which name?', detail: 'It ships today.' };
+
+describe('ask.mjs', () => {
+  test('prints the held body and exits 0', async () => {
+    let seen = { token: '', body: '' };
+    await startFake((req, res, body) => {
+      seen = { token: String(req.headers['x-herd-token']), body };
+      setTimeout(() => { json(res, 200, { answer: { kind: 'text', text: 'Herd' } }); }, 100);
+    });
+    const r = await run('ask.mjs', ['s1', JSON.stringify(spec)]);
+    expect(r).toEqual({ code: 0, stdout: '{"answer":{"kind":"text","text":"Herd"}}\n', stderr: '' });
+    expect(seen.token).toBe(token);
+    expect(JSON.parse(seen.body)).toEqual({ sessionId: 's1', spec });
+  });
+
+  test('passes a replaced ask through', async () => {
+    await startFake((_req, res) => { json(res, 200, { error: 'replaced' }); });
+    expect(await run('ask.mjs', ['s1', JSON.stringify(spec)])).toEqual({ code: 0, stdout: '{"error":"replaced"}\n', stderr: '' });
+  });
+
+  test('no service file: herd unavailable', async () => {
+    expect(await run('ask.mjs', ['s1', JSON.stringify(spec)])).toEqual({ code: 0, stdout: '{"error":"herd unavailable"}\n', stderr: '' });
+  });
+
+  test('a dropped connection: herd unavailable', async () => {
+    await startFake((req) => { req.socket.destroy(); });
+    expect(await run('ask.mjs', ['s1', JSON.stringify(spec)])).toEqual({ code: 0, stdout: '{"error":"herd unavailable"}\n', stderr: '' });
+  });
+
+  test('a 404 prints the status and a short reason', async () => {
+    await startFake((_req, res) => { json(res, 404, { error: 'unknown session' }); });
+    expect(await run('ask.mjs', ['nope', JSON.stringify(spec)])).toEqual({ code: 0, stdout: '{"error":"404 unknown session"}\n', stderr: '' });
+  });
+
+  test('a 400 prints the status and a short reason', async () => {
+    await startFake((_req, res) => { res.writeHead(400).end('bad'); });
+    expect(await run('ask.mjs', ['s1', JSON.stringify(spec)])).toEqual({ code: 0, stdout: '{"error":"400 bad request"}\n', stderr: '' });
+  });
+
+  test('an invalid spec argument prints bad ask spec without calling the service', async () => {
+    let called = false;
+    await startFake((_req, res) => { called = true; json(res, 200, {}); });
+    expect(await run('ask.mjs', ['s1', 'not json'])).toEqual({ code: 0, stdout: '{"error":"bad ask spec"}\n', stderr: '' });
+    expect(await run('ask.mjs', ['s1'])).toEqual({ code: 0, stdout: '{"error":"bad ask spec"}\n', stderr: '' });
+    expect(called).toBe(false);
+  });
+});
+
+describe('session-note.mjs', () => {
+  const input = JSON.stringify({ session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
+  const pageUrl = 'http://127.0.0.1:4242/session/s1?t=abc';
+
+  function healthyService(pages: Record<string, string>): Handler {
+    return (req, res) => {
+      if (req.url === '/health') json(res, 200, { ok: true });
+      else if (req.url === '/snapshot') json(res, 200, { protocol: 1, state: { agents: {} }, pages });
+      else json(res, 404, {});
+    };
+  }
+
+  test('prints the note with the page URL and the ask script', async () => {
+    await startFake(healthyService({ s1: pageUrl }));
+    const r = await run('session-note.mjs', [], input);
+    expect(r.code).toBe(0);
+    const out = JSON.parse(r.stdout) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
+    expect(out.hookSpecificOutput.hookEventName).toBe('SessionStart');
+    const note = out.hookSpecificOutput.additionalContext;
+    expect(note).toContain(pageUrl);
+    expect(note).toContain(path.join(plugin, 'scripts', 'ask.mjs'));
+    expect(note).toContain('run_in_background');
+    expect(note).toContain('TaskStop');
+    expect(note).toContain('"kind":"choice"');
+    expect(note).toContain('"kind":"approval"');
+    expect(note).toContain('"kind":"text"');
+    expect(note.length).toBeLessThan(1_500);
+  });
+
+  test('without a page for the session it omits the page line but keeps the ask steps', async () => {
+    await startFake(healthyService({ other: 'http://127.0.0.1:4242/session/other' }));
+    const r = await run('session-note.mjs', [], input);
+    expect(r.code).toBe(0);
+    const note = (JSON.parse(r.stdout) as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput.additionalContext;
+    expect(note).not.toContain('http://');
+    expect(note).toContain('ask.mjs');
+  });
+
+  test('no service within 1.5 s: prints nothing and exits 0', async () => {
+    const started = Date.now();
+    const r = await run('session-note.mjs', [], input);
+    expect(r).toEqual({ code: 0, stdout: '', stderr: '' });
+    expect(Date.now() - started).toBeLessThan(3_000);
+  });
+
+  test('bad stdin prints nothing and exits 0', async () => {
+    await startFake(healthyService({ s1: pageUrl }));
+    expect(await run('session-note.mjs', [], 'not json')).toEqual({ code: 0, stdout: '', stderr: '' });
+  });
+});
