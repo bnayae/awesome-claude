@@ -23,6 +23,9 @@
       "path": "packages/webview-agent-view"
     },
     {
+      "path": "packages/webview-session-page"
+    },
+    {
       "path": "packages/webview-context"
     },
     {

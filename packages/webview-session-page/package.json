@@ -1,0 +1,17 @@
+{
+  "name": "@herd/webview-session-page",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@herd/model": "workspace:*",
+    "lit": "3.3.3"
+  },
+  "devDependencies": {
+    "happy-dom": "21.0.4",
+    "vite": "8.3.8"
+  }
+}
