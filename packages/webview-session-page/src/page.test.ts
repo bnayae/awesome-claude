@@ -2,6 +2,7 @@
 import type { Agent, PageClientMessage, PageServerMessage, SessionTask } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { SessionPage } from './page.js';
+import { PAGE_STYLES } from './styles.js';
 
 const NOW = 10_000_000;
 function agent(id: string, over: Partial<Agent> = {}): Agent {
@@ -312,6 +313,12 @@ describe('session card', () => {
     q('.trow[data-task="7"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     await el.updateComplete;
     expect(q('.drill')).toBeNull();
+    expect(root().activeElement?.getAttribute('data-task')).toBe('7');
+  });
+
+  test('the KPI grid has one column per KPI cell on the page', () => {
+    expect(PAGE_STYLES).toContain('.hcard .kpis { grid-template-columns:repeat(5, minmax(0, 1fr)); }');
+    expect(PAGE_STYLES).not.toContain('repeat(6');
   });
 
   test('the done fold opens in place', async () => {

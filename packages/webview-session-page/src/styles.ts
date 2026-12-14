@@ -58,7 +58,7 @@ textarea { width:100%; min-height:64px; font:inherit; background:var(--bg); colo
 .empty { color:var(--dim); text-align:center; padding:24px 0; }
 
 ${CARD_STYLES}
-/* The page is wide: the KPI grid is one row of six. Below 300px the card's own 2 columns apply. */
-@container (min-width: 300px) { .hcard .kpis { grid-template-columns:repeat(6, minmax(0, 1fr)); } }
+/* The page is wide: the KPI grid is one row of five (one column per KPI cell). Below 300px the card's own 2 columns apply. */
+@container (min-width: 300px) { .hcard .kpis { grid-template-columns:repeat(5, minmax(0, 1fr)); } }
 .hcard .ol { margin:6px 0 0; }
 `;
