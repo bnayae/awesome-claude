@@ -17,6 +17,11 @@ test('a subagent row opens its session page', () => {
   expect(pageUrlToOpen(state, { s1: page('s1') }, 's1:sub')).toBe(page('s1'));
 });
 
+test('the 127.0.0.1 fallback host opens too', () => {
+  const u = `http://127.0.0.1:4000/m/s1?t=${TOKEN}`;
+  expect(pageUrlToOpen(state, { s1: u }, 's1')).toBe(u);
+});
+
 test('returns the parsed form that was checked, not the raw string', () => {
   expect(pageUrlToOpen(state, { s1: `HTTP://localhost:4000/m/s1?t=${TOKEN}` }, 's1')).toBe(page('s1'));
 });
@@ -24,7 +29,7 @@ test('returns the parsed form that was checked, not the raw string', () => {
 test.each([
   ['https://evil.test/m/s1', 'wrong host and scheme'],
   [`https://localhost:4000/m/s1?t=${TOKEN}`, 'https'],
-  [`http://127.0.0.1:4000/m/s1?t=${TOKEN}`, 'other loopback name'],
+  [`http://[::1]:4000/m/s1?t=${TOKEN}`, 'other loopback name'],
   [`http://evil.test:4000/m/s1?t=${TOKEN}`, 'other host'],
   [`http://user@localhost:4000/m/s1?t=${TOKEN}`, 'credentials'],
   [`http://localhost:1/m/s2?t=${TOKEN}`, 'another session page'],

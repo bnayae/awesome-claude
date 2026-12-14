@@ -17,12 +17,12 @@ export function ticketValid(pageKey: string, sessionId: string, given: string): 
 
 /** Blocks DNS rebinding: only the loopback names on our own port. */
 export function hostAllowed(host: string | undefined, port: number): boolean {
-  return host === `127.0.0.1:${String(port)}` || host === `localhost:${String(port)}`;
+  return host === `127.0.0.1:${String(port)}` || host === `localhost:${String(port)}` || host === `[::1]:${String(port)}`;
 }
 
 /** Blocks other sites from posting to the page socket. A missing or `null` origin is refused. */
 export function originAllowed(origin: string | undefined, port: number): boolean {
-  return origin === `http://127.0.0.1:${String(port)}` || origin === `http://localhost:${String(port)}`;
+  return origin === `http://127.0.0.1:${String(port)}` || origin === `http://localhost:${String(port)}` || origin === `http://[::1]:${String(port)}`;
 }
 
 export function cookieTicket(cookieHeader: string | undefined): string | null {
@@ -34,6 +34,18 @@ export function cookieTicket(cookieHeader: string | undefined): string | null {
   return null;
 }
 
-export function pageUrl(port: number, sessionId: string, ticket: string): string {
-  return `http://localhost:${String(port)}/m/${encodeURIComponent(sessionId)}?t=${ticket}`;
+export type PageHost = 'localhost' | '127.0.0.1';
+
+/**
+ * The host for page URLs, from the outcome of binding `::1` on the service port. `localhost` may
+ * resolve to `::1`, so it is safe only when we hold `::1` too, or when this machine has no IPv6
+ * (nobody can listen there). Any other bind error: someone may hold it, so use the numeric address.
+ */
+export function pageHostFor(bindError: NodeJS.ErrnoException | null): PageHost {
+  if (bindError === null) return 'localhost';
+  return bindError.code === 'EADDRNOTAVAIL' || bindError.code === 'EAFNOSUPPORT' ? 'localhost' : '127.0.0.1';
+}
+
+export function pageUrl(port: number, sessionId: string, ticket: string, host: PageHost): string {
+  return `http://${host}:${String(port)}/m/${encodeURIComponent(sessionId)}?t=${ticket}`;
 }

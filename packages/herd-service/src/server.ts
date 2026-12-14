@@ -5,7 +5,7 @@ import { resolvePlace, type GitRun } from '@herd/git';
 import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyHookEvent, applyMonitorLink, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, type AskAnswer, type PagePermission, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
-import { pageTicket, pageUrl, SESSION_ID } from './page-access.js';
+import { pageHostFor, pageTicket, pageUrl, SESSION_ID, type PageHost } from './page-access.js';
 import { createPageClients, pageMessage, pageSocketSession, servePage, type PageAccess } from './page-clients.js';
 import { loadHistory, saveHistory } from './history-store.js';
 import { loadStats, saveStats } from './stats-store.js';
@@ -199,9 +199,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let polls = 0;
   let lastPollError = '';
 
+  // Decided once the `::1` bind is known: `localhost` may resolve to `::1`.
+  let pageHost: PageHost = '127.0.0.1';
   const pagesOf = (from: HerdState): Pages => {
     const ids = [...Object.values(from.agents), ...from.history].filter((a) => a.kind === 'session' && SESSION_ID.test(a.id)).map((a) => a.id);
-    return Object.fromEntries(ids.map((id) => [id, pageUrl(port, id, pageTicket(pageKey, id))]));
+    return Object.fromEntries(ids.map((id) => [id, pageUrl(port, id, pageTicket(pageKey, id), pageHost)]));
   };
 
   const broadcast = (message: ServerMessage): void => {
@@ -509,9 +511,29 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const address = http.address();
   if (address === null || typeof address === 'string') throw new Error('no TCP address');
   const port = address.port;
+  // Same port on `::1`, same handlers, so `localhost` cannot reach anyone else's listener.
+  const http6 = createServer();
+  http6.on('request', (req, res) => http.emit('request', req, res));
+  http6.on('upgrade', (req, socket, head) => http.emit('upgrade', req, socket, head));
+  const bind6 = await new Promise<NodeJS.ErrnoException | null>((done) => {
+    http6.once('error', (error: NodeJS.ErrnoException) => { done(error); });
+    http6.listen(port, '::1', () => { done(null); });
+  });
+  pageHost = pageHostFor(bind6);
+  if (pageHost === '127.0.0.1') log('::1 port taken; session pages use 127.0.0.1');
+  const closeHttp6 = (): Promise<void> =>
+    new Promise<void>((done) => {
+      if (!http6.listening) {
+        done();
+        return;
+      }
+      http6.close(() => { done(); });
+      http6.closeAllConnections();
+    });
   // One service per home: when a live one owns the file, this one leaves before writing it.
   const existing = readServiceInfo(options.home);
   if (existing !== null && (await otherServiceAlive(existing, port))) {
+    await closeHttp6();
     await new Promise<void>((done) => {
       http.close(() => {
         done();
@@ -580,6 +602,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       pages.closeAll();
       removeServiceInfo(options.home, process.pid);
       wss.close();
+      await closeHttp6();
       await new Promise<void>((done) => {
         http.close(() => {
           done();

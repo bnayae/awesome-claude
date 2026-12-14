@@ -21,6 +21,15 @@ function expectPageLink(link: { props: { href?: unknown } } | undefined | null) 
   expect(link?.props.href).toBe(PAGE)
 }
 
+test('the 127.0.0.1 fallback page still gets a band link', async ($, on) => {
+  const fallback = 'http://127.0.0.1:4821/m/me?t=' + 'a'.repeat(64)
+  on('session.id', () => ({ value: 'me' }))
+  on('state.get', stateFrom({ snapshot: snapshot({}, { me: fallback }) }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Link' }))?.props.href).toBe(fallback)
+  await ui.unmount()
+})
+
 for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
   test(`${surface}: the band shows the monitor's progress and its link`, async ($, on) => {
     on('session.id', () => ({ value: 'me' }))
@@ -63,7 +72,8 @@ const NO_ROW = [
   ['page of another session', {}, { other: OTHER }],
   ['page entry holding another session path', {}, { me: OTHER }],
   ['remote host', {}, { me: 'http://example.com/m/me?t=x' }],
-  ['numeric loopback host', {}, { me: 'http://127.0.0.1:4821/m/me?t=x' }],
+  ['other loopback host', {}, { me: 'http://[::1]:4821/m/me?t=x' }],
+  ['evil host', {}, { me: 'http://evil.test:4821/m/me?t=x' }],
   ['https page', {}, { me: 'https://localhost:4821/m/me?t=x' }],
   ['script page', {}, { me: 'javascript:alert(1)' }],
   ['not a url', {}, { me: 'nope' }],

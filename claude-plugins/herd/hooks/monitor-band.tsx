@@ -1,6 +1,6 @@
 // The monitor in Claude's own panel: one row in the band above the prompt, beside the model and the
 // status line, for every session. The link opens the session's Herd page on this machine (a local
-// `http://localhost` address from the snapshot's `pages`). Its progress shows when the session has tasks,
+// `http://localhost` address (`127.0.0.1` when the service could not hold `::1`) from the snapshot's `pages`). Its progress shows when the session has tasks,
 // "waiting for you" only while a question is open. No page for this session, no row.
 // It draws from the snapshot the poll loop keeps (mod.tsx), so it needs no state of its own.
 import { atom, read } from 'claude-code'
@@ -31,12 +31,12 @@ function httpsUrl(v: unknown): string | null {
   }
 }
 
-/** A session page only on this machine: `http://localhost:<port>/m/<sessionId>`. */
+/** A session page only on this machine: `http://localhost:<port>/m/<sessionId>`, or the same on `127.0.0.1`. */
 function localPage(v: unknown, sessionId: string): string | null {
   if (typeof v !== 'string') return null
   try {
     const u = new URL(v)
-    return u.protocol === 'http:' && u.hostname === 'localhost' && u.pathname === `/m/${encodeURIComponent(sessionId)}` ? v : null
+    return u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1') && u.pathname === `/m/${encodeURIComponent(sessionId)}` ? v : null
   } catch {
     return null
   }

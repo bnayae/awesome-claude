@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Exec } from '@herd/claude-cli';
@@ -567,6 +568,32 @@ describe('ask and page URLs (session monitor)', () => {
     throw new Error('condition not met');
   };
 
+  /** True when this machine can bind ::1 at all (no IPv6 otherwise). */
+  const hasIpv6 = async (): Promise<boolean> =>
+    new Promise((done) => {
+      const probe = createNetServer();
+      probe.once('error', () => { done(false); });
+      probe.listen(0, '::1', () => { probe.close(() => { done(true); }); });
+    });
+
+  test('the service also answers on ::1, and the page URL host is localhost', async () => {
+    if (!(await hasIpv6())) return;
+    const info = await start1();
+    const body = await snapshot(info);
+    expect(body.pages?.['s1']).toMatch(/^http:\/\/localhost:/);
+    const ticket = new URL(body.pages?.['s1'] ?? '').searchParams.get('t') ?? '';
+    const status = await new Promise<number>((done, fail) => {
+      const req = httpRequest({ host: '::1', port: info.port, path: `/m/s1?t=${ticket}`, headers: { host: `localhost:${String(info.port)}` } }, (res) => {
+        res.resume();
+        done(res.statusCode ?? 0);
+      });
+      req.on('error', fail);
+      req.end();
+    });
+    // The ticket is accepted: the page sets its cookie and redirects.
+    expect(status).toBe(302);
+  });
+
   test('the snapshot has a page URL per session', async () => {
     const info = await start1();
     const body = await snapshot(info);
@@ -738,7 +765,7 @@ describe('local session page (session monitor)', () => {
     expect(shell.status).toBe(200);
     expect(shell.headers['content-type']).toBe('text/html; charset=utf-8');
     const port = String(info.port);
-    expect(shell.headers['content-security-policy']).toBe(`default-src 'none'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:${port} ws://localhost:${port}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
+    expect(shell.headers['content-security-policy']).toBe(`default-src 'none'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:${port} ws://localhost:${port} ws://[::1]:${port}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
     expect(shell.headers['referrer-policy']).toBe('no-referrer');
     expect(shell.headers['cache-control']).toBe('no-store');
     expect(shell.body).toContain('<title>Herd monitor</title>');

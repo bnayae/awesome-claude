@@ -4576,10 +4576,10 @@ function ticketValid(pageKey, sessionId, given) {
   return (0, import_node_crypto.timingSafeEqual)(Buffer.from(pageTicket(pageKey, sessionId), "hex"), Buffer.from(given, "hex"));
 }
 function hostAllowed(host, port) {
-  return host === `127.0.0.1:${String(port)}` || host === `localhost:${String(port)}`;
+  return host === `127.0.0.1:${String(port)}` || host === `localhost:${String(port)}` || host === `[::1]:${String(port)}`;
 }
 function originAllowed(origin, port) {
-  return origin === `http://127.0.0.1:${String(port)}` || origin === `http://localhost:${String(port)}`;
+  return origin === `http://127.0.0.1:${String(port)}` || origin === `http://localhost:${String(port)}` || origin === `http://[::1]:${String(port)}`;
 }
 function cookieTicket(cookieHeader) {
   if (cookieHeader === void 0) return null;
@@ -4589,8 +4589,12 @@ function cookieTicket(cookieHeader) {
   }
   return null;
 }
-function pageUrl(port, sessionId, ticket) {
-  return `http://localhost:${String(port)}/m/${encodeURIComponent(sessionId)}?t=${ticket}`;
+function pageHostFor(bindError) {
+  if (bindError === null) return "localhost";
+  return bindError.code === "EADDRNOTAVAIL" || bindError.code === "EAFNOSUPPORT" ? "localhost" : "127.0.0.1";
+}
+function pageUrl(port, sessionId, ticket, host) {
+  return `http://${host}:${String(port)}/m/${encodeURIComponent(sessionId)}?t=${ticket}`;
 }
 
 // src/ws-text.ts
@@ -4628,7 +4632,7 @@ function shell(sessionId) {
 }
 function contentPolicy(port) {
   const p = String(port);
-  return `default-src 'none'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:${p} ws://localhost:${p}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+  return `default-src 'none'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:${p} ws://localhost:${p} ws://[::1]:${p}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 }
 var PRIVATE = { "referrer-policy": "no-referrer", "cache-control": "no-store" };
 function servePage(req, res, route, access) {
@@ -5002,9 +5006,10 @@ async function startServer(options) {
   let lastBusyAt = now();
   let polls = 0;
   let lastPollError = "";
+  let pageHost = "127.0.0.1";
   const pagesOf = (from) => {
     const ids = [...Object.values(from.agents), ...from.history].filter((a) => a.kind === "session" && SESSION_ID.test(a.id)).map((a) => a.id);
-    return Object.fromEntries(ids.map((id) => [id, pageUrl(port, id, pageTicket(pageKey, id))]));
+    return Object.fromEntries(ids.map((id) => [id, pageUrl(port, id, pageTicket(pageKey, id), pageHost)]));
   };
   const broadcast = (message) => {
     const text2 = JSON.stringify(message);
@@ -5289,8 +5294,32 @@ async function startServer(options) {
   const address = http.address();
   if (address === null || typeof address === "string") throw new Error("no TCP address");
   const port = address.port;
+  const http6 = (0, import_node_http.createServer)();
+  http6.on("request", (req, res) => http.emit("request", req, res));
+  http6.on("upgrade", (req, socket, head) => http.emit("upgrade", req, socket, head));
+  const bind6 = await new Promise((done) => {
+    http6.once("error", (error) => {
+      done(error);
+    });
+    http6.listen(port, "::1", () => {
+      done(null);
+    });
+  });
+  pageHost = pageHostFor(bind6);
+  if (pageHost === "127.0.0.1") log("::1 port taken; session pages use 127.0.0.1");
+  const closeHttp6 = () => new Promise((done) => {
+    if (!http6.listening) {
+      done();
+      return;
+    }
+    http6.close(() => {
+      done();
+    });
+    http6.closeAllConnections();
+  });
   const existing = readServiceInfo(options.home);
   if (existing !== null && await otherServiceAlive(existing, port)) {
+    await closeHttp6();
     await new Promise((done) => {
       http.close(() => {
         done();
@@ -5353,6 +5382,7 @@ async function startServer(options) {
       pages.closeAll();
       removeServiceInfo(options.home, process.pid);
       wss.close();
+      await closeHttp6();
       await new Promise((done) => {
         http.close(() => {
           done();

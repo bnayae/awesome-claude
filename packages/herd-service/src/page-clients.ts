@@ -48,7 +48,7 @@ function shell(sessionId: string): string {
 
 function contentPolicy(port: number): string {
   const p = String(port);
-  return `default-src 'none'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:${p} ws://localhost:${p}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+  return `default-src 'none'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:${p} ws://localhost:${p} ws://[::1]:${p}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 }
 
 const PRIVATE = { 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' } as const;
