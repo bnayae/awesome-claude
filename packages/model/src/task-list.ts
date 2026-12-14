@@ -1,0 +1,91 @@
+/** The states a session task can show, in the order the progress bar draws them. */
+export type TaskState = 'done' | 'running' | 'review' | 'fixing' | 'blocked' | 'failed' | 'pending';
+export const TASK_STATES: readonly TaskState[] = ['done', 'running', 'review', 'fixing', 'blocked', 'failed', 'pending'];
+
+export interface SessionTask {
+  readonly id: string;
+  readonly subject?: string;
+  readonly state: TaskState;
+  /** Epoch ms of the last state change. */
+  readonly since: number;
+  readonly doneAt?: number;
+  /** How often the task went back to review or fixing. */
+  readonly reviewRounds: number;
+  readonly note?: string;
+  /** The note of a `blocked` report. Cleared when the task leaves `blocked`. */
+  readonly blockedReason?: string;
+}
+
+type NativeStatus = 'pending' | 'in_progress' | 'completed';
+
+export type TaskChange =
+  | { readonly kind: 'native'; readonly id: string; readonly status: NativeStatus | 'deleted'; readonly subject?: string }
+  | { readonly kind: 'todos'; readonly todos: readonly { readonly content: string; readonly status: NativeStatus }[] }
+  | { readonly kind: 'report'; readonly id: string; readonly state: TaskState | 'skipped'; readonly note?: string };
+
+const NATIVE_STATE: Readonly<Record<NativeStatus, TaskState>> = { pending: 'pending', in_progress: 'running', completed: 'done' };
+const TODO_ID = /^todo-\d+$/;
+
+/** Moves a row to `state`. The same state again keeps `since`; the newest event wins. */
+function moveTo(row: SessionTask, state: TaskState, now: number, note?: string): SessionTask {
+  const { doneAt: _doneAt, blockedReason: _blockedReason, ...rest } = row;
+  const changed = row.state !== state;
+  const reopened = (row.state === 'done' && (state === 'review' || state === 'fixing')) || (row.state === 'review' && state === 'fixing');
+  const doneAt = state === 'done' ? (changed ? now : row.doneAt ?? now) : undefined;
+  const blockedReason = state === 'blocked' ? (note ?? row.blockedReason) : undefined;
+  return {
+    ...rest,
+    state,
+    since: changed ? now : row.since,
+    reviewRounds: row.reviewRounds + (reopened ? 1 : 0),
+    ...(note === undefined ? {} : { note }),
+    ...(doneAt === undefined ? {} : { doneAt }),
+    ...(blockedReason === undefined ? {} : { blockedReason }),
+  };
+}
+
+function newRow(id: string, subject: string | undefined, state: TaskState, now: number, note?: string): SessionTask {
+  return moveTo({ id, ...(subject === undefined ? {} : { subject }), state: 'pending', since: now, reviewRounds: 0 }, state, now, note);
+}
+
+/** Replaces the row with the same id, or appends a new one. List order is first appearance. */
+function upsert(list: readonly SessionTask[], id: string, update: (row: SessionTask | undefined) => SessionTask): SessionTask[] {
+  const found = list.some((row) => row.id === id);
+  return found ? list.map((row) => (row.id === id ? update(row) : row)) : [...list, update(undefined)];
+}
+
+export function applyTaskChange(list: readonly SessionTask[], change: TaskChange, now: number): SessionTask[] {
+  switch (change.kind) {
+    case 'native': {
+      if (change.status === 'deleted') return list.filter((row) => row.id !== change.id);
+      const state = NATIVE_STATE[change.status];
+      const { subject } = change;
+      return upsert(list, change.id, (row) =>
+        row === undefined
+          ? newRow(change.id, subject, state, now)
+          : moveTo(subject === undefined ? row : { ...row, subject }, state, now),
+      );
+    }
+    case 'report': {
+      const state: TaskState = change.state === 'skipped' ? 'done' : change.state;
+      const { note } = change;
+      return upsert(list, change.id, (row) =>
+        row === undefined ? newRow(change.id, note ?? `Task ${change.id}`, state, now, note) : moveTo(row, state, now, note),
+      );
+    }
+    case 'todos': {
+      const kept = list.filter((row) => !TODO_ID.test(row.id));
+      const todos = change.todos.map((todo, i): SessionTask => {
+        const id = `todo-${String(i)}`;
+        const state = NATIVE_STATE[todo.status];
+        const before = list.find((row) => row.id === id);
+        return before === undefined ? newRow(id, todo.content, state, now) : moveTo({ ...before, subject: todo.content }, state, now);
+      });
+      return [...kept, ...todos];
+    }
+  }
+}
+
+export function taskCounts(list: readonly SessionTask[]): { done: number; total: number } {
+  return { done: list.filter((row) => row.state === 'done').length, total: list.length };
+}
