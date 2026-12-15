@@ -247,7 +247,7 @@ describe('review fixes', () => {
     expect(bar instanceof HTMLElement ? bar.style.width : '').toBe('25%');
     const segment = q('.rib[data-id="c"] .sbar > i');
     expect(segment instanceof HTMLElement ? segment.style.width : '').toBe('50%');
-    const activity = q('.rib[data-id="c"] .achart.full .bars > i');
+    const activity = q('.rib[data-id="c"] .achart.full .bars > .bs > i[class^="b-"]');
     expect(activity instanceof HTMLElement ? activity.style.height : '').toBe('100%');
   });
 
@@ -434,7 +434,7 @@ describe('session card', () => {
     expect(bar?.getAttribute('aria-label')).toBe('5 done, 1 running, 1 in review, 1 blocked, 2 pending, of 10 tasks');
     expect(qa('.rib[data-id="c"] .sbar > i').length).toBeLessThanOrEqual(7);
     expect(text('.rib[data-id="c"] .ol .dt')).toBe('5/10');
-    expect(qa('.rib[data-id="c"] .ol .achart.mini .bars > i')).toHaveLength(24);
+    expect(qa('.rib[data-id="c"] .ol .achart.mini .bars > .bs > i[class^="b-"]')).toHaveLength(24);
     expect(q('.rib[data-id="c"] .l1 .achart')).toBeNull();
     expect(q('.rib[data-id="c"] .kpis')).toBeNull();
   });
@@ -447,7 +447,7 @@ describe('session card', () => {
     const chart = q('.rib[data-id="c"] .l1 .achart.mini');
     expect(chart?.getAttribute('role')).toBe('img');
     expect(chart?.nextElementSibling?.classList.contains('el')).toBe(true);
-    expect(qa('.rib[data-id="c"] .l1 .achart.mini .bars > i')).toHaveLength(24);
+    expect(qa('.rib[data-id="c"] .l1 .achart.mini .bars > .bs > i[class^="b-"]')).toHaveLength(24);
   });
 
   test('no task list and no activity: drawn as before, one line, no chart', async () => {
@@ -488,9 +488,9 @@ describe('session card', () => {
   test('bars advance with time: same state, 10 minutes later, 10 more idle bars', async () => {
     const short = card({ startedAt: T - 10 * MIN, timeline: { working: [[minute(T - 10 * MIN), minute(T)]], waiting: [] } });
     await show(at(herd([short])), expand('c'));
-    const before = qa('.rib[data-id="c"] .achart.full .bars > i').length;
+    const before = qa('.rib[data-id="c"] .achart.full .bars > .bs > i[class^="b-"]').length;
     await show(at(herd([short]), { nowMs: T + 10 * MIN }));
-    const bars = qa('.rib[data-id="c"] .achart.full .bars > i');
+    const bars = qa('.rib[data-id="c"] .achart.full .bars > .bs > i[class^="b-"]');
     expect(bars.length).toBe(before + 10);
     expect(bars.slice(-10).every((b) => b.className === 'b-idle')).toBe(true);
   });

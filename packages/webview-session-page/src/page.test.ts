@@ -340,9 +340,9 @@ describe('session card', () => {
   test('bars advance with time: a second message 10 minutes later gives 10 more idle bars', async () => {
     const short = chartOnly(NOW - 10 * MIN);
     await show(page({ session: short }));
-    const before = qa('.achart.full .bars > i').length;
+    const before = qa('.achart.full .bars > .bs > i[class^="b-"]').length;
     await show(page({ session: short, nowMs: NOW + 10 * MIN }));
-    const bars = qa('.achart.full .bars > i');
+    const bars = qa('.achart.full .bars > .bs > i[class^="b-"]');
     expect(bars.length).toBe(before + 10);
     expect(bars.slice(-10).every((b) => b.className === 'b-idle')).toBe(true);
   });

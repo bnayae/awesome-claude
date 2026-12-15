@@ -604,7 +604,7 @@ export class AgentView extends LitElement {
     const redraw = (): void => { this.requestUpdate(); };
     return html`${activityChart(s, 'full')}${kpiGrid(s.kpis, this.nowMs)}${s.tasks.length === 0
       ? nothing
-      : taskList(s.tasks, this.nowMs, {
+      : taskList(s, this.nowMs, {
           openTaskId: this.drill?.sessionId === sessionId ? this.drill.taskId : undefined,
           doneOpen: this.doneOpen.has(sessionId),
           onToggleTask: (taskId) => {

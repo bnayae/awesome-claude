@@ -2,7 +2,7 @@
 import type { Bar, SessionSummary, SessionTask, TaskState } from '@herd/model';
 import { render } from 'lit';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { activityChart, CARD_STYLES, kpiGrid, stateBar, taskList, type TaskListUi } from './card.js';
+import { activityChart, barTitle, CARD_STYLES, kpiGrid, stateBar, taskList, type TaskListUi } from './card.js';
 
 const MIN = 60_000;
 const NOW = 1_000 * MIN;
@@ -29,7 +29,7 @@ const counts = (over: Partial<Record<TaskState, number>>): Record<TaskState, num
 const mkBar = (minute: number, working: number, waiting: number): Bar => ({ minute, working, waiting, kinds: {}, agents: 0, detail: false });
 const idle: Bar = mkBar(0, 0, 0);
 function summary(over: Partial<SessionSummary> = {}): SessionSummary {
-  return { counts: counts({}), total: 0, done: 0, pct: 0, tasks: [], groups: [], bars: [idle], barMinutes: 1, durationMs: MIN, kpis: { waitedMs: 0, subagents: 0 }, ...over };
+  return { counts: counts({}), total: 0, done: 0, pct: 0, tasks: [], groups: [], bars: [idle], barMinutes: 1, endMinute: 0, durationMs: MIN, kpis: { waitedMs: 0, subagents: 0 }, ...over };
 }
 const task = (id: string, state: TaskState, over: Partial<SessionTask> = {}): SessionTask => ({ id, subject: `Task ${id}: work`, state, since: NOW - 9 * MIN, reviewRounds: 0, ...over });
 
@@ -70,30 +70,82 @@ describe('activityChart', () => {
 
   test('full chart: every bar and the axis', () => {
     render(activityChart(s, 'full'), host);
-    expect(qa('.achart.full .bars > i')).toHaveLength(20);
+    expect(qa('.achart.full .bars > .bs')).toHaveLength(20);
     expect(text('.achart .axis')).toBe('3h 23m ago · 1 bar = 5 min · now');
   });
 
   test('mini chart: the last 24 bars, no axis', () => {
     const many = Array.from({ length: 41 }, (_, i): Bar => mkBar(i * 5, 0.5, 0));
     render(activityChart(summary({ bars: many, barMinutes: 5 }), 'mini'), host);
-    expect(qa('.achart.mini .bars > i')).toHaveLength(24);
+    expect(qa('.achart.mini .bars > .bs')).toHaveLength(24);
     expect(q('.achart .axis')).toBeNull();
   });
 
-  test('bar colour and height follow the tone; the tooltip names time, busy share and waiting', () => {
-    const three: Bar[] = [
-      mkBar(0, 0.8, 0),
-      mkBar(5, 0.2, 0.6),
-      mkBar(10, 0, 0),
-    ];
+  test('bar colour and height follow the tone; waiting adds a strip but no height', () => {
+    const three: Bar[] = [mkBar(0, 0.8, 0), mkBar(5, 0, 0.6), mkBar(10, 0, 0)];
     render(activityChart(summary({ bars: three, barMinutes: 5 }), 'full'), host);
-    const [work, wait, rest] = qa('.achart .bars > i').filter((x) => x instanceof HTMLElement);
-    expect([work?.className, wait?.className, rest?.className]).toEqual(['b-working', 'b-working', 'b-idle']);
-    expect(work?.style.height).toBe('80%');
-    expect(rest?.style.height).toBe('12%');
-    expect(work?.getAttribute('title')).toMatch(/^\d\d:\d\d–\d\d:\d\d · 80% busy · waiting 0 m$/);
-    expect(wait?.getAttribute('title')).toMatch(/ · 20% busy · waiting 3 m$/);
+    const slots = qa('.achart .bars > .bs');
+    const bar = (i: number): HTMLElement => {
+      const found = slots[i]?.querySelector('i[class^="b-"]');
+      if (!(found instanceof HTMLElement)) throw new Error('no bar');
+      return found;
+    };
+    expect([bar(0).className, bar(1).className, bar(2).className]).toEqual(['b-working', 'b-idle', 'b-idle']);
+    expect(bar(0).style.height).toBe('80%');
+    expect(bar(1).style.height).toBe('12%');
+    expect(slots.map((x) => x.querySelector('.ws') !== null)).toEqual([false, true, false]);
+    expect(slots[0]?.getAttribute('title')).toMatch(/^\d\d:\d\d–\d\d:\d\d · busy$/);
+    expect(slots[1]?.getAttribute('title')).toMatch(/^\d\d:\d\d–\d\d:\d\d · waiting on you$/);
+  });
+
+  test('dots cap at 3 with a plus', () => {
+    const many: Bar = { ...mkBar(0, 1, 0), agents: 5, detail: true };
+    const two: Bar = { ...mkBar(5, 1, 0), agents: 2, detail: true };
+    render(activityChart(summary({ bars: [many, two], barMinutes: 5 }), 'full'), host);
+    const [first, second] = qa('.achart .bars > .bs');
+    expect(first?.querySelectorAll('.ad')).toHaveLength(3);
+    expect(first?.querySelectorAll('.ad-more')).toHaveLength(1);
+    expect(second?.querySelectorAll('.ad')).toHaveLength(2);
+    expect(second?.querySelectorAll('.ad-more')).toHaveLength(0);
+  });
+
+  test('dots can be switched off, and the task variant never draws them', () => {
+    const b: Bar = { ...mkBar(0, 1, 0), agents: 2, detail: true };
+    render(activityChart(summary({ bars: [b] }), 'full', { dots: false }), host);
+    expect(q('.ad')).toBeNull();
+    render(activityChart(summary({ bars: [b] }), 'task'), host);
+    expect(q('.ad')).toBeNull();
+    expect(q('.achart.task .axis')).toBeNull();
+  });
+
+  test('opts.bars replaces the session bars', () => {
+    render(activityChart(summary({ bars: [idle, idle, idle] }), 'task', { bars: [mkBar(0, 1, 0)] }), host);
+    expect(qa('.achart.task .bars > .bs')).toHaveLength(1);
+  });
+});
+
+describe('barTitle', () => {
+  const at = (minute: number): string => {
+    const d = new Date(minute * MIN);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
+  const range = `${at(724)}–${at(726)}`;
+  const bar = (over: Partial<Bar>): Bar => ({ minute: 724, working: 0, waiting: 0, kinds: {}, agents: 0, detail: false, ...over });
+
+  test('kinds in tool order, zero kinds left out, and subagents', () => {
+    expect(barTitle(bar({ working: 1, kinds: { commands: 1, editing: 2, web: 0 }, agents: 3, detail: true }), 2)).toBe(`${range} · busy · editing 2 · commands 1 · 3 subagents`);
+    expect(barTitle(bar({ working: 1, kinds: { reading: 4 }, agents: 1, detail: true }), 2)).toBe(`${range} · busy · reading 4 · 1 subagent`);
+  });
+  test('busy with detail but no tools', () => {
+    expect(barTitle(bar({ working: 0.5, detail: true }), 2)).toBe(`${range} · busy · thinking or writing`);
+  });
+  test('busy without detail (old data)', () => {
+    expect(barTitle(bar({ working: 0.5 }), 2)).toBe(`${range} · busy`);
+  });
+  test('waiting only, idle, and busy then waiting', () => {
+    expect(barTitle(bar({ waiting: 1 }), 2)).toBe(`${range} · waiting on you`);
+    expect(barTitle(bar({}), 2)).toBe(`${range} · idle`);
+    expect(barTitle(bar({ working: 1, waiting: 0.5, kinds: { editing: 1 }, detail: true }), 2)).toBe(`${range} · busy · editing 1 · waiting on you`);
   });
 });
 
@@ -122,7 +174,7 @@ describe('taskList', () => {
     onToggleDone: () => { doneOpen = !doneOpen; draw(); },
   });
   let tasks: SessionTask[] = [];
-  const draw = (): void => { render(taskList(tasks, NOW, ui()), host); };
+  const draw = (): void => { render(taskList(summary({ tasks, bars: [mkBar(0, 1, 0), mkBar(1, 0, 0)] }), NOW, ui()), host); };
   beforeEach(() => {
     openId = undefined;
     doneOpen = false;
@@ -139,6 +191,14 @@ describe('taskList', () => {
     expect(text('.fold')).toBe('Hide done tasks');
     el('.fold').click();
     expect(qa('.trow')).toHaveLength(3);
+  });
+
+  test('each row has its own chart, right after the title', () => {
+    tasks = [task('1', 'running', { work: [[0, 0]] }), task('2', 'pending')];
+    draw();
+    expect(qa('.trow .achart.task')).toHaveLength(2);
+    expect(el('.trow .tn').nextElementSibling?.className).toBe('achart task');
+    expect(qa('.trow[data-task="1"] .achart.task .bars > .bs i[class^="b-"]').map((x) => x.className)).toEqual(['b-working', 'b-idle']);
   });
 
   test('a long title keeps its full text in the tooltip', () => {

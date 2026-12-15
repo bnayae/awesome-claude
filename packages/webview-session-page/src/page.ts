@@ -108,7 +108,7 @@ export class SessionPage extends LitElement {
       ${activityChart(summary, 'full')}${kpiGrid(summary.kpis, nowMs)}
       ${summary.tasks.length === 0
         ? nothing
-        : taskList(summary.tasks, nowMs, {
+        : taskList(summary, nowMs, {
             openTaskId: this.openTaskId,
             doneOpen: this.doneOpen,
             onToggleTask: (id) => {

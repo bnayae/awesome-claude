@@ -3,7 +3,7 @@
  * Plain data and callbacks in, Lit templates out, so the Herd page can use them too.
  * Widths and heights go through CSSOM, never a `style` attribute (the CSP forbids inline styles).
  */
-import { barHeight, barTone, formatAge, formatElapsed, formatTokens, TASK_STATES, type Bar, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { barHeight, barTone, formatAge, formatElapsed, formatTokens, isWaiting, taskBars, TASK_STATES, TOOL_KINDS, type Bar, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { html, nothing, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
@@ -75,18 +75,52 @@ export function stateBar(counts: Readonly<Record<TaskState, number>>, total: num
   )}</div>`;
 }
 
-function barTitle(b: Bar, barMinutes: number): string {
-  const busy = Math.round(Math.min(1, b.working) * 100);
-  return `${clock(b.minute)}–${clock(b.minute + barMinutes)} · ${String(busy)}% busy · waiting ${String(Math.round(b.waiting * barMinutes))} m`;
+/** Most agent dots drawn above one bar. More show a `+`. */
+const MAX_DOTS = 3;
+
+/** `12:04–12:06 · busy · editing 2 · commands 1 · 3 subagents`. Data stored before detail existed says only `busy`. */
+export function barTitle(b: Bar, barMinutes: number): string {
+  const range = `${clock(b.minute)}–${clock(b.minute + barMinutes)}`;
+  const kinds = TOOL_KINDS.flatMap((kind) => {
+    const n = b.kinds[kind];
+    return n === undefined || n === 0 ? [] : [`${kind} ${String(n)}`];
+  });
+  const busy = barTone(b) === 'working' ? ['busy', ...(kinds.length > 0 ? kinds : b.detail ? ['thinking or writing'] : [])] : [];
+  const waiting = isWaiting(b) ? ['waiting on you'] : [];
+  const status = busy.length + waiting.length === 0 ? ['idle'] : [];
+  const agents = b.agents > 0 ? [plural(b.agents, 'subagent')] : [];
+  return [range, ...busy, ...waiting, ...status, ...agents].join(' · ');
 }
 
-/** Activity bars. `mini`: the last 24, no axis. `full`: every bar, with an axis. */
-export function activityChart(s: SessionSummary, variant: 'mini' | 'full'): TemplateResult {
-  const bars = variant === 'mini' ? s.bars.slice(-MINI_BARS) : s.bars;
-  const working = s.bars.length === 0 ? 0 : Math.round((s.bars.reduce((sum, b) => sum + b.working, 0) / s.bars.length) * 100);
-  const label = `Activity over ${minutesLong(s.durationMs)}: ${String(working)}% working, ${minutesLong(s.kpis.waitedMs)} waiting for you`;
+/** Options for `activityChart`: bars to draw instead of the session's, and whether to mark running subagents. */
+export interface ActivityChartOptions {
+  readonly bars?: readonly Bar[];
+  readonly dots?: boolean;
+}
+
+function barSlot(b: Bar, barMinutes: number, dots: boolean): TemplateResult {
+  const shown = Math.min(b.agents, MAX_DOTS);
+  return html`<span class="bs" title=${barTitle(b, barMinutes)}>
+    ${dots && b.agents > 0 ? html`<span class="ads">${Array.from({ length: shown }, () => html`<i class="ad"></i>`)}${b.agents > MAX_DOTS ? html`<i class="ad-more">+</i>` : nothing}</span>` : nothing}
+    <i class="b-${barTone(b)}" ${cssom({ height: `${String(Math.round(barHeight(b) * 100))}%` })}></i>
+    ${isWaiting(b) ? html`<i class="ws"></i>` : nothing}
+  </span>`;
+}
+
+/**
+ * Activity bars. `mini`: the last 24, no axis. `full`: every bar, with an axis. `task`: a small chart for one task.
+ * `opts.bars` replaces the session's bars (task and group charts). `opts.dots` (default on) marks running subagents.
+ */
+export function activityChart(s: SessionSummary, variant: 'mini' | 'full' | 'task', opts: ActivityChartOptions = {}): TemplateResult {
+  const all = opts.bars ?? s.bars;
+  const bars = variant === 'mini' ? all.slice(-MINI_BARS) : all;
+  const dots = variant !== 'task' && (opts.dots ?? true);
+  const working = all.length === 0 ? 0 : Math.round((all.reduce((sum, b) => sum + b.working, 0) / all.length) * 100);
+  const label = opts.bars === undefined
+    ? `Activity over ${minutesLong(s.durationMs)}: ${String(working)}% working, ${minutesLong(s.kpis.waitedMs)} waiting for you`
+    : `Task activity: ${String(working)}% working`;
   return html`<div class="achart ${variant}" role="img" aria-label=${label}>
-    <div class="bars">${bars.map((b) => html`<i class="b-${barTone(b)}" title=${barTitle(b, s.barMinutes)} ${cssom({ height: `${String(Math.round(barHeight(b) * 100))}%` })}></i>`)}</div>
+    <div class="bars">${bars.map((b) => barSlot(b, s.barMinutes, dots))}</div>
     ${variant === 'full' ? html`<div class="axis"><span>${formatElapsed(s.durationMs)} ago</span><span> · 1 bar = ${s.barMinutes} min · </span><span>now</span></div>` : nothing}
   </div>`;
 }
@@ -129,7 +163,7 @@ function drill(t: SessionTask, nowMs: number): TemplateResult {
   </div>`;
 }
 
-function taskRow(t: SessionTask, nowMs: number, ui: TaskListUi): TemplateResult {
+function taskRow(t: SessionTask, s: SessionSummary, nowMs: number, ui: TaskListUi): TemplateResult {
   const open = ui.openTaskId === t.id;
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -145,20 +179,20 @@ function taskRow(t: SessionTask, nowMs: number, ui: TaskListUi): TemplateResult 
   const title = titleOf(t);
   const time = t.state === 'pending' ? STATE_LABEL.pending : `${STATE_LABEL[t.state]} · ${minutesText(nowMs - t.since)}`;
   return html`<div class="trow ${open ? 'sel' : ''}" data-task=${t.id} role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} title=${title} @click=${() => { ui.onToggleTask(t.id); }} @keydown=${onKey}>
-      <span class="dot st-${t.state}">${DOT[t.state]}</span><span class="tn" title=${title}>${title}</span><span class="tt">${time}</span>
+      <span class="dot st-${t.state}">${DOT[t.state]}</span><span class="tn" title=${title}>${title}</span>${activityChart(s, 'task', { bars: taskBars(t, s), dots: false })}<span class="tt">${time}</span>
     </div>
     ${open ? drill(t, nowMs) : nothing}`;
 }
 
 /** Open tasks first (at most 20, then `+ N more`); done tasks fold into one line. */
-export function taskList(tasks: readonly SessionTask[], nowMs: number, ui: TaskListUi): TemplateResult {
-  const open = tasks.filter((t) => t.state !== 'done');
-  const done = tasks.filter((t) => t.state === 'done');
+export function taskList(s: SessionSummary, nowMs: number, ui: TaskListUi): TemplateResult {
+  const open = s.tasks.filter((t) => t.state !== 'done');
+  const done = s.tasks.filter((t) => t.state === 'done');
   const more = open.length - OPEN_ROWS;
   return html`<div class="tasks">
-    ${open.slice(0, OPEN_ROWS).map((t) => taskRow(t, nowMs, ui))}
+    ${open.slice(0, OPEN_ROWS).map((t) => taskRow(t, s, nowMs, ui))}
     ${more > 0 ? html`<div class="more">+ ${more} more</div>` : nothing}
-    ${ui.doneOpen ? done.map((t) => taskRow(t, nowMs, ui)) : nothing}
+    ${ui.doneOpen ? done.map((t) => taskRow(t, s, nowMs, ui)) : nothing}
     ${done.length === 0 ? nothing : html`<button class="fold" @click=${() => { ui.onToggleDone(); }}>${ui.doneOpen ? 'Hide done tasks' : `✓ ${plural(done.length, 'done task')}`}</button>`}
   </div>`;
 }
@@ -177,15 +211,23 @@ export const CARD_STYLES = `
 .hcard .sbar > i.st-failed { box-shadow: inset 0 0 0 1px var(--hi); }
 .hcard .sbar > i { transition: width .2s ease-out; }
 .hcard .dt { font-size:11px; color:var(--hi); white-space:nowrap; font-variant-numeric:tabular-nums; }
-.hcard .achart .bars { display:flex; align-items:flex-end; gap:1px; }
-.hcard .achart .bars > i { display:block; border-radius:1px 1px 0 0; }
+.hcard .achart .bars { display:flex; align-items:stretch; gap:1px; padding-bottom:3px; }
+.hcard .achart .bs { position:relative; display:flex; flex-direction:column; justify-content:flex-end; }
+.hcard .achart .bs > i { display:block; border-radius:1px 1px 0 0; }
+.hcard .achart .bs > i.ws { position:absolute; left:0; right:0; bottom:-3px; height:2px; border-radius:0; background:var(--amber); }
+.hcard .achart .ads { position:absolute; top:0; left:0; right:0; display:flex; flex-direction:column; align-items:center; gap:1px; pointer-events:none; }
+.hcard .achart .ad { display:block; width:3px; height:3px; border-radius:50%; background:var(--dim); }
+.hcard .achart .ad-more { font-style:normal; font-size:7px; line-height:3px; color:var(--dim); }
 .hcard .achart .b-working { background:var(--act); } .hcard .achart .b-idle { background:var(--idle); }
 .hcard .achart.mini { flex:none; width:70px; }
 .hcard .achart.mini .bars { width:70px; height:14px; }
-.hcard .achart.mini .bars > i { flex:0 0 calc((70px - 23px) / 24); }
+.hcard .achart.mini .bars > .bs { flex:0 0 calc((70px - 23px) / 24); }
 .hcard .achart.full { margin:6px 0; }
 .hcard .achart.full .bars { height:28px; }
-.hcard .achart.full .bars > i { flex:1; min-width:1px; }
+.hcard .achart.full .bars > .bs { flex:1; min-width:1px; }
+.hcard .achart.task { flex:none; width:48px; }
+.hcard .achart.task .bars { width:48px; height:12px; gap:0; padding-bottom:0; }
+.hcard .achart.task .bars > .bs { flex:1; min-width:0; }
 .hcard .achart .axis { display:flex; justify-content:space-between; white-space:pre; font-size:10.5px; color:var(--dim); margin-top:2px; }
 .hcard .kpis { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:4px 8px; margin:6px 0; }
 .hcard .kpis .k { font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

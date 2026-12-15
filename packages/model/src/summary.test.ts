@@ -136,7 +136,7 @@ describe('formatTokens', () => {
 describe('text form', () => {
   const base = (over: Partial<SessionSummary['kpis']> = {}, extra: Partial<SessionSummary> = {}): SessionSummary => ({
     counts: { done: 5, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 5 },
-    total: 10, done: 5, pct: 50, tasks: [], groups: [], bars: [], barMinutes: 1, durationMs: 0,
+    total: 10, done: 5, pct: 50, tasks: [], groups: [], bars: [], barMinutes: 1, endMinute: 0, durationMs: 0,
     kpis: { waitedMs: 20 * MIN, subagents: 1, ...over }, ...extra,
   });
 
@@ -192,6 +192,7 @@ describe('splitSubject', () => {
     expect(splitSubject('Build · Parse a · b')).toEqual({ group: 'Build', title: 'Parse a · b' });
     expect(splitSubject('No group here')).toEqual({ title: 'No group here' });
     expect(splitSubject(' · Lead')).toEqual({ title: ' · Lead' });
+    expect(splitSubject('Group · ')).toEqual({ title: 'Group · ' });
   });
 });
 
@@ -223,5 +224,20 @@ describe('groups and task bars', () => {
     expect(bars.map((b) => b.minute)).toEqual(s.bars.map((b) => b.minute));
     expect(bars.map((b) => b.working)).toEqual([1, 0, 0, 0, 0, 0]);
     expect(bars.every((b) => b.waiting === 0 && b.agents === 0 && !b.detail)).toBe(true);
+  });
+});
+
+describe('clipped last bar', () => {
+  it('task and group bars divide the last bar by its real span', () => {
+    const tasks = [{ ...task('a', 'running'), subject: 'G · a', work: [[1048, 1048]] as [number, number][] }];
+    const s = sessionSummary(agent({ taskList: tasks, timeline: { working: [[1048, 1048]], waiting: [] } }), [], T0 + 48 * MIN);
+    const first = tasks[0];
+    if (s === null || first === undefined) throw new Error('setup');
+    expect(s.barMinutes).toBe(2);
+    expect(s.bars).toHaveLength(25);
+    expect(s.endMinute).toBe(1048);
+    expect(s.bars[24]?.working).toBe(1);
+    expect(taskBars(first, s)[24]?.working).toBe(1);
+    expect(s.groups[0]?.bars[24]?.working).toBe(1);
   });
 });

@@ -38,6 +38,8 @@ export interface SessionSummary {
   readonly groups: readonly TaskGroup[];
   readonly bars: readonly Bar[];
   readonly barMinutes: number;
+  /** The last minute of the session's axis (inclusive). The last bar may end here, before a full bar. */
+  readonly endMinute: number;
   readonly durationMs: number;
   readonly kpis: {
     readonly waitedMs: number;
@@ -64,10 +66,10 @@ export function barHeight(b: Bar): number {
 
 const GROUP_SEPARATOR = ' · ';
 
-/** Splits `Group · Title` at the first separator. A subject that starts with the separator has no group. */
+/** Splits `Group · Title` at the first separator. A subject that starts or ends with the separator has no group. */
 export function splitSubject(subject: string): { group?: string; title: string } {
   const at = subject.indexOf(GROUP_SEPARATOR);
-  if (at <= 0) return { title: subject };
+  if (at <= 0 || at + GROUP_SEPARATOR.length >= subject.length) return { title: subject };
   return { group: subject.slice(0, at), title: subject.slice(at + GROUP_SEPARATOR.length) };
 }
 
@@ -128,20 +130,24 @@ function buildBars(
   });
 }
 
-/** Bars of one task's work on the session's axis (same minutes and bar size as `s.bars`). The last, clipped bar counts a full bar's span. */
+/** Bars of one task's work on the session's axis (same minutes and bar size as `s.bars`). The last, clipped bar counts its real span. */
 export function taskBars(task: SessionTask, s: SessionSummary): readonly Bar[] {
-  return workBars(task.work ?? [], s.bars, s.barMinutes);
+  return workBars(task.work ?? [], s.bars, s.endMinute);
 }
 
-function workBars(work: readonly MinuteRun[], axis: readonly Bar[], barMinutes: number): readonly Bar[] {
-  return axis.map((b): Bar => ({
-    minute: b.minute,
-    working: overlap(work, b.minute, b.minute + barMinutes - 1) / barMinutes,
-    waiting: 0,
-    kinds: {},
-    agents: 0,
-    detail: false,
-  }));
+/** Work share per axis bar. A bar spans up to the next bar's minute; the last one ends at `endMin`, as in `buildBars`. */
+function workBars(work: readonly MinuteRun[], axis: readonly Bar[], endMin: number): readonly Bar[] {
+  return axis.map((b, i): Bar => {
+    const span = (axis[i + 1]?.minute ?? endMin + 1) - b.minute;
+    return {
+      minute: b.minute,
+      working: overlap(work, b.minute, b.minute + span - 1) / span,
+      waiting: 0,
+      kinds: {},
+      agents: 0,
+      detail: false,
+    };
+  });
 }
 
 /** Groups tasks by subject prefix, in order of first appearance. Ungrouped tasks form one group without a name. */
@@ -185,7 +191,7 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
     ...(g.name === undefined ? {} : { name: g.name }),
     tasks: g.tasks,
     ...taskCounts(g.tasks),
-    bars: workBars(mergeRuns(g.tasks.flatMap((t) => t.work ?? [])), bars, size),
+    bars: workBars(mergeRuns(g.tasks.flatMap((t) => t.work ?? [])), bars, endMin),
   }));
   return {
     counts,
@@ -196,6 +202,7 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
     groups,
     bars,
     barMinutes: size,
+    endMinute: endMin,
     durationMs,
     kpis: {
       waitedMs: waitedMinutes * MS_PER_MINUTE,
