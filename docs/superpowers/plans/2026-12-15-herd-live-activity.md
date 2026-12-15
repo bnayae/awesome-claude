@@ -215,6 +215,9 @@ test('each row and group header has a task chart');
 - Produces: `function browserCommand(platform: NodeJS.Platform, url: string): readonly string[]` — darwin `['open', url]`, win32 `['cmd', '/c', 'start', '""', url]`, else `['xdg-open', url]`. `async function openInBrowser($: EngineInterface, url: string): Promise<void>` — runs it with `$.process.run` (3 s limit); on failure `$.ui.toast('Could not open the browser: <reason>')`.
 - The band shows `<Button plain onPress={() => openInBrowser($, m.url)}>Open monitor ↗</Button>` instead of `<Link>`. Use the platform value the mod can read (check `$` for a platform field first; else `process.platform`).
 
+- Owner request (2026-12-15): the band's bar shows one cell per task (at most 10; more tasks share cells, worst state wins: waiting > running/done > pending). Colors: done green `▰`, running green `▰`, waiting for the user red `▰` (task `blocked`, or the running task while the session has `question` or `ask`), pending grey `▱`. Read states from the snapshot's `taskList`; sessions without one keep today's done/total bar. Keep the rest of the band as it looks today (owner likes it): `◉ Task monitor`, `N/M tasks`, `Open monitor ↗` text and color.
+  - Produces: `function bandCells(tasks: readonly { state: string }[], waiting: boolean, max = 10): readonly ('done' | 'running' | 'waiting' | 'pending')[]`.
+  - Tests: `bandCells` for 5 tasks (2 done, 1 running, 1 blocked, 1 pending) gives `['done','done','running','waiting','pending']`; with `waiting: true` the running cell is `'waiting'`; 20 tasks fold to 10 cells, a cell with any waiting task is `'waiting'`.
 - [ ] **Step 1: Write the failing tests** — `browserCommand` for the three platforms; `band renders a button that runs the opener with the page URL` (fake `$.process.run` records `['open', url]`).
 - [ ] **Step 2: Run, expect FAIL** — `pnpm vitest run claude-plugins/herd`.
 - [ ] **Step 3: Implement.**
