@@ -69,6 +69,10 @@ The claude.ai page starts private to you, and only you (and people you give edit
 
 Type `/herd:context` to open the Herd Context view in VS Code. It prints one line: that the view opened, that Herd for VS Code is missing (with the install command), or that VS Code is missing.
 
+## Try the monitor: /herd:demo
+
+Type `/herd:demo` to run a short fake job (10 tasks, a few minutes, haiku subagents that only sleep). It walks through every monitor state: running, review, fixing, blocked (with a question on the Herd page), done, failed and skipped. Open the Herd band to watch. It costs next to nothing and changes no files.
+
 ## What the hooks report
 
 Each hook sends its event to the Herd service on `127.0.0.1` and exits at once. Hooks never print anything and never block your session. If the service is not running, they do nothing.
