@@ -9,15 +9,15 @@
 - Extension: the Sessions/Agents toggle is gone (see below); idle sessions stay listed while their process lives. See [the extension changelog](extensions/herd/CHANGELOG.md).
 - Breaking (API): `taskList(tasks, …)` is now `taskList(summary, …)`. Pass the task summary, not the task array.
 - Breaking (API): `barTone` no longer returns `'waiting'`. Code that switches on its result must drop that case.
-- Breaking (API): `UiState.mode` and `ViewMode` are removed (see the `ViewMode` note below).
 - Plugin: the monitor skill runs `task-state.mjs` only for review, fixing, blocked, failed and skipped; the native task tools cover the other states. The service still accepts every state.
 - `PROTOCOL_VERSION` stays 3. The running service is not replaced on update; stop it (POST `/shutdown`) so the 1.4.0 service starts.
-
+- The Create claude.ai page button needs the 1.4.0 service: after updating, stop the old service with POST /shutdown.
+- Update the extension together with the plugin: a 1.3.0 extension does not know the skipped task state.
 - API: `AgentState` gains `'idle'` (a session between turns whose process is still running). Add-ons with an exhaustive switch on `AgentState` must handle it.
 - Herd: task and group charts span their own active time (first start to last end, or now while open), at most 24 bars, and a pending task has no chart. New task fields `startedAt` and `endedAt`; old stored sessions still load and fall back to their work runs.
 - Model: breaking. `TaskState` gains `skipped`. A `skipped` task report is stored as `skipped`, no longer as `done`; it still counts as done in the totals. Code that switches over `TaskState` or `Record<TaskState, ...>` must handle `skipped`. `TaskChange` report `state` is now `TaskState` (it already includes `skipped`).
 - Extension: the Sessions/Agents toggle is gone; subagents always nest under their session. Breaking: the command `herd.agents.mode` ("Herd: Agents: sessions or agents") and the `s` key are removed; remove any keybinding that uses them. A stored UI state with a `mode` still loads (the value is ignored).
-- Model: `ViewMode`, `ViewOptions.mode`, `ModUi.mode` and `RibbonModel.session` are removed. Callers must stop passing `mode`.
+- Breaking (API): `ViewMode`, `ViewOptions.mode`, `UiState.mode`, `ModUi.mode` and `RibbonModel.session` are removed. Callers must stop passing `mode`.
 
 ## Herd 1.3.0 (extension) and Claude plugin 1.3.0
 

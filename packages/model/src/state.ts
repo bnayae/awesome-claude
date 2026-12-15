@@ -14,7 +14,7 @@ export const DEFAULT_STATE_SETTINGS: StateSettings = { quietAfterMs: 25_000, nea
  * Precedence: ended (idle while its process lives, unless failed) > needs-you > quiet > near > running.
  */
 export function deriveState(agent: Agent, now: number, settings: StateSettings = DEFAULT_STATE_SETTINGS, processAlive = false): AgentState {
-  if (agent.endedAt !== undefined) return agent.failReason !== undefined ? 'failed' : processAlive ? 'idle' : 'shipped';
+  if (agent.endedAt !== undefined) return agent.failReason !== undefined ? 'failed' : processAlive && agent.closedAt === undefined ? 'idle' : 'shipped';
   if (agent.question !== undefined) return 'needs-you';
   // A future lastStepAt (clock skew) gives a negative gap, so it is never quiet.
   if (now - agent.lastStepAt >= settings.quietAfterMs) return 'quiet';

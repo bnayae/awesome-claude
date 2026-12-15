@@ -22,6 +22,10 @@ function agent(overrides: Partial<Agent>): Agent {
 const now = 10_000;
 
 describe('deriveState', () => {
+  test('a closed session is never idle, even if its pid is listed again', () => {
+    expect(deriveState(agent({ endedAt: 5_000, closedAt: 6_000 }), now, undefined, true)).toBe('shipped');
+  });
+
   test('idle: an ended turn whose process still lives; a failed one is failed', () => {
     expect(deriveState(agent({ endedAt: 5_000 }), now, undefined, true)).toBe('idle');
     expect(deriveState(agent({ endedAt: 5_000 }), now, undefined, false)).toBe('shipped');

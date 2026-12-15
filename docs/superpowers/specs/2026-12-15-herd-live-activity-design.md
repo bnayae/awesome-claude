@@ -139,7 +139,7 @@ and a repeatable demo session to review the UI against, without spending many to
 
 ### External browser (goal 1), *Claude's call*
 - **Button that runs the OS opener** through the mod's `$.process.run`: `open` on macOS, `xdg-open`
-  on Linux, `cmd /c start ""` on Windows. The mod already runs `code` this way (`hooks/vscode.ts`).
+  on Linux, `rundll32 url.dll,FileProtocolHandler` on Windows (http(s) URLs only). The mod already runs `code` this way (`hooks/vscode.ts`).
 - Rejected: a `vscode://` round trip through the extension (fails without VS Code), and asking the
   user to change the VS Code setting.
 
@@ -155,7 +155,7 @@ and a repeatable demo session to review the UI against, without spending many to
 - **Demo roles.** The main session drives every state change (`TaskCreate`/`TaskUpdate`, `task-state.mjs`)
   and runs the ask. Haiku subagents only run `sleep` steps and return. Reason: the model ignores task
   tools called by a subagent (`packages/model/src/herd.ts`), and a subagent waking on `ask.mjs` is unproven.
-- **Skipped** stays stored and shown as done (`task-list.ts`). The demo shows it with a "skipped" note.
+- **Skipped** is a real state (`skipped`), stored as such and counted as finished (plan Task 12). The demo shows it with a "skipped" note.
 - **`task-state.mjs` list.** "Only review, fixing, blocked, failed" is what the skill sends. The service
   still accepts every state; no validation change.
 - **`/herd` pane.** Waiting no longer adds to bar height (`summary.ts` `barHeight`). The one-row text

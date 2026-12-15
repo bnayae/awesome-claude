@@ -75,7 +75,7 @@ Type `/herd:demo` to run a short fake job (10 tasks, a few minutes, haiku subage
 
 ## What the hooks report
 
-Each hook sends its event to the Herd service on `127.0.0.1` and exits at once. Hooks never print anything and never block your session. If the service is not running, they do nothing.
+Each hook sends its event to the Herd service on `127.0.0.1` and exits at once. Hooks print nothing, except one fixed instruction (`additionalContext`) once per claude.ai page request. They never block your session. If the service is not running, they do nothing.
 
 | Events | What Herd shows |
 |---|---|
