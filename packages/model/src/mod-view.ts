@@ -7,7 +7,6 @@ import { buildView, type Counts, type GroupModel, type Grouping, type Order, typ
 export interface ModUi {
   readonly order: Order;
   readonly expanded: readonly string[];
-  /** As in the agent tab; absent (a value an older mod stored) means sessions. */
   /** As in the agent tab; absent means by repo. */
   readonly grouping?: Grouping;
 }

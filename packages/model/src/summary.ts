@@ -2,10 +2,12 @@ import type { Agent } from './agent.js';
 import { TOOL_KINDS, type ToolKind } from './activity.js';
 import { estimateCost } from './price.js';
 import { formatAge } from './view.js';
-import { taskCounts, type SessionTask, type TaskState } from './task-list.js';
+import { isFinished, taskCounts, type SessionTask, type TaskState } from './task-list.js';
 import { barMinutesFor, MS_PER_MINUTE, minuteOf, type MinuteDetail, type MinuteRun } from './timeline.js';
 
 const MAX_BARS = 48;
+/** A task or group chart is small: at most this many bars. */
+const TASK_MAX_BARS = 24;
 
 /** Shares (0..1) of one bar's minutes spent working and waiting, plus what the work was. */
 export interface Bar {
@@ -103,9 +105,10 @@ function buildBars(
   startMin: number,
   endMin: number,
   size: number,
+  maxBars: number = MAX_BARS,
 ): Bar[] {
   const count = Math.ceil((endMin - startMin + 1) / size);
-  const firstBar = Math.max(0, count - MAX_BARS);
+  const firstBar = Math.max(0, count - maxBars);
   return Array.from({ length: count - firstBar }, (_, i): Bar => {
     const first = startMin + (firstBar + i) * size;
     const last = Math.min(first + size - 1, endMin);
@@ -130,24 +133,36 @@ function buildBars(
   });
 }
 
-/** Bars of one task's work on the session's axis (same minutes and bar size as `s.bars`). The last, clipped bar counts its real span. */
-export function taskBars(task: SessionTask, s: SessionSummary): readonly Bar[] {
-  return workBars(task.work ?? [], s.bars, s.endMinute);
+/** The minutes a task was active: `[first, last]`. Old data without `startedAt` uses its work runs. Undefined for a task that never started. */
+function taskSpan(task: SessionTask, endMin: number): MinuteRun | undefined {
+  if (task.startedAt !== undefined) {
+    const first = minuteOf(task.startedAt);
+    return [first, Math.max(first, task.endedAt === undefined ? endMin : minuteOf(task.endedAt))];
+  }
+  const work = mergeRuns(task.work ?? []);
+  const head = work[0];
+  const tail = work[work.length - 1];
+  return head === undefined || tail === undefined ? undefined : [head[0], tail[1]];
 }
 
-/** Work share per axis bar. A bar spans up to the next bar's minute; the last one ends at `endMin`, as in `buildBars`. */
-function workBars(work: readonly MinuteRun[], axis: readonly Bar[], endMin: number): readonly Bar[] {
-  return axis.map((b, i): Bar => {
-    const span = (axis[i + 1]?.minute ?? endMin + 1) - b.minute;
-    return {
-      minute: b.minute,
-      working: overlap(work, b.minute, b.minute + span - 1) / span,
-      waiting: 0,
-      kinds: {},
-      agents: 0,
-      detail: false,
-    };
-  });
+/** Bars of `work` over `span`, at most 24, at a size that fits the span. The last, clipped bar counts its real span. */
+function spanBars(span: MinuteRun | undefined, work: readonly MinuteRun[]): readonly Bar[] {
+  if (span === undefined) return [];
+  const [first, last] = span;
+  const size = barMinutesFor((last - first + 1) * MS_PER_MINUTE, TASK_MAX_BARS);
+  return buildBars(work, [], [], first, last, size, TASK_MAX_BARS);
+}
+
+/** Bars of one task's work from its start to its end, or to now while it is open. Empty before the task starts. */
+export function taskBars(task: SessionTask, s: SessionSummary): readonly Bar[] {
+  return spanBars(taskSpan(task, s.endMinute), mergeRuns(task.work ?? []));
+}
+
+/** Bars of a group's work from its earliest start to its latest end, or to now while a task is open. */
+function groupBars(tasks: readonly SessionTask[], endMin: number): readonly Bar[] {
+  const spans = tasks.map((t) => taskSpan(t, endMin)).filter((span): span is MinuteRun => span !== undefined);
+  const span: MinuteRun | undefined = spans.length === 0 ? undefined : [Math.min(...spans.map(([a]) => a)), Math.max(...spans.map(([, b]) => b))];
+  return spanBars(span, mergeRuns(tasks.flatMap((t) => t.work ?? [])));
 }
 
 /** Groups tasks by subject prefix, in order of first appearance. Ungrouped tasks form one group without a name. */
@@ -167,10 +182,10 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
   if (taskList === undefined && timeline === undefined) return null;
 
   const list = taskList ?? [];
-  const counts: Record<TaskState, number> = { done: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 0 };
+  const counts: Record<TaskState, number> = { done: 0, skipped: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 0 };
   for (const t of list) counts[t.state] += 1;
   const { done, total } = taskCounts(list);
-  const tasks = [...list.filter((t) => t.state !== 'done'), ...list.filter((t) => t.state === 'done')];
+  const tasks = [...list.filter((t) => !isFinished(t.state)), ...list.filter((t) => isFinished(t.state))];
   const doneTimes = list.flatMap((t) => (t.doneAt === undefined ? [] : [t.doneAt]));
 
   const endMs = agent.endedAt ?? nowMs;
@@ -191,7 +206,7 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
     ...(g.name === undefined ? {} : { name: g.name }),
     tasks: g.tasks,
     ...taskCounts(g.tasks),
-    bars: workBars(mergeRuns(g.tasks.flatMap((t) => t.work ?? [])), bars, endMin),
+    bars: groupBars(g.tasks, endMin),
   }));
   return {
     counts,

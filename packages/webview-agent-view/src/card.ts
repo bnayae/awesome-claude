@@ -3,7 +3,7 @@
  * Plain data and callbacks in, Lit templates out, so the Herd page can use them too.
  * Widths and heights go through CSSOM, never a `style` attribute (the CSP forbids inline styles).
  */
-import { barHeight, barTone, formatAge, formatElapsed, formatTokens, isWaiting, taskBars, TASK_STATES, TOOL_KINDS, type Bar, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { barHeight, barTone, formatAge, formatElapsed, formatTokens, isFinished, isWaiting, taskBars, TASK_STATES, TOOL_KINDS, type Bar, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { html, nothing, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
@@ -28,6 +28,7 @@ const DASH = '—';
 /** How a state reads in counts and task rows. */
 const STATE_LABEL: Readonly<Record<TaskState, string>> = {
   done: 'done',
+  skipped: 'skipped',
   running: 'running',
   review: 'in review',
   fixing: 'fixing',
@@ -35,12 +36,12 @@ const STATE_LABEL: Readonly<Record<TaskState, string>> = {
   failed: 'failed',
   pending: 'pending',
 };
-const DOT: Readonly<Record<TaskState, string>> = { done: '✓', running: '●', review: '●', fixing: '●', blocked: '●', failed: '●', pending: '○' };
+const DOT: Readonly<Record<TaskState, string>> = { done: '✓', skipped: '–', running: '●', review: '●', fixing: '●', blocked: '●', failed: '●', pending: '○' };
 
 /** The drill-down flow: pending → running → review → done. */
 const FLOW: readonly TaskState[] = ['pending', 'running', 'review', 'done'];
 /** The flow step a state stands on. Blocked and failed stop while running. */
-const FLOW_STEP: Readonly<Record<TaskState, number>> = { pending: 0, running: 1, blocked: 1, failed: 1, review: 2, fixing: 2, done: 3 };
+const FLOW_STEP: Readonly<Record<TaskState, number>> = { pending: 0, running: 1, blocked: 1, failed: 1, review: 2, fixing: 2, done: 3, skipped: 3 };
 
 /** Whole minutes, short: `9m`, `3h 23m`. */
 function minutesText(ms: number): string {
@@ -112,11 +113,16 @@ function barSlot(b: Bar, barMinutes: number, dots: boolean): TemplateResult {
 }
 
 /**
- * Activity bars. `mini`: the last 24, no axis. `full`: every bar, with an axis. `task`: a small chart for one task.
+ * Activity bars. `mini`: the last 24, no axis. `full`: every bar, with an axis. `task`: a small chart for one task; nothing without bars.
  * `opts.bars` replaces the session's bars (task and group charts). `opts.dots` (default on) marks running subagents.
  */
-export function activityChart(s: SessionSummary, variant: 'mini' | 'full' | 'task', opts: ActivityChartOptions = {}): TemplateResult {
+export function activityChart(s: SessionSummary, variant: 'mini' | 'full' | 'task', opts: ActivityChartOptions = {}): TemplateResult | typeof nothing {
   const all = opts.bars ?? s.bars;
+  if (variant === 'task' && all.length === 0) return nothing;
+  const first = all[0];
+  const second = all[1];
+  /** Task and group bars have their own size; a lone bar is one minute (a span of up to 24 minutes uses 1-minute bars). */
+  const barMinutes = opts.bars === undefined || first === undefined ? s.barMinutes : second === undefined ? 1 : second.minute - first.minute;
   const bars = variant === 'mini' ? all.slice(-MINI_BARS) : all;
   const dots = variant !== 'task' && (opts.dots ?? true);
   const working = all.length === 0 ? 0 : Math.round((all.reduce((sum, b) => sum + b.working, 0) / all.length) * 100);
@@ -124,7 +130,7 @@ export function activityChart(s: SessionSummary, variant: 'mini' | 'full' | 'tas
     ? `Activity over ${minutesLong(s.durationMs)}: ${String(working)}% working, ${minutesLong(s.kpis.waitedMs)} waiting for you`
     : `${opts.label ?? 'Task'} activity: ${String(working)}% working`;
   return html`<div class="achart ${variant}${dots ? ' dots' : ''}" role="img" aria-label=${label}>
-    <div class="bars">${bars.map((b) => barSlot(b, s.barMinutes, dots))}</div>
+    <div class="bars">${bars.map((b) => barSlot(b, barMinutes, dots))}</div>
     ${variant === 'full' ? html`<div class="axis"><span>${formatElapsed(s.durationMs)} ago</span><span> · 1 bar = ${s.barMinutes} min · </span><span>now</span></div>` : nothing}
   </div>`;
 }
@@ -191,8 +197,8 @@ function taskRow(t: SessionTask, s: SessionSummary, nowMs: number, ui: TaskListU
 
 /** Open tasks first (at most 20, then `+ N more`); done tasks fold into one line. */
 export function taskList(s: SessionSummary, nowMs: number, ui: TaskListUi): TemplateResult {
-  const open = s.tasks.filter((t) => t.state !== 'done');
-  const done = s.tasks.filter((t) => t.state === 'done');
+  const open = s.tasks.filter((t) => !isFinished(t.state));
+  const done = s.tasks.filter((t) => isFinished(t.state));
   const more = open.length - OPEN_ROWS;
   return html`<div class="tasks">
     ${open.slice(0, OPEN_ROWS).map((t) => taskRow(t, s, nowMs, ui))}
@@ -210,6 +216,7 @@ export const CARD_STYLES = `
 :root { --review:#c586c0; --fixing:#ce9178; --pending: color-mix(in srgb, var(--dim) 60%, transparent); --act: var(--focus); --idle: var(--line); }
 .hcard .st-done { color:var(--green); } .hcard .st-running { color:var(--run); } .hcard .st-review { color:var(--review); }
 .hcard .st-fixing { color:var(--fixing); } .hcard .st-blocked, .hcard .st-failed { color:var(--red); } .hcard .st-pending { color:var(--pending); }
+.hcard .st-skipped { color:#484f58; }
 .hcard .ol { display:flex; align-items:center; gap:6px; min-width:0; margin-top:3px; }
 .hcard .sbar { display:flex; flex:1; min-width:80px; height:8px; border-radius:4px; overflow:hidden; background:var(--pending); }
 .hcard .sbar > i { display:block; height:100%; background:currentColor; }

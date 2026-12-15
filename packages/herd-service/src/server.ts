@@ -107,8 +107,7 @@ function parseJson(text: string): unknown {
   }
 }
 
-function parseTaskState(value: unknown): TaskState | 'skipped' | null {
-  if (value === 'skipped') return value;
+function parseTaskState(value: unknown): TaskState | null {
   return TASK_STATES.find((state) => state === value) ?? null;
 }
 

@@ -25,7 +25,7 @@ function el(sel: string): HTMLElement {
   return found;
 }
 
-const counts = (over: Partial<Record<TaskState, number>>): Record<TaskState, number> => ({ done: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 0, ...over });
+const counts = (over: Partial<Record<TaskState, number>>): Record<TaskState, number> => ({ done: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 0, skipped: 0, ...over });
 const mkBar = (minute: number, working: number, waiting: number): Bar => ({ minute, working, waiting, kinds: {}, agents: 0, detail: false });
 const idle: Bar = mkBar(0, 0, 0);
 function summary(over: Partial<SessionSummary> = {}): SessionSummary {
@@ -198,7 +198,7 @@ describe('taskList', () => {
     onToggleDone: () => { doneOpen = !doneOpen; draw(); },
   });
   let tasks: SessionTask[] = [];
-  const draw = (): void => { render(taskList(summary({ tasks, bars: [mkBar(0, 1, 0), mkBar(1, 0, 0)] }), NOW, ui()), host); };
+  const draw = (): void => { render(taskList(summary({ tasks, bars: [mkBar(0, 1, 0), mkBar(1, 0, 0)], endMinute: 1 }), NOW, ui()), host); };
   beforeEach(() => {
     openId = undefined;
     doneOpen = false;
@@ -217,12 +217,25 @@ describe('taskList', () => {
     expect(qa('.trow')).toHaveLength(3);
   });
 
-  test('each row has its own chart, right after the title', () => {
-    tasks = [task('1', 'running', { work: [[0, 0]] }), task('2', 'pending')];
+  test('a started row has a chart right after the title; a pending row has none', () => {
+    tasks = [task('1', 'running', { startedAt: 0, work: [[0, 0]] }), task('2', 'pending')];
     draw();
-    expect(qa('.trow .achart.task')).toHaveLength(2);
+    expect(qa('.trow .achart.task')).toHaveLength(1);
+    expect(qa('.trow[data-task="2"] .achart')).toHaveLength(0);
     expect(el('.trow .tn').nextElementSibling?.className).toBe('achart task');
     expect(qa('.trow[data-task="1"] .achart.task .bars > .bs i[class^="b-"]').map((x) => x.className)).toEqual(['b-working', 'b-idle']);
+  });
+
+  test('a skipped task reads Skipped, with its own dot and bar segment', () => {
+    tasks = [task('1', 'skipped', { startedAt: 0 }), task('2', 'running')];
+    doneOpen = true;
+    draw();
+    expect(text('.trow[data-task="1"] .tt')).toMatch(/^skipped · /);
+    expect(el('.trow[data-task="1"] .dot').classList.contains('st-skipped')).toBe(true);
+    render(stateBar(counts({ skipped: 1, done: 1 }), 2), host);
+    expect(qa('.sbar > i').map((i) => i.className)).toEqual(['st-done', 'st-skipped']);
+    expect(el('.sbar').getAttribute('aria-label')).toBe('1 done, 1 skipped, of 2 tasks');
+    expect(CARD_STYLES).toMatch(/\.st-skipped\s*\{\s*color:#484f58/);
   });
 
   test('a long title keeps its full text in the tooltip', () => {

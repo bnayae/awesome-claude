@@ -286,20 +286,24 @@ function addWaiting(t, from, to) {
   }
   return { ...base, waiting: capRuns([...base.waiting, [first, lastMinute]]) };
 }
-function barMinutesFor(durationMs) {
+function barMinutesFor(durationMs, maxBars = MAX_BARS) {
   const minutes = Math.ceil(durationMs / MS_PER_MINUTE);
-  return BAR_SIZES.find((size) => Math.ceil(minutes / size) <= MAX_BARS) ?? 30;
+  return BAR_SIZES.find((size) => Math.ceil(minutes / size) <= maxBars) ?? 30;
 }
 
 // ../../packages/model/src/task-list.ts
-var TASK_STATES = ["done", "running", "review", "fixing", "blocked", "failed", "pending"];
+var TASK_STATES = ["done", "skipped", "running", "review", "fixing", "blocked", "failed", "pending"];
 var NATIVE_STATE = { pending: "pending", in_progress: "running", completed: "done" };
+var isFinished = (state) => state === "done" || state === "skipped";
+var ENDED = ["done", "skipped", "failed"];
 var TODO_ID = /^todo-\d+$/;
 function moveTo(row, state, now, note) {
-  const { doneAt: _doneAt, blockedReason: _blockedReason, ...rest } = row;
+  const { doneAt: _doneAt, endedAt: _endedAt, blockedReason: _blockedReason, ...rest } = row;
   const changed = row.state !== state;
-  const reopened = row.state === "done" && (state === "review" || state === "fixing") || row.state === "review" && state === "fixing";
+  const reopened = isFinished(row.state) && (state === "review" || state === "fixing") || row.state === "review" && state === "fixing";
   const doneAt = state === "done" ? changed ? now : row.doneAt ?? now : void 0;
+  const endedAt = ENDED.includes(state) ? changed ? now : row.endedAt ?? now : void 0;
+  const startedAt = row.startedAt ?? (state === "pending" ? void 0 : now);
   const blockedReason = state === "blocked" ? note ?? row.blockedReason : void 0;
   return {
     ...rest,
@@ -308,6 +312,8 @@ function moveTo(row, state, now, note) {
     reviewRounds: row.reviewRounds + (reopened ? 1 : 0),
     ...note === void 0 ? {} : { note },
     ...doneAt === void 0 ? {} : { doneAt },
+    ...startedAt === void 0 ? {} : { startedAt },
+    ...endedAt === void 0 ? {} : { endedAt },
     ...blockedReason === void 0 ? {} : { blockedReason }
   };
 }
@@ -331,8 +337,7 @@ function applyTaskChange(list, change, now) {
       );
     }
     case "report": {
-      const state = change.state === "skipped" ? "done" : change.state;
-      const { note } = change;
+      const { state, note } = change;
       return upsert(
         list,
         change.id,
@@ -352,7 +357,7 @@ function applyTaskChange(list, change, now) {
   }
 }
 function taskCounts(list) {
-  return { done: list.filter((row) => row.state === "done").length, total: list.length };
+  return { done: list.filter((row) => isFinished(row.state)).length, total: list.length };
 }
 function markTaskWork(list, minute) {
   return list.map((row) => row.state === "running" || row.state === "fixing" ? { ...row, work: addMinute(row.work ?? [], minute) } : row);
@@ -735,12 +740,10 @@ function buildView(state, options, nowMs) {
   const sort = compare(options.order);
   const ribbon = (agent, subagents = []) => {
     const s = deriveState(agent, nowMs, settings);
-    const session2 = options.mode === "agents" && agent.kind === "subagent" ? sessionName(agent.sessionId) : void 0;
     return {
       agent,
       state: s,
       avatar: avatarFor(agent),
-      ...session2 === void 0 ? {} : { session: session2 },
       now: nowText(agent, s, nowMs),
       elapsed: formatElapsed((agent.endedAt ?? nowMs) - agent.startedAt),
       pinned: options.pinned.has(agent.id),
@@ -760,12 +763,7 @@ function buildView(state, options, nowMs) {
     const latest = Math.max(...all.filter((a) => a.sessionId === agent.sessionId).map(activityAt));
     return latest <= entry.activityAt;
   };
-  let ribbons;
-  if (options.mode === "sessions") {
-    ribbons = all.filter((a) => a.kind === "session").map((s) => ribbon(s, all.filter((a) => a.kind === "subagent" && a.sessionId === s.id).map((a) => ribbon(a)).sort(sort)));
-  } else {
-    ribbons = all.map((a) => ribbon(a));
-  }
+  let ribbons = all.filter((a) => a.kind === "session").map((s) => ribbon(s, all.filter((a) => a.kind === "subagent" && a.sessionId === s.id).map((a) => ribbon(a)).sort(sort)));
   ribbons = ribbons.filter((r) => matches(r.agent) || r.subagents.some((sub) => matches(sub.agent))).sort(sort);
   const archived = ribbons.filter((r) => isArchived(r.agent)).sort((a, b) => (archivedEntries[b.agent.sessionId]?.at ?? 0) - (archivedEntries[a.agent.sessionId]?.at ?? 0));
   ribbons = ribbons.filter((r) => !isArchived(r.agent));
@@ -819,6 +817,8 @@ function parseTask(value) {
   if (id === void 0 || state === void 0 || since === void 0 || reviewRounds === void 0) return void 0;
   const subject = str(value, "subject");
   const doneAt = num(value, "doneAt");
+  const startedAt = num(value, "startedAt");
+  const endedAt = num(value, "endedAt");
   const note = str(value, "note");
   const blockedReason = str(value, "blockedReason");
   const work2 = value["work"] === void 0 ? void 0 : parseRuns(value["work"]).slice(-MAX_RUNS);
@@ -829,6 +829,8 @@ function parseTask(value) {
     reviewRounds,
     ...subject === void 0 ? {} : { subject },
     ...doneAt === void 0 ? {} : { doneAt },
+    ...startedAt === void 0 ? {} : { startedAt },
+    ...endedAt === void 0 ? {} : { endedAt },
     ...note === void 0 ? {} : { note },
     ...blockedReason === void 0 ? {} : { blockedReason },
     ...work2 === void 0 ? {} : { work: work2 }
@@ -940,7 +942,7 @@ function modView(snapshot, ui, nowMs) {
   if (protocol < MIN_PROTOCOL) return { error: "the running Herd service is too old" };
   const state = snapshot["state"];
   if (!isHerdState(state)) return { error: "the Herd service sent data this mod cannot read" };
-  const view = buildView(state, { mode: ui.mode ?? "sessions", grouping: ui.grouping ?? "repo", order: ui.order, filter: "", pinned: /* @__PURE__ */ new Set() }, nowMs);
+  const view = buildView(state, { grouping: ui.grouping ?? "repo", order: ui.order, filter: "", pinned: /* @__PURE__ */ new Set() }, nowMs);
   const badge = badgeStats(state, parseDays(snapshot["days"]), nowMs, "calendar");
   const c = view.counts;
   const badgeLine = `agents | ${String(c.running)} running | ${String(c.shipped)} shipped${c.failed > 0 ? ` | ${String(c.failed)} \u2715` : ""}`;
@@ -1122,6 +1124,7 @@ function estimateCost(model, tokens) {
 
 // ../../packages/model/src/summary.ts
 var MAX_BARS2 = 48;
+var TASK_MAX_BARS = 24;
 function barTone(b) {
   return b.working > 0 ? "working" : "idle";
 }
@@ -1155,9 +1158,9 @@ function mergeRuns(runs) {
 function overlap(runs, first, last) {
   return runs.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, last) - Math.max(a, first) + 1), 0);
 }
-function buildBars(working, waiting, detail, startMin, endMin, size) {
+function buildBars(working, waiting, detail, startMin, endMin, size, maxBars = MAX_BARS2) {
   const count = Math.ceil((endMin - startMin + 1) / size);
-  const firstBar = Math.max(0, count - MAX_BARS2);
+  const firstBar = Math.max(0, count - maxBars);
   return Array.from({ length: count - firstBar }, (_, i) => {
     const first = startMin + (firstBar + i) * size;
     const last = Math.min(first + size - 1, endMin);
@@ -1181,21 +1184,29 @@ function buildBars(working, waiting, detail, startMin, endMin, size) {
     };
   });
 }
-function taskBars(task, s) {
-  return workBars(task.work ?? [], s.bars, s.endMinute);
+function taskSpan(task, endMin) {
+  if (task.startedAt !== void 0) {
+    const first = minuteOf(task.startedAt);
+    return [first, Math.max(first, task.endedAt === void 0 ? endMin : minuteOf(task.endedAt))];
+  }
+  const work2 = mergeRuns(task.work ?? []);
+  const head = work2[0];
+  const tail = work2[work2.length - 1];
+  return head === void 0 || tail === void 0 ? void 0 : [head[0], tail[1]];
 }
-function workBars(work2, axis, endMin) {
-  return axis.map((b, i) => {
-    const span = (axis[i + 1]?.minute ?? endMin + 1) - b.minute;
-    return {
-      minute: b.minute,
-      working: overlap(work2, b.minute, b.minute + span - 1) / span,
-      waiting: 0,
-      kinds: {},
-      agents: 0,
-      detail: false
-    };
-  });
+function spanBars(span, work2) {
+  if (span === void 0) return [];
+  const [first, last] = span;
+  const size = barMinutesFor((last - first + 1) * MS_PER_MINUTE, TASK_MAX_BARS);
+  return buildBars(work2, [], [], first, last, size, TASK_MAX_BARS);
+}
+function taskBars(task, s) {
+  return spanBars(taskSpan(task, s.endMinute), mergeRuns(task.work ?? []));
+}
+function groupBars(tasks, endMin) {
+  const spans = tasks.map((t) => taskSpan(t, endMin)).filter((span2) => span2 !== void 0);
+  const span = spans.length === 0 ? void 0 : [Math.min(...spans.map(([a]) => a)), Math.max(...spans.map(([, b]) => b))];
+  return spanBars(span, mergeRuns(tasks.flatMap((t) => t.work ?? [])));
 }
 function groupTasks(list) {
   const groups = [];
@@ -1211,10 +1222,10 @@ function sessionSummary(agent, subagents, nowMs) {
   const { taskList, timeline } = agent;
   if (taskList === void 0 && timeline === void 0) return null;
   const list = taskList ?? [];
-  const counts = { done: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 0 };
+  const counts = { done: 0, skipped: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 0 };
   for (const t of list) counts[t.state] += 1;
   const { done, total } = taskCounts(list);
-  const tasks = [...list.filter((t) => t.state !== "done"), ...list.filter((t) => t.state === "done")];
+  const tasks = [...list.filter((t) => !isFinished(t.state)), ...list.filter((t) => isFinished(t.state))];
   const doneTimes = list.flatMap((t) => t.doneAt === void 0 ? [] : [t.doneAt]);
   const endMs = agent.endedAt ?? nowMs;
   const durationMs = Math.max(0, endMs - agent.startedAt);
@@ -1231,7 +1242,7 @@ function sessionSummary(agent, subagents, nowMs) {
     ...g.name === void 0 ? {} : { name: g.name },
     tasks: g.tasks,
     ...taskCounts(g.tasks),
-    bars: workBars(mergeRuns(g.tasks.flatMap((t) => t.work ?? [])), bars, endMin)
+    bars: groupBars(g.tasks, endMin)
   }));
   return {
     counts,
@@ -1311,6 +1322,7 @@ export {
   formatAge,
   formatElapsed,
   formatTokens,
+  isFinished,
   isHerdState,
   isMonitorUrl,
   isRecord,

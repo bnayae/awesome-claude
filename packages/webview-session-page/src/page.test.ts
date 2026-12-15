@@ -382,9 +382,9 @@ describe('layout', () => {
   const row = (id: string, subject: string, state: SessionTask['state'], over: Partial<SessionTask> = {}): SessionTask => ({ id, subject, state, since: NOW - 9 * MIN, reviewRounds: 0, ...over });
   const withTasks = (taskList: SessionTask[]): Agent => agent('s1', { startedAt: start, taskList, timeline: { working: [[minute(start), minute(NOW)]], waiting: [] } });
   const grouped = (): Agent => withTasks([
-    row('1', 'Design · Design doc', 'done', { doneAt: NOW - MIN }),
-    row('2', 'Design · Plan', 'done', { doneAt: NOW - MIN }),
-    row('3', 'Plan · T1', 'running'),
+    row('1', 'Design · Design doc', 'done', { doneAt: NOW - MIN, startedAt: start, endedAt: NOW - MIN }),
+    row('2', 'Design · Plan', 'done', { doneAt: NOW - MIN, startedAt: start, endedAt: NOW - MIN }),
+    row('3', 'Plan · T1', 'running', { startedAt: start }),
   ]);
   const q = (sel: string): Element | null => root().querySelector(sel);
   const qa = (sel: string): Element[] => [...root().querySelectorAll(sel)];
@@ -487,6 +487,19 @@ describe('layout', () => {
     for (const r of qa('tr.task')) expect(r.querySelector('td.what .achart.task')).not.toBeNull();
     for (const h of qa('.ghead')) expect(h.querySelector('.achart.task')).not.toBeNull();
     expect(section('DESIGN').querySelector('.ghead .achart')?.getAttribute('aria-label')).toMatch(/^Design activity: \d+% working$/);
+  });
+
+  test('a pending row has no chart; a skipped row has its own pill and legend entry', async () => {
+    await show(page({ session: withTasks([
+      row('1', 'G · a', 'skipped', { startedAt: start, endedAt: NOW - MIN }),
+      row('2', 'G · b', 'pending'),
+    ]) }));
+    expect(q('tr.task[data-task="2"] .achart')).toBeNull();
+    expect(q('tr.task[data-task="1"] .achart')).not.toBeNull();
+    expect(flat(q('tr.task[data-task="1"] .spill'))).toBe('Skipped');
+    expect(q('tr.task[data-task="1"] .spill')?.classList.contains('st-skipped')).toBe(true);
+    expect(qa('.summary .legend > span').map(flat)).toEqual(['Skipped 1', 'Pending 1']);
+    expect(flat(q('.summary .count'))).toBe('1 of 2 tasks done');
   });
 
   test('the group heading is uppercase in text; its done count is not transformed', () => {

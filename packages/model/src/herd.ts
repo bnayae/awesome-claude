@@ -271,7 +271,7 @@ export function applyMonitorLink(state: HerdState, sessionId: string, url: strin
 }
 
 /** Sets a task's state from a report. Null when the session is not running here. */
-export function applyTaskReport(state: HerdState, sessionId: string, taskId: string, taskState: TaskState | 'skipped', note: string | undefined, now: number): HerdState | null {
+export function applyTaskReport(state: HerdState, sessionId: string, taskId: string, taskState: TaskState, note: string | undefined, now: number): HerdState | null {
   const agent = state.agents[sessionId];
   if (agent === undefined || agent.kind !== 'session') return null;
   const change: TaskChange = { kind: 'report', id: taskId, state: taskState, ...(note === undefined ? {} : { note }) };

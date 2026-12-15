@@ -1,4 +1,4 @@
-import { ANSWER_MAX, avatarFor, deriveState, formatElapsed, sessionSummary, splitSubject, taskBars, TASK_STATES, type Agent, type AgentState, type Ask, type AskAnswer, type PageClientMessage, type PageServerMessage, parsePageServerMessage, type SessionSummary, type SessionTask, type TaskGroup, type TaskState } from '@herd/model';
+import { ANSWER_MAX, avatarFor, deriveState, formatElapsed, isFinished, sessionSummary, splitSubject, taskBars, TASK_STATES, type Agent, type AgentState, type Ask, type AskAnswer, type PageClientMessage, type PageServerMessage, parsePageServerMessage, type SessionSummary, type SessionTask, type TaskGroup, type TaskState } from '@herd/model';
 import { activityChart, kpiGrid, stateBar, taskDrill } from '@herd/webview-agent-view/card';
 import { css, html, LitElement, nothing, unsafeCSS, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
@@ -18,6 +18,7 @@ const STATE_LABEL: Readonly<Record<AgentState, string>> = {
 /** How a task state reads in the legend and the status pills. */
 const TASK_LABEL: Readonly<Record<TaskState, string>> = {
   done: 'Done',
+  skipped: 'Skipped',
   running: 'Running',
   review: 'In review',
   fixing: 'Fixing',
@@ -180,9 +181,9 @@ export class SessionPage extends LitElement {
   /** One group: a header (named groups only) and its task table. */
   private group(g: TaskGroup, s: SessionSummary, nowMs: number): TemplateResult {
     const key = g.name ?? '';
-    const done = g.tasks.filter((t) => t.state === 'done');
+    const done = g.tasks.filter((t) => isFinished(t.state));
     const folded = this.collapseDone && !this.openGroups.has(key);
-    const rows = folded ? g.tasks.filter((t) => t.state !== 'done') : g.tasks;
+    const rows = folded ? g.tasks.filter((t) => !isFinished(t.state)) : g.tasks;
     return html`<section class="group">
       ${g.name === undefined
         ? nothing

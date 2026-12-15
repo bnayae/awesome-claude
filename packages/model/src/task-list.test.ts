@@ -12,7 +12,7 @@ const run = (changes: readonly [TaskChange, number][]): SessionTask[] =>
 describe('applyTaskChange', () => {
   it('native create then update', () => {
     const list = run([[native('1', 'pending', 'Build'), 10], [native('1', 'in_progress'), 20]]);
-    expect(list).toEqual([{ id: '1', subject: 'Build', state: 'running', since: 20, reviewRounds: 0 }]);
+    expect(list).toEqual([{ id: '1', subject: 'Build', state: 'running', since: 20, reviewRounds: 0, startedAt: 20 }]);
   });
 
   it('native completed sets done and doneAt', () => {
@@ -40,7 +40,7 @@ describe('applyTaskChange', () => {
 
   it('report for unknown id creates the row', () => {
     expect(run([[report('7', 'running', 'Wire it'), 5]])).toEqual([
-      { id: '7', subject: 'Wire it', state: 'running', since: 5, reviewRounds: 0, note: 'Wire it' },
+      { id: '7', subject: 'Wire it', state: 'running', since: 5, reviewRounds: 0, note: 'Wire it', startedAt: 5 },
     ]);
     expect(run([[report('7', 'running'), 5]])[0]?.subject).toBe('Task 7');
   });
@@ -69,10 +69,6 @@ describe('applyTaskChange', () => {
     expect(next[0]?.blockedReason).toBeUndefined();
   });
 
-  it('skipped counts as done', () => {
-    expect(run([[report('1', 'skipped'), 1]])[0]).toMatchObject({ state: 'done', doneAt: 1 });
-  });
-
   it('shares one id space between native and report', () => {
     const list = run([[native('1', 'pending', 'N'), 1], [report('7', 'running'), 2], [report('1', 'review'), 3]]);
     expect(list.map((r) => [r.id, r.state])).toEqual([['1', 'review'], ['7', 'running']]);
@@ -88,6 +84,33 @@ describe('applyTaskChange', () => {
     const list = run([[native('1', 'pending'), 1]]);
     applyTaskChange(list, native('1', 'completed'), 2);
     expect(list[0]?.state).toBe('pending');
+  });
+});
+
+describe('task active time', () => {
+  it('startedAt set once on first leaving pending', () => {
+    const made = run([[native('1', 'pending', 'A'), 10]]);
+    expect(made[0]).not.toHaveProperty('startedAt');
+    const list = run([[native('1', 'pending', 'A'), 10], [native('1', 'in_progress'), 20], [report('1', 'review'), 30], [report('1', 'running'), 40]]);
+    expect(list[0]?.startedAt).toBe(20);
+    expect(run([[report('2', 'running'), 5]])[0]?.startedAt).toBe(5);
+  });
+
+  it('endedAt set on done, failed and skipped and cleared on reopen', () => {
+    for (const state of ['done', 'failed', 'skipped'] as const) {
+      const [row] = run([[report('1', 'running'), 10], [report('1', state), 20], [report('1', state), 25]]);
+      expect(row).toMatchObject({ state, endedAt: 20 });
+    }
+    const [reopened] = run([[report('1', 'running'), 10], [report('1', 'done'), 20], [report('1', 'review'), 30]]);
+    expect(reopened).not.toHaveProperty('endedAt');
+    expect(reopened?.startedAt).toBe(10);
+  });
+
+  it('skipped is stored as skipped, is final and counts as done', () => {
+    const [row] = run([[report('1', 'skipped'), 10]]);
+    expect(row).toMatchObject({ state: 'skipped', endedAt: 10, startedAt: 10 });
+    expect(row).not.toHaveProperty('doneAt');
+    expect(taskCounts([row ?? { id: 'x', state: 'pending', since: 0, reviewRounds: 0 }]).done).toBe(1);
   });
 });
 

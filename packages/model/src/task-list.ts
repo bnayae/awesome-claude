@@ -1,8 +1,8 @@
 import { addMinute, type MinuteRun } from './timeline.js';
 
 /** The states a session task can show, in the order the progress bar draws them. */
-export type TaskState = 'done' | 'running' | 'review' | 'fixing' | 'blocked' | 'failed' | 'pending';
-export const TASK_STATES: readonly TaskState[] = ['done', 'running', 'review', 'fixing', 'blocked', 'failed', 'pending'];
+export type TaskState = 'done' | 'skipped' | 'running' | 'review' | 'fixing' | 'blocked' | 'failed' | 'pending';
+export const TASK_STATES: readonly TaskState[] = ['done', 'skipped', 'running', 'review', 'fixing', 'blocked', 'failed', 'pending'];
 
 export interface SessionTask {
   readonly id: string;
@@ -11,6 +11,10 @@ export interface SessionTask {
   /** Epoch ms of the last state change. */
   readonly since: number;
   readonly doneAt?: number;
+  /** Epoch ms the task first left `pending`. Never moved later. */
+  readonly startedAt?: number;
+  /** Epoch ms the task reached `done`, `skipped` or `failed`. Cleared when it reopens. */
+  readonly endedAt?: number;
   /** How often the task went back to review or fixing. */
   readonly reviewRounds: number;
   readonly note?: string;
@@ -25,17 +29,22 @@ type NativeStatus = 'pending' | 'in_progress' | 'completed';
 export type TaskChange =
   | { readonly kind: 'native'; readonly id: string; readonly status: NativeStatus | 'deleted'; readonly subject?: string }
   | { readonly kind: 'todos'; readonly todos: readonly { readonly content: string; readonly status: NativeStatus }[] }
-  | { readonly kind: 'report'; readonly id: string; readonly state: TaskState | 'skipped'; readonly note?: string };
+  | { readonly kind: 'report'; readonly id: string; readonly state: TaskState; readonly note?: string };
 
 const NATIVE_STATE: Readonly<Record<NativeStatus, TaskState>> = { pending: 'pending', in_progress: 'running', completed: 'done' };
+/** `done` and `skipped` end a task for good: they count as finished. */
+export const isFinished = (state: TaskState): boolean => state === 'done' || state === 'skipped';
+const ENDED: readonly TaskState[] = ['done', 'skipped', 'failed'];
 const TODO_ID = /^todo-\d+$/;
 
 /** Moves a row to `state`. The same state again keeps `since`; the newest event wins. */
 function moveTo(row: SessionTask, state: TaskState, now: number, note?: string): SessionTask {
-  const { doneAt: _doneAt, blockedReason: _blockedReason, ...rest } = row;
+  const { doneAt: _doneAt, endedAt: _endedAt, blockedReason: _blockedReason, ...rest } = row;
   const changed = row.state !== state;
-  const reopened = (row.state === 'done' && (state === 'review' || state === 'fixing')) || (row.state === 'review' && state === 'fixing');
+  const reopened = (isFinished(row.state) && (state === 'review' || state === 'fixing')) || (row.state === 'review' && state === 'fixing');
   const doneAt = state === 'done' ? (changed ? now : row.doneAt ?? now) : undefined;
+  const endedAt = ENDED.includes(state) ? (changed ? now : row.endedAt ?? now) : undefined;
+  const startedAt = row.startedAt ?? (state === 'pending' ? undefined : now);
   const blockedReason = state === 'blocked' ? (note ?? row.blockedReason) : undefined;
   return {
     ...rest,
@@ -44,6 +53,8 @@ function moveTo(row: SessionTask, state: TaskState, now: number, note?: string):
     reviewRounds: row.reviewRounds + (reopened ? 1 : 0),
     ...(note === undefined ? {} : { note }),
     ...(doneAt === undefined ? {} : { doneAt }),
+    ...(startedAt === undefined ? {} : { startedAt }),
+    ...(endedAt === undefined ? {} : { endedAt }),
     ...(blockedReason === undefined ? {} : { blockedReason }),
   };
 }
@@ -71,8 +82,7 @@ export function applyTaskChange(list: readonly SessionTask[], change: TaskChange
       );
     }
     case 'report': {
-      const state: TaskState = change.state === 'skipped' ? 'done' : change.state;
-      const { note } = change;
+      const { state, note } = change;
       return upsert(list, change.id, (row) =>
         row === undefined ? newRow(change.id, note ?? `Task ${change.id}`, state, now, note) : moveTo(row, state, now, note),
       );
@@ -91,7 +101,7 @@ export function applyTaskChange(list: readonly SessionTask[], change: TaskChange
 }
 
 export function taskCounts(list: readonly SessionTask[]): { done: number; total: number } {
-  return { done: list.filter((row) => row.state === 'done').length, total: list.length };
+  return { done: list.filter((row) => isFinished(row.state)).length, total: list.length };
 }
 
 /** Marks `minute` as worked on every row that is running or fixing. */

@@ -17,6 +17,8 @@ function parseTask(value: unknown): SessionTask | undefined {
   if (id === undefined || state === undefined || since === undefined || reviewRounds === undefined) return undefined;
   const subject = str(value, 'subject');
   const doneAt = num(value, 'doneAt');
+  const startedAt = num(value, 'startedAt');
+  const endedAt = num(value, 'endedAt');
   const note = str(value, 'note');
   const blockedReason = str(value, 'blockedReason');
   const work = value['work'] === undefined ? undefined : parseRuns(value['work']).slice(-MAX_RUNS);
@@ -27,6 +29,8 @@ function parseTask(value: unknown): SessionTask | undefined {
     reviewRounds,
     ...(subject === undefined ? {} : { subject }),
     ...(doneAt === undefined ? {} : { doneAt }),
+    ...(startedAt === undefined ? {} : { startedAt }),
+    ...(endedAt === undefined ? {} : { endedAt }),
     ...(note === undefined ? {} : { note }),
     ...(blockedReason === undefined ? {} : { blockedReason }),
     ...(work === undefined ? {} : { work }),

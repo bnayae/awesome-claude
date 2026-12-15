@@ -77,8 +77,8 @@ export function addWaiting(t: Timeline | undefined, from: number, to: number): T
   return { ...base, waiting: capRuns([...base.waiting, [first, lastMinute]]) };
 }
 
-/** Smallest bar size (minutes) that fits the session in 48 bars. */
-export function barMinutesFor(durationMs: number): 1 | 2 | 5 | 10 | 15 | 30 {
+/** Smallest bar size (minutes) that fits the span in `maxBars` bars (default 48, the session chart). */
+export function barMinutesFor(durationMs: number, maxBars: number = MAX_BARS): 1 | 2 | 5 | 10 | 15 | 30 {
   const minutes = Math.ceil(durationMs / MS_PER_MINUTE);
-  return BAR_SIZES.find((size) => Math.ceil(minutes / size) <= MAX_BARS) ?? 30;
+  return BAR_SIZES.find((size) => Math.ceil(minutes / size) <= maxBars) ?? 30;
 }

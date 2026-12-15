@@ -135,7 +135,7 @@ describe('formatTokens', () => {
 
 describe('text form', () => {
   const base = (over: Partial<SessionSummary['kpis']> = {}, extra: Partial<SessionSummary> = {}): SessionSummary => ({
-    counts: { done: 5, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 5 },
+    counts: { done: 5, skipped: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 5 },
     total: 10, done: 5, pct: 50, tasks: [], groups: [], bars: [], barMinutes: 1, endMinute: 0, durationMs: 0,
     kpis: { waitedMs: 20 * MIN, subagents: 1, ...over }, ...extra,
   });
@@ -197,47 +197,91 @@ describe('splitSubject', () => {
 });
 
 describe('groups and task bars', () => {
-  const named = (id: string, subject: string, state: SessionTask['state'], work?: SessionTask['work']): SessionTask => ({
-    ...task(id, state, state === 'done' ? 5 : undefined), subject, ...(work === undefined ? {} : { work }),
+  const named = (id: string, subject: string, state: SessionTask['state'], extra: Partial<SessionTask> = {}): SessionTask => ({
+    ...task(id, state, state === 'done' ? 5 : undefined), subject, ...extra,
   });
+  const at = (minute: number): number => minute * MIN;
   const list = [
-    named('a', 'Setup · a', 'done', [[1000, 1000]]),
-    named('b', 'Build · b', 'running'),
-    named('c', 'Setup · c', 'pending', [[1001, 1002]]),
+    named('a', 'Setup · a', 'done', { startedAt: at(1000), endedAt: at(1001), work: [[1000, 1000]] }),
+    named('b', 'Build · b', 'running', { startedAt: at(1003), work: [[1003, 1004]] }),
+    named('c', 'Setup · c', 'done', { startedAt: at(1002), endedAt: at(1004), work: [[1002, 1003]] }),
     named('d', 'd', 'pending'),
   ];
+  const summaryOf = (tasks: readonly SessionTask[], nowMin: number): SessionSummary => {
+    const s = sessionSummary(agent({ taskList: tasks, timeline: { working: [[1000, 1010]], waiting: [] } }), [], T0 + nowMin * MIN);
+    if (s === null) throw new Error('setup');
+    return s;
+  };
+  const first = (tasks: readonly SessionTask[]): SessionTask => {
+    const t = tasks[0];
+    if (t === undefined) throw new Error('setup');
+    return t;
+  };
 
-  it('groups keep first-appearance order with counts and union bars', () => {
-    const s = sessionSummary(agent({ taskList: list, timeline: { working: [[1000, 1002]], waiting: [] } }), [], T0 + 5 * MIN);
-    expect(s?.groups.map((g) => [g.name, g.done, g.total])).toEqual([['Setup', 1, 2], ['Build', 0, 1], [undefined, 0, 1]]);
-    expect(s?.groups[0]?.tasks.map((t) => t.id)).toEqual(['a', 'c']);
-    expect(s?.barMinutes).toBe(1);
-    expect(s?.groups[0]?.bars.map((b) => b.working)).toEqual([1, 1, 1, 0, 0, 0]);
-    expect(s?.groups[1]?.bars.every((b) => b.working === 0)).toBe(true);
+  it('groups keep first-appearance order with counts', () => {
+    const s = summaryOf(list, 5);
+    expect(s.groups.map((g) => [g.name, g.done, g.total])).toEqual([['Setup', 2, 2], ['Build', 0, 1], [undefined, 0, 1]]);
+    expect(s.groups[0]?.tasks.map((t) => t.id)).toEqual(['a', 'c']);
   });
 
-  it('task bars share the session axis', () => {
-    const s = sessionSummary(agent({ taskList: list, timeline: { working: [[1000, 1002]], waiting: [] } }), [], T0 + 5 * MIN);
-    const first = list[0];
-    if (s === null || first === undefined) throw new Error('setup');
-    const bars = taskBars(first, s);
-    expect(bars.map((b) => b.minute)).toEqual(s.bars.map((b) => b.minute));
-    expect(bars.map((b) => b.working)).toEqual([1, 0, 0, 0, 0, 0]);
+  it('task bars span start to end', () => {
+    const s = summaryOf(list, 10);
+    const bars = taskBars(first(list), s);
+    expect(bars.map((b) => [b.minute, b.working])).toEqual([[1000, 1], [1001, 0]]);
     expect(bars.every((b) => b.waiting === 0 && b.agents === 0 && !b.detail)).toBe(true);
   });
-});
 
-describe('clipped last bar', () => {
-  it('task and group bars divide the last bar by its real span', () => {
-    const tasks = [{ ...task('a', 'running'), subject: 'G · a', work: [[1048, 1048]] as [number, number][] }];
-    const s = sessionSummary(agent({ taskList: tasks, timeline: { working: [[1048, 1048]], waiting: [] } }), [], T0 + 48 * MIN);
-    const first = tasks[0];
-    if (s === null || first === undefined) throw new Error('setup');
-    expect(s.barMinutes).toBe(2);
-    expect(s.bars).toHaveLength(25);
+  it('open task spans to now', () => {
+    const s = summaryOf(list, 6);
+    const open = list[1];
+    if (open === undefined) throw new Error('setup');
+    expect(taskBars(open, s).map((b) => [b.minute, b.working])).toEqual([[1003, 1], [1004, 1], [1005, 0], [1006, 0]]);
+  });
+
+  it('pending task has no bars', () => {
+    const s = summaryOf(list, 6);
+    const pending = list[3];
+    if (pending === undefined) throw new Error('setup');
+    expect(taskBars(pending, s)).toEqual([]);
+  });
+
+  it('group bars span first start to last end', () => {
+    const s = summaryOf(list, 6);
+    expect(s.groups[0]?.bars.map((b) => [b.minute, b.working])).toEqual([[1000, 1], [1001, 0], [1002, 1], [1003, 1], [1004, 0]]);
+    expect(s.groups[1]?.bars.map((b) => b.minute)).toEqual([1003, 1004, 1005, 1006]);
+    expect(s.groups[2]?.bars).toEqual([]);
+  });
+
+  it('a group with an open task spans to now', () => {
+    const tasks = [named('a', 'G · a', 'done', { startedAt: at(1000), endedAt: at(1001) }), named('b', 'G · b', 'running', { startedAt: at(1002) })];
+    const s = summaryOf(tasks, 5);
+    expect(s.groups[0]?.bars.map((b) => b.minute)).toEqual([1000, 1001, 1002, 1003, 1004, 1005]);
+  });
+
+  it('at most 24 bars, from the task start', () => {
+    const t = named('a', 'G · a', 'done', { startedAt: at(1000), endedAt: at(1000 + 100), work: [[1000, 1100]] });
+    const s = summaryOf([t], 120);
+    expect(taskBars(t, s).length).toBeLessThanOrEqual(24);
+    expect(taskBars(t, s)[0]?.minute).toBe(1000);
+    expect(s.groups[0]?.bars.length).toBeLessThanOrEqual(24);
+  });
+
+  it('old task without startedAt uses its work runs', () => {
+    const old = named('o', 'O · o', 'done', { work: [[1002, 1003], [1006, 1006]] });
+    const s = summaryOf([old], 10);
+    expect(taskBars(old, s).map((b) => [b.minute, b.working])).toEqual([[1002, 1], [1003, 1], [1004, 0], [1005, 0], [1006, 1]]);
+    expect(s.groups[0]?.bars).toHaveLength(5);
+    const bare = named('p', 'p', 'done');
+    expect(taskBars(bare, summaryOf([bare], 10))).toEqual([]);
+  });
+
+  it('the last, clipped bar divides by its real span', () => {
+    const t = named('a', 'G · a', 'running', { startedAt: at(1000), work: [[1048, 1048]] });
+    const s = summaryOf([t], 48);
     expect(s.endMinute).toBe(1048);
-    expect(s.bars[24]?.working).toBe(1);
-    expect(taskBars(first, s)[24]?.working).toBe(1);
-    expect(s.groups[0]?.bars[24]?.working).toBe(1);
+    const bars = taskBars(t, s);
+    expect(bars).toHaveLength(10);
+    expect(bars[0]?.minute).toBe(1000);
+    expect(bars[9]).toMatchObject({ minute: 1045, working: 0.25 });
   });
 });
