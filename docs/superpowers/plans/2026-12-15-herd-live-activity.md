@@ -1,0 +1,271 @@
+# Herd live activity Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Activity charts that show real work only (with tooltips, agent dots, per-task and per-group charts), a Herd page laid out like the claude.ai task page, a quiet monitor skill, an external-browser monitor button in the chat band, no Sessions/Agents toggle, and a `/herd:demo` command.
+
+**Architecture:** The model (`packages/model`) decides what counts as work and keeps a small per-minute record and per-task minute runs. `sessionSummary` turns that into bars, task bars and groups. The shared lit parts in `packages/webview-agent-view/src/card.ts` draw charts for the sidebar; `packages/webview-session-page` gets a new full-width layout that reuses them. The plugin (`claude-plugins/herd`) gets the band button, the skill text and the demo command.
+
+**Tech Stack:** TypeScript (strict, `exactOptionalPropertyTypes`), lit, vitest, React-like mod UI (`claude-code` engine), pnpm workspace.
+
+**Spec:** `docs/superpowers/specs/2026-12-15-herd-live-activity-design.md`
+
+## Global Constraints
+
+- Type-safe code: no `any`, no `unknown` casts, no `as` escape hatches (house rule).
+- No polling, timer or extra hook that costs tokens or adds chat lines.
+- Stored data stays small: per-minute records and task runs are capped at `MAX_RUNS` (2000), like the timeline.
+- Old stored sessions (no new fields) must still parse and render: time range and "busy" only.
+- Old stored UI state with a `mode` field must still load.
+- The Herd page URL (with its ticket) never goes into Claude's context or chat.
+- Copy, exact: chat line `▸ Monitor running · open it from the Herd band below`; band button `Open monitor ↗`; group header `DESIGN  2 of 2 done` style (`<GROUP>  <done> of <total> done`); fold row `✓ N done tasks`; button `Collapse done tasks` / `Show done tasks`; busy-without-tools tooltip `busy · thinking or writing`; waiting tooltip `waiting on you`.
+- Tool kinds: reading (`Read`, `Grep`, `Glob`, `LS`), editing (`Edit`, `Write`, `NotebookEdit`), commands (`Bash`), delegating (`Agent`, `Task`), web (`WebFetch`, `WebSearch`), other (everything else, `mcp__*` included).
+- Monitor upkeep (never marks work, never counted): `ArtifactData`, `mcp__claude-artifacts__db_*`, `TaskCreate`, `TaskUpdate`, `TodoWrite`, and `Bash` whose `command` runs one of `ask.mjs`, `task-state.mjs`, `monitor-link.mjs`, `report.mjs`, `session-note.mjs` from a path containing `/herd/` (plugin cache or repo).
+- Group separator in task subjects: ` · ` (space, U+00B7, space). First occurrence splits.
+- Per test cycle: the touched package's tests, `pnpm lint`, `pnpm typecheck`. Final task: `pnpm check`.
+
+## Review Focus
+
+1. A session that only waits on an ask for 30 minutes: no bars in that span, only the amber strip; KPI "Waited on you" still counts it. (Task 2 test `waiting-only minutes draw no bar height`.)
+2. A monitor-heavy minute (only `ArtifactData` and `task-state.mjs` calls): idle, not busy. (Task 1 test `upkeep tools do not mark the minute`.)
+3. A subject with ` · ` inside the title part (`Build · Parse a · b`): group "Build", title "Parse a · b". A subject that starts with ` · ` or has an empty group: no group. (Task 2 tests on `splitSubject`.)
+4. Parallel tasks running in the same minute both get that minute; a pending or done task gets none. (Task 1 test `marks every running or fixing task`.)
+5. Old snapshot without `detail`/`work`: page and sidebar render, tooltip shows time range and "busy". (Task 3 test `bar title without detail`.)
+
+---
+
+### Task 1: Model, real work only, per-minute detail and per-task runs
+
+**Files:**
+- Create: `packages/model/src/activity.ts`, `packages/model/src/activity.test.ts`
+- Modify: `packages/model/src/timeline.ts`, `packages/model/src/task-list.ts`, `packages/model/src/herd.ts` (the `working()` helper and the `PreToolUse`/`PostToolUse`/`PostToolUseFailure`/`UserPromptSubmit` cases), `packages/model/src/parse-agent.ts`, `packages/model/src/index.ts`
+- Test: `packages/model/src/activity.test.ts`, `packages/model/src/herd.test.ts`, `packages/model/src/parse-agent.test.ts`
+
+**Interfaces:**
+- Produces (in `activity.ts`):
+  - `type ToolKind = 'reading' | 'editing' | 'commands' | 'delegating' | 'web' | 'other'`
+  - `const TOOL_KINDS: readonly ToolKind[]` (that order)
+  - `function toolKind(toolName: string): ToolKind`
+  - `function isUpkeep(toolName: string, toolInput: ToolInput): boolean`
+- Produces (in `timeline.ts`):
+  - `interface MinuteDetail { readonly minute: number; readonly kinds: Partial<Record<ToolKind, number>>; readonly agents: number }`
+  - `Timeline` gains `readonly detail?: readonly MinuteDetail[]` (sorted by minute, capped at `MAX_RUNS`)
+  - `function markWork(t: Timeline | undefined, now: number, work: { kind?: ToolKind; agents: number }): Timeline` — marks the minute as working (same run merge as `markWorking`), adds 1 to `kinds[kind]` when `kind` is set, and keeps `agents` as the max seen in that minute.
+- Produces (in `task-list.ts`): `SessionTask` gains `readonly work?: readonly MinuteRun[]`; `function markTaskWork(list: readonly SessionTask[], minute: number): SessionTask[]` marks `minute` on every row whose state is `running` or `fixing` (run merge as in `markWorking`, capped at `MAX_RUNS`).
+- `parse-agent.ts` reads `timeline.detail` and `taskList[].work`, dropping malformed entries; absent stays absent.
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+// activity.test.ts
+test('tool kinds', () => {
+  expect(toolKind('Read')).toBe('reading'); expect(toolKind('Grep')).toBe('reading');
+  expect(toolKind('Edit')).toBe('editing'); expect(toolKind('Bash')).toBe('commands');
+  expect(toolKind('Agent')).toBe('delegating'); expect(toolKind('WebFetch')).toBe('web');
+  expect(toolKind('mcp__x__y')).toBe('other');
+});
+test('upkeep', () => {
+  expect(isUpkeep('ArtifactData', {})).toBe(true);
+  expect(isUpkeep('mcp__claude-artifacts__db_write', {})).toBe(true);
+  expect(isUpkeep('TaskUpdate', {})).toBe(true);
+  expect(isUpkeep('Bash', { command: 'node "/Users/a/.claude/plugins/cache/awesome-claude/herd/1.4.0/scripts/task-state.mjs" s 1 review' })).toBe(true);
+  expect(isUpkeep('Bash', { command: 'node scripts/task-state.mjs' })).toBe(false); // not under /herd/
+  expect(isUpkeep('Bash', { command: 'pnpm test' })).toBe(false);
+  expect(isUpkeep('Read', {})).toBe(false);
+});
+// herd.test.ts
+test('upkeep tools do not mark the minute', /* PreToolUse ArtifactData + Bash task-state.mjs at t: timeline.working stays empty, detail empty */);
+test('a real tool marks the minute with its kind', /* PreToolUse Edit twice, Bash once in one minute: detail [{minute, kinds:{editing:2, commands:1}, agents:0}] */);
+test('subagent tool use counts agents', /* 2 SubagentStart, one PreToolUse from each: detail agents === 2, kinds counted */);
+test('PostToolUse of a task tool no longer marks the minute', /* TaskUpdate PostToolUse only: working empty, taskList updated */);
+test('marks every running or fixing task', /* tasks 1 running, 2 fixing, 3 pending, 4 done; PreToolUse Read at minute m: work of 1 and 2 === [[m,m]], 3 and 4 undefined */);
+test('prompt marks busy with no kind', /* UserPromptSubmit: working has minute, detail entry kinds {} */);
+// parse-agent.test.ts
+test('reads detail and task work; old data without them still parses');
+```
+
+- [ ] **Step 2: Run tests, expect FAIL** — `pnpm vitest run packages/model` (missing exports).
+- [ ] **Step 3: Implement** `activity.ts`, `markWork`, `markTaskWork`, parse support. In `herd.ts` replace `working(agent, now)` with a `work(agent, now, kind | undefined, agents)` helper that calls `markWork` and `markTaskWork(agent.taskList, minuteOf(now))` when a task list exists. `agents` = number of the session's subagents in `state.agents` after the event. `PreToolUse` (session or subagent) calls it only when `!isUpkeep(...)`, with `toolKind(toolName)`. `PostToolUse` no longer marks work. `PostToolUseFailure` marks work with no kind unless upkeep. `UserPromptSubmit` marks work with no kind. Export new names from `index.ts`.
+- [ ] **Step 4: Run tests, expect PASS** — `pnpm vitest run packages/model`, then `pnpm lint && pnpm typecheck`.
+- [ ] **Step 5: Commit** — `feat(herd-model): activity counts real work, with per-minute detail and per-task runs`
+
+### Task 2: Summary, bars without waiting height, bar detail, task bars and groups
+
+**Files:**
+- Modify: `packages/model/src/summary.ts`, `packages/model/src/index.ts`
+- Test: `packages/model/src/summary.test.ts`
+
+**Interfaces:**
+- Consumes: Task 1 `MinuteDetail`, `SessionTask.work`, `TOOL_KINDS`.
+- Produces:
+  - `Bar` gains `readonly kinds: Partial<Record<ToolKind, number>>; readonly agents: number; readonly detail: boolean` (`detail` false when no `MinuteDetail` fell in the bar: old data). Kinds summed over the bar's minutes, `agents` max.
+  - `barTone(b)` returns `'working' | 'idle'` only; new `function isWaiting(b: Bar): boolean` (`b.waiting > 0`).
+  - `barHeight(b)`: idle `0.12`, else `Math.max(0.25, Math.min(1, b.working))`. Waiting adds nothing.
+  - `function splitSubject(subject: string): { group?: string; title: string }`
+  - `function taskBars(task: SessionTask, s: SessionSummary): readonly Bar[]` — same `minute` axis and `barMinutes` as `s.bars`; `working` from `task.work`; `waiting` 0; `kinds` `{}`; `agents` 0.
+  - `interface TaskGroup { readonly name?: string; readonly tasks: readonly SessionTask[]; readonly done: number; readonly total: number; readonly bars: readonly Bar[] }`
+  - `SessionSummary` gains `readonly groups: readonly TaskGroup[]` — in order of first appearance; ungrouped tasks form one group with no `name`, placed where its first task appears; group bars use the union of its tasks' `work`.
+  - `activityText` (pane) follows the new `barHeight`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+test('waiting-only minutes draw no bar height', /* timeline waiting [[m0,m0+9]], no working: every bar barTone 'idle', barHeight 0.12, isWaiting true */);
+test('bar detail sums kinds and keeps max agents', /* 2-min bars, detail {m:{editing:2,agents:1}}, {m+1:{commands:1,agents:3}}: bar kinds {editing:2,commands:1}, agents 3, detail true */);
+test('bar without detail', /* working runs only: detail false, kinds {} */);
+test('splitSubject', () => {
+  expect(splitSubject('Design · Implementation plan')).toEqual({ group: 'Design', title: 'Implementation plan' });
+  expect(splitSubject('Build · Parse a · b')).toEqual({ group: 'Build', title: 'Parse a · b' });
+  expect(splitSubject('No group here')).toEqual({ title: 'No group here' });
+  expect(splitSubject(' · Lead')).toEqual({ title: ' · Lead' });
+});
+test('groups keep first-appearance order with counts and union bars', /* tasks Setup·a(done), Build·b(running), Setup·c(pending), d: groups [Setup 1/2, Build 0/1, (no name) 0/1] */);
+test('task bars share the session axis', /* taskBars(t, s).map(b=>b.minute) equals s.bars.map(b=>b.minute) */);
+```
+
+- [ ] **Step 2: Run, expect FAIL** — `pnpm vitest run packages/model/src/summary.test.ts`.
+- [ ] **Step 3: Implement** in `summary.ts`; reuse `buildBars`/`overlap`/`mergeRuns`. Fix callers of `barTone` that expected `'waiting'` (grep `barTone`, `b-waiting` across `packages/`, `claude-plugins/`).
+- [ ] **Step 4: Run, expect PASS** — model tests, `claude-plugins/herd` tests (`pane.test.tsx` uses `activityText`), lint, typecheck.
+- [ ] **Step 5: Commit** — `feat(herd-model): bars show work only; bar detail, task bars and task groups`
+
+### Task 3: Shared chart parts, strip, tooltip, dots, per-task chart in the sidebar
+
+**Files:**
+- Modify: `packages/webview-agent-view/src/card.ts` (`activityChart`, `barTitle`, `taskRow`, `CARD_STYLES`)
+- Test: `packages/webview-agent-view/src/card.test.ts` (create if missing; else the existing card tests)
+
+**Interfaces:**
+- Consumes: Task 2 `Bar`, `isWaiting`, `taskBars`, `TOOL_KINDS`.
+- Produces:
+  - `function barTitle(b: Bar, barMinutes: number): string` (exported): `HH:MM–HH:MM · busy · editing 2 · commands 1 · 3 subagents`; kinds in `TOOL_KINDS` order, zero kinds left out; `· N subagent(s)` only when `agents > 0`; working with `detail` and no kinds: `· busy · thinking or writing`; working without `detail`: `· busy`; waiting and idle: `HH:MM–HH:MM · waiting on you`; idle: `HH:MM–HH:MM · idle`. Working and waiting: busy text then `· waiting on you`.
+  - `activityChart(s, variant, opts?: { bars?: readonly Bar[]; dots?: boolean })` — `bars` overrides `s.bars` (for task and group charts); `dots` default true for session charts. Each bar slot renders the bar, a strip element `.ws` under the baseline when `isWaiting(b)`, and up to 3 `.ad` dots above (`min(agents,3)`), plus a `+` mark when `agents > 3`.
+  - New variant `'task'`: 48 px wide, 12 px high, no axis, no dots.
+  - `taskRow` renders `activityChart(s, 'task', { bars: taskBars(t, s), dots: false })` right after the title. `taskList` therefore takes the `SessionSummary` instead of `tasks`: `taskList(s: SessionSummary, nowMs: number, ui: TaskListUi)`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+test('bar title with kinds and agents', () => expect(barTitle(bar({ working: 1, kinds: { editing: 2, commands: 1 }, agents: 3, detail: true }), 2)).toBe('12:04–12:06 · busy · editing 2 · commands 1 · 3 subagents'));
+test('bar title thinking', /* working, detail true, kinds {} -> '… · busy · thinking or writing' */);
+test('bar title without detail', /* -> '… · busy' */);
+test('bar title waiting only', /* -> '… · waiting on you' */);
+test('waiting bar renders a strip and idle height', /* render activityChart; the slot has .ws and the bar height is 12% */);
+test('dots cap at 3 with plus', /* agents 5 -> 3 .ad and one .ad-more */);
+test('task row has its own chart', /* taskList renders .achart.task inside the row */);
+```
+
+- [ ] **Step 2: Run, expect FAIL** — `pnpm vitest run packages/webview-agent-view`.
+- [ ] **Step 3: Implement.** Strip: 2 px, `var(--amber)`, under the bars row. Dots: 3 px circles, `var(--dim)`. Update the sidebar callers of `taskList` (`packages/webview-agent-view/src/app.ts`) and the page (`packages/webview-session-page/src/page.ts`) to the new signature.
+- [ ] **Step 4: Run, expect PASS** — webview-agent-view and webview-session-page tests, lint, typecheck.
+- [ ] **Step 5: Commit** — `feat(herd-view): waiting strip, bar tooltips, agent dots, per-task chart`
+
+### Task 4: Herd page laid out like the claude.ai task page
+
+**Files:**
+- Modify: `packages/webview-session-page/src/page.ts`, `packages/webview-session-page/src/styles.ts`
+- Test: `packages/webview-session-page/src/page.test.ts`
+
+**Interfaces:**
+- Consumes: Task 2 `SessionSummary.groups`, `splitSubject`, `taskBars`; Task 3 `activityChart`, `stateBar`, `kpiGrid`.
+- Produces: `SessionPage` renders, top to bottom: ask card (unchanged), header (`<h1>` session name, sub line `repo · place`, `● Live` / reconnecting state on the right), summary card (`<big>N</big> of M tasks done`, `stateBar`, legend of non-zero states with counts, `Collapse done tasks` toggle button, then `activityChart(s,'full')` and `kpiGrid`), current question line when set, one section per group, subagents (unchanged), `Task page on claude.ai ↗` when `monitorUrl` is set.
+  - Group section: header row `<NAME uppercased>  <done> of <total> done` with `activityChart(s,'task',{bars: group.bars, dots:false})` on the right; no header for the unnamed group.
+  - Table columns: Task (`#<id>`), What (title from `splitSubject` + task chart), Status (pill with state label and state color), Note (`note`, or `blockedReason` when blocked), Updated (`since` as `MMM D, h:mm A` local). Click on a row toggles the existing drill-down (state flow, time in state, review rounds, blocked reason) in a full-width row under it.
+  - Collapse: kept in `localStorage` key `herd-page:collapse-done` (per viewer). On: each group's done rows fold into one `✓ N done tasks` row that expands that group's done rows when clicked.
+  - Session without tasks: summary card shows the activity chart and KPIs only, no groups.
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+test('summary card counts and legend', /* 6 tasks, 4 done 1 running 1 pending: text '4 of 6 tasks done', legend 'Done 4', 'Running 1', 'Pending 1' */);
+test('groups from subjects with headers and counts', /* 'Design · Design doc'(done), 'Design · Plan'(done), 'Plan · T1'(running): headers 'DESIGN 2 of 2 done', 'PLAN 0 of 1 done'; row What 'Design doc' */);
+test('unnamed group has no header');
+test('collapse done folds per group and persists', /* click 'Collapse done tasks'; DESIGN shows one row '✓ 2 done tasks'; localStorage key set to '1'; new element reads it */);
+test('blocked row shows its reason in Note');
+test('each row and group header has a task chart');
+```
+
+- [ ] **Step 2: Run, expect FAIL** — `pnpm vitest run packages/webview-session-page`.
+- [ ] **Step 3: Implement.** Styles follow the claude.ai template look (`claude-plugins/herd/skills/monitor/assets/monitor.html`): dark card, rounded borders, uppercase letter-spaced group headings, pill statuses, monospace Updated column, max width 1180 px, table scrolls horizontally under 560 px. Reuse `CARD_STYLES` for charts.
+- [ ] **Step 4: Run, expect PASS** — page tests, lint, typecheck; `pnpm build` so `herd-service` bundles the page.
+- [ ] **Step 5: Commit** — `feat(herd-page): claude.ai-style layout with groups, collapse and activity per task and group`
+
+### Task 5: Remove the Sessions/Agents toggle
+
+**Files:**
+- Modify: `packages/model/src/view.ts`, `packages/model/src/mod-view.ts`, `packages/model/src/index.ts`, `packages/webview-agent-view/src/messages.ts`, `packages/webview-agent-view/src/app.ts`
+- Test: `packages/model/src/view.test.ts`, `packages/webview-agent-view/src/app.test.ts`, `packages/webview-agent-view/src/messages.test.ts` (or where `parseUiState` is tested)
+
+**Interfaces:**
+- Produces: `ViewMode` and `options.mode` removed; `buildView` always nests subagents under their session (today's `'sessions'` path). `UiState` loses `mode`; `KeyAction` loses `'mode'`; the `s` key does nothing. `parseUiState` accepts and ignores a stored `mode`.
+
+- [ ] **Step 1: Write the failing tests** — `old UI state with mode still loads` (`{mode:'agents', grouping:'repo', …}` parses to a state without `mode`); `no Sessions/Agents segment is rendered`; delete tests of Agents mode.
+- [ ] **Step 2: Run, expect FAIL.**
+- [ ] **Step 3: Implement**, grep `mode` / `ViewMode` / `'agents'` in `packages/` and `extensions/herd/src` for every caller.
+- [ ] **Step 4: Run, expect PASS** — model and webview-agent-view tests, lint, typecheck.
+- [ ] **Step 5: Commit** — `refactor(herd-view): remove the Sessions/Agents toggle`
+
+### Task 6: Chat band button opens the external browser
+
+**Files:**
+- Create: `claude-plugins/herd/hooks/browser.ts`
+- Modify: `claude-plugins/herd/hooks/monitor-band.tsx`
+- Test: `claude-plugins/herd/hooks/monitor-band.test.tsx`
+
+**Interfaces:**
+- Produces: `function browserCommand(platform: NodeJS.Platform, url: string): readonly string[]` — darwin `['open', url]`, win32 `['cmd', '/c', 'start', '""', url]`, else `['xdg-open', url]`. `async function openInBrowser($: EngineInterface, url: string): Promise<void>` — runs it with `$.process.run` (3 s limit); on failure `$.ui.toast('Could not open the browser: <reason>')`.
+- The band shows `<Button plain onPress={() => openInBrowser($, m.url)}>Open monitor ↗</Button>` instead of `<Link>`. Use the platform value the mod can read (check `$` for a platform field first; else `process.platform`).
+
+- [ ] **Step 1: Write the failing tests** — `browserCommand` for the three platforms; `band renders a button that runs the opener with the page URL` (fake `$.process.run` records `['open', url]`).
+- [ ] **Step 2: Run, expect FAIL** — `pnpm vitest run claude-plugins/herd`.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run, expect PASS** — plugin tests, `pnpm check:mod`, lint, typecheck.
+- [ ] **Step 5: Commit** — `fix(herd-plugin): the band's monitor button opens the system browser`
+
+### Task 7: Quiet monitor skill, Herd page first
+
+**Files:**
+- Modify: `claude-plugins/herd/skills/monitor/SKILL.md`, `claude-plugins/herd/README.md`
+- Test: `claude-plugins/herd/skills/monitor/skill.test.ts` (create; vitest reads the markdown)
+
+**Interfaces:** none in code. The skill must say:
+- The Herd page is the monitor. Track tasks with `TaskCreate`/`TaskUpdate`; name them `<Group> · <title>`.
+- Report only `review`, `fixing`, `blocked`, `failed` (and `skipped`) with `task-state.mjs`; native tools carry pending, running and done.
+- Post exactly one chat line at the start: `▸ Monitor running · open it from the Herd band below`. No other monitor lines. Never print the Herd page URL.
+- Asks: `ask.mjs` as today, plus one question line.
+- The claude.ai page only when the user asks for it: the current setup, row and ask-card sections move under `## Only when asked: the claude.ai page`.
+
+- [ ] **Step 1: Write the failing test** — the file contains the exact chat line; contains ` · ` naming rule; the claude.ai section heading exists and comes after the Herd section; does not contain `/m/`.
+- [ ] **Step 2: Run, expect FAIL.**
+- [ ] **Step 3: Rewrite the skill** (keep it under 150 lines; follow `megapowers:writing-agent-instructions` style: imperative, one idea per line).
+- [ ] **Step 4: Run, expect PASS.**
+- [ ] **Step 5: Commit** — `feat(herd-plugin): monitor skill uses the Herd page first and posts one line`
+
+### Task 8: `/herd:demo` command
+
+**Files:**
+- Create: `claude-plugins/herd/commands/demo.md`, `claude-plugins/herd/commands/demo.test.ts`
+- Modify: `claude-plugins/herd/README.md`
+
+**Interfaces:** none in code. The command (frontmatter `description: Run a short fake job to review the Herd monitor`, `disable-model-invocation: true`) tells Claude, step by step:
+1. Post the chat line of Task 7.
+2. `TaskCreate` 10 tasks: `Setup · Install deps`, `Setup · Configure env`, `Setup · Seed data`, `Build · Parse input`, `Build · Core logic`, `Build · API layer`, `Build · UI wiring`, `Ship · Docs`, `Ship · Release notes`, `Ship · Publish`.
+3. Per group in order, for each task: `TaskUpdate` in_progress, then dispatch one `Agent` with `model: "haiku"` whose prompt is only: run `sleep 15` with Bash three times, then reply `done`. Run the Build tasks two at a time in parallel.
+4. Scripted states, reported with `task-state.mjs` from the main session only: `Build · Core logic` goes review → fixing → review → fixing → review → done (2 review rounds); `Build · API layer` goes `blocked` with a Herd ask `{"kind":"choice","question":"Demo: unblock API layer?","options":["Unblock","Fail it"]}` (Unblock → running → done; Fail it → failed); `Ship · Release notes` → `skipped`; `Setup · Seed data` → `failed` with note `demo failure`; every other task → done.
+5. No other chat output; end with one line `Demo finished.`
+
+- [ ] **Step 1: Write the failing test** — parses `demo.md`: 10 task names with the three group prefixes (3/4/3); `model: "haiku"`; contains `review`, `fixing`, `blocked`, `failed`, `skipped`; contains the Task 7 chat line; does not contain `/m/`.
+- [ ] **Step 2: Run, expect FAIL.**
+- [ ] **Step 3: Write `demo.md`.**
+- [ ] **Step 4: Run, expect PASS.**
+- [ ] **Step 5: Commit** — `feat(herd-plugin): /herd:demo runs a short fake job for the monitor`
+
+### Task 9: Release 1.4.0 and full check
+
+**Files:**
+- Modify: `claude-plugins/herd/.claude-plugin/plugin.json` (1.4.0), `extensions/herd/package.json` (1.4.0), `packages/claude-cli/src/setup.ts` (`HERD_PLUGIN_VERSION = '1.4.0'`) and its test, `claude-plugins/herd/bin/herd-service.cjs` (rebuilt), `CHANGELOG.md`, `extensions/herd/CHANGELOG.md`, `claude-plugins/herd/README.md`
+
+- [ ] **Step 1:** Bump versions; follow the 1.3.0 release commit (`git show 856426d --stat`) for the file set.
+- [ ] **Step 2:** `CHANGELOG.md` entry `## Herd 1.4.0 (extension) and Claude plugin 1.4.0`: what changed for users; breaking for callers: `taskList(tasks, …)` → `taskList(summary, …)`, `barTone` no longer returns `'waiting'`, `UiState.mode` and `ViewMode` removed, `task-state.mjs` is sent only for review/fixing/blocked/failed/skipped by the skill (service still accepts all).
+- [ ] **Step 3:** Run `pnpm check`. Expected: lint, typecheck, build, vitest and extension tests all pass. Paste the summary lines.
+- [ ] **Step 4: Commit** — `chore(herd): release 1.4.0`
+- [ ] **Step 5 (after merge and install, owner-run):** the running service is not replaced on update (protocol stays 3). Stop it with POST `/shutdown` so the 1.4.0 service starts.
