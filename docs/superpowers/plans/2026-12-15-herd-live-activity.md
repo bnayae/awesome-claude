@@ -400,10 +400,11 @@ Owner request (2026-12-15): fix the Herd page at narrow widths. At 560 px the ta
 **Exact behavior (below 600 px):**
 - Task table fits the width with no horizontal scroll: columns are Task, What, Status. The Note shows as a dim second line under the title (with the task chart). Updated is hidden in the row and shown in the row drill.
 - Long titles wrap; the task chart and times stay under the title.
-- Stats row: 3 columns, then wraps. Values wrap instead of being cut (no `text-overflow: ellipsis`).
+- Summary row stays one line (owner pick, 2026-12-15, replaces Task 15's wrap rule): the chart stays at the right of the progress bar at every width. The progress bar shrinks (`flex: 1`, `min-width: 60px`); the chart keeps 150×15.
+- Stats row: 3 columns, then wraps. Values wrap instead of being cut (no `text-overflow: ellipsis`). Below 600 px stat values are 13 px (from 15 px) and labels 11 px.
 - 600 px and wider: unchanged.
 
-- [ ] **Step 1: Write failing tests** — `narrow table has Task, What and Status columns only`; `narrow row shows the note under the title`; `narrow drill shows the updated time`; `stats values are never truncated`.
+- [ ] **Step 1: Write failing tests** — `narrow table has Task, What and Status columns only`; `narrow row shows the note under the title`; `narrow drill shows the updated time`; `stats values are never truncated`; `narrow summary chart stays on the progress row`; `narrow stat values are 13px`.
 - [ ] **Step 2: Run, expect FAIL.**
 - [ ] **Step 3: Implement** (container or media query on the page host; match the existing breakpoint style).
 - [ ] **Step 4: Run, expect PASS** — page tests, lint, typecheck, build; re-screenshot `page-narrow.png` (560 px) and `page-dark.png` (1200 px, unchanged).
