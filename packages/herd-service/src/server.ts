@@ -160,6 +160,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // claude.ai page links survive a restart: session id to link, 30 days (spec: links survive restart).
   const storedLinks = loadMonitorLinks(options.home, now(), log);
   let links: MonitorLinks = storedLinks.links;
+  // The history file keeps no page link: an idle session gets its stored one back here.
+  state = {
+    ...state,
+    history: state.history.map((h) => {
+      const link = links[h.id];
+      if (link === undefined || h.kind !== 'session' || h.monitorUrl !== undefined) return h;
+      const { pageRequestedAt: _requested, ...rest } = h;
+      return { ...rest, monitorUrl: link.url };
+    }),
+  };
   const rememberLink = (sessionId: string, url: string): void => {
     links = freshLinks({ ...links, [sessionId]: { url, savedAt: now() } }, now());
     if (!storedLinks.writable) return;
@@ -254,13 +264,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const chromeOpener = createChromeOpener(options.chrome ?? defaultChromeEnv(), options.home, log);
   // Read on demand (a client or page connects, an open or set arrives); state and page messages carry the last read.
   let chrome: ChromeInfo = { profiles: [] };
+  let chromeRead = false;
   const refreshChrome = (): ChromeInfo => {
     chrome = chromeOpener.info();
+    chromeRead = true;
     return chrome;
   };
+  /** The last read, read once if nothing has read it yet. Polls (`GET /snapshot`) use this. */
+  const cachedChrome = (): ChromeInfo => (chromeRead ? chrome : refreshChrome());
   /** Sends the new Chrome default to every client and page; `update` would skip it, the herd state did not change. */
   const announceChrome = (next: ChromeInfo = chromeOpener.info()): void => {
     chrome = next;
+    chromeRead = true;
     broadcast({ type: 'state', state, pages: pagesOf(state), chrome });
     pages.push();
   };
@@ -417,7 +432,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }
       if (req.method === 'GET' && route === '/snapshot') {
         // For pull clients such as the mod, which has no WebSocket (M4).
-        send(res, 200, { protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state), chrome: refreshChrome() });
+        send(res, 200, { protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state), chrome: cachedChrome() });
         return;
       }
       if (req.method === 'GET' && route === '/usage') {

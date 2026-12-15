@@ -547,6 +547,20 @@ describe('open the claude.ai page in a Chrome profile', () => {
     expect(chromeRuns).toEqual([]);
   });
 
+  test('GET /snapshot sends the last read; polls do not read the files again', async () => {
+    writeProfiles(['Default', 'Work']);
+    writeFileSync(path.join(home, 'settings.json'), '{ not json');
+    const lines: string[] = [];
+    const info = await start({ log: (line) => { lines.push(line); } });
+    const profiles = [{ dir: 'Default', name: 'Work', email: 'work@x.io' }];
+    expect(await snapshotChrome(info)).toEqual({ profiles });
+    const afterFirst = lines.length;
+    writeProfiles(['Default', 'Work'], ['Profile 1', 'Home']);
+    expect(await snapshotChrome(info)).toEqual({ profiles });
+    expect(await snapshotChrome(info)).toEqual({ profiles });
+    expect(lines.length).toBe(afterFirst);
+  });
+
   test('stale default not sent', async () => {
     writeProfiles(['Default', 'Work']);
     saveSettings(home, { chromeProfile: 'Gone' });
@@ -1212,6 +1226,32 @@ describe('claude.ai links across a restart', () => {
     await begin(second, 's2');
     expect(await monitorOf(second, 's1')).toBe(URL_ONE);
     expect(await monitorOf(second, 's2')).toBeUndefined();
+  });
+  test('an idle session (turn ended) keeps its link after a restart, and opens', async () => {
+    writeProfiles(['Default', 'Work']);
+    const first = await start();
+    await begin(first, 's1');
+    await post(first, '/monitor', { sessionId: 's1', url: URL_ONE });
+    await post(first, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'Stop' });
+    await server?.stop();
+    server = undefined;
+    const second = await start();
+    const snap = await waitFor(second, 'view', (m) => m.type === 'snapshot').message;
+    const idle = stateOf(snap).history.find((h) => h.id === 's1');
+    expect(idle?.monitorUrl).toBe(URL_ONE);
+    expect(stateOf(snap).agents['s1']).toBeUndefined();
+    const result = await new Promise<ServerMessage>((done) => {
+      const client = connect(second, 'status', (m) => {
+        if (m.type === 'snapshot') client.openPage('s1', {});
+        if (m.type === 'open-page-result') done(m);
+      });
+      clients.push(client);
+    });
+    expect(result).toEqual({ type: 'open-page-result', sessionId: 's1', ok: true });
+    expect(chromeRuns).toEqual([['google-chrome', '--profile-directory=Default', URL_ONE]]);
+    // Its next turn brings it back from history with the link.
+    await post(second, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit', prompt: 'go' });
+    expect(await monitorOf(second, 's1')).toBe(URL_ONE);
   });
   test('an entry older than 30 days is not re-applied', async () => {
     const first = await start();

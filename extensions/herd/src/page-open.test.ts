@@ -65,8 +65,10 @@ test('the fallback URL comes from host state and is checked again', async () => 
   expect(calls.warned).toHaveLength(1);
 });
 
-test('an unknown agent asks nothing', async () => {
+test('an unknown agent asks nothing and says so', async () => {
   const { deps: d, calls } = deps({ ok: true });
   await openClaudePage(d, 'nope', {});
   expect(calls.asked).toEqual([]);
+  expect(calls.opened).toEqual([]);
+  expect(calls.warned).toEqual(['Herd: session not found.']);
 });

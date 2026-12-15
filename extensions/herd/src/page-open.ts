@@ -26,7 +26,7 @@ export interface PageOpenDeps {
 
 /**
  * "Task page on claude.ai ↗" with a Chrome profile: the service opens it. When it cannot (no Chrome, an
- * older service, no connection), the link opens the normal way; any failure is shown once. The fallback
+ * older service, no connection), the link opens the normal way; any failure, an unknown session too, is shown once. The fallback
  * URL comes from the host's own state and is checked again, never from the webview.
  */
 export async function openClaudePage(deps: PageOpenDeps, agentId: string, choice: { readonly profile?: string; readonly remember?: boolean }): Promise<void> {
@@ -35,7 +35,10 @@ export async function openClaudePage(deps: PageOpenDeps, agentId: string, choice
     const agent = s?.agents[agentId] ?? s?.history.find((h) => h.id === agentId);
     return agent?.kind === 'session' ? agent : undefined;
   };
-  if (session() === undefined) return;
+  if (session() === undefined) {
+    deps.warn('Herd: session not found.');
+    return;
+  }
   const result = await deps.openPage(agentId, choice, OPEN_PAGE_TIMEOUT_MS);
   if (result.ok) return;
   const message = result.message ?? 'could not open Chrome';

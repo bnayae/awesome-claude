@@ -4,13 +4,14 @@
 
 - With two or more Chrome profiles, clicking `Task page on claude.ai ↗` asks `Open in which Chrome profile?`. `Remember my choice` saves a default. `✎ <profile name>` changes or clears it (`Clear default`). With zero or one profile it works as before.
 - If Chrome is missing, the link opens the normal way.
-- claude.ai page links now survive a Herd service restart. They are kept 30 days in `~/.claude-herd/monitor-links.json`.
+- claude.ai page links now survive a Herd service restart. They are kept 30 days in `~/.claude-herd/monitor-links.json`. Idle sessions (turn ended) get their link back too.
 - The default profile is stored in `~/.claude-herd/settings.json`.
 - API (additive, but exhaustive switches must change): `ServerMessage` gains `open-page-result`. Add the new case to any exhaustive switch.
 - API: `ClientMessage` gains `open-page` and `set-chrome-profile`. `PageClientMessage` gains `open-page` and `set-chrome-profile`. Add the new cases to exhaustive switches.
 - API: `HerdClient` gains the required methods `openPage` and `setChromeProfile`. Classes that implement `HerdClient` must add both.
 - API: `pageMessage` gains an optional `chrome` parameter. The snapshot, state and page payloads and `GET /snapshot` gain an optional `chrome`.
 - API: new `@herd/model` exports: `ChromeInfo`, `ChromeProfile`, `OpenPageResult`, `CHROME_NOT_FOUND`, `chromeInfo`, `parseChromeInfo`, `parseOpenPageResult`, `parseOpenChoice`, `parseProfileSetting`.
+- API: new `@herd/herd-service` exports `OpenChoice` and `ChromeEnv`; `ServerOptions` gains optional `chrome`.
 - A page socket's `set-chrome-profile` changes the global default and gets no reply.
 - `PROTOCOL_VERSION` stays 3. The running service is not replaced on update; stop it (POST `/shutdown`) so the 1.5.0 service starts.
 

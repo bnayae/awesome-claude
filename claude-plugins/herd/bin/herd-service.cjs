@@ -5566,6 +5566,15 @@ async function startServer(options) {
   state = { ...state, history: storedHistory.history };
   const storedLinks = loadMonitorLinks(options.home, now(), log);
   let links = storedLinks.links;
+  state = {
+    ...state,
+    history: state.history.map((h) => {
+      const link = links[h.id];
+      if (link === void 0 || h.kind !== "session" || h.monitorUrl !== void 0) return h;
+      const { pageRequestedAt: _requested, ...rest } = h;
+      return { ...rest, monitorUrl: link.url };
+    })
+  };
   const rememberLink = (sessionId, url) => {
     links = freshLinks({ ...links, [sessionId]: { url, savedAt: now() } }, now());
     if (!storedLinks.writable) return;
@@ -5651,12 +5660,16 @@ async function startServer(options) {
   };
   const chromeOpener = createChromeOpener(options.chrome ?? defaultChromeEnv(), options.home, log);
   let chrome = { profiles: [] };
+  let chromeRead = false;
   const refreshChrome = () => {
     chrome = chromeOpener.info();
+    chromeRead = true;
     return chrome;
   };
+  const cachedChrome = () => chromeRead ? chrome : refreshChrome();
   const announceChrome = (next = chromeOpener.info()) => {
     chrome = next;
+    chromeRead = true;
     broadcast({ type: "state", state, pages: pagesOf(state), chrome });
     pages.push();
   };
@@ -5795,7 +5808,7 @@ async function startServer(options) {
         return;
       }
       if (req.method === "GET" && route === "/snapshot") {
-        send(res, 200, { protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state), chrome: refreshChrome() });
+        send(res, 200, { protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state), chrome: cachedChrome() });
         return;
       }
       if (req.method === "GET" && route === "/usage") {

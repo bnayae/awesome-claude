@@ -59,8 +59,8 @@ export function editButton(chrome: ChromeInfo, open: boolean, onClick: () => voi
 
 /**
  * The inline picker under the link row: a radio group of profiles, `Remember my choice`, Open, and Clear
- * default in the ✎ picker. Enter on a profile or the checkbox opens; Escape closes. Keys stop here, so the
- * view's own shortcuts do not run. `group` names the radio group and must be unique in the document.
+ * default in the ✎ picker. Enter on a profile or the checkbox opens; Escape closes. These two keys stop here,
+ * so the view's own shortcuts do not run for them; other keys go on. `group` names the radio group and must be unique in the document.
  */
 export function profilePicker(chrome: ChromeInfo, state: PickerState, group: string, on: PickerHandlers): TemplateResult {
   const title = `${group}-title`;
