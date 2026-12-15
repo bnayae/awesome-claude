@@ -41,9 +41,12 @@ describe('parseAgent session facts', () => {
     expect(a?.taskList?.[0]?.work).toEqual([[1, 2]]);
     const timed = parseAgent({ ...base, taskList: [{ ...row, state: 'skipped', startedAt: 3, endedAt: 9 }] });
     expect(timed?.taskList?.[0]).toMatchObject({ state: 'skipped', startedAt: 3, endedAt: 9 });
+    const hist = parseAgent({ ...base, taskList: [{ ...row, states: [[3, 'running'], [5, 'bogus'], [7], [9, 'review']] }] });
+    expect(hist?.taskList?.[0]?.states).toEqual([[3, 'running'], [9, 'review']]);
     const old = parseAgent({ ...base, timeline: { working: [[1, 1]], waiting: [] }, taskList: [row] });
     expect(old?.taskList?.[0]).not.toHaveProperty('startedAt');
     expect(old?.timeline).not.toHaveProperty('detail');
     expect(old?.taskList?.[0]).not.toHaveProperty('work');
+    expect(old?.taskList?.[0]).not.toHaveProperty('states');
   });
 });

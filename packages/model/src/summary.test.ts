@@ -266,6 +266,51 @@ describe('groups and task bars', () => {
     expect(s.groups[0]?.bars.length).toBeLessThanOrEqual(24);
   });
 
+  it('task bar takes its majority state', () => {
+    const t = named('a', 'G · a', 'done', {
+      startedAt: at(1000), endedAt: at(1003), work: [[1000, 1003]],
+      states: [[1000, 'running'], [1001, 'review'], [1002, 'fixing'], [1003, 'done']],
+    });
+    const s = summaryOf([t], 10);
+    expect(taskBars(t, s).map((b) => b.state)).toEqual(['running', 'review', 'fixing', 'done']);
+    const long = named('b', 'G · b', 'done', {
+      startedAt: at(1000), endedAt: at(1099), work: [[1000, 1099]],
+      states: [[1000, 'running'], [1002, 'review']],
+    });
+    const bars = taskBars(long, summaryOf([long], 120));
+    expect(bars[0]?.state).toBe('review');
+  });
+
+  it('a tie goes to the later state', () => {
+    const t = named('a', 'G · a', 'review', {
+      startedAt: at(1000), work: [[1000, 1047]], states: [[1000, 'running'], [1001, 'review']],
+    });
+    const s = summaryOf([t], 47);
+    expect(taskBars(t, s)[0]?.state).toBe('review');
+  });
+
+  it('group bar takes the most urgent active state', () => {
+    const a = named('a', 'G · a', 'review', { startedAt: at(1000), work: [[1000, 1002]], states: [[1000, 'running'], [1001, 'review']] });
+    const b = named('b', 'G · b', 'blocked', { startedAt: at(1001), work: [[1001, 1002]], states: [[1001, 'fixing'], [1002, 'blocked']] });
+    const done = named('c', 'G · c', 'done', { startedAt: at(1000), endedAt: at(1002), work: [[1000, 1002]], states: [[1000, 'running'], [1001, 'done']] });
+    const s = summaryOf([a, b, done], 5);
+    expect(s.groups[0]?.bars.map((x) => x.state)).toEqual(['running', 'fixing', 'blocked', 'blocked', 'blocked', 'blocked']);
+  });
+
+  it('a group of finished tasks has no state where nothing was active', () => {
+    const d = named('c', 'G · c', 'done', { startedAt: at(1000), endedAt: at(1002), work: [[1000, 1002]], states: [[1000, 'running'], [1001, 'done']] });
+    expect(summaryOf([d], 5).groups[0]?.bars.map((x) => x.state)).toEqual(['running', undefined, undefined]);
+  });
+
+  it('old task without states uses its current state', () => {
+    const t = named('a', 'G · a', 'done', { startedAt: at(1000), endedAt: at(1002), work: [[1000, 1002]] });
+    expect(taskBars(t, summaryOf([t], 5)).map((b) => b.state)).toEqual(['done', 'done', 'done']);
+  });
+
+  it('session bars have no state', () => {
+    expect(summaryOf(list, 6).bars.every((b) => b.state === undefined)).toBe(true);
+  });
+
   it('a task or group that never ran has no bars', () => {
     const skipped = named('s', 'G · s', 'skipped', { endedAt: at(1002) });
     const blocked = named('k', 'G · k', 'skipped', { startedAt: at(1000), endedAt: at(1002) });

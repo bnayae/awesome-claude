@@ -306,6 +306,8 @@ function moveTo(row, state, now, note) {
   const endedAt = ENDED.includes(state) ? changed ? now : row.endedAt ?? now : void 0;
   const startedAt = row.startedAt ?? (ACTIVE.includes(state) ? now : void 0);
   const blockedReason = state === "blocked" ? note ?? row.blockedReason : void 0;
+  const entry = [minuteOf(now), state];
+  const states = changed ? [...row.states ?? [], entry].slice(-MAX_RUNS) : row.states;
   return {
     ...rest,
     state,
@@ -315,7 +317,8 @@ function moveTo(row, state, now, note) {
     ...doneAt === void 0 ? {} : { doneAt },
     ...startedAt === void 0 ? {} : { startedAt },
     ...endedAt === void 0 ? {} : { endedAt },
-    ...blockedReason === void 0 ? {} : { blockedReason }
+    ...blockedReason === void 0 ? {} : { blockedReason },
+    ...states === void 0 ? {} : { states }
   };
 }
 function newRow(id, subject, state, now, note) {
@@ -809,6 +812,19 @@ function buildView(state, options, nowMs) {
 function taskState(value) {
   return TASK_STATES.find((state) => state === value);
 }
+function parseStates(value) {
+  const out = [];
+  if (!Array.isArray(value)) return out;
+  const items = value;
+  for (const item of items) {
+    if (!Array.isArray(item) || item.length !== 2) continue;
+    const pair = item;
+    const minute = pair[0];
+    const state = taskState(typeof pair[1] === "string" ? pair[1] : void 0);
+    if (typeof minute === "number" && Number.isFinite(minute) && state !== void 0) out.push([minute, state]);
+  }
+  return out.slice(-MAX_RUNS);
+}
 function parseTask(value) {
   if (!isRecord(value)) return void 0;
   const id = str(value, "id");
@@ -823,6 +839,7 @@ function parseTask(value) {
   const note = str(value, "note");
   const blockedReason = str(value, "blockedReason");
   const work2 = value["work"] === void 0 ? void 0 : parseRuns(value["work"]).slice(-MAX_RUNS);
+  const states = value["states"] === void 0 ? void 0 : parseStates(value["states"]);
   return {
     id,
     state,
@@ -834,7 +851,8 @@ function parseTask(value) {
     ...endedAt === void 0 ? {} : { endedAt },
     ...note === void 0 ? {} : { note },
     ...blockedReason === void 0 ? {} : { blockedReason },
-    ...work2 === void 0 ? {} : { work: work2 }
+    ...work2 === void 0 ? {} : { work: work2 },
+    ...states === void 0 ? {} : { states }
   };
 }
 function parseRun(value) {
@@ -1195,19 +1213,50 @@ function taskSpan(task, endMin) {
   const tail = work2[work2.length - 1];
   return head === void 0 || tail === void 0 ? void 0 : [head[0], tail[1]];
 }
-function spanBars(span, work2) {
+function stateSegments(task) {
+  const history = task.states ?? [];
+  const head = history[0];
+  if (head === void 0) return [[-Infinity, Infinity, task.state]];
+  return [
+    [-Infinity, head[0] - 1, "pending"],
+    ...history.map(([minute, state], i) => {
+      const next = history[i + 1];
+      return [minute, next === void 0 ? Infinity : next[0] - 1, state];
+    })
+  ];
+}
+var URGENCY = ["blocked", "fixing", "review", "running"];
+function majorityState(segments, first, last) {
+  const minutes = /* @__PURE__ */ new Map();
+  for (const [a, b, state] of segments) minutes.set(state, (minutes.get(state) ?? 0) + overlap([[a, b]], first, last));
+  let best;
+  for (const [a, b, state] of segments) {
+    const n = minutes.get(state) ?? 0;
+    if (overlap([[a, b]], first, last) > 0 && (best === void 0 || n >= best.n)) best = { state, n };
+  }
+  return best?.state;
+}
+function urgentState(tasks, first, last) {
+  return URGENCY.find((state) => tasks.some((segments) => segments.some(([a, b, s]) => s === state && overlap([[a, b]], first, last) > 0)));
+}
+function spanBars(span, work2, stateOf) {
   if (span === void 0 || work2.length === 0) return [];
   const [first, last] = span;
   const size = barMinutesFor((last - first + 1) * MS_PER_MINUTE, TASK_MAX_BARS);
-  return buildBars(work2, [], [], first, last, size, TASK_MAX_BARS);
+  return buildBars(work2, [], [], first, last, size, TASK_MAX_BARS).map((bar) => {
+    const state = stateOf(bar.minute, Math.min(bar.minute + size - 1, last));
+    return state === void 0 ? bar : { ...bar, state };
+  });
 }
 function taskBars(task, s) {
-  return spanBars(taskSpan(task, s.endMinute), mergeRuns(task.work ?? []));
+  const segments = stateSegments(task);
+  return spanBars(taskSpan(task, s.endMinute), mergeRuns(task.work ?? []), (a, b) => majorityState(segments, a, b));
 }
 function groupBars(tasks, endMin) {
   const spans = tasks.map((t) => taskSpan(t, endMin)).filter((span2) => span2 !== void 0);
   const span = spans.length === 0 ? void 0 : [Math.min(...spans.map(([a]) => a)), Math.max(...spans.map(([, b]) => b))];
-  return spanBars(span, mergeRuns(tasks.flatMap((t) => t.work ?? [])));
+  const segments = tasks.map(stateSegments);
+  return spanBars(span, mergeRuns(tasks.flatMap((t) => t.work ?? [])), (a, b) => urgentState(segments, a, b));
 }
 function groupTasks(list) {
   const groups = [];

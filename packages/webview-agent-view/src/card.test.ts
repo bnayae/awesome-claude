@@ -124,6 +124,24 @@ describe('activityChart', () => {
     expect(q('.achart .bs > .ws')).not.toBeNull();
   });
 
+  test('a busy bar with a state takes its status color class; idle stays grey; waiting strip stays', () => {
+    const busy: Bar = { ...mkBar(0, 1, 0.5), state: 'review' };
+    const quiet: Bar = { ...mkBar(1, 0, 0), state: 'review' };
+    render(activityChart(summary(), 'task', { bars: [busy, quiet, mkBar(2, 1, 0)] }), host);
+    const bars = qa('.achart .bs > i:not(.ws)');
+    expect(bars.map((b) => b.className)).toEqual(['b-working b-st-review', 'b-idle', 'b-working']);
+    expect(q('.achart .bs > .ws')).not.toBeNull();
+  });
+
+  test('every state has a bar color matching its pill color', () => {
+    for (const state of ['running', 'review', 'fixing', 'blocked', 'failed', 'done', 'skipped'] as const) {
+      const color = new RegExp(`\\.st-[a-z, .st-]*${state}[^{]*\\{ color:([^;]+);`).exec(CARD_STYLES)?.[1];
+      expect(CARD_STYLES).toContain(`i.b-st-${state}`);
+      expect(color).toBeDefined();
+      expect(CARD_STYLES).toMatch(new RegExp(`i\\.b-st-${state}[^{]*\\{ background:${(color ?? '').replace(/[()]/g, '\\$&')};`));
+    }
+  });
+
   test('opts.label names the chart in its aria-label', () => {
     render(activityChart(summary({ bars: [idle] }), 'task', { bars: [mkBar(0, 1, 0), idle], label: 'Design' }), host);
     expect(el('.achart').getAttribute('aria-label')).toBe('Design activity: 50% working');
@@ -162,6 +180,10 @@ describe('barTitle', () => {
   });
   test('busy with detail but no tools', () => {
     expect(barTitle(bar({ working: 0.5, detail: true }), 2)).toBe(`${range} · busy · thinking or writing`);
+  });
+  test('state label leads the activity, capitalised', () => {
+    expect(barTitle(bar({ working: 1, kinds: { editing: 2 }, detail: true, state: 'review' }), 2)).toBe(`${range} · In review · busy · editing 2`);
+    expect(barTitle(bar({ state: 'done' }), 2)).toBe(`${range} · Done · idle`);
   });
   test('busy without detail (old data)', () => {
     expect(barTitle(bar({ working: 0.5 }), 2)).toBe(`${range} · busy`);
@@ -223,7 +245,7 @@ describe('taskList', () => {
     expect(qa('.trow .achart.task')).toHaveLength(1);
     expect(qa('.trow[data-task="2"] .achart')).toHaveLength(0);
     expect(el('.trow .tn').nextElementSibling?.className).toBe('achart task');
-    expect(qa('.trow[data-task="1"] .achart.task .bars > .bs i[class^="b-"]').map((x) => x.className)).toEqual(['b-working', 'b-idle']);
+    expect(qa('.trow[data-task="1"] .achart.task .bars > .bs i[class^="b-"]').map((x) => x.className)).toEqual(['b-working b-st-running', 'b-idle']);
   });
 
   test('a skipped task reads Skipped, with its own dot and bar segment', () => {

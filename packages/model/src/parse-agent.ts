@@ -1,11 +1,25 @@
 import type { Agent } from './agent.js';
 import { isRecord, num, str } from './guards.js';
 import { TOOL_KINDS, type ToolKind } from './activity.js';
-import { TASK_STATES, type SessionTask, type TaskState } from './task-list.js';
+import { TASK_STATES, type SessionTask, type StateChange, type TaskState } from './task-list.js';
 import { MAX_RUNS, type MinuteDetail, type MinuteRun, type Timeline } from './timeline.js';
 
 function taskState(value: string | undefined): TaskState | undefined {
   return TASK_STATES.find((state) => state === value);
+}
+
+function parseStates(value: unknown): StateChange[] {
+  const out: StateChange[] = [];
+  if (!Array.isArray(value)) return out;
+  const items: readonly unknown[] = value;
+  for (const item of items) {
+    if (!Array.isArray(item) || item.length !== 2) continue;
+    const pair: readonly unknown[] = item;
+    const minute = pair[0];
+    const state = taskState(typeof pair[1] === 'string' ? pair[1] : undefined);
+    if (typeof minute === 'number' && Number.isFinite(minute) && state !== undefined) out.push([minute, state]);
+  }
+  return out.slice(-MAX_RUNS);
 }
 
 function parseTask(value: unknown): SessionTask | undefined {
@@ -22,6 +36,7 @@ function parseTask(value: unknown): SessionTask | undefined {
   const note = str(value, 'note');
   const blockedReason = str(value, 'blockedReason');
   const work = value['work'] === undefined ? undefined : parseRuns(value['work']).slice(-MAX_RUNS);
+  const states = value['states'] === undefined ? undefined : parseStates(value['states']);
   return {
     id,
     state,
@@ -34,6 +49,7 @@ function parseTask(value: unknown): SessionTask | undefined {
     ...(note === undefined ? {} : { note }),
     ...(blockedReason === undefined ? {} : { blockedReason }),
     ...(work === undefined ? {} : { work }),
+    ...(states === undefined ? {} : { states }),
   };
 }
 

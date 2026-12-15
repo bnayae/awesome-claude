@@ -12,7 +12,7 @@ const run = (changes: readonly [TaskChange, number][]): SessionTask[] =>
 describe('applyTaskChange', () => {
   it('native create then update', () => {
     const list = run([[native('1', 'pending', 'Build'), 10], [native('1', 'in_progress'), 20]]);
-    expect(list).toEqual([{ id: '1', subject: 'Build', state: 'running', since: 20, reviewRounds: 0, startedAt: 20 }]);
+    expect(list).toEqual([{ id: '1', subject: 'Build', state: 'running', since: 20, reviewRounds: 0, startedAt: 20, states: [[0, 'running']] }]);
   });
 
   it('native completed sets done and doneAt', () => {
@@ -40,7 +40,7 @@ describe('applyTaskChange', () => {
 
   it('report for unknown id creates the row', () => {
     expect(run([[report('7', 'running', 'Wire it'), 5]])).toEqual([
-      { id: '7', subject: 'Wire it', state: 'running', since: 5, reviewRounds: 0, note: 'Wire it', startedAt: 5 },
+      { id: '7', subject: 'Wire it', state: 'running', since: 5, reviewRounds: 0, note: 'Wire it', startedAt: 5, states: [[0, 'running']] },
     ]);
     expect(run([[report('7', 'running'), 5]])[0]?.subject).toBe('Task 7');
   });
@@ -119,6 +119,28 @@ describe('task active time', () => {
     expect(row).not.toHaveProperty('startedAt');
     expect(row).not.toHaveProperty('doneAt');
     expect(taskCounts([row ?? { id: 'x', state: 'pending', since: 0, reviewRounds: 0 }]).done).toBe(1);
+  });
+});
+
+describe('state history', () => {
+  it('appends on each change, not on a repeat', () => {
+    const at = (min: number): number => min * 60_000;
+    const list = run([
+      [report('1', 'running'), at(10)], [report('1', 'running'), at(11)], [report('1', 'review'), at(12)],
+      [report('1', 'fixing'), at(13)], [report('1', 'review'), at(14)], [report('1', 'done'), at(15)],
+    ]);
+    expect(list[0]?.states).toEqual([[10, 'running'], [12, 'review'], [13, 'fixing'], [14, 'review'], [15, 'done']]);
+  });
+
+  it('a task created pending starts without an entry; a later change adds one', () => {
+    const list = run([[native('1', 'pending'), 0], [native('1', 'in_progress'), 120_000]]);
+    expect(list[0]?.states).toEqual([[2, 'running']]);
+    expect(run([[native('1', 'pending'), 0]])[0]).not.toHaveProperty('states');
+  });
+
+  it('is capped at 2000 entries', () => {
+    const changes = Array.from({ length: 2100 }, (_, i): [TaskChange, number] => [report('1', i % 2 === 0 ? 'running' : 'review'), i * 60_000]);
+    expect(run(changes)[0]?.states).toHaveLength(2000);
   });
 });
 

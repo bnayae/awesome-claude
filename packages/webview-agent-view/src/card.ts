@@ -79,18 +79,19 @@ export function stateBar(counts: Readonly<Record<TaskState, number>>, total: num
 /** Most agent dots drawn above one bar. More show a `+`. */
 const MAX_DOTS = 3;
 
-/** `12:04–12:06 · busy · editing 2 · commands 1 · 3 subagents`. Data stored before detail existed says only `busy`. */
+/** `12:04–12:06 · In review · busy · editing 2 · commands 1 · 3 subagents`. Data stored before detail existed says only `busy`. */
 export function barTitle(b: Bar, barMinutes: number): string {
   const range = `${clock(b.minute)}–${clock(b.minute + barMinutes)}`;
   const kinds = TOOL_KINDS.flatMap((kind) => {
     const n = b.kinds[kind];
     return n === undefined || n === 0 ? [] : [`${kind} ${String(n)}`];
   });
+  const state = b.state === undefined ? [] : [STATE_LABEL[b.state].charAt(0).toUpperCase() + STATE_LABEL[b.state].slice(1)];
   const busy = barTone(b) === 'working' ? ['busy', ...(kinds.length > 0 ? kinds : b.detail ? ['thinking or writing'] : [])] : [];
   const waiting = isWaiting(b) ? ['waiting on you'] : [];
   const status = busy.length + waiting.length === 0 ? ['idle'] : [];
   const agents = b.agents > 0 ? [plural(b.agents, 'subagent')] : [];
-  return [range, ...busy, ...waiting, ...status, ...agents].join(' · ');
+  return [range, ...state, ...busy, ...waiting, ...status, ...agents].join(' · ');
 }
 
 /**
@@ -103,11 +104,17 @@ export interface ActivityChartOptions {
   readonly label?: string;
 }
 
+/** `b-working`, plus `b-st-<state>` on a busy task or group bar so it takes the status color. Idle bars stay grey. */
+function barClass(b: Bar): string {
+  const tone = barTone(b);
+  return tone === 'working' && b.state !== undefined ? `b-${tone} b-st-${b.state}` : `b-${tone}`;
+}
+
 function barSlot(b: Bar, barMinutes: number, dots: boolean): TemplateResult {
   const shown = Math.min(b.agents, MAX_DOTS);
   return html`<span class="bs" title=${barTitle(b, barMinutes)}>
     ${dots && b.agents > 0 ? html`<span class="ads">${Array.from({ length: shown }, () => html`<i class="ad"></i>`)}${b.agents > MAX_DOTS ? html`<i class="ad-more">+</i>` : nothing}</span>` : nothing}
-    <i class="b-${barTone(b)}" ${cssom({ height: `${String(Math.round(barHeight(b) * 100))}%` })}></i>
+    <i class="${barClass(b)}" ${cssom({ height: `${String(Math.round(barHeight(b) * 100))}%` })}></i>
     ${isWaiting(b) ? html`<i class="ws"></i>` : nothing}
   </span>`;
 }
@@ -234,6 +241,11 @@ export const CARD_STYLES = `
 .hcard .achart .ad { display:block; flex:none; width:3px; height:3px; border-radius:50%; background:var(--dim); }
 .hcard .achart .ad-more { flex:none; font-style:normal; font-size:7px; line-height:3px; color:var(--dim); }
 .hcard .achart .b-working { background:var(--act); } .hcard .achart .b-idle { background:var(--idle); }
+/* Task and group bars take the status color of the pills and the state bar. */
+.hcard .achart .bs > i.b-st-running { background:var(--run); } .hcard .achart .bs > i.b-st-review { background:var(--review); }
+.hcard .achart .bs > i.b-st-fixing { background:var(--fixing); } .hcard .achart .bs > i.b-st-blocked, .hcard .achart .bs > i.b-st-failed { background:var(--red); }
+.hcard .achart .bs > i.b-st-done { background:var(--green); } .hcard .achart .bs > i.b-st-pending { background:var(--pending); }
+.hcard .achart .bs > i.b-st-skipped { background:#484f58; }
 .hcard .achart.mini { flex:none; width:70px; }
 .hcard .achart.mini .bars { width:70px; height:14px; }
 .hcard .achart.mini .bars > .bs { flex:0 0 calc((70px - 23px) / 24); }

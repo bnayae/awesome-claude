@@ -1,4 +1,4 @@
-import { addMinute, type MinuteRun } from './timeline.js';
+import { addMinute, MAX_RUNS, minuteOf, type MinuteRun } from './timeline.js';
 
 /** The states a session task can show, in the order the progress bar draws them. */
 export type TaskState = 'done' | 'skipped' | 'running' | 'review' | 'fixing' | 'blocked' | 'failed' | 'pending';
@@ -22,7 +22,12 @@ export interface SessionTask {
   readonly blockedReason?: string;
   /** Minutes the session worked while this task was running or fixing. */
   readonly work?: readonly MinuteRun[];
+  /** The state history: `[minute, state]`, one entry per state change, oldest first, at most `MAX_RUNS`. Before the first entry the task was `pending`. Old data has none. */
+  readonly states?: readonly StateChange[];
 }
+
+/** The task moved to `state` in epoch `minute`. */
+export type StateChange = readonly [minute: number, state: TaskState];
 
 type NativeStatus = 'pending' | 'in_progress' | 'completed';
 
@@ -47,6 +52,8 @@ function moveTo(row: SessionTask, state: TaskState, now: number, note?: string):
   const endedAt = ENDED.includes(state) ? (changed ? now : row.endedAt ?? now) : undefined;
   const startedAt = row.startedAt ?? (ACTIVE.includes(state) ? now : undefined);
   const blockedReason = state === 'blocked' ? (note ?? row.blockedReason) : undefined;
+  const entry: StateChange = [minuteOf(now), state];
+  const states = changed ? [...(row.states ?? []), entry].slice(-MAX_RUNS) : row.states;
   return {
     ...rest,
     state,
@@ -57,6 +64,7 @@ function moveTo(row: SessionTask, state: TaskState, now: number, note?: string):
     ...(startedAt === undefined ? {} : { startedAt }),
     ...(endedAt === undefined ? {} : { endedAt }),
     ...(blockedReason === undefined ? {} : { blockedReason }),
+    ...(states === undefined ? {} : { states }),
   };
 }
 
