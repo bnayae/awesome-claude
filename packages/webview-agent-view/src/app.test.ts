@@ -538,6 +538,13 @@ describe('claude.ai page row', () => {
     expect(sent.at(-1)).toEqual({ type: 'page-request', agentId: 's' });
   });
 
+  test('an ended turn offers the button only while its process lives', async () => {
+    await expanded(agent('s', { endedAt: NOW - 5 }));
+    expect(q('.rib[data-id="s"] [data-act=page-request]')).toBeNull();
+    await show(stateMsg(herd([agent('s', { endedAt: NOW - 5 })], { pids: { s: 7 } })), { type: 'ui', ui: { ...baseUi, expanded: ['s'] } });
+    expect(text('.rib[data-id="s"] .pgrow')).toBe('Create claude.ai page');
+  });
+
   test('an ended session (closed or failed) offers no button', async () => {
     await expanded(agent('s', { endedAt: NOW - 5, closedAt: NOW - 1 }));
     expect(q('.rib[data-id="s"] [data-act=page-request]')).toBeNull();

@@ -12,7 +12,7 @@ function agent(id: string, over: Partial<Agent> = {}): Agent {
   };
 }
 function page(over: Partial<PageServerMessage> = {}): PageServerMessage {
-  return { type: 'page', session: agent('s1'), subagents: [], ask: null, nowMs: NOW, ...over };
+  return { type: 'page', session: agent('s1'), subagents: [], ask: null, nowMs: NOW, live: true, ...over };
 }
 
 let el: SessionPage;
@@ -120,6 +120,15 @@ describe('session', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test('an ended turn: Create only while its process lives; the state reads Idle', async () => {
+    await show(page({ session: agent('s1', { endedAt: NOW - 5 }), live: true }));
+    expect(text()).toContain('Idle · waiting for your prompt');
+    expect(button('Create claude.ai page').disabled).toBe(false);
+    await show(page({ session: agent('s1', { endedAt: NOW - 5 }), live: false }));
+    expect(text()).toContain('Shipped');
+    expect(text()).not.toContain('Create claude.ai page');
   });
 
   test('an ended session (closed or failed) offers no Create or Ask again button', async () => {

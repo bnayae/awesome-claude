@@ -2,8 +2,8 @@
 
 // ../../packages/model/src/state.ts
 var DEFAULT_STATE_SETTINGS = { quietAfterMs: 25e3, nearDoneRatio: 0.75 };
-function deriveState(agent, now, settings = DEFAULT_STATE_SETTINGS) {
-  if (agent.endedAt !== void 0) return agent.failReason === void 0 ? "shipped" : "failed";
+function deriveState(agent, now, settings = DEFAULT_STATE_SETTINGS, processAlive = false) {
+  if (agent.endedAt !== void 0) return agent.failReason !== void 0 ? "failed" : processAlive ? "idle" : "shipped";
   if (agent.question !== void 0) return "needs-you";
   if (now - agent.lastStepAt >= settings.quietAfterMs) return "quiet";
   const tasks = agent.tasks;
@@ -631,9 +631,9 @@ function hasValidOptionalFields(agent) {
 function isHerdState(value) {
   return isRecord(value) && isRecord(value["agents"]) && Object.values(value["agents"]).every(hasValidOptionalFields) && Array.isArray(value["history"]) && value["history"].every(hasValidOptionalFields) && isRecord(value["today"]) && isRecord(value["sources"]) && isRecord(value["pids"]) && isRecord(value["turnEnded"]) && isRecord(value["kinds"]);
 }
-function claudePageRow(agent, nowMs) {
+function claudePageRow(agent, nowMs, processAlive = false) {
   if (agent.monitorUrl !== void 0) return { kind: "link", url: agent.monitorUrl };
-  const more = agent.closedAt === void 0 && agent.failReason === void 0;
+  const more = agent.closedAt === void 0 && agent.failReason === void 0 && (agent.endedAt === void 0 || processAlive);
   if (agent.pageRequestedAt !== void 0) return { kind: "requested", askAgain: more && nowMs - agent.pageRequestedAt >= PAGE_REASK_MS };
   return more ? { kind: "create" } : { kind: "none" };
 }
@@ -717,6 +717,8 @@ function nowText(agent, state, nowMs) {
       const quiet = formatAge(nowMs - agent.lastStepAt);
       return agent.currentStep === void 0 ? quiet : `${agent.currentStep} \xB7 ${quiet}`;
     }
+    case "idle":
+      return "Idle \xB7 waiting for your prompt";
     case "shipped":
       return "\u2713 shipped";
     case "failed":
@@ -726,7 +728,7 @@ function nowText(agent, state, nowMs) {
       return agent.currentStep ?? "busy";
   }
 }
-var RANK = { "needs-you": 0, failed: 1, quiet: 2, near: 3, running: 4, shipped: 5 };
+var RANK = { "needs-you": 0, failed: 1, quiet: 2, near: 3, running: 4, idle: 5, shipped: 6 };
 function ratio(agent) {
   const t = agent.tasks;
   return t === void 0 || t.total === 0 ? -1 : t.done / t.total;
@@ -747,9 +749,15 @@ function compare(order) {
   };
   return (a, b) => Number(b.pinned) - Number(a.pinned) || byOrder(a, b) || tie(a, b);
 }
+function isIdle(state, agent) {
+  const { endedAt } = agent;
+  if (endedAt === void 0 || agent.failReason !== void 0 || state.pids[agent.id] === void 0) return false;
+  return !state.history.some((h) => h.id === agent.id && (h.endedAt ?? 0) > endedAt);
+}
 function lingering(state, nowMs) {
   return state.history.filter((a) => {
     if (a.endedAt === void 0) return false;
+    if (isIdle(state, a)) return true;
     const age = nowMs - a.endedAt;
     return age >= 0 && age < (a.failReason === void 0 ? SHIPPED_LINGER_MS : FAILED_LINGER_MS);
   });
@@ -761,7 +769,7 @@ function buildView(state, options, nowMs) {
   const sessionName = (id) => all.find((a) => a.id === id && a.kind === "session")?.name;
   const sort = compare(options.order);
   const ribbon = (agent, subagents = []) => {
-    const s = deriveState(agent, nowMs, settings);
+    const s = deriveState(agent, nowMs, settings, state.pids[agent.id] !== void 0);
     return {
       agent,
       state: s,
@@ -797,7 +805,7 @@ function buildView(state, options, nowMs) {
   const hidden = before - ribbons.length;
   const open = running.filter((a) => !isArchived(a));
   const live = open.map((a) => deriveState(a, nowMs, settings));
-  const runningCount = (states) => states.filter((s) => s !== "shipped" && s !== "failed").length;
+  const runningCount = (states) => states.filter((s) => s !== "shipped" && s !== "failed" && s !== "idle").length;
   const needsCount = (states) => states.filter((s) => s === "needs-you").length;
   let groups;
   if (options.grouping === "flat") {
@@ -1128,7 +1136,7 @@ function parsePageServerMessage(json) {
   if (session2 !== null && !isAgent(session2)) return null;
   if (!Array.isArray(subagents) || !subagents.every(isAgent)) return null;
   if (ask !== null && !isAsk(ask)) return null;
-  return { type: "page", session: session2, subagents, ask, nowMs };
+  return { type: "page", session: session2, subagents, ask, nowMs, live: json["live"] === true };
 }
 function parsePageClientMessage(json) {
   if (!isRecord(json)) return null;

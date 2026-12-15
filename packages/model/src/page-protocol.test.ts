@@ -17,7 +17,7 @@ const agent: Agent = {
   activity: [],
 };
 
-const page = { type: 'page', session: agent, subagents: [], ask: null, nowMs: 5 };
+const page = { type: 'page', session: agent, subagents: [], ask: null, nowMs: 5, live: true };
 
 test('server message round trip', () => {
   expect(parsePageServerMessage(JSON.parse(JSON.stringify(page)))).toEqual(page);
@@ -25,6 +25,7 @@ test('server message round trip', () => {
 });
 
 test('server message rejects wrong type, non-array subagents, bad nowMs', () => {
+  expect(parsePageServerMessage({ ...page, live: undefined })).toMatchObject({ live: false });
   expect(parsePageServerMessage({ ...page, type: 'state' })).toBeNull();
   expect(parsePageServerMessage({ ...page, subagents: {} })).toBeNull();
   expect(parsePageServerMessage({ ...page, subagents: [1] })).toBeNull();

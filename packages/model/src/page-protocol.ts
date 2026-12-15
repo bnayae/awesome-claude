@@ -10,6 +10,8 @@ export type PageServerMessage = {
   readonly ask: Ask | null;
   /** The service clock, so the page shows ages without trusting its own. */
   readonly nowMs: number;
+  /** The session's process is alive (the `claude agents` poll sees it). */
+  readonly live: boolean;
 };
 
 export type PageClientMessage =
@@ -35,7 +37,7 @@ export function parsePageServerMessage(json: unknown): PageServerMessage | null 
   if (session !== null && !isAgent(session)) return null;
   if (!Array.isArray(subagents) || !subagents.every(isAgent)) return null;
   if (ask !== null && !isAsk(ask)) return null;
-  return { type: 'page', session, subagents, ask, nowMs };
+  return { type: 'page', session, subagents, ask, nowMs, live: json['live'] === true };
 }
 
 export function parsePageClientMessage(json: unknown): PageClientMessage | null {

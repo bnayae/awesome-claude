@@ -415,11 +415,12 @@ export type ClaudePageRow =
 
 /**
  * The page row: the link once there is a page; else the request, with "Ask again" once it is older than
- * `PAGE_REASK_MS`; else a Create button. No button for a session that takes no more turns (closed or failed).
+ * `PAGE_REASK_MS`; else a Create button. No button for a session that takes no more turns (closed, failed, or
+ * ended with no live process).
  */
-export function claudePageRow(agent: Agent, nowMs: number): ClaudePageRow {
+export function claudePageRow(agent: Agent, nowMs: number, processAlive = false): ClaudePageRow {
   if (agent.monitorUrl !== undefined) return { kind: 'link', url: agent.monitorUrl };
-  const more = agent.closedAt === undefined && agent.failReason === undefined;
+  const more = agent.closedAt === undefined && agent.failReason === undefined && (agent.endedAt === undefined || processAlive);
   if (agent.pageRequestedAt !== undefined) return { kind: 'requested', askAgain: more && nowMs - agent.pageRequestedAt >= PAGE_REASK_MS };
   return more ? { kind: 'create' } : { kind: 'none' };
 }

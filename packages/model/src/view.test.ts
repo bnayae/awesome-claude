@@ -111,6 +111,48 @@ test('a just-shipped agent shows for 4 s, then leaves', () => {
   expect(buildView(s, opts(), NOW + 2_000).groups.flatMap((g) => g.ribbons)).toEqual([]);
 });
 
+describe('idle sessions', () => {
+  const idle = (id: string, over: Partial<Agent> = {}): Agent => agent(id, { endedAt: NOW - 600_000, ...over });
+  const stateOf = (s: HerdState): string[] => buildView(s, opts(), NOW).groups.flatMap((g) => g.ribbons.map((r) => `${r.agent.id}:${r.state}`));
+  test('ended turn with a live process stays listed as idle', () => {
+    const s = herd([], { history: [idle('i')], pids: { i: 42 } });
+    expect(stateOf(s)).toEqual(['i:idle']);
+    expect(buildView(s, opts(), NOW).groups[0]?.ribbons[0]?.now).toBe('Idle · waiting for your prompt');
+  });
+  test('ended turn without a pid lingers 4 s as today', () => {
+    const s = herd([], { history: [idle('i', { endedAt: NOW - 3_000 }), idle('old')] });
+    expect(stateOf(s)).toEqual(['i:shipped']);
+    expect(buildView(s, opts(), NOW + 2_000).groups.flatMap((g) => g.ribbons)).toEqual([]);
+  });
+  test('pid gone removes it', () => {
+    expect(stateOf(herd([], { history: [idle('i')], pids: { i: 42 } }))).toHaveLength(1);
+    expect(stateOf(herd([], { history: [idle('i')], pids: {} }))).toEqual([]);
+  });
+  test('a failed session with a pid is not idle', () => {
+    expect(stateOf(herd([], { history: [idle('f', { failReason: 'boom' })], pids: { f: 1 } }))).toEqual([]);
+  });
+  test('an archived idle session is archived, not listed', () => {
+    const s = herd([], { history: [idle('i')], pids: { i: 42 } });
+    const v = buildView(s, opts({ archived: { i: { at: NOW, activityAt: NOW } } }), NOW);
+    expect(v.groups.flatMap((g) => g.ribbons)).toEqual([]);
+    expect(v.archived.map((r) => r.agent.id)).toEqual(['i']);
+  });
+  test('only the newest history entry per session counts', () => {
+    const s = herd([], { history: [idle('i', { endedAt: NOW - 500_000, name: 'new' }), idle('i', { endedAt: NOW - 900_000, name: 'old' })], pids: { i: 42 } });
+    expect(buildView(s, opts(), NOW).groups.flatMap((g) => g.ribbons.map((r) => r.agent.name))).toEqual(['new']);
+  });
+  test('idle sorts after running, before a shipped one', () => {
+    const s = herd([agent('r')], { history: [idle('i'), agent('sh', { endedAt: NOW - 1_000 })], pids: { i: 42 } });
+    expect(stateOf(s)).toEqual(['r:running', 'i:idle', 'sh:shipped']);
+  });
+  test('idle is not counted as running', () => {
+    const s = herd([agent('r')], { history: [idle('i')], pids: { i: 42 } });
+    const v = buildView(s, opts(), NOW);
+    expect(v.counts.running).toBe(1);
+    expect(v.groups[0]?.running).toBe(1);
+  });
+});
+
 test('formatElapsed', () => {
   expect([59_000, 60_000, 312_000, 3_599_000, 3_600_000, 3_780_000].map(formatElapsed)).toEqual(['59s', '1m 00s', '5m 12s', '59m 59s', '1h 00m', '1h 03m']);
 });

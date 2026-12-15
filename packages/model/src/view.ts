@@ -166,6 +166,8 @@ export function nowText(agent: Agent, state: AgentState, nowMs: number): string 
       const quiet = formatAge(nowMs - agent.lastStepAt);
       return agent.currentStep === undefined ? quiet : `${agent.currentStep} · ${quiet}`;
     }
+    case 'idle':
+      return 'Idle · waiting for your prompt';
     case 'shipped':
       return '✓ shipped';
     case 'failed':
@@ -177,7 +179,7 @@ export function nowText(agent: Agent, state: AgentState, nowMs: number): string 
 }
 
 /** "Needs you first" rank (spec 6.3). */
-const RANK: Readonly<Record<AgentState, number>> = { 'needs-you': 0, failed: 1, quiet: 2, near: 3, running: 4, shipped: 5 };
+const RANK: Readonly<Record<AgentState, number>> = { 'needs-you': 0, failed: 1, quiet: 2, near: 3, running: 4, idle: 5, shipped: 6 };
 
 function ratio(agent: Agent): number {
   const t = agent.tasks;
@@ -201,9 +203,17 @@ function compare(order: Order): (a: RibbonModel, b: RibbonModel) => number {
   return (a, b) => Number(b.pinned) - Number(a.pinned) || byOrder(a, b) || tie(a, b);
 }
 
+/** A history entry that is its session's newest and whose process the poll still sees: it waits for the next prompt. */
+function isIdle(state: HerdState, agent: Agent): boolean {
+  const { endedAt } = agent;
+  if (endedAt === undefined || agent.failReason !== undefined || state.pids[agent.id] === undefined) return false;
+  return !state.history.some((h) => h.id === agent.id && (h.endedAt ?? 0) > endedAt);
+}
+
 function lingering(state: HerdState, nowMs: number): Agent[] {
   return state.history.filter((a) => {
     if (a.endedAt === undefined) return false;
+    if (isIdle(state, a)) return true;
     const age = nowMs - a.endedAt;
     return age >= 0 && age < (a.failReason === undefined ? SHIPPED_LINGER_MS : FAILED_LINGER_MS);
   });
@@ -218,7 +228,7 @@ export function buildView(state: HerdState, options: ViewOptions, nowMs: number)
   const sort = compare(options.order);
 
   const ribbon = (agent: Agent, subagents: readonly RibbonModel[] = []): RibbonModel => {
-    const s = deriveState(agent, nowMs, settings);
+    const s = deriveState(agent, nowMs, settings, state.pids[agent.id] !== undefined);
     return {
       agent,
       state: s,
@@ -262,7 +272,7 @@ export function buildView(state: HerdState, options: ViewOptions, nowMs: number)
   // Archived sessions (and their subagents) count nowhere: not in the totals, the repo headings or the strip.
   const open = running.filter((a) => !isArchived(a));
   const live = open.map((a) => deriveState(a, nowMs, settings));
-  const runningCount = (states: readonly AgentState[]): number => states.filter((s) => s !== 'shipped' && s !== 'failed').length;
+  const runningCount = (states: readonly AgentState[]): number => states.filter((s) => s !== 'shipped' && s !== 'failed' && s !== 'idle').length;
   const needsCount = (states: readonly AgentState[]): number => states.filter((s) => s === 'needs-you').length;
 
   let groups: GroupModel[];

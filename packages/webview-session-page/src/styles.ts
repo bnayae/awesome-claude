@@ -41,7 +41,7 @@ header h1.name { margin:0; font-size:1.45rem; line-height:1.3; min-width:0; }
 .live.on .ldot { background:var(--green); }
 .state { margin-left:auto; font-size:12px; border:1px solid var(--line); border-radius:10px; padding:0 8px; white-space:nowrap; }
 .state.running { color:var(--run); } .state.near { color:var(--near); } .state.needs-you { color:var(--amber); }
-.state.shipped { color:var(--green); } .state.failed { color:var(--red); } .state.quiet { color:var(--dim); }
+.state.shipped { color:var(--green); } .state.failed { color:var(--red); } .state.quiet, .state.idle { color:var(--dim); }
 .meta { color:var(--dim); font-size:12px; margin:2px 0 8px; }
 .av { width:20px; height:20px; border-radius:4px; display:inline-flex; align-items:center; justify-content:center; flex:none; font-size:12px; font-weight:700; color:#111; background:#aaa; }
 .av.emoji { background:none; font-size:15px; }

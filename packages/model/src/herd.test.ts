@@ -288,7 +288,7 @@ describe('page request', () => {
     expect(closed.history[0]?.closedAt).toBe(T0 + 2000);
     expect(run([{ event: 'SessionStart', ...b }], closed).agents['s1']).not.toHaveProperty('closedAt');
   });
-  test('claudePageRow: link, requested (Ask again once old), create, and no button for a closed or failed session', () => {
+  test('claudePageRow: link, requested (Ask again once old), create, and no button for a closed or failed session or an ended one with no live process', () => {
     const s = ev({ event: 'SessionStart', ...b });
     const a = s.agents['s1'];
     if (a === undefined) throw new Error('no agent');
@@ -296,7 +296,10 @@ describe('page request', () => {
     expect(claudePageRow({ ...a, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS - 1)).toEqual({ kind: 'requested', askAgain: false });
     expect(claudePageRow({ ...a, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS)).toEqual({ kind: 'requested', askAgain: true });
     expect(claudePageRow(a, T0)).toEqual({ kind: 'create' });
-    expect(claudePageRow({ ...a, endedAt: T0 }, T0)).toEqual({ kind: 'create' });
+    expect(claudePageRow({ ...a, endedAt: T0 }, T0, true)).toEqual({ kind: 'create' });
+    expect(claudePageRow({ ...a, endedAt: T0 }, T0)).toEqual({ kind: 'none' });
+    expect(claudePageRow({ ...a, endedAt: T0, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS)).toEqual({ kind: 'requested', askAgain: false });
+    expect(claudePageRow({ ...a, endedAt: T0, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS, true)).toEqual({ kind: 'requested', askAgain: true });
     expect(claudePageRow({ ...a, endedAt: T0, closedAt: T0 }, T0)).toEqual({ kind: 'none' });
     expect(claudePageRow({ ...a, endedAt: T0, failReason: 'x' }, T0)).toEqual({ kind: 'none' });
     expect(claudePageRow({ ...a, endedAt: T0, closedAt: T0, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS)).toEqual({ kind: 'requested', askAgain: false });

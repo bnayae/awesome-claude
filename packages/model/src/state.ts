@@ -1,6 +1,6 @@
 import type { Agent } from './agent.js';
 
-export type AgentState = 'running' | 'near' | 'needs-you' | 'quiet' | 'shipped' | 'failed';
+export type AgentState = 'running' | 'near' | 'needs-you' | 'quiet' | 'idle' | 'shipped' | 'failed';
 
 export interface StateSettings {
   readonly quietAfterMs: number;
@@ -11,10 +11,10 @@ export const DEFAULT_STATE_SETTINGS: StateSettings = { quietAfterMs: 25_000, nea
 
 /**
  * State is derived, never stored, so each rule lives here once (spec 6.2, 7).
- * Precedence: ended > needs-you > quiet > near > running.
+ * Precedence: ended (idle while its process lives, unless failed) > needs-you > quiet > near > running.
  */
-export function deriveState(agent: Agent, now: number, settings: StateSettings = DEFAULT_STATE_SETTINGS): AgentState {
-  if (agent.endedAt !== undefined) return agent.failReason === undefined ? 'shipped' : 'failed';
+export function deriveState(agent: Agent, now: number, settings: StateSettings = DEFAULT_STATE_SETTINGS, processAlive = false): AgentState {
+  if (agent.endedAt !== undefined) return agent.failReason !== undefined ? 'failed' : processAlive ? 'idle' : 'shipped';
   if (agent.question !== undefined) return 'needs-you';
   // A future lastStepAt (clock skew) gives a negative gap, so it is never quiet.
   if (now - agent.lastStepAt >= settings.quietAfterMs) return 'quiet';

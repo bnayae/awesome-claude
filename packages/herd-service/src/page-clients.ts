@@ -102,7 +102,7 @@ export function pageMessage(state: HerdState, sessionId: string, nowMs: number):
   const running = state.agents[sessionId];
   const session: Agent | null = running ?? state.history.find((h) => h.id === sessionId) ?? null;
   const subagents = Object.values(state.agents).filter((a) => a.kind === 'subagent' && a.sessionId === sessionId);
-  return { type: 'page', session, subagents, ask: running?.ask ?? null, nowMs };
+  return { type: 'page', session, subagents, ask: running?.ask ?? null, nowMs, live: state.pids[sessionId] !== undefined };
 }
 
 export interface PageHandlers {

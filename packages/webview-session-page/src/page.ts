@@ -11,6 +11,7 @@ const STATE_LABEL: Readonly<Record<AgentState, string>> = {
   near: 'Near done',
   'needs-you': 'Needs you',
   quiet: 'Quiet',
+  idle: 'Idle · waiting for your prompt',
   shipped: 'Shipped',
   failed: 'Failed',
 };
@@ -152,16 +153,16 @@ export class SessionPage extends LitElement {
         ${summary === null ? nothing : summary.groups.map((g) => this.group(g, summary, m.nowMs))}
       </div>
       ${m.subagents.length === 0 ? nothing : html`<h2>Subagents</h2><div class="card">${m.subagents.map((s) => this.subagent(s))}</div>`}
-      ${this.claudePage(session, m.nowMs + Date.now() - this.receivedAt)}`;
+      ${this.claudePage(session, m.nowMs + Date.now() - this.receivedAt, m.live)}`;
   }
 
   /** The claude.ai page: its link, or that it was asked for (with Ask again once old), or a button that asks Claude to make it. */
-  private claudePage(session: Agent, nowMs: number): TemplateResult | typeof nothing {
-    const row = claudePageRow(session, nowMs);
+  private claudePage(session: Agent, nowMs: number, live: boolean): TemplateResult | typeof nothing {
+    const row = claudePageRow(session, nowMs, live);
     clearTimeout(this.askAgainTimer);
     if (row.kind === 'requested' && !row.askAgain && session.pageRequestedAt !== undefined) {
       const due = session.pageRequestedAt + PAGE_REASK_MS;
-      const later = claudePageRow(session, due);
+      const later = claudePageRow(session, due, live);
       if (later.kind === 'requested' && later.askAgain) this.askAgainTimer = setTimeout(() => { this.requestUpdate(); }, Math.max(0, due - nowMs));
     }
     const ask = (label: string): TemplateResult => html`<button ?disabled=${!this.live} @click=${() => { this.post({ type: 'page-request' }); }}>${label}</button>`;
@@ -192,7 +193,7 @@ export class SessionPage extends LitElement {
 
   /** Name, `repo · place`, state and the live dot; the current step under it. */
   private header(m: PageServerMessage, s: Agent): TemplateResult {
-    const state = deriveState(s, m.nowMs);
+    const state = deriveState(s, m.nowMs, undefined, m.live);
     const needsYou = s.question !== undefined || s.ask !== undefined || m.ask !== null;
     return html`<header>
       <div class="head">${this.avatar(s)}<h1 class="name">${s.name}</h1>${needsYou ? html`<span class="pill">needs you</span>` : nothing}<span class="state ${state}">${STATE_LABEL[state]}</span>${this.liveState()}</div>

@@ -16,10 +16,11 @@ const STATE_TITLE: Readonly<Record<RibbonModel['state'], string>> = {
   near: 'Near done: 75%+ of its tasks',
   'needs-you': 'Needs you: Claude waits for your answer',
   quiet: 'Quiet: no step for a while',
+  idle: 'Idle: turn ended, waiting for your prompt',
   shipped: 'Shipped: finished successfully',
   failed: 'Failed: error, or stopped by you',
 };
-const STATE_GLYPH: Readonly<Record<RibbonModel['state'], string>> = { running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', shipped: '✓', failed: '✕' };
+const STATE_GLYPH: Readonly<Record<RibbonModel['state'], string>> = { running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', idle: '⏸', shipped: '✓', failed: '✕' };
 
 /** Actions the row draws itself (📌, Open ▾): the menu lists the other actions (Stop, add-ons) after a separator. */
 const ROW_ACTIONS: ReadonlySet<string> = new Set(['herd.pin', 'herd.openChat']);
@@ -599,7 +600,7 @@ export class AgentView extends LitElement {
    * (with Ask again once old), or a button that asks the session to make it on its next turn.
    */
   private claudePage(a: Agent): TemplateResult | typeof nothing {
-    const row = claudePageRow(a, this.nowMs);
+    const row = claudePageRow(a, this.nowMs, this.herd?.pids[a.id] !== undefined);
     const ask = (label: string): TemplateResult => html`<button class="btn" data-act="page-request" ?disabled=${!this.connected} @click=${() => { this.post({ type: 'page-request', agentId: a.id }); }}>${label}</button>`;
     switch (row.kind) {
       case 'link':

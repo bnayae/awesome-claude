@@ -22,6 +22,12 @@ function agent(overrides: Partial<Agent>): Agent {
 const now = 10_000;
 
 describe('deriveState', () => {
+  test('idle: an ended turn whose process still lives; a failed one is failed', () => {
+    expect(deriveState(agent({ endedAt: 5_000 }), now, undefined, true)).toBe('idle');
+    expect(deriveState(agent({ endedAt: 5_000 }), now, undefined, false)).toBe('shipped');
+    expect(deriveState(agent({ endedAt: 5_000 }), now)).toBe('shipped');
+    expect(deriveState(agent({ endedAt: 5_000, failReason: 'x' }), now, undefined, true)).toBe('failed');
+  });
   test('running by default', () => {
     expect(deriveState(agent({}), now)).toBe('running');
   });
