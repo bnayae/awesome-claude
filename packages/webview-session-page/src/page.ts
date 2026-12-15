@@ -184,6 +184,7 @@ export class SessionPage extends LitElement {
 
   private toggleCollapse(): void {
     this.collapseDone = !this.collapseDone;
+    // openGroups (done fold) and groupChoice (group open/closed) are independent.
     this.openGroups.clear();
     writeCollapse(this.collapseDone);
     this.requestUpdate();
@@ -203,7 +204,8 @@ export class SessionPage extends LitElement {
   /** Caret, name, `N of M done`, a mini bar of the task states, then the group chart. The whole heading toggles the group. */
   private groupHead(g: TaskGroup, s: SessionSummary, key: string, open: boolean): TemplateResult {
     const name = g.name ?? '';
-    const counts = Object.fromEntries(TASK_STATES.map((st) => [st, g.tasks.filter((t) => t.state === st).length])) as Record<TaskState, number>;
+    const counts: Record<TaskState, number> = { done: 0, skipped: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 0 };
+    for (const t of g.tasks) counts[t.state] += 1;
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
