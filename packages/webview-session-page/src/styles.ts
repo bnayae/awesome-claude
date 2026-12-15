@@ -69,6 +69,7 @@ ${CARD_STYLES}
 /* Summary card: count and toggle, state bar, legend, then the full chart and KPIs. */
 .summary { display:grid; gap:10px; padding:16px; }
 .summary .achart.full, .summary .kpis { margin:0; }
+.hcard .summary .achart.full .bars { height:32px; }
 .srow { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; }
 .count { font-size:1.1rem; color:var(--hi); font-variant-numeric:tabular-nums; }
 .count big { font-size:1.6rem; font-weight:600; }
@@ -82,13 +83,13 @@ ${CARD_STYLES}
 section.group { margin-bottom:20px; }
 .ghead { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 8px; }
 .ghead h2 { margin:0; font-size:12px; font-weight:600; letter-spacing:.08em; color:var(--dim); }
-.ghead .gcount { margin-left:8px; font-weight:500; letter-spacing:0; font-variant-numeric:tabular-nums; }
+.ghead .gcount { margin-left:8px; font-weight:500; letter-spacing:0; text-transform:none; font-variant-numeric:tabular-nums; }
 .hcard .ghead .achart.task { width:120px; }
 .hcard .ghead .achart.task .bars { width:120px; height:14px; }
 .tablewrap { overflow-x:auto; background:var(--card); border:1px solid var(--line); border-radius:10px; }
 /* Fixed columns, so the tables of all groups line up. */
 table { width:100%; border-collapse:collapse; min-width:560px; table-layout:fixed; }
-th:nth-child(1) { width:4.5rem; } th:nth-child(3) { width:8rem; } th:nth-child(4) { width:24%; } th:nth-child(5) { width:10.5rem; }
+th:nth-child(1) { width:3.75rem; } th:nth-child(3) { width:7.25rem; } th:nth-child(4) { width:22%; } th:nth-child(5) { width:9.5rem; }
 th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:middle; }
 tbody tr:last-child td { border-bottom:0; }
 th { font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
@@ -96,8 +97,8 @@ tr.task { cursor:pointer; outline:none; }
 tr.task:hover td, tr.task.sel td { background:var(--hover); }
 td.id { font-family:var(--mono); font-size:13px; color:var(--dim); white-space:nowrap; }
 td.what { color:var(--hi); }
-.wbox { display:flex; align-items:center; gap:10px; min-width:0; }
-.wt { flex:1; min-width:0; }
+.wbox { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-width:0; }
+.wt { flex:1 1 6rem; min-width:0; overflow-wrap:anywhere; }
 td.note { color:var(--dim); font-size:13px; overflow-wrap:anywhere; }
 td.when { font-family:var(--mono); font-size:12px; color:var(--dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
 .spill { display:inline-block; font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; border:1px solid currentColor; white-space:nowrap; }

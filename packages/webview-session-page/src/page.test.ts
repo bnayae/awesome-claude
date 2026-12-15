@@ -488,6 +488,10 @@ describe('layout', () => {
     expect(section('DESIGN').querySelector('.ghead .achart')?.getAttribute('aria-label')).toMatch(/^Design activity: \d+% working$/);
   });
 
+  test('the group heading is uppercase in text; its done count is not transformed', () => {
+    expect(PAGE_STYLES).toMatch(/\.ghead \.gcount\s*\{[^}]*text-transform:none/);
+  });
+
   test('current question line shows between the summary and the groups', async () => {
     await show(page({ session: { ...grouped(), question: 'Allow Bash?' } }));
     const order = qa('.summary, .q, section.group').map((e) => (e.matches('.summary') ? 'summary' : e.matches('.q') ? 'q' : 'group'));

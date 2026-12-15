@@ -231,7 +231,7 @@ export const CARD_STYLES = `
 .hcard .achart.mini .bars { width:70px; height:14px; }
 .hcard .achart.mini .bars > .bs { flex:0 0 calc((70px - 23px) / 24); }
 .hcard .achart.full { margin:6px 0; }
-.hcard .achart.full .bars { height:32px; }
+.hcard .achart.full .bars { height:28px; }
 .hcard .achart.full .bars > .bs { flex:1; min-width:1px; }
 .hcard .achart.task { flex:none; width:48px; }
 .hcard .achart.task .bars { width:48px; height:12px; gap:0; padding-bottom:0; }
