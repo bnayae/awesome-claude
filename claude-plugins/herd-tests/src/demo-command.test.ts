@@ -32,10 +32,39 @@ test('runs cheap haiku subagents', () => {
   expect(demo).toContain('sleep 15');
 });
 
-test('shows every scripted state', () => {
-  for (const state of ['review', 'fixing', 'blocked', 'failed', 'skipped']) expect(demo).toContain(state);
-  expect(demo).toContain('task-state.mjs');
-  expect(demo).toContain('ask.mjs');
+const bullet = (task: string): string => {
+  const line = demo.split('\n').find((l) => l.trimStart().startsWith(`- \`${task}\`:`));
+  if (line === undefined) throw new Error(`no bullet for ${task}`);
+  return line;
+};
+
+test('reports states with task-state.mjs and the native task id', () => {
+  expect(demo).toMatch(/task-state\.mjs" "\$\{CLAUDE_SESSION_ID\}" "<native task id>" "<state>" "<note>"/);
+});
+
+test('Core logic goes review, fixing twice, then done', () => {
+  expect(bullet('Build · Core logic')).toMatch(/`review`, `fixing`, `review`, `fixing`, `review`, then done/);
+  expect(bullet('Build · Core logic')).toContain('2 review rounds');
+});
+
+test('API layer blocks with the exact ask and both options', () => {
+  const line = bullet('Build · API layer');
+  expect(line).toContain('`blocked`');
+  expect(line).toContain('ask.mjs');
+  expect(line).toContain(
+    `'{"kind":"choice","question":"Demo: unblock API layer?","options":["Unblock","Fail it"]}'`,
+  );
+  expect(demo).toMatch(/Answer `Unblock`:[^\n]*done\. Answer `Fail it`: `failed`/);
+});
+
+test('Release notes is skipped, Seed data failed with the demo note', () => {
+  expect(bullet('Ship · Release notes')).toContain('`skipped`');
+  expect(bullet('Setup · Seed data')).toMatch(/`failed`, with the note `demo failure`/);
+});
+
+test('scripted states run right after each agent replies', () => {
+  expect(demo).toContain("right after its agent replies");
+  expect(demo).toContain('Release notes gets no agent');
 });
 
 test('posts the Task 7 chat line and the closing line', () => {
