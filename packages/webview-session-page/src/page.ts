@@ -1,5 +1,5 @@
-import { ANSWER_MAX, avatarFor, deriveState, formatElapsed, sessionSummary, type Agent, type AgentState, type Ask, type AskAnswer, type PageClientMessage, type PageServerMessage, parsePageServerMessage, type SessionSummary } from '@herd/model';
-import { activityChart, kpiGrid, stateBar, taskList } from '@herd/webview-agent-view/card';
+import { ANSWER_MAX, avatarFor, deriveState, formatElapsed, sessionSummary, splitSubject, taskBars, TASK_STATES, type Agent, type AgentState, type Ask, type AskAnswer, type PageClientMessage, type PageServerMessage, parsePageServerMessage, type SessionSummary, type SessionTask, type TaskGroup, type TaskState } from '@herd/model';
+import { activityChart, kpiGrid, stateBar, taskDrill } from '@herd/webview-agent-view/card';
 import { css, html, LitElement, nothing, unsafeCSS, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { AVATAR_COLOURS, PAGE_STYLES } from './styles.js';
@@ -14,6 +14,47 @@ const STATE_LABEL: Readonly<Record<AgentState, string>> = {
   shipped: 'Shipped',
   failed: 'Failed',
 };
+
+/** How a task state reads in the legend and the status pills. */
+const TASK_LABEL: Readonly<Record<TaskState, string>> = {
+  done: 'Done',
+  running: 'Running',
+  review: 'In review',
+  fixing: 'Fixing',
+  blocked: 'Blocked',
+  failed: 'Failed',
+  pending: 'Pending',
+};
+
+/** Per viewer, so it lives in this browser only. `'1'` folds done rows. */
+const COLLAPSE_KEY = 'herd-page:collapse-done';
+const COLUMNS = 5;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+/** `Dec 15, 3:04 PM`, local time. Built by hand: locale formats differ between browsers. */
+function updatedText(ms: number): string {
+  const d = new Date(ms);
+  const h = d.getHours();
+  return `${MONTHS[d.getMonth()] ?? ''} ${String(d.getDate())}, ${String(h % 12 === 0 ? 12 : h % 12)}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+const plural = (n: number, word: string): string => `${String(n)} ${word}${n === 1 ? '' : 's'}`;
+
+function readCollapse(): boolean {
+  try {
+    return localStorage.getItem(COLLAPSE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeCollapse(on: boolean): void {
+  try {
+    localStorage.setItem(COLLAPSE_KEY, on ? '1' : '0');
+  } catch {
+    // Storage is off (private mode or policy): the toggle still works for this visit.
+  }
+}
 
 /** Only web links become anchors; the service does not check the scheme. */
 function webLink(text: string): string | undefined {
@@ -37,9 +78,10 @@ export class SessionPage extends LitElement {
   private rejecting = false;
   private reason = '';
   private answerText = '';
-  /** The one open task drill-down and the done fold (view state). */
+  /** The one open task drill-down, the collapse toggle and the groups whose done rows were opened (view state). */
   private openTaskId: string | undefined;
-  private doneOpen = false;
+  private collapseDone = readCollapse();
+  private readonly openGroups = new Set<string>();
 
   get connection(): Connection {
     return this.lostConnection;
@@ -70,15 +112,29 @@ export class SessionPage extends LitElement {
 
   private banner(): TemplateResult | typeof nothing {
     if (this.lostConnection === 'lost') return html`<div class="banner lost">Herd restarted. Open the monitor again from Herd.</div>`;
-    if (this.lostConnection === 'retrying') return html`<div class="banner">Reconnecting…</div>`;
+    // With a session shown, the header says it; without one there is no header.
+    if (this.lostConnection === 'retrying' && (this.message === null || this.message.session === null)) return html`<div class="banner">Reconnecting…</div>`;
     return nothing;
   }
 
   private body(m: PageServerMessage, session: Agent): TemplateResult {
+    const summary = sessionSummary(session, m.subagents, m.nowMs);
     return html`
       ${m.ask === null ? nothing : this.askCard(m.ask)}
-      ${this.sessionCard(m, session)}
-      ${m.subagents.length === 0 ? nothing : html`<h2>Subagents</h2><div class="card">${m.subagents.map((s) => this.subagent(s))}</div>`}`;
+      <div class="hcard">
+        ${this.header(m, session)}
+        ${summary === null ? nothing : this.summaryCard(summary, m.nowMs)}
+        ${session.question === undefined ? nothing : html`<div class="q">${session.question}</div>${m.ask === null ? html`<div class="meta">Answer it in the terminal or VS Code.</div>` : nothing}`}
+        ${summary === null ? nothing : summary.groups.map((g) => this.group(g, summary, m.nowMs))}
+      </div>
+      ${m.subagents.length === 0 ? nothing : html`<h2>Subagents</h2><div class="card">${m.subagents.map((s) => this.subagent(s))}</div>`}
+      ${session.monitorUrl === undefined ? nothing : html`<p><a href=${session.monitorUrl} target="_blank" rel="noopener noreferrer">Task page on claude.ai ↗</a></p>`}`;
+  }
+
+  private liveState(): TemplateResult {
+    const live = this.lostConnection === 'live';
+    const label = live ? 'Live' : this.lostConnection === 'retrying' ? 'Reconnecting…' : 'Offline';
+    return html`<span class="live ${live ? 'on' : ''}"><span class="ldot"></span>${label}</span>`;
   }
 
   private avatar(agent: Agent): TemplateResult {
@@ -88,38 +144,94 @@ export class SessionPage extends LitElement {
     return html`<span class=${i < 0 ? 'av' : `av avc-${String(i)}`}>${a.letter}</span>`;
   }
 
-  private sessionCard(m: PageServerMessage, s: Agent): TemplateResult {
+  /** Name, `repo · place`, state and the live dot; the current step under it. */
+  private header(m: PageServerMessage, s: Agent): TemplateResult {
     const state = deriveState(s, m.nowMs);
-    const summary = sessionSummary(s, m.subagents, m.nowMs);
     const needsYou = s.question !== undefined || s.ask !== undefined || m.ask !== null;
-    return html`<div class="card hcard">
-      <div class="head">${this.avatar(s)}<span class="name">${s.name}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}<span class="state ${state}">${STATE_LABEL[state]}</span></div>
-      <div class="meta">${s.repo.name} · ${s.place.name}${summary !== null && summary.total > 0 ? ` · ${String(summary.pct)}% done` : ''} · ${formatElapsed((s.endedAt ?? m.nowMs) - s.startedAt)}${s.errors > 0 ? html` · ${String(s.errors)} errors` : nothing}</div>
+    return html`<header>
+      <div class="head">${this.avatar(s)}<h1 class="name">${s.name}</h1>${needsYou ? html`<span class="pill">needs you</span>` : nothing}<span class="state ${state}">${STATE_LABEL[state]}</span>${this.liveState()}</div>
+      <div class="hsub meta">${s.repo.name} · ${s.place.name} · ${formatElapsed((s.endedAt ?? m.nowMs) - s.startedAt)}${s.errors > 0 ? html` · ${String(s.errors)} errors` : nothing}</div>
       ${s.currentStep === undefined ? nothing : html`<div class="now">${s.currentStep}</div>`}
-      ${s.question === undefined ? nothing : html`<div class="q">${s.question}</div>${m.ask === null ? html`<div class="meta">Answer it in the terminal or VS Code.</div>` : nothing}`}
-      ${summary === null ? nothing : this.cardBody(summary, m.nowMs)}
-      ${s.monitorUrl === undefined ? nothing : html`<p><a href=${s.monitorUrl} target="_blank" rel="noopener noreferrer">Task page on claude.ai ↗</a></p>`}
+    </header>`;
+  }
+
+  /** `N of M tasks done`, state bar, legend and the collapse toggle (only with tasks), then the full chart and KPIs. */
+  private summaryCard(summary: SessionSummary, nowMs: number): TemplateResult {
+    const shown = TASK_STATES.filter((st) => summary.counts[st] > 0);
+    return html`<div class="card summary">
+      ${summary.total === 0
+        ? nothing
+        : html`<div class="srow"><div class="count"><big>${String(summary.done)}</big> of ${String(summary.total)} tasks done</div>${summary.done === 0
+            ? nothing
+            : html`<button class="toggle" aria-pressed=${this.collapseDone ? 'true' : 'false'} @click=${() => { this.toggleCollapse(); }}>${this.collapseDone ? 'Show done tasks' : 'Collapse done tasks'}</button>`}</div>
+          ${stateBar(summary.counts, summary.total)}
+          <div class="legend">${shown.map((st) => html`<span><i class="sw st-${st}"></i>${TASK_LABEL[st]} ${String(summary.counts[st])}</span>`)}</div>`}
+      ${activityChart(summary, 'full')}${kpiGrid(summary.kpis, nowMs)}
     </div>`;
   }
 
-  /** State bar and `done/total`, the full chart, KPIs and the task list. Only when the session has a summary. */
-  private cardBody(summary: SessionSummary, nowMs: number): TemplateResult {
-    return html`${summary.total === 0 ? nothing : html`<div class="ol">${stateBar(summary.counts, summary.total)}<span class="dt">${String(summary.done)}/${String(summary.total)}</span></div>`}
-      ${activityChart(summary, 'full')}${kpiGrid(summary.kpis, nowMs)}
-      ${summary.tasks.length === 0
+  private toggleCollapse(): void {
+    this.collapseDone = !this.collapseDone;
+    this.openGroups.clear();
+    writeCollapse(this.collapseDone);
+    this.requestUpdate();
+  }
+
+  /** One group: a header (named groups only) and its task table. */
+  private group(g: TaskGroup, s: SessionSummary, nowMs: number): TemplateResult {
+    const key = g.name ?? '';
+    const done = g.tasks.filter((t) => t.state === 'done');
+    const folded = this.collapseDone && !this.openGroups.has(key);
+    const rows = folded ? g.tasks.filter((t) => t.state !== 'done') : g.tasks;
+    return html`<section class="group">
+      ${g.name === undefined
         ? nothing
-        : taskList(summary, nowMs, {
-            openTaskId: this.openTaskId,
-            doneOpen: this.doneOpen,
-            onToggleTask: (id) => {
-              this.openTaskId = this.openTaskId === id ? undefined : id;
-              this.requestUpdate();
-            },
-            onToggleDone: () => {
-              this.doneOpen = !this.doneOpen;
-              this.requestUpdate();
-            },
-          })}`;
+        : html`<div class="ghead"><h2><span class="gname">${g.name.toUpperCase()}</span> <span class="gcount">${String(g.done)} of ${String(g.total)} done</span></h2>${activityChart(s, 'task', { bars: g.bars, dots: false, label: g.name })}</div>`}
+      <div class="tablewrap"><table>
+        <thead><tr><th>Task</th><th>What</th><th>Status</th><th>Note</th><th>Updated</th></tr></thead>
+        <tbody>
+          ${this.collapseDone && done.length > 0
+            ? html`<tr class="dfold"><td colspan=${COLUMNS}><button aria-expanded=${folded ? 'false' : 'true'} @click=${() => { this.toggleGroup(key); }}>✓ ${plural(done.length, 'done task')}</button></td></tr>`
+            : nothing}
+          ${rows.map((t) => this.taskRow(t, s, nowMs))}
+        </tbody>
+      </table></div>
+    </section>`;
+  }
+
+  private toggleGroup(key: string): void {
+    if (this.openGroups.has(key)) this.openGroups.delete(key);
+    else this.openGroups.add(key);
+    this.requestUpdate();
+  }
+
+  private toggleTask(id: string): void {
+    this.openTaskId = this.openTaskId === id ? undefined : id;
+    this.requestUpdate();
+  }
+
+  /** `#id`, title and task chart, status pill, note (the blocked reason while blocked), last change. A click opens the drill-down. */
+  private taskRow(t: SessionTask, s: SessionSummary, nowMs: number): TemplateResult {
+    const open = this.openTaskId === t.id;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        this.toggleTask(t.id);
+      } else if (e.key === 'Escape' && open) {
+        this.toggleTask(t.id);
+        if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus();
+      }
+    };
+    const title = splitSubject(t.subject ?? `Task ${t.id}`).title;
+    const note = t.state === 'blocked' ? (t.blockedReason ?? t.note) : t.note;
+    return html`<tr class="task ${open ? 'sel' : ''}" data-task=${t.id} tabindex="0" aria-expanded=${open ? 'true' : 'false'} @click=${() => { this.toggleTask(t.id); }} @keydown=${onKey}>
+        <td class="id">#${t.id}</td>
+        <td class="what"><div class="wbox"><span class="wt" title=${title}>${title}</span>${activityChart(s, 'task', { bars: taskBars(t, s), dots: false })}</div></td>
+        <td><span class="spill st-${t.state}">${TASK_LABEL[t.state]}</span></td>
+        <td class="note">${note ?? ''}</td>
+        <td class="when">${updatedText(t.since)}</td>
+      </tr>
+      ${open ? html`<tr class="drow"><td colspan=${COLUMNS}>${taskDrill(t, nowMs)}</td></tr>` : nothing}`;
   }
 
   private subagent(s: Agent): TemplateResult {

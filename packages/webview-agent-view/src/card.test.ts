@@ -118,6 +118,30 @@ describe('activityChart', () => {
     expect(q('.achart.task .axis')).toBeNull();
   });
 
+  test('a bar both working and waiting keeps its working height and also has the strip', () => {
+    render(activityChart(summary({ bars: [mkBar(0, 0.8, 0.5)], barMinutes: 5 }), 'full'), host);
+    expect(el('.achart .bs > i.b-working').style.height).toBe('80%');
+    expect(q('.achart .bs > .ws')).not.toBeNull();
+  });
+
+  test('opts.label names the chart in its aria-label', () => {
+    render(activityChart(summary({ bars: [idle] }), 'task', { bars: [mkBar(0, 1, 0), idle], label: 'Design' }), host);
+    expect(el('.achart').getAttribute('aria-label')).toBe('Design activity: 50% working');
+    render(activityChart(summary({ bars: [idle] }), 'task', { bars: [mkBar(0, 1, 0)] }), host);
+    expect(el('.achart').getAttribute('aria-label')).toBe('Task activity: 100% working');
+  });
+
+  test('a chart that draws dots reserves a top band for them; task charts do not', () => {
+    render(activityChart(summary({ bars: [idle] }), 'full'), host);
+    expect(el('.achart').classList.contains('dots')).toBe(true);
+    render(activityChart(summary({ bars: [idle] }), 'full', { dots: false }), host);
+    expect(el('.achart').classList.contains('dots')).toBe(false);
+    render(activityChart(summary({ bars: [idle] }), 'task'), host);
+    expect(el('.achart').classList.contains('dots')).toBe(false);
+    expect(CARD_STYLES).toMatch(/\.achart\.dots \.bars > \.bs\s*\{[^}]*padding-top:/);
+    expect(CARD_STYLES).toMatch(/\.achart \.bars\s*\{[^}]*box-sizing:\s*border-box/);
+  });
+
   test('opts.bars replaces the session bars', () => {
     render(activityChart(summary({ bars: [idle, idle, idle] }), 'task', { bars: [mkBar(0, 1, 0)] }), host);
     expect(qa('.achart.task .bars > .bs')).toHaveLength(1);

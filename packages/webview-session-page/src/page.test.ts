@@ -39,6 +39,7 @@ function field(selector: string): HTMLInputElement | HTMLTextAreaElement {
 const text = (): string => root().textContent;
 
 beforeEach(() => {
+  localStorage.clear();
   sent = [];
   el = new SessionPage();
   el.post = (m) => { sent.push(m); };
@@ -93,6 +94,12 @@ describe('session', () => {
     el.connection = 'lost';
     await el.updateComplete;
     expect(text()).toContain('Herd restarted. Open the monitor again from Herd.');
+  });
+
+  test('retrying before any session shows a banner', async () => {
+    el.connection = 'retrying';
+    await el.updateComplete;
+    expect(text()).toContain('Reconnecting…');
   });
 
   test('retrying connection', async () => {
@@ -265,19 +272,30 @@ describe('session card', () => {
   const qa = (sel: string): Element[] => [...root().querySelectorAll(sel)];
   const txt = (sel: string): string => q(sel)?.textContent.trim() ?? '';
 
-  test('state bar, done/total, full chart, KPI grid and task rows', async () => {
+  test('state bar, count, full chart, KPI grid and one table row per task', async () => {
     await show(page({ session: card() }));
     const bar = q('.sbar');
     expect(bar?.getAttribute('role')).toBe('img');
     expect(bar?.getAttribute('aria-label')).toBe('5 done, 1 running, 1 in review, 1 blocked, 2 pending, of 10 tasks');
-    expect(txt('.dt')).toBe('5/10');
+    expect(txt('.count')).toBe('5 of 10 tasks done');
     expect(txt('.achart.full .axis')).toBe('3h 23m ago · 1 bar = 5 min · now');
     expect(q('.achart.mini')).toBeNull();
     expect(qa('.kpis .k').map((k) => k.textContent)).toEqual(['Waited on you', 'Subagents', 'Tokens · cost', 'Commits', 'Last done']);
-    expect(qa('.trow').map((r) => r.getAttribute('data-task'))).toEqual(['6', '7', '8', '9', '10']);
-    expect(txt('.trow[data-task="6"] .tt')).toBe('in review · 9m');
-    expect(txt('.fold')).toBe('✓ 5 done tasks');
+    expect(qa('tr.task').map((r) => r.getAttribute('data-task'))).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+    expect(qa('th').map((h) => h.textContent.trim())).toEqual(['Task', 'What', 'Status', 'Note', 'Updated']);
+    expect(txt('tr.task[data-task="6"] .spill')).toBe('In review');
+    expect(q('tr.task[data-task="6"] .spill')?.classList.contains('st-review')).toBe(true);
+    expect(txt('tr.task[data-task="6"] td.id')).toBe('#6');
     expect(root().querySelector('progress')).toBeNull();
+  });
+
+  test('Updated shows the last change as MMM D, h:mm A, local time', async () => {
+    const at = new Date(2026, 11, 15, 15, 4).getTime();
+    await show(page({ session: card({ taskList: [row('1', 'running', { since: at })] }) }));
+    expect(txt('tr.task td.when')).toBe('Dec 15, 3:04 PM');
+    const midnight = new Date(2026, 0, 2, 0, 30).getTime();
+    await show(page({ session: card({ taskList: [row('1', 'running', { since: midnight })] }) }));
+    expect(txt('tr.task td.when')).toBe('Jan 2, 12:30 AM');
   });
 
   test('the chart shows without tasks, the rest of the task parts do not', async () => {
@@ -285,32 +303,33 @@ describe('session card', () => {
     expect(q('.achart.full')).not.toBeNull();
     expect(q('.kpis')).not.toBeNull();
     expect(q('.sbar')).toBeNull();
-    expect(q('.dt')).toBeNull();
-    expect(q('.trow')).toBeNull();
+    expect(q('.count')).toBeNull();
+    expect(q('table')).toBeNull();
+    expect(q('.ghead')).toBeNull();
   });
 
   test('no summary: none of the new parts render', async () => {
     await show(page());
-    for (const sel of ['.sbar', '.dt', '.achart', '.kpis', '.tasks']) expect(q(sel)).toBeNull();
+    for (const sel of ['.sbar', '.count', '.achart', '.kpis', 'table']) expect(q(sel)).toBeNull();
   });
 
   test('a task row opens its drill-down, a second click and Escape close it', async () => {
     await show(page({ session: card() }));
-    const taskRow = q('.trow[data-task="8"]');
+    const taskRow = q('tr.task[data-task="8"]');
     if (!(taskRow instanceof HTMLElement)) throw new Error('no row');
     expect(taskRow.getAttribute('aria-expanded')).toBe('false');
     taskRow.click();
     await el.updateComplete;
     expect(txt('.drill')).toContain('Blocked: lint gate red');
     expect(txt('.drill')).toContain('Commits: —');
-    expect(q('.trow[data-task="8"]')?.getAttribute('aria-expanded')).toBe('true');
+    expect(q('tr.task[data-task="8"]')?.getAttribute('aria-expanded')).toBe('true');
     taskRow.click();
     await el.updateComplete;
     expect(q('.drill')).toBeNull();
-    q('.trow[data-task="7"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    q('tr.task[data-task="7"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     await el.updateComplete;
     expect(q('.drill')).not.toBeNull();
-    q('.trow[data-task="7"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    q('tr.task[data-task="7"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     await el.updateComplete;
     expect(q('.drill')).toBeNull();
     expect(root().activeElement?.getAttribute('data-task')).toBe('7');
@@ -321,15 +340,6 @@ describe('session card', () => {
     expect(PAGE_STYLES).not.toContain('repeat(6');
   });
 
-  test('the done fold opens in place', async () => {
-    await show(page({ session: card() }));
-    const fold = q('.fold');
-    if (!(fold instanceof HTMLElement)) throw new Error('no fold');
-    fold.click();
-    await el.updateComplete;
-    expect(qa('.trow')).toHaveLength(10);
-    expect(txt('.fold')).toBe('Hide done tasks');
-  });
 
   test('Subagents counts m.subagents', async () => {
     const sub = agent('a1', { kind: 'subagent', sessionId: 's1', name: 'Explore' });
@@ -361,5 +371,126 @@ describe('session card', () => {
   test('the monitor link stays', async () => {
     await show(page({ session: card({ monitorUrl: 'https://claude.ai/task/1' }) }));
     expect(q('a')?.getAttribute('href')).toBe('https://claude.ai/task/1');
+  });
+});
+
+describe('layout', () => {
+  const MIN = 60_000;
+  const minute = (ms: number): number => Math.floor(ms / MIN);
+  const start = NOW - 60 * MIN;
+  const row = (id: string, subject: string, state: SessionTask['state'], over: Partial<SessionTask> = {}): SessionTask => ({ id, subject, state, since: NOW - 9 * MIN, reviewRounds: 0, ...over });
+  const withTasks = (taskList: SessionTask[]): Agent => agent('s1', { startedAt: start, taskList, timeline: { working: [[minute(start), minute(NOW)]], waiting: [] } });
+  const grouped = (): Agent => withTasks([
+    row('1', 'Design · Design doc', 'done', { doneAt: NOW - MIN }),
+    row('2', 'Design · Plan', 'done', { doneAt: NOW - MIN }),
+    row('3', 'Plan · T1', 'running'),
+  ]);
+  const q = (sel: string): Element | null => root().querySelector(sel);
+  const qa = (sel: string): Element[] => [...root().querySelectorAll(sel)];
+  const flat = (e: Element | null | undefined): string => (e?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const section = (name: string): Element => {
+    const found = qa('section.group').find((g) => flat(g.querySelector('.ghead .gname')) === name);
+    if (found === undefined) throw new Error(`no group ${name}`);
+    return found;
+  };
+
+  test('header: name, repo · place, live state', async () => {
+    await show(page({ session: agent('s1', { name: 'Fix login' }) }));
+    expect(flat(q('header h1'))).toBe('Fix login');
+    expect(flat(q('header .hsub'))).toContain('api · main');
+    expect(flat(q('header .live'))).toBe('Live');
+    el.connection = 'retrying';
+    await el.updateComplete;
+    expect(flat(q('header .live'))).toBe('Reconnecting…');
+  });
+
+  test('summary card counts and legend', async () => {
+    await show(page({ session: withTasks([
+      ...['1', '2', '3', '4'].map((id) => row(id, `Task ${id}`, 'done')),
+      row('5', 'Task 5', 'running'),
+      row('6', 'Task 6', 'pending'),
+    ]) }));
+    expect(flat(q('.summary .count'))).toBe('4 of 6 tasks done');
+    expect(flat(q('.summary .count big'))).toBe('4');
+    expect(qa('.summary .legend > span').map(flat)).toEqual(['Done 4', 'Running 1', 'Pending 1']);
+    expect(q('.summary .achart.full')).not.toBeNull();
+    expect(q('.summary .kpis')).not.toBeNull();
+  });
+
+  test('groups from subjects with headers and counts', async () => {
+    await show(page({ session: grouped() }));
+    expect(qa('.ghead').map((h) => flat(h.querySelector('h2')))).toEqual(['DESIGN 2 of 2 done', 'PLAN 0 of 1 done']);
+    expect(flat(section('DESIGN').querySelector('tr.task[data-task="1"] .wt'))).toBe('Design doc');
+    expect(section('PLAN').querySelectorAll('tr.task')).toHaveLength(1);
+  });
+
+  test('unnamed group has no header', async () => {
+    await show(page({ session: withTasks([row('1', 'Write tests', 'running'), row('2', 'Ship it', 'pending')]) }));
+    expect(qa('section.group')).toHaveLength(1);
+    expect(q('.ghead')).toBeNull();
+    expect(qa('tr.task')).toHaveLength(2);
+  });
+
+  test('collapse done folds per group and persists', async () => {
+    await show(page({ session: grouped() }));
+    const toggle = button('Collapse done tasks');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    toggle.click();
+    await el.updateComplete;
+    expect(localStorage.getItem('herd-page:collapse-done')).toBe('1');
+    expect(button('Show done tasks').getAttribute('aria-pressed')).toBe('true');
+    const design = (): Element => section('DESIGN');
+    expect(design().querySelectorAll('tr.task')).toHaveLength(0);
+    expect([...design().querySelectorAll('tr.dfold')].map(flat)).toEqual(['✓ 2 done tasks']);
+    expect(section('PLAN').querySelector('tr.dfold')).toBeNull();
+    expect(section('PLAN').querySelectorAll('tr.task')).toHaveLength(1);
+
+    const fold = design().querySelector('tr.dfold button');
+    if (!(fold instanceof HTMLButtonElement)) throw new Error('no fold button');
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    fold.click();
+    await el.updateComplete;
+    expect(design().querySelectorAll('tr.task')).toHaveLength(2);
+    expect(design().querySelector('tr.dfold button')?.getAttribute('aria-expanded')).toBe('true');
+
+    el.remove();
+    el = new SessionPage();
+    document.body.append(el);
+    await show(page({ session: grouped() }));
+    expect(design().querySelectorAll('tr.task')).toHaveLength(0);
+    button('Show done tasks').click();
+    await el.updateComplete;
+    expect(localStorage.getItem('herd-page:collapse-done')).toBe('0');
+    expect(design().querySelectorAll('tr.task')).toHaveLength(2);
+    expect(q('tr.dfold')).toBeNull();
+  });
+
+  test('no collapse toggle while no task is done', async () => {
+    await show(page({ session: withTasks([row('1', 'Write tests', 'running')]) }));
+    expect(qa('button').map((b) => b.textContent.trim())).not.toContain('Collapse done tasks');
+  });
+
+  test('blocked row shows its reason in Note', async () => {
+    await show(page({ session: withTasks([
+      row('1', 'Write tests', 'blocked', { note: 'old note', blockedReason: 'lint gate red' }),
+      row('2', 'Ship it', 'running', { note: 'halfway' }),
+    ]) }));
+    expect(flat(q('tr.task[data-task="1"] td.note'))).toBe('lint gate red');
+    expect(flat(q('tr.task[data-task="2"] td.note'))).toBe('halfway');
+    expect(flat(q('tr.task[data-task="1"] .spill'))).toBe('Blocked');
+  });
+
+  test('each row and group header has a task chart', async () => {
+    await show(page({ session: grouped() }));
+    expect(qa('tr.task')).toHaveLength(3);
+    for (const r of qa('tr.task')) expect(r.querySelector('td.what .achart.task')).not.toBeNull();
+    for (const h of qa('.ghead')) expect(h.querySelector('.achart.task')).not.toBeNull();
+    expect(section('DESIGN').querySelector('.ghead .achart')?.getAttribute('aria-label')).toMatch(/^Design activity: \d+% working$/);
+  });
+
+  test('current question line shows between the summary and the groups', async () => {
+    await show(page({ session: { ...grouped(), question: 'Allow Bash?' } }));
+    const order = qa('.summary, .q, section.group').map((e) => (e.matches('.summary') ? 'summary' : e.matches('.q') ? 'q' : 'group'));
+    expect(order).toEqual(['summary', 'q', 'group', 'group']);
   });
 });

@@ -210,6 +210,87 @@ function badgeMarkdown(stats) {
   return `![agents](https://img.shields.io/badge/agents-${encodeURIComponent(label)}-d97757)`;
 }
 
+// ../../packages/model/src/activity.ts
+var TOOL_KINDS = ["reading", "editing", "commands", "delegating", "web", "other"];
+var KIND_OF = {
+  Read: "reading",
+  Grep: "reading",
+  Glob: "reading",
+  LS: "reading",
+  Edit: "editing",
+  Write: "editing",
+  NotebookEdit: "editing",
+  Bash: "commands",
+  Agent: "delegating",
+  Task: "delegating",
+  WebFetch: "web",
+  WebSearch: "web"
+};
+function toolKind(toolName) {
+  return KIND_OF[toolName] ?? "other";
+}
+var UPKEEP_TOOLS = /* @__PURE__ */ new Set(["ArtifactData", "TaskCreate", "TaskUpdate", "TodoWrite"]);
+var UPKEEP_PREFIX = "mcp__claude-artifacts__db_";
+var UPKEEP_SCRIPT = /\/herd\/\S*\/(?:ask|task-state|monitor-link|report|session-note)\.mjs/;
+function isUpkeep(toolName, toolInput2) {
+  if (UPKEEP_TOOLS.has(toolName) || toolName.startsWith(UPKEEP_PREFIX)) return true;
+  const command = toolInput2["command"];
+  return toolName === "Bash" && typeof command === "string" && UPKEEP_SCRIPT.test(command);
+}
+
+// ../../packages/model/src/timeline.ts
+var MAX_RUNS = 2e3;
+var MS_PER_MINUTE = 6e4;
+var MAX_BARS = 48;
+var BAR_SIZES = [1, 2, 5, 10, 15, 30];
+var minuteOf = (ms) => Math.floor(ms / MS_PER_MINUTE);
+var EMPTY = { working: [], waiting: [] };
+function capRuns(runs) {
+  return runs.length > MAX_RUNS ? runs.slice(runs.length - MAX_RUNS) : runs;
+}
+function addMinute(runs, minute) {
+  const last = runs[runs.length - 1];
+  if (last === void 0) return [[minute, minute]];
+  if (minute <= last[1]) return runs;
+  if (minute === last[1] + 1) return [...runs.slice(0, -1), [last[0], minute]];
+  return capRuns([...runs, [minute, minute]]);
+}
+function markWorking(t, now) {
+  const base = t ?? EMPTY;
+  const working = addMinute(base.working, minuteOf(now));
+  return working === base.working ? base : { ...base, working };
+}
+function markWork(t, now, work2) {
+  const marked = markWorking(t, now);
+  const minute = minuteOf(now);
+  const detail = marked.detail ?? [];
+  const found = detail.find((d) => d.minute === minute);
+  const before = found ?? { minute, kinds: {}, agents: 0 };
+  const { kind } = work2;
+  const after = {
+    minute,
+    kinds: kind === void 0 ? before.kinds : { ...before.kinds, [kind]: (before.kinds[kind] ?? 0) + 1 },
+    agents: Math.max(before.agents, work2.agents)
+  };
+  const next = found === void 0 ? [...detail, after].sort((a, b) => a.minute - b.minute) : detail.map((d) => d === found ? after : d);
+  return { ...marked, detail: next.length > MAX_RUNS ? next.slice(next.length - MAX_RUNS) : next };
+}
+function addWaiting(t, from, to) {
+  const base = t ?? EMPTY;
+  const first = minuteOf(from);
+  const lastMinute = minuteOf(to);
+  if (lastMinute < first) return base;
+  const last = base.waiting[base.waiting.length - 1];
+  if (last !== void 0 && first <= last[1] + 1) {
+    return { ...base, waiting: [...base.waiting.slice(0, -1), [Math.min(last[0], first), Math.max(last[1], lastMinute)]] };
+  }
+  return { ...base, waiting: capRuns([...base.waiting, [first, lastMinute]]) };
+}
+function barMinutesFor(durationMs) {
+  const minutes = Math.ceil(durationMs / MS_PER_MINUTE);
+  return BAR_SIZES.find((size) => Math.ceil(minutes / size) <= MAX_BARS) ?? 30;
+}
+
 // ../../packages/model/src/task-list.ts
 var TASK_STATES = ["done", "running", "review", "fixing", "blocked", "failed", "pending"];
 var NATIVE_STATE = { pending: "pending", in_progress: "running", completed: "done" };
@@ -273,40 +354,8 @@ function applyTaskChange(list, change, now) {
 function taskCounts(list) {
   return { done: list.filter((row) => row.state === "done").length, total: list.length };
 }
-
-// ../../packages/model/src/timeline.ts
-var MAX_RUNS = 2e3;
-var MS_PER_MINUTE = 6e4;
-var MAX_BARS = 48;
-var BAR_SIZES = [1, 2, 5, 10, 15, 30];
-var minuteOf = (ms) => Math.floor(ms / MS_PER_MINUTE);
-var EMPTY = { working: [], waiting: [] };
-function capRuns(runs) {
-  return runs.length > MAX_RUNS ? runs.slice(runs.length - MAX_RUNS) : runs;
-}
-function markWorking(t, now) {
-  const base = t ?? EMPTY;
-  const minute = minuteOf(now);
-  const last = base.working[base.working.length - 1];
-  if (last === void 0) return { ...base, working: [[minute, minute]] };
-  if (minute <= last[1]) return base;
-  if (minute === last[1] + 1) return { ...base, working: [...base.working.slice(0, -1), [last[0], minute]] };
-  return { ...base, working: capRuns([...base.working, [minute, minute]]) };
-}
-function addWaiting(t, from, to) {
-  const base = t ?? EMPTY;
-  const first = minuteOf(from);
-  const lastMinute = minuteOf(to);
-  if (lastMinute < first) return base;
-  const last = base.waiting[base.waiting.length - 1];
-  if (last !== void 0 && first <= last[1] + 1) {
-    return { ...base, waiting: [...base.waiting.slice(0, -1), [Math.min(last[0], first), Math.max(last[1], lastMinute)]] };
-  }
-  return { ...base, waiting: capRuns([...base.waiting, [first, lastMinute]]) };
-}
-function barMinutesFor(durationMs) {
-  const minutes = Math.ceil(durationMs / MS_PER_MINUTE);
-  return BAR_SIZES.find((size) => Math.ceil(minutes / size) <= MAX_BARS) ?? 30;
+function markTaskWork(list, minute) {
+  return list.map((row) => row.state === "running" || row.state === "fixing" ? { ...row, work: addMinute(row.work ?? [], minute) } : row);
 }
 
 // ../../packages/model/src/herd.ts
@@ -386,8 +435,12 @@ function clearQuestion(agent, now) {
   const { question: _question, waitingSince: _since, ...rest } = closeWait(agent, now);
   return rest;
 }
-function working(agent, now) {
-  return { ...agent, timeline: markWorking(agent.timeline, now) };
+function work(agent, now, kind, agents) {
+  const marked = { ...agent, timeline: markWork(agent.timeline, now, { ...kind === void 0 ? {} : { kind }, agents }) };
+  return agent.taskList === void 0 ? marked : { ...marked, taskList: markTaskWork(agent.taskList, minuteOf(now)) };
+}
+function subagentCount(state, sessionId) {
+  return Object.values(state.agents).filter((a) => a.kind === "subagent" && a.sessionId === sessionId).length;
 }
 function withTaskChange(agent, change, now) {
   const taskList = applyTaskChange(agent.taskList ?? [], change, now);
@@ -428,22 +481,25 @@ function applyHookEvent(input, event, now, resolve) {
       return put(state, { ...agent, lastStepAt: now, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } });
     case "UserPromptSubmit": {
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
-      return put(next, working({ ...settleQuestion(agent, now), lastStepAt: now, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } }, now));
+      return put(next, work({ ...settleQuestion(agent, now), lastStepAt: now, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } }, now, void 0, subagentCount(next, event.sessionId)));
     }
     case "PreToolUse": {
       const summary = summarizeTool(event.toolName, event.toolInput);
-      if (event.agentId === void 0) return put(state, working(step(agent, summary, now), now));
+      const kind = isUpkeep(event.toolName, event.toolInput) ? void 0 : toolKind(event.toolName);
+      const mark = (target, from) => kind === void 0 ? target : work(target, now, kind, subagentCount(from, event.sessionId));
+      if (event.agentId === void 0) return put(state, mark(step(agent, summary, now), state));
       const id = subagentId(event.sessionId, event.agentId);
       const sub = state.agents[id] ?? newAgent(id, "subagent", event.sessionId, event.agentType ?? "agent", agent, now);
       const withSub = put(state, { ...step(sub, summary, now), ...event.agentType === void 0 ? {} : { agentType: event.agentType } });
-      return put(withSub, working({ ...agent, lastStepAt: now }, now));
+      return put(withSub, mark({ ...agent, lastStepAt: now }, withSub));
     }
     case "PostToolUse": {
-      const active = working(agent, now);
-      return put(state, event.taskChange === void 0 || event.agentId !== void 0 ? active : withTaskChange(active, event.taskChange, now));
+      return put(state, event.taskChange === void 0 || event.agentId !== void 0 ? agent : withTaskChange(agent, event.taskChange, now));
     }
-    case "PostToolUseFailure":
-      return put(state, working({ ...agent, errors: agent.errors + 1 }, now));
+    case "PostToolUseFailure": {
+      const failed = { ...agent, errors: agent.errors + 1 };
+      return put(state, isUpkeep(event.toolName, event.toolInput) ? failed : work(failed, now, void 0, subagentCount(state, event.sessionId)));
+    }
     case "PermissionRequest":
       return put(state, { ...agent, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, waitingSince: now });
     case "Notification":
@@ -765,6 +821,7 @@ function parseTask(value) {
   const doneAt = num(value, "doneAt");
   const note = str(value, "note");
   const blockedReason = str(value, "blockedReason");
+  const work2 = value["work"] === void 0 ? void 0 : parseRuns(value["work"]).slice(-MAX_RUNS);
   return {
     id,
     state,
@@ -773,7 +830,8 @@ function parseTask(value) {
     ...subject === void 0 ? {} : { subject },
     ...doneAt === void 0 ? {} : { doneAt },
     ...note === void 0 ? {} : { note },
-    ...blockedReason === void 0 ? {} : { blockedReason }
+    ...blockedReason === void 0 ? {} : { blockedReason },
+    ...work2 === void 0 ? {} : { work: work2 }
   };
 }
 function parseRun(value) {
@@ -793,8 +851,31 @@ function parseRuns(value) {
   }
   return runs;
 }
+function parseKinds(value) {
+  const kinds = {};
+  if (!isRecord(value)) return kinds;
+  for (const kind of TOOL_KINDS) {
+    const count = num(value, kind);
+    if (count !== void 0 && count > 0) kinds[kind] = count;
+  }
+  return kinds;
+}
+function parseDetail(value) {
+  if (!isRecord(value)) return void 0;
+  const minute = num(value, "minute");
+  const agents = num(value, "agents");
+  if (minute === void 0 || agents === void 0 || agents < 0) return void 0;
+  return { minute, kinds: parseKinds(value["kinds"]), agents };
+}
+function parseDetails(value) {
+  if (!Array.isArray(value)) return [];
+  const items = value;
+  return items.flatMap((item) => parseDetail(item) ?? []).sort((a, b) => a.minute - b.minute).slice(-MAX_RUNS);
+}
 function parseTimeline(value) {
-  return isRecord(value) ? { working: parseRuns(value["working"]), waiting: parseRuns(value["waiting"]) } : void 0;
+  if (!isRecord(value)) return void 0;
+  const base = { working: parseRuns(value["working"]), waiting: parseRuns(value["waiting"]) };
+  return value["detail"] === void 0 ? base : { ...base, detail: parseDetails(value["detail"]) };
 }
 function parseAgent(value) {
   if (!isRecord(value)) return null;
@@ -1042,11 +1123,19 @@ function estimateCost(model, tokens) {
 // ../../packages/model/src/summary.ts
 var MAX_BARS2 = 48;
 function barTone(b) {
-  if (b.waiting > b.working) return "waiting";
   return b.working > 0 ? "working" : "idle";
 }
+function isWaiting(b) {
+  return b.waiting > 0;
+}
 function barHeight(b) {
-  return barTone(b) === "idle" ? 0.12 : Math.max(0.25, Math.min(1, b.working + b.waiting));
+  return barTone(b) === "idle" ? 0.12 : Math.max(0.25, Math.min(1, b.working));
+}
+var GROUP_SEPARATOR = " \xB7 ";
+function splitSubject(subject) {
+  const at = subject.indexOf(GROUP_SEPARATOR);
+  if (at <= 0 || at + GROUP_SEPARATOR.length >= subject.length) return { title: subject };
+  return { group: subject.slice(0, at), title: subject.slice(at + GROUP_SEPARATOR.length) };
 }
 function formatTokens(n) {
   const trim = (value) => value.toFixed(1).replace(/\.0$/, "");
@@ -1066,15 +1155,57 @@ function mergeRuns(runs) {
 function overlap(runs, first, last) {
   return runs.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, last) - Math.max(a, first) + 1), 0);
 }
-function buildBars(working2, waiting, startMin, endMin, size) {
+function buildBars(working, waiting, detail, startMin, endMin, size) {
   const count = Math.ceil((endMin - startMin + 1) / size);
   const firstBar = Math.max(0, count - MAX_BARS2);
   return Array.from({ length: count - firstBar }, (_, i) => {
     const first = startMin + (firstBar + i) * size;
     const last = Math.min(first + size - 1, endMin);
     const span = last - first + 1;
-    return { minute: first, working: overlap(working2, first, last) / span, waiting: overlap(waiting, first, last) / span };
+    const inBar = detail.filter((d) => d.minute >= first && d.minute <= last);
+    const kinds = inBar.reduce((sum, d) => {
+      const next = { ...sum };
+      for (const kind of TOOL_KINDS) {
+        const n = d.kinds[kind];
+        if (n !== void 0) next[kind] = (next[kind] ?? 0) + n;
+      }
+      return next;
+    }, {});
+    return {
+      minute: first,
+      working: overlap(working, first, last) / span,
+      waiting: overlap(waiting, first, last) / span,
+      kinds,
+      agents: inBar.reduce((max, d) => Math.max(max, d.agents), 0),
+      detail: inBar.length > 0
+    };
   });
+}
+function taskBars(task, s) {
+  return workBars(task.work ?? [], s.bars, s.endMinute);
+}
+function workBars(work2, axis, endMin) {
+  return axis.map((b, i) => {
+    const span = (axis[i + 1]?.minute ?? endMin + 1) - b.minute;
+    return {
+      minute: b.minute,
+      working: overlap(work2, b.minute, b.minute + span - 1) / span,
+      waiting: 0,
+      kinds: {},
+      agents: 0,
+      detail: false
+    };
+  });
+}
+function groupTasks(list) {
+  const groups = [];
+  for (const t of list) {
+    const name = splitSubject(t.subject ?? "").group;
+    const found = groups.find((g) => g.name === name);
+    if (found === void 0) groups.push({ ...name === void 0 ? {} : { name }, tasks: [t] });
+    else found.tasks.push(t);
+  }
+  return groups;
 }
 function sessionSummary(agent, subagents, nowMs) {
   const { taskList, timeline } = agent;
@@ -1091,18 +1222,27 @@ function sessionSummary(agent, subagents, nowMs) {
   const endMin = Math.max(startMin, minuteOf(endMs));
   const size = barMinutesFor((endMin - startMin + 1) * MS_PER_MINUTE);
   const openWait = agent.waitingSince !== void 0 && agent.endedAt === void 0 ? [[minuteOf(agent.waitingSince), endMin]] : [];
-  const working2 = timeline?.working ?? [];
+  const working = timeline?.working ?? [];
   const waiting = mergeRuns([...timeline?.waiting ?? [], ...openWait]);
   const waitedMinutes = waiting.reduce((sum, [a, b]) => sum + (b - a + 1), 0);
   const cost = estimateCost(agent.model, agent.tokens);
+  const bars = buildBars(working, waiting, timeline?.detail ?? [], startMin, endMin, size);
+  const groups = groupTasks(list).map((g) => ({
+    ...g.name === void 0 ? {} : { name: g.name },
+    tasks: g.tasks,
+    ...taskCounts(g.tasks),
+    bars: workBars(mergeRuns(g.tasks.flatMap((t) => t.work ?? [])), bars, endMin)
+  }));
   return {
     counts,
     total,
     done,
     pct: total === 0 ? 0 : Math.round(done / total * 100),
     tasks,
-    bars: buildBars(working2, waiting, startMin, endMin, size),
+    groups,
+    bars,
     barMinutes: size,
+    endMinute: endMin,
     durationMs,
     kpis: {
       waitedMs: waitedMinutes * MS_PER_MINUTE,
@@ -1141,6 +1281,7 @@ export {
   EMPTY_HERD,
   ORDERS,
   TASK_STATES,
+  TOOL_KINDS,
   USAGE_KEEP_DAYS,
   WINDOWS,
   activityAt,
@@ -1173,7 +1314,11 @@ export {
   isHerdState,
   isMonitorUrl,
   isRecord,
+  isUpkeep,
+  isWaiting,
   kpiLine,
+  markTaskWork,
+  markWork,
   markWorking,
   modView,
   nowText,
@@ -1189,10 +1334,13 @@ export {
   parseUsageDays,
   pruneStale,
   sessionSummary,
+  splitSubject,
   stateBarText,
   str,
   streak,
   summarizeTool,
+  taskBars,
   taskCounts,
+  toolKind,
   usageKeyOf
 };

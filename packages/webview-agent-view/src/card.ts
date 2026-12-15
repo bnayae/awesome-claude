@@ -92,10 +92,14 @@ export function barTitle(b: Bar, barMinutes: number): string {
   return [range, ...busy, ...waiting, ...status, ...agents].join(' · ');
 }
 
-/** Options for `activityChart`: bars to draw instead of the session's, and whether to mark running subagents. */
+/**
+ * Options for `activityChart`: bars to draw instead of the session's, whether to mark running subagents,
+ * and what the chart is of (`label`, for the aria-label `<label> activity: N% working`; default `Task` with `bars`).
+ */
 export interface ActivityChartOptions {
   readonly bars?: readonly Bar[];
   readonly dots?: boolean;
+  readonly label?: string;
 }
 
 function barSlot(b: Bar, barMinutes: number, dots: boolean): TemplateResult {
@@ -116,10 +120,10 @@ export function activityChart(s: SessionSummary, variant: 'mini' | 'full' | 'tas
   const bars = variant === 'mini' ? all.slice(-MINI_BARS) : all;
   const dots = variant !== 'task' && (opts.dots ?? true);
   const working = all.length === 0 ? 0 : Math.round((all.reduce((sum, b) => sum + b.working, 0) / all.length) * 100);
-  const label = opts.bars === undefined
+  const label = opts.bars === undefined && opts.label === undefined
     ? `Activity over ${minutesLong(s.durationMs)}: ${String(working)}% working, ${minutesLong(s.kpis.waitedMs)} waiting for you`
-    : `Task activity: ${String(working)}% working`;
-  return html`<div class="achart ${variant}" role="img" aria-label=${label}>
+    : `${opts.label ?? 'Task'} activity: ${String(working)}% working`;
+  return html`<div class="achart ${variant}${dots ? ' dots' : ''}" role="img" aria-label=${label}>
     <div class="bars">${bars.map((b) => barSlot(b, s.barMinutes, dots))}</div>
     ${variant === 'full' ? html`<div class="axis"><span>${formatElapsed(s.durationMs)} ago</span><span> · 1 bar = ${s.barMinutes} min · </span><span>now</span></div>` : nothing}
   </div>`;
@@ -152,7 +156,8 @@ export interface TaskListUi {
 
 const titleOf = (t: SessionTask): string => t.subject ?? `Task ${t.id}`;
 
-function drill(t: SessionTask, nowMs: number): TemplateResult {
+/** A task's drill-down: state flow, time in state, review rounds, blocked reason. */
+export function taskDrill(t: SessionTask, nowMs: number): TemplateResult {
   const step = FLOW_STEP[t.state];
   return html`<div class="drill">
     <div class="flow">${FLOW.map((s, i) => html`<span class=${i > step ? '' : `on st-${i === step ? t.state : s}`} title=${s}></span>`)}</div>
@@ -181,7 +186,7 @@ function taskRow(t: SessionTask, s: SessionSummary, nowMs: number, ui: TaskListU
   return html`<div class="trow ${open ? 'sel' : ''}" data-task=${t.id} role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} title=${title} @click=${() => { ui.onToggleTask(t.id); }} @keydown=${onKey}>
       <span class="dot st-${t.state}">${DOT[t.state]}</span><span class="tn" title=${title}>${title}</span>${activityChart(s, 'task', { bars: taskBars(t, s), dots: false })}<span class="tt">${time}</span>
     </div>
-    ${open ? drill(t, nowMs) : nothing}`;
+    ${open ? taskDrill(t, nowMs) : nothing}`;
 }
 
 /** Open tasks first (at most 20, then `+ N more`); done tasks fold into one line. */
@@ -211,19 +216,22 @@ export const CARD_STYLES = `
 .hcard .sbar > i.st-failed { box-shadow: inset 0 0 0 1px var(--hi); }
 .hcard .sbar > i { transition: width .2s ease-out; }
 .hcard .dt { font-size:11px; color:var(--hi); white-space:nowrap; font-variant-numeric:tabular-nums; }
-.hcard .achart .bars { display:flex; align-items:stretch; gap:1px; padding-bottom:3px; }
-.hcard .achart .bs { position:relative; display:flex; flex-direction:column; justify-content:flex-end; }
+.hcard .achart .bars { box-sizing:border-box; display:flex; align-items:stretch; gap:1px; padding-bottom:3px; }
+.hcard .achart .bs { box-sizing:border-box; position:relative; display:flex; flex-direction:column; justify-content:flex-end; }
+/* Dots sit in a band above the bars, never on a bar: bars take the slot height under the band. */
+.hcard .achart.dots .bars > .bs { padding-top:4px; }
 .hcard .achart .bs > i { display:block; border-radius:1px 1px 0 0; }
 .hcard .achart .bs > i.ws { position:absolute; left:0; right:0; bottom:-3px; height:2px; border-radius:0; background:var(--amber); }
-.hcard .achart .ads { position:absolute; top:0; left:0; right:0; display:flex; flex-direction:column; align-items:center; gap:1px; pointer-events:none; }
-.hcard .achart .ad { display:block; width:3px; height:3px; border-radius:50%; background:var(--dim); }
-.hcard .achart .ad-more { font-style:normal; font-size:7px; line-height:3px; color:var(--dim); }
+/* One row of dots in the band. A narrow slot shows the dots that fit; the rest wrap out of sight. */
+.hcard .achart .ads { position:absolute; top:0; left:0; right:0; height:3px; overflow:hidden; display:flex; flex-wrap:wrap; justify-content:center; gap:0 1px; pointer-events:none; }
+.hcard .achart .ad { display:block; flex:none; width:3px; height:3px; border-radius:50%; background:var(--dim); }
+.hcard .achart .ad-more { flex:none; font-style:normal; font-size:7px; line-height:3px; color:var(--dim); }
 .hcard .achart .b-working { background:var(--act); } .hcard .achart .b-idle { background:var(--idle); }
 .hcard .achart.mini { flex:none; width:70px; }
 .hcard .achart.mini .bars { width:70px; height:14px; }
 .hcard .achart.mini .bars > .bs { flex:0 0 calc((70px - 23px) / 24); }
 .hcard .achart.full { margin:6px 0; }
-.hcard .achart.full .bars { height:28px; }
+.hcard .achart.full .bars { height:32px; }
 .hcard .achart.full .bars > .bs { flex:1; min-width:1px; }
 .hcard .achart.task { flex:none; width:48px; }
 .hcard .achart.task .bars { width:48px; height:12px; gap:0; padding-bottom:0; }
