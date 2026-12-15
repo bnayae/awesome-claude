@@ -1,3 +1,5 @@
+import { addMinute, type MinuteRun } from './timeline.js';
+
 /** The states a session task can show, in the order the progress bar draws them. */
 export type TaskState = 'done' | 'running' | 'review' | 'fixing' | 'blocked' | 'failed' | 'pending';
 export const TASK_STATES: readonly TaskState[] = ['done', 'running', 'review', 'fixing', 'blocked', 'failed', 'pending'];
@@ -14,6 +16,8 @@ export interface SessionTask {
   readonly note?: string;
   /** The note of a `blocked` report. Cleared when the task leaves `blocked`. */
   readonly blockedReason?: string;
+  /** Minutes the session worked while this task was running or fixing. */
+  readonly work?: readonly MinuteRun[];
 }
 
 type NativeStatus = 'pending' | 'in_progress' | 'completed';
@@ -88,4 +92,9 @@ export function applyTaskChange(list: readonly SessionTask[], change: TaskChange
 
 export function taskCounts(list: readonly SessionTask[]): { done: number; total: number } {
   return { done: list.filter((row) => row.state === 'done').length, total: list.length };
+}
+
+/** Marks `minute` as worked on every row that is running or fixing. */
+export function markTaskWork(list: readonly SessionTask[], minute: number): SessionTask[] {
+  return list.map((row) => (row.state === 'running' || row.state === 'fixing' ? { ...row, work: addMinute(row.work ?? [], minute) } : row));
 }

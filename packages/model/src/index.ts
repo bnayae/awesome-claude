@@ -11,7 +11,8 @@ export { addUsage, parseUsageDays, USAGE_KEEP_DAYS, usageKeyOf, type UsageDays }
 export { isMonitorUrl } from './monitor-url.js';
 export { ANSWER_MAX, parseAskAnswer, parseAskSpec, type Ask, type AskAnswer, type AskSpec } from './ask.js';
 export { parsePageClientMessage, parsePageServerMessage, type PageClientMessage, type PageServerMessage } from './page-protocol.js';
-export { applyTaskChange, TASK_STATES, taskCounts, type SessionTask, type TaskChange, type TaskState } from './task-list.js';
-export { addWaiting, barMinutesFor, markWorking, type MinuteRun, type Timeline } from './timeline.js';
+export { applyTaskChange, markTaskWork, TASK_STATES, taskCounts, type SessionTask, type TaskChange, type TaskState } from './task-list.js';
+export { addWaiting, barMinutesFor, markWork, markWorking, type MinuteDetail, type MinuteRun, type Timeline } from './timeline.js';
 export { activityText, barHeight, barTone, formatTokens, kpiLine, sessionSummary, stateBarText, type Bar, type SessionSummary } from './summary.js';
 export { estimateCost } from './price.js';
+export { isUpkeep, TOOL_KINDS, toolKind, type ToolKind } from './activity.js';

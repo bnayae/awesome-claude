@@ -34,4 +34,13 @@ describe('parseAgent session facts', () => {
     expect(a).not.toHaveProperty('timeline');
     expect(a).not.toHaveProperty('commits');
   });
+  test('reads detail and task work; old data without them still parses', () => {
+    const detail = [{ minute: 5, kinds: { editing: 2, bogus: 1, reading: 0 }, agents: 1 }, { minute: 3, kinds: {}, agents: 0 }, { minute: 'x' }, 'y'];
+    const a = parseAgent({ ...base, timeline: { working: [], waiting: [], detail }, taskList: [{ ...row, work: [[1, 2], [3]] }] });
+    expect(a?.timeline?.detail).toEqual([{ minute: 3, kinds: {}, agents: 0 }, { minute: 5, kinds: { editing: 2 }, agents: 1 }]);
+    expect(a?.taskList?.[0]?.work).toEqual([[1, 2]]);
+    const old = parseAgent({ ...base, timeline: { working: [[1, 1]], waiting: [] }, taskList: [row] });
+    expect(old?.timeline).not.toHaveProperty('detail');
+    expect(old?.taskList?.[0]).not.toHaveProperty('work');
+  });
 });

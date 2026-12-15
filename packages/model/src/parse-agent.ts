@@ -1,7 +1,8 @@
 import type { Agent } from './agent.js';
 import { isRecord, num, str } from './guards.js';
+import { TOOL_KINDS, type ToolKind } from './activity.js';
 import { TASK_STATES, type SessionTask, type TaskState } from './task-list.js';
-import type { MinuteRun, Timeline } from './timeline.js';
+import { MAX_RUNS, type MinuteDetail, type MinuteRun, type Timeline } from './timeline.js';
 
 function taskState(value: string | undefined): TaskState | undefined {
   return TASK_STATES.find((state) => state === value);
@@ -18,6 +19,7 @@ function parseTask(value: unknown): SessionTask | undefined {
   const doneAt = num(value, 'doneAt');
   const note = str(value, 'note');
   const blockedReason = str(value, 'blockedReason');
+  const work = value['work'] === undefined ? undefined : parseRuns(value['work']).slice(-MAX_RUNS);
   return {
     id,
     state,
@@ -27,6 +29,7 @@ function parseTask(value: unknown): SessionTask | undefined {
     ...(doneAt === undefined ? {} : { doneAt }),
     ...(note === undefined ? {} : { note }),
     ...(blockedReason === undefined ? {} : { blockedReason }),
+    ...(work === undefined ? {} : { work }),
   };
 }
 
@@ -49,8 +52,37 @@ function parseRuns(value: unknown): MinuteRun[] {
   return runs;
 }
 
+function parseKinds(value: unknown): Partial<Record<ToolKind, number>> {
+  const kinds: Partial<Record<ToolKind, number>> = {};
+  if (!isRecord(value)) return kinds;
+  for (const kind of TOOL_KINDS) {
+    const count = num(value, kind);
+    if (count !== undefined && count > 0) kinds[kind] = count;
+  }
+  return kinds;
+}
+
+function parseDetail(value: unknown): MinuteDetail | undefined {
+  if (!isRecord(value)) return undefined;
+  const minute = num(value, 'minute');
+  const agents = num(value, 'agents');
+  if (minute === undefined || agents === undefined || agents < 0) return undefined;
+  return { minute, kinds: parseKinds(value['kinds']), agents };
+}
+
+function parseDetails(value: unknown): MinuteDetail[] {
+  if (!Array.isArray(value)) return [];
+  const items: readonly unknown[] = value;
+  return items
+    .flatMap((item) => parseDetail(item) ?? [])
+    .sort((a, b) => a.minute - b.minute)
+    .slice(-MAX_RUNS);
+}
+
 function parseTimeline(value: unknown): Timeline | undefined {
-  return isRecord(value) ? { working: parseRuns(value['working']), waiting: parseRuns(value['waiting']) } : undefined;
+  if (!isRecord(value)) return undefined;
+  const base = { working: parseRuns(value['working']), waiting: parseRuns(value['waiting']) };
+  return value['detail'] === undefined ? base : { ...base, detail: parseDetails(value['detail']) };
 }
 
 

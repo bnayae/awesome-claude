@@ -3,8 +3,9 @@ import type { Ask } from './ask.js';
 import { isRecord } from './guards.js';
 import { dayKey, type DayStats } from './stats.js';
 import { summarizeTool, type HookEvent } from './hook-event.js';
-import { applyTaskChange, taskCounts, type TaskChange, type TaskState } from './task-list.js';
-import { addWaiting, markWorking } from './timeline.js';
+import { isUpkeep, toolKind, type ToolKind } from './activity.js';
+import { applyTaskChange, markTaskWork, taskCounts, type TaskChange, type TaskState } from './task-list.js';
+import { addWaiting, markWork, minuteOf } from './timeline.js';
 
 /** Where an agent works. Resolved from its `cwd` by the caller (git lookup lives outside the model). */
 export interface Place {
@@ -141,8 +142,14 @@ function clearQuestion(agent: Agent, now: number): Agent {
   return rest;
 }
 
-function working(agent: Agent, now: number): Agent {
-  return { ...agent, timeline: markWorking(agent.timeline, now) };
+/** Marks the minute as worked, with the tool kind and the session's subagent count, and on every running task. */
+function work(agent: Agent, now: number, kind: ToolKind | undefined, agents: number): Agent {
+  const marked = { ...agent, timeline: markWork(agent.timeline, now, { ...(kind === undefined ? {} : { kind }), agents }) };
+  return agent.taskList === undefined ? marked : { ...marked, taskList: markTaskWork(agent.taskList, minuteOf(now)) };
+}
+
+function subagentCount(state: HerdState, sessionId: string): number {
+  return Object.values(state.agents).filter((a) => a.kind === 'subagent' && a.sessionId === sessionId).length;
 }
 
 /** Applies a task change to a session. Its `tasks` counts follow the list from then on. */
@@ -196,23 +203,26 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
     case 'UserPromptSubmit': {
       // A new prompt means running again: no question (but an open ask still waits), and a pending end of turn is void.
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
-      return put(next, working({ ...settleQuestion(agent, now), lastStepAt: now, ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) }, now));
+      return put(next, work({ ...settleQuestion(agent, now), lastStepAt: now, ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) }, now, undefined, subagentCount(next, event.sessionId)));
     }
     case 'PreToolUse': {
       const summary = summarizeTool(event.toolName, event.toolInput);
-      if (event.agentId === undefined) return put(state, working(step(agent, summary, now), now));
+      const kind = isUpkeep(event.toolName, event.toolInput) ? undefined : toolKind(event.toolName);
+      const mark = (target: Agent, from: HerdState): Agent => (kind === undefined ? target : work(target, now, kind, subagentCount(from, event.sessionId)));
+      if (event.agentId === undefined) return put(state, mark(step(agent, summary, now), state));
       const id = subagentId(event.sessionId, event.agentId);
       const sub = state.agents[id] ?? newAgent(id, 'subagent', event.sessionId, event.agentType ?? 'agent', agent, now);
       const withSub = put(state, { ...step(sub, summary, now), ...(event.agentType === undefined ? {} : { agentType: event.agentType }) });
-      return put(withSub, working({ ...agent, lastStepAt: now }, now));
+      return put(withSub, mark({ ...agent, lastStepAt: now }, withSub));
     }
     case 'PostToolUse': {
-      const active = working(agent, now);
       // A subagent's task tools are its own; the session's list changes only for the session's own calls.
-      return put(state, event.taskChange === undefined || event.agentId !== undefined ? active : withTaskChange(active, event.taskChange, now));
+      return put(state, event.taskChange === undefined || event.agentId !== undefined ? agent : withTaskChange(agent, event.taskChange, now));
     }
-    case 'PostToolUseFailure':
-      return put(state, working({ ...agent, errors: agent.errors + 1 }, now));
+    case 'PostToolUseFailure': {
+      const failed = { ...agent, errors: agent.errors + 1 };
+      return put(state, isUpkeep(event.toolName, event.toolInput) ? failed : work(failed, now, undefined, subagentCount(state, event.sessionId)));
+    }
     case 'PermissionRequest':
       return put(state, { ...agent, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, waitingSince: now });
     case 'Notification':

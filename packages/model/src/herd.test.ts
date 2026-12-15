@@ -388,11 +388,9 @@ describe('task tools feed the task list', () => {
 
   test.each<[string, HookEvent]>([
     ['PreToolUse', { event: 'PreToolUse', ...b, toolName: 'Bash', toolInput: { command: 'ls' } }],
-    ['PostToolUse', { event: 'PostToolUse', ...b, toolName: 'Bash', toolInput: {} }],
     ['UserPromptSubmit', { event: 'UserPromptSubmit', ...b }],
     ['PostToolUseFailure', { event: 'PostToolUseFailure', ...b, toolName: 'Bash', toolInput: {} }],
     ['subagent PreToolUse', { event: 'PreToolUse', ...b, agentId: 'a1', toolName: 'Bash', toolInput: {} }],
-    ['subagent PostToolUse', { event: 'PostToolUse', ...b, agentId: 'a1', toolName: 'Bash', toolInput: {} }],
     ['subagent PostToolUseFailure', { event: 'PostToolUseFailure', ...b, agentId: 'a1', toolName: 'Bash', toolInput: {} }],
   ])('%s marks the session timeline working', (_name, event) => {
     const s = ev(event, started(), T0 + 5 * MIN);
@@ -439,5 +437,45 @@ describe('task tools feed the task list', () => {
   test('applyCommits sets the count on a running session and ignores others', () => {
     expect(applyCommits(started(), 's1', 3).agents['s1']?.commits).toBe(3);
     expect(applyCommits(EMPTY_HERD, 'nope', 3)).toBe(EMPTY_HERD);
+  });
+
+  describe('real work only', () => {
+    const tool = (toolName: string, toolInput: Record<string, string> = {}): HookEvent => ({ event: 'PreToolUse', ...b, toolName, toolInput });
+    const minute = Math.floor(T0 / 60_000);
+    test('upkeep tools do not mark the minute', () => {
+      const s = run([tool('ArtifactData'), tool('Bash', { command: 'node "/h/herd/1.4.0/scripts/task-state.mjs" s 1 review' })]);
+      expect(s.agents['s1']?.timeline?.working ?? []).toEqual([]);
+      expect(s.agents['s1']?.timeline?.detail ?? []).toEqual([]);
+    });
+    test('a real tool marks the minute with its kind', () => {
+      const s = run([tool('Edit'), tool('Edit'), tool('Bash', { command: 'ls' })]);
+      expect(s.agents['s1']?.timeline?.detail).toEqual([{ minute, kinds: { editing: 2, commands: 1 }, agents: 0 }]);
+    });
+    test('subagent tool use counts agents', () => {
+      const sub = (agentId: string): HookEvent => ({ event: 'SubagentStart', ...b, agentId });
+      const s = run([sub('a'), sub('b'), { ...tool('Read'), agentId: 'a' }, { ...tool('Grep'), agentId: 'b' }]);
+      expect(s.agents['s1']?.timeline?.detail).toEqual([{ minute, kinds: { reading: 2 }, agents: 2 }]);
+    });
+    test('PostToolUse of a task tool no longer marks the minute', () => {
+      const change: TaskChange = { kind: 'native', id: '1', status: 'in_progress', subject: 'A' };
+      const s = run([{ event: 'SessionStart', ...b }, { event: 'PostToolUse', ...b, toolName: 'TaskUpdate', toolInput: {}, taskChange: change }]);
+      expect(s.agents['s1']?.timeline?.working ?? []).toEqual([]);
+      expect(s.agents['s1']?.taskList?.[0]?.state).toBe('running');
+    });
+    test('marks every running or fixing task', () => {
+      const report = (id: string, st: 'running' | 'fixing' | 'pending' | 'done'): HookEvent => ({ event: 'PostToolUse', ...b, toolName: 'x', toolInput: {}, taskChange: { kind: 'report', id, state: st } });
+      const s = run([{ event: 'SessionStart', ...b }, report('1', 'running'), report('2', 'fixing'), report('3', 'pending'), report('4', 'done'), tool('Read')]);
+      const list = s.agents['s1']?.taskList ?? [];
+      const work = (id: string) => list.find((t) => t.id === id)?.work;
+      expect(work('1')).toEqual([[minute, minute]]);
+      expect(work('2')).toEqual([[minute, minute]]);
+      expect(work('3')).toBeUndefined();
+      expect(work('4')).toBeUndefined();
+    });
+    test('prompt marks busy with no kind', () => {
+      const s = ev({ event: 'UserPromptSubmit', ...b });
+      expect(s.agents['s1']?.timeline?.working).toEqual([[minute, minute]]);
+      expect(s.agents['s1']?.timeline?.detail).toEqual([{ minute, kinds: {}, agents: 0 }]);
+    });
   });
 });
