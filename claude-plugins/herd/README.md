@@ -40,11 +40,11 @@ Set the plugin option **Agent pane** to off (in `/config`, or `pluginConfigs.her
 
 Each session card shows the big picture: a task-state bar with done/total, an activity chart (working, waiting, idle per minute, up to 48 bars), KPIs (waited on you, subagents, tokens and a cost estimate, commits on the branch, last task done) and a task list you can open. A chat session with no task list keeps a one-line card with a mini chart. The tokens KPI shows `—` until a source sets it.
 
-Task data comes from `TodoWrite`, or from `TaskCreate` and `TaskUpdate`. Claude Code has those two only with `CLAUDE_CODE_ENABLE_TASKS=1`. The monitor skill also runs `scripts/task-state.mjs <session> <taskId> <state> [note]` at each status change. It is silent and always exits 0.
+Task data comes from `TodoWrite`, or from `TaskCreate` and `TaskUpdate`. Claude Code has those two only with `CLAUDE_CODE_ENABLE_TASKS=1`. The monitor skill runs `scripts/task-state.mjs <session> <taskId> <state> [note]` for the states the native tools lack (`review`, `fixing`, `blocked`, `failed`, `skipped`). It is silent and always exits 0.
 
 ## Watch one job in detail: the monitor skill
 
-The pane is drawn like the agent view in VS Code: By repo or Flat, the order, the needs-you strip, a heading per repository and one line per agent. To follow one long job task by task, ask Claude for a task monitor ("track this plan on a live progress page"). The `herd:monitor` skill then publishes a private claude.ai Artifact page and keeps it current:
+The pane is drawn like the agent view in VS Code: By repo or Flat, the order, the needs-you strip, a heading per repository and one line per agent. To follow one long job task by task, ask Claude for a task monitor ("track this plan on a live progress page"). The `herd:monitor` skill makes the Herd page the monitor: Claude tracks the job with `TaskCreate` and `TaskUpdate`, names tasks `<Group> · <title>` (the page groups on ` · `), and posts one chat line, `▸ Monitor running · open it from the Herd band below`. Open the page from the Herd band. Claude never prints its URL. Ask for the claude.ai page ("also put it on a claude.ai page") and the skill publishes a private claude.ai Artifact page and keeps it current:
 
 - **Every task as a row**, grouped by plan, with its status (pending, running, in review, fixing, blocked, done, skipped), a one-line note such as a commit or a failing test, and when it last changed.
 - **A progress meter** with counts per status, and "Collapse done tasks" (saved per viewer).
@@ -58,7 +58,8 @@ Pick the view that fits:
 | Every session on this machine at a glance, and who needs you | `/herd` pane |
 | How far this session's own tasks are | the status line |
 | All agents in a VS Code editor tab | ⧉, with the Herd extension |
-| One job's tasks in detail, answerable from a browser or your phone | `/herd:monitor`, or ask for a task monitor |
+| One job's tasks in detail | `/herd:monitor`, or ask for a task monitor; the Herd page shows it |
+| The same, on a page you can open from your phone | Ask for the claude.ai page |
 
 Every session has a live Herd page on this machine (`http://localhost:<port>/m/<session>`, or `127.0.0.1` when another program holds `::1` on that port). It shows the session's steps, tasks, subagents, and its ask card. A pending permission prompt shows read-only; the page has no Allow or Deny, so answer it in the terminal or VS Code. Open it from the agent view's **Monitor in browser** (row's Open menu, for running and ended sessions; it starts the Herd service when it is down), from the `/herd` pane's `Monitor: <url>` line, or from the row above the prompt, next to the model and the status line: `◉ Session monitor · <current step> · Open monitor ↗`, or `◉ Task monitor ▰▰▰▱▱ 3/5 tasks · Open monitor ↗` when the session has tasks, with `? waiting for you` only while a question is open. The row stays after Claude's turn ends. When a session also has a claude.ai page from `/herd:monitor`, the pane shows it as `Task page: <url>` and the Herd page links to it.
 

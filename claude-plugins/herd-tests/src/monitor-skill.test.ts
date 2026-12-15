@@ -1,0 +1,35 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from 'vitest';
+
+const skill = readFileSync(new URL('../../herd/skills/monitor/SKILL.md', import.meta.url), 'utf8');
+const CLAUDE_AI_HEADING = '## Only when asked: the claude.ai page';
+
+test('posts the one monitor line', () => {
+  expect(skill).toContain('▸ Monitor running · open it from the Herd band below');
+});
+
+test('names tasks Group · title', () => {
+  expect(skill).toContain('<Group> · <title>');
+});
+
+test('reports only the non-native states, including skipped', () => {
+  expect(skill).toContain('`review`, `fixing`, `blocked`, `failed`, `skipped`');
+});
+
+test('the claude.ai section comes after the Herd section', () => {
+  const herd = skill.indexOf('## The Herd page is the monitor');
+  const claudeAi = skill.indexOf(CLAUDE_AI_HEADING);
+  expect(herd).toBeGreaterThan(-1);
+  expect(claudeAi).toBeGreaterThan(herd);
+});
+
+test('keeps the claude.ai setup under its heading', () => {
+  const rest = skill.slice(skill.indexOf(CLAUDE_AI_HEADING));
+  for (const part of ['monitor-link.mjs', 'assets/monitor.html', 'asks/current', 'tasks/<id>', 'ask card']) {
+    expect(rest).toContain(part);
+  }
+});
+
+test('never carries a Herd page URL', () => {
+  expect(skill).not.toContain('/m/');
+});
