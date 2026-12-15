@@ -35,7 +35,7 @@ The view lives in its own sidebar: click the Herd icon in the activity bar, run 
 
 ### Keys
 
-When the agent view has focus: `j`/`k` move, `Enter` expand, `p` pin, `a` allow, `d` deny, `o` change order, `s` sessions or agents, `g` by repo or flat, `/` filter, `Esc` close the filter. Typing in the filter, and shortcuts with Cmd, Ctrl, or Alt, never trigger these keys. Each key is also a command ("Herd: Agents: …") with no default binding, so you can bind your own keys.
+When the agent view has focus: `j`/`k` move, `Enter` expand, `p` pin, `a` allow, `d` deny, `o` change order, `g` by repo or flat, `/` filter, `Esc` close the filter. Typing in the filter, and shortcuts with Cmd, Ctrl, or Alt, never trigger these keys. Each key is also a command ("Herd: Agents: …") with no default binding, so you can bind your own keys.
 
 ### Open chat
 

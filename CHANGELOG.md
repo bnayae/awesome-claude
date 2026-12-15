@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Extension: the Sessions/Agents toggle is gone; subagents always nest under their session. Breaking: the command `herd.agents.mode` ("Herd: Agents: sessions or agents") and the `s` key are removed; remove any keybinding that uses them. A stored UI state with a `mode` still loads (the value is ignored).
+- Model: `ViewMode`, `ViewOptions.mode`, `ModUi.mode` and `RibbonModel.session` are removed. Callers must stop passing `mode`.
+
 ## Herd 1.3.0 (extension) and Claude plugin 1.3.0
 
 - Claude plugin: a "big picture" session card on the VS Code sidebar, the Herd page and the `/herd` pane. It shows a task-state bar, done/total, an activity chart (working, waiting, idle per minute, up to 48 bars), KPIs (waited on you, subagents, tokens and a cost estimate, commits on the branch, last task done) and a task list with a drill-down. The tool-call count and step lines left the card body. A chat session (no task list) keeps a one-line card with a mini chart.

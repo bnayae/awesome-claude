@@ -44,7 +44,7 @@ Task data comes from `TodoWrite`, or from `TaskCreate` and `TaskUpdate`. Claude 
 
 ## Watch one job in detail: the monitor skill
 
-The pane is drawn like the agent view in VS Code: Sessions or Agents, By repo or Flat, the order, the needs-you strip, a heading per repository and one line per agent. To follow one long job task by task, ask Claude for a task monitor ("track this plan on a live progress page"). The `herd:monitor` skill then publishes a private claude.ai Artifact page and keeps it current:
+The pane is drawn like the agent view in VS Code: By repo or Flat, the order, the needs-you strip, a heading per repository and one line per agent. To follow one long job task by task, ask Claude for a task monitor ("track this plan on a live progress page"). The `herd:monitor` skill then publishes a private claude.ai Artifact page and keeps it current:
 
 - **Every task as a row**, grouped by plan, with its status (pending, running, in review, fixing, blocked, done, skipped), a one-line note such as a commit or a failing test, and when it last changed.
 - **A progress meter** with counts per status, and "Collapse done tasks" (saved per viewer).
