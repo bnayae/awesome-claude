@@ -348,3 +348,22 @@ Owner pick (2026-12-15), verbatim intent: task chart about 72×14 px, at most 24
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run, expect PASS** — page and webview tests, lint, typecheck, build; re-screenshot `page-dark.png` and a collapsed-state PNG.
 - [ ] **Step 5: Commit** — `feat(herd-page): collapsible groups, done fold that folds back, chart times`
+
+### Task 14: Task and group bars take the task's status color (owner request, run after Task 12, before Task 13)
+
+Owner (2026-12-15): in the task activity chart, every bar takes the color of the status the task was in at that time, the same colors the status pills and state bar use.
+
+**Files:**
+- Modify: `packages/model/src/task-list.ts` (state history), `packages/model/src/parse-agent.ts`, `packages/model/src/summary.ts` (`Bar.state?`), `packages/webview-agent-view/src/card.ts` (bar color class)
+- Test: `task-list.test.ts`, `summary.test.ts`, `parse-agent.test.ts`, `card.test.ts`
+
+**Interfaces:**
+- `SessionTask.states?: readonly (readonly [minute: number, state: TaskState])[]` — appended on every state change (one entry per change, capped at `MAX_RUNS`); old data without it falls back to the current state for the whole span.
+- `Bar.state?: TaskState` — on task bars: the task's state for the most minutes of that bar (ties: the later state). On group bars: the most urgent state among the group's tasks that were active (running/review/fixing/blocked) in that bar, urgency `blocked > fixing > review > running`. Session bars leave it unset and stay blue (*Claude's call*: the session chart mixes many tasks).
+- Card: a busy bar with `state` gets class `b-st-<state>` colored like `.st-<state>` (running `var(--run)`, review `var(--review)`, fixing `var(--fixing)`, blocked/failed `var(--red)`, done `var(--green)`, skipped `#484f58`); idle bars stay grey; the waiting strip stays amber under the baseline. Tooltip adds the state label: `HH:MM–HH:MM · In review · busy · editing 2`.
+
+- [ ] **Step 1: Write failing tests** — `state history appends on each change`; `task bar takes its majority state`; `group bar takes the most urgent active state`; `old task without states uses its current state`; `busy task bar renders b-st-review`; `idle bar stays grey`; `tooltip includes state label`.
+- [ ] **Step 2: Run, expect FAIL.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run, expect PASS** — model, webview tests, lint, typecheck, build; re-screenshot `page-dark.png`.
+- [ ] **Step 5: Commit** — `feat(herd): task and group bars take the status color`
