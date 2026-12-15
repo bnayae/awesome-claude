@@ -1194,6 +1194,48 @@ describe('local session page (session monitor)', () => {
   });
 });
 
+describe('claude.ai links across a restart', () => {
+  const URL_ONE = 'https://claude.ai/artifact/one';
+  const monitorOf = async (info: ServiceInfo, id: string): Promise<string | undefined> => {
+    const { message } = waitFor(info, 'view', hasAgent(id));
+    return stateOf(await message).agents[id]?.monitorUrl;
+  };
+  const begin = (info: ServiceInfo, id: string) => post(info, '/hook', { session_id: id, cwd: '/r/api', hook_event_name: 'SessionStart' });
+  test('link saved and re-applied after restart', async () => {
+    const first = await start();
+    await begin(first, 's1');
+    await post(first, '/monitor', { sessionId: 's1', url: URL_ONE });
+    await server?.stop();
+    server = undefined;
+    const second = await start();
+    await begin(second, 's1');
+    await begin(second, 's2');
+    expect(await monitorOf(second, 's1')).toBe(URL_ONE);
+    expect(await monitorOf(second, 's2')).toBeUndefined();
+  });
+  test('an entry older than 30 days is not re-applied', async () => {
+    const first = await start();
+    await begin(first, 's1');
+    await post(first, '/monitor', { sessionId: 's1', url: URL_ONE });
+    await server?.stop();
+    server = undefined;
+    const second = await start({ now: () => Date.now() + 31 * 24 * 60 * 60 * 1000 });
+    await begin(second, 's1');
+    expect(await monitorOf(second, 's1')).toBeUndefined();
+  });
+  test('a newer links file is never overwritten', async () => {
+    const file = path.join(home, 'monitor-links.json');
+    const newer = JSON.stringify({ version: 99, links: {} });
+    writeFileSync(file, newer);
+    const info = await start();
+    await begin(info, 's1');
+    expect((await post(info, '/monitor', { sessionId: 's1', url: URL_ONE })).status).toBe(204);
+    await server?.stop();
+    server = undefined;
+    expect(readFileSync(file, 'utf8')).toBe(newer);
+  });
+});
+
 describe('branch commits on a step change', () => {
   const pre = (command: string) => ({ session_id: 's1', cwd: '/w', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
   const commitsOf = async (info: ServiceInfo): Promise<number | undefined> => {

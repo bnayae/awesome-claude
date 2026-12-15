@@ -5324,13 +5324,41 @@ function parseText(text2) {
   }
 }
 
+// src/monitor-links-store.ts
+var MONITOR_LINKS_VERSION = 1;
+var MIGRATIONS2 = [(data) => data];
+var SPEC2 = { name: "monitor-links.json", version: MONITOR_LINKS_VERSION, migrations: MIGRATIONS2 };
+var MONITOR_LINK_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1e3;
+function freshLinks(links, now) {
+  return Object.fromEntries(
+    Object.entries(links).filter(([, link]) => isMonitorUrl(link.url) && now - link.savedAt <= MONITOR_LINK_MAX_AGE_MS)
+  );
+}
+function loadMonitorLinks(home, now, log) {
+  const { data, writable } = loadVersioned(home, SPEC2, log);
+  const raw = data === null ? void 0 : data["links"];
+  const parsed = {};
+  if (isRecord(raw)) {
+    for (const [sessionId, entry] of Object.entries(raw)) {
+      if (!isRecord(entry)) continue;
+      const url = str(entry, "url");
+      const savedAt = num(entry, "savedAt");
+      if (url !== void 0 && savedAt !== void 0) parsed[sessionId] = { url, savedAt };
+    }
+  }
+  return { links: freshLinks(parsed, now), writable };
+}
+function saveMonitorLinks(home, links) {
+  saveVersioned(home, SPEC2, { links });
+}
+
 // src/history-store.ts
 var HISTORY_VERSION = 1;
-var MIGRATIONS2 = [(data) => data];
-var SPEC2 = { name: "history.json", version: HISTORY_VERSION, migrations: MIGRATIONS2 };
+var MIGRATIONS3 = [(data) => data];
+var SPEC3 = { name: "history.json", version: HISTORY_VERSION, migrations: MIGRATIONS3 };
 var LIMIT = 50;
 function loadHistory(home, log) {
-  const { data, writable } = loadVersioned(home, SPEC2, log);
+  const { data, writable } = loadVersioned(home, SPEC3, log);
   const raw = data === null ? [] : data["history"];
   const history = Array.isArray(raw) ? raw.map(parseAgent).filter((a) => a !== null).slice(0, LIMIT) : [];
   return { history, writable };
@@ -5341,7 +5369,7 @@ function forDisk(agent) {
   return { ...kept, ...taskList === void 0 ? {} : { taskList }, recentSteps: [], activity: [] };
 }
 function saveHistory(home, history) {
-  saveVersioned(home, SPEC2, { history: history.slice(0, LIMIT).map(forDisk) });
+  saveVersioned(home, SPEC3, { history: history.slice(0, LIMIT).map(forDisk) });
 }
 
 // src/page-requests.ts
@@ -5371,26 +5399,26 @@ function createPageRequests() {
 
 // src/stats-store.ts
 var STATS_VERSION = 1;
-var MIGRATIONS3 = [(data) => data];
-var SPEC3 = { name: "stats.json", version: STATS_VERSION, migrations: MIGRATIONS3 };
+var MIGRATIONS4 = [(data) => data];
+var SPEC4 = { name: "stats.json", version: STATS_VERSION, migrations: MIGRATIONS4 };
 function loadStats(home, log) {
-  const { data, writable } = loadVersioned(home, SPEC3, log);
+  const { data, writable } = loadVersioned(home, SPEC4, log);
   return { days: data === null ? {} : parseDays(data["days"]), writable };
 }
 function saveStats(home, days) {
-  saveVersioned(home, SPEC3, { days });
+  saveVersioned(home, SPEC4, { days });
 }
 
 // src/usage-store.ts
 var USAGE_VERSION = 1;
 var USAGE_MIGRATIONS = [(data) => data];
-var SPEC4 = { name: "usage.json", version: USAGE_VERSION, migrations: USAGE_MIGRATIONS };
+var SPEC5 = { name: "usage.json", version: USAGE_VERSION, migrations: USAGE_MIGRATIONS };
 function loadUsage(home, log) {
-  const { data, writable } = loadVersioned(home, SPEC4, log);
+  const { data, writable } = loadVersioned(home, SPEC5, log);
   return { days: data === null ? {} : parseUsageDays(data["days"]), writable };
 }
 function saveUsage(home, days) {
-  saveVersioned(home, SPEC4, { days });
+  saveVersioned(home, SPEC5, { days });
 }
 
 // src/protocol.ts
@@ -5536,6 +5564,26 @@ async function startServer(options) {
   if (storedToday !== void 0) state = { ...state, today: { ...storedToday, day: startDay } };
   const storedHistory = loadHistory(options.home, log);
   state = { ...state, history: storedHistory.history };
+  const storedLinks = loadMonitorLinks(options.home, now(), log);
+  let links = storedLinks.links;
+  const rememberLink = (sessionId, url) => {
+    links = freshLinks({ ...links, [sessionId]: { url, savedAt: now() } }, now());
+    if (!storedLinks.writable) return;
+    try {
+      saveMonitorLinks(options.home, links);
+    } catch (error) {
+      log(`could not write the monitor links file: ${String(error)}`);
+    }
+  };
+  const withStoredLinks = (next) => {
+    let out = next;
+    for (const [sessionId, agent] of Object.entries(next.agents)) {
+      const link = links[sessionId];
+      if (link === void 0 || agent.kind !== "session" || agent.monitorUrl !== void 0) continue;
+      out = applyMonitorLink(out, sessionId, link.url) ?? out;
+    }
+    return out;
+  };
   let historyTimer;
   const writeHistory = () => {
     historyTimer = void 0;
@@ -5641,8 +5689,9 @@ async function startServer(options) {
     setChromeProfile
   });
   const pageAccess = () => ({ port, pageKey, pageAsset: options.pageAsset ?? (() => "// no page bundle") });
-  const update = (next) => {
-    if (next === state) return;
+  const update = (change) => {
+    if (change === state) return;
+    const next = withStoredLinks(change);
     const todayChanged = next.today !== state.today;
     const historyChanged = next.history !== state.history;
     state = next;
@@ -5788,6 +5837,7 @@ async function startServer(options) {
           return;
         }
         update(next);
+        rememberLink(sessionId, url);
         send(res, 204);
         return;
       }

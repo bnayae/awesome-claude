@@ -8,6 +8,7 @@ import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-o
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { pageHostFor, pageTicket, pageUrl, SESSION_ID, type PageHost } from './page-access.js';
 import { createPageClients, pageMessage, pageSocketSession, servePage, type PageAccess } from './page-clients.js';
+import { freshLinks, loadMonitorLinks, saveMonitorLinks, type MonitorLinks } from './monitor-links-store.js';
 import { loadHistory, saveHistory } from './history-store.js';
 import { createPageRequests } from './page-requests.js';
 import { loadStats, saveStats } from './stats-store.js';
@@ -156,6 +157,28 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // The history list survives restarts too (spec 5.1).
   const storedHistory = loadHistory(options.home, log);
   state = { ...state, history: storedHistory.history };
+  // claude.ai page links survive a restart: session id to link, 30 days (spec: links survive restart).
+  const storedLinks = loadMonitorLinks(options.home, now(), log);
+  let links: MonitorLinks = storedLinks.links;
+  const rememberLink = (sessionId: string, url: string): void => {
+    links = freshLinks({ ...links, [sessionId]: { url, savedAt: now() } }, now());
+    if (!storedLinks.writable) return;
+    try {
+      saveMonitorLinks(options.home, links);
+    } catch (error) {
+      log(`could not write the monitor links file: ${String(error)}`);
+    }
+  };
+  /** A session that reports with no page link gets its stored one, through the same apply as a fresh link. */
+  const withStoredLinks = (next: HerdState): HerdState => {
+    let out = next;
+    for (const [sessionId, agent] of Object.entries(next.agents)) {
+      const link = links[sessionId];
+      if (link === undefined || agent.kind !== 'session' || agent.monitorUrl !== undefined) continue;
+      out = applyMonitorLink(out, sessionId, link.url) ?? out;
+    }
+    return out;
+  };
   let historyTimer: ReturnType<typeof setTimeout> | undefined;
   const writeHistory = (): void => {
     historyTimer = undefined;
@@ -274,8 +297,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     setChromeProfile,
   });
   const pageAccess = (): PageAccess => ({ port, pageKey, pageAsset: options.pageAsset ?? (() => '// no page bundle') });
-  const update = (next: HerdState): void => {
-    if (next === state) return;
+  const update = (change: HerdState): void => {
+    if (change === state) return;
+    const next = withStoredLinks(change);
     const todayChanged = next.today !== state.today;
     const historyChanged = next.history !== state.history;
     state = next;
@@ -436,6 +460,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           return;
         }
         update(next);
+        rememberLink(sessionId, url);
         send(res, 204);
         return;
       }
