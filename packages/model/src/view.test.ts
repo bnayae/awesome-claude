@@ -13,7 +13,7 @@ function agent(id: string, over: Partial<Agent> = {}): Agent {
 function herd(agents: Agent[], extra: Partial<HerdState> = {}): HerdState {
   return { ...EMPTY_HERD, agents: Object.fromEntries(agents.map((a) => [a.id, a])), sources: Object.fromEntries(agents.map((a) => [a.id, 'hook' as const])), ...extra };
 }
-const opts = (over: Partial<ViewOptions> = {}): ViewOptions => ({ mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: new Set(), ...over });
+const opts = (over: Partial<ViewOptions> = {}): ViewOptions => ({ grouping: 'flat', order: 'needs', filter: '', pinned: new Set(), ...over });
 const ids = (state: HerdState, o: Partial<ViewOptions> = {}): string[] => buildView(state, opts(o), NOW).groups.flatMap((g) => g.ribbons.map((r) => r.agent.id));
 
 // One agent per state, plus a second running one.
@@ -54,18 +54,13 @@ describe('order', () => {
   });
 });
 
-describe('modes and grouping', () => {
+describe('nesting and grouping', () => {
   const s = herd([agent('s1', { name: 'Fix login' }), agent('s1/a1', { kind: 'subagent', sessionId: 's1', name: 'Explore', agentType: 'Explore' }), agent('s2', { repo: { name: 'web', root: '/r/web' } })]);
-  test('sessions mode nests subagents', () => {
+  test('subagents nest under their session', () => {
     const v = buildView(s, opts(), NOW);
     const s1 = v.groups[0]?.ribbons.find((r) => r.agent.id === 's1');
     expect(s1?.subagents.map((r) => r.agent.id)).toEqual(['s1/a1']);
     expect(ids(s)).not.toContain('s1/a1');
-  });
-  test('agents mode lists subagents with their session', () => {
-    const v = buildView(s, opts({ mode: 'agents' }), NOW);
-    const sub = v.groups[0]?.ribbons.find((r) => r.agent.id === 's1/a1');
-    expect(sub?.session).toBe('Fix login');
   });
   test('by repo groups with counts', () => {
     const v = buildView(s, opts({ grouping: 'repo' }), NOW);
@@ -86,8 +81,8 @@ describe('filter', () => {
   test.each([['login', ['a']], ['WEB', ['b']], ['store', ['c']]])('%s', (q, expected) => {
     expect(ids(s, { filter: q })).toEqual(expected);
   });
-  test('matches session name in agents mode', () => {
-    expect(ids(s, { filter: 'c', mode: 'agents' })).toContain('c/x');
+  test('a subagent matching the filter keeps its session in the list', () => {
+    expect(ids(s, { filter: 'plan' })).toEqual(['c']);
   });
 });
 

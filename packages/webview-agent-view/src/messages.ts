@@ -1,4 +1,4 @@
-import { isHerdState, isRecord, num, str, WINDOWS, type BadgeStats, type ArchivedEntry, type HerdState, type Grouping, type Order, type ViewMode } from '@herd/model';
+import { isHerdState, isRecord, num, str, WINDOWS, type BadgeStats, type ArchivedEntry, type HerdState, type Grouping, type Order } from '@herd/model';
 
 export type PartState = 'missing' | 'disabled' | 'outdated' | 'ready' | 'unknown';
 /** Same shape as `SetupState` in `@herd/claude-cli` (kept here so the webview has no Node imports). */
@@ -10,8 +10,8 @@ export interface SetupState {
   readonly legacy: boolean;
 }
 
-export type KeyAction = 'next' | 'prev' | 'expand' | 'pin' | 'allow' | 'deny' | 'order' | 'mode' | 'grouping' | 'filter' | 'escape';
-const KEY_ACTIONS: Readonly<Record<KeyAction, true>> = { next: true, prev: true, expand: true, pin: true, allow: true, deny: true, order: true, mode: true, grouping: true, filter: true, escape: true };
+export type KeyAction = 'next' | 'prev' | 'expand' | 'pin' | 'allow' | 'deny' | 'order' | 'grouping' | 'filter' | 'escape';
+const KEY_ACTIONS: Readonly<Record<KeyAction, true>> = { next: true, prev: true, expand: true, pin: true, allow: true, deny: true, order: true, grouping: true, filter: true, escape: true };
 function isKeyAction(value: string): value is KeyAction {
   return Object.hasOwn(KEY_ACTIONS, value);
 }
@@ -29,7 +29,6 @@ export const NO_EXTRAS: Extras = { actions: {}, openers: {}, avatars: {}, stats:
 
 /** Header choices and open/pinned ribbons. The host stores them per window (spec 6.3). */
 export interface UiState {
-  readonly mode: ViewMode;
   readonly grouping: Grouping;
   readonly order: Order;
   readonly filter: string;
@@ -42,7 +41,7 @@ export interface UiState {
   readonly archivedOpen: boolean;
 }
 
-export const DEFAULT_UI: UiState = { mode: 'sessions', grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: [], collapsedRepos: [], activeWithin: '24h', archivedOpen: false };
+export const DEFAULT_UI: UiState = { grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: [], collapsedRepos: [], activeWithin: '24h', archivedOpen: false };
 
 export type HostMessage =
   | {
@@ -157,20 +156,20 @@ function strings(value: unknown): string[] | null {
 
 function parseUi(value: unknown): UiState | null {
   if (!isRecord(value)) return null;
-  const mode = str(value, 'mode');
   const grouping = str(value, 'grouping');
   const order = str(value, 'order');
   const filter = str(value, 'filter') ?? '';
   const pinned = strings(value['pinned']);
   const expanded = strings(value['expanded']);
   const collapsedRepos = strings(value['collapsedRepos']);
-  if ((mode !== 'sessions' && mode !== 'agents') || (grouping !== 'repo' && grouping !== 'flat')) return null;
+  if (grouping !== 'repo' && grouping !== 'flat') return null;
   if (order !== 'needs' && order !== 'near' && order !== 'started' && order !== 'active') return null;
   if (pinned === null || expanded === null || collapsedRepos === null) return null;
   // Fields added later are read leniently: a value stored before them keeps its pins and choices.
   const window = str(value, 'activeWithin');
   const activeWithin = window !== undefined && WINDOWS.some((w) => w.id === window) ? window : DEFAULT_UI.activeWithin;
-  return { mode, grouping, order, filter, pinned, expanded, collapsedRepos, activeWithin, archivedOpen: value['archivedOpen'] === true };
+  // A stored `mode` (the old Sessions/Agents toggle) is ignored.
+  return { grouping, order, filter, pinned, expanded, collapsedRepos, activeWithin, archivedOpen: value['archivedOpen'] === true };
 }
 
 /** The host's archived sessions; bad entries are dropped one by one. */

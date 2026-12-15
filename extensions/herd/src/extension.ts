@@ -20,7 +20,6 @@ const KEY_COMMANDS: readonly (readonly [string, KeyAction])[] = [
   ['herd.agents.allow', 'allow'],
   ['herd.agents.deny', 'deny'],
   ['herd.agents.order', 'order'],
-  ['herd.agents.mode', 'mode'],
   ['herd.agents.grouping', 'grouping'],
   ['herd.agents.filter', 'filter'],
   ['herd.agents.escape', 'escape'],

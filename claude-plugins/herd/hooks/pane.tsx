@@ -90,7 +90,6 @@ export function registerPane(on: On, options: PluginOptions): void {
     const snapshot = await read($, snapshotAtom)
     const order = ORDERS.find((o) => o.id === ui.order)?.label ?? ''
     const vscode = await read($, vscodeAtom)
-    const mode = ui.mode ?? 'sessions'
     const grouping = ui.grouping ?? 'repo'
 
     /** One half of a segmented switch, as the tab's `.seg` buttons: the chosen one filled. */
@@ -104,10 +103,6 @@ export function registerPane(on: On, options: PluginOptions): void {
       <Box flexDirection="column">
         <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
           <Text dimColor bold>AGENTS</Text>
-          <Box flexDirection="row">
-            {seg('mode:sessions', 'Sessions', mode === 'sessions', (u) => ({ ...u, mode: 'sessions' }))}
-            {seg('mode:agents', 'Agents', mode === 'agents', (u) => ({ ...u, mode: 'agents' }))}
-          </Box>
           <Box flexDirection="row">
             {seg('group:repo', 'By repo', grouping === 'repo', (u) => ({ ...u, grouping: 'repo' }))}
             {seg('group:flat', 'Flat', grouping === 'flat', (u) => ({ ...u, grouping: 'flat' }))}
@@ -194,7 +189,7 @@ export function registerPane(on: On, options: PluginOptions): void {
               </Button>
             </Box>
             <Box flexGrow={1} flexShrink={1} minWidth={0}>
-              <Text color={NOW_COLOUR} mono wrap="truncate-end">{r.session === undefined ? r.now : `↳ ${r.session} · ${r.now}`}</Text>
+              <Text color={NOW_COLOUR} mono wrap="truncate-end">{r.now}</Text>
             </Box>
             <Text dimColor tabular>{r.elapsed}</Text>
           </Box>

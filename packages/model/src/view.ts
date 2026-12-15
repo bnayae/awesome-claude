@@ -2,7 +2,6 @@ import type { Agent } from './agent.js';
 import type { HerdState } from './herd.js';
 import { DEFAULT_STATE_SETTINGS, deriveState, type AgentState, type StateSettings } from './state.js';
 
-export type ViewMode = 'sessions' | 'agents';
 export type Grouping = 'repo' | 'flat';
 export type Order = 'needs' | 'near' | 'started' | 'active';
 
@@ -14,7 +13,6 @@ export const ORDERS: readonly { readonly id: Order; readonly label: string }[] =
 ];
 
 export interface ViewOptions {
-  readonly mode: ViewMode;
   readonly grouping: Grouping;
   readonly order: Order;
   readonly filter: string;
@@ -83,14 +81,12 @@ export interface RibbonModel {
   readonly agent: Agent;
   readonly state: AgentState;
   readonly avatar: Avatar;
-  /** `↳ <session>` text for subagents in Agents mode. */
-  readonly session?: string;
   /** "What it does now" (spec 6.4). */
   readonly now: string;
   /** Time since the agent started; the only number on the line. */
   readonly elapsed: string;
   readonly pinned: boolean;
-  /** Sessions mode only. */
+  /** A session's subagents; empty on a subagent. */
   readonly subagents: readonly RibbonModel[];
 }
 
@@ -223,12 +219,10 @@ export function buildView(state: HerdState, options: ViewOptions, nowMs: number)
 
   const ribbon = (agent: Agent, subagents: readonly RibbonModel[] = []): RibbonModel => {
     const s = deriveState(agent, nowMs, settings);
-    const session = options.mode === 'agents' && agent.kind === 'subagent' ? sessionName(agent.sessionId) : undefined;
     return {
       agent,
       state: s,
       avatar: avatarFor(agent),
-      ...(session === undefined ? {} : { session }),
       now: nowText(agent, s, nowMs),
       elapsed: formatElapsed((agent.endedAt ?? nowMs) - agent.startedAt),
       pinned: options.pinned.has(agent.id),
@@ -252,14 +246,9 @@ export function buildView(state: HerdState, options: ViewOptions, nowMs: number)
     return latest <= entry.activityAt;
   };
 
-  let ribbons: RibbonModel[];
-  if (options.mode === 'sessions') {
-    ribbons = all
-      .filter((a) => a.kind === 'session')
-      .map((s) => ribbon(s, all.filter((a) => a.kind === 'subagent' && a.sessionId === s.id).map((a) => ribbon(a)).sort(sort)));
-  } else {
-    ribbons = all.map((a) => ribbon(a));
-  }
+  let ribbons: RibbonModel[] = all
+    .filter((a) => a.kind === 'session')
+    .map((s) => ribbon(s, all.filter((a) => a.kind === 'subagent' && a.sessionId === s.id).map((a) => ribbon(a)).sort(sort)));
   ribbons = ribbons.filter((r) => matches(r.agent) || r.subagents.some((sub) => matches(sub.agent))).sort(sort);
   const archived = ribbons.filter((r) => isArchived(r.agent)).sort((a, b) => (archivedEntries[b.agent.sessionId]?.at ?? 0) - (archivedEntries[a.agent.sessionId]?.at ?? 0));
   ribbons = ribbons.filter((r) => !isArchived(r.agent));

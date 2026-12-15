@@ -49,13 +49,11 @@ describe('modView', () => {
     expect(flat.groups[0]?.repo).toBe('');
   });
 
-  test('agents mode lists a subagent as its own ribbon, sessions mode nests it', () => {
+  test('a subagent nests under its session', () => {
     const agents = [agent('s'), agent('sub', { kind: 'subagent', sessionId: 's' })];
     const sessions = modView(snapshot(agents), { order: 'started', expanded: [] }, NOW);
-    const all = modView(snapshot(agents), { order: 'started', expanded: [], mode: 'agents' }, NOW);
-    if ('error' in sessions || 'error' in all) throw new Error('bad view');
+    if ('error' in sessions) throw new Error('bad view');
     expect(sessions.ribbons.map((r) => r.agent.id)).toEqual(['s']);
     expect(sessions.ribbons[0]?.subagents.map((r) => r.agent.id)).toEqual(['sub']);
-    expect(all.ribbons.map((r) => r.agent.id).sort()).toEqual(['s', 'sub']);
   });
 });

@@ -50,7 +50,6 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .rib.s-failed { border-left-color:var(--red); opacity:.7; }
 .l1 { display:flex; gap:6px; align-items:center; min-width:0; cursor:pointer; }
 .name { color:var(--hi); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:40%; }
-.parent { color:var(--dim); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .el { color:var(--dim); font-size:11px; margin-left:auto; white-space:nowrap; padding-left:6px; font-variant-numeric:tabular-nums; }
 .pinm { font-size:10px; }
 .inl { color:#7aa7c7; font-family:var(--mono); font-size:10.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1; }

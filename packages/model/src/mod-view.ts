@@ -1,14 +1,13 @@
 import { isHerdState } from './herd.js';
 import { isRecord, num } from './guards.js';
 import { badgeStats, parseDays, type BadgeStats } from './stats.js';
-import { buildView, type Counts, type GroupModel, type Grouping, type Order, type RibbonModel, type ViewMode } from './view.js';
+import { buildView, type Counts, type GroupModel, type Grouping, type Order, type RibbonModel } from './view.js';
 
 /** The mod's choices, kept by the mod in `$.state`. */
 export interface ModUi {
   readonly order: Order;
   readonly expanded: readonly string[];
   /** As in the agent tab; absent (a value an older mod stored) means sessions. */
-  readonly mode?: ViewMode;
   /** As in the agent tab; absent means by repo. */
   readonly grouping?: Grouping;
 }
@@ -35,7 +34,7 @@ export function modView(snapshot: unknown, ui: ModUi, nowMs: number): ModViewMod
   if (protocol < MIN_PROTOCOL) return { error: 'the running Herd service is too old' };
   const state = snapshot['state'];
   if (!isHerdState(state)) return { error: 'the Herd service sent data this mod cannot read' };
-  const view = buildView(state, { mode: ui.mode ?? 'sessions', grouping: ui.grouping ?? 'repo', order: ui.order, filter: '', pinned: new Set() }, nowMs);
+  const view = buildView(state, { grouping: ui.grouping ?? 'repo', order: ui.order, filter: '', pinned: new Set() }, nowMs);
   const badge = badgeStats(state, parseDays(snapshot['days']), nowMs, 'calendar');
   const c = view.counts;
   const badgeLine = `agents | ${String(c.running)} running | ${String(c.shipped)} shipped${c.failed > 0 ? ` | ${String(c.failed)} ✕` : ''}`;

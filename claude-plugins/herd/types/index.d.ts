@@ -5,7 +5,6 @@ export type HerdModUi = {
   readonly order: 'needs' | 'near' | 'started' | 'active';
   readonly expanded: readonly string[];
   /** As in the agent tab. Optional: a value stored by an older mod has none, and reads as the default. */
-  readonly mode?: 'sessions' | 'agents';
   readonly grouping?: 'repo' | 'flat';
   /** Repository groups folded shut, by repo name. */
   readonly collapsed?: readonly string[];

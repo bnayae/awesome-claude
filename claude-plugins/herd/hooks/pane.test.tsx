@@ -125,7 +125,7 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     await ui.unmount()
   })
 
-  test(`${surface}: the switches set mode and grouping, and a heading folds its repository`, async ($, on) => {
+  test(`${surface}: the grouping switch sets grouping, and a heading folds its repository`, async ($, on) => {
     const writes: Record<string, unknown> = {}
     const store: Record<string, { value: unknown; version: number }> = {
       ui: { value: { shape: 'ui-1', value: { order: 'needs', expanded: [] } }, version: 1 },
@@ -140,10 +140,8 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
       return { value: { isSet: true, version } }
     })
     const ui = await $.ui.mount({ ...PANE, surface })
-    await ui.press({ key: 'mode:agents' })
-    expect(writes['ui']).toMatchObject({ value: { mode: 'agents' } })
     await ui.press({ key: 'group:flat' })
-    expect(writes['ui']).toMatchObject({ value: { mode: 'agents', grouping: 'flat' } })
+    expect(writes['ui']).toMatchObject({ value: { grouping: 'flat' } })
     await ui.press({ key: 'group:repo' })
     await ui.press({ key: 'grp:api' })
     expect(writes['ui']).toMatchObject({ value: { collapsed: ['api'] } })

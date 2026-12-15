@@ -1,7 +1,6 @@
 // Types for the generated herd-view.js (packages/model, bundled for the mod). Hand-kept: only what the
 // mod uses. `modView` checks the data at run time, so a drift here cannot make the mod draw bad data.
 export type Order = 'needs' | 'near' | 'started' | 'active'
-export type ViewMode = 'sessions' | 'agents'
 export type Grouping = 'repo' | 'flat'
 export type Avatar = { readonly kind: 'emoji'; readonly emoji: string } | { readonly kind: 'letter'; readonly letter: string; readonly colour: string }
 export type AgentState = 'running' | 'near' | 'needs-you' | 'quiet' | 'shipped' | 'failed'
@@ -24,11 +23,9 @@ export interface ModRibbon {
   readonly agent: ModAgent
   readonly state: AgentState
   readonly avatar: Avatar
-  /** `↳ <session>` text for subagents in Agents mode. */
-  readonly session?: string
   readonly now: string
   readonly elapsed: string
-  /** Sessions mode only. */
+  /** A session's subagents; empty on a subagent. */
   readonly subagents: readonly ModRibbon[]
 }
 export interface ModGroup {
@@ -46,7 +43,7 @@ export interface ModViewModel {
   readonly badgeLine: string
 }
 export declare const ORDERS: readonly { readonly id: Order; readonly label: string }[]
-export declare function modView(snapshot: unknown, ui: { readonly order: Order; readonly expanded: readonly string[]; readonly mode?: ViewMode; readonly grouping?: Grouping }, nowMs: number): ModViewModel | { readonly error: string }
+export declare function modView(snapshot: unknown, ui: { readonly order: Order; readonly expanded: readonly string[]; readonly grouping?: Grouping }, nowMs: number): ModViewModel | { readonly error: string }
 export interface Agent {
   readonly id: string
   readonly kind: 'session' | 'subagent'

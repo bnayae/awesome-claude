@@ -46,7 +46,7 @@ function click(sel: string): void {
 }
 const text = (sel: string): string => (q(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
-const baseUi = { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded: [], collapsedRepos: [] };
+const baseUi = { grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded: [], collapsedRepos: [] };
 const waiting = agent('w', { question: 'Allow Bash: rm -rf dist?', waitingSince: NOW - 35_000 });
 
 describe('needs-you strip', () => {
@@ -83,11 +83,15 @@ describe('ribbons', () => {
     expect(sent.at(-1)).toMatchObject({ type: 'ui', ui: { expanded: ['a'] } });
   });
 
-  test('a subagent ribbon is unchanged: tool calls and the steps', async () => {
-    await show(stateMsg(herd([agent('s'), agent('s/a', { kind: 'subagent', sessionId: 's', errors: 2 })])), { type: 'ui', ui: { ...baseUi, mode: 'agents', expanded: ['s/a'] } });
-    expect(qa('.rib[data-id="s/a"] .det .ch').map((c) => c.getAttribute('title'))).toEqual(['Branch main', 'Tool calls', 'Errors']);
-    expect(qa('.rib[data-id="s/a"] .det .tl div').map((d) => d.textContent)).toEqual(['Read: a.ts', 'Edit: a.ts']);
-    expect(qa('.rib[data-id="s/a"] .sub, .rib[data-id="s/a"] .ol, .rib[data-id="s/a"] .pill')).toHaveLength(0);
+  test('no Sessions/Agents segment is rendered, and the s key does nothing', async () => {
+    await show(stateMsg(herd([agent('s')])));
+    expect(qa('.vh .seg button').map((b) => b.textContent)).toEqual(['By repo', 'Flat']);
+    const before = sent.length;
+    const e = new KeyboardEvent('keydown', { key: 's', bubbles: true, cancelable: true });
+    view.dispatchEvent(e);
+    await view.updateComplete;
+    expect(e.defaultPrevented).toBe(false);
+    expect(sent).toHaveLength(before);
   });
 
   test('nothing reported, nothing drawn: no zero chips, no empty sparkline, no labels', async () => {
@@ -235,7 +239,7 @@ describe('review fixes', () => {
     try {
       const start = Math.floor((NOW - 60_000) / 60_000);
       const c = agent('c', { taskList: [{ id: '1', state: 'done', since: NOW, doneAt: NOW, reviewRounds: 0 }, { id: '2', state: 'running', since: NOW, reviewRounds: 0 }], timeline: { working: [[start, start]], waiting: [] } });
-      await show(stateMsg(herd([agent('a', { tasks: { done: 1, total: 4 } }), c], { today: { day: 'd', shipped: 12, failed: 0, agentMs: 0 } })), { type: 'ui', ui: { mode: 'sessions', grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: ['a', 'c'], collapsedRepos: [] } });
+      await show(stateMsg(herd([agent('a', { tasks: { done: 1, total: 4 } }), c], { today: { day: 'd', shipped: 12, failed: 0, agentMs: 0 } })), { type: 'ui', ui: { grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: ['a', 'c'], collapsedRepos: [] } });
     } finally {
       Element.prototype.setAttribute = original;
       CSSStyleDeclaration.prototype.setProperty = originalSet;
@@ -265,7 +269,7 @@ describe('review fixes', () => {
   });
 
   test('Allow and Deny show only in the strip, next to the full request', async () => {
-    await show(stateMsg(herd([waiting]), { answerFromView: true }), permission, { type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded: ['w'], collapsedRepos: [] } });
+    await show(stateMsg(herd([waiting]), { answerFromView: true }), permission, { type: 'ui', ui: { grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded: ['w'], collapsedRepos: [] } });
     expect(qa('.rib [data-act=allow]')).toHaveLength(0);
     expect(qa('.strip [data-act=allow]')).toHaveLength(1);
   });
@@ -298,13 +302,6 @@ describe('Open ▾ menu', () => {
     const mon = q('.menu [data-mi=monitor]');
     expect(mon instanceof HTMLButtonElement && mon.disabled).toBe(false);
     expect(mon?.getAttribute('title')).toBe('Monitor in browser');
-  });
-  test('Monitor is enabled for a subagent row', async () => {
-    await show(stateMsg(herd([agent('m'), agent('m:sub', { kind: 'subagent', sessionId: 'm' })]), { extras: extras('m:sub') }), { type: 'ui', ui: { ...baseUi, mode: 'agents' } });
-    click('.rib[data-id="m:sub"] [data-act=menu]');
-    await view.updateComplete;
-    const mon = q('.menu [data-mi=monitor]');
-    expect(mon instanceof HTMLButtonElement && mon.disabled).toBe(false);
   });
   test('Monitor stays enabled while the service is not connected: the host starts it', async () => {
     await show(stateMsg(herd([agent('m')]), { extras: extras('m'), connected: false }));
@@ -349,10 +346,6 @@ describe('archive', () => {
     const b = q('.rib[data-id="s"] [data-act=archive]');
     expect(b?.textContent.trim()).toBe('');
     expect(b?.getAttribute('title')).toBe('Archive · keeps it under Archived');
-  });
-  test('subagent rows offer no Archive (it archives a session)', async () => {
-    await show(stateMsg(herd([agent('s'), agent('s/a', { kind: 'subagent', sessionId: 's' })])), { type: 'ui', ui: { ...baseUi, mode: 'agents' } });
-    expect(qa('.rib[data-id="s/a"] [data-act=archive]')).toHaveLength(0);
   });
   test('archived sessions leave the list for a collapsed Archived (n) group with Restore', async () => {
     const archived = { s: { at: NOW - 3_600_000, activityAt: NOW - 1_000 } };
@@ -505,10 +498,10 @@ describe('session card', () => {
     expect(text('.rib[data-id="c"] .l1 .inl')).toBe('Edit: a.ts');
   });
 
-  test('Subagents counts the running subagents of the session, in Agents mode too', async () => {
+  test('Subagents counts the running subagents of the session', async () => {
     const sub = agent('c/x', { kind: 'subagent', sessionId: 'c', startedAt: T - MIN, lastStepAt: T - 1_000 });
     const other = agent('d/x', { kind: 'subagent', sessionId: 'd', startedAt: T - MIN, lastStepAt: T - 1_000 });
-    await show(at(herd([card(), sub, other])), { type: 'ui', ui: { ...baseUi, mode: 'agents', expanded: ['c'] } });
+    await show(at(herd([card(), sub, other])), { type: 'ui', ui: { ...baseUi, expanded: ['c'] } });
     expect(qa('.rib[data-id="c"] .kpis .v')[1]?.textContent).toBe('1');
   });
 });

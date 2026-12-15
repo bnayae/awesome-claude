@@ -242,7 +242,7 @@ export class AgentView extends LitElement {
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.target instanceof HTMLButtonElement && (event.key === 'Enter' || event.key === ' ')) return;
-    const map: Readonly<Record<string, KeyAction>> = { j: 'next', k: 'prev', Enter: 'expand', p: 'pin', a: 'allow', d: 'deny', o: 'order', s: 'mode', g: 'grouping', '/': 'filter', Escape: 'escape' };
+    const map: Readonly<Record<string, KeyAction>> = { j: 'next', k: 'prev', Enter: 'expand', p: 'pin', a: 'allow', d: 'deny', o: 'order', g: 'grouping', '/': 'filter', Escape: 'escape' };
     const action = map[event.key];
     if (action === undefined) return;
     event.preventDefault();
@@ -275,9 +275,6 @@ export class AgentView extends LitElement {
       }
       case 'order':
         this.cycleOrder();
-        break;
-      case 'mode':
-        this.setUi({ ...this.ui, mode: this.ui.mode === 'sessions' ? 'agents' : 'sessions' });
         break;
       case 'grouping':
         this.setUi({ ...this.ui, grouping: this.ui.grouping === 'repo' ? 'flat' : 'repo' });
@@ -345,9 +342,6 @@ export class AgentView extends LitElement {
       html`<button class=${on ? 'on' : ''} @click=${act}>${label}</button>`;
     return html`<div class="vh">
       <span class="title">Agents</span>
-      <span class="seg"
-        >${seg(this.ui.mode === 'sessions', 'Sessions', () => { this.setUi({ ...this.ui, mode: 'sessions' }); })}${seg(this.ui.mode === 'agents', 'Agents', () => { this.setUi({ ...this.ui, mode: 'agents' }); })}</span
-      >
       <span class="seg"
         >${seg(this.ui.grouping === 'repo', 'By repo', () => { this.setUi({ ...this.ui, grouping: 'repo' }); })}${seg(this.ui.grouping === 'flat', 'Flat', () => { this.setUi({ ...this.ui, grouping: 'flat' }); })}</span
       >
@@ -496,7 +490,7 @@ export class AgentView extends LitElement {
     return html`<div class="rib s-${r.state} ${session ? 'hcard' : ''} ${this.focusId === id ? 'focus' : ''}" data-id=${id}>
       <div class="l1" @click=${() => { this.focusId = id; this.setUi({ ...this.ui, expanded: this.toggle(this.ui.expanded, id) }); }}>
         ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
-        ${r.session === undefined ? nothing : html`<span class="parent">↳ ${r.session}</span>`} ${r.pinned ? html`<span class="pinm" title="Pinned: stays open">📌</span>` : nothing}
+        ${r.pinned ? html`<span class="pinm" title="Pinned: stays open">📌</span>` : nothing}
         <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${r.now}>${r.now}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}${summary !== null && !hasTasks ? activityChart(summary, 'mini') : nothing}<span class="el">${r.elapsed}</span>
         ${this.rowActions(r)}
       </div>
@@ -506,7 +500,7 @@ export class AgentView extends LitElement {
     </div>`;
   }
 
-  /** The session's summary; Subagents counts its running subagents from the herd state, in either mode. */
+  /** The session's summary; Subagents counts its running subagents from the herd state, . */
   private summaryOf(r: RibbonModel): SessionSummary | null {
     const subagents = Object.values(this.herd?.agents ?? {}).filter((a) => a.kind === 'subagent' && a.sessionId === r.agent.sessionId && a.endedAt === undefined);
     return sessionSummary(r.agent, subagents, this.nowMs);
@@ -589,7 +583,7 @@ export class AgentView extends LitElement {
         ? html`<span class="spark" title="tool calls per second, last 30 s">${activity.map((v) => html`<i ${cssom({ height: `${String(v > 0 ? 3 + v * 3 : 1)}px` })}></i>`)}</span>`
         : nothing,
     ].filter((c) => c !== nothing);
-    const subagents = this.ui.mode === 'sessions' ? r.subagents : [];
+    const subagents = r.subagents;
     if (chips.length === 0 && steps.length === 0 && subagents.length === 0 && summary === null) return html`<div class="det"><span class="dim">Nothing reported yet.</span></div>`;
     return html`<div class="det">
       ${chips.length === 0 ? nothing : html`<div class="chips">${chips}</div>`}

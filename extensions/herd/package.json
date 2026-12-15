@@ -142,11 +142,6 @@
         "category": "Herd"
       },
       {
-        "command": "herd.agents.mode",
-        "title": "Agents: sessions or agents",
-        "category": "Herd"
-      },
-      {
         "command": "herd.agents.grouping",
         "title": "Agents: by repo or flat",
         "category": "Herd"

@@ -28,7 +28,7 @@ afterEach(() => {
 
 async function show(b: BadgeStats | null, extras: Extras = { ...none, stats: builtinStats }, expanded: string[] = []): Promise<void> {
   view.receive({ type: 'state', state: { ...EMPTY_HERD, agents: { a1 } }, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], legacyCommands: [], quietAfterMs: 25_000, badge: b, extras });
-  view.receive({ type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded, collapsedRepos: [] } });
+  view.receive({ type: 'ui', ui: { grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded, collapsedRepos: [] } });
   await view.updateComplete;
 }
 const text = (sel: string): string => (view.querySelector(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -130,7 +130,7 @@ describe('built-in actions through the registry (follow-up)', () => {
 
   test('Pin says Unpin on hover when pinned', async () => {
     view.receive({ type: 'state', state: { ...EMPTY_HERD, agents: { a1 } }, setup: null, connected: true, answerFromView: false, nowMs: NOW, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], legacyCommands: [], quietAfterMs: 25_000, badge, extras: { ...none, actions } });
-    view.receive({ type: 'ui', ui: { mode: 'sessions', grouping: 'flat', order: 'needs', filter: '', pinned: ['a1'], expanded: [], collapsedRepos: [] } });
+    view.receive({ type: 'ui', ui: { grouping: 'flat', order: 'needs', filter: '', pinned: ['a1'], expanded: [], collapsedRepos: [] } });
     await view.updateComplete;
     expect(view.querySelector('[data-act=pin]')?.getAttribute('title')).toBe('Unpin (p)');
   });

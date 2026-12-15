@@ -42,7 +42,7 @@ export class HerdStatusBar implements vscode.Disposable {
       this.visible = [];
       return;
     }
-    const counts = buildView(state, { mode: 'agents', grouping: 'flat', order: 'needs', filter: '', pinned: new Set(), settings: this.settings(), archived: this.archived() }, Date.now()).counts;
+    const counts = buildView(state, { grouping: 'flat', order: 'needs', filter: '', pinned: new Set(), settings: this.settings(), archived: this.archived() }, Date.now()).counts;
     this.running.text = `✻ ${String(counts.running)} running`;
     this.running.show();
     this.needsYou.text = `? ${String(counts.needsYou)} needs you`;
