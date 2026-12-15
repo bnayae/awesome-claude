@@ -388,3 +388,23 @@ Owner picks (2026-12-15, summary playground), verbatim values:
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run, expect PASS** — page and webview tests, lint, typecheck, build; re-screenshot `page-dark.png`, `page-collapsed.png` and `page-narrow.png`.
 - [ ] **Step 5: Commit** — `feat(herd-page): quieter charts, summary chart on the progress bar line`
+
+### Task 16: Narrow Herd page layout (owner request, run after Task 15)
+
+Owner request (2026-12-15): fix the Herd page at narrow widths. At 560 px the task table is wider than the screen (the Updated column is cut off) and the cost stat is cut short (`4.1 M · ≈ $…`).
+
+**Files:**
+- Modify: `packages/webview-session-page/src/page.ts`, `packages/webview-session-page/src/styles.ts`
+- Test: `packages/webview-session-page/src/page.test.ts`
+
+**Exact behavior (below 600 px):**
+- Task table fits the width with no horizontal scroll: columns are Task, What, Status. The Note shows as a dim second line under the title (with the task chart). Updated is hidden in the row and shown in the row drill.
+- Long titles wrap; the task chart and times stay under the title.
+- Stats row: 3 columns, then wraps. Values wrap instead of being cut (no `text-overflow: ellipsis`).
+- 600 px and wider: unchanged.
+
+- [ ] **Step 1: Write failing tests** — `narrow table has Task, What and Status columns only`; `narrow row shows the note under the title`; `narrow drill shows the updated time`; `stats values are never truncated`.
+- [ ] **Step 2: Run, expect FAIL.**
+- [ ] **Step 3: Implement** (container or media query on the page host; match the existing breakpoint style).
+- [ ] **Step 4: Run, expect PASS** — page tests, lint, typecheck, build; re-screenshot `page-narrow.png` (560 px) and `page-dark.png` (1200 px, unchanged).
+- [ ] **Step 5: Commit** — `fix(herd-page): narrow layout fits the table and stats`
