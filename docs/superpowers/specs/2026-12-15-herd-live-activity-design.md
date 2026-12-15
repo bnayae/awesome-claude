@@ -160,8 +160,10 @@ and a repeatable demo session to review the UI against, without spending many to
   still accepts every state; no validation change.
 - **`/herd` pane.** Waiting no longer adds to bar height (`summary.ts` `barHeight`). The one-row text
   chart gets no strip.
-- **Per-task chart axis.** Lined up with the session chart's time axis, so parallel tasks show when
-  each was busy. Each task stores the minute runs it was working; no extra start/end fields.
+- **Per-task chart axis** (owner, 2026-12-15, replaces the earlier call): each task chart spans the task's
+  own active time, from when it first left pending until it ended (done, failed, skipped, cancelled), or
+  until now while open. Pending tasks show no chart. A group chart spans its first task's start to its
+  last task's end (or now while any is open). At most 24 bars in a task or group chart.
 - **Stored UI state.** The loader ignores an old `mode` field instead of rejecting the state
   (`messages.ts`).
 

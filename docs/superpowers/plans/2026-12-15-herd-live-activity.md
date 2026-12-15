@@ -307,3 +307,21 @@ test('each row and group header has a task chart');
 - [ ] **Step 3:** Run `pnpm check`. Expected: lint, typecheck, build, vitest and extension tests all pass. Paste the summary lines.
 - [ ] **Step 4: Commit** — `chore(herd): release 1.4.0`
 - [ ] **Step 5 (after merge and install, owner-run):** the running service is not replaced on update (protocol stays 3). Stop it with POST `/shutdown` so the 1.4.0 service starts.
+
+### Task 12: Task and group charts span their own active time (owner change, run after Task 5)
+
+**Files:**
+- Modify: `packages/model/src/task-list.ts` (`startedAt?`, `endedAt?` on `SessionTask`, set in `moveTo`), `packages/model/src/parse-agent.ts`, `packages/model/src/summary.ts` (`taskBars`, group bars), `packages/webview-agent-view/src/card.ts` (task chart renders nothing for a pending task)
+- Test: `task-list.test.ts`, `summary.test.ts`, `parse-agent.test.ts`, `card.test.ts`, `page.test.ts`
+
+**Interfaces:**
+- `SessionTask.startedAt?: number` — set the first time the task leaves `pending`; never moved later. `SessionTask.endedAt?: number` — set when the task reaches `done` (incl. skipped) or `failed`; cleared when it reopens (review/fixing/running again).
+- `taskBars(task, s)`: span `[minuteOf(startedAt), minuteOf(endedAt ?? s.end)]`; bar size from `barMinutesFor(span)` with at most 24 bars; returns `[]` when `startedAt` is unset (pending, or old data without it — old data falls back to its `work` runs' first and last minute when present).
+- `TaskGroup.bars`: span from the earliest task `startedAt` to the latest `endedAt`, or now while any task in the group is open; union of its tasks' `work`; at most 24 bars.
+- A task chart with no bars renders nothing (no empty line).
+
+- [ ] **Step 1: Write failing tests** — `startedAt set once on first leaving pending`; `endedAt set on done/failed/skipped and cleared on reopen`; `task bars span start to end`; `open task spans to now`; `pending task has no bars and no chart`; `group bars span first start to last end`; `at most 24 bars`; `old task without startedAt uses its work runs`.
+- [ ] **Step 2: Run, expect FAIL.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run, expect PASS** — model, webview-agent-view, webview-session-page tests, lint, typecheck, build; re-screenshot the page (`page-dark.png`).
+- [ ] **Step 5: Commit** — `feat(herd): task and group charts span their own active time`
