@@ -710,7 +710,7 @@ describe('layout', () => {
       expect(PAGE_STYLES).toMatch(/\.prow\s*\{[^}]*gap:8px 18px/);
       expect(PAGE_STYLES).toMatch(/\.prow \.sbar\s*\{[^}]*flex:1/);
       expect(PAGE_STYLES).toMatch(/\.achart\.summary \.bars\s*\{ width:150px; height:15px/);
-      expect(PAGE_STYLES).toMatch(/@media \(max-width: 599px\)[^}]*\.achart\.summary \{ flex:1 1 100%/);
+      expect(PAGE_STYLES).not.toMatch(/\.achart\.summary \{ flex:1 1 100%/);
       expect(qa('.card.summary > *').map((e) => e.className.split(' ')[0])).toEqual(['srow', 'prow', 'legend', 'kpis']);
     });
 
@@ -745,5 +745,63 @@ describe('layout', () => {
     await show(page({ session: { ...grouped(), question: 'Allow Bash?' } }));
     const order = qa('.card.summary, .q, section.group').map((e) => (e.matches('.card.summary') ? 'summary' : e.matches('.q') ? 'q' : 'group'));
     expect(order).toEqual(['summary', 'q', 'group', 'group']);
+  });
+  describe('narrow layout (below 600px)', () => {
+    const narrow = (): string => [...PAGE_STYLES.matchAll(/@media \(max-width: 599px\) \{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? '').join('\n');
+    const rows = (): SessionTask[] => [
+      row('1', 'Write tests', 'blocked', { note: 'old note', blockedReason: 'lint gate red' }),
+      row('2', 'Ship it', 'running', { note: 'halfway' }),
+      row('3', 'No note', 'pending'),
+    ];
+
+    test('narrow table has Task, What and Status columns only', () => {
+      expect(narrow()).toMatch(/th:nth-child\(4\), th:nth-child\(5\), td\.note, td\.when\s*\{ display:none; \}/);
+      expect(narrow()).toMatch(/table\s*\{ min-width:0; \}/);
+      expect(narrow()).toMatch(/\.wt\s*\{[^}]*flex:1 1 100%/);
+    });
+
+    test('narrow row shows the note under the title', async () => {
+      await show(page({ session: withTasks(rows()) }));
+      const cell = (id: string): Element | null => q(`tr.task[data-task="${id}"] td.what`);
+      expect([...(cell('1')?.children ?? [])].map((c) => c.className.split(' ')[0])).toEqual(['wbox', 'nline']);
+      expect(flat(cell('1')?.querySelector('.nline'))).toBe('lint gate red');
+      expect(flat(cell('2')?.querySelector('.nline'))).toBe('halfway');
+      expect(cell('3')?.querySelector('.nline')).toBeNull();
+      expect(PAGE_STYLES).toMatch(/\.nline\s*\{ display:none; \}/);
+      expect(narrow()).toMatch(/\.nline\s*\{[^}]*display:block[^}]*color:var\(--dim\)/);
+    });
+
+    test('narrow drill shows the updated time', async () => {
+      const at = new Date(2026, 11, 15, 15, 4).getTime();
+      await show(page({ session: withTasks([row('1', 'Write tests', 'running', { since: at })]) }));
+      expect(q('.drow')).toBeNull();
+      (q('tr.task') as HTMLElement).click();
+      await el.updateComplete;
+      expect(flat(q('.drow .dwhen'))).toBe('Updated Dec 15, 3:04 PM');
+      expect(PAGE_STYLES).toMatch(/\.dwhen\s*\{ display:none; \}/);
+      expect(narrow()).toMatch(/\.dwhen\s*\{[^}]*display:block/);
+    });
+
+    test('stats values are never truncated', () => {
+      const rules = [...PAGE_STYLES.matchAll(/\.hcard \.kpis \.v\s*\{([^}]*)\}/g)].map((m) => m[1] ?? '').filter((r) => r.includes('white-space'));
+      const last = rules[rules.length - 1] ?? '';
+      expect(last).toMatch(/white-space:normal/);
+      expect(last).toMatch(/text-overflow:clip/);
+      expect(last).not.toMatch(/ellipsis|nowrap/);
+    });
+
+    test('narrow summary chart stays on the progress row', () => {
+      expect(PAGE_STYLES).not.toMatch(/\.achart\.summary \{ flex:1 1 100%/);
+      expect(narrow()).not.toMatch(/achart\.summary/);
+      expect(PAGE_STYLES).toMatch(/\.prow\s*\{[^}]*flex-wrap:nowrap/);
+      expect(PAGE_STYLES).toMatch(/\.prow \.sbar\s*\{[^}]*flex:1; min-width:60px/);
+      expect(PAGE_STYLES).toMatch(/\.achart\.summary \.bars\s*\{ width:150px; height:15px/);
+    });
+
+    test('narrow stat values are 13px', () => {
+      expect(narrow()).toMatch(/\.hcard \.kpis\s*\{ grid-template-columns:repeat\(3, minmax\(0, 1fr\)\); \}/);
+      expect(narrow()).toMatch(/\.hcard \.kpis \.v\s*\{ font-size:13px; \}/);
+      expect(narrow()).toMatch(/\.hcard \.kpis \.k\s*\{ font-size:11px; \}/);
+    });
   });
 });

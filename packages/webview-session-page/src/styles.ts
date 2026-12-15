@@ -73,13 +73,12 @@ ${CARD_STYLES}
 .count { font-size:1.1rem; color:var(--hi); font-variant-numeric:tabular-nums; }
 .count big { font-size:1.6rem; font-weight:600; }
 .hcard .summary .sbar { height:7px; border-radius:999px; }
-/* One line: the progress bar takes the free width, the session chart sits after it. Under 600px the chart wraps below, full width. */
-.prow { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px 18px; }
-.hcard .prow .sbar { flex:1; margin-bottom:3px; }
+/* One line at every width: the progress bar takes the free width (and shrinks to 60px), the session chart sits after it. */
+.prow { display:flex; flex-wrap:nowrap; align-items:flex-end; gap:8px 18px; }
+.hcard .prow .sbar { flex:1; min-width:60px; margin-bottom:3px; }
 .hcard .achart.summary { flex:none; width:150px; }
 .hcard .achart.summary .bars { width:150px; height:15px; }
 .hcard .achart.summary .bars > .bs { flex:1; min-width:1px; }
-@media (max-width: 599px) { .hcard .achart.summary { flex:1 1 100%; width:100%; } .hcard .achart.summary .bars { width:100%; } }
 .legend { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:13px; color:var(--dim); }
 .legend .sw { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; vertical-align:-1px; background:currentColor; }
 .toggle { font-size:13px; padding:4px 10px; border-radius:999px; border:1px solid var(--line); background:transparent; color:var(--hi); }
@@ -121,6 +120,8 @@ td.id { font-family:var(--mono); font-size:13px; color:var(--dim); white-space:n
 td.what { color:var(--hi); }
 .wbox { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-width:0; }
 .wt { flex:0 1 auto; min-width:0; overflow-wrap:anywhere; }
+.nline { display:none; }
+.dwhen { display:none; }
 td.note { color:var(--dim); font-size:13px; overflow-wrap:anywhere; }
 td.when { font-family:var(--mono); font-size:12px; color:var(--dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
 .spill { display:inline-block; font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; border:1px solid currentColor; white-space:nowrap; }
@@ -131,4 +132,18 @@ tr.dfold td { padding:0; }
 /* The page is wide: the KPI grid is one row of five (one column per KPI cell). Below 300px the card's own 2 columns apply. */
 @container (min-width: 300px) { .hcard .kpis { grid-template-columns:repeat(5, minmax(0, 1fr)); } }
 .hcard .ol { margin:6px 0 0; }
+/* Stat values wrap instead of being cut (this page only; the sidebar card keeps its ellipsis). */
+.hcard .kpis .v { white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; }
+/* Narrow: the table fits the width (Task, What, Status). The note moves under the title, Updated moves into the row drill. Stats take 3 columns and smaller type. */
+@media (max-width: 599px) {
+  table { min-width:0; }
+  th:nth-child(4), th:nth-child(5), td.note, td.when { display:none; }
+  th:nth-child(1) { width:2.75rem; } th:nth-child(3) { width:6rem; }
+  .wt { flex:1 1 100%; }
+  .nline { display:block; color:var(--dim); font-size:13px; font-weight:400; overflow-wrap:anywhere; margin-top:2px; }
+  .dwhen { display:block; }
+  .hcard .kpis { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+  .hcard .kpis .v { font-size:13px; }
+  .hcard .kpis .k { font-size:11px; }
+}
 `;

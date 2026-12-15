@@ -299,12 +299,12 @@ export class SessionPage extends LitElement {
     const note = t.state === 'blocked' ? (t.blockedReason ?? t.note) : t.note;
     return html`<tr class="task ${open ? 'sel' : ''}" data-task=${t.id} role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} @click=${() => { this.toggleTask(t.id); }} @keydown=${onKey}>
         <td class="id">#${t.id}</td>
-        <td class="what"><div class="wbox"><span class="wt" title=${title}>${title}</span>${activityChart(s, 'task', { bars, dots: false, ...taskTimes(t, bars, nowMs) })}</div></td>
+        <td class="what"><div class="wbox"><span class="wt" title=${title}>${title}</span>${activityChart(s, 'task', { bars, dots: false, ...taskTimes(t, bars, nowMs) })}</div>${note ? html`<div class="nline">${note}</div>` : nothing}</td>
         <td><span class="spill st-${t.state}">${TASK_LABEL[t.state]}</span></td>
         <td class="note">${note ?? ''}</td>
         <td class="when">${updatedText(t.since)}</td>
       </tr>
-      ${open ? html`<tr class="drow"><td colspan=${COLUMNS}>${taskDrill(t, nowMs)}</td></tr>` : nothing}`;
+      ${open ? html`<tr class="drow"><td colspan=${COLUMNS}>${taskDrill(t, nowMs)}<div class="dwhen">Updated ${updatedText(t.since)}</div></td></tr>` : nothing}`;
   }
 
   private subagent(s: Agent): TemplateResult {
