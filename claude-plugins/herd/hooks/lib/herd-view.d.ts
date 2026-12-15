@@ -49,7 +49,9 @@ export interface Agent {
   readonly kind: 'session' | 'subagent'
   readonly sessionId: string
 }
-export type TaskState = 'done' | 'running' | 'review' | 'fixing' | 'blocked' | 'failed' | 'pending'
+export type TaskState = 'done' | 'skipped' | 'running' | 'review' | 'fixing' | 'blocked' | 'failed' | 'pending'
+export declare const TASK_STATES: readonly TaskState[]
+export declare function isFinished(state: TaskState): boolean
 export interface SessionTask {
   readonly id: string
   readonly subject?: string

@@ -1,0 +1,32 @@
+// Opens an address in the system browser. The band's link would open inside the VS Code chat panel,
+// so its button runs the platform's opener instead. Nothing runs without a press.
+import type { EngineInterface } from 'claude-code'
+
+const LIMIT_MS = 3_000
+
+export type Platform = 'darwin' | 'win32' | 'linux'
+
+/** The command that opens `url` in the default browser of `platform`. */
+export function browserCommand(platform: Platform, url: string): readonly string[] {
+  if (platform === 'darwin') return ['open', url]
+  if (platform === 'win32') return ['cmd', '/c', 'start', '""', url]
+  return ['xdg-open', url]
+}
+
+/**
+ * The engine has no platform field and a mod has no `process`, so ask the machine: `uname` answers on
+ * macOS and Linux. When it cannot run, it is Windows if the OS variable says so.
+ */
+async function platformOf($: EngineInterface): Promise<Platform> {
+  const uname = await $.process.run(['uname', '-s'], { timeoutMs: LIMIT_MS }).catch(() => null)
+  if (uname !== null && uname.exitCode === 0) return uname.stdout.trim() === 'Darwin' ? 'darwin' : 'linux'
+  const os = await $.env.get('OS').catch(() => undefined)
+  return os === 'Windows_NT' ? 'win32' : 'linux'
+}
+
+export async function openInBrowser($: EngineInterface, url: string): Promise<void> {
+  const result = await $.process.run([...browserCommand(await platformOf($), url)], { timeoutMs: LIMIT_MS }).catch(() => null)
+  if (result === null || result.exitCode !== 0) {
+    $.ui.toast(`Could not open the browser: ${result?.stderr.trim() || 'no answer'}`)
+  }
+}

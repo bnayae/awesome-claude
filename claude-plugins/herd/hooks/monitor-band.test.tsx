@@ -1,5 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
+import { browserCommand } from './browser'
+import type { TaskState } from './lib/herd-view.js'
+import { bandCells } from './monitor-band'
+
 const BAND = {
   plugin: 'herd',
   component: 'AbovePrompt',
@@ -17,43 +21,68 @@ function stateFrom(values: Record<string, unknown>) {
   return (_: unknown, e: { key: string }) => ({ value: { value: values[e.key], version: e.key in values ? 1 : 0 } })
 }
 
-// Every surface makes a link of it: Desktop and VS Code draw http://localhost as a link.
-function expectPageLink(link: { props: { href?: unknown } } | undefined | null) {
-  expect(link?.props.href).toBe(PAGE)
+const OKRUN = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+type Mounted = {
+  findAll(q: { type: string; text?: string }): Promise<readonly { props: { color?: unknown } }[]>
+  find(q: { type: string; key?: string }): Promise<unknown>; press(q: { key: string }): Promise<unknown> }
+type OnFn = (name: 'process.run', handler: (_: unknown, e: { argv: readonly string[] }) => { value: typeof OKRUN }) => void
+
+const UNAME = { ...OKRUN, stdout: 'Darwin\n' }
+
+/** Records every command the band runs, except the `uname` that finds the platform. Register before mounting. */
+function recordRuns(on: OnFn): (readonly string[])[] {
+  const runs: (readonly string[])[] = []
+  on('process.run', (_, e) => {
+    if (e.argv[0] === 'uname') return { value: UNAME }
+    runs.push(e.argv)
+    return { value: OKRUN }
+  })
+  return runs
 }
 
-test('the 127.0.0.1 fallback page still gets a band link', async ($, on) => {
+const colorsOf = async (ui: Mounted, glyph: string) => (await ui.findAll({ type: 'Text', text: glyph })).map((t) => t.props.color)
+
+/** The band's button opens `url` in the system browser, not as an in-panel link. */
+async function expectOpens(ui: Mounted, runs: (readonly string[])[], url: string) {
+  expect(await ui.find({ type: 'Link' })).toBeFalsy()
+  await ui.press({ key: 'open-monitor' })
+  expect(runs).toEqual([browserCommand('darwin', url)])
+}
+
+test('the 127.0.0.1 fallback page still gets a band button', async ($, on) => {
   const fallback = 'http://127.0.0.1:4821/m/me?t=' + 'a'.repeat(64)
+  const runs = recordRuns(on)
   on('session.id', () => ({ value: 'me' }))
   on('state.get', stateFrom({ snapshot: snapshot({}, { me: fallback }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await ui.find({ type: 'Link' }))?.props.href).toBe(fallback)
+  await expectOpens(ui, runs, fallback)
   await ui.unmount()
 })
 
 for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
   test(`${surface}: the band shows the monitor's progress and its link`, async ($, on) => {
+    const runs = recordRuns(on)
     on('session.id', () => ({ value: 'me' }))
     on('state.get', stateFrom({ snapshot: snapshot({ monitorUrl: URL_, tasks: { done: 3, total: 5 } }, { me: PAGE }) }))
     const ui = await $.ui.mount({ ...BAND, surface })
     expect(await ui.find({ type: 'Text', text: 'Task monitor' })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: '3/5 tasks' })).toBeTruthy()
-    expectPageLink(await ui.find({ type: 'Link' }))
+    await expectOpens(ui, runs, PAGE)
     // Nothing waits, so no "waiting for you".
     expect(await ui.find({ type: 'Text', text: /waiting for you/ })).toBeFalsy()
     await ui.unmount()
   })
 
   test(`${surface}: no task page and no tasks: session monitor with the step`, async ($, on) => {
+    const runs = recordRuns(on)
     on('session.id', () => ({ value: 'me' }))
     on('state.get', stateFrom({ snapshot: snapshot({ currentStep: 'Edit: a.ts' }, { me: PAGE }) }))
     const ui = await $.ui.mount({ ...BAND, surface })
     expect(await ui.find({ type: 'Text', text: 'Session monitor' })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: 'Edit: a.ts' })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /tasks/ })).toBeFalsy()
-    const link = await ui.find({ type: 'Link' })
-    expectPageLink(link)
-    expect(link?.props.label).toBe('Open monitor ↗')
+    expect(await ui.find({ type: 'Text', text: 'Open monitor ↗' })).toBeTruthy()
+    await expectOpens(ui, runs, PAGE)
     await ui.unmount()
   })
 
@@ -67,6 +96,7 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
 }
 
 test('the band stays after the turn ends: the newest history entry, no stale question', async ($, on) => {
+  const runs = recordRuns(on)
   on('session.id', () => ({ value: 'me' }))
   const history = [
     me({ recentSteps: ['Read: a.ts', 'Edit: b.ts'], question: 'Ship it?', endedAt: 2 }),
@@ -78,7 +108,7 @@ test('the band stays after the turn ends: the newest history entry, no stale que
   expect(await ui.find({ type: 'Text', text: 'Session monitor' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: 'Edit: b.ts' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /waiting for you/ })).toBeFalsy()
-  expectPageLink(await ui.find({ type: 'Link' }))
+  await expectOpens(ui, runs, PAGE)
   await ui.unmount()
 })
 
@@ -102,7 +132,118 @@ for (const [label, agent, pages] of NO_ROW) {
     on('state.get', stateFrom({ snapshot: snapshot(agent, pages) }))
     const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
     expect(await ui.find({ type: 'Text', text: /monitor$/ })).toBeFalsy()
-    expect(await ui.find({ type: 'Link' })).toBeFalsy()
+    expect(await ui.find({ type: 'Button', key: 'open-monitor' })).toBeFalsy()
     await ui.unmount()
   })
 }
+
+const row = (state: string, i: number) => ({ id: String(i), state, since: 1, reviewRounds: 0 })
+const SIX = ['done', 'done', 'running', 'blocked', 'failed', 'pending']
+
+test('browserCommand: the opener of each platform', () => {
+  expect(browserCommand('darwin', 'http://x')).toEqual(['open', 'http://x'])
+  expect(browserCommand('win32', 'http://x')).toEqual(['cmd', '/c', 'start', '""', 'http://x'])
+  expect(browserCommand('linux', 'http://x')).toEqual(['xdg-open', 'http://x'])
+})
+
+test('band renders a button that runs the opener with the page URL', async ($, on) => {
+  const runs: (readonly string[])[] = []
+  const limits: (number | undefined)[] = []
+  on('session.id', () => ({ value: 'me' }))
+  on('state.get', stateFrom({ snapshot: snapshot({ tasks: { done: 1, total: 2 } }, { me: PAGE }) }))
+  on('process.run', (_, e) => {
+    if (e.argv[0] === 'uname') return { value: UNAME }
+    runs.push(e.argv)
+    limits.push(e.init?.timeoutMs)
+    return { value: OKRUN }
+  })
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await expectOpens(ui, runs, PAGE)
+  expect(limits).toEqual([3_000])
+  await ui.unmount()
+})
+
+test('the opener failing shows a toast with the reason', async ($, on) => {
+  const toasts: string[] = []
+  on('session.id', () => ({ value: 'me' }))
+  on('state.get', stateFrom({ snapshot: snapshot({}, { me: PAGE }) }))
+  on('process.run', (_, e) => ({ value: e.argv[0] === 'uname' ? UNAME : { ...OKRUN, exitCode: 1, stderr: 'no browser\n' } }))
+  on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await ui.press({ key: 'open-monitor' })
+  expect(toasts).toEqual(['Could not open the browser: no browser'])
+  await ui.unmount()
+})
+
+test('bandCells: one cell per task, blocked is waiting', () => {
+  expect(bandCells(SIX.map((state) => ({ state: state as TaskState })), false)).toEqual(['done', 'done', 'running', 'waiting', 'failed', 'pending'])
+})
+
+test('bandCells: review and fixing are running; skipped stays skipped', () => {
+  expect(bandCells([{ state: 'review' }, { state: 'fixing' }, { state: 'skipped' }], false)).toEqual(['running', 'running', 'skipped'])
+})
+
+test('bandCells: waiting turns every running cell to waiting', () => {
+  expect(bandCells([{ state: 'done' }, { state: 'running' }, { state: 'fixing' }, { state: 'pending' }], true)).toEqual(['done', 'waiting', 'waiting', 'pending'])
+})
+
+test('bandCells: 20 tasks fold to 10 cells, worst state wins', () => {
+  const tasks: { state: TaskState }[] = Array.from({ length: 20 }, () => ({ state: 'done' }))
+  tasks[0] = { state: 'pending' }
+  tasks[2] = { state: 'running' }
+  tasks[5] = { state: 'failed' }
+  tasks[6] = { state: 'blocked' }
+  tasks[19] = { state: 'skipped' }
+  const cells = bandCells(tasks, false)
+  expect(cells).toHaveLength(10)
+  expect(cells).toEqual(['done', 'running', 'failed', 'waiting', 'done', 'done', 'done', 'done', 'done', 'done'])
+})
+
+test('bandCells: a folded cell of done and skipped is done', () => {
+  expect(bandCells([{ state: 'skipped' }, { state: 'done' }], false, 1)).toEqual(['done'])
+  expect(bandCells([{ state: 'skipped' }, { state: 'pending' }], false, 1)).toEqual(['skipped'])
+})
+
+for (const surface of ['terminal', 'vscode'] as const) {
+  test(`${surface}: the band draws a colored cell per task and counts done and skipped`, async ($, on) => {
+    on('session.id', () => ({ value: 'me' }))
+    const taskList = ['done', 'skipped', 'running', 'pending'].map(row)
+    on('state.get', stateFrom({ snapshot: snapshot({ taskList, tasks: { done: 0, total: 4 } }, { me: PAGE }) }))
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect(await ui.find({ type: 'Text', text: '2/4 tasks' })).toBeTruthy()
+    expect(await colorsOf(ui, '▰')).toContain('#3fb950')
+    expect(await colorsOf(ui, '▰')).toContain('#484f58')
+    expect(await colorsOf(ui, '▰')).toContain('#e3b341')
+    expect(await colorsOf(ui, '▱')).toContain('#8b949e')
+    expect(await ui.find({ type: 'Text', text: '✋' })).toBeFalsy()
+    await ui.unmount()
+  })
+}
+
+test('the ✋ line shows only while a cell waits', async ($, on) => {
+  on('session.id', () => ({ value: 'me' }))
+  const taskList = ['done', 'blocked', 'pending'].map(row)
+  on('state.get', stateFrom({ snapshot: snapshot({ taskList }, { me: PAGE }) }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: '✋' })).toBeTruthy()
+  expect(await colorsOf(ui, '▰')).toContain('#f0883e')
+  await ui.unmount()
+})
+
+test('an open question turns the running cell to waiting', async ($, on) => {
+  on('session.id', () => ({ value: 'me' }))
+  const taskList = ['done', 'running'].map(row)
+  on('state.get', stateFrom({ snapshot: snapshot({ taskList, question: 'Ship it?' }, { me: PAGE }) }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: '✋' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('an open ask turns the running cell to waiting', async ($, on) => {
+  on('session.id', () => ({ value: 'me' }))
+  const taskList = ['running'].map(row)
+  on('state.get', stateFrom({ snapshot: snapshot({ taskList, ask: { id: 'a' } }, { me: PAGE }) }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: '✋' })).toBeTruthy()
+  await ui.unmount()
+})

@@ -7,6 +7,9 @@
 import { atom, read } from 'claude-code'
 import type { On } from 'claude-code'
 
+import { openInBrowser } from './browser'
+import { isFinished, TASK_STATES, type TaskState } from './lib/herd-view.js'
+
 const snapshotAtom = atom({ plugin: 'herd', key: 'snapshot' } as const, '')
 
 export type Monitor = {
@@ -16,10 +19,15 @@ export type Monitor = {
   readonly total: number
   readonly step?: string
   readonly question?: string
+  /** The states of the session's task list, when it has one. */
+  readonly taskStates?: readonly TaskState[]
+  /** The session has an open question or ask: it waits for the user. */
+  readonly waiting: boolean
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
+const isTaskState = (v: unknown): v is TaskState => TASK_STATES.some((s) => s === v)
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined)
 
 /** An https address only: the task page (a claude.ai artifact) is linked on no other scheme. */
@@ -78,16 +86,22 @@ export function monitorOf(snapshotText: string, sessionId: string, local: boolea
   const page = local ? pageUrlOf(snapshotText, sessionId) : taskPage
   if (page === null) return null
   const tasks = isRecord(agent['tasks']) ? agent['tasks'] : {}
-  const total = count(tasks['total'])
-  const done = Math.min(count(tasks['done']), total)
+  const list = Array.isArray(agent['taskList']) ? agent['taskList'] : []
+  const taskStates = list.flatMap((t): TaskState[] => (isRecord(t) && isTaskState(t['state']) ? [t['state']] : []))
+  // A task list gives the counts itself: done and skipped both count as finished.
+  const total = taskStates.length > 0 ? taskStates.length : count(tasks['total'])
+  const done = taskStates.length > 0 ? taskStates.filter(isFinished).length : Math.min(count(tasks['done']), total)
   const steps = Array.isArray(agent['recentSteps']) ? agent['recentSteps'] : []
   const step = text(agent['currentStep']) ?? text(steps.at(-1))
   const question = agent === running ? text(agent['question']) : undefined
+  const waiting = agent === running && (question !== undefined || isRecord(agent['ask']))
   return {
     url: page,
     ...(local && taskPage !== null ? { taskPage } : {}),
     done,
     total,
+    waiting,
+    ...(taskStates.length > 0 ? { taskStates } : {}),
     ...(step !== undefined ? { step } : {}),
     ...(question !== undefined ? { question } : {}),
   }
@@ -97,6 +111,46 @@ export function monitorOf(snapshotText: string, sessionId: string, local: boolea
 export function bar(done: number, total: number): string {
   const filled = total === 0 ? 0 : Math.round((done / total) * 10)
   return '▰'.repeat(filled) + '▱'.repeat(10 - filled)
+}
+
+export type BandCell = 'done' | 'running' | 'waiting' | 'failed' | 'skipped' | 'pending'
+
+const CELL_COLOR: Readonly<Record<BandCell, string>> = {
+  done: '#3fb950',
+  running: '#e3b341',
+  waiting: '#f0883e',
+  failed: '#f85149',
+  skipped: '#484f58',
+  pending: '#8b949e',
+}
+/** Which state a cell shows when tasks share it: the higher rank wins. */
+const CELL_RANK: Readonly<Record<BandCell, number>> = { waiting: 6, failed: 5, running: 4, done: 3, skipped: 2, pending: 1 }
+
+function cellOf(state: TaskState, waiting: boolean): BandCell {
+  switch (state) {
+    case 'blocked': return 'waiting'
+    case 'running':
+    case 'review':
+    case 'fixing': return waiting ? 'waiting' : 'running'
+    case 'done':
+    case 'failed':
+    case 'skipped':
+    case 'pending': return state
+  }
+}
+
+/**
+ * One cell per task, at most `max`: more tasks share cells in order, and the worst state wins
+ * (waiting, failed, running, done, skipped, pending). `waiting`: the session has an open question or ask,
+ * so every running, review or fixing task shows as waiting.
+ */
+export function bandCells(tasks: readonly { state: TaskState }[], waiting: boolean, max = 10): readonly BandCell[] {
+  const cells = tasks.map((t) => cellOf(t.state, waiting))
+  if (cells.length <= max) return cells
+  return Array.from({ length: max }, (_, i) => {
+    const group = cells.slice(Math.floor((i * cells.length) / max), Math.floor(((i + 1) * cells.length) / max))
+    return group.reduce((worst, c) => (CELL_RANK[c] > CELL_RANK[worst] ? c : worst))
+  })
 }
 
 const TEAL = '#3fb9a0'
@@ -110,17 +164,32 @@ export function registerMonitorBand(on: On): void {
     // The engine has no field for "shown on a remote surface" (`isWorkspaceRemote` is about the workspace).
     const m = monitorOf(await read($, snapshotAtom), await $.session.id(), true)
     if (m === null) return next(e)
-    const { Box, Text, Link } = $.ui.resolve(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
     const all = m.total > 0 && m.done === m.total
+    const cells = m.taskStates === undefined ? null : bandCells(m.taskStates.map((state) => ({ state })), m.waiting)
+    const marked = cells?.includes('waiting') === true
     return (
-      <Box flexDirection="row" gap={1}>
+      <Box flexDirection="row" gap={1} alignItems="flex-end">
         <Text color={all ? TEAL : RUN}>◉</Text>
         <Text bold>{m.total > 0 ? 'Task monitor' : 'Session monitor'}</Text>
-        {m.total > 0 ? <Text color={all ? TEAL : RUN}>{bar(m.done, m.total)}</Text> : null}
+        {cells !== null ? (
+          <Box flexDirection="column">
+            {marked ? (
+              <Box flexDirection="row">
+                {cells.map((c, i) => <Text key={String(i)}>{c === 'waiting' ? '✋' : ' '}</Text>)}
+              </Box>
+            ) : null}
+            <Box flexDirection="row">
+              {cells.map((c, i) => <Text key={String(i)} color={CELL_COLOR[c]}>{c === 'pending' ? '▱' : '▰'}</Text>)}
+            </Box>
+          </Box>
+        ) : m.total > 0 ? <Text color={all ? TEAL : RUN}>{bar(m.done, m.total)}</Text> : null}
         {m.total > 0 ? <Text dimColor>{`${String(m.done)}/${String(m.total)} tasks`}</Text> : null}
         {m.total === 0 && m.step !== undefined ? <Text dimColor wrap="truncate-end">{m.step}</Text> : null}
         {m.question !== undefined ? <Text color={AMBER} wrap="truncate-end">{`? waiting for you · ${m.question}`}</Text> : null}
-        <Link href={m.url} label="Open monitor ↗" />
+        <Button key="open-monitor" plain onPress={() => openInBrowser($, m.url)}>
+          <Text>Open monitor ↗</Text>
+        </Button>
       </Box>
     )
   })
