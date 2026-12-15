@@ -1,5 +1,5 @@
-import { ANSWER_MAX, avatarFor, deriveState, formatElapsed, isFinished, sessionSummary, splitSubject, taskBars, TASK_STATES, type Agent, type AgentState, type Ask, type AskAnswer, type PageClientMessage, type PageServerMessage, parsePageServerMessage, type SessionSummary, type SessionTask, type TaskGroup, type TaskState } from '@herd/model';
-import { activityChart, kpiGrid, stateBar, taskDrill } from '@herd/webview-agent-view/card';
+import { ANSWER_MAX, avatarFor, deriveState, formatElapsed, isFinished, sessionSummary, splitSubject, taskBars, TASK_STATES, type Agent, type AgentState, type Bar, type Ask, type AskAnswer, type PageClientMessage, type PageServerMessage, parsePageServerMessage, type SessionSummary, type SessionTask, type TaskGroup, type TaskState } from '@herd/model';
+import { activityChart, type ChartTimes, kpiGrid, stateBar, taskDrill } from '@herd/webview-agent-view/card';
 import { css, html, LitElement, nothing, unsafeCSS, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { AVATAR_COLOURS, PAGE_STYLES } from './styles.js';
@@ -57,6 +57,15 @@ function writeCollapse(on: boolean): void {
   }
 }
 
+/** Start and end of a task's work for the chart's time line. A task with no work has none. An open task has no end (reads `now`). */
+function taskTimes(t: SessionTask, bars: readonly Bar[], nowMs: number): { times?: ChartTimes } {
+  const first = bars[0];
+  if (first === undefined) return {};
+  const startedAt = t.startedAt ?? first.minute * 60_000;
+  const endedAt = t.endedAt ?? (isFinished(t.state) ? (t.doneAt ?? nowMs) : undefined);
+  return { times: endedAt === undefined ? { startedAt } : { startedAt, endedAt } };
+}
+
 /** Only web links become anchors; the service does not check the scheme. */
 function webLink(text: string): string | undefined {
   try {
@@ -83,6 +92,8 @@ export class SessionPage extends LitElement {
   private openTaskId: string | undefined;
   private collapseDone = readCollapse();
   private readonly openGroups = new Set<string>();
+  /** A group the viewer opened or closed by hand. Page memory only: a reload starts from the default (finished groups closed). */
+  private readonly groupChoice = new Map<string, boolean>();
 
   get connection(): Connection {
     return this.lostConnection;
@@ -178,26 +189,50 @@ export class SessionPage extends LitElement {
     this.requestUpdate();
   }
 
-  /** One group: a header (named groups only) and its task table. */
+  /** One group: a heading (named groups only) and its task table. A finished group starts closed. */
   private group(g: TaskGroup, s: SessionSummary, nowMs: number): TemplateResult {
     const key = g.name ?? '';
-    const done = g.tasks.filter((t) => isFinished(t.state));
-    const folded = this.collapseDone && !this.openGroups.has(key);
-    const rows = folded ? g.tasks.filter((t) => !isFinished(t.state)) : g.tasks;
+    const finished = g.tasks.length > 0 && g.tasks.every((t) => isFinished(t.state));
+    const open = g.name === undefined || (this.groupChoice.get(key) ?? !finished);
     return html`<section class="group">
-      ${g.name === undefined
-        ? nothing
-        : html`<div class="ghead"><h2><span class="gname">${g.name.toUpperCase()}</span> <span class="gcount">${String(g.done)} of ${String(g.total)} done</span></h2>${activityChart(s, 'task', { bars: g.bars, dots: false, label: g.name })}</div>`}
-      <div class="tablewrap"><table>
+      ${g.name === undefined ? nothing : this.groupHead(g, s, key, open)}
+      ${open ? this.groupTable(g, s, key, nowMs) : nothing}
+    </section>`;
+  }
+
+  /** Caret, name, `N of M done`, a mini bar of the task states, then the group chart. The whole heading toggles the group. */
+  private groupHead(g: TaskGroup, s: SessionSummary, key: string, open: boolean): TemplateResult {
+    const name = g.name ?? '';
+    const counts = Object.fromEntries(TASK_STATES.map((st) => [st, g.tasks.filter((t) => t.state === st).length])) as Record<TaskState, number>;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        this.toggleGroupOpen(key, open);
+      }
+    };
+    return html`<div class="ghead" role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} @click=${() => { this.toggleGroupOpen(key, open); }} @keydown=${onKey}>
+      <span class="caret" aria-hidden="true">${open ? '▾' : '▸'}</span><h2><span class="gname">${name.toUpperCase()}</span> <span class="gcount">${String(g.done)} of ${String(g.total)} done</span></h2>${stateBar(counts, g.tasks.length)}${activityChart(s, 'task', { bars: g.bars, dots: false, label: name })}
+    </div>`;
+  }
+
+  private groupTable(g: TaskGroup, s: SessionSummary, key: string, nowMs: number): TemplateResult {
+    const done = g.tasks.filter((t) => isFinished(t.state));
+    const hasFold = this.collapseDone && done.length > 0;
+    const folded = hasFold && !this.openGroups.has(key);
+    const rows = folded ? g.tasks.filter((t) => !isFinished(t.state)) : g.tasks;
+    return html`<div class="tablewrap"><table>
         <thead><tr><th>Task</th><th>What</th><th>Status</th><th>Note</th><th>Updated</th></tr></thead>
         <tbody>
-          ${this.collapseDone && done.length > 0
-            ? html`<tr class="dfold"><td colspan=${COLUMNS}><button aria-expanded=${folded ? 'false' : 'true'} @click=${() => { this.toggleGroup(key); }}>✓ ${plural(done.length, 'done task')}</button></td></tr>`
-            : nothing}
+          ${folded ? html`<tr class="dfold"><td colspan=${COLUMNS}><button aria-expanded="false" @click=${() => { this.toggleGroup(key); }}>✓ ${plural(done.length, 'done task')}</button></td></tr>` : nothing}
           ${rows.map((t) => this.taskRow(t, s, nowMs))}
+          ${hasFold && !folded ? html`<tr class="dfold"><td colspan=${COLUMNS}><button aria-expanded="true" @click=${() => { this.toggleGroup(key); }}>Hide done tasks</button></td></tr>` : nothing}
         </tbody>
-      </table></div>
-    </section>`;
+      </table></div>`;
+  }
+
+  private toggleGroupOpen(key: string, open: boolean): void {
+    this.groupChoice.set(key, !open);
+    this.requestUpdate();
   }
 
   private toggleGroup(key: string): void {
@@ -223,11 +258,12 @@ export class SessionPage extends LitElement {
         if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus();
       }
     };
+    const bars = taskBars(t, s);
     const title = splitSubject(t.subject ?? `Task ${t.id}`).title;
     const note = t.state === 'blocked' ? (t.blockedReason ?? t.note) : t.note;
     return html`<tr class="task ${open ? 'sel' : ''}" data-task=${t.id} role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} @click=${() => { this.toggleTask(t.id); }} @keydown=${onKey}>
         <td class="id">#${t.id}</td>
-        <td class="what"><div class="wbox"><span class="wt" title=${title}>${title}</span>${activityChart(s, 'task', { bars: taskBars(t, s), dots: false })}</div></td>
+        <td class="what"><div class="wbox"><span class="wt" title=${title}>${title}</span>${activityChart(s, 'task', { bars, dots: false, ...taskTimes(t, bars, nowMs) })}</div></td>
         <td><span class="spill st-${t.state}">${TASK_LABEL[t.state]}</span></td>
         <td class="note">${note ?? ''}</td>
         <td class="when">${updatedText(t.since)}</td>

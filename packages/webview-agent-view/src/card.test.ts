@@ -160,6 +160,17 @@ describe('activityChart', () => {
     expect(CARD_STYLES).toMatch(/\.achart \.bars\s*\{[^}]*box-sizing:\s*border-box/);
   });
 
+  test('opts.times adds a start and end line under the task chart; open work ends at now; no opts.times, no line', () => {
+    const at = (h: number, m: number): number => new Date(2026, 0, 2, h, m).getTime();
+    render(activityChart(summary(), 'task', { bars: [mkBar(0, 1, 0)], times: { startedAt: at(9, 5), endedAt: at(14, 30) } }), host);
+    expect(qa('.achart.task .times span').map((e) => e.textContent)).toEqual(['09:05', '14:30']);
+    render(activityChart(summary(), 'task', { bars: [mkBar(0, 1, 0)], times: { startedAt: at(9, 5) } }), host);
+    expect(qa('.achart.task .times span').map((e) => e.textContent)).toEqual(['09:05', 'now']);
+    render(activityChart(summary(), 'task', { bars: [mkBar(0, 1, 0)] }), host);
+    expect(host.querySelector('.times')).toBeNull();
+    expect(CARD_STYLES).toMatch(/\.achart \.times\s*\{[^}]*font-size:9\.5px/);
+  });
+
   test('opts.bars replaces the session bars', () => {
     render(activityChart(summary({ bars: [idle, idle, idle] }), 'task', { bars: [mkBar(0, 1, 0)] }), host);
     expect(qa('.achart.task .bars > .bs')).toHaveLength(1);

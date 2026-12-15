@@ -81,11 +81,16 @@ ${CARD_STYLES}
 .toggle:focus-visible, .dfold button:focus-visible, tr.task:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 /* Groups: an uppercase heading with its done count and chart, then the task table. */
 section.group { margin-bottom:20px; }
-.ghead { display:flex; align-items:center; gap:12px; margin:0 0 8px; }
+.ghead { display:flex; align-items:center; gap:12px; margin:0 0 8px; cursor:pointer; border-radius:6px; }
+.ghead:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.ghead .caret { flex:none; width:1em; color:var(--dim); }
+.hcard .ghead .sbar { flex:none; width:60px; min-width:60px; height:5px; border-radius:3px; }
 .ghead h2 { margin:0; font-size:12px; font-weight:600; letter-spacing:.08em; color:var(--dim); }
 .ghead .gcount { margin-left:8px; font-weight:500; letter-spacing:0; text-transform:none; font-variant-numeric:tabular-nums; }
 .hcard .ghead .achart.task { width:120px; }
 .hcard .ghead .achart.task .bars { width:120px; height:14px; }
+.hcard .wbox .achart.task { width:72px; }
+.hcard .wbox .achart.task .bars { width:72px; height:14px; }
 .tablewrap { overflow-x:auto; background:var(--card); border:1px solid var(--line); border-radius:10px; }
 /* Fixed columns, so the tables of all groups line up. */
 table { width:100%; border-collapse:collapse; min-width:560px; table-layout:fixed; }

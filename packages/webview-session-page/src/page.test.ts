@@ -395,6 +395,18 @@ describe('layout', () => {
     return found;
   };
 
+  const heading = (name: string): HTMLElement => {
+    const h = section(name).querySelector('.ghead');
+    if (!(h instanceof HTMLElement)) throw new Error(`no heading ${name}`);
+    return h;
+  };
+  const openGroup = async (name: string): Promise<void> => {
+    if (heading(name).getAttribute('aria-expanded') === 'false') {
+      heading(name).click();
+      await el.updateComplete;
+    }
+  };
+
   test('header: name, repo · place, live state', async () => {
     await show(page({ session: agent('s1', { name: 'Fix login' }) }));
     expect(flat(q('header h1'))).toBe('Fix login');
@@ -420,6 +432,7 @@ describe('layout', () => {
 
   test('groups from subjects with headers and counts', async () => {
     await show(page({ session: grouped() }));
+    await openGroup('DESIGN');
     expect(qa('.ghead').map((h) => flat(h.querySelector('h2')))).toEqual(['DESIGN 2 of 2 done', 'PLAN 0 of 1 done']);
     expect(flat(section('DESIGN').querySelector('tr.task[data-task="1"] .wt'))).toBe('Design doc');
     expect(section('PLAN').querySelectorAll('tr.task')).toHaveLength(1);
@@ -434,6 +447,7 @@ describe('layout', () => {
 
   test('collapse done folds per group and persists', async () => {
     await show(page({ session: grouped() }));
+    await openGroup('DESIGN');
     const toggle = button('Collapse done tasks');
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
     toggle.click();
@@ -453,11 +467,13 @@ describe('layout', () => {
     await el.updateComplete;
     expect(design().querySelectorAll('tr.task')).toHaveLength(2);
     expect(design().querySelector('tr.dfold button')?.getAttribute('aria-expanded')).toBe('true');
+    expect(flat(design().querySelector('tr.dfold:last-child'))).toBe('Hide done tasks');
 
     el.remove();
     el = new SessionPage();
     document.body.append(el);
     await show(page({ session: grouped() }));
+    await openGroup('DESIGN');
     expect(design().querySelectorAll('tr.task')).toHaveLength(0);
     button('Show done tasks').click();
     await el.updateComplete;
@@ -483,6 +499,7 @@ describe('layout', () => {
 
   test('each row and group header has a task chart', async () => {
     await show(page({ session: grouped() }));
+    await openGroup('DESIGN');
     expect(qa('tr.task')).toHaveLength(3);
     for (const r of qa('tr.task')) expect(r.querySelector('td.what .achart.task')).not.toBeNull();
     for (const h of qa('.ghead')) expect(h.querySelector('.achart.task')).not.toBeNull();
@@ -501,6 +518,112 @@ describe('layout', () => {
     expect(q('tr.task[data-task="1"] .spill')?.classList.contains('st-skipped')).toBe(true);
     expect(qa('.summary .legend > span').map(flat)).toEqual(['Skipped 1', 'Pending 1']);
     expect(flat(q('.summary .count'))).toBe('1 of 2 tasks done');
+  });
+
+  describe('groups and folds', () => {
+    const designRows = (): number => section('DESIGN').querySelectorAll('tr.task').length;
+
+    test('finished group starts collapsed and opens on click', async () => {
+      await show(page({ session: grouped() }));
+      expect(heading('DESIGN').getAttribute('aria-expanded')).toBe('false');
+      expect(flat(heading('DESIGN').querySelector('.caret'))).toBe('▸');
+      expect(section('DESIGN').querySelector('table')).toBeNull();
+      expect(heading('PLAN').getAttribute('aria-expanded')).toBe('true');
+      expect(section('PLAN').querySelector('table')).not.toBeNull();
+      heading('DESIGN').click();
+      await el.updateComplete;
+      expect(heading('DESIGN').getAttribute('aria-expanded')).toBe('true');
+      expect(flat(heading('DESIGN').querySelector('.caret'))).toBe('▾');
+      expect(designRows()).toBe(2);
+    });
+
+    test('opened finished group closes again on heading click, and stays open across updates; nothing is stored', async () => {
+      await show(page({ session: grouped() }));
+      heading('DESIGN').click();
+      await el.updateComplete;
+      await show(page({ session: grouped(), nowMs: NOW + MIN }));
+      expect(designRows()).toBe(2);
+      heading('DESIGN').click();
+      await el.updateComplete;
+      expect(designRows()).toBe(0);
+      expect(heading('DESIGN').getAttribute('aria-expanded')).toBe('false');
+      expect(localStorage.length).toBe(0);
+    });
+
+    test('a running group can be closed by hand', async () => {
+      await show(page({ session: grouped() }));
+      heading('PLAN').click();
+      await el.updateComplete;
+      expect(section('PLAN').querySelector('table')).toBeNull();
+    });
+
+    test('heading is a keyboard button: Enter and Space toggle', async () => {
+      await show(page({ session: grouped() }));
+      expect(heading('DESIGN').getAttribute('role')).toBe('button');
+      expect(heading('DESIGN').getAttribute('tabindex')).toBe('0');
+      heading('DESIGN').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await el.updateComplete;
+      expect(designRows()).toBe(2);
+      heading('DESIGN').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+      await el.updateComplete;
+      expect(designRows()).toBe(0);
+    });
+
+    test('fold row expands and Hide done tasks folds again', async () => {
+      await show(page({ session: grouped() }));
+      await openGroup('DESIGN');
+      button('Collapse done tasks').click();
+      await el.updateComplete;
+      expect(flat(section('DESIGN').querySelector('tr.dfold'))).toBe('✓ 2 done tasks');
+      button('✓ 2 done tasks').click();
+      await el.updateComplete;
+      expect(designRows()).toBe(2);
+      const last = section('DESIGN').querySelector('tbody > tr:last-child');
+      expect(flat(last)).toBe('Hide done tasks');
+      button('Hide done tasks').click();
+      await el.updateComplete;
+      expect(designRows()).toBe(0);
+      expect(flat(section('DESIGN').querySelector('tr.dfold'))).toBe('✓ 2 done tasks');
+    });
+
+    test('group heading has caret, mini state bar and group chart in that order', async () => {
+      await show(page({ session: grouped() }));
+      const h = heading('DESIGN');
+      expect([...h.children].map((c) => c.className.split(' ')[0] || c.tagName)).toEqual(['caret', 'H2', 'sbar', 'achart']);
+      expect(h.querySelector('.sbar')?.getAttribute('aria-label')).toBe('2 done, of 2 tasks');
+      expect(h.querySelector('.achart')?.getAttribute('aria-label')).toMatch(/^Design activity: /);
+      expect(PAGE_STYLES).toMatch(/\.ghead \.sbar\s*\{[^}]*width:60px[^}]*height:5px/);
+      expect(PAGE_STYLES).toMatch(/\.ghead \.achart\.task\s*\{ width:120px/);
+      expect(PAGE_STYLES).toMatch(/\.wbox \.achart\.task \.bars\s*\{ width:72px; height:14px/);
+    });
+  });
+
+  describe('task chart times', () => {
+    const at = (h: number, m: number): number => new Date(2026, 11, 15, h, m).getTime();
+    const lines = (id: string): string[] => qa(`tr.task[data-task="${id}"] .achart .times span`).map(flat);
+
+    test('page task chart shows start and end times', async () => {
+      const t0 = at(9, 5);
+      const t1 = at(10, 40);
+      await show(page({ nowMs: at(12, 0), session: agent('s1', { startedAt: t0, taskList: [row('1', 'Write tests', 'done', { startedAt: t0, endedAt: t1, work: [[minute(t0), minute(t1)]] })], timeline: { working: [[minute(t0), minute(t1)]], waiting: [] } }) }));
+      expect(lines('1')).toEqual(['09:05', '10:40']);
+    });
+
+    test('open task shows now as end', async () => {
+      const t0 = at(9, 5);
+      await show(page({ nowMs: at(12, 0), session: agent('s1', { startedAt: t0, taskList: [row('1', 'Write tests', 'running', { startedAt: t0, work: [[minute(t0), minute(at(12, 0))]] })], timeline: { working: [[minute(t0), minute(at(12, 0))]], waiting: [] } }) }));
+      expect(lines('1')).toEqual(['09:05', 'now']);
+    });
+
+    test('a task with no work has no chart and no times', async () => {
+      await show(page({ session: withTasks([row('1', 'Write tests', 'pending')]) }));
+      expect(q('tr.task .times')).toBeNull();
+    });
+
+    test('the group chart shows no times', async () => {
+      await show(page({ session: grouped() }));
+      expect(q('.ghead .times')).toBeNull();
+    });
   });
 
   test('the group heading is uppercase in text; its done count is not transformed', () => {

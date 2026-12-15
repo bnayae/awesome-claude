@@ -102,6 +102,20 @@ export interface ActivityChartOptions {
   readonly bars?: readonly Bar[];
   readonly dots?: boolean;
   readonly label?: string;
+  /** Task variant: show `HH:MM` start and end (or `now` while open) under the chart. */
+  readonly times?: ChartTimes;
+}
+
+/** When the charted work started and ended (ms). No `endedAt` means it is still open: the end reads `now`. */
+export interface ChartTimes {
+  readonly startedAt: number;
+  readonly endedAt?: number;
+}
+
+/** `HH:MM`, local time. */
+function clockOf(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 /** `b-working`, plus `b-st-<state>` on a busy task or group bar so it takes the status color. Idle bars stay grey. */
@@ -138,6 +152,7 @@ export function activityChart(s: SessionSummary, variant: 'mini' | 'full' | 'tas
     : `${opts.label ?? 'Task'} activity: ${String(working)}% working`;
   return html`<div class="achart ${variant}${dots ? ' dots' : ''}" role="img" aria-label=${label}>
     <div class="bars">${bars.map((b) => barSlot(b, barMinutes, dots))}</div>
+    ${variant === 'task' && opts.times !== undefined ? html`<div class="times"><span>${clockOf(opts.times.startedAt)}</span><span>${opts.times.endedAt === undefined ? 'now' : clockOf(opts.times.endedAt)}</span></div>` : nothing}
     ${variant === 'full' ? html`<div class="axis"><span>${formatElapsed(s.durationMs)} ago</span><span> · 1 bar = ${s.barMinutes} min · </span><span>now</span></div>` : nothing}
   </div>`;
 }
@@ -255,6 +270,7 @@ export const CARD_STYLES = `
 .hcard .achart.task { flex:none; width:48px; }
 .hcard .achart.task .bars { width:48px; height:12px; gap:0; padding-bottom:0; }
 .hcard .achart.task .bars > .bs { flex:1; min-width:0; }
+.hcard .achart .times { display:flex; justify-content:space-between; font-size:9.5px; line-height:1.2; color:var(--dim); font-variant-numeric:tabular-nums; }
 .hcard .achart .axis { display:flex; justify-content:space-between; white-space:pre; font-size:10.5px; color:var(--dim); margin-top:2px; }
 .hcard .kpis { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:4px 8px; margin:6px 0; }
 .hcard .kpis .k { font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
