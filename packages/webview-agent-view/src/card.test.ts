@@ -74,6 +74,23 @@ describe('activityChart', () => {
     expect(text('.achart .axis')).toBe('3h 23m ago · 1 bar = 5 min · now');
   });
 
+  test('sidebar card keeps its chart and axis', () => {
+    render(activityChart(s, 'full'), host);
+    expect(q('.achart.full .axis')).not.toBeNull();
+    expect(q('.achart.full')?.getAttribute('title')).toBeNull();
+    expect(CARD_STYLES).toMatch(/\.achart \.bars\s*\{[^}]*gap:1px/);
+    expect(CARD_STYLES).toMatch(/\.achart\.task \.bars\s*\{ width:48px; height:12px; gap:0/);
+    expect(CARD_STYLES).toMatch(/\.achart \.bs > i\s*\{ display:block; border-radius:1px 1px 0 0/);
+    expect(CARD_STYLES).not.toContain('color-mix(in srgb, var(--run) 55%');
+  });
+
+  test('summary chart: every bar, no axis, the range in its title', () => {
+    render(activityChart(s, 'summary'), host);
+    expect(qa('.achart.summary .bars > .bs')).toHaveLength(20);
+    expect(q('.achart .axis')).toBeNull();
+    expect(el('.achart.summary').getAttribute('title')).toBe('3h 23m ago – now · 1 bar = 5 min');
+  });
+
   test('mini chart: the last 24 bars, no axis', () => {
     const many = Array.from({ length: 41 }, (_, i): Bar => mkBar(i * 5, 0.5, 0));
     render(activityChart(summary({ bars: many, barMinutes: 5 }), 'mini'), host);

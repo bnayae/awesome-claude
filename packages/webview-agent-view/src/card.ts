@@ -134,10 +134,10 @@ function barSlot(b: Bar, barMinutes: number, dots: boolean): TemplateResult {
 }
 
 /**
- * Activity bars. `mini`: the last 24, no axis. `full`: every bar, with an axis. `task`: a small chart for one task; nothing without bars.
+ * Activity bars. `mini`: the last 24, no axis. `full`: every bar, with an axis. `summary`: every bar, no axis; the range is its tooltip. `task`: a small chart for one task; nothing without bars.
  * `opts.bars` replaces the session's bars (task and group charts). `opts.dots` (default on) marks running subagents.
  */
-export function activityChart(s: SessionSummary, variant: 'mini' | 'full' | 'task', opts: ActivityChartOptions = {}): TemplateResult | typeof nothing {
+export function activityChart(s: SessionSummary, variant: 'mini' | 'full' | 'summary' | 'task', opts: ActivityChartOptions = {}): TemplateResult | typeof nothing {
   const all = opts.bars ?? s.bars;
   if (variant === 'task' && all.length === 0) return nothing;
   const first = all[0];
@@ -150,7 +150,7 @@ export function activityChart(s: SessionSummary, variant: 'mini' | 'full' | 'tas
   const label = opts.bars === undefined && opts.label === undefined
     ? `Activity over ${minutesLong(s.durationMs)}: ${String(working)}% working, ${minutesLong(s.kpis.waitedMs)} waiting for you`
     : `${opts.label ?? 'Task'} activity: ${String(working)}% working`;
-  return html`<div class="achart ${variant}${dots ? ' dots' : ''}" role="img" aria-label=${label}>
+  return html`<div class="achart ${variant}${dots ? ' dots' : ''}" role="img" aria-label=${label} title=${variant === 'summary' ? `${formatElapsed(s.durationMs)} ago – now · 1 bar = ${String(s.barMinutes)} min` : nothing}>
     <div class="bars">${bars.map((b) => barSlot(b, barMinutes, dots))}</div>
     ${variant === 'task' && opts.times !== undefined ? html`<div class="times"><span>${clockOf(opts.times.startedAt)}</span><span>${opts.times.endedAt === undefined ? 'now' : clockOf(opts.times.endedAt)}</span></div>` : nothing}
     ${variant === 'full' ? html`<div class="axis"><span>${formatElapsed(s.durationMs)} ago</span><span> · 1 bar = ${s.barMinutes} min · </span><span>now</span></div>` : nothing}

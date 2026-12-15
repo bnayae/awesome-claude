@@ -66,31 +66,48 @@ textarea { width:100%; min-height:64px; font:inherit; background:var(--bg); colo
 .empty { color:var(--dim); text-align:center; padding:24px 0; }
 
 ${CARD_STYLES}
-/* Summary card: count and toggle, state bar, legend, then the full chart and KPIs. */
-.summary { display:grid; gap:10px; padding:16px; }
-.summary .achart.full, .summary .kpis { margin:0; }
-.hcard .summary .achart.full .bars { height:32px; }
+/* Summary card: count and toggle, state bar and session chart on one line, legend, KPIs. */
+.card.summary { display:grid; gap:10px; padding:16px; }
+.card.summary .achart.summary, .card.summary .kpis { margin:0; }
 .srow { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; }
 .count { font-size:1.1rem; color:var(--hi); font-variant-numeric:tabular-nums; }
 .count big { font-size:1.6rem; font-weight:600; }
-.hcard .summary .sbar { height:10px; border-radius:999px; flex:none; }
+.hcard .summary .sbar { height:7px; border-radius:999px; }
+/* One line: the progress bar takes the free width, the session chart sits after it. Under 600px the chart wraps below, full width. */
+.prow { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px 18px; }
+.hcard .prow .sbar { flex:1; margin-bottom:3px; }
+.hcard .achart.summary { flex:none; width:150px; }
+.hcard .achart.summary .bars { width:150px; height:15px; }
+.hcard .achart.summary .bars > .bs { flex:1; min-width:1px; }
+@media (max-width: 599px) { .hcard .achart.summary { flex:1 1 100%; width:100%; } .hcard .achart.summary .bars { width:100%; } }
 .legend { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:13px; color:var(--dim); }
 .legend .sw { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; vertical-align:-1px; background:currentColor; }
 .toggle { font-size:13px; padding:4px 10px; border-radius:999px; border:1px solid var(--line); background:transparent; color:var(--hi); }
 .toggle[aria-pressed="true"] { border-color:var(--green); color:var(--green); }
 .toggle:focus-visible, .dfold button:focus-visible, tr.task:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
-/* Groups: an uppercase heading with its done count and chart, then the task table. */
+/* Groups: a title-case heading with its done count and chart, then the task table. */
 section.group { margin-bottom:20px; }
 .ghead { display:flex; align-items:center; gap:12px; margin:0 0 8px; cursor:pointer; border-radius:6px; }
 .ghead:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 .ghead .caret { flex:none; width:1em; color:var(--dim); }
-.hcard .ghead .sbar { flex:none; width:60px; min-width:60px; height:5px; border-radius:3px; }
-.ghead h2 { margin:0; font-size:12px; font-weight:600; letter-spacing:.08em; color:var(--dim); }
+.hcard .ghead .sbar { flex:none; width:72px; min-width:72px; height:5px; border-radius:3px; }
+.ghead h2 { margin:0; font-size:14px; font-weight:700; letter-spacing:.05em; text-transform:none; color:var(--dim); }
 .ghead .gcount { margin-left:8px; font-weight:500; letter-spacing:0; text-transform:none; font-variant-numeric:tabular-nums; }
-.hcard .ghead .achart.task { width:120px; }
-.hcard .ghead .achart.task .bars { width:120px; height:14px; }
-.hcard .wbox .achart.task { width:72px; }
-.hcard .wbox .achart.task .bars { width:72px; height:14px; }
+.hcard .ghead .achart.task { width:100px; }
+.hcard .ghead .achart.task .bars { width:100px; height:12px; }
+.hcard .wbox .achart.task { width:84px; }
+.hcard .wbox .achart.task .bars { width:84px; height:13px; }
+/* Quieter bars on this page only (the sidebar card keeps its own look): 1.5px gaps and corners, busy bars at 70%, status hue mixed 45% toward the card. */
+.hcard .achart .bars, .hcard .achart.task .bars { gap:1.5px; }
+.hcard .achart .bs > i { border-radius:1.5px 1.5px 0 0; }
+.hcard .achart .bs > i.b-working { opacity:.7; background:color-mix(in srgb, var(--act) 55%, var(--card)); }
+.hcard .achart .bs > i.b-st-running { background:color-mix(in srgb, var(--run) 55%, var(--card)); }
+.hcard .achart .bs > i.b-st-review { background:color-mix(in srgb, var(--review) 55%, var(--card)); }
+.hcard .achart .bs > i.b-st-fixing { background:color-mix(in srgb, var(--fixing) 55%, var(--card)); }
+.hcard .achart .bs > i.b-st-blocked, .hcard .achart .bs > i.b-st-failed { background:color-mix(in srgb, var(--red) 55%, var(--card)); }
+.hcard .achart .bs > i.b-st-done { background:color-mix(in srgb, var(--green) 55%, var(--card)); }
+.hcard .achart .bs > i.b-st-pending { background:color-mix(in srgb, var(--pending) 55%, var(--card)); }
+.hcard .achart .bs > i.b-st-skipped { background:color-mix(in srgb, #484f58 55%, var(--card)); }
 .tablewrap { overflow-x:auto; background:var(--card); border:1px solid var(--line); border-radius:10px; }
 /* Fixed columns, so the tables of all groups line up. */
 table { width:100%; border-collapse:collapse; min-width:560px; table-layout:fixed; }

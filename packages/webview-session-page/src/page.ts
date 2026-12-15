@@ -30,6 +30,8 @@ const TASK_LABEL: Readonly<Record<TaskState, string>> = {
 /** Per viewer, so it lives in this browser only. `'1'` folds done rows. */
 const COLLAPSE_KEY = 'herd-page:collapse-done';
 const COLUMNS = 5;
+/** The summary chart is small: at most this many bars. */
+const SUMMARY_BARS = 34;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 
 /** `Dec 15, 3:04 PM`, local time. Built by hand: locale formats differ between browsers. */
@@ -130,7 +132,7 @@ export class SessionPage extends LitElement {
   }
 
   private body(m: PageServerMessage, session: Agent): TemplateResult {
-    const summary = sessionSummary(session, m.subagents, m.nowMs);
+    const summary = sessionSummary(session, m.subagents, m.nowMs, SUMMARY_BARS);
     return html`
       ${m.ask === null ? nothing : this.askCard(m.ask)}
       <div class="hcard">
@@ -167,7 +169,7 @@ export class SessionPage extends LitElement {
     </header>`;
   }
 
-  /** `N of M tasks done`, state bar, legend and the collapse toggle (only with tasks), then the full chart and KPIs. */
+  /** `N of M tasks done`, the collapse toggle (only with tasks), then one line of state bar and session chart (at most 34 bars), the legend and KPIs. */
   private summaryCard(summary: SessionSummary, nowMs: number): TemplateResult {
     const shown = TASK_STATES.filter((st) => summary.counts[st] > 0);
     return html`<div class="card summary">
@@ -175,10 +177,10 @@ export class SessionPage extends LitElement {
         ? nothing
         : html`<div class="srow"><div class="count"><big>${String(summary.done)}</big> of ${String(summary.total)} tasks done</div>${summary.done === 0
             ? nothing
-            : html`<button class="toggle" aria-pressed=${this.collapseDone ? 'true' : 'false'} @click=${() => { this.toggleCollapse(); }}>${this.collapseDone ? 'Show done tasks' : 'Collapse done tasks'}</button>`}</div>
-          ${stateBar(summary.counts, summary.total)}
-          <div class="legend">${shown.map((st) => html`<span><i class="sw st-${st}"></i>${TASK_LABEL[st]} ${String(summary.counts[st])}</span>`)}</div>`}
-      ${activityChart(summary, 'full')}${kpiGrid(summary.kpis, nowMs)}
+            : html`<button class="toggle" aria-pressed=${this.collapseDone ? 'true' : 'false'} @click=${() => { this.toggleCollapse(); }}>${this.collapseDone ? 'Show done tasks' : 'Collapse done tasks'}</button>`}</div>`}
+      <div class="prow">${stateBar(summary.counts, summary.total)}${activityChart(summary, 'summary')}</div>
+      ${summary.total === 0 ? nothing : html`<div class="legend">${shown.map((st) => html`<span><i class="sw st-${st}"></i>${TASK_LABEL[st]} ${String(summary.counts[st])}</span>`)}</div>`}
+      ${kpiGrid(summary.kpis, nowMs)}
     </div>`;
   }
 
@@ -213,7 +215,7 @@ export class SessionPage extends LitElement {
       }
     };
     return html`<div class="ghead" role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} @click=${() => { this.toggleGroupOpen(key, open); }} @keydown=${onKey}>
-      <span class="caret" aria-hidden="true">${open ? '▾' : '▸'}</span><h2><span class="gname">${name.toUpperCase()}</span> <span class="gcount">${String(g.done)} of ${String(g.total)} done</span></h2>${stateBar(counts, g.tasks.length)}${activityChart(s, 'task', { bars: g.bars, dots: false, label: name })}
+      <span class="caret" aria-hidden="true">${open ? '▾' : '▸'}</span><h2><span class="gname">${name}</span> <span class="gcount">${String(g.done)} of ${String(g.total)} done</span></h2>${stateBar(counts, g.tasks.length)}${activityChart(s, 'task', { bars: g.bars, dots: false, label: name })}
     </div>`;
   }
 

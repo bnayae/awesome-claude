@@ -21,6 +21,15 @@ const task = (id: string, state: SessionTask['state'], doneAt?: number): Session
 });
 
 describe('sessionSummary', () => {
+  it('a smaller maxBars gives longer bars (default 48 is unchanged)', () => {
+    const a = agent({ startedAt: T0, timeline: { working: [[1_000, 1_200]], waiting: [] } });
+    const now = T0 + 200 * MIN;
+    expect(sessionSummary(a, [], now)?.barMinutes).toBe(5);
+    const capped = sessionSummary(a, [], now, 34);
+    expect(capped?.barMinutes).toBe(10);
+    expect(capped?.bars.length).toBeLessThanOrEqual(34);
+  });
+
   it('is null with no taskList and no timeline', () => {
     expect(sessionSummary(agent(), [], T0)).toBeNull();
   });

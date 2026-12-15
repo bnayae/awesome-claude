@@ -1268,7 +1268,7 @@ function groupTasks(list) {
   }
   return groups;
 }
-function sessionSummary(agent, subagents, nowMs) {
+function sessionSummary(agent, subagents, nowMs, maxBars = MAX_BARS2) {
   const { taskList, timeline } = agent;
   if (taskList === void 0 && timeline === void 0) return null;
   const list = taskList ?? [];
@@ -1281,13 +1281,13 @@ function sessionSummary(agent, subagents, nowMs) {
   const durationMs = Math.max(0, endMs - agent.startedAt);
   const startMin = minuteOf(agent.startedAt);
   const endMin = Math.max(startMin, minuteOf(endMs));
-  const size = barMinutesFor((endMin - startMin + 1) * MS_PER_MINUTE);
+  const size = barMinutesFor((endMin - startMin + 1) * MS_PER_MINUTE, maxBars);
   const openWait = agent.waitingSince !== void 0 && agent.endedAt === void 0 ? [[minuteOf(agent.waitingSince), endMin]] : [];
   const working = timeline?.working ?? [];
   const waiting = mergeRuns([...timeline?.waiting ?? [], ...openWait]);
   const waitedMinutes = waiting.reduce((sum, [a, b]) => sum + (b - a + 1), 0);
   const cost = estimateCost(agent.model, agent.tokens);
-  const bars = buildBars(working, waiting, timeline?.detail ?? [], startMin, endMin, size);
+  const bars = buildBars(working, waiting, timeline?.detail ?? [], startMin, endMin, size, maxBars);
   const groups = groupTasks(list).map((g) => ({
     ...g.name === void 0 ? {} : { name: g.name },
     tasks: g.tasks,
