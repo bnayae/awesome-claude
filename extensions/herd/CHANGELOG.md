@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0
+
+- The Sessions/Agents toggle is gone: subagents always nest under their session. Breaking for settings: the command **Herd: Agents: sessions or agents** (`herd.agents.mode`) and the `s` key are removed; remove any keybinding that uses them. A stored mode is ignored.
+- Idle sessions (between turns, process still running) stay listed, and a closed session never shows as idle.
+- Task and group charts span their own active time and take the status color; activity bars count only real work.
+- A task can be skipped: it counts as done in the totals but shows as skipped.
+
 ## 1.3.0
 
 - The session card in the Herd sidebar shows the big picture: a task-state bar, done/total, an activity chart, KPIs (waited on you, subagents, tokens and cost estimate, commits, last task done) and a task list with a drill-down. A chat session keeps a one-line card with a mini chart.

@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## Herd 1.4.0 (extension) and Claude plugin 1.4.0
+
+- Claude plugin: activity bars count only real work; waiting shows as a thin amber strip. Task and group charts span their own active time and take the status color.
+- Claude plugin: the Herd page follows the claude.ai task-page style: a summary card (its chart sits on the progress line), groups with "N of M done", a collapse-done control, finished groups collapse by themselves, quieter charts, and a narrow layout.
+- Claude plugin: the band above the prompt shows one colored cell per task and ✋ for a waiting task. Its button opens the system browser.
+- Claude plugin: the monitor skill posts one chat line and uses the Herd page first; the claude.ai page is made on request. The Herd page has a **Create claude.ai page** button, with **Ask again** after a request. New command `/herd:demo` runs a short fake job.
+- Extension: the Sessions/Agents toggle is gone (see below); idle sessions stay listed while their process lives. See [the extension changelog](extensions/herd/CHANGELOG.md).
+- Breaking (API): `taskList(tasks, …)` is now `taskList(summary, …)`. Pass the task summary, not the task array.
+- Breaking (API): `barTone` no longer returns `'waiting'`. Code that switches on its result must drop that case.
+- Breaking (API): `UiState.mode` and `ViewMode` are removed (see the `ViewMode` note below).
+- Plugin: the monitor skill runs `task-state.mjs` only for review, fixing, blocked, failed and skipped; the native task tools cover the other states. The service still accepts every state.
+- `PROTOCOL_VERSION` stays 3. The running service is not replaced on update; stop it (POST `/shutdown`) so the 1.4.0 service starts.
 
 - API: `AgentState` gains `'idle'` (a session between turns whose process is still running). Add-ons with an exhaustive switch on `AgentState` must handle it.
 - Herd: task and group charts span their own active time (first start to last end, or now while open), at most 24 bars, and a pending task has no chart. New task fields `startedAt` and `endedAt`; old stored sessions still load and fall back to their work runs.
