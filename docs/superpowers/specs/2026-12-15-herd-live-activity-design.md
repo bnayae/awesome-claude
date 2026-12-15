@@ -87,6 +87,18 @@ and a repeatable demo session to review the UI against, without spending many to
    - Storage: one small record per working minute, kept with the timeline and capped like it
      (`MAX_RUNS` in `timeline.ts`). Older sessions without it show the time range and "busy" only.
 
+10. **Create the claude.ai page on request** (owner's pick, 2026-12-15). The Herd page and the sidebar
+    always show a claude.ai row. With a page: `Task page on claude.ai ↗`. Without one:
+    `Create claude.ai page`. Pressing it stores a request in the service for that session. The plugin's
+    hook hands the request to that session's Claude at its next hook event, Claude runs the monitor
+    skill's claude.ai section and reports the URL with `monitor-link.mjs`, and the row turns into the
+    link. While the request waits, the row reads `claude.ai page requested · made on the next turn`.
+    The builder spikes which hook event can carry it (hook `additionalContext`, or a `Stop` hook block
+    reason) and picks one that adds no token cost while nothing is requested.
+11. **Idle sessions stay listed** (owner approved, 2026-12-15). A session whose turn ended but whose
+    Claude process is alive stays in the sidebar as "idle · waiting for your prompt" instead of
+    leaving after 4 s (`SHIPPED_LINGER_MS`). It leaves when the process exits or `SessionEnd` arrives.
+
 ## Non-goals
 
 - No change to ask handling, Allow/Deny, page access or the page ticket.

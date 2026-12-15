@@ -259,7 +259,42 @@ test('each row and group header has a task chart');
 - [ ] **Step 4: Run, expect PASS.**
 - [ ] **Step 5: Commit** — `feat(herd-plugin): /herd:demo runs a short fake job for the monitor`
 
-### Task 9: Release 1.4.0 and full check
+### Task 9: Create the claude.ai page on request (spec goal 10)
+
+**Files:**
+- Create: `docs/spikes/S16-page-request-delivery.md` (spike result)
+- Modify: `packages/model/src/agent.ts` (`pageRequestedAt?: number`), `packages/model/src/herd.ts`, `packages/model/src/parse-agent.ts`, `packages/model/src/page-protocol.ts` (new client message), `packages/herd-service/src/server.ts` (route), `packages/webview-session-page/src/page.ts`, `packages/webview-agent-view/src/app.ts` + `extensions/herd/src/agent-view-panel.ts` (sidebar row and message), `claude-plugins/herd/hooks/hooks.json` and the hook script that carries the request, `claude-plugins/herd/skills/monitor/SKILL.md` (what Claude does when asked)
+- Test: the matching `*.test.ts` files
+
+**Interfaces:**
+- Produces: page client message `{ type: 'page-request' }` (the page knows its session); sidebar webview message `{ type: 'page-request', agentId }`; service sets `pageRequestedAt` on the session; `monitor-link.mjs` (setting `monitorUrl`) clears it. Model function `requestPage(state, sessionId, now): HerdState` and the clear inside the existing monitor-link apply.
+- Row copy, exact: with `monitorUrl`: `Task page on claude.ai ↗`; without, not requested: button `Create claude.ai page`; requested: `claude.ai page requested · made on the next turn`.
+- Delivery to Claude: the hook that runs at the session's next event reads `pageRequestedAt` for its session from the service and, when set, returns hook output that tells Claude: "The user asked for a claude.ai task page for this session. Make it with the herd monitor skill, section 'Only when asked: the claude.ai page', then run monitor-link.mjs." No output when nothing is requested.
+
+- [ ] **Step 1: Spike** which hook event can add text to Claude's context without blocking: check Claude Code hook docs for `additionalContext` on `UserPromptSubmit`, `PostToolUse`, `PreToolUse`, and a `Stop` hook `decision: block` reason. Pick the one that reaches an active session soonest and costs nothing when nothing is requested. Write the result and the exact hook output JSON in the spike file. Ruling recorded there.
+- [ ] **Step 2: Write failing tests** — model: `requestPage` sets `pageRequestedAt`; monitor link clears it; page: row shows each of the three copies; page click sends `{type:'page-request'}`; service: page message sets it only for the page's own session; hook script: prints the instruction once when requested and nothing otherwise.
+- [ ] **Step 3: Run, expect FAIL.**
+- [ ] **Step 4: Implement.**
+- [ ] **Step 5: Run, expect PASS** — touched packages, `pnpm check:mod`, lint, typecheck.
+- [ ] **Step 6: Commit** — `feat(herd): create the claude.ai page on request from the Herd page and sidebar`
+
+### Task 10: Idle sessions stay listed (spec goal 11)
+
+**Files:**
+- Modify: `packages/model/src/view.ts` (`lingering`), `packages/model/src/state.ts` or wherever `deriveState` lives (new `idle` state), `packages/webview-agent-view/src/app.ts`, `packages/webview-session-page/src/page.ts` (state label)
+- Test: `packages/model/src/view.test.ts`, `packages/model/src/state.test.ts`
+
+**Interfaces:**
+- A history session whose id is in `state.pids` (its process is seen by the `claude agents` poll) and that is not archived is listed like a running one, with state `idle`, label `Idle · waiting for your prompt`. It leaves when its id leaves `state.pids` or `SessionEnd` arrives (already drops it). Only the newest history entry per session id counts.
+- `idle` sorts after `running`/`near`/`needs-you`, before `shipped`; it does not count as running in the header totals.
+
+- [ ] **Step 1: Write failing tests** — `ended turn with a live process stays listed as idle`; `ended turn without a pid lingers 4 s as today`; `pid gone removes it`; `idle is not counted as running`.
+- [ ] **Step 2: Run, expect FAIL.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run, expect PASS** — model, webview tests, lint, typecheck.
+- [ ] **Step 5: Commit** — `feat(herd-view): idle sessions stay listed while their process lives`
+
+### Task 11: Release 1.4.0 and full check
 
 **Files:**
 - Modify: `claude-plugins/herd/.claude-plugin/plugin.json` (1.4.0), `extensions/herd/package.json` (1.4.0), `packages/claude-cli/src/setup.ts` (`HERD_PLUGIN_VERSION = '1.4.0'`) and its test, `claude-plugins/herd/bin/herd-service.cjs` (rebuilt), `CHANGELOG.md`, `extensions/herd/CHANGELOG.md`, `claude-plugins/herd/README.md`
