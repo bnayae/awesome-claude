@@ -382,9 +382,9 @@ describe('layout', () => {
   const row = (id: string, subject: string, state: SessionTask['state'], over: Partial<SessionTask> = {}): SessionTask => ({ id, subject, state, since: NOW - 9 * MIN, reviewRounds: 0, ...over });
   const withTasks = (taskList: SessionTask[]): Agent => agent('s1', { startedAt: start, taskList, timeline: { working: [[minute(start), minute(NOW)]], waiting: [] } });
   const grouped = (): Agent => withTasks([
-    row('1', 'Design · Design doc', 'done', { doneAt: NOW - MIN, startedAt: start, endedAt: NOW - MIN }),
-    row('2', 'Design · Plan', 'done', { doneAt: NOW - MIN, startedAt: start, endedAt: NOW - MIN }),
-    row('3', 'Plan · T1', 'running', { startedAt: start }),
+    row('1', 'Design · Design doc', 'done', { doneAt: NOW - MIN, startedAt: start, endedAt: NOW - MIN, work: [[minute(start), minute(start) + 5]] }),
+    row('2', 'Design · Plan', 'done', { doneAt: NOW - MIN, startedAt: start, endedAt: NOW - MIN, work: [[minute(start), minute(start) + 5]] }),
+    row('3', 'Plan · T1', 'running', { startedAt: start, work: [[minute(start), minute(start) + 5]] }),
   ]);
   const q = (sel: string): Element | null => root().querySelector(sel);
   const qa = (sel: string): Element[] => [...root().querySelectorAll(sel)];
@@ -489,13 +489,14 @@ describe('layout', () => {
     expect(section('DESIGN').querySelector('.ghead .achart')?.getAttribute('aria-label')).toMatch(/^Design activity: \d+% working$/);
   });
 
-  test('a pending row has no chart; a skipped row has its own pill and legend entry', async () => {
+  test('a task that never ran has no chart; a skipped row has its own pill and legend entry', async () => {
     await show(page({ session: withTasks([
-      row('1', 'G · a', 'skipped', { startedAt: start, endedAt: NOW - MIN }),
+      row('1', 'G · a', 'skipped', { endedAt: NOW - MIN }),
       row('2', 'G · b', 'pending'),
     ]) }));
     expect(q('tr.task[data-task="2"] .achart')).toBeNull();
-    expect(q('tr.task[data-task="1"] .achart')).not.toBeNull();
+    expect(q('tr.task[data-task="1"] .achart')).toBeNull();
+    expect(q('.ghead .achart')).toBeNull();
     expect(flat(q('tr.task[data-task="1"] .spill'))).toBe('Skipped');
     expect(q('tr.task[data-task="1"] .spill')?.classList.contains('st-skipped')).toBe(true);
     expect(qa('.summary .legend > span').map(flat)).toEqual(['Skipped 1', 'Pending 1']);

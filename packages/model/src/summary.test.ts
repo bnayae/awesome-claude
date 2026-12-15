@@ -253,7 +253,7 @@ describe('groups and task bars', () => {
   });
 
   it('a group with an open task spans to now', () => {
-    const tasks = [named('a', 'G · a', 'done', { startedAt: at(1000), endedAt: at(1001) }), named('b', 'G · b', 'running', { startedAt: at(1002) })];
+    const tasks = [named('a', 'G · a', 'done', { startedAt: at(1000), endedAt: at(1001), work: [[1000, 1000]] }), named('b', 'G · b', 'running', { startedAt: at(1002), work: [[1002, 1002]] })];
     const s = summaryOf(tasks, 5);
     expect(s.groups[0]?.bars.map((b) => b.minute)).toEqual([1000, 1001, 1002, 1003, 1004, 1005]);
   });
@@ -264,6 +264,15 @@ describe('groups and task bars', () => {
     expect(taskBars(t, s).length).toBeLessThanOrEqual(24);
     expect(taskBars(t, s)[0]?.minute).toBe(1000);
     expect(s.groups[0]?.bars.length).toBeLessThanOrEqual(24);
+  });
+
+  it('a task or group that never ran has no bars', () => {
+    const skipped = named('s', 'G · s', 'skipped', { endedAt: at(1002) });
+    const blocked = named('k', 'G · k', 'skipped', { startedAt: at(1000), endedAt: at(1002) });
+    const s = summaryOf([skipped, blocked], 5);
+    expect(taskBars(skipped, s)).toEqual([]);
+    expect(taskBars(blocked, s)).toEqual([]);
+    expect(s.groups[0]?.bars).toEqual([]);
   });
 
   it('old task without startedAt uses its work runs', () => {

@@ -88,7 +88,7 @@ describe('applyTaskChange', () => {
 });
 
 describe('task active time', () => {
-  it('startedAt set once on first leaving pending', () => {
+  it('startedAt set once on first becoming active', () => {
     const made = run([[native('1', 'pending', 'A'), 10]]);
     expect(made[0]).not.toHaveProperty('startedAt');
     const list = run([[native('1', 'pending', 'A'), 10], [native('1', 'in_progress'), 20], [report('1', 'review'), 30], [report('1', 'running'), 40]]);
@@ -106,9 +106,17 @@ describe('task active time', () => {
     expect(reopened?.startedAt).toBe(10);
   });
 
+  it('a task that never ran has no startedAt', () => {
+    expect(run([[native('1', 'pending'), 1], [native('1', 'completed'), 2]])[0]).not.toHaveProperty('startedAt');
+    expect(run([[native('1', 'pending'), 1], [report('1', 'skipped'), 2]])[0]).not.toHaveProperty('startedAt');
+    expect(run([[report('1', 'failed'), 2]])[0]).not.toHaveProperty('startedAt');
+    expect(run([[native('1', 'pending'), 1], [report('1', 'blocked'), 2], [report('1', 'skipped'), 3]])[0]).toMatchObject({ startedAt: 2, endedAt: 3 });
+  });
+
   it('skipped is stored as skipped, is final and counts as done', () => {
     const [row] = run([[report('1', 'skipped'), 10]]);
-    expect(row).toMatchObject({ state: 'skipped', endedAt: 10, startedAt: 10 });
+    expect(row).toMatchObject({ state: 'skipped', endedAt: 10 });
+    expect(row).not.toHaveProperty('startedAt');
     expect(row).not.toHaveProperty('doneAt');
     expect(taskCounts([row ?? { id: 'x', state: 'pending', since: 0, reviewRounds: 0 }]).done).toBe(1);
   });

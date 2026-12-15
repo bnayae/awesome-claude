@@ -145,9 +145,9 @@ function taskSpan(task: SessionTask, endMin: number): MinuteRun | undefined {
   return head === undefined || tail === undefined ? undefined : [head[0], tail[1]];
 }
 
-/** Bars of `work` over `span`, at most 24, at a size that fits the span. The last, clipped bar counts its real span. */
+/** Bars of `work` over `span`, at most 24; none without work, so a task that never ran has no chart. at a size that fits the span. The last, clipped bar counts its real span. */
 function spanBars(span: MinuteRun | undefined, work: readonly MinuteRun[]): readonly Bar[] {
-  if (span === undefined) return [];
+  if (span === undefined || work.length === 0) return [];
   const [first, last] = span;
   const size = barMinutesFor((last - first + 1) * MS_PER_MINUTE, TASK_MAX_BARS);
   return buildBars(work, [], [], first, last, size, TASK_MAX_BARS);

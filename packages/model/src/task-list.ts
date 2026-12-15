@@ -11,7 +11,7 @@ export interface SessionTask {
   /** Epoch ms of the last state change. */
   readonly since: number;
   readonly doneAt?: number;
-  /** Epoch ms the task first left `pending`. Never moved later. */
+  /** Epoch ms the task first became active (running, review, fixing or blocked). Never moved later. A task that goes straight to done, skipped or failed has none. */
   readonly startedAt?: number;
   /** Epoch ms the task reached `done`, `skipped` or `failed`. Cleared when it reopens. */
   readonly endedAt?: number;
@@ -35,6 +35,7 @@ const NATIVE_STATE: Readonly<Record<NativeStatus, TaskState>> = { pending: 'pend
 /** `done` and `skipped` end a task for good: they count as finished. */
 export const isFinished = (state: TaskState): boolean => state === 'done' || state === 'skipped';
 const ENDED: readonly TaskState[] = ['done', 'skipped', 'failed'];
+const ACTIVE: readonly TaskState[] = ['running', 'review', 'fixing', 'blocked'];
 const TODO_ID = /^todo-\d+$/;
 
 /** Moves a row to `state`. The same state again keeps `since`; the newest event wins. */
@@ -44,7 +45,7 @@ function moveTo(row: SessionTask, state: TaskState, now: number, note?: string):
   const reopened = (isFinished(row.state) && (state === 'review' || state === 'fixing')) || (row.state === 'review' && state === 'fixing');
   const doneAt = state === 'done' ? (changed ? now : row.doneAt ?? now) : undefined;
   const endedAt = ENDED.includes(state) ? (changed ? now : row.endedAt ?? now) : undefined;
-  const startedAt = row.startedAt ?? (state === 'pending' ? undefined : now);
+  const startedAt = row.startedAt ?? (ACTIVE.includes(state) ? now : undefined);
   const blockedReason = state === 'blocked' ? (note ?? row.blockedReason) : undefined;
   return {
     ...rest,

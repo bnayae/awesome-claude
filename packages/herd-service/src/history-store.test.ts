@@ -62,11 +62,11 @@ test('an open ask is not written to disk', () => {
 });
 
 test('task rows keep state and counts but not typed or asked text; timeline and commits stay', () => {
-  const taskList = [{ id: '1', subject: 'secret subject', state: 'blocked' as const, since: 5, reviewRounds: 2, note: 'secret note', blockedReason: 'secret reason' }];
+  const taskList = [{ id: '1', subject: 'secret subject', state: 'blocked' as const, since: 5, startedAt: 2, endedAt: 4, reviewRounds: 2, note: 'secret note', blockedReason: 'secret reason' }];
   const timeline = { working: [[1, 3]] as [number, number][], waiting: [] };
   saveHistory(home, [{ ...ended('a'), taskList, timeline, commits: 4 }]);
   expect(readFileSync(file(), 'utf8')).not.toContain('secret');
-  expect(loadHistory(home, log).history[0]).toMatchObject({ taskList: [{ id: '1', state: 'blocked', since: 5, reviewRounds: 2 }], timeline, commits: 4 });
+  expect(loadHistory(home, log).history[0]).toMatchObject({ taskList: [{ id: '1', state: 'blocked', since: 5, startedAt: 2, endedAt: 4, reviewRounds: 2 }], timeline, commits: 4 });
 });
 
 test('an old file without task facts loads', () => {

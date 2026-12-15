@@ -296,6 +296,7 @@ var TASK_STATES = ["done", "skipped", "running", "review", "fixing", "blocked", 
 var NATIVE_STATE = { pending: "pending", in_progress: "running", completed: "done" };
 var isFinished = (state) => state === "done" || state === "skipped";
 var ENDED = ["done", "skipped", "failed"];
+var ACTIVE = ["running", "review", "fixing", "blocked"];
 var TODO_ID = /^todo-\d+$/;
 function moveTo(row, state, now, note) {
   const { doneAt: _doneAt, endedAt: _endedAt, blockedReason: _blockedReason, ...rest } = row;
@@ -303,7 +304,7 @@ function moveTo(row, state, now, note) {
   const reopened = isFinished(row.state) && (state === "review" || state === "fixing") || row.state === "review" && state === "fixing";
   const doneAt = state === "done" ? changed ? now : row.doneAt ?? now : void 0;
   const endedAt = ENDED.includes(state) ? changed ? now : row.endedAt ?? now : void 0;
-  const startedAt = row.startedAt ?? (state === "pending" ? void 0 : now);
+  const startedAt = row.startedAt ?? (ACTIVE.includes(state) ? now : void 0);
   const blockedReason = state === "blocked" ? note ?? row.blockedReason : void 0;
   return {
     ...rest,
@@ -1195,7 +1196,7 @@ function taskSpan(task, endMin) {
   return head === void 0 || tail === void 0 ? void 0 : [head[0], tail[1]];
 }
 function spanBars(span, work2) {
-  if (span === void 0) return [];
+  if (span === void 0 || work2.length === 0) return [];
   const [first, last] = span;
   const size = barMinutesFor((last - first + 1) * MS_PER_MINUTE, TASK_MAX_BARS);
   return buildBars(work2, [], [], first, last, size, TASK_MAX_BARS);
