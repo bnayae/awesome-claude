@@ -16,3 +16,4 @@ export { addWaiting, barMinutesFor, markWork, markWorking, type MinuteDetail, ty
 export { activityText, barHeight, barTone, formatTokens, isWaiting, kpiLine, sessionSummary, splitSubject, stateBarText, taskBars, type Bar, type SessionSummary, type TaskGroup } from './summary.js';
 export { estimateCost } from './price.js';
 export { isUpkeep, TOOL_KINDS, toolKind, type ToolKind } from './activity.js';
+export type { ChromeProfile } from './chrome-profile.js';
