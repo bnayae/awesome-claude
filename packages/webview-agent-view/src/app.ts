@@ -483,12 +483,11 @@ export class AgentView extends LitElement {
   private ribbon(r: RibbonModel): TemplateResult {
     const id = r.agent.id;
     const open = this.ui.expanded.includes(id) || r.pinned;
-    const session = r.agent.kind === 'session';
-    const summary = session ? this.summaryOf(r) : null;
-    const needsYou = session && (r.agent.question !== undefined || r.agent.ask !== undefined);
+    const summary = this.summaryOf(r);
+    const needsYou = (r.agent.question !== undefined || r.agent.ask !== undefined);
     // A session with no tasks stays one line (spec anti-goal): its mini chart moves onto the head line.
     const hasTasks = summary !== null && summary.total > 0;
-    return html`<div class="rib s-${r.state} ${session ? 'hcard' : ''} ${this.focusId === id ? 'focus' : ''}" data-id=${id}>
+    return html`<div class="rib s-${r.state} hcard ${this.focusId === id ? 'focus' : ''}" data-id=${id}>
       <div class="l1" @click=${() => { this.focusId = id; this.setUi({ ...this.ui, expanded: this.toggle(this.ui.expanded, id) }); }}>
         ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
         ${r.pinned ? html`<span class="pinm" title="Pinned: stays open">📌</span>` : nothing}
@@ -566,9 +565,6 @@ export class AgentView extends LitElement {
   private details(r: RibbonModel, summary: SessionSummary | null): TemplateResult {
     const a = r.agent;
     const t = a.tasks;
-    // A session card shows no tool calls and no steps (they leave the first view).
-    const session = a.kind === 'session';
-    const steps = session ? [] : a.recentSteps.slice(-6);
     const activity = a.activity.slice(-30);
     const chips = [
       a.place.name === '' && this.ui.grouping !== 'flat'
@@ -577,7 +573,6 @@ export class AgentView extends LitElement {
       t === undefined || t.total === 0
         ? nothing
         : html`<span class="ch" title=${`Tasks: ${String(t.done)} of ${String(t.total)} done`}><span class="pb"><i ${cssom({ width: `${String(Math.round((t.done / t.total) * 100))}%` })}></i></span>${t.done}/${t.total}</span>`,
-      session || a.toolCalls === 0 ? nothing : html`<span class="ch" title="Tool calls">⚙ ${a.toolCalls}</span>`,
       a.errors === 0 ? nothing : html`<span class="ch err" title="Errors">⚠ ${a.errors}</span>`,
       a.tokens === undefined ? nothing : html`<span class="ch" title=${`Tokens${a.model === undefined ? '' : ` · ${a.model}`}`}>◔ ${a.tokens.toLocaleString()}</span>`,
       activity.some((v) => v > 0)
@@ -585,12 +580,11 @@ export class AgentView extends LitElement {
         : nothing,
     ].filter((c) => c !== nothing);
     const subagents = r.subagents;
-    if (chips.length === 0 && steps.length === 0 && subagents.length === 0 && summary === null) return html`<div class="det"><span class="dim">Nothing reported yet.</span>${session ? this.claudePage(a) : nothing}</div>`;
+    if (chips.length === 0 && subagents.length === 0 && summary === null) return html`<div class="det"><span class="dim">Nothing reported yet.</span>${this.claudePage(a)}</div>`;
     return html`<div class="det">
       ${chips.length === 0 ? nothing : html`<div class="chips">${chips}</div>`}
       ${summary === null ? nothing : this.cardBody(a.sessionId, summary)}
-      ${session ? this.claudePage(a) : nothing}
-      ${steps.length === 0 ? nothing : html`<div class="tl">${steps.map((st, i) => html`<div class=${i === steps.length - 1 && a.endedAt === undefined ? 'now' : ''}>${st}</div>`)}</div>`}
+      ${this.claudePage(a)}
       ${subagents.length === 0 ? nothing : html`<div class="subs">${subagents.map((sub) => html`<div class="subr">${this.icon(sub)}${this.avatar(sub.avatar, this.avatarTitle(sub.agent))}<span class="sn">${sub.agent.name}</span><span class="ss">${sub.now}</span><span class="el">${sub.elapsed}</span></div>`)}</div>`}
     </div>`;
   }

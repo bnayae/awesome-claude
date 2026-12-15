@@ -3,7 +3,7 @@
 // ../../packages/model/src/state.ts
 var DEFAULT_STATE_SETTINGS = { quietAfterMs: 25e3, nearDoneRatio: 0.75 };
 function deriveState(agent, now, settings = DEFAULT_STATE_SETTINGS, processAlive = false) {
-  if (agent.endedAt !== void 0) return agent.failReason !== void 0 ? "failed" : processAlive ? "idle" : "shipped";
+  if (agent.endedAt !== void 0) return agent.failReason !== void 0 ? "failed" : processAlive && agent.closedAt === void 0 ? "idle" : "shipped";
   if (agent.question !== void 0) return "needs-you";
   if (now - agent.lastStepAt >= settings.quietAfterMs) return "quiet";
   const tasks = agent.tasks;
