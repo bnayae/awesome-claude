@@ -368,24 +368,23 @@ Owner (2026-12-15): in the task activity chart, every bar takes the color of the
 - [ ] **Step 4: Run, expect PASS** — model, webview tests, lint, typecheck, build; re-screenshot `page-dark.png`.
 - [ ] **Step 5: Commit** — `feat(herd): task and group bars take the status color`
 
-### Task 15: Summary chart on the progress bar line (owner request, run after Task 13)
+### Task 15: Summary chart on the progress bar line, quieter charts (owner picks from the summary playground, run after Task 13)
 
-Owner pick (2026-12-15): move the summary card's activity chart up, onto one line with the progress bar. It can be much smaller.
+Owner picks (2026-12-15, summary playground), verbatim values:
 
 **Files:**
-- Modify: `packages/webview-session-page/src/page.ts`, `packages/webview-session-page/src/styles.ts`
-- Test: `packages/webview-session-page/src/page.test.ts`
+- Modify: `packages/webview-session-page/src/page.ts`, `packages/webview-session-page/src/styles.ts`, `packages/webview-agent-view/src/card.ts`, `packages/webview-agent-view/src/styles.ts`
+- Test: `packages/webview-session-page/src/page.test.ts`, `packages/webview-agent-view/src/card.test.ts`
 
 **Exact behavior:**
-- One row: the progress bar takes the free width (`flex: 1`), then the session chart, about 220×18 px, 12 px gap, bars bottom-aligned with the progress bar.
-- The chart keeps its bar colors, the waiting strip and the agent dots, scaled to the new height.
-- No axis line under the small chart: the range (`3h 20m ago – now · 1 bar = 5 min`) moves to the chart's `title` tooltip.
-- The legend stays under the row. The stats row (Waited on you, Subagents, ...) stays as it is.
-- Below 600 px the chart wraps under the progress bar at full width.
-- The sidebar card is unchanged.
+- All activity charts on the Herd page (summary, group, task): 1.5 px gap between bars; 1.5 px rounded top corners; busy bars at 70% opacity; bar colors keep their status hue mixed 45% toward the card background (`color-mix(in srgb, <status color> 55%, <card bg>)`). Idle bars stay grey. The waiting strip is unchanged.
+- Summary row: one line, progress bar 7 px tall taking the free width (`flex: 1`), 18 px gap, then the session chart about 150×15 px, at most 34 bars, bottom-aligned with the bar. No axis line under it: the range (`3h 20m ago – now · 1 bar = 5 min`) goes in the chart's `title` tooltip. The legend stays under the row; the stats row is unchanged. Below 600 px the chart wraps under the bar at full width.
+- Group heading: name 14 px, weight 700, letter spacing 0.05em, title case (no `text-transform: uppercase`); mini state bar 72×5 px; group chart 100×12 px.
+- Task chart: 84×13 px; times under it unchanged.
+- The sidebar card keeps its own chart look (sizes, axis); scope the new bar styling to the Herd page (a page-level class or variant), unless the card's shared style is the only seam: then report it.
 
-- [ ] **Step 1: Write failing tests** — `summary chart sits in the progress row after the bar`; `summary chart has no axis line and carries the range in its title`; `sidebar card keeps its chart and axis`.
+- [ ] **Step 1: Write failing tests** — `summary chart sits in the progress row after the bar`; `summary chart has no axis line and carries the range in its title`; `summary chart has at most 34 bars`; `group name is title case at 14px 700`; `page charts use the muted bar style`; `sidebar card keeps its chart and axis`.
 - [ ] **Step 2: Run, expect FAIL.**
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run, expect PASS** — page and webview tests, lint, typecheck, build; re-screenshot `page-dark.png` and `page-narrow.png`.
-- [ ] **Step 5: Commit** — `feat(herd-page): summary chart on the progress bar line`
+- [ ] **Step 4: Run, expect PASS** — page and webview tests, lint, typecheck, build; re-screenshot `page-dark.png`, `page-collapsed.png` and `page-narrow.png`.
+- [ ] **Step 5: Commit** — `feat(herd-page): quieter charts, summary chart on the progress bar line`
