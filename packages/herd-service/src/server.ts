@@ -8,6 +8,7 @@ import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo 
 import { pageHostFor, pageTicket, pageUrl, SESSION_ID, type PageHost } from './page-access.js';
 import { createPageClients, pageMessage, pageSocketSession, servePage, type PageAccess } from './page-clients.js';
 import { loadHistory, saveHistory } from './history-store.js';
+import { createPageRequests } from './page-requests.js';
 import { loadStats, saveStats } from './stats-store.js';
 import { loadUsage, saveUsage } from './usage-store.js';
 import { rawText } from './ws-text.js';
@@ -55,11 +56,6 @@ const MAX_BODY = 1024 * 1024;
 const MAX_NOTE = 200;
 /** Least time between two git runs for one session. */
 const GIT_EVERY_MS = 60_000;
-/**
- * Hook events whose reply can carry a page request to Claude (spike S16): their hook output adds
- * context to a running turn. Only for the main session: a subagent's tool call would give it to the subagent.
- */
-const PAGE_REQUEST_EVENTS: ReadonlySet<HookEvent['event']> = new Set(['UserPromptSubmit', 'PreToolUse']);
 /** A `/hook` caller sends this to say it turns a page request into hook output. Older reporters do not. */
 const ACCEPTS_HEADER = 'x-herd-accepts';
 /** Client messages are small (hello, answer). Larger frames close that client. */
@@ -213,6 +209,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let lastBusyAt = now();
   let polls = 0;
   let lastPollError = '';
+  /** Which page request each session's hook already carried (spike S16). */
+  const pageRequests = createPageRequests();
 
   // Decided once the `::1` bind is known: `localhost` may resolve to `::1`.
   let pageHost: PageHost = '127.0.0.1';
@@ -255,23 +253,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     for (const sessionId of [...gitRanAt.keys()]) {
       if (state.agents[sessionId] === undefined) gitRanAt.delete(sessionId);
     }
+    pageRequests.prune(state);
     // A session that left (ended, pruned) cannot be answered any more: let its held ask go.
     for (const [sessionId, held] of [...asks]) {
       if (state.agents[sessionId] === undefined) held.finish({ error: 'herd unavailable' });
     }
-  };
-  /**
-   * The page request each session's hook already carried to Claude, by its `pageRequestedAt`. The request
-   * itself stays on the session (the rows say "requested") until `monitor-link.mjs` sets the page.
-   */
-  const pageRequestsSent = new Map<string, number>();
-  /** True once per request: the hook for this event should tell Claude to make the page. */
-  const takePageRequest = (event: HookEvent): boolean => {
-    if (!PAGE_REQUEST_EVENTS.has(event.event) || event.agentId !== undefined) return false;
-    const requestedAt = state.agents[event.sessionId]?.pageRequestedAt;
-    if (requestedAt === undefined || pageRequestsSent.get(event.sessionId) === requestedAt) return false;
-    pageRequestsSent.set(event.sessionId, requestedAt);
-    return true;
   };
   /** When git last ran for each running session. */
   const gitRanAt = new Map<string, number>();
@@ -393,7 +379,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const event = parseHookEvent(parseJson(body));
         if (event !== null) emit(event);
         // Checked after the event: a prompt brings an idle session back from history first.
-        if (event !== null && req.headers[ACCEPTS_HEADER] === 'page-request' && takePageRequest(event)) {
+        if (event !== null && req.headers[ACCEPTS_HEADER] === 'page-request' && pageRequests.take(state, event)) {
           send(res, 200, { pageRequest: true });
           return;
         }

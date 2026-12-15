@@ -531,6 +531,21 @@ describe('claude.ai page row', () => {
     expect(q('.rib[data-id="s"] [data-act=page-request]')).toBeNull();
   });
 
+  test('a request older than two minutes offers Ask again, which posts page-request', async () => {
+    await expanded(agent('s', { pageRequestedAt: NOW - 2 * 60_000 }));
+    expect(text('.rib[data-id="s"] .pgrow')).toBe('claude.ai page requested · made on the next turn Ask again');
+    click('.rib[data-id="s"] [data-act=page-request]');
+    expect(sent.at(-1)).toEqual({ type: 'page-request', agentId: 's' });
+  });
+
+  test('an ended session (closed or failed) offers no button', async () => {
+    await expanded(agent('s', { endedAt: NOW - 5, closedAt: NOW - 1 }));
+    expect(q('.rib[data-id="s"] [data-act=page-request]')).toBeNull();
+    await expanded(agent('s', { endedAt: NOW - 5, failReason: 'boom', pageRequestedAt: NOW - 5 * 60_000 }));
+    expect(text('.rib[data-id="s"] .pgrow')).toBe('claude.ai page requested · made on the next turn');
+    expect(q('.rib[data-id="s"] [data-act=page-request]')).toBeNull();
+  });
+
   test('with a page: the link, which wins over a request', async () => {
     await expanded(agent('s', { monitorUrl: URL_OK, pageRequestedAt: NOW - 5 }));
     const link = q('.rib[data-id="s"] .pgrow a');

@@ -97,7 +97,7 @@ function session(state: HerdState, event: HookEvent, now: number, resolve: Place
 }
 
 function reopen(ended: Agent, now: number): Agent {
-  const { endedAt: _ended, failReason: _reason, question: _question, waitingSince: _since, currentStep: _step, ...rest } = ended;
+  const { endedAt: _ended, failReason: _reason, question: _question, waitingSince: _since, currentStep: _step, closedAt: _closed, ...rest } = ended;
   return { ...rest, lastStepAt: now, turnStartedAt: now };
 }
 
@@ -187,7 +187,9 @@ function step(agent: Agent, summary: string, now: number): Agent {
 export function applyHookEvent(input: HerdState, event: HookEvent, now: number, resolve: PlaceResolver): HerdState {
   const rolled = rollDay(input, now);
   if (event.event === 'SessionEnd') {
-    return { ...dropSession(rolled, event.sessionId), pids: withoutKey(rolled.pids, event.sessionId) };
+    // An idle session sits in history: mark it closed, so nothing offers it a next turn.
+    const history = rolled.history.map((h) => (h.id === event.sessionId && h.closedAt === undefined ? { ...h, closedAt: now } : h));
+    return { ...dropSession({ ...rolled, history }, event.sessionId), pids: withoutKey(rolled.pids, event.sessionId) };
   }
   // Events that change nothing must not create or revive a session.
   if (event.event === 'Notification' && (event.notificationType === undefined || !QUESTION_TYPES.has(event.notificationType))) return rolled;
@@ -271,15 +273,20 @@ export function applyMonitorLink(state: HerdState, sessionId: string, url: strin
   return put(state, { ...rest, monitorUrl: url });
 }
 
+/** After this long with no page, a request may be asked again (the rows offer "Ask again"). */
+export const PAGE_REASK_MS = 2 * 60_000;
+
 /**
  * Marks that the user asked for the claude.ai page of a session, running or idle in history (an idle
- * session gets it on its next turn). No change for an unknown id, a subagent, a session that already
- * has its page, or one already asked: the first request time stays.
+ * session gets it on its next turn). No change for an unknown id, a subagent, or a session that already
+ * has its page. A request younger than `PAGE_REASK_MS` stays as it is; an older one takes the new time,
+ * so the hook carries it again.
  */
 export function requestPage(state: HerdState, sessionId: string, now: number): HerdState {
   const running = state.agents[sessionId];
   const agent = running ?? state.history.find((h) => h.id === sessionId);
-  if (agent === undefined || agent.kind !== 'session' || agent.monitorUrl !== undefined || agent.pageRequestedAt !== undefined) return state;
+  if (agent === undefined || agent.kind !== 'session' || agent.monitorUrl !== undefined) return state;
+  if (agent.pageRequestedAt !== undefined && now - agent.pageRequestedAt < PAGE_REASK_MS) return state;
   const asked: Agent = { ...agent, pageRequestedAt: now };
   return running === undefined ? { ...state, history: state.history.map((h) => (h === agent ? asked : h)) } : put(state, asked);
 }
@@ -397,4 +404,22 @@ export function isHerdState(value: unknown): value is HerdState {
     isRecord(value['turnEnded']) &&
     isRecord(value['kinds'])
   );
+}
+
+/** What the claude.ai page row of a session shows. */
+export type ClaudePageRow =
+  | { readonly kind: 'link'; readonly url: string }
+  | { readonly kind: 'requested'; readonly askAgain: boolean }
+  | { readonly kind: 'create' }
+  | { readonly kind: 'none' };
+
+/**
+ * The page row: the link once there is a page; else the request, with "Ask again" once it is older than
+ * `PAGE_REASK_MS`; else a Create button. No button for a session that takes no more turns (closed or failed).
+ */
+export function claudePageRow(agent: Agent, nowMs: number): ClaudePageRow {
+  if (agent.monitorUrl !== undefined) return { kind: 'link', url: agent.monitorUrl };
+  const more = agent.closedAt === undefined && agent.failReason === undefined;
+  if (agent.pageRequestedAt !== undefined) return { kind: 'requested', askAgain: more && nowMs - agent.pageRequestedAt >= PAGE_REASK_MS };
+  return more ? { kind: 'create' } : { kind: 'none' };
 }

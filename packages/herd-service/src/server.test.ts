@@ -1050,6 +1050,22 @@ describe('page request delivery (hook)', () => {
     expect((await hook(info, tool)).status).toBe(200);
   });
 
+  test('Ask again after two minutes: the hook carries it once more', async () => {
+    let clock = Date.now();
+    const info = await start({ now: () => clock });
+    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
+    await requested(info);
+    expect((await hook(info, tool)).status).toBe(200);
+    expect((await hook(info, tool)).status).toBe(204);
+    clock += 2 * 60_000;
+    const { client, message } = waitFor(info, 'view', (m) => (m.type === 'state' || m.type === 'snapshot') && stateOf(m).agents['s1']?.pageRequestedAt === clock);
+    await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
+    client.requestPage('s1');
+    await message;
+    expect((await hook(info, tool)).status).toBe(200);
+    expect((await hook(info, tool)).status).toBe(204);
+  });
+
   test('a view client cannot request a page for an unknown session', async () => {
     const info = await start();
     const { client } = waitFor(info, 'view', () => false);

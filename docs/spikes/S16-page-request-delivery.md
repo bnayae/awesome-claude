@@ -57,6 +57,8 @@ The text is fixed in `report.mjs`. No text from the page, the user or the servic
 
 The service clears the *delivery*, not the request. It keeps an in-memory map from session to the `pageRequestedAt` it already sent, so the hook prints the instruction once. `pageRequestedAt` stays on the session, so the rows keep showing "requested", until `monitor-link.mjs` sets `monitorUrl`. `applyMonitorLink` clears `pageRequestedAt` at that point. This stops a second click from sending a second request while Claude builds the page.
 
+An "Ask again" (offered when a request is older than 2 minutes, `PAGE_REASK_MS`) sets a new `pageRequestedAt`, so the hook carries it once more. The map forgets a session once it is neither running nor in history.
+
 A service restart forgets the map. A session that still has `pageRequestedAt` in saved history then gets the instruction once more. That is acceptable: the page was not made.
 
 ### Compatibility ruling
@@ -65,4 +67,5 @@ A service restart forgets the map. A session that still has `pageRequestedAt` in
   - An old `report.mjs` does not send the header, so a newer service never uses up a request on it.
   - A new `report.mjs` against an old service gets 204 and prints nothing.
   - An old service ignores the new client message (`parseClientMessage` returns null).
+- **Known gap:** a new extension with an old service drops `page-request` silently, so the button does nothing. The 1.4.0 release plus a service restart fixes it.
 - **No CHANGELOG entry.** Every change is additive: an optional `pageRequestedAt`, a new page message, a new client message, and an opt-in `/hook` reply.

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
-import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, EMPTY_HERD, isHerdState, pruneStale, requestPage, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
+import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, EMPTY_HERD, isHerdState, PAGE_REASK_MS, pruneStale, requestPage, claudePageRow, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
 
@@ -277,6 +277,29 @@ describe('page request', () => {
     const linked = applyMonitorLink(s, 's1', URL_OK);
     if (linked === null) throw new Error('no link');
     expect(requestPage(linked, 's1', T0)).toBe(linked);
+  });
+  test('a request older than PAGE_REASK_MS can be asked again and takes the new time', () => {
+    const s = requestPage(ev({ event: 'SessionStart', ...b }), 's1', T0);
+    expect(requestPage(s, 's1', T0 + PAGE_REASK_MS - 1)).toBe(s);
+    expect(requestPage(s, 's1', T0 + PAGE_REASK_MS).agents['s1']?.pageRequestedAt).toBe(T0 + PAGE_REASK_MS);
+  });
+  test('SessionEnd marks an idle history session closed; a revive clears it', () => {
+    const closed = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }, { event: 'SessionEnd', ...b }]);
+    expect(closed.history[0]?.closedAt).toBe(T0 + 2000);
+    expect(run([{ event: 'SessionStart', ...b }], closed).agents['s1']).not.toHaveProperty('closedAt');
+  });
+  test('claudePageRow: link, requested (Ask again once old), create, and no button for a closed or failed session', () => {
+    const s = ev({ event: 'SessionStart', ...b });
+    const a = s.agents['s1'];
+    if (a === undefined) throw new Error('no agent');
+    expect(claudePageRow({ ...a, monitorUrl: URL_OK, pageRequestedAt: T0 }, T0)).toEqual({ kind: 'link', url: URL_OK });
+    expect(claudePageRow({ ...a, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS - 1)).toEqual({ kind: 'requested', askAgain: false });
+    expect(claudePageRow({ ...a, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS)).toEqual({ kind: 'requested', askAgain: true });
+    expect(claudePageRow(a, T0)).toEqual({ kind: 'create' });
+    expect(claudePageRow({ ...a, endedAt: T0 }, T0)).toEqual({ kind: 'create' });
+    expect(claudePageRow({ ...a, endedAt: T0, closedAt: T0 }, T0)).toEqual({ kind: 'none' });
+    expect(claudePageRow({ ...a, endedAt: T0, failReason: 'x' }, T0)).toEqual({ kind: 'none' });
+    expect(claudePageRow({ ...a, endedAt: T0, closedAt: T0, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS)).toEqual({ kind: 'requested', askAgain: false });
   });
   test('applyMonitorLink clears the request', () => {
     const s = requestPage(ev({ event: 'SessionStart', ...b }), 's1', T0 + 9);

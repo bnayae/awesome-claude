@@ -1,4 +1,4 @@
-import { type Agent, ageTone, avatarFor, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, isMonitorUrl, sessionSummary, type BadgeStats, type ArchivedEntry, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { type Agent, ageTone, avatarFor, claudePageRow, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, isMonitorUrl, sessionSummary, type BadgeStats, type ArchivedEntry, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { chipLabel, readyCount, setupCard, setupVisible } from './setup-card.js';
@@ -595,13 +595,22 @@ export class AgentView extends LitElement {
   }
 
   /**
-   * The claude.ai page row: the link (checked again here, the host opens it), or that it was asked for,
-   * or a button that asks the session to make it on its next turn.
+   * The claude.ai page row: the link (checked again here, the host opens it), or that it was asked for
+   * (with Ask again once old), or a button that asks the session to make it on its next turn.
    */
   private claudePage(a: Agent): TemplateResult | typeof nothing {
-    if (a.monitorUrl !== undefined) return isMonitorUrl(a.monitorUrl) ? html`<div class="pgrow"><a href=${a.monitorUrl}>Task page on claude.ai ↗</a></div>` : nothing;
-    if (a.pageRequestedAt !== undefined) return html`<div class="pgrow dim">claude.ai page requested · made on the next turn</div>`;
-    return html`<div class="pgrow"><button class="btn" data-act="page-request" ?disabled=${!this.connected} @click=${() => { this.post({ type: 'page-request', agentId: a.id }); }}>Create claude.ai page</button></div>`;
+    const row = claudePageRow(a, this.nowMs);
+    const ask = (label: string): TemplateResult => html`<button class="btn" data-act="page-request" ?disabled=${!this.connected} @click=${() => { this.post({ type: 'page-request', agentId: a.id }); }}>${label}</button>`;
+    switch (row.kind) {
+      case 'link':
+        return isMonitorUrl(row.url) ? html`<div class="pgrow"><a href=${row.url}>Task page on claude.ai ↗</a></div>` : nothing;
+      case 'requested':
+        return html`<div class="pgrow"><span class="dim">claude.ai page requested · made on the next turn</span>${row.askAgain ? html` ${ask('Ask again')}` : nothing}</div>`;
+      case 'create':
+        return html`<div class="pgrow">${ask('Create claude.ai page')}</div>`;
+      case 'none':
+        return nothing;
+    }
   }
 
   /** Expanded session card: full activity chart, KPIs, task list. */

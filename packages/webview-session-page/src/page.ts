@@ -1,4 +1,4 @@
-import { ANSWER_MAX, avatarFor, deriveState, formatElapsed, isFinished, sessionSummary, splitSubject, taskBars, TASK_STATES, type Agent, type AgentState, type Bar, type Ask, type AskAnswer, type PageClientMessage, type PageServerMessage, parsePageServerMessage, type SessionSummary, type SessionTask, type TaskGroup, type TaskState } from '@herd/model';
+import { ANSWER_MAX, avatarFor, claudePageRow, PAGE_REASK_MS, deriveState, formatElapsed, isFinished, sessionSummary, splitSubject, taskBars, TASK_STATES, type Agent, type AgentState, type Bar, type Ask, type AskAnswer, type PageClientMessage, type PageServerMessage, parsePageServerMessage, type SessionSummary, type SessionTask, type TaskGroup, type TaskState } from '@herd/model';
 import { activityChart, type ChartTimes, kpiGrid, stateBar, taskDrill } from '@herd/webview-agent-view/card';
 import { css, html, LitElement, nothing, unsafeCSS, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
@@ -86,6 +86,10 @@ export class SessionPage extends LitElement {
   post: (message: PageClientMessage) => void = () => undefined;
 
   private message: PageServerMessage | null = null;
+  /** This browser's clock when the last message came: the service clock moves on from `nowMs` by this much. */
+  private receivedAt = Date.now();
+  /** Redraws the page row when a request becomes old enough for Ask again; no service push comes for that. */
+  private askAgainTimer: ReturnType<typeof setTimeout> | undefined;
   private lostConnection: Connection = 'live';
   private rejecting = false;
   private reason = '';
@@ -116,7 +120,13 @@ export class SessionPage extends LitElement {
       this.answerText = '';
     }
     this.message = next;
+    this.receivedAt = Date.now();
     this.requestUpdate();
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    clearTimeout(this.askAgainTimer);
   }
 
   protected override render(): TemplateResult {
@@ -142,14 +152,29 @@ export class SessionPage extends LitElement {
         ${summary === null ? nothing : summary.groups.map((g) => this.group(g, summary, m.nowMs))}
       </div>
       ${m.subagents.length === 0 ? nothing : html`<h2>Subagents</h2><div class="card">${m.subagents.map((s) => this.subagent(s))}</div>`}
-      ${this.claudePage(session)}`;
+      ${this.claudePage(session, m.nowMs + Date.now() - this.receivedAt)}`;
   }
 
-  /** The claude.ai page: its link, or that it was asked for, or a button that asks Claude to make it. */
-  private claudePage(session: Agent): TemplateResult {
-    if (session.monitorUrl !== undefined) return html`<p class="pgrow"><a href=${session.monitorUrl} target="_blank" rel="noopener noreferrer">Task page on claude.ai ↗</a></p>`;
-    if (session.pageRequestedAt !== undefined) return html`<p class="pgrow meta">claude.ai page requested · made on the next turn</p>`;
-    return html`<p class="pgrow"><button ?disabled=${!this.live} @click=${() => { this.post({ type: 'page-request' }); }}>Create claude.ai page</button></p>`;
+  /** The claude.ai page: its link, or that it was asked for (with Ask again once old), or a button that asks Claude to make it. */
+  private claudePage(session: Agent, nowMs: number): TemplateResult | typeof nothing {
+    const row = claudePageRow(session, nowMs);
+    clearTimeout(this.askAgainTimer);
+    if (row.kind === 'requested' && !row.askAgain && session.pageRequestedAt !== undefined) {
+      const due = session.pageRequestedAt + PAGE_REASK_MS;
+      const later = claudePageRow(session, due);
+      if (later.kind === 'requested' && later.askAgain) this.askAgainTimer = setTimeout(() => { this.requestUpdate(); }, Math.max(0, due - nowMs));
+    }
+    const ask = (label: string): TemplateResult => html`<button ?disabled=${!this.live} @click=${() => { this.post({ type: 'page-request' }); }}>${label}</button>`;
+    switch (row.kind) {
+      case 'link':
+        return html`<p class="pgrow"><a href=${row.url} target="_blank" rel="noopener noreferrer">Task page on claude.ai ↗</a></p>`;
+      case 'requested':
+        return html`<p class="pgrow"><span class="meta">claude.ai page requested · made on the next turn</span>${row.askAgain ? html` ${ask('Ask again')}` : nothing}</p>`;
+      case 'create':
+        return html`<p class="pgrow">${ask('Create claude.ai page')}</p>`;
+      case 'none':
+        return nothing;
+    }
   }
 
   private liveState(): TemplateResult {

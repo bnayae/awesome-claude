@@ -57,4 +57,8 @@ describe('parseAgent page request', () => {
     expect(parseAgent({ ...base, pageRequestedAt: 'x' })).not.toHaveProperty('pageRequestedAt');
     expect(parseAgent(base)).not.toHaveProperty('pageRequestedAt');
   });
+  test('keeps a finite closedAt and drops a bad one', () => {
+    expect(parseAgent({ ...base, closedAt: 9 })?.closedAt).toBe(9);
+    expect(parseAgent({ ...base, closedAt: 'x' })).not.toHaveProperty('closedAt');
+  });
 });

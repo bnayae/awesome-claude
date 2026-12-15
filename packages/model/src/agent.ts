@@ -47,6 +47,8 @@ export interface Agent {
   readonly monitorUrl?: string;
   /** Epoch milliseconds when the user asked for the claude.ai page from Herd. Sessions only; cleared once `monitorUrl` is set. */
   readonly pageRequestedAt?: number;
+  /** Epoch milliseconds of `SessionEnd`: the Claude session closed and takes no more turns. History entries only. */
+  readonly closedAt?: number;
   /** The ask card Claude opened on the monitor page. Sessions only; in memory, never saved. */
   readonly ask?: Ask;
 }

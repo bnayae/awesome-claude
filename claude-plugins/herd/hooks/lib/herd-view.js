@@ -407,7 +407,7 @@ function session(state, event, now, resolve) {
   return { state: put(next, agent), agent };
 }
 function reopen(ended, now) {
-  const { endedAt: _ended, failReason: _reason, question: _question, waitingSince: _since, currentStep: _step, ...rest } = ended;
+  const { endedAt: _ended, failReason: _reason, question: _question, waitingSince: _since, currentStep: _step, closedAt: _closed, ...rest } = ended;
   return { ...rest, lastStepAt: now, turnStartedAt: now };
 }
 function dropSession(state, sessionId) {
@@ -477,7 +477,8 @@ function step(agent, summary, now) {
 function applyHookEvent(input, event, now, resolve) {
   const rolled = rollDay(input, now);
   if (event.event === "SessionEnd") {
-    return { ...dropSession(rolled, event.sessionId), pids: withoutKey(rolled.pids, event.sessionId) };
+    const history = rolled.history.map((h) => h.id === event.sessionId && h.closedAt === void 0 ? { ...h, closedAt: now } : h);
+    return { ...dropSession({ ...rolled, history }, event.sessionId), pids: withoutKey(rolled.pids, event.sessionId) };
   }
   if (event.event === "Notification" && (event.notificationType === void 0 || !QUESTION_TYPES.has(event.notificationType))) return rolled;
   if (event.event === "SubagentStop" && (event.agentId === void 0 || rolled.agents[subagentId(event.sessionId, event.agentId)] === void 0)) return rolled;
@@ -552,10 +553,12 @@ function applyMonitorLink(state, sessionId, url) {
   const { pageRequestedAt: _requested, ...rest } = agent;
   return put(state, { ...rest, monitorUrl: url });
 }
+var PAGE_REASK_MS = 2 * 6e4;
 function requestPage(state, sessionId, now) {
   const running = state.agents[sessionId];
   const agent = running ?? state.history.find((h) => h.id === sessionId);
-  if (agent === void 0 || agent.kind !== "session" || agent.monitorUrl !== void 0 || agent.pageRequestedAt !== void 0) return state;
+  if (agent === void 0 || agent.kind !== "session" || agent.monitorUrl !== void 0) return state;
+  if (agent.pageRequestedAt !== void 0 && now - agent.pageRequestedAt < PAGE_REASK_MS) return state;
   const asked = { ...agent, pageRequestedAt: now };
   return running === void 0 ? { ...state, history: state.history.map((h) => h === agent ? asked : h) } : put(state, asked);
 }
@@ -627,6 +630,12 @@ function hasValidOptionalFields(agent) {
 }
 function isHerdState(value) {
   return isRecord(value) && isRecord(value["agents"]) && Object.values(value["agents"]).every(hasValidOptionalFields) && Array.isArray(value["history"]) && value["history"].every(hasValidOptionalFields) && isRecord(value["today"]) && isRecord(value["sources"]) && isRecord(value["pids"]) && isRecord(value["turnEnded"]) && isRecord(value["kinds"]);
+}
+function claudePageRow(agent, nowMs) {
+  if (agent.monitorUrl !== void 0) return { kind: "link", url: agent.monitorUrl };
+  const more = agent.closedAt === void 0 && agent.failReason === void 0;
+  if (agent.pageRequestedAt !== void 0) return { kind: "requested", askAgain: more && nowMs - agent.pageRequestedAt >= PAGE_REASK_MS };
+  return more ? { kind: "create" } : { kind: "none" };
 }
 
 // ../../packages/model/src/view.ts
@@ -941,6 +950,7 @@ function parseAgent(value) {
     model: str(value, "model"),
     failReason: str(value, "failReason"),
     pageRequestedAt: num(value, "pageRequestedAt"),
+    closedAt: num(value, "closedAt"),
     taskList,
     timeline,
     commits: commits !== void 0 && commits >= 0 ? commits : void 0
@@ -1352,6 +1362,7 @@ export {
   DEFAULT_STATE_SETTINGS,
   EMPTY_HERD,
   ORDERS,
+  PAGE_REASK_MS,
   TASK_STATES,
   TOOL_KINDS,
   USAGE_KEEP_DAYS,
@@ -1377,6 +1388,7 @@ export {
   barTone,
   bool,
   buildView,
+  claudePageRow,
   dayKey,
   deriveState,
   estimateCost,

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import type { Agent, PageClientMessage, PageServerMessage, SessionTask } from '@herd/model';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { SessionPage } from './page.js';
 import { PAGE_STYLES } from './styles.js';
 
@@ -100,6 +100,39 @@ describe('session', () => {
     await show(page({ session: agent('s1', { pageRequestedAt: NOW - 5 }) }));
     expect(text()).toContain('claude.ai page requested · made on the next turn');
     expect([...root().querySelectorAll('button')].some((b) => b.textContent.includes('Create claude.ai page'))).toBe(false);
+  });
+
+  test('a request older than two minutes offers Ask again, which sends page-request', async () => {
+    await show(page({ session: agent('s1', { pageRequestedAt: NOW - 2 * 60_000 }) }));
+    expect(text()).toContain('claude.ai page requested · made on the next turn');
+    button('Ask again').click();
+    expect(sent).toEqual([{ type: 'page-request' }]);
+  });
+
+  test('no Ask again for a fresh request; it comes once two minutes pass, with no new push', async () => {
+    vi.useFakeTimers();
+    try {
+      await show(page({ session: agent('s1', { pageRequestedAt: NOW - 60_000 }) }));
+      expect(text()).not.toContain('Ask again');
+      vi.advanceTimersByTime(60_000);
+      await el.updateComplete;
+      expect(button('Ask again').disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('an ended session (closed or failed) offers no Create or Ask again button', async () => {
+    await show(page({ session: agent('s1', { endedAt: NOW - 5, closedAt: NOW - 1 }) }));
+    expect(text()).not.toContain('Create claude.ai page');
+    await show(page({ session: agent('s1', { endedAt: NOW - 5, failReason: 'boom', pageRequestedAt: NOW - 5 * 60_000 }) }));
+    expect(text()).toContain('claude.ai page requested');
+    expect(text()).not.toContain('Ask again');
+  });
+
+  test('an idle session (turn ended, still open) keeps the Create button', async () => {
+    await show(page({ session: agent('s1', { endedAt: NOW - 5 }) }));
+    expect(button('Create claude.ai page').disabled).toBe(false);
   });
 
   test('with a page, the link wins over a request', async () => {
