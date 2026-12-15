@@ -20,3 +20,29 @@ describe('parseViewMessage page-request', () => {
     expect(parseViewMessage({ type: 'page-request' })).toBeNull();
   });
 });
+
+describe('Chrome profiles', () => {
+  const chrome = { profiles: [{ dir: 'Default', name: 'Work', email: 'a@example.com' }, { dir: 'Profile 1', name: 'Personal' }], defaultProfile: 'Default' };
+  const state = { type: 'state', state: { agents: {}, history: [], today: {}, sources: {}, pids: {}, turnEnded: {}, kinds: {} }, setup: null, connected: true, answerFromView: false, nowMs: 1 };
+
+  test('state carries chrome when sent, and none from an older host', () => {
+    expect(parseHostMessage({ ...state, chrome })).toMatchObject({ type: 'state', chrome });
+    const old = parseHostMessage(state);
+    expect(old?.type === 'state' && 'chrome' in old).toBe(false);
+    const bad = parseHostMessage({ ...state, chrome: { profiles: 'x' } });
+    expect(bad?.type === 'state' && 'chrome' in bad).toBe(false);
+  });
+
+  test('open-page needs an agent id; profile and remember are optional', () => {
+    expect(parseViewMessage({ type: 'open-page', agentId: 's1' })).toEqual({ type: 'open-page', agentId: 's1' });
+    expect(parseViewMessage({ type: 'open-page', agentId: 's1', profile: 'Default', remember: false })).toEqual({ type: 'open-page', agentId: 's1', profile: 'Default', remember: false });
+    expect(parseViewMessage({ type: 'open-page' })).toBeNull();
+    expect(parseViewMessage({ type: 'open-page', agentId: 's1', profile: 3 })).toBeNull();
+  });
+
+  test('set-chrome-profile takes a profile or null', () => {
+    expect(parseViewMessage({ type: 'set-chrome-profile', profile: 'Default' })).toEqual({ type: 'set-chrome-profile', profile: 'Default' });
+    expect(parseViewMessage({ type: 'set-chrome-profile', profile: null })).toEqual({ type: 'set-chrome-profile', profile: null });
+    expect(parseViewMessage({ type: 'set-chrome-profile' })).toBeNull();
+  });
+});

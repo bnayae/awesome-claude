@@ -146,6 +146,20 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 /* The claude.ai page row: a link, a note, or a button. */
 .det .pgrow { margin-top:6px; }
 .det .pgrow a { color: var(--vscode-textLink-foreground, #3794ff); }
+.det .pglink { background:none; border:none; padding:0; font:inherit; color: var(--vscode-textLink-foreground, #3794ff); cursor:pointer; }
+.det .pglink:hover { text-decoration:underline; }
+/* Chrome profile: ✎ <default> after the link, and the inline picker under it. */
+.ppedit { background:none; border:none; padding:0 2px; font:inherit; font-size:11px; color:var(--dim); cursor:pointer; }
+.ppedit:hover { color:var(--hi); }
+.det .pglink:focus-visible, .ppedit:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
+.ppick { margin-top:6px; padding:8px 10px; border:1px solid var(--line); border-radius:5px; background: var(--vscode-editorWidget-background, #252526); font-size:12px; }
+.pptitle { color:var(--hi); margin-bottom:4px; }
+.ppopts { display:flex; flex-direction:column; gap:2px; margin-bottom:6px; }
+.ppopt, .ppmem { display:flex; align-items:center; gap:6px; cursor:pointer; min-width:0; }
+.ppopt input, .ppmem input { margin:0; flex:none; }
+.ppopt span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ppmem { color:var(--dim); margin-bottom:8px; }
+.ppbtns { display:flex; gap:6px; }
 .det .chips { display:flex; flex-wrap:wrap; gap:4px 6px; align-items:center; margin-bottom:4px; }
 .ch { display:inline-flex; align-items:center; gap:4px; font-size:10.5px; color:var(--txt); background: var(--vscode-badge-background, #2f2f2f); border-radius:9px; padding:0 7px; line-height:16px; white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
 .ch b { color:var(--hi); font-weight:600; }

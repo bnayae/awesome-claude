@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { Agent, PageClientMessage, PageServerMessage, SessionTask } from '@herd/model';
+import type { Agent, ChromeInfo, PageClientMessage, PageServerMessage, SessionTask } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { SessionPage } from './page.js';
 import { PAGE_STYLES } from './styles.js';
@@ -812,5 +812,178 @@ describe('layout', () => {
       expect(narrow()).toMatch(/\.hcard \.kpis \.v\s*\{ font-size:13px; \}/);
       expect(narrow()).toMatch(/\.hcard \.kpis \.k\s*\{ font-size:11px; \}/);
     });
+  });
+});
+
+describe('Chrome profile picker', () => {
+  const URL_OK = 'https://claude.ai/task/1';
+  const WORK = { dir: 'Default', name: 'Work', email: 'a@example.com' };
+  const PERSONAL = { dir: 'Profile 1', name: 'Personal', email: 'b@example.com' };
+  const withChrome = (chrome: ChromeInfo | undefined): Promise<void> =>
+    show(page({ session: agent('s1', { monitorUrl: URL_OK }), ...(chrome === undefined ? {} : { chrome }) }));
+  const q = (sel: string): Element | null => root().querySelector(sel);
+  const press = (sel: string): void => {
+    const found = q(sel);
+    if (!(found instanceof HTMLElement)) throw new Error(`no element ${sel}`);
+    found.click();
+  };
+  const radio = (dir: string): HTMLInputElement => {
+    const found = [...root().querySelectorAll('.ppick input[type=radio]')].find((r) => r instanceof HTMLInputElement && r.value === dir);
+    if (!(found instanceof HTMLInputElement)) throw new Error(`no radio ${dir}`);
+    return found;
+  };
+  const choose = async (dir: string): Promise<void> => {
+    const r = radio(dir);
+    r.checked = true;
+    r.dispatchEvent(new Event('change', { bubbles: true }));
+    await el.updateComplete;
+  };
+  const remember = (): HTMLInputElement => {
+    const box = q('.ppick input[type=checkbox]');
+    if (!(box instanceof HTMLInputElement)) throw new Error('no checkbox');
+    return box;
+  };
+  const reply = async (ok: boolean, message?: string): Promise<void> => {
+    el.receive({ type: 'open-page-result', sessionId: 's1', ok, ...(message === undefined ? {} : { message }) });
+    await el.updateComplete;
+  };
+
+  test('two profiles and no default: click shows picker', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL] });
+    expect(q('.pgrow')?.textContent.trim()).toBe('Task page on claude.ai ↗');
+    press('.pgrow a');
+    await el.updateComplete;
+    expect(sent).toEqual([]);
+    const picker = q('.ppick')?.textContent ?? '';
+    expect(picker).toContain('Open in which Chrome profile?');
+    expect(picker).toContain('Work · a@example.com');
+    expect(picker).toContain('Personal · b@example.com');
+    expect(picker).toContain('Remember my choice');
+    expect(picker).not.toContain('Clear default');
+    expect(remember().checked).toBe(true);
+    await choose('Profile 1');
+    button('Open').click();
+    await el.updateComplete;
+    expect(sent).toEqual([{ type: 'open-page', profile: 'Profile 1', remember: true }]);
+    expect(q('.ppick')).toBeNull();
+  });
+
+  test('default set: click sends open-page with no picker', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL], defaultProfile: 'Default' });
+    expect(q('.pgrow')?.textContent.replace(/\s+/g, ' ').trim()).toBe('Task page on claude.ai ↗ ✎ Work');
+    press('.pgrow a');
+    await el.updateComplete;
+    expect(sent).toEqual([{ type: 'open-page' }]);
+    expect(q('.ppick')).toBeNull();
+  });
+
+  test('a second click while the first open waits sends nothing', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL], defaultProfile: 'Default' });
+    press('.pgrow a');
+    press('.pgrow a');
+    expect(sent).toHaveLength(1);
+    await reply(true);
+    press('.pgrow a');
+    expect(sent).toHaveLength(2);
+  });
+
+  test('remember unchecked sends remember false', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL] });
+    press('.pgrow a');
+    await el.updateComplete;
+    const box = remember();
+    box.checked = false;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+    await withChrome({ profiles: [WORK, PERSONAL] });
+    expect(remember().checked).toBe(false);
+    await choose('Default');
+    button('Open').click();
+    expect(sent).toEqual([{ type: 'open-page', profile: 'Default', remember: false }]);
+  });
+
+  test('✎ shows picker with default selected and Clear default', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL], defaultProfile: 'Profile 1' });
+    press('.ppedit');
+    await el.updateComplete;
+    expect(sent).toEqual([]);
+    expect(radio('Profile 1').checked).toBe(true);
+    expect(radio('Default').checked).toBe(false);
+    expect(q('.ppick')?.textContent).toContain('Clear default');
+  });
+
+  test('Clear default sends set-chrome-profile null', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL], defaultProfile: 'Default' });
+    press('.ppedit');
+    await el.updateComplete;
+    button('Clear default').click();
+    await el.updateComplete;
+    expect(sent).toEqual([{ type: 'set-chrome-profile', profile: null }]);
+    expect(q('.ppick')).toBeNull();
+  });
+
+  test('Enter on a profile opens; Escape closes', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL] });
+    press('.pgrow a');
+    await el.updateComplete;
+    await choose('Profile 1');
+    radio('Profile 1').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true }));
+    expect(sent).toEqual([{ type: 'open-page', profile: 'Profile 1', remember: true }]);
+    await reply(true);
+    press('.pgrow a');
+    await el.updateComplete;
+    radio('Default').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+    await el.updateComplete;
+    expect(q('.ppick')).toBeNull();
+  });
+
+  test('one profile: plain link', async () => {
+    await withChrome({ profiles: [WORK], defaultProfile: 'Default' });
+    press('.pgrow a');
+    expect(sent).toEqual([]);
+    expect(q('.ppedit')).toBeNull();
+    expect(q('.pgrow a')?.getAttribute('href')).toBe(URL_OK);
+  });
+
+  test('no chrome from an older service, or the connection down: plain link', async () => {
+    await withChrome(undefined);
+    press('.pgrow a');
+    expect(sent).toEqual([]);
+    el.connection = 'retrying';
+    await withChrome({ profiles: [WORK, PERSONAL], defaultProfile: 'Default' });
+    press('.pgrow a');
+    expect(sent).toEqual([]);
+    expect(q('.ppedit')).toBeNull();
+  });
+
+  test('chrome not found falls back to the plain open', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL], defaultProfile: 'Default' });
+    press('.pgrow a');
+    await reply(false, 'Chrome not found');
+    const note = q('.pgnote');
+    expect(note?.textContent).toContain('Chrome not found');
+    const link = note?.querySelector('a');
+    expect(link?.textContent.trim()).toBe('Task page on claude.ai ↗');
+    expect(link?.getAttribute('href')).toBe(URL_OK);
+    expect(link?.getAttribute('target')).toBe('_blank');
+    expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
+  });
+
+  test('another failure shows the message with no fallback link; a later success clears it', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL], defaultProfile: 'Default' });
+    press('.pgrow a');
+    await reply(false, 'could not open Chrome');
+    expect(q('.pgnote')?.textContent).toContain('could not open Chrome');
+    expect(q('.pgnote a')).toBeNull();
+    press('.pgrow a');
+    await reply(true);
+    expect(q('.pgnote')).toBeNull();
+  });
+
+  test('a result for another session is ignored', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL], defaultProfile: 'Default' });
+    press('.pgrow a');
+    el.receive({ type: 'open-page-result', sessionId: 'other', ok: false, message: 'Chrome not found' });
+    await el.updateComplete;
+    expect(q('.pgnote')).toBeNull();
   });
 });

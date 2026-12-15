@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { chromeInfo, isMonitorUrl, type ChromeInfo, type ChromeProfile, type HerdState } from '@herd/model';
+import { CHROME_NOT_FOUND, chromeInfo, isMonitorUrl, type ChromeInfo, type ChromeProfile, type HerdState } from '@herd/model';
 import { chromeOpenCommand, findChromeExe, localStatePath, readChromeProfiles } from './chrome-profiles.js';
 import type { OpenChoice } from './protocol.js';
 import { canSaveSettings, loadSettings, saveSettings } from './settings-store.js';
@@ -106,7 +106,7 @@ export function createChromeOpener(env: ChromeEnv, herdHome: string, log: (line:
       const changedDefault = choice.remember === true && choice.profile !== undefined && store(picked.dir);
       const exe = env.platform === 'win32' ? findChromeExe(env.env, env.exists) : null;
       const command = chromeOpenCommand(env.platform, exe, picked.dir, url);
-      if (command === null) return { outcome: { ok: false, message: 'Chrome not found' }, changedDefault };
+      if (command === null) return { outcome: { ok: false, message: CHROME_NOT_FOUND }, changedDefault };
       try {
         await env.run(command);
         return { outcome: { ok: true }, changedDefault };

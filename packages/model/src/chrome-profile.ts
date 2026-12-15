@@ -13,6 +13,9 @@ export interface ChromeInfo {
   readonly defaultProfile?: string;
 }
 
+/** The open-page refusal when Chrome cannot be found. Clients then open the link the normal way. */
+export const CHROME_NOT_FOUND = 'Chrome not found';
+
 /** The service's answer to an "open the claude.ai page" message. */
 export interface OpenPageResult {
   readonly type: 'open-page-result';

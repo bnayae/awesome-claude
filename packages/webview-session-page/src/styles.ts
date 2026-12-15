@@ -62,6 +62,20 @@ h2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(-
 button { font:inherit; font-size:13px; background:var(--btn); color:var(--btn-txt); border:1px solid var(--line); border-radius:4px; padding:4px 12px; cursor:pointer; }
 button.pri { background:var(--pri); color:var(--pri-txt); border-color:transparent; }
 button:disabled { opacity:.5; cursor:default; }
+/* Chrome profile: ✎ <default> after the claude.ai link, the inline picker under it, and a failed open's note. */
+.ppedit { background:none; border:0; padding:0 4px; font-size:13px; color:var(--dim); }
+.ppedit:hover { color:var(--hi); }
+.ppedit:focus-visible, .pgrow a:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.ppick { max-width:420px; margin:-4px 0 12px; padding:12px 14px; border:1px solid var(--line); border-radius:8px; background:var(--card); font-size:14px; }
+.pptitle { color:var(--hi); font-weight:600; margin-bottom:8px; }
+.ppopts { display:flex; flex-direction:column; gap:4px; margin-bottom:10px; }
+.ppopt, .ppmem { display:flex; align-items:center; gap:8px; cursor:pointer; min-width:0; }
+.ppopt input, .ppmem input { margin:0; flex:none; accent-color:var(--focus); }
+.ppopt span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ppmem { color:var(--dim); margin-bottom:12px; }
+.ppbtns { display:flex; gap:8px; }
+.pgnote { margin:-4px 0 12px; }
+.pgnote .meta { margin:0; }
 textarea { width:100%; min-height:64px; font:inherit; background:var(--bg); color:var(--txt); border:1px solid var(--line); border-radius:4px; padding:6px; }
 .empty { color:var(--dim); text-align:center; padding:24px 0; }
 

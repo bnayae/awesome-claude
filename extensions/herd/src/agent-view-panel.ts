@@ -6,6 +6,7 @@ import { archive, restore, type Archived } from './archive-store.js';
 import * as vscode from 'vscode';
 import { HostQueue } from './host-queue.js';
 import { openMonitor } from './monitor-open.js';
+import { openClaudePage } from './page-open.js';
 import type { HerdCore } from './core.js';
 import { installCommandLines, readSetup, runInstall, runLegacyRemove } from './setup.js';
 import { legacyRemoveLines } from './setup-lines.js';
@@ -196,6 +197,7 @@ export class AgentView implements vscode.Disposable {
     if (state === undefined) return;
     const badge = this.deps.core.badge() ?? null;
     const setup = this.localSetup ?? this.deps.status.setup;
+    const chrome = this.deps.core.connection.chrome;
     if (setup !== null && setup.extension === 'ready' && setup.reporter === 'ready' && setup.mod === 'ready' && !setup.legacy) void this.deps.global.update(READY_KEY, true);
     this.post({
       type: 'state',
@@ -212,6 +214,7 @@ export class AgentView implements vscode.Disposable {
       badge,
       extras: this.deps.core.extras(state, badge ?? { shipped: 0, successPercent: null, streak: 0, agentMs: 0 }),
       archived: this.archived(),
+      ...(chrome === undefined ? {} : { chrome }),
     });
   }
 
@@ -262,6 +265,21 @@ export class AgentView implements vscode.Disposable {
     );
   }
 
+  /** The service opens the page in a Chrome profile; the session and the fallback URL come from this window's own state. */
+  private openClaudePage(agentId: string, choice: { readonly profile?: string; readonly remember?: boolean }): void {
+    const connection = this.deps.core.connection;
+    void openClaudePage(
+      {
+        openPage: (sessionId, c, timeoutMs) => connection.openPage(sessionId, c, timeoutMs),
+        state: () => this.deps.core.viewState(),
+        open: (url) => { void vscode.env.openExternal(vscode.Uri.parse(url)); },
+        warn: (text) => { void vscode.window.showWarningMessage(text); },
+      },
+      agentId,
+      choice,
+    );
+  }
+
   private onViewMessage(json: unknown): void {
     const message = parseViewMessage(json);
     if (message === null) return;
@@ -298,6 +316,16 @@ export class AgentView implements vscode.Disposable {
       case 'page-request':
         // The service acts only on a known session and ignores any other id.
         this.deps.core.connection.requestPage(message.agentId);
+        break;
+      case 'open-page':
+        this.openClaudePage(message.agentId, {
+          ...(message.profile === undefined ? {} : { profile: message.profile }),
+          ...(message.remember === undefined ? {} : { remember: message.remember }),
+        });
+        break;
+      case 'set-chrome-profile':
+        // The service stores only a listed profile; the new default comes back in the next state.
+        this.deps.core.connection.setChromeProfile(message.profile);
         break;
       case 'copy':
         void vscode.env.clipboard.writeText(message.text);

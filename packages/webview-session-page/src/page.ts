@@ -1,5 +1,6 @@
-import { ANSWER_MAX, avatarFor, claudePageRow, PAGE_REASK_MS, deriveState, formatElapsed, isFinished, sessionSummary, splitSubject, taskBars, TASK_STATES, type Agent, type AgentState, type Bar, type Ask, type AskAnswer, type PageClientMessage, type PageServerMessage, parsePageServerMessage, type SessionSummary, type SessionTask, type TaskGroup, type TaskState } from '@herd/model';
+import { ANSWER_MAX, avatarFor, CHROME_NOT_FOUND, claudePageRow, PAGE_REASK_MS, deriveState, formatElapsed, isFinished, sessionSummary, splitSubject, taskBars, TASK_STATES, type Agent, type AgentState, type Bar, type Ask, type AskAnswer, type ChromeInfo, type OpenPageResult, type PageClientMessage, type PageServerMessage, parseOpenPageResult, parsePageServerMessage, type SessionSummary, type SessionTask, type TaskGroup, type TaskState } from '@herd/model';
 import { activityChart, type ChartTimes, kpiGrid, stateBar, taskDrill } from '@herd/webview-agent-view/card';
+import { defaultProfile, editButton, focusPicker, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from '@herd/webview-agent-view/picker';
 import { css, html, LitElement, nothing, unsafeCSS, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { AVATAR_COLOURS, PAGE_STYLES } from './styles.js';
@@ -101,6 +102,12 @@ export class SessionPage extends LitElement {
   private readonly openGroups = new Set<string>();
   /** A group the viewer opened or closed by hand. Page memory only: a reload starts from the default (finished groups closed). */
   private readonly groupChoice = new Map<string, boolean>();
+  /** The open Chrome profile picker. */
+  private picker: PickerState | undefined;
+  /** An open-page message waits for its answer: a second click sends nothing. */
+  private opening = false;
+  /** Why the last open failed; `fallback` adds a plain link the viewer clicks (a popup after the answer would be blocked). */
+  private openNote: { readonly message: string; readonly fallback: boolean } | undefined;
 
   get connection(): Connection {
     return this.lostConnection;
@@ -108,11 +115,18 @@ export class SessionPage extends LitElement {
 
   set connection(value: Connection) {
     this.lostConnection = value;
+    // A message sent on the old socket gets no answer.
+    this.opening = false;
     this.requestUpdate();
   }
 
   /** Takes one raw WebSocket payload. Anything that is not a page message is dropped. */
   receive(json: unknown): void {
+    const result = parseOpenPageResult(json);
+    if (result !== null) {
+      this.openResult(result);
+      return;
+    }
     const next = parsePageServerMessage(json);
     if (next === null) return;
     if (next.ask?.id !== this.message?.ask?.id) {
@@ -168,7 +182,7 @@ export class SessionPage extends LitElement {
     const ask = (label: string): TemplateResult => html`<button ?disabled=${!this.live} @click=${() => { this.post({ type: 'page-request' }); }}>${label}</button>`;
     switch (row.kind) {
       case 'link':
-        return html`<p class="pgrow"><a href=${row.url} target="_blank" rel="noopener noreferrer">Task page on claude.ai ↗</a></p>`;
+        return this.pageLink(row.url);
       case 'requested':
         return html`<p class="pgrow"><span class="meta">claude.ai page requested · made on the next turn</span>${row.askAgain ? html` ${ask('Ask again')}` : nothing}</p>`;
       case 'create':
@@ -176,6 +190,76 @@ export class SessionPage extends LitElement {
       case 'none':
         return nothing;
     }
+  }
+
+  /**
+   * The link. With two or more Chrome profiles (and a live socket) the service opens it: a click opens it in
+   * the default profile, or shows the picker when there is none; ✎ changes the default. Otherwise a plain
+   * link. A click with a modifier key opens the link as usual.
+   */
+  private pageLink(url: string): TemplateResult {
+    const plain = (): TemplateResult => html`<a href=${url} target="_blank" rel="noopener noreferrer">${PAGE_LINK_TEXT}</a>`;
+    const chrome = this.lostConnection === 'live' ? profileChoice(this.message?.chrome) : undefined;
+    if (chrome === undefined) return html`<p class="pgrow">${plain()}</p>`;
+    const picker = this.picker;
+    const click = (e: MouseEvent): void => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      if (defaultProfile(chrome) !== undefined) this.openPage({});
+      else this.togglePicker(chrome, false);
+    };
+    const note = this.openNote;
+    return html`<p class="pgrow"><a href=${url} target="_blank" rel="noopener noreferrer" aria-expanded=${picker !== undefined && !picker.editing ? 'true' : 'false'} @click=${click}>${PAGE_LINK_TEXT}</a>${editButton(chrome, picker?.editing === true, () => { this.togglePicker(chrome, true); })}</p>${picker === undefined
+      ? nothing
+      : profilePicker(chrome, picker, 'ppick', {
+          select: (dir) => { this.updatePicker((p) => ({ ...p, selected: dir })); },
+          remember: (on) => { this.updatePicker((p) => ({ ...p, remember: on })); },
+          open: () => {
+            const choice = this.picker === undefined ? undefined : pickerChoice(this.picker);
+            if (choice !== undefined) this.openPage(choice);
+          },
+          clear: () => {
+            this.picker = undefined;
+            this.post({ type: 'set-chrome-profile', profile: null });
+            this.requestUpdate();
+          },
+          close: () => {
+            this.picker = undefined;
+            this.requestUpdate();
+          },
+        })}${note === undefined ? nothing : html`<p class="pgnote"><span class="meta">${note.message}</span>${note.fallback ? html` ${plain()}` : nothing}</p>`}`;
+  }
+
+  private openPage(choice: { readonly profile?: string; readonly remember?: boolean }): void {
+    if (this.opening) return;
+    this.opening = true;
+    this.picker = undefined;
+    this.openNote = undefined;
+    this.post({ type: 'open-page', ...choice });
+    this.requestUpdate();
+  }
+
+  private openResult(result: OpenPageResult): void {
+    const session = this.message?.session;
+    if (session !== null && session !== undefined && result.sessionId !== session.sessionId) return;
+    this.opening = false;
+    const message = result.message ?? 'could not open Chrome';
+    this.openNote = result.ok ? undefined : { message, fallback: message === CHROME_NOT_FOUND };
+    this.requestUpdate();
+  }
+
+  /** Opens the picker (the ✎ one when `editing`) and moves focus into it, or closes the same one. */
+  private togglePicker(chrome: ChromeInfo, editing: boolean): void {
+    const same = this.picker?.editing === editing;
+    this.picker = same ? undefined : startPicker(chrome, editing);
+    this.requestUpdate();
+    if (!same) void this.updateComplete.then(() => { focusPicker(this.renderRoot); });
+  }
+
+  private updatePicker(change: (p: PickerState) => PickerState): void {
+    if (this.picker === undefined) return;
+    this.picker = change(this.picker);
+    this.requestUpdate();
   }
 
   private liveState(): TemplateResult {

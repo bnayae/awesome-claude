@@ -1,4 +1,4 @@
-import { isHerdState, isRecord, num, str, WINDOWS, type BadgeStats, type ArchivedEntry, type HerdState, type Grouping, type Order } from '@herd/model';
+import { isHerdState, isRecord, num, parseChromeInfo, parseOpenChoice, parseProfileSetting, str, WINDOWS, type BadgeStats, type ArchivedEntry, type ChromeInfo, type HerdState, type Grouping, type Order } from '@herd/model';
 
 export type PartState = 'missing' | 'disabled' | 'outdated' | 'ready' | 'unknown';
 /** Same shape as `SetupState` in `@herd/claude-cli` (kept here so the webview has no Node imports). */
@@ -66,6 +66,8 @@ export type HostMessage =
       readonly extras: Extras;
       /** Sessions the user archived, by session id (kept by the host across windows). */
       readonly archived: Readonly<Record<string, ArchivedEntry>>;
+      /** Chrome profiles for the claude.ai page picker. Left out while the service is too old to send them. */
+      readonly chrome?: ChromeInfo;
     }
   | { readonly type: 'ui'; readonly ui: UiState }
   | { readonly type: 'permission'; readonly requestId: string; readonly sessionId: string; readonly question: string; readonly detail: string }
@@ -89,6 +91,10 @@ export type ViewMessage =
   | { readonly type: 'open-with'; readonly agentId: string; readonly openerId: string }
   | { readonly type: 'open-monitor'; readonly agentId: string }
   | { readonly type: 'page-request'; readonly agentId: string }
+  /** Open the claude.ai page in Chrome. No profile: the service uses the default. `remember` stores `profile` as the default. */
+  | { readonly type: 'open-page'; readonly agentId: string; readonly profile?: string; readonly remember?: boolean }
+  /** `null` clears the default Chrome profile. */
+  | { readonly type: 'set-chrome-profile'; readonly profile: string | null }
   | { readonly type: 'archive'; readonly sessionId: string }
   | { readonly type: 'restore'; readonly sessionId: string };
 
@@ -198,6 +204,7 @@ export function parseHostMessage(json: unknown): HostMessage | null {
       const nowMs = num(json, 'nowMs');
       if (!isHerdState(state) || typeof connected !== 'boolean' || typeof answerFromView !== 'boolean' || nowMs === undefined) return null;
       const hiddenAt = json['setupHiddenAt'];
+      const chrome = parseChromeInfo(json['chrome']);
       return {
         type: 'state',
         state,
@@ -213,6 +220,7 @@ export function parseHostMessage(json: unknown): HostMessage | null {
         badge: parseBadge(json['badge']),
         extras: parseExtras(json['extras']),
         archived: parseArchived(json['archived']),
+        ...(chrome === undefined ? {} : { chrome }),
       };
     }
     case 'ui': {
@@ -293,6 +301,15 @@ export function parseViewMessage(json: unknown): ViewMessage | null {
       const agentId = str(json, 'agentId');
       if (agentId === undefined) return null;
       return str(json, 'type') === 'page-request' ? { type: 'page-request', agentId } : { type: 'open-monitor', agentId };
+    }
+    case 'open-page': {
+      const agentId = str(json, 'agentId');
+      const choice = parseOpenChoice(json);
+      return agentId === undefined || choice === null ? null : { ...choice, agentId };
+    }
+    case 'set-chrome-profile': {
+      const profile = parseProfileSetting(json);
+      return profile === undefined ? null : { type: 'set-chrome-profile', profile };
     }
     case 'copy': {
       const text = str(json, 'text');

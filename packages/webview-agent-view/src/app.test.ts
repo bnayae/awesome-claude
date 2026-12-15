@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { EMPTY_HERD, type Agent, type HerdState, type SessionTask } from '@herd/model';
+import { EMPTY_HERD, type Agent, type ChromeInfo, type HerdState, type SessionTask } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { AgentView, motion } from './app.js';
 import type { HostMessage, ViewMessage } from './messages.js';
@@ -569,5 +569,139 @@ describe('claude.ai page row', () => {
     const sub = agent('s/x', { kind: 'subagent', sessionId: 's' });
     await show(stateMsg(herd([agent('s'), sub])), { type: 'ui', ui: { ...baseUi, expanded: ['s/x'] } });
     expect(q('.rib[data-id="s/x"] .pgrow')).toBeNull();
+  });
+});
+
+describe('Chrome profile picker', () => {
+  const URL_OK = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17';
+  const WORK = { dir: 'Default', name: 'Work', email: 'a@example.com' };
+  const PERSONAL = { dir: 'Profile 1', name: 'Personal', email: 'b@example.com' };
+  const withChrome = (chrome: ChromeInfo | undefined, over: Partial<Extract<HostMessage, { type: 'state' }>> = {}): Promise<void> =>
+    show(stateMsg(herd([agent('s', { monitorUrl: URL_OK })]), { ...over, ...(chrome === undefined ? {} : { chrome }) }), { type: 'ui', ui: { ...baseUi, expanded: ['s'] } });
+  const radio = (dir: string): HTMLInputElement => {
+    const found = qa('.rib[data-id="s"] .ppick input[type=radio]').find((r) => r instanceof HTMLInputElement && r.value === dir);
+    if (!(found instanceof HTMLInputElement)) throw new Error(`no radio ${dir}`);
+    return found;
+  };
+  const choose = (dir: string): void => {
+    const r = radio(dir);
+    r.checked = true;
+    r.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const remember = (): HTMLInputElement => {
+    const box = q('.rib[data-id="s"] .ppick input[type=checkbox]');
+    if (!(box instanceof HTMLInputElement)) throw new Error('no checkbox');
+    return box;
+  };
+  const opens = (): ViewMessage[] => sent.filter((m) => m.type === 'open-page');
+
+  test('two profiles and no default: click shows picker', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL] });
+    expect(text('.rib[data-id="s"] .pgrow')).toBe('Task page on claude.ai ↗');
+    expect(q('.rib[data-id="s"] .ppedit')).toBeNull();
+    click('.rib[data-id="s"] [data-act=open-page]');
+    await view.updateComplete;
+    expect(opens()).toEqual([]);
+    const picker = text('.rib[data-id="s"] .ppick');
+    expect(picker).toContain('Open in which Chrome profile?');
+    expect(picker).toContain('Work · a@example.com');
+    expect(picker).toContain('Personal · b@example.com');
+    expect(picker).toContain('Remember my choice');
+    expect(picker).not.toContain('Clear default');
+    expect(remember().checked).toBe(true);
+    choose('Profile 1');
+    await view.updateComplete;
+    click('.rib[data-id="s"] [data-act=pp-open]');
+    await view.updateComplete;
+    expect(sent.at(-1)).toEqual({ type: 'open-page', agentId: 's', profile: 'Profile 1', remember: true });
+    expect(q('.rib[data-id="s"] .ppick')).toBeNull();
+  });
+
+  test('Open waits for a choice', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL] });
+    click('.rib[data-id="s"] [data-act=open-page]');
+    await view.updateComplete;
+    const open = q('.rib[data-id="s"] [data-act=pp-open]');
+    expect(open instanceof HTMLButtonElement && open.disabled).toBe(true);
+  });
+
+  test('default set: click sends open-page with no picker', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL], defaultProfile: 'Default' });
+    expect(text('.rib[data-id="s"] .pgrow')).toBe('Task page on claude.ai ↗ ✎ Work');
+    click('.rib[data-id="s"] [data-act=open-page]');
+    await view.updateComplete;
+    expect(sent.at(-1)).toEqual({ type: 'open-page', agentId: 's' });
+    expect(q('.rib[data-id="s"] .ppick')).toBeNull();
+  });
+
+  test('remember unchecked sends remember false', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL] });
+    click('.rib[data-id="s"] [data-act=open-page]');
+    await view.updateComplete;
+    const box = remember();
+    box.checked = false;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+    // The once-a-second redraw must not reset the choice.
+    await withChrome({ profiles: [WORK, PERSONAL] });
+    expect(remember().checked).toBe(false);
+    choose('Default');
+    await view.updateComplete;
+    click('.rib[data-id="s"] [data-act=pp-open]');
+    expect(sent.at(-1)).toEqual({ type: 'open-page', agentId: 's', profile: 'Default', remember: false });
+  });
+
+  test('✎ shows picker with default selected and Clear default', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL], defaultProfile: 'Profile 1' });
+    click('.rib[data-id="s"] .ppedit');
+    await view.updateComplete;
+    expect(opens()).toEqual([]);
+    expect(radio('Profile 1').checked).toBe(true);
+    expect(radio('Default').checked).toBe(false);
+    expect(text('.rib[data-id="s"] .ppick')).toContain('Clear default');
+    choose('Default');
+    await view.updateComplete;
+    click('.rib[data-id="s"] [data-act=pp-open]');
+    expect(sent.at(-1)).toEqual({ type: 'open-page', agentId: 's', profile: 'Default', remember: true });
+  });
+
+  test('Clear default sends set-chrome-profile null', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL], defaultProfile: 'Default' });
+    click('.rib[data-id="s"] .ppedit');
+    await view.updateComplete;
+    click('.rib[data-id="s"] [data-act=pp-clear]');
+    await view.updateComplete;
+    expect(sent.at(-1)).toEqual({ type: 'set-chrome-profile', profile: null });
+    expect(q('.rib[data-id="s"] .ppick')).toBeNull();
+  });
+
+  test('Enter on a profile opens; Escape closes', async () => {
+    await withChrome({ profiles: [WORK, PERSONAL] });
+    click('.rib[data-id="s"] [data-act=open-page]');
+    await view.updateComplete;
+    choose('Default');
+    await view.updateComplete;
+    radio('Default').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(sent.at(-1)).toEqual({ type: 'open-page', agentId: 's', profile: 'Default', remember: true });
+    await view.updateComplete;
+    click('.rib[data-id="s"] [data-act=open-page]');
+    await view.updateComplete;
+    radio('Default').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await view.updateComplete;
+    expect(q('.rib[data-id="s"] .ppick')).toBeNull();
+  });
+
+  test('one profile: plain link', async () => {
+    await withChrome({ profiles: [WORK], defaultProfile: 'Default' });
+    expect(q('.rib[data-id="s"] .pgrow a')?.getAttribute('href')).toBe(URL_OK);
+    expect(q('.rib[data-id="s"] [data-act=open-page]')).toBeNull();
+    expect(q('.rib[data-id="s"] .ppedit')).toBeNull();
+  });
+
+  test('no chrome from an older service, or not connected: plain link', async () => {
+    await withChrome(undefined);
+    expect(q('.rib[data-id="s"] .pgrow a')?.getAttribute('href')).toBe(URL_OK);
+    await withChrome({ profiles: [WORK, PERSONAL] }, { connected: false });
+    expect(q('.rib[data-id="s"] .pgrow a')?.getAttribute('href')).toBe(URL_OK);
+    expect(q('.rib[data-id="s"] [data-act=open-page]')).toBeNull();
   });
 });

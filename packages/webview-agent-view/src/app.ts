@@ -1,6 +1,7 @@
-import { type Agent, ageTone, avatarFor, claudePageRow, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, isMonitorUrl, sessionSummary, type BadgeStats, type ArchivedEntry, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { type Agent, ageTone, avatarFor, claudePageRow, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, isMonitorUrl, sessionSummary, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
+import { defaultProfile, editButton, focusPicker, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
 import { chipLabel, readyCount, setupCard, setupVisible } from './setup-card.js';
 import { DEFAULT_UI, NO_EXTRAS, parseHostMessage, type Extras, type KeyAction, type SetupState, type UiState, type ViewMessage } from './messages.js';
 
@@ -97,6 +98,10 @@ export class AgentView extends LitElement {
   private drill: { readonly sessionId: string; readonly taskId: string } | undefined;
   /** Session cards whose done tasks are unfolded (view state, not saved). */
   private readonly doneOpen = new Set<string>();
+  /** Chrome profiles from the service; undefined from an older one. */
+  private chrome: ChromeInfo | undefined;
+  /** The one open Chrome profile picker. Survives the once-a-second state redraw. */
+  private picker: { readonly agentId: string; readonly state: PickerState } | undefined;
 
   protected override createRenderRoot(): HTMLElement {
     return this;
@@ -134,6 +139,7 @@ export class AgentView extends LitElement {
         this.badge = message.badge;
         this.extras = message.extras;
         this.archived = message.archived;
+        this.chrome = message.chrome;
         this.dropStalePermissions();
         break;
       case 'ui':
@@ -598,7 +604,7 @@ export class AgentView extends LitElement {
     const ask = (label: string): TemplateResult => html`<button class="btn" data-act="page-request" ?disabled=${!this.connected} @click=${() => { this.post({ type: 'page-request', agentId: a.id }); }}>${label}</button>`;
     switch (row.kind) {
       case 'link':
-        return isMonitorUrl(row.url) ? html`<div class="pgrow"><a href=${row.url}>Task page on claude.ai ↗</a></div>` : nothing;
+        return isMonitorUrl(row.url) ? this.pageLink(a.id, row.url) : nothing;
       case 'requested':
         return html`<div class="pgrow"><span class="dim">claude.ai page requested · made on the next turn</span>${row.askAgain ? html` ${ask('Ask again')}` : nothing}</div>`;
       case 'create':
@@ -606,6 +612,60 @@ export class AgentView extends LitElement {
       case 'none':
         return nothing;
     }
+  }
+
+  /**
+   * The link. With two or more Chrome profiles (and a connection) the service opens it: a click opens it in
+   * the default profile, or shows the picker when there is none; ✎ changes the default. Otherwise a plain
+   * link the host opens. A link-styled button, not an anchor: the webview host opens any clicked anchor.
+   */
+  private pageLink(agentId: string, url: string): TemplateResult {
+    const chrome = this.connected ? profileChoice(this.chrome) : undefined;
+    if (chrome === undefined) return html`<div class="pgrow"><a href=${url}>${PAGE_LINK_TEXT}</a></div>`;
+    const picker = this.picker?.agentId === agentId ? this.picker.state : undefined;
+    const click = (): void => {
+      if (defaultProfile(chrome) !== undefined) {
+        this.picker = undefined;
+        this.post({ type: 'open-page', agentId });
+        this.requestUpdate();
+      } else this.togglePicker(agentId, chrome, false);
+    };
+    return html`<div class="pgrow"><button class="pglink" data-act="open-page" aria-expanded=${picker !== undefined && !picker.editing ? 'true' : 'false'} @click=${click}>${PAGE_LINK_TEXT}</button>${editButton(chrome, picker?.editing === true, () => { this.togglePicker(agentId, chrome, true); })}</div>${picker === undefined
+      ? nothing
+      : profilePicker(chrome, picker, `pp-${agentId}`, {
+          select: (dir) => { this.updatePicker((p) => ({ ...p, selected: dir })); },
+          remember: (on) => { this.updatePicker((p) => ({ ...p, remember: on })); },
+          open: () => {
+            const choice = this.picker === undefined ? undefined : pickerChoice(this.picker.state);
+            if (choice === undefined) return;
+            this.picker = undefined;
+            this.post({ type: 'open-page', agentId, ...choice });
+            this.requestUpdate();
+          },
+          clear: () => {
+            this.picker = undefined;
+            this.post({ type: 'set-chrome-profile', profile: null });
+            this.requestUpdate();
+          },
+          close: () => {
+            this.picker = undefined;
+            this.requestUpdate();
+          },
+        })}`;
+  }
+
+  /** Opens the picker (the ✎ one when `editing`) and moves focus into it, or closes the same one. */
+  private togglePicker(agentId: string, chrome: ChromeInfo, editing: boolean): void {
+    const same = this.picker?.agentId === agentId && this.picker.state.editing === editing;
+    this.picker = same ? undefined : { agentId, state: startPicker(chrome, editing) };
+    this.requestUpdate();
+    if (!same) void this.updateComplete.then(() => { focusPicker(this); });
+  }
+
+  private updatePicker(change: (p: PickerState) => PickerState): void {
+    if (this.picker === undefined) return;
+    this.picker = { agentId: this.picker.agentId, state: change(this.picker.state) };
+    this.requestUpdate();
   }
 
   /** Expanded session card: full activity chart, KPIs, task list. */

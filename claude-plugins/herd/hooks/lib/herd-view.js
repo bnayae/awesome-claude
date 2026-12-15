@@ -1122,6 +1122,7 @@ function parseAskAnswer(json, spec) {
 }
 
 // ../../packages/model/src/chrome-profile.ts
+var CHROME_NOT_FOUND = "Chrome not found";
 function parseChromeProfile(value) {
   if (!isRecord(value)) return null;
   const dir = str(value, "dir");
@@ -1415,6 +1416,7 @@ function kpiLine(s, nowMs) {
 }
 export {
   ANSWER_MAX,
+  CHROME_NOT_FOUND,
   DEFAULT_STATE_SETTINGS,
   EMPTY_HERD,
   ORDERS,

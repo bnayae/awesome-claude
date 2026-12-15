@@ -2,6 +2,7 @@ import { connect, ensureService, herdHome, reconnectDelay, type Behavior, type C
 import type { SetupState } from '@herd/claude-cli';
 import type { ChromeInfo, DayKey, DayStats, HerdState } from '@herd/model';
 import * as vscode from 'vscode';
+import { NOT_CONNECTED, SERVICE_TOO_OLD } from './page-open.js';
 
 /**
  * Keeps one connection to the herd service and the latest state. Starts the service when it
@@ -65,8 +66,8 @@ export class HerdConnection implements vscode.Disposable {
    */
   openPage(sessionId: string, choice: OpenChoice, timeoutMs: number): Promise<{ readonly ok: boolean; readonly message?: string }> {
     const client = this.client;
-    if (client === undefined || !this.connectedNow) return Promise.resolve({ ok: false, message: 'Herd service not connected' });
-    if (this.chromeNow === undefined) return Promise.resolve({ ok: false, message: 'Herd service too old to open Chrome' });
+    if (client === undefined || !this.connectedNow) return Promise.resolve({ ok: false, message: NOT_CONNECTED });
+    if (this.chromeNow === undefined) return Promise.resolve({ ok: false, message: SERVICE_TOO_OLD });
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         sub.dispose();
