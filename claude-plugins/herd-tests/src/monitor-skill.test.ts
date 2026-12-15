@@ -4,8 +4,13 @@ import { expect, test } from 'vitest';
 const skill = readFileSync(new URL('../../herd/skills/monitor/SKILL.md', import.meta.url), 'utf8');
 const CLAUDE_AI_HEADING = '## Only when asked: the claude.ai page';
 
-test('posts the one monitor line', () => {
-  expect(skill).toContain('▸ Monitor running · open it from the Herd band below');
+test('posts the one monitor line, once', () => {
+  expect(skill.split('▸ Monitor running · open it from the Herd band below')).toHaveLength(2);
+});
+
+test('tracks tasks with the native tools', () => {
+  expect(skill).toContain('TaskCreate');
+  expect(skill).toContain('TaskUpdate');
 });
 
 test('names tasks Group · title', () => {
