@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0
+
+- With two or more Chrome profiles, `Task page on claude.ai ↗` asks `Open in which Chrome profile?`. `Remember my choice` saves a default; `✎ <profile name>` changes or clears it (`Clear default`). With zero or one profile it works as before.
+- If Chrome is missing, the link opens the normal way.
+- claude.ai page links survive a Herd service restart (kept 30 days).
+
 ## 1.4.0
 
 - The Sessions/Agents toggle is gone: subagents always nest under their session. Breaking for settings: the command **Herd: Agents: sessions or agents** (`herd.agents.mode`) and the `s` key are removed; remove any keybinding that uses them. A stored mode is ignored.
