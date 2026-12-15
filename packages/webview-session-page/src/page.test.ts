@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import type { Agent, ChromeInfo, PageClientMessage, PageServerMessage, SessionTask } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { OPEN_WAIT_MS } from '@herd/webview-agent-view/picker';
 import { SessionPage } from './page.js';
 import { PAGE_STYLES } from './styles.js';
 
@@ -885,6 +886,22 @@ describe('Chrome profile picker', () => {
     await reply(true);
     press('.pgrow a');
     expect(sent).toHaveLength(2);
+  });
+
+  test('with no answer, the wait ends after a while and a click sends again', async () => {
+    vi.useFakeTimers();
+    try {
+      await withChrome({ profiles: [WORK, PERSONAL], defaultProfile: 'Default' });
+      press('.pgrow a');
+      vi.advanceTimersByTime(OPEN_WAIT_MS - 1);
+      press('.pgrow a');
+      expect(sent).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      press('.pgrow a');
+      expect(sent).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('remember unchecked sends remember false', async () => {

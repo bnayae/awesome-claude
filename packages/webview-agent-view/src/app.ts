@@ -1,7 +1,7 @@
 import { type Agent, ageTone, avatarFor, claudePageRow, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, isMonitorUrl, sessionSummary, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
-import { defaultProfile, editButton, focusPicker, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
+import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
 import { chipLabel, readyCount, setupCard, setupVisible } from './setup-card.js';
 import { DEFAULT_UI, NO_EXTRAS, parseHostMessage, type Extras, type KeyAction, type SetupState, type UiState, type ViewMessage } from './messages.js';
 
@@ -102,6 +102,8 @@ export class AgentView extends LitElement {
   private chrome: ChromeInfo | undefined;
   /** The one open Chrome profile picker. Survives the once-a-second state redraw. */
   private picker: { readonly agentId: string; readonly state: PickerState } | undefined;
+  /** Sessions whose open-page was just sent: a second click sends nothing until `OPEN_WAIT_MS` passes. No answer comes back to the view. */
+  private readonly opening = new Map<string, ReturnType<typeof setTimeout>>();
 
   protected override createRenderRoot(): HTMLElement {
     return this;
@@ -117,6 +119,8 @@ export class AgentView extends LitElement {
     this.removeEventListener('keydown', this.onKeyDown);
     document.removeEventListener('click', this.onOutsideClick);
     clearTimeout(this.toastTimer);
+    for (const timer of this.opening.values()) clearTimeout(timer);
+    this.opening.clear();
     super.disconnectedCallback();
   }
 
@@ -624,11 +628,8 @@ export class AgentView extends LitElement {
     if (chrome === undefined) return html`<div class="pgrow"><a href=${url}>${PAGE_LINK_TEXT}</a></div>`;
     const picker = this.picker?.agentId === agentId ? this.picker.state : undefined;
     const click = (): void => {
-      if (defaultProfile(chrome) !== undefined) {
-        this.picker = undefined;
-        this.post({ type: 'open-page', agentId });
-        this.requestUpdate();
-      } else this.togglePicker(agentId, chrome, false);
+      if (defaultProfile(chrome) !== undefined) this.openPage(agentId, {});
+      else this.togglePicker(agentId, chrome, false);
     };
     return html`<div class="pgrow"><button class="pglink" data-act="open-page" aria-expanded=${picker !== undefined && !picker.editing ? 'true' : 'false'} @click=${click}>${PAGE_LINK_TEXT}</button>${editButton(chrome, picker?.editing === true, () => { this.togglePicker(agentId, chrome, true); })}</div>${picker === undefined
       ? nothing
@@ -637,10 +638,7 @@ export class AgentView extends LitElement {
           remember: (on) => { this.updatePicker((p) => ({ ...p, remember: on })); },
           open: () => {
             const choice = this.picker === undefined ? undefined : pickerChoice(this.picker.state);
-            if (choice === undefined) return;
-            this.picker = undefined;
-            this.post({ type: 'open-page', agentId, ...choice });
-            this.requestUpdate();
+            if (choice !== undefined) this.openPage(agentId, choice);
           },
           clear: () => {
             this.picker = undefined;
@@ -652,6 +650,14 @@ export class AgentView extends LitElement {
             this.requestUpdate();
           },
         })}`;
+  }
+
+  private openPage(agentId: string, choice: { readonly profile?: string; readonly remember?: boolean }): void {
+    if (this.opening.has(agentId)) return;
+    this.opening.set(agentId, setTimeout(() => { this.opening.delete(agentId); }, OPEN_WAIT_MS));
+    this.picker = undefined;
+    this.post({ type: 'open-page', agentId, ...choice });
+    this.requestUpdate();
   }
 
   /** Opens the picker (the ✎ one when `editing`) and moves focus into it, or closes the same one. */

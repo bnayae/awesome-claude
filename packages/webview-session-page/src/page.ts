@@ -1,6 +1,6 @@
 import { ANSWER_MAX, avatarFor, CHROME_NOT_FOUND, claudePageRow, PAGE_REASK_MS, deriveState, formatElapsed, isFinished, sessionSummary, splitSubject, taskBars, TASK_STATES, type Agent, type AgentState, type Bar, type Ask, type AskAnswer, type ChromeInfo, type OpenPageResult, type PageClientMessage, type PageServerMessage, parseOpenPageResult, parsePageServerMessage, type SessionSummary, type SessionTask, type TaskGroup, type TaskState } from '@herd/model';
 import { activityChart, type ChartTimes, kpiGrid, stateBar, taskDrill } from '@herd/webview-agent-view/card';
-import { defaultProfile, editButton, focusPicker, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from '@herd/webview-agent-view/picker';
+import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from '@herd/webview-agent-view/picker';
 import { css, html, LitElement, nothing, unsafeCSS, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { AVATAR_COLOURS, PAGE_STYLES } from './styles.js';
@@ -106,6 +106,8 @@ export class SessionPage extends LitElement {
   private picker: PickerState | undefined;
   /** An open-page message waits for its answer: a second click sends nothing. */
   private opening = false;
+  /** Ends the wait when the service never answers. */
+  private openingTimer: ReturnType<typeof setTimeout> | undefined;
   /** Why the last open failed; `fallback` adds a plain link the viewer clicks (a popup after the answer would be blocked). */
   private openNote: { readonly message: string; readonly fallback: boolean } | undefined;
 
@@ -116,7 +118,7 @@ export class SessionPage extends LitElement {
   set connection(value: Connection) {
     this.lostConnection = value;
     // A message sent on the old socket gets no answer.
-    this.opening = false;
+    this.stopOpening();
     this.requestUpdate();
   }
 
@@ -142,6 +144,7 @@ export class SessionPage extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     clearTimeout(this.askAgainTimer);
+    this.stopOpening();
   }
 
   protected override render(): TemplateResult {
@@ -233,6 +236,7 @@ export class SessionPage extends LitElement {
   private openPage(choice: { readonly profile?: string; readonly remember?: boolean }): void {
     if (this.opening) return;
     this.opening = true;
+    this.openingTimer = setTimeout(() => { this.stopOpening(); }, OPEN_WAIT_MS);
     this.picker = undefined;
     this.openNote = undefined;
     this.post({ type: 'open-page', ...choice });
@@ -242,10 +246,16 @@ export class SessionPage extends LitElement {
   private openResult(result: OpenPageResult): void {
     const session = this.message?.session;
     if (session !== null && session !== undefined && result.sessionId !== session.sessionId) return;
-    this.opening = false;
+    this.stopOpening();
     const message = result.message ?? 'could not open Chrome';
     this.openNote = result.ok ? undefined : { message, fallback: message === CHROME_NOT_FOUND };
     this.requestUpdate();
+  }
+
+  private stopOpening(): void {
+    this.opening = false;
+    clearTimeout(this.openingTimer);
+    this.openingTimer = undefined;
   }
 
   /** Opens the picker (the ✎ one when `editing`) and moves focus into it, or closes the same one. */

@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { EMPTY_HERD, type Agent, type ChromeInfo, type HerdState, type SessionTask } from '@herd/model';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { AgentView, motion } from './app.js';
 import type { HostMessage, ViewMessage } from './messages.js';
+import { OPEN_WAIT_MS } from './profile-picker.js';
 import { STYLES } from './styles.js';
 
 const NOW = 10_000_000;
@@ -688,6 +689,23 @@ describe('Chrome profile picker', () => {
     radio('Default').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await view.updateComplete;
     expect(q('.rib[data-id="s"] .ppick')).toBeNull();
+  });
+
+  test('a second click while the first open waits sends nothing; after the wait it sends again', async () => {
+    vi.useFakeTimers();
+    try {
+      await withChrome({ profiles: [WORK, PERSONAL], defaultProfile: 'Default' });
+      click('.rib[data-id="s"] [data-act=open-page]');
+      click('.rib[data-id="s"] [data-act=open-page]');
+      await withChrome({ profiles: [WORK, PERSONAL], defaultProfile: 'Default' });
+      click('.rib[data-id="s"] [data-act=open-page]');
+      expect(opens()).toHaveLength(1);
+      vi.advanceTimersByTime(OPEN_WAIT_MS);
+      click('.rib[data-id="s"] [data-act=open-page]');
+      expect(opens()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('one profile: plain link', async () => {

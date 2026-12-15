@@ -17,6 +17,24 @@ export interface ChromeEnv {
   readonly run: (argv: readonly string[]) => Promise<void>;
 }
 
+/** A command that ran and exited with a non-zero code or a signal. */
+export class ExitError extends Error {
+  constructor(file: string, readonly exit: string) {
+    super(`${file} exited with ${exit}`);
+    this.name = 'ExitError';
+  }
+}
+
+/**
+ * A failed run that means Chrome is not there: the program was not found (ENOENT, any platform), or macOS
+ * `open -na "Google Chrome"` exited non-zero (it does when the app is missing). Clients then open the
+ * link the normal way. Other failures keep their own message.
+ */
+export function meansChromeMissing(platform: NodeJS.Platform, error: unknown): boolean {
+  if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return true;
+  return platform === 'darwin' && error instanceof ExitError;
+}
+
 /** How long the opener may take before it counts as started. */
 export const OPEN_LIMIT_MS = 5_000;
 
@@ -46,7 +64,7 @@ export function runDetached(argv: readonly string[], limitMs: number): Promise<v
       settle(error);
     });
     child.once('exit', (code, signal) => {
-      settle(code === 0 ? undefined : new Error(`${file} exited with ${signal ?? String(code)}`));
+      settle(code === 0 ? undefined : new ExitError(file, signal ?? String(code)));
     });
   });
 }
@@ -111,7 +129,8 @@ export function createChromeOpener(env: ChromeEnv, herdHome: string, log: (line:
         await env.run(command);
         return { outcome: { ok: true }, changedDefault };
       } catch (error) {
-        return { outcome: { ok: false, message: error instanceof Error ? error.message : String(error) }, changedDefault };
+        const message = meansChromeMissing(env.platform, error) ? CHROME_NOT_FOUND : error instanceof Error ? error.message : String(error);
+        return { outcome: { ok: false, message }, changedDefault };
       }
     },
     setDefault: (profile) => {

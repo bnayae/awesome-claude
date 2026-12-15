@@ -4,6 +4,12 @@ import { html, nothing, type TemplateResult } from 'lit';
 /** The claude.ai page link's text, in the sidebar and on the Herd page. */
 export const PAGE_LINK_TEXT = 'Task page on claude.ai ↗';
 
+/**
+ * After an open, how long a second click sends nothing. Above the service's 5 s limit for starting Chrome,
+ * so a cold start is not asked twice; the same as the sidebar host's wait for an answer.
+ */
+export const OPEN_WAIT_MS = 8_000;
+
 /** The Chrome info when there is a choice to make (two or more profiles); with zero or one the link opens as before. */
 export function profileChoice(chrome: ChromeInfo | undefined): ChromeInfo | undefined {
   return chrome !== undefined && chrome.profiles.length >= 2 ? chrome : undefined;
