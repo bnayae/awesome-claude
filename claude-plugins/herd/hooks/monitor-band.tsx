@@ -175,9 +175,8 @@ export function registerMonitorBand(on: On): void {
         {cells !== null ? (
           <Box flexDirection="column">
             {marked ? (
-              <Box flexDirection="row">
-                {cells.map((c, i) => <Text key={String(i)}>{c === 'waiting' ? '✋' : ' '}</Text>)}
-              </Box>
+              // ✋ is two columns wide and a cell one: it sits over the first waiting cell, padded to it.
+              <Text>{`${' '.repeat(cells.indexOf('waiting'))}✋`}</Text>
             ) : null}
             <Box flexDirection="row">
               {cells.map((c, i) => <Text key={String(i)} color={CELL_COLOR[c]}>{c === 'pending' ? '▱' : '▰'}</Text>)}

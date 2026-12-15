@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { browserCommand } from './browser'
+import { browserCommand, webHref } from './browser'
 import type { TaskState } from './lib/herd-view.js'
 import { bandCells } from './monitor-band'
 
@@ -23,7 +23,7 @@ function stateFrom(values: Record<string, unknown>) {
 
 const OKRUN = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
 type Mounted = {
-  findAll(q: { type: string; text?: string }): Promise<readonly { props: { color?: unknown } }[]>
+  findAll(q: { type: string; text?: string | RegExp }): Promise<readonly { text: string; props: { color?: unknown } }[]>
   find(q: { type: string; key?: string }): Promise<unknown>; press(q: { key: string }): Promise<unknown> }
 type OnFn = (name: 'process.run', handler: (_: unknown, e: { argv: readonly string[] }) => { value: typeof OKRUN }) => void
 
@@ -142,7 +142,7 @@ const SIX = ['done', 'done', 'running', 'blocked', 'failed', 'pending']
 
 test('browserCommand: the opener of each platform', () => {
   expect(browserCommand('darwin', 'http://x')).toEqual(['open', 'http://x'])
-  expect(browserCommand('win32', 'http://x')).toEqual(['cmd', '/c', 'start', '""', 'http://x'])
+  expect(browserCommand('win32', 'http://x')).toEqual(['rundll32', 'url.dll,FileProtocolHandler', 'http://x'])
   expect(browserCommand('linux', 'http://x')).toEqual(['xdg-open', 'http://x'])
 })
 
@@ -215,7 +215,7 @@ for (const surface of ['terminal', 'vscode'] as const) {
     expect(await colorsOf(ui, '▰')).toContain('#484f58')
     expect(await colorsOf(ui, '▰')).toContain('#e3b341')
     expect(await colorsOf(ui, '▱')).toContain('#8b949e')
-    expect(await ui.find({ type: 'Text', text: '✋' })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /✋/ })).toBeFalsy()
     await ui.unmount()
   })
 }
@@ -225,7 +225,7 @@ test('the ✋ line shows only while a cell waits', async ($, on) => {
   const taskList = ['done', 'blocked', 'pending'].map(row)
   on('state.get', stateFrom({ snapshot: snapshot({ taskList }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await ui.find({ type: 'Text', text: '✋' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /✋/ })).toBeTruthy()
   expect(await colorsOf(ui, '▰')).toContain('#f0883e')
   await ui.unmount()
 })
@@ -235,7 +235,7 @@ test('an open question turns the running cell to waiting', async ($, on) => {
   const taskList = ['done', 'running'].map(row)
   on('state.get', stateFrom({ snapshot: snapshot({ taskList, question: 'Ship it?' }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await ui.find({ type: 'Text', text: '✋' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /✋/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -244,6 +244,40 @@ test('an open ask turns the running cell to waiting', async ($, on) => {
   const taskList = ['running'].map(row)
   on('state.get', stateFrom({ snapshot: snapshot({ taskList, ask: { id: 'a' } }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await ui.find({ type: 'Text', text: '✋' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /✋/ })).toBeTruthy()
   await ui.unmount()
+})
+
+test('the ✋ sits over the first waiting cell, with two waiting cells', async ($, on) => {
+  on('session.id', () => ({ value: 'me' }))
+  const taskList = ['done', 'blocked', 'blocked', 'pending'].map(row)
+  on('state.get', stateFrom({ snapshot: snapshot({ taskList }, { me: PAGE }) }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const marks = await ui.findAll({ type: 'Text', text: /✋/ })
+  expect(marks.map((t) => t.text)).toEqual([' ✋'])
+  await ui.unmount()
+})
+
+test('nothing waits: the band has no marker line', async ($, on) => {
+  on('session.id', () => ({ value: 'me' }))
+  on('state.get', stateFrom({ snapshot: snapshot({ taskList: ['done', 'running', 'pending'].map(row) }, { me: PAGE }) }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await ui.findAll({ type: 'Text', text: /✋/ })).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('win32: an address with & is one argument of rundll32, never a cmd line', () => {
+  const url = 'http://localhost:4821/m/me?t=1&calc'
+  expect(browserCommand('win32', url)).toEqual(['rundll32', 'url.dll,FileProtocolHandler', url])
+})
+
+for (const [label, value] of [['javascript:', 'javascript:alert(1)'], ['file:', 'file:///etc/passwd'], ['a leading dash', '-a http://x'], ['text that is no address', 'not a url']] as const) {
+  test(`the opener refuses ${label}: openInBrowser toasts and runs nothing`, () => {
+    expect(webHref(value)).toBeNull()
+  })
+}
+
+test('webHref gives the canonical href of a web link', () => {
+  expect(webHref('HTTP://LOCALHOST:4821/m/me?t=1&x=2')).toBe('http://localhost:4821/m/me?t=1&x=2')
+  expect(webHref('https://claude.ai/artifact/x')).toBe('https://claude.ai/artifact/x')
 })
