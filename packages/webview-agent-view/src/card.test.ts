@@ -26,9 +26,10 @@ function el(sel: string): HTMLElement {
 }
 
 const counts = (over: Partial<Record<TaskState, number>>): Record<TaskState, number> => ({ done: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 0, ...over });
-const idle: Bar = { minute: 0, working: 0, waiting: 0 };
+const mkBar = (minute: number, working: number, waiting: number): Bar => ({ minute, working, waiting, kinds: {}, agents: 0, detail: false });
+const idle: Bar = mkBar(0, 0, 0);
 function summary(over: Partial<SessionSummary> = {}): SessionSummary {
-  return { counts: counts({}), total: 0, done: 0, pct: 0, tasks: [], bars: [idle], barMinutes: 1, durationMs: MIN, kpis: { waitedMs: 0, subagents: 0 }, ...over };
+  return { counts: counts({}), total: 0, done: 0, pct: 0, tasks: [], groups: [], bars: [idle], barMinutes: 1, durationMs: MIN, kpis: { waitedMs: 0, subagents: 0 }, ...over };
 }
 const task = (id: string, state: TaskState, over: Partial<SessionTask> = {}): SessionTask => ({ id, subject: `Task ${id}: work`, state, since: NOW - 9 * MIN, reviewRounds: 0, ...over });
 
@@ -57,7 +58,7 @@ describe('stateBar', () => {
 
 describe('activityChart', () => {
   // 20 bars of 5 minutes: 17 fully working, 3 idle; 20 minutes waited over 3h 23m.
-  const bars: Bar[] = Array.from({ length: 20 }, (_, i) => ({ minute: i * 5, working: i < 17 ? 1 : 0, waiting: 0 }));
+  const bars: Bar[] = Array.from({ length: 20 }, (_, i) => mkBar(i * 5, i < 17 ? 1 : 0, 0));
   const s = summary({ bars, barMinutes: 5, durationMs: (3 * 60 + 23) * MIN, kpis: { waitedMs: 20 * MIN, subagents: 0 } });
 
   test('says what the chart shows', () => {
@@ -74,7 +75,7 @@ describe('activityChart', () => {
   });
 
   test('mini chart: the last 24 bars, no axis', () => {
-    const many = Array.from({ length: 41 }, (_, i): Bar => ({ minute: i * 5, working: 0.5, waiting: 0 }));
+    const many = Array.from({ length: 41 }, (_, i): Bar => mkBar(i * 5, 0.5, 0));
     render(activityChart(summary({ bars: many, barMinutes: 5 }), 'mini'), host);
     expect(qa('.achart.mini .bars > i')).toHaveLength(24);
     expect(q('.achart .axis')).toBeNull();
@@ -82,17 +83,17 @@ describe('activityChart', () => {
 
   test('bar colour and height follow the tone; the tooltip names time, busy share and waiting', () => {
     const three: Bar[] = [
-      { minute: 0, working: 0.8, waiting: 0 },
-      { minute: 5, working: 0.2, waiting: 0.6 },
-      { minute: 10, working: 0, waiting: 0 },
+      mkBar(0, 0.8, 0),
+      mkBar(5, 0.2, 0.6),
+      mkBar(10, 0, 0),
     ];
     render(activityChart(summary({ bars: three, barMinutes: 5 }), 'full'), host);
     const [work, wait, rest] = qa('.achart .bars > i').filter((x) => x instanceof HTMLElement);
-    expect([work?.className, wait?.className, rest?.className]).toEqual(['b-working', 'b-waiting', 'b-idle']);
+    expect([work?.className, wait?.className, rest?.className]).toEqual(['b-working', 'b-working', 'b-idle']);
     expect(work?.style.height).toBe('80%');
     expect(rest?.style.height).toBe('12%');
     expect(work?.getAttribute('title')).toMatch(/^\d\d:\d\d–\d\d:\d\d · 80% busy · waiting 0 m$/);
-    expect(wait?.getAttribute('title')).toMatch(/ · 80% busy · waiting 3 m$/);
+    expect(wait?.getAttribute('title')).toMatch(/ · 20% busy · waiting 3 m$/);
   });
 });
 

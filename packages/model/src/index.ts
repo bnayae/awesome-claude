@@ -13,6 +13,6 @@ export { ANSWER_MAX, parseAskAnswer, parseAskSpec, type Ask, type AskAnswer, typ
 export { parsePageClientMessage, parsePageServerMessage, type PageClientMessage, type PageServerMessage } from './page-protocol.js';
 export { applyTaskChange, markTaskWork, TASK_STATES, taskCounts, type SessionTask, type TaskChange, type TaskState } from './task-list.js';
 export { addWaiting, barMinutesFor, markWork, markWorking, type MinuteDetail, type MinuteRun, type Timeline } from './timeline.js';
-export { activityText, barHeight, barTone, formatTokens, kpiLine, sessionSummary, stateBarText, type Bar, type SessionSummary } from './summary.js';
+export { activityText, barHeight, barTone, formatTokens, isWaiting, kpiLine, sessionSummary, splitSubject, stateBarText, taskBars, type Bar, type SessionSummary, type TaskGroup } from './summary.js';
 export { estimateCost } from './price.js';
 export { isUpkeep, TOOL_KINDS, toolKind, type ToolKind } from './activity.js';

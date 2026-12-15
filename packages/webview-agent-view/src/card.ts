@@ -76,7 +76,7 @@ export function stateBar(counts: Readonly<Record<TaskState, number>>, total: num
 }
 
 function barTitle(b: Bar, barMinutes: number): string {
-  const busy = Math.round(Math.min(1, b.working + b.waiting) * 100);
+  const busy = Math.round(Math.min(1, b.working) * 100);
   return `${clock(b.minute)}–${clock(b.minute + barMinutes)} · ${String(busy)}% busy · waiting ${String(Math.round(b.waiting * barMinutes))} m`;
 }
 
@@ -179,7 +179,7 @@ export const CARD_STYLES = `
 .hcard .dt { font-size:11px; color:var(--hi); white-space:nowrap; font-variant-numeric:tabular-nums; }
 .hcard .achart .bars { display:flex; align-items:flex-end; gap:1px; }
 .hcard .achart .bars > i { display:block; border-radius:1px 1px 0 0; }
-.hcard .achart .b-working { background:var(--act); } .hcard .achart .b-waiting { background:var(--amber); } .hcard .achart .b-idle { background:var(--idle); }
+.hcard .achart .b-working { background:var(--act); } .hcard .achart .b-idle { background:var(--idle); }
 .hcard .achart.mini { flex:none; width:70px; }
 .hcard .achart.mini .bars { width:70px; height:14px; }
 .hcard .achart.mini .bars > i { flex:0 0 calc((70px - 23px) / 24); }
