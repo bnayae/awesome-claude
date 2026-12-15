@@ -914,6 +914,17 @@ describe('local session page (session monitor)', () => {
     server = undefined;
     expect(await (await again).json()).toEqual({ error: 'herd unavailable' });
   });
+  test('a page-request acts only on the page\'s own session, whatever session id it carries', async () => {
+    const info = await sessions('s1', 's2');
+    const page = await pageFor(info, 's1');
+    await page.next(() => true);
+    page.send({ type: 'page-request', sessionId: 's2' });
+    const requested = await page.next((m) => m.session?.pageRequestedAt !== undefined);
+    expect(requested.session?.id).toBe('s1');
+    const snap = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState };
+    expect(snap.state.agents['s1']?.pageRequestedAt).toBeTypeOf('number');
+    expect(snap.state.agents['s2']?.pageRequestedAt).toBeUndefined();
+  });
 });
 
 describe('branch commits on a step change', () => {
@@ -988,5 +999,63 @@ describe('branch commits on a step change', () => {
     const info = await start({ gitRun: () => null });
     await post(info, '/hook', pre('ls'));
     expect(await commitsOf(info)).toBeUndefined();
+  });
+});
+
+describe('page request delivery (hook)', () => {
+  const ACCEPT = { 'x-herd-accepts': 'page-request' };
+  const hook = (info: ServiceInfo, body: object, headers: Record<string, string> = ACCEPT): Promise<Response> =>
+    fetch(`http://127.0.0.1:${String(info.port)}/hook`, { method: 'POST', headers: { 'x-herd-token': info.token, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const prompt = { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit' };
+  const tool = { session_id: 's1', cwd: '/r/api', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } };
+  const requested = async (info: ServiceInfo): Promise<void> => {
+    const { client, message } = waitFor(info, 'view', (m) => (m.type === 'state' || m.type === 'snapshot') && [...Object.values(stateOf(m).agents), ...stateOf(m).history].some((a) => a.id === 's1' && a.pageRequestedAt !== undefined));
+    await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
+    client.requestPage('s1');
+    await message;
+  };
+
+  test('nothing requested: 204', async () => {
+    const info = await start();
+    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
+    expect((await hook(info, prompt)).status).toBe(204);
+  });
+
+  test('an idle session: the next prompt gets the request once, then 204', async () => {
+    const info = await start();
+    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
+    await hook(info, { ...prompt, hook_event_name: 'Stop' });
+    await requested(info);
+    const first = await hook(info, prompt);
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ pageRequest: true });
+    expect((await hook(info, tool)).status).toBe(204);
+    expect((await hook(info, prompt)).status).toBe(204);
+  });
+
+  test('a running session gets it on its next main-session tool call; a subagent tool call or another event does not take it', async () => {
+    const info = await start();
+    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
+    await requested(info);
+    expect((await hook(info, { ...tool, agent_id: 'a1', agent_type: 'Explore' })).status).toBe(204);
+    expect((await hook(info, { ...prompt, hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'x' })).status).toBe(204);
+    expect((await hook(info, tool)).status).toBe(200);
+  });
+
+  test('a caller that does not say it accepts the request leaves it for one that does', async () => {
+    const info = await start();
+    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
+    await requested(info);
+    expect((await hook(info, tool, {})).status).toBe(204);
+    expect((await hook(info, tool)).status).toBe(200);
+  });
+
+  test('a view client cannot request a page for an unknown session', async () => {
+    const info = await start();
+    const { client } = waitFor(info, 'view', () => false);
+    await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
+    client.requestPage('ghost');
+    await hook(info, { ...prompt, session_id: 'ghost', hook_event_name: 'SessionStart' });
+    expect((await hook(info, { ...prompt, session_id: 'ghost' })).status).toBe(204);
   });
 });

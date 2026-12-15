@@ -50,3 +50,11 @@ describe('parseAgent session facts', () => {
     expect(old?.taskList?.[0]).not.toHaveProperty('states');
   });
 });
+
+describe('parseAgent page request', () => {
+  test('keeps a finite pageRequestedAt and drops a bad one', () => {
+    expect(parseAgent({ ...base, pageRequestedAt: 7 })?.pageRequestedAt).toBe(7);
+    expect(parseAgent({ ...base, pageRequestedAt: 'x' })).not.toHaveProperty('pageRequestedAt');
+    expect(parseAgent(base)).not.toHaveProperty('pageRequestedAt');
+  });
+});

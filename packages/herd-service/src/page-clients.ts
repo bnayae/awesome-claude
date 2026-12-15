@@ -108,6 +108,7 @@ export function pageMessage(state: HerdState, sessionId: string, nowMs: number):
 export interface PageHandlers {
   readonly message: (sessionId: string) => PageServerMessage;
   readonly askAnswer: (sessionId: string, askId: string, answer: unknown) => void;
+  readonly pageRequest: (sessionId: string) => void;
 }
 
 /** Page sockets, each bound to one session. Kept apart from the service clients: no idle hold, no full state. */
@@ -126,6 +127,7 @@ export function createPageClients(handlers: PageHandlers) {
         // Only page messages, and only for the socket's own session: a page never says hello or stops a session.
         const message = parsePageClientMessage(parseText(rawText(data)));
         if (message?.type === 'ask-answer') handlers.askAnswer(sessionId, message.askId, message.answer);
+        else if (message?.type === 'page-request') handlers.pageRequest(sessionId);
       });
       ws.on('close', () => {
         sockets.delete(ws);

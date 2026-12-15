@@ -99,7 +99,8 @@ describe('ribbons', () => {
     expect(qa('.rib[data-id="a"] .det .ch')).toHaveLength(0);
     expect(qa('.rib[data-id="a"] .det .spark')).toHaveLength(0);
     expect(qa('.rib[data-id="a"] .det .tl')).toHaveLength(0);
-    expect(text('.rib[data-id="a"] .det')).toBe('Nothing reported yet.');
+    // Only the claude.ai page row follows the note.
+    expect(text('.rib[data-id="a"] .det')).toBe('Nothing reported yet.Create claude.ai page');
   });
 
   test('Stop is in the Open ▾ menu where the host actions offer it (background sessions)', async () => {
@@ -503,5 +504,48 @@ describe('session card', () => {
     const other = agent('d/x', { kind: 'subagent', sessionId: 'd', startedAt: T - MIN, lastStepAt: T - 1_000 });
     await show(at(herd([card(), sub, other])), { type: 'ui', ui: { ...baseUi, expanded: ['c'] } });
     expect(qa('.rib[data-id="c"] .kpis .v')[1]?.textContent).toBe('1');
+  });
+});
+
+describe('claude.ai page row', () => {
+  const URL_OK = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17';
+  const expanded = (a: Agent, over: Partial<Extract<HostMessage, { type: 'state' }>> = {}): Promise<void> =>
+    show(stateMsg(herd([a]), over), { type: 'ui', ui: { ...baseUi, expanded: [a.id] } });
+
+  test('without a page: a Create claude.ai page button that posts page-request', async () => {
+    await expanded(agent('s'));
+    expect(text('.rib[data-id="s"] .pgrow')).toBe('Create claude.ai page');
+    click('.rib[data-id="s"] [data-act=page-request]');
+    expect(sent.at(-1)).toEqual({ type: 'page-request', agentId: 's' });
+  });
+
+  test('the button is off while the service is not connected', async () => {
+    await expanded(agent('s'), { connected: false });
+    const b = q('.rib[data-id="s"] [data-act=page-request]');
+    expect(b instanceof HTMLButtonElement && b.disabled).toBe(true);
+  });
+
+  test('requested: says it is made on the next turn', async () => {
+    await expanded(agent('s', { pageRequestedAt: NOW - 5 }));
+    expect(text('.rib[data-id="s"] .pgrow')).toBe('claude.ai page requested · made on the next turn');
+    expect(q('.rib[data-id="s"] [data-act=page-request]')).toBeNull();
+  });
+
+  test('with a page: the link, which wins over a request', async () => {
+    await expanded(agent('s', { monitorUrl: URL_OK, pageRequestedAt: NOW - 5 }));
+    const link = q('.rib[data-id="s"] .pgrow a');
+    expect(link?.textContent.trim()).toBe('Task page on claude.ai ↗');
+    expect(link?.getAttribute('href')).toBe(URL_OK);
+  });
+
+  test('a monitorUrl that is not a claude.ai page is not linked', async () => {
+    await expanded(agent('s', { monitorUrl: 'javascript:alert(1)' }));
+    expect(q('.rib[data-id="s"] .pgrow a')).toBeNull();
+  });
+
+  test('a subagent has no page row', async () => {
+    const sub = agent('s/x', { kind: 'subagent', sessionId: 's' });
+    await show(stateMsg(herd([agent('s'), sub])), { type: 'ui', ui: { ...baseUi, expanded: ['s/x'] } });
+    expect(q('.rib[data-id="s/x"] .pgrow')).toBeNull();
   });
 });

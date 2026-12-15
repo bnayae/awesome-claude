@@ -88,6 +88,7 @@ export type ViewMessage =
   | { readonly type: 'action'; readonly agentId: string; readonly actionId: string }
   | { readonly type: 'open-with'; readonly agentId: string; readonly openerId: string }
   | { readonly type: 'open-monitor'; readonly agentId: string }
+  | { readonly type: 'page-request'; readonly agentId: string }
   | { readonly type: 'archive'; readonly sessionId: string }
   | { readonly type: 'restore'; readonly sessionId: string };
 
@@ -287,9 +288,11 @@ export function parseViewMessage(json: unknown): ViewMessage | null {
       const openerId = str(json, 'openerId');
       return agentId === undefined || openerId === undefined ? null : { type: 'open-with', agentId, openerId };
     }
-    case 'open-monitor': {
+    case 'open-monitor':
+    case 'page-request': {
       const agentId = str(json, 'agentId');
-      return agentId === undefined ? null : { type: 'open-monitor', agentId };
+      if (agentId === undefined) return null;
+      return str(json, 'type') === 'page-request' ? { type: 'page-request', agentId } : { type: 'open-monitor', agentId };
     }
     case 'copy': {
       const text = str(json, 'text');

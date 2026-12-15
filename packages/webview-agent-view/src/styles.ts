@@ -143,6 +143,9 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .mi:disabled { opacity:.45; cursor:default; }
 .mi.dng { color:#ffaba5; }
 /* Expanded ribbon: small chips, only for what was reported. */
+/* The claude.ai page row: a link, a note, or a button. */
+.det .pgrow { margin-top:6px; }
+.det .pgrow a { color: var(--vscode-textLink-foreground, #3794ff); }
 .det .chips { display:flex; flex-wrap:wrap; gap:4px 6px; align-items:center; margin-bottom:4px; }
 .ch { display:inline-flex; align-items:center; gap:4px; font-size:10.5px; color:var(--txt); background: var(--vscode-badge-background, #2f2f2f); border-radius:9px; padding:0 7px; line-height:16px; white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
 .ch b { color:var(--hi); font-weight:600; }

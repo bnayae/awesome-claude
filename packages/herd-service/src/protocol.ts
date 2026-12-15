@@ -31,7 +31,9 @@ export type ServerMessage =
 export type ClientMessage =
   | { readonly type: 'hello'; readonly protocol: number; readonly role: ClientRole }
   | { readonly type: 'answer'; readonly requestId: string; readonly behavior: Behavior }
-  | { readonly type: 'stop'; readonly sessionId: string };
+  | { readonly type: 'stop'; readonly sessionId: string }
+  /** The user asked for the session's claude.ai page. An older service ignores it. */
+  | { readonly type: 'page-request'; readonly sessionId: string };
 
 export function parseClientMessage(json: unknown): ClientMessage | null {
   if (!isRecord(json)) return null;
@@ -42,7 +44,7 @@ export function parseClientMessage(json: unknown): ClientMessage | null {
     if (protocol === undefined || (role !== 'view' && role !== 'mod' && role !== 'status')) return null;
     return { type, protocol, role };
   }
-  if (type === 'stop') {
+  if (type === 'stop' || type === 'page-request') {
     const sessionId = str(json, 'sessionId');
     return sessionId === undefined ? null : { type, sessionId };
   }

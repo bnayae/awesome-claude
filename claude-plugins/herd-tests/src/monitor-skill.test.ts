@@ -38,3 +38,12 @@ test('keeps the claude.ai setup under its heading', () => {
 test('never carries a Herd page URL', () => {
   expect(skill).not.toContain('/m/');
 });
+
+test('the claude.ai section says the Herd button asks for it too', () => {
+  const rest = skill.slice(skill.indexOf(CLAUDE_AI_HEADING));
+  expect(rest).toContain('"Create claude.ai page"');
+});
+
+test('stays under 150 lines', () => {
+  expect(skill.trimEnd().split('\n').length).toBeLessThan(150);
+});

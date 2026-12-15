@@ -263,11 +263,25 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
   }
 }
 
-/** Sets the monitor page on a session. Null when the session is not running here. The caller checks the URL. */
+/** Sets the monitor page on a session and ends its page request. Null when the session is not running here. The caller checks the URL. */
 export function applyMonitorLink(state: HerdState, sessionId: string, url: string): HerdState | null {
   const agent = state.agents[sessionId];
   if (agent === undefined || agent.kind !== 'session') return null;
-  return put(state, { ...agent, monitorUrl: url });
+  const { pageRequestedAt: _requested, ...rest } = agent;
+  return put(state, { ...rest, monitorUrl: url });
+}
+
+/**
+ * Marks that the user asked for the claude.ai page of a session, running or idle in history (an idle
+ * session gets it on its next turn). No change for an unknown id, a subagent, a session that already
+ * has its page, or one already asked: the first request time stays.
+ */
+export function requestPage(state: HerdState, sessionId: string, now: number): HerdState {
+  const running = state.agents[sessionId];
+  const agent = running ?? state.history.find((h) => h.id === sessionId);
+  if (agent === undefined || agent.kind !== 'session' || agent.monitorUrl !== undefined || agent.pageRequestedAt !== undefined) return state;
+  const asked: Agent = { ...agent, pageRequestedAt: now };
+  return running === undefined ? { ...state, history: state.history.map((h) => (h === agent ? asked : h)) } : put(state, asked);
 }
 
 /** Sets a task's state from a report. Null when the session is not running here. */
@@ -352,13 +366,18 @@ export function pruneStale(state: HerdState, now: number, alive: (pid: number) =
 }
 
 /**
- * An agent may omit `monitorUrl` (a string when present; the host re-checks the URL itself) and
- * `ask` (an object with a string `id` when present).
+ * An agent may omit `monitorUrl` (a string when present; the host re-checks the URL itself),
+ * `pageRequestedAt` (a finite number when present) and `ask` (an object with a string `id` when present).
  */
 function hasValidOptionalFields(agent: unknown): boolean {
   if (!isRecord(agent)) return false;
   const ask = agent['ask'];
-  return (agent['monitorUrl'] === undefined || typeof agent['monitorUrl'] === 'string') && (ask === undefined || (isRecord(ask) && typeof ask['id'] === 'string'));
+  const requested = agent['pageRequestedAt'];
+  return (
+    (agent['monitorUrl'] === undefined || typeof agent['monitorUrl'] === 'string') &&
+    (requested === undefined || (typeof requested === 'number' && Number.isFinite(requested))) &&
+    (ask === undefined || (isRecord(ask) && typeof ask['id'] === 'string'))
+  );
 }
 
 /**

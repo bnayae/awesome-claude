@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, requestPage, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { pageHostFor, pageTicket, pageUrl, SESSION_ID, type PageHost } from './page-access.js';
@@ -55,6 +55,13 @@ const MAX_BODY = 1024 * 1024;
 const MAX_NOTE = 200;
 /** Least time between two git runs for one session. */
 const GIT_EVERY_MS = 60_000;
+/**
+ * Hook events whose reply can carry a page request to Claude (spike S16): their hook output adds
+ * context to a running turn. Only for the main session: a subagent's tool call would give it to the subagent.
+ */
+const PAGE_REQUEST_EVENTS: ReadonlySet<HookEvent['event']> = new Set(['UserPromptSubmit', 'PreToolUse']);
+/** A `/hook` caller sends this to say it turns a page request into hook output. Older reporters do not. */
+const ACCEPTS_HEADER = 'x-herd-accepts';
 /** Client messages are small (hello, answer). Larger frames close that client. */
 const MAX_CLIENT_MESSAGE = 64 * 1024;
 
@@ -228,6 +235,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const answer = parseAskAnswer(raw, ask.spec);
       if (answer !== null) held.finish({ answer });
     },
+    pageRequest: (sessionId) => {
+      update(requestPage(state, sessionId, now()));
+    },
   });
   const pageAccess = (): PageAccess => ({ port, pageKey, pageAsset: options.pageAsset ?? (() => '// no page bundle') });
   const update = (next: HerdState): void => {
@@ -249,6 +259,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     for (const [sessionId, held] of [...asks]) {
       if (state.agents[sessionId] === undefined) held.finish({ error: 'herd unavailable' });
     }
+  };
+  /**
+   * The page request each session's hook already carried to Claude, by its `pageRequestedAt`. The request
+   * itself stays on the session (the rows say "requested") until `monitor-link.mjs` sets the page.
+   */
+  const pageRequestsSent = new Map<string, number>();
+  /** True once per request: the hook for this event should tell Claude to make the page. */
+  const takePageRequest = (event: HookEvent): boolean => {
+    if (!PAGE_REQUEST_EVENTS.has(event.event) || event.agentId !== undefined) return false;
+    const requestedAt = state.agents[event.sessionId]?.pageRequestedAt;
+    if (requestedAt === undefined || pageRequestsSent.get(event.sessionId) === requestedAt) return false;
+    pageRequestsSent.set(event.sessionId, requestedAt);
+    return true;
   };
   /** When git last ran for each running session. */
   const gitRanAt = new Map<string, number>();
@@ -369,6 +392,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (route === '/hook') {
         const event = parseHookEvent(parseJson(body));
         if (event !== null) emit(event);
+        // Checked after the event: a prompt brings an idle session back from history first.
+        if (event !== null && req.headers[ACCEPTS_HEADER] === 'page-request' && takePageRequest(event)) {
+          send(res, 200, { pageRequest: true });
+          return;
+        }
         send(res, 204);
         return;
       }
@@ -509,6 +537,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           ws.send(JSON.stringify({ type: 'snapshot', protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state) } satisfies ServerMessage));
         } else if (message?.type === 'stop') {
           void stopSession(ws, message.sessionId);
+        } else if (message?.type === 'page-request') {
+          update(requestPage(state, message.sessionId, now()));
         } else if (message?.type === 'answer' && clients.get(ws) === 'view') {
           // Only views answer, and only the first answer counts; later ones find no pending request.
           pending.get(message.requestId)?.finish(message.behavior);

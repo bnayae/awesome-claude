@@ -549,7 +549,15 @@ function applyHookEvent(input, event, now, resolve) {
 function applyMonitorLink(state, sessionId, url) {
   const agent = state.agents[sessionId];
   if (agent === void 0 || agent.kind !== "session") return null;
-  return put(state, { ...agent, monitorUrl: url });
+  const { pageRequestedAt: _requested, ...rest } = agent;
+  return put(state, { ...rest, monitorUrl: url });
+}
+function requestPage(state, sessionId, now) {
+  const running = state.agents[sessionId];
+  const agent = running ?? state.history.find((h) => h.id === sessionId);
+  if (agent === void 0 || agent.kind !== "session" || agent.monitorUrl !== void 0 || agent.pageRequestedAt !== void 0) return state;
+  const asked = { ...agent, pageRequestedAt: now };
+  return running === void 0 ? { ...state, history: state.history.map((h) => h === agent ? asked : h) } : put(state, asked);
 }
 function applyTaskReport(state, sessionId, taskId, taskState2, note, now) {
   const agent = state.agents[sessionId];
@@ -614,7 +622,8 @@ function pruneStale(state, now, alive) {
 function hasValidOptionalFields(agent) {
   if (!isRecord(agent)) return false;
   const ask = agent["ask"];
-  return (agent["monitorUrl"] === void 0 || typeof agent["monitorUrl"] === "string") && (ask === void 0 || isRecord(ask) && typeof ask["id"] === "string");
+  const requested = agent["pageRequestedAt"];
+  return (agent["monitorUrl"] === void 0 || typeof agent["monitorUrl"] === "string") && (requested === void 0 || typeof requested === "number" && Number.isFinite(requested)) && (ask === void 0 || isRecord(ask) && typeof ask["id"] === "string");
 }
 function isHerdState(value) {
   return isRecord(value) && isRecord(value["agents"]) && Object.values(value["agents"]).every(hasValidOptionalFields) && Array.isArray(value["history"]) && value["history"].every(hasValidOptionalFields) && isRecord(value["today"]) && isRecord(value["sources"]) && isRecord(value["pids"]) && isRecord(value["turnEnded"]) && isRecord(value["kinds"]);
@@ -931,6 +940,7 @@ function parseAgent(value) {
     tokens: num(value, "tokens"),
     model: str(value, "model"),
     failReason: str(value, "failReason"),
+    pageRequestedAt: num(value, "pageRequestedAt"),
     taskList,
     timeline,
     commits: commits !== void 0 && commits >= 0 ? commits : void 0
@@ -1118,6 +1128,7 @@ function parsePageClientMessage(json) {
     if (askId === void 0 || !("answer" in json)) return null;
     return { type, askId, answer: json["answer"] };
   }
+  if (type === "page-request") return { type };
   return null;
 }
 
@@ -1395,6 +1406,7 @@ export {
   parsePageServerMessage,
   parseUsageDays,
   pruneStale,
+  requestPage,
   sessionSummary,
   splitSubject,
   stateBarText,

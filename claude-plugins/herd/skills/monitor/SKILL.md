@@ -45,7 +45,7 @@ Do not use `AskUserQuestion`, and do not poll.
 
 ## Only when asked: the claude.ai page
 
-Do this only when the user asks for it. The Herd page needs none of it.
+Do this only when the user asks for it, in the chat or with the "Create claude.ai page" button in Herd. The Herd page needs none of it.
 A private claude.ai Artifact page shows the task list live and holds an "ask" card.
 Claude writes rows to the page's database with the `ArtifactData` tool.
 When Claude is blocked, it opens the ask card. The user answers by button or text on the page, or in the chat.

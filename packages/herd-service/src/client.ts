@@ -7,6 +7,8 @@ export interface HerdClient {
   readonly answer: (requestId: string, behavior: Behavior) => void;
   /** Asks the service to stop a background session (`claude stop`). The reply is a `stopped` message. */
   readonly stop: (sessionId: string) => void;
+  /** Asks the service to have the session make its claude.ai page on its next turn. No reply; the state shows it. */
+  readonly requestPage: (sessionId: string) => void;
   readonly close: () => void;
   /** Resolves when the connection closes, for any reason. */
   readonly closed: Promise<void>;
@@ -45,6 +47,9 @@ export function connect(info: ServiceInfo, role: ClientRole, onMessage: (message
     },
     stop: (sessionId) => {
       sendMessage({ type: 'stop', sessionId });
+    },
+    requestPage: (sessionId) => {
+      sendMessage({ type: 'page-request', sessionId });
     },
     close: () => {
       ws.close();

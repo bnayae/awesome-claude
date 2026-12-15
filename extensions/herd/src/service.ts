@@ -51,6 +51,11 @@ export class HerdConnection implements vscode.Disposable {
     this.client?.stop(sessionId);
   }
 
+  /** Asks the service to have the session make its claude.ai page on its next turn. Dropped while not connected. */
+  requestPage(sessionId: string): void {
+    this.client?.requestPage(sessionId);
+  }
+
   /** Session id to its local live page URL, as the service last sent it. */
   get pages(): Readonly<Record<string, string>> {
     return this.pagesNow;

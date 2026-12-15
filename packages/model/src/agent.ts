@@ -45,6 +45,8 @@ export interface Agent {
   readonly failReason?: string;
   /** The claude.ai page that shows this session's task monitor. Sessions only; checked with `isMonitorUrl`. */
   readonly monitorUrl?: string;
+  /** Epoch milliseconds when the user asked for the claude.ai page from Herd. Sessions only; cleared once `monitorUrl` is set. */
+  readonly pageRequestedAt?: number;
   /** The ask card Claude opened on the monitor page. Sessions only; in memory, never saved. */
   readonly ask?: Ask;
 }

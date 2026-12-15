@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { parseHostMessage } from './messages.js';
+import { parseHostMessage, parseViewMessage } from './messages.js';
 
 const stored = { grouping: 'repo', order: 'needs', filter: '', pinned: ['a'], expanded: [], collapsedRepos: [] };
 
@@ -11,5 +11,12 @@ describe('parseHostMessage ui', () => {
   });
   test('state without mode loads', () => {
     expect(parseHostMessage({ type: 'ui', ui: stored })).toMatchObject({ type: 'ui', ui: { grouping: 'repo' } });
+  });
+});
+
+describe('parseViewMessage page-request', () => {
+  test('needs an agent id', () => {
+    expect(parseViewMessage({ type: 'page-request', agentId: 's1' })).toEqual({ type: 'page-request', agentId: 's1' });
+    expect(parseViewMessage({ type: 'page-request' })).toBeNull();
   });
 });

@@ -142,7 +142,14 @@ export class SessionPage extends LitElement {
         ${summary === null ? nothing : summary.groups.map((g) => this.group(g, summary, m.nowMs))}
       </div>
       ${m.subagents.length === 0 ? nothing : html`<h2>Subagents</h2><div class="card">${m.subagents.map((s) => this.subagent(s))}</div>`}
-      ${session.monitorUrl === undefined ? nothing : html`<p><a href=${session.monitorUrl} target="_blank" rel="noopener noreferrer">Task page on claude.ai ↗</a></p>`}`;
+      ${this.claudePage(session)}`;
+  }
+
+  /** The claude.ai page: its link, or that it was asked for, or a button that asks Claude to make it. */
+  private claudePage(session: Agent): TemplateResult {
+    if (session.monitorUrl !== undefined) return html`<p class="pgrow"><a href=${session.monitorUrl} target="_blank" rel="noopener noreferrer">Task page on claude.ai ↗</a></p>`;
+    if (session.pageRequestedAt !== undefined) return html`<p class="pgrow meta">claude.ai page requested · made on the next turn</p>`;
+    return html`<p class="pgrow"><button ?disabled=${!this.live} @click=${() => { this.post({ type: 'page-request' }); }}>Create claude.ai page</button></p>`;
   }
 
   private liveState(): TemplateResult {

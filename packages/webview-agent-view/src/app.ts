@@ -1,4 +1,4 @@
-import { ageTone, avatarFor, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, sessionSummary, type BadgeStats, type ArchivedEntry, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { type Agent, ageTone, avatarFor, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, isMonitorUrl, sessionSummary, type BadgeStats, type ArchivedEntry, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { chipLabel, readyCount, setupCard, setupVisible } from './setup-card.js';
@@ -584,13 +584,24 @@ export class AgentView extends LitElement {
         : nothing,
     ].filter((c) => c !== nothing);
     const subagents = r.subagents;
-    if (chips.length === 0 && steps.length === 0 && subagents.length === 0 && summary === null) return html`<div class="det"><span class="dim">Nothing reported yet.</span></div>`;
+    if (chips.length === 0 && steps.length === 0 && subagents.length === 0 && summary === null) return html`<div class="det"><span class="dim">Nothing reported yet.</span>${session ? this.claudePage(a) : nothing}</div>`;
     return html`<div class="det">
       ${chips.length === 0 ? nothing : html`<div class="chips">${chips}</div>`}
       ${summary === null ? nothing : this.cardBody(a.sessionId, summary)}
+      ${session ? this.claudePage(a) : nothing}
       ${steps.length === 0 ? nothing : html`<div class="tl">${steps.map((st, i) => html`<div class=${i === steps.length - 1 && a.endedAt === undefined ? 'now' : ''}>${st}</div>`)}</div>`}
       ${subagents.length === 0 ? nothing : html`<div class="subs">${subagents.map((sub) => html`<div class="subr">${this.icon(sub)}${this.avatar(sub.avatar, this.avatarTitle(sub.agent))}<span class="sn">${sub.agent.name}</span><span class="ss">${sub.now}</span><span class="el">${sub.elapsed}</span></div>`)}</div>`}
     </div>`;
+  }
+
+  /**
+   * The claude.ai page row: the link (checked again here, the host opens it), or that it was asked for,
+   * or a button that asks the session to make it on its next turn.
+   */
+  private claudePage(a: Agent): TemplateResult | typeof nothing {
+    if (a.monitorUrl !== undefined) return isMonitorUrl(a.monitorUrl) ? html`<div class="pgrow"><a href=${a.monitorUrl}>Task page on claude.ai ↗</a></div>` : nothing;
+    if (a.pageRequestedAt !== undefined) return html`<div class="pgrow dim">claude.ai page requested · made on the next turn</div>`;
+    return html`<div class="pgrow"><button class="btn" data-act="page-request" ?disabled=${!this.connected} @click=${() => { this.post({ type: 'page-request', agentId: a.id }); }}>Create claude.ai page</button></div>`;
   }
 
   /** Expanded session card: full activity chart, KPIs, task list. */

@@ -84,6 +84,31 @@ describe('session', () => {
     expect(root().querySelector('a')).toBeNull();
   });
 
+  test('without a page: a Create claude.ai page button that sends page-request', async () => {
+    await show(page());
+    button('Create claude.ai page').click();
+    expect(sent).toEqual([{ type: 'page-request' }]);
+  });
+
+  test('the Create button is off while the connection is down', async () => {
+    el.connection = 'retrying';
+    await show(page());
+    expect(button('Create claude.ai page').disabled).toBe(true);
+  });
+
+  test('requested: says it is made on the next turn, no button', async () => {
+    await show(page({ session: agent('s1', { pageRequestedAt: NOW - 5 }) }));
+    expect(text()).toContain('claude.ai page requested · made on the next turn');
+    expect([...root().querySelectorAll('button')].some((b) => b.textContent.includes('Create claude.ai page'))).toBe(false);
+  });
+
+  test('with a page, the link wins over a request', async () => {
+    await show(page({ session: agent('s1', { monitorUrl: 'https://claude.ai/task/1', pageRequestedAt: NOW - 5 }) }));
+    expect(text()).toContain('Task page on claude.ai ↗');
+    expect(text()).not.toContain('requested');
+    expect(text()).not.toContain('Create claude.ai page');
+  });
+
   test('untracked session', async () => {
     await show(page({ session: null }));
     expect(text()).toContain('This session is no longer tracked.');
@@ -238,7 +263,8 @@ describe('tool permissions', () => {
     await show(page({ session: agent('s1', { question: 'Allow Bash: rm?', waitingSince: NOW }) }));
     expect(text()).toContain('Allow Bash: rm?');
     expect(text()).toContain('Answer it in the terminal or VS Code.');
-    expect(root().querySelectorAll('button')).toHaveLength(0);
+    // The only button is the claude.ai page row's.
+    expect([...root().querySelectorAll('button')].map((b) => b.textContent.trim())).toEqual(['Create claude.ai page']);
   });
 
   test('the hint is hidden while an ask is open, and the ask card still shows its question', async () => {

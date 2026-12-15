@@ -14,7 +14,9 @@ export type PageServerMessage = {
 
 export type PageClientMessage =
   // The service checks `answer` with `parseAskAnswer` against its own spec.
-  { readonly type: 'ask-answer'; readonly askId: string; readonly answer: unknown };
+  | { readonly type: 'ask-answer'; readonly askId: string; readonly answer: unknown }
+  // No session id: the service uses the session the page socket belongs to.
+  | { readonly type: 'page-request' };
 
 /** Top-level shape only: agents come from our own service, like `isHerdState`. */
 function isAgent(value: unknown): value is Agent {
@@ -44,5 +46,6 @@ export function parsePageClientMessage(json: unknown): PageClientMessage | null 
     if (askId === undefined || !('answer' in json)) return null;
     return { type, askId, answer: json['answer'] };
   }
+  if (type === 'page-request') return { type };
   return null;
 }

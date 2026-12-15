@@ -48,3 +48,9 @@ test('client message rejects wrong type or fields', () => {
 test('the page message has no permissions field', () => {
   expect('permissions' in (parsePageServerMessage(page) ?? {})).toBe(false);
 });
+
+test('client message parses page-request and drops any extra session id', () => {
+  expect(parsePageClientMessage({ type: 'page-request' })).toEqual({ type: 'page-request' });
+  expect(parsePageClientMessage({ type: 'page-request', sessionId: 's2' })).toEqual({ type: 'page-request' });
+  expect(parsePageClientMessage({ type: 'page-requests' })).toBeNull();
+});
