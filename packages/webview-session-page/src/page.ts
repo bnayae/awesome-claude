@@ -224,7 +224,7 @@ export class SessionPage extends LitElement {
     };
     const title = splitSubject(t.subject ?? `Task ${t.id}`).title;
     const note = t.state === 'blocked' ? (t.blockedReason ?? t.note) : t.note;
-    return html`<tr class="task ${open ? 'sel' : ''}" data-task=${t.id} tabindex="0" aria-expanded=${open ? 'true' : 'false'} @click=${() => { this.toggleTask(t.id); }} @keydown=${onKey}>
+    return html`<tr class="task ${open ? 'sel' : ''}" data-task=${t.id} role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} @click=${() => { this.toggleTask(t.id); }} @keydown=${onKey}>
         <td class="id">#${t.id}</td>
         <td class="what"><div class="wbox"><span class="wt" title=${title}>${title}</span>${activityChart(s, 'task', { bars: taskBars(t, s), dots: false })}</div></td>
         <td><span class="spill st-${t.state}">${TASK_LABEL[t.state]}</span></td>

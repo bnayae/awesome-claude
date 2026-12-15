@@ -317,6 +317,7 @@ describe('session card', () => {
     await show(page({ session: card() }));
     const taskRow = q('tr.task[data-task="8"]');
     if (!(taskRow instanceof HTMLElement)) throw new Error('no row');
+    expect(taskRow.getAttribute('role')).toBe('button');
     expect(taskRow.getAttribute('aria-expanded')).toBe('false');
     taskRow.click();
     await el.updateComplete;

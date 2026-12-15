@@ -81,7 +81,7 @@ ${CARD_STYLES}
 .toggle:focus-visible, .dfold button:focus-visible, tr.task:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 /* Groups: an uppercase heading with its done count and chart, then the task table. */
 section.group { margin-bottom:20px; }
-.ghead { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 8px; }
+.ghead { display:flex; align-items:center; gap:12px; margin:0 0 8px; }
 .ghead h2 { margin:0; font-size:12px; font-weight:600; letter-spacing:.08em; color:var(--dim); }
 .ghead .gcount { margin-left:8px; font-weight:500; letter-spacing:0; text-transform:none; font-variant-numeric:tabular-nums; }
 .hcard .ghead .achart.task { width:120px; }
@@ -98,7 +98,7 @@ tr.task:hover td, tr.task.sel td { background:var(--hover); }
 td.id { font-family:var(--mono); font-size:13px; color:var(--dim); white-space:nowrap; }
 td.what { color:var(--hi); }
 .wbox { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-width:0; }
-.wt { flex:1 1 6rem; min-width:0; overflow-wrap:anywhere; }
+.wt { flex:0 1 auto; min-width:0; overflow-wrap:anywhere; }
 td.note { color:var(--dim); font-size:13px; overflow-wrap:anywhere; }
 td.when { font-family:var(--mono); font-size:12px; color:var(--dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
 .spill { display:inline-block; font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; border:1px solid currentColor; white-space:nowrap; }
