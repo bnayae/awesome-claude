@@ -327,3 +327,24 @@ test('each row and group header has a task chart');
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run, expect PASS** — model, webview-agent-view, webview-session-page tests, lint, typecheck, build; re-screenshot the page (`page-dark.png`).
 - [ ] **Step 5: Commit** — `feat(herd): task and group charts span their own active time`
+
+### Task 13: Herd page polish from the owner's playground picks (run after Task 12)
+
+Owner pick (2026-12-15), verbatim intent: task chart about 72×14 px, at most 24 bars, right after the task title, with start and end times under it. Group chart about 120 px wide, right after "N of M done", with a small state bar of the group's tasks before it. Collapsing: fold done tasks per group into "✓ N done tasks". Auto-collapse finished groups. After a manual expand there must be a way to collapse again.
+
+**Files:**
+- Modify: `packages/webview-session-page/src/page.ts`, `packages/webview-session-page/src/styles.ts`, `packages/webview-agent-view/src/card.ts` (task variant size and time labels)
+- Test: `packages/webview-session-page/src/page.test.ts`, `packages/webview-agent-view/src/card.test.ts`
+
+**Interfaces / exact behavior:**
+- Task chart on the page: 72×14 px, at most 24 bars (Task 12 caps bars), right after the title; under it a 9.5 px dim line `HH:MM` (start) left and `HH:MM` (end, or `now` while open) right. The sidebar's task chart keeps its Task 3 size (48×12) and shows no time labels: add `opts.times?: boolean` to `activityChart`, page passes `true`.
+- Group heading: `▾` caret, `<NAME>`, `N of M done`, a 60×5 px mini state bar of the group's task states, then the group chart (120 px wide, `opts.label` = group name).
+- Finished group (every task done, failed or skipped) starts collapsed to its heading (caret `▸`). Clicking the heading toggles any group open/closed; the choice is kept per group in page memory for the session (not localStorage). A finished group the viewer opened stays open until they close it.
+- Done fold (when "Collapse done tasks" is on): the group shows one `✓ N done tasks` row; clicking it shows the done rows plus a last row `Hide done tasks` that folds them again.
+- The heading is a button for keyboard users (`role="button"`, `aria-expanded`, Enter/Space toggle).
+
+- [ ] **Step 1: Write failing tests** — `finished group starts collapsed and opens on click`; `opened finished group closes again on heading click`; `fold row expands and Hide done tasks folds again`; `group heading has caret, mini state bar and group chart in that order`; `page task chart shows start and end times, sidebar task chart shows none`; `open task shows now as end`.
+- [ ] **Step 2: Run, expect FAIL.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run, expect PASS** — page and webview tests, lint, typecheck, build; re-screenshot `page-dark.png` and a collapsed-state PNG.
+- [ ] **Step 5: Commit** — `feat(herd-page): collapsible groups, done fold that folds back, chart times`
