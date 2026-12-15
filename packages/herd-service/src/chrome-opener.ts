@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { chromeInfo, isMonitorUrl, type ChromeInfo, type ChromeProfile, type HerdState } from '@herd/model';
 import { chromeOpenCommand, findChromeExe, localStatePath, readChromeProfiles } from './chrome-profiles.js';
 import type { OpenChoice } from './protocol.js';
-import { loadSettings, saveSettings } from './settings-store.js';
+import { canSaveSettings, loadSettings, saveSettings } from './settings-store.js';
 
 /** The machine the opener works on. Tests pass a fake one so they never read real profiles or start Chrome. */
 export interface ChromeEnv {
@@ -81,6 +81,10 @@ function pickProfile(profiles: readonly ChromeProfile[], asked: string | undefin
 export function createChromeOpener(env: ChromeEnv, herdHome: string, log: (line: string) => void): ChromeOpener {
   const profiles = (): readonly ChromeProfile[] => readChromeProfiles(localStatePath(env.platform, env.env, env.userHome));
   const store = (profile: string | null): boolean => {
+    if (!canSaveSettings(herdHome, log)) {
+      log('settings.json is from a newer Herd or unreadable; the Chrome profile was not stored');
+      return false;
+    }
     try {
       saveSettings(herdHome, profile === null ? {} : { chromeProfile: profile });
       return true;

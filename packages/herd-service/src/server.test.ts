@@ -11,7 +11,7 @@ import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { parseClientMessage, parseServerMessage, PROTOCOL_VERSION, type ClientRole, type ServerMessage } from './protocol.js';
 import { startServer, type ChromeEnv, type RunningServer } from './server.js';
-import { loadSettings, saveSettings } from './settings-store.js';
+import { loadSettings, saveSettings, SETTINGS_VERSION } from './settings-store.js';
 import { rawText } from './ws-text.js';
 
 let home: string;
@@ -525,6 +525,26 @@ describe('open the claude.ai page in a Chrome profile', () => {
     const info = await linked();
     await after(info, (c) => { c.setChromeProfile('Ghost'); c.setChromeProfile('Default'); }, (m) => m.type === 'state' && m.chrome?.defaultProfile === 'Default');
     expect(loadSettings(home, () => undefined)).toEqual({ chromeProfile: 'Default' });
+  });
+
+  test('a settings file from a newer Herd stays unchanged after set-chrome-profile and a remembered open', async () => {
+    writeProfiles(['Default', 'Work']);
+    const file = path.join(home, 'settings.json');
+    writeFileSync(file, JSON.stringify({ version: SETTINGS_VERSION + 1, chromeProfile: 'Default', future: true }));
+    const before = readFileSync(file);
+    const info = await linked();
+    // Messages on one socket are handled in order: the set is done when the open is answered.
+    const result = await after(info, (c) => { c.setChromeProfile('Default'); c.openPage('s1', { profile: 'Default', remember: true }); }, (m) => m.type === 'open-page-result');
+    expect(result).toEqual({ type: 'open-page-result', sessionId: 's1', ok: true });
+    expect(readFileSync(file).equals(before)).toBe(true);
+  });
+
+  test('an unexpected throw in the opener answers ok false', async () => {
+    const local = path.join(home, 'win');
+    writeLocalState(path.join(local, 'Google', 'Chrome', 'User Data', 'Local State'), ['Default', 'Work']);
+    const info = await linked({ chrome: { ...fakeChrome(), platform: 'win32', env: { LOCALAPPDATA: local }, exists: () => { throw new Error('boom'); } } });
+    expect(await open(info)).toEqual({ type: 'open-page-result', sessionId: 's1', ok: false, message: 'could not open Chrome' });
+    expect(chromeRuns).toEqual([]);
   });
 
   test('stale default not sent', async () => {
@@ -1138,6 +1158,22 @@ describe('local session page (session monitor)', () => {
     const snap = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState };
     expect(snap.state.agents['s1']?.pageRequestedAt).toBeTypeOf('number');
     expect(snap.state.agents['s2']?.pageRequestedAt).toBeUndefined();
+  });
+  test('an unexpected throw in the opener answers the page ok false', async () => {
+    const local = path.join(home, 'win');
+    writeLocalState(path.join(local, 'Google', 'Chrome', 'User Data', 'Local State'), ['Default', 'Work']);
+    const info = await start({ chrome: { ...fakeChrome(), platform: 'win32', env: { LOCALAPPDATA: local }, exists: () => { throw new Error('boom'); } } });
+    await hook(info, { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'SessionStart' });
+    await post(info, '/monitor', { sessionId: 's1', url: 'https://claude.ai/artifact/one' });
+    const page = await pageFor(info, 's1');
+    await page.next(() => true);
+    page.send({ type: 'open-page' });
+    let result: OpenPageResult | null = null;
+    for (let i = 0; i < 100 && result === null; i += 1) {
+      result = page.texts.map((t) => parseOpenPageResult(JSON.parse(t))).find((r) => r !== null) ?? null;
+      if (result === null) await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(result).toEqual({ type: 'open-page-result', sessionId: 's1', ok: false, message: 'could not open Chrome' });
   });
   test('page open acts only on its own session', async () => {
     writeProfiles(['Default', 'Work']);

@@ -110,7 +110,7 @@ export interface PageHandlers {
   readonly message: (sessionId: string) => PageServerMessage;
   readonly askAnswer: (sessionId: string, askId: string, answer: unknown) => void;
   readonly pageRequest: (sessionId: string) => void;
-  /** Opens the session's claude.ai page in Chrome; the result goes back to the asking page only. */
+  /** Opens the session's claude.ai page in Chrome; the result goes back to the asking page only. A rejection is answered with ok false. */
   readonly openPage: (sessionId: string, choice: OpenChoice) => Promise<OpenPageResult>;
   readonly setChromeProfile: (profile: string | null) => void;
 }
@@ -133,9 +133,12 @@ export function createPageClients(handlers: PageHandlers) {
         if (message?.type === 'ask-answer') handlers.askAnswer(sessionId, message.askId, message.answer);
         else if (message?.type === 'page-request') handlers.pageRequest(sessionId);
         else if (message?.type === 'open-page') {
-          void handlers.openPage(sessionId, message).then((result) => {
-            ws.send(JSON.stringify(result));
-          });
+          void handlers
+            .openPage(sessionId, message)
+            .catch((): OpenPageResult => ({ type: 'open-page-result', sessionId, ok: false, message: 'could not open Chrome' }))
+            .then((result) => {
+              ws.send(JSON.stringify(result));
+            });
         } else if (message?.type === 'set-chrome-profile') handlers.setChromeProfile(message.profile);
       });
       ws.on('close', () => {

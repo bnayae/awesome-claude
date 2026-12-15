@@ -5065,6 +5065,9 @@ function loadSettings(home, log) {
   const chromeProfile = data === null ? void 0 : str(data, "chromeProfile");
   return chromeProfile === void 0 ? {} : { chromeProfile };
 }
+function canSaveSettings(home, log) {
+  return loadVersioned(home, SPEC, log).writable;
+}
 function saveSettings(home, settings) {
   saveVersioned(home, SPEC, settings.chromeProfile === void 0 ? {} : { chromeProfile: settings.chromeProfile });
 }
@@ -5110,6 +5113,10 @@ function pickProfile(profiles, asked, stored) {
 function createChromeOpener(env, herdHome2, log) {
   const profiles = () => readChromeProfiles(localStatePath(env.platform, env.env, env.userHome));
   const store = (profile) => {
+    if (!canSaveSettings(herdHome2, log)) {
+      log("settings.json is from a newer Herd or unreadable; the Chrome profile was not stored");
+      return false;
+    }
     try {
       saveSettings(herdHome2, profile === null ? {} : { chromeProfile: profile });
       return true;
@@ -5275,7 +5282,7 @@ function createPageClients(handlers) {
         if (message?.type === "ask-answer") handlers.askAnswer(sessionId, message.askId, message.answer);
         else if (message?.type === "page-request") handlers.pageRequest(sessionId);
         else if (message?.type === "open-page") {
-          void handlers.openPage(sessionId, message).then((result) => {
+          void handlers.openPage(sessionId, message).catch(() => ({ type: "open-page-result", sessionId, ok: false, message: "could not open Chrome" })).then((result) => {
             ws.send(JSON.stringify(result));
           });
         } else if (message?.type === "set-chrome-profile") handlers.setChromeProfile(message.profile);
@@ -5591,7 +5598,11 @@ async function startServer(options) {
     broadcast({ type: "state", state, pages: pagesOf(state), chrome });
     pages.push();
   };
-  const openPage = async (sessionId, choice) => {
+  const openPage = (sessionId, choice) => tryOpenPage(sessionId, choice).catch((error) => {
+    log(`open-page failed: ${String(error)}`);
+    return { type: "open-page-result", sessionId, ok: false, message: "could not open Chrome" };
+  });
+  const tryOpenPage = async (sessionId, choice) => {
     const { outcome, changedDefault } = await chromeOpener.open(state, sessionId, choice);
     const fresh = chromeOpener.info();
     if (changedDefault || JSON.stringify(fresh) !== JSON.stringify(chrome)) announceChrome(fresh);

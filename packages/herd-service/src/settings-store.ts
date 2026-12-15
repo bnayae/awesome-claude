@@ -19,6 +19,11 @@ export function loadSettings(home: string, log: (line: string) => void): Setting
   return chromeProfile === undefined ? {} : { chromeProfile };
 }
 
+/** False when the file is from a newer Herd or cannot be read: such a file is never overwritten. */
+export function canSaveSettings(home: string, log: (line: string) => void): boolean {
+  return loadVersioned(home, SPEC, log).writable;
+}
+
 export function saveSettings(home: string, settings: Settings): void {
   saveVersioned(home, SPEC, settings.chromeProfile === undefined ? {} : { chromeProfile: settings.chromeProfile });
 }

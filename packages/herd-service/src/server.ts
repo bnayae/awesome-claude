@@ -241,7 +241,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     broadcast({ type: 'state', state, pages: pagesOf(state), chrome });
     pages.push();
   };
-  const openPage = async (sessionId: string, choice: OpenChoice): Promise<OpenPageResult> => {
+  /** Never rejects: an unexpected throw is logged and answered with ok false. */
+  const openPage = (sessionId: string, choice: OpenChoice): Promise<OpenPageResult> =>
+    tryOpenPage(sessionId, choice).catch((error: unknown) => {
+      log(`open-page failed: ${String(error)}`);
+      return { type: 'open-page-result', sessionId, ok: false, message: 'could not open Chrome' };
+    });
+  const tryOpenPage = async (sessionId: string, choice: OpenChoice): Promise<OpenPageResult> => {
     const { outcome, changedDefault } = await chromeOpener.open(state, sessionId, choice);
     // A profile added or removed since the last read: the picker gets the new list with the refusal.
     const fresh = chromeOpener.info();
