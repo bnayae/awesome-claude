@@ -1121,6 +1121,39 @@ function parseAskAnswer(json, spec) {
   }
 }
 
+// ../../packages/model/src/chrome-profile.ts
+function parseChromeProfile(value) {
+  if (!isRecord(value)) return null;
+  const dir = str(value, "dir");
+  const name = str(value, "name");
+  const email = value["email"];
+  if (dir === void 0 || name === void 0 || email !== void 0 && typeof email !== "string") return null;
+  return email === void 0 ? { dir, name } : { dir, name, email };
+}
+function chromeInfo(profiles, defaultProfile) {
+  return defaultProfile !== void 0 && profiles.some((p) => p.dir === defaultProfile) ? { profiles, defaultProfile } : { profiles };
+}
+function parseChromeInfo(value) {
+  if (!isRecord(value)) return void 0;
+  const raw = value["profiles"];
+  if (!Array.isArray(raw)) return void 0;
+  const profiles = [];
+  for (const item of raw) {
+    const profile = parseChromeProfile(item);
+    if (profile === null) return void 0;
+    profiles.push(profile);
+  }
+  return chromeInfo(profiles, str(value, "defaultProfile"));
+}
+function parseOpenPageResult(json) {
+  if (!isRecord(json) || json["type"] !== "open-page-result") return null;
+  const sessionId = str(json, "sessionId");
+  const ok = json["ok"];
+  const message = str(json, "message");
+  if (sessionId === void 0 || typeof ok !== "boolean") return null;
+  return message === void 0 ? { type: "open-page-result", sessionId, ok } : { type: "open-page-result", sessionId, ok, message };
+}
+
 // ../../packages/model/src/page-protocol.ts
 function isAgent(value) {
   return isRecord(value) && str(value, "id") !== void 0 && str(value, "sessionId") !== void 0 && (value["kind"] === "session" || value["kind"] === "subagent");
@@ -1136,7 +1169,8 @@ function parsePageServerMessage(json) {
   if (session2 !== null && !isAgent(session2)) return null;
   if (!Array.isArray(subagents) || !subagents.every(isAgent)) return null;
   if (ask !== null && !isAsk(ask)) return null;
-  return { type: "page", session: session2, subagents, ask, nowMs, live: json["live"] === true };
+  const chrome = parseChromeInfo(json["chrome"]);
+  return { type: "page", session: session2, subagents, ask, nowMs, live: json["live"] === true, ...chrome === void 0 ? {} : { chrome } };
 }
 function parsePageClientMessage(json) {
   if (!isRecord(json)) return null;
@@ -1147,7 +1181,21 @@ function parsePageClientMessage(json) {
     return { type, askId, answer: json["answer"] };
   }
   if (type === "page-request") return { type };
+  if (type === "open-page") return parseOpenChoice(json);
+  if (type === "set-chrome-profile") {
+    const profile = parseProfileSetting(json);
+    return profile === void 0 ? null : { type, profile };
+  }
   return null;
+}
+function parseOpenChoice(json) {
+  const { profile, remember } = json;
+  if (profile !== void 0 && typeof profile !== "string" || remember !== void 0 && typeof remember !== "boolean") return null;
+  return { type: "open-page", ...profile === void 0 ? {} : { profile }, ...remember === void 0 ? {} : { remember } };
+}
+function parseProfileSetting(json) {
+  const profile = json["profile"];
+  return profile === null || typeof profile === "string" ? profile : void 0;
 }
 
 // ../../packages/model/src/price.ts
@@ -1396,6 +1444,7 @@ export {
   barTone,
   bool,
   buildView,
+  chromeInfo,
   claudePageRow,
   dayKey,
   deriveState,
@@ -1419,11 +1468,15 @@ export {
   parseAgent,
   parseAskAnswer,
   parseAskSpec,
+  parseChromeInfo,
   parseDayStats,
   parseDays,
   parseHookEvent,
+  parseOpenChoice,
+  parseOpenPageResult,
   parsePageClientMessage,
   parsePageServerMessage,
+  parseProfileSetting,
   parseUsageDays,
   pruneStale,
   requestPage,

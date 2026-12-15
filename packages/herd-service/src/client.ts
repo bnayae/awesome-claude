@@ -1,7 +1,7 @@
 import { WebSocket } from 'ws';
 import type { ServiceInfo } from './discovery.js';
 import { rawText } from './ws-text.js';
-import { parseServerMessage, PROTOCOL_VERSION, type Behavior, type ClientMessage, type ClientRole, type ServerMessage } from './protocol.js';
+import { parseServerMessage, PROTOCOL_VERSION, type Behavior, type ClientMessage, type ClientRole, type OpenChoice, type ServerMessage } from './protocol.js';
 
 export interface HerdClient {
   readonly answer: (requestId: string, behavior: Behavior) => void;
@@ -9,6 +9,10 @@ export interface HerdClient {
   readonly stop: (sessionId: string) => void;
   /** Asks the service to have the session make its claude.ai page on its next turn. No reply; the state shows it. */
   readonly requestPage: (sessionId: string) => void;
+  /** Asks the service to open the session's claude.ai page in Chrome. The reply is an `open-page-result` message; an older service sends none. */
+  readonly openPage: (sessionId: string, choice: OpenChoice) => void;
+  /** Stores the default Chrome profile; `null` clears it. No reply; the next state carries it. */
+  readonly setChromeProfile: (profile: string | null) => void;
   readonly close: () => void;
   /** Resolves when the connection closes, for any reason. */
   readonly closed: Promise<void>;
@@ -50,6 +54,12 @@ export function connect(info: ServiceInfo, role: ClientRole, onMessage: (message
     },
     requestPage: (sessionId) => {
       sendMessage({ type: 'page-request', sessionId });
+    },
+    openPage: (sessionId, choice) => {
+      sendMessage({ type: 'open-page', sessionId, ...choice });
+    },
+    setChromeProfile: (profile) => {
+      sendMessage({ type: 'set-chrome-profile', profile });
     },
     close: () => {
       ws.close();

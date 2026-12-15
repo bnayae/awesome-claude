@@ -1,6 +1,6 @@
-import { connect, ensureService, herdHome, reconnectDelay, type Behavior, type ClientRole, type HerdClient, type ServerMessage } from '@herd/herd-service';
+import { connect, ensureService, herdHome, reconnectDelay, type Behavior, type ClientRole, type HerdClient, type OpenChoice, type ServerMessage } from '@herd/herd-service';
 import type { SetupState } from '@herd/claude-cli';
-import type { DayKey, DayStats, HerdState } from '@herd/model';
+import type { ChromeInfo, DayKey, DayStats, HerdState } from '@herd/model';
 import * as vscode from 'vscode';
 
 /**
@@ -22,6 +22,7 @@ export class HerdConnection implements vscode.Disposable {
   private connectedNow = false;
   private starting = false;
   private daysNow: Readonly<Record<DayKey, DayStats>> = {};
+  private chromeNow: ChromeInfo | undefined;
 
   /**
    * @param role `status` watches only. `view` may answer permission prompts (spec 5.2), so only an
@@ -54,6 +55,41 @@ export class HerdConnection implements vscode.Disposable {
   /** Asks the service to have the session make its claude.ai page on its next turn. Dropped while not connected. */
   requestPage(sessionId: string): void {
     this.client?.requestPage(sessionId);
+  }
+
+  /**
+   * Asks the service to open the session's claude.ai page in Chrome and resolves with its answer.
+   * Not connected, an older service (it sends no `chrome`), or no answer within `timeoutMs`: ok false,
+   * so the caller opens the link the normal way. Keep `timeoutMs` above 5 s: a cold Chrome start
+   * answers only after the service's 5 s limit, and a shorter wait would open the page twice.
+   */
+  openPage(sessionId: string, choice: OpenChoice, timeoutMs: number): Promise<{ readonly ok: boolean; readonly message?: string }> {
+    const client = this.client;
+    if (client === undefined || !this.connectedNow) return Promise.resolve({ ok: false, message: 'Herd service not connected' });
+    if (this.chromeNow === undefined) return Promise.resolve({ ok: false, message: 'Herd service too old to open Chrome' });
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        sub.dispose();
+        resolve({ ok: false, message: 'no answer from the Herd service' });
+      }, timeoutMs);
+      const sub = this.messages.event((m) => {
+        if (m.type !== 'open-page-result' || m.sessionId !== sessionId) return;
+        clearTimeout(timer);
+        sub.dispose();
+        resolve(m.message === undefined ? { ok: m.ok } : { ok: m.ok, message: m.message });
+      });
+      client.openPage(sessionId, choice);
+    });
+  }
+
+  /** Stores the default Chrome profile; `null` clears it. Dropped while not connected. */
+  setChromeProfile(profile: string | null): void {
+    this.client?.setChromeProfile(profile);
+  }
+
+  /** Chrome profiles and the default, as the service last sent them. Undefined from an older service. */
+  get chrome(): ChromeInfo | undefined {
+    return this.chromeNow;
   }
 
   /** Session id to its local live page URL, as the service last sent it. */
@@ -154,10 +190,12 @@ export class HerdConnection implements vscode.Disposable {
       this.daysNow = message.days;
       this.latest = { state: message.state, setup: message.setup };
       this.pagesNow = message.pages ?? {};
+      this.chromeNow = message.chrome;
       this.log(`Herd: ${String(Object.keys(message.state.agents).length)} agents running.`);
     } else if (message.type === 'state') {
       this.latest = { state: message.state, setup: this.latest?.setup ?? null };
       if (message.pages !== undefined) this.pagesNow = message.pages;
+      if (message.chrome !== undefined) this.chromeNow = message.chrome;
     } else if (message.type === 'setup') {
       if (this.latest !== undefined) this.latest = { state: this.latest.state, setup: message.setup };
     } else {

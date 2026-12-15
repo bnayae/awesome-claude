@@ -2,8 +2,9 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, requestPage, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type Place, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, requestPage, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { pageHostFor, pageTicket, pageUrl, SESSION_ID, type PageHost } from './page-access.js';
 import { createPageClients, pageMessage, pageSocketSession, servePage, type PageAccess } from './page-clients.js';
@@ -12,7 +13,9 @@ import { createPageRequests } from './page-requests.js';
 import { loadStats, saveStats } from './stats-store.js';
 import { loadUsage, saveUsage } from './usage-store.js';
 import { rawText } from './ws-text.js';
-import { parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, verifiedHealth, type Behavior, type ClientRole, type Pages, type ServerMessage } from './protocol.js';
+import { parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, verifiedHealth, type Behavior, type ClientRole, type OpenChoice, type Pages, type ServerMessage } from './protocol.js';
+
+export type { ChromeEnv } from './chrome-opener.js';
 
 export interface ServerOptions {
   readonly home: string;
@@ -33,6 +36,8 @@ export interface ServerOptions {
   readonly source?: (emit: (event: HookEvent) => void) => () => void;
   /** The monitor page script served at `/m/<sessionId>/app.js`. */
   readonly pageAsset?: () => string;
+  /** Where Chrome profiles are read and how Chrome is started (default: this machine). */
+  readonly chrome?: ChromeEnv;
 }
 
 /** How a held `/ask` ends. */
@@ -223,8 +228,31 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const text = JSON.stringify(message);
     for (const ws of clients.keys()) ws.send(text);
   };
+  const chromeOpener = createChromeOpener(options.chrome ?? defaultChromeEnv(), options.home, log);
+  // Read on demand (a client or page connects, an open or set arrives); state and page messages carry the last read.
+  let chrome: ChromeInfo = { profiles: [] };
+  const refreshChrome = (): ChromeInfo => {
+    chrome = chromeOpener.info();
+    return chrome;
+  };
+  /** Sends the new Chrome default to every client and page; `update` would skip it, the herd state did not change. */
+  const announceChrome = (next: ChromeInfo = chromeOpener.info()): void => {
+    chrome = next;
+    broadcast({ type: 'state', state, pages: pagesOf(state), chrome });
+    pages.push();
+  };
+  const openPage = async (sessionId: string, choice: OpenChoice): Promise<OpenPageResult> => {
+    const { outcome, changedDefault } = await chromeOpener.open(state, sessionId, choice);
+    // A profile added or removed since the last read: the picker gets the new list with the refusal.
+    const fresh = chromeOpener.info();
+    if (changedDefault || JSON.stringify(fresh) !== JSON.stringify(chrome)) announceChrome(fresh);
+    return outcome.ok ? { type: 'open-page-result', sessionId, ok: true } : { type: 'open-page-result', sessionId, ok: false, message: outcome.message };
+  };
+  const setChromeProfile = (profile: string | null): void => {
+    if (chromeOpener.setDefault(profile)) announceChrome();
+  };
   const pages = createPageClients({
-    message: (sessionId) => pageMessage(state, sessionId, now()),
+    message: (sessionId) => pageMessage(state, sessionId, now(), chrome),
     askAnswer: (sessionId, askId, raw) => {
       const held = asks.get(sessionId);
       const ask = state.agents[sessionId]?.ask;
@@ -236,6 +264,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     pageRequest: (sessionId) => {
       update(requestPage(state, sessionId, now()));
     },
+    openPage,
+    setChromeProfile,
   });
   const pageAccess = (): PageAccess => ({ port, pageKey, pageAsset: options.pageAsset ?? (() => '// no page bundle') });
   const update = (next: HerdState): void => {
@@ -248,7 +278,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearTimeout(historyTimer);
       historyTimer = setTimeout(writeHistory, options.statsDebounceMs ?? 2_000);
     }
-    broadcast({ type: 'state', state, pages: pagesOf(state) });
+    broadcast({ type: 'state', state, pages: pagesOf(state), chrome });
     pages.push();
     for (const sessionId of [...gitRanAt.keys()]) {
       if (state.agents[sessionId] === undefined) gitRanAt.delete(sessionId);
@@ -357,7 +387,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }
       if (req.method === 'GET' && route === '/snapshot') {
         // For pull clients such as the mod, which has no WebSocket (M4).
-        send(res, 200, { protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state) });
+        send(res, 200, { protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state), chrome: refreshChrome() });
         return;
       }
       if (req.method === 'GET' && route === '/usage') {
@@ -495,6 +525,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           return;
         }
         wss.handleUpgrade(req, socket, head, (ws) => {
+          refreshChrome();
           pages.add(ws, sessionId);
         });
         return;
@@ -520,11 +551,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const message = parseClientMessage(parseJson(rawText(data)));
         if (message?.type === 'hello') {
           clients.set(ws, message.role);
-          ws.send(JSON.stringify({ type: 'snapshot', protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state) } satisfies ServerMessage));
+          ws.send(JSON.stringify({ type: 'snapshot', protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state), chrome: refreshChrome() } satisfies ServerMessage));
         } else if (message?.type === 'stop') {
           void stopSession(ws, message.sessionId);
         } else if (message?.type === 'page-request') {
           update(requestPage(state, message.sessionId, now()));
+        } else if (message?.type === 'open-page') {
+          // Only to the asking client, like `stopped`.
+          void openPage(message.sessionId, message).then((result) => {
+            ws.send(JSON.stringify(result satisfies ServerMessage));
+          });
+        } else if (message?.type === 'set-chrome-profile') {
+          setChromeProfile(message.profile);
         } else if (message?.type === 'answer' && clients.get(ws) === 'view') {
           // Only views answer, and only the first answer counts; later ones find no pending request.
           pending.get(message.requestId)?.finish(message.behavior);

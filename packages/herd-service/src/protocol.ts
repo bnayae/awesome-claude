@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { PartState, SetupState } from '@herd/claude-cli';
-import { isHerdState, isRecord, num, parseDays, str, type DayKey, type DayStats, type HerdState } from '@herd/model';
+import { isHerdState, isRecord, num, parseChromeInfo, parseDays, parseOpenChoice, parseOpenPageResult, parseProfileSetting, str, type ChromeInfo, type DayKey, type DayStats, type HerdState, type OpenPageResult } from '@herd/model';
 
 /** Raised on any breaking change to the messages or HTTP routes below. */
 export const PROTOCOL_VERSION = 3;
@@ -12,10 +12,20 @@ export type Behavior = 'allow' | 'deny';
 /** Local monitor page URL per session id. */
 export type Pages = Readonly<Record<string, string>>;
 
+/** What an open message may choose. With no profile the service uses the default, or the only profile. */
+export interface OpenChoice {
+  readonly profile?: string;
+  /** Store `profile` as the default. */
+  readonly remember?: boolean;
+}
+
 export type ServerMessage =
-  | { readonly type: 'snapshot'; readonly protocol: number; readonly state: HerdState; readonly setup: SetupState | null; readonly days: Readonly<Record<DayKey, DayStats>>; readonly pages?: Pages }
+  // `chrome` is left out by an older service.
+  | { readonly type: 'snapshot'; readonly protocol: number; readonly state: HerdState; readonly setup: SetupState | null; readonly days: Readonly<Record<DayKey, DayStats>>; readonly pages?: Pages; readonly chrome?: ChromeInfo }
   | { readonly type: 'stats'; readonly days: Readonly<Record<DayKey, DayStats>> }
-  | { readonly type: 'state'; readonly state: HerdState; readonly pages?: Pages }
+  | { readonly type: 'state'; readonly state: HerdState; readonly pages?: Pages; readonly chrome?: ChromeInfo }
+  /** Sent only to the client that asked. */
+  | OpenPageResult
   | {
       readonly type: 'permission';
       readonly requestId: string;
@@ -33,7 +43,11 @@ export type ClientMessage =
   | { readonly type: 'answer'; readonly requestId: string; readonly behavior: Behavior }
   | { readonly type: 'stop'; readonly sessionId: string }
   /** The user asked for the session's claude.ai page. An older service ignores it. */
-  | { readonly type: 'page-request'; readonly sessionId: string };
+  | { readonly type: 'page-request'; readonly sessionId: string }
+  /** Open the session's claude.ai page in Chrome. No URL: the service uses the one it stored. The reply is `open-page-result`. */
+  | ({ readonly type: 'open-page'; readonly sessionId: string } & OpenChoice)
+  /** Store (or with `null`, clear) the default Chrome profile. No reply; the next state carries it. */
+  | { readonly type: 'set-chrome-profile'; readonly profile: string | null };
 
 export function parseClientMessage(json: unknown): ClientMessage | null {
   if (!isRecord(json)) return null;
@@ -47,6 +61,15 @@ export function parseClientMessage(json: unknown): ClientMessage | null {
   if (type === 'stop' || type === 'page-request') {
     const sessionId = str(json, 'sessionId');
     return sessionId === undefined ? null : { type, sessionId };
+  }
+  if (type === 'open-page') {
+    const sessionId = str(json, 'sessionId');
+    const choice = parseOpenChoice(json);
+    return sessionId === undefined || choice === null ? null : { ...choice, sessionId };
+  }
+  if (type === 'set-chrome-profile') {
+    const profile = parseProfileSetting(json);
+    return profile === undefined ? null : { type, profile };
   }
   if (type === 'answer') {
     const requestId = str(json, 'requestId');
@@ -87,12 +110,15 @@ export function parseServerMessage(json: unknown): ServerMessage | null {
     const setup = json['setup'];
     if (protocol === undefined) return null;
     const pages = parsePages(json['pages']);
-    return { type, protocol, state, setup: parseSetupState(setup), days: parseDays(json['days']), ...(pages === undefined ? {} : { pages }) };
+    const chrome = parseChromeInfo(json['chrome']);
+    return { type, protocol, state, setup: parseSetupState(setup), days: parseDays(json['days']), ...(pages === undefined ? {} : { pages }), ...(chrome === undefined ? {} : { chrome }) };
   }
   if (type === 'state' && isHerdState(state)) {
     const pages = parsePages(json['pages']);
-    return pages === undefined ? { type, state } : { type, state, pages };
+    const chrome = parseChromeInfo(json['chrome']);
+    return { type, state, ...(pages === undefined ? {} : { pages }), ...(chrome === undefined ? {} : { chrome }) };
   }
+  if (type === 'open-page-result') return parseOpenPageResult(json);
   if (type === 'stats') return { type, days: parseDays(json['days']) };
   if (type === 'permission') {
     const requestId = str(json, 'requestId');

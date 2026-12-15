@@ -1,16 +1,17 @@
 import { createHmac } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Exec } from '@herd/claude-cli';
-import { isRecord, parsePageServerMessage, type HerdState, type PageServerMessage } from '@herd/model';
+import { isRecord, parseOpenPageResult, parsePageServerMessage, type HerdState, type OpenPageResult, type PageServerMessage } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
-import { parseServerMessage, PROTOCOL_VERSION, type ClientRole, type ServerMessage } from './protocol.js';
-import { startServer, type RunningServer } from './server.js';
+import { parseClientMessage, parseServerMessage, PROTOCOL_VERSION, type ClientRole, type ServerMessage } from './protocol.js';
+import { startServer, type ChromeEnv, type RunningServer } from './server.js';
+import { loadSettings, saveSettings } from './settings-store.js';
 import { rawText } from './ws-text.js';
 
 let home: string;
@@ -19,10 +20,34 @@ let clients: HerdClient[] = [];
 let polled: string = '[]';
 const exec: Exec = (_file, args) => (args[0] === 'agents' ? Promise.resolve({ stdout: polled }) : Promise.resolve({ stdout: '[]' }));
 const gitRun = () => null;
+/** Every Chrome command the service ran. Tests never start the real Chrome. */
+let chromeRuns: (readonly string[])[] = [];
+/** A fake Linux machine whose user home is `<home>/os`: no Local State until a test writes one. */
+const fakeChrome = (): ChromeEnv => ({
+  platform: 'linux',
+  env: {},
+  userHome: path.join(home, 'os'),
+  exists: () => false,
+  run: (argv) => {
+    chromeRuns.push(argv);
+    return Promise.resolve();
+  },
+});
+/** Writes a Chrome Local State file: `[dir, name]` pairs. */
+function writeLocalState(file: string, ...entries: (readonly [string, string])[]): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const cache = Object.fromEntries(entries.map(([d, name]) => [d, { name, user_name: `${name.toLowerCase()}@x.io` }]));
+  writeFileSync(file, JSON.stringify({ profile: { info_cache: cache } }));
+}
+/** Writes Chrome's Local State on the fake Linux machine. */
+function writeProfiles(...entries: (readonly [string, string])[]): void {
+  writeLocalState(path.join(home, 'os', '.config', 'google-chrome', 'Local State'), ...entries);
+}
 
 beforeEach(() => {
   home = mkdtempSync(path.join(tmpdir(), 'herd-home-'));
   polled = '[]';
+  chromeRuns = [];
 });
 afterEach(async () => {
   for (const c of clients) c.close();
@@ -33,7 +58,7 @@ afterEach(async () => {
 });
 
 async function start(over: Partial<Parameters<typeof startServer>[0]> = {}): Promise<ServiceInfo> {
-  server = await startServer({ home, exec, gitRun, pollMs: 20, idleStopMs: 60_000, permissionWaitMs: 2_000, ...over });
+  server = await startServer({ home, exec, gitRun, pollMs: 20, idleStopMs: 60_000, permissionWaitMs: 2_000, chrome: fakeChrome(), ...over });
   const info = readServiceInfo(home);
   if (info === null) throw new Error('no service file');
   return info;
@@ -322,6 +347,195 @@ describe('robustness (review fixes)', () => {
     const info = await Promise.race([started, new Promise<null>((r) => setTimeout(() => { r(null); }, 500))]);
     releaseSetup();
     expect(info).not.toBeNull();
+  });
+});
+
+describe('old clients (chrome profile)', () => {
+  const state = { agents: {}, history: [], today: { day: '' }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
+  test('old-style client without chrome field still parses', () => {
+    const snapshot = { type: 'snapshot', protocol: 3, state, setup: null, days: {} };
+    expect(parseServerMessage(snapshot)).toEqual(snapshot);
+    expect(parseServerMessage({ ...snapshot, chrome: { profiles: 5 } })).toEqual(snapshot);
+    const chrome = { profiles: [{ dir: 'Default', name: 'Work' }], defaultProfile: 'Default' };
+    expect(parseServerMessage({ ...snapshot, chrome })).toEqual({ ...snapshot, chrome });
+    expect(parseServerMessage({ type: 'state', state, chrome })).toEqual({ type: 'state', state, chrome });
+    expect(parseServerMessage({ type: 'state', state })).toEqual({ type: 'state', state });
+    expect(parseServerMessage({ type: 'open-page-result', sessionId: 's1', ok: false, message: 'm' })).toEqual({ type: 'open-page-result', sessionId: 's1', ok: false, message: 'm' });
+  });
+  test('client messages: open-page takes no url, set-chrome-profile needs a profile field', () => {
+    expect(parseClientMessage({ type: 'open-page', sessionId: 's1', profile: 'Default', remember: true, url: 'https://evil.example/' })).toEqual({ type: 'open-page', sessionId: 's1', profile: 'Default', remember: true });
+    expect(parseClientMessage({ type: 'open-page', sessionId: 's1' })).toEqual({ type: 'open-page', sessionId: 's1' });
+    expect(parseClientMessage({ type: 'open-page' })).toBeNull();
+    expect(parseClientMessage({ type: 'open-page', sessionId: 's1', profile: 1 })).toBeNull();
+    expect(parseClientMessage({ type: 'set-chrome-profile', profile: null })).toEqual({ type: 'set-chrome-profile', profile: null });
+    expect(parseClientMessage({ type: 'set-chrome-profile' })).toBeNull();
+  });
+});
+
+describe('open the claude.ai page in a Chrome profile', () => {
+  const URL_OK = 'https://claude.ai/artifact/abc123';
+  const linked = async (over: Partial<Parameters<typeof startServer>[0]> = {}, link = true): Promise<ServiceInfo> => {
+    const info = await start(over);
+    await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
+    if (link) await post(info, '/monitor', { sessionId: 's1', url: URL_OK });
+    return info;
+  };
+  /** Connects, sends `act` once the snapshot is in, and resolves with the first message `until` accepts. */
+  const after = (info: ServiceInfo, act: (c: HerdClient) => void, until: (m: ServerMessage) => boolean): Promise<ServerMessage> => {
+    let client: HerdClient | undefined;
+    return new Promise<ServerMessage>((done) => {
+      client = connect(info, 'status', (m) => {
+        if (m.type === 'snapshot' && client !== undefined) act(client);
+        if (until(m)) done(m);
+      });
+      clients.push(client);
+    });
+  };
+  const open = (info: ServiceInfo, choice: { profile?: string; remember?: boolean } = {}, sessionId = 's1'): Promise<ServerMessage> =>
+    after(info, (c) => { c.openPage(sessionId, choice); }, (m) => m.type === 'open-page-result');
+  const snapshotChrome = async (info: ServiceInfo): Promise<unknown> => {
+    const body: unknown = await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json();
+    return isRecord(body) ? body['chrome'] : undefined;
+  };
+
+  test("open runs chrome with the session's stored url", async () => {
+    writeProfiles(['Default', 'Work'], ['Profile 1', 'Home']);
+    const info = await linked();
+    expect(await open(info, { profile: 'Profile 1' })).toEqual({ type: 'open-page-result', sessionId: 's1', ok: true });
+    expect(chromeRuns).toEqual([['google-chrome', '--profile-directory=Profile 1', URL_OK]]);
+  });
+
+  test('macOS opens through open -na', async () => {
+    const mac = path.join(home, 'mac');
+    writeLocalState(path.join(mac, 'Library', 'Application Support', 'Google', 'Chrome', 'Local State'), ['Default', 'Work']);
+    const info = await linked({ chrome: { ...fakeChrome(), platform: 'darwin', userHome: mac } });
+    expect(await open(info)).toMatchObject({ ok: true });
+    expect(chromeRuns).toEqual([['open', '-na', 'Google Chrome', '--args', '--profile-directory=Default', URL_OK]]);
+  });
+
+  test('Windows runs the chrome.exe it finds', async () => {
+    const local = path.join(home, 'win');
+    const exe = path.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe');
+    writeLocalState(path.join(local, 'Google', 'Chrome', 'User Data', 'Local State'), ['Default', 'Work']);
+    const info = await linked({ chrome: { ...fakeChrome(), platform: 'win32', env: { LOCALAPPDATA: local }, exists: (f) => f === exe } });
+    expect(await open(info)).toMatchObject({ ok: true });
+    expect(chromeRuns).toEqual([[exe, '--profile-directory=Default', URL_OK]]);
+  });
+
+  test('Windows without chrome.exe: ok false, nothing runs', async () => {
+    const local = path.join(home, 'win');
+    writeLocalState(path.join(local, 'Google', 'Chrome', 'User Data', 'Local State'), ['Default', 'Work']);
+    const info = await linked({ chrome: { ...fakeChrome(), platform: 'win32', env: { LOCALAPPDATA: local } } });
+    expect(await open(info)).toMatchObject({ ok: false });
+    expect(chromeRuns).toEqual([]);
+  });
+
+  test('unlisted profile refused', async () => {
+    writeProfiles(['Default', 'Work'], ['Profile 1', 'Home']);
+    const info = await linked();
+    expect(await open(info, { profile: 'Ghost' })).toMatchObject({ type: 'open-page-result', sessionId: 's1', ok: false });
+    expect(await open(info, { profile: '../x' })).toMatchObject({ ok: false });
+    expect(chromeRuns).toEqual([]);
+  });
+
+  test('no profile, no default and two profiles: choose a profile; one profile is used as is', async () => {
+    writeProfiles(['Default', 'Work'], ['Profile 1', 'Home']);
+    const info = await linked();
+    expect(await open(info)).toEqual({ type: 'open-page-result', sessionId: 's1', ok: false, message: 'choose a profile' });
+    expect(chromeRuns).toEqual([]);
+    writeProfiles(['Default', 'Work']);
+    expect(await open(info)).toMatchObject({ ok: true });
+    expect(chromeRuns).toEqual([['google-chrome', '--profile-directory=Default', URL_OK]]);
+  });
+
+  test('an open after Chrome gained a profile sends the new list with the refusal', async () => {
+    writeProfiles(['Default', 'Work']);
+    const info = await linked();
+    // One client: a new connection would read the profiles on hello and hide the change.
+    const seen: ServerMessage[] = [];
+    const reply = new Promise<ServerMessage>((done) => {
+      const client = connect(info, 'status', (m) => {
+        seen.push(m);
+        if (m.type === 'snapshot') {
+          writeProfiles(['Default', 'Work'], ['Profile 1', 'Home']);
+          client.openPage('s1', {});
+        }
+        if (m.type === 'open-page-result') done(m);
+      });
+      clients.push(client);
+    });
+    expect(await reply).toEqual({ type: 'open-page-result', sessionId: 's1', ok: false, message: 'choose a profile' });
+    expect(seen.some((m) => m.type === 'state' && m.chrome?.profiles.length === 2)).toBe(true);
+  });
+
+  test('no profiles: ok false, nothing runs', async () => {
+    const info = await linked();
+    expect(await snapshotChrome(info)).toEqual({ profiles: [] });
+    expect(await open(info)).toMatchObject({ ok: false });
+    expect(chromeRuns).toEqual([]);
+  });
+
+  test('no monitorUrl refused', async () => {
+    writeProfiles(['Default', 'Work']);
+    const info = await linked({}, false);
+    expect(await open(info, { profile: 'Default' })).toMatchObject({ type: 'open-page-result', sessionId: 's1', ok: false });
+    expect(await open(info, { profile: 'Default' }, 'ghost')).toMatchObject({ type: 'open-page-result', sessionId: 'ghost', ok: false });
+    expect(chromeRuns).toEqual([]);
+  });
+
+  test('a failing opener is reported', async () => {
+    writeProfiles(['Default', 'Work']);
+    const failing = await linked({ chrome: { ...fakeChrome(), run: () => Promise.reject(new Error('spawn google-chrome ENOENT')) } });
+    expect(await open(failing)).toEqual({ type: 'open-page-result', sessionId: 's1', ok: false, message: 'spawn google-chrome ENOENT' });
+  });
+
+  test('remember saves the default', async () => {
+    writeProfiles(['Default', 'Work'], ['Profile 1', 'Home']);
+    const info = await linked();
+    const withDefault = after(info, () => undefined, (m) => m.type === 'state' && m.chrome?.defaultProfile === 'Profile 1');
+    expect(await open(info, { profile: 'Profile 1', remember: true })).toMatchObject({ ok: true });
+    expect(loadSettings(home, () => undefined)).toEqual({ chromeProfile: 'Profile 1' });
+    await withDefault;
+    expect(await open(info)).toMatchObject({ ok: true });
+    expect(chromeRuns).toEqual([
+      ['google-chrome', '--profile-directory=Profile 1', URL_OK],
+      ['google-chrome', '--profile-directory=Profile 1', URL_OK],
+    ]);
+  });
+
+  test('remember with a refused profile saves nothing', async () => {
+    writeProfiles(['Default', 'Work']);
+    const info = await linked();
+    expect(await open(info, { profile: 'Ghost', remember: true })).toMatchObject({ ok: false });
+    expect(loadSettings(home, () => undefined)).toEqual({});
+  });
+
+  test('set-chrome-profile null clears it', async () => {
+    writeProfiles(['Default', 'Work'], ['Profile 1', 'Home']);
+    saveSettings(home, { chromeProfile: 'Profile 1' });
+    const info = await linked();
+    expect(await snapshotChrome(info)).toMatchObject({ defaultProfile: 'Profile 1' });
+    const cleared = await after(info, (c) => { c.setChromeProfile(null); }, (m) => m.type === 'state' && m.chrome !== undefined && m.chrome.defaultProfile === undefined);
+    expect(cleared).toMatchObject({ type: 'state' });
+    expect(loadSettings(home, () => undefined)).toEqual({});
+  });
+
+  test('set-chrome-profile sets a listed profile and ignores an unlisted one', async () => {
+    writeProfiles(['Default', 'Work'], ['Profile 1', 'Home']);
+    const info = await linked();
+    await after(info, (c) => { c.setChromeProfile('Ghost'); c.setChromeProfile('Default'); }, (m) => m.type === 'state' && m.chrome?.defaultProfile === 'Default');
+    expect(loadSettings(home, () => undefined)).toEqual({ chromeProfile: 'Default' });
+  });
+
+  test('stale default not sent', async () => {
+    writeProfiles(['Default', 'Work']);
+    saveSettings(home, { chromeProfile: 'Gone' });
+    const info = await linked();
+    const profiles = [{ dir: 'Default', name: 'Work', email: 'work@x.io' }];
+    expect(await snapshotChrome(info)).toEqual({ profiles });
+    const snap = await after(info, () => undefined, (m) => m.type === 'snapshot');
+    expect(snap).toMatchObject({ chrome: { profiles } });
+    expect(snap.type === 'snapshot' && snap.chrome !== undefined && 'defaultProfile' in snap.chrome).toBe(false);
   });
 });
 
@@ -924,6 +1138,23 @@ describe('local session page (session monitor)', () => {
     const snap = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState };
     expect(snap.state.agents['s1']?.pageRequestedAt).toBeTypeOf('number');
     expect(snap.state.agents['s2']?.pageRequestedAt).toBeUndefined();
+  });
+  test('page open acts only on its own session', async () => {
+    writeProfiles(['Default', 'Work']);
+    const info = await sessions('s1', 's2');
+    await post(info, '/monitor', { sessionId: 's1', url: 'https://claude.ai/artifact/one' });
+    await post(info, '/monitor', { sessionId: 's2', url: 'https://claude.ai/artifact/two' });
+    const page = await pageFor(info, 's1');
+    const first = await page.next(() => true);
+    expect(first.chrome).toEqual({ profiles: [{ dir: 'Default', name: 'Work', email: 'work@x.io' }] });
+    page.send({ type: 'open-page', sessionId: 's2', url: 'https://evil.example/' });
+    let result: OpenPageResult | null = null;
+    for (let i = 0; i < 100 && result === null; i += 1) {
+      result = page.texts.map((t) => parseOpenPageResult(JSON.parse(t))).find((r) => r !== null) ?? null;
+      if (result === null) await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(result).toEqual({ type: 'open-page-result', sessionId: 's1', ok: true });
+    expect(chromeRuns).toEqual([['google-chrome', '--profile-directory=Default', 'https://claude.ai/artifact/one']]);
   });
 });
 
