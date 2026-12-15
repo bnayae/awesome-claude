@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
+import { buildView } from './view.js';
 import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, EMPTY_HERD, isHerdState, PAGE_REASK_MS, pruneStale, requestPage, claudePageRow, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
@@ -287,6 +288,14 @@ describe('page request', () => {
     const closed = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }, { event: 'SessionEnd', ...b }]);
     expect(closed.history[0]?.closedAt).toBe(T0 + 2000);
     expect(run([{ event: 'SessionStart', ...b }], closed).agents['s1']).not.toHaveProperty('closedAt');
+  });
+  test('SessionEnd then a poll with the same pid keeps the closed session out of the idle list', () => {
+    const closed = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }, { event: 'SessionEnd', ...b }]);
+    const polled: PolledAgent = { sessionId: 's1', cwd: '/r/api', name: 'n', status: 'idle', startedAt: T0, pid: 42, kind: 'interactive' };
+    const after = applyAgentsPoll(closed, [polled], T0 + 1_000_000, resolve);
+    expect(after.pids['s1']).toBe(42);
+    const view = buildView(after, { grouping: 'flat', order: 'needs', filter: '', pinned: new Set() }, T0 + 1_000_000);
+    expect(view.groups.flatMap((g) => g.ribbons)).toEqual([]);
   });
   test('claudePageRow: link, requested (Ask again once old), create, and no button for a closed or failed session or an ended one with no live process', () => {
     const s = ev({ event: 'SessionStart', ...b });

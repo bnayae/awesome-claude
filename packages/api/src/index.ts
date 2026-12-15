@@ -9,7 +9,7 @@
 // Self-contained: this file is the whole contract, so it can be copied or published alone.
 // Herd's internal model must keep fitting these types (checked by a type test).
 
-export type AgentState = 'running' | 'near' | 'needs-you' | 'quiet' | 'shipped' | 'failed';
+export type AgentState = 'running' | 'near' | 'needs-you' | 'quiet' | 'idle' | 'shipped' | 'failed';
 
 /** One Claude Code agent: a session or a subagent inside it (design section 7). */
 export interface Agent {

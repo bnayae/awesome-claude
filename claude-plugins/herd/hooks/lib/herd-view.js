@@ -751,7 +751,7 @@ function compare(order) {
 }
 function isIdle(state, agent) {
   const { endedAt } = agent;
-  if (endedAt === void 0 || agent.failReason !== void 0 || state.pids[agent.id] === void 0) return false;
+  if (endedAt === void 0 || agent.closedAt !== void 0 || agent.failReason !== void 0 || state.pids[agent.id] === void 0) return false;
   return !state.history.some((h) => h.id === agent.id && (h.endedAt ?? 0) > endedAt);
 }
 function lingering(state, nowMs) {
@@ -799,7 +799,7 @@ function buildView(state, options, nowMs) {
   ribbons = ribbons.filter((r) => !isArchived(r.agent));
   const windowMs = options.activeWithinMs;
   const latestOf = (r) => Math.max(activityAt(r.agent), ...r.subagents.map((x) => activityAt(x.agent)));
-  const inWindow = (r) => windowMs === void 0 || r.state === "needs-you" || r.subagents.some((x) => x.state === "needs-you") || nowMs - latestOf(r) <= windowMs;
+  const inWindow = (r) => windowMs === void 0 || r.state === "needs-you" || r.state === "idle" || r.subagents.some((x) => x.state === "needs-you") || nowMs - latestOf(r) <= windowMs;
   const before = ribbons.length;
   ribbons = ribbons.filter(inWindow);
   const hidden = before - ribbons.length;

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- API: `AgentState` gains `'idle'` (a session between turns whose process is still running). Add-ons with an exhaustive switch on `AgentState` must handle it.
 - Herd: task and group charts span their own active time (first start to last end, or now while open), at most 24 bars, and a pending task has no chart. New task fields `startedAt` and `endedAt`; old stored sessions still load and fall back to their work runs.
 - Model: breaking. `TaskState` gains `skipped`. A `skipped` task report is stored as `skipped`, no longer as `done`; it still counts as done in the totals. Code that switches over `TaskState` or `Record<TaskState, ...>` must handle `skipped`. `TaskChange` report `state` is now `TaskState` (it already includes `skipped`).
 - Extension: the Sessions/Agents toggle is gone; subagents always nest under their session. Breaking: the command `herd.agents.mode` ("Herd: Agents: sessions or agents") and the `s` key are removed; remove any keybinding that uses them. A stored UI state with a `mode` still loads (the value is ignored).

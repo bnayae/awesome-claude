@@ -157,12 +157,12 @@ export class SessionPage extends LitElement {
   }
 
   /** The claude.ai page: its link, or that it was asked for (with Ask again once old), or a button that asks Claude to make it. */
-  private claudePage(session: Agent, nowMs: number, live: boolean): TemplateResult | typeof nothing {
-    const row = claudePageRow(session, nowMs, live);
+  private claudePage(session: Agent, nowMs: number, processAlive: boolean): TemplateResult | typeof nothing {
+    const row = claudePageRow(session, nowMs, processAlive);
     clearTimeout(this.askAgainTimer);
     if (row.kind === 'requested' && !row.askAgain && session.pageRequestedAt !== undefined) {
       const due = session.pageRequestedAt + PAGE_REASK_MS;
-      const later = claudePageRow(session, due, live);
+      const later = claudePageRow(session, due, processAlive);
       if (later.kind === 'requested' && later.askAgain) this.askAgainTimer = setTimeout(() => { this.requestUpdate(); }, Math.max(0, due - nowMs));
     }
     const ask = (label: string): TemplateResult => html`<button ?disabled=${!this.live} @click=${() => { this.post({ type: 'page-request' }); }}>${label}</button>`;

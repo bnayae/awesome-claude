@@ -145,6 +145,13 @@ describe('idle sessions', () => {
     const s = herd([agent('r')], { history: [idle('i'), agent('sh', { endedAt: NOW - 1_000 })], pids: { i: 42 } });
     expect(stateOf(s)).toEqual(['r:running', 'i:idle', 'sh:shipped']);
   });
+  test('a closed history entry is not idle, even when a poll brings its pid back', () => {
+    expect(stateOf(herd([], { history: [idle('i', { closedAt: NOW - 1 })], pids: { i: 42 } }))).toEqual([]);
+  });
+  test('idle ignores the active-within window', () => {
+    const s = herd([], { history: [idle('i')], pids: { i: 42 } });
+    expect(buildView(s, opts({ activeWithinMs: 60_000 }), NOW).groups.flatMap((g) => g.ribbons.map((r) => r.agent.id))).toEqual(['i']);
+  });
   test('idle is not counted as running', () => {
     const s = herd([agent('r')], { history: [idle('i')], pids: { i: 42 } });
     const v = buildView(s, opts(), NOW);

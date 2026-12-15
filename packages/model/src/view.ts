@@ -206,7 +206,7 @@ function compare(order: Order): (a: RibbonModel, b: RibbonModel) => number {
 /** A history entry that is its session's newest and whose process the poll still sees: it waits for the next prompt. */
 function isIdle(state: HerdState, agent: Agent): boolean {
   const { endedAt } = agent;
-  if (endedAt === undefined || agent.failReason !== undefined || state.pids[agent.id] === undefined) return false;
+  if (endedAt === undefined || agent.closedAt !== undefined || agent.failReason !== undefined || state.pids[agent.id] === undefined) return false;
   return !state.history.some((h) => h.id === agent.id && (h.endedAt ?? 0) > endedAt);
 }
 
@@ -264,7 +264,7 @@ export function buildView(state: HerdState, options: ViewOptions, nowMs: number)
   ribbons = ribbons.filter((r) => !isArchived(r.agent));
   const windowMs = options.activeWithinMs;
   const latestOf = (r: RibbonModel): number => Math.max(activityAt(r.agent), ...r.subagents.map((x) => activityAt(x.agent)));
-  const inWindow = (r: RibbonModel): boolean => windowMs === undefined || r.state === 'needs-you' || r.subagents.some((x) => x.state === 'needs-you') || nowMs - latestOf(r) <= windowMs;
+  const inWindow = (r: RibbonModel): boolean => windowMs === undefined || r.state === 'needs-you' || r.state === 'idle' || r.subagents.some((x) => x.state === 'needs-you') || nowMs - latestOf(r) <= windowMs;
   const before = ribbons.length;
   ribbons = ribbons.filter(inWindow);
   const hidden = before - ribbons.length;
