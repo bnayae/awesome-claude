@@ -180,6 +180,7 @@ The sidebar card's charts follow the page's chart rules from section 3b. This re
 - **Expanded chart:** it covers the whole session. The bar size grows (1, 2, 5, 10, 15, 30 minutes) so it fits, at most 60 bars. Under it: the start time at the left, the duration in the middle (`1 bar = 5 min`), and `now` or the end time at the right.
 - **Head-line chart:** the newest 24 bars of the same data.
 - **Task rows** in the expanded card: the task's chart with its start and end times under it, as on the page.
+- **Head line, closed card:** the head-line chart sits where the quiet age was. The quiet age (`2h 45m 39s`, seconds resolution) is gone from the head line. The elapsed time is the only duration on it (*owner, 2026-12-16*).
 - **Kept from the sidebar:** the amber mark under a bar where the session waited for you, and the subagent dots.
 - **Summary line:** the 2-line summary (`Agent.task`) sits right under the card's head line, above every bar, on the closed and on the expanded card.
 
@@ -194,6 +195,25 @@ The sidebar card's charts follow the page's chart rules from section 3b. This re
 - The lit Herd page: KPI row, chart, subagent list, drill-down, Chrome picker on the page.
 - "Create claude.ai page" everywhere: the page row, the sidebar button, `pageRequestedAt` handling, `page-requests.ts`, the `x-herd-accepts` reply, the hook text in `report.mjs`, the `page-request` client and page messages, and `open-page`/`set-chrome-profile` on the *page* socket.
 - Stays: `monitorUrl`, `monitor-link.mjs`, the sidebar's `Task page on claude.ai ↗` link with its Chrome profile picker (client socket). Old saved history with `pageRequestedAt` still loads; the field is ignored.
+
+### 10. One design system (*owner's request, 2026-12-16*)
+
+The same data looks the same on every Herd surface: the page, the sidebar, the band and the pane. A surface may scale a component down, but not change its colours, labels, glyphs or chart rules. The owner chose "shared tokens with the page palette everywhere".
+
+- **One source:** `packages/model/src/design-tokens.ts` holds every token. No surface keeps its own copy of a state colour, a state label, a chart size or a glyph.
+- **Palette:** the page palette (the claude.ai look), dark and light:
+  - dark: ok `#4cc283`, run `#6ea2ff`, review `#e0b453`, fix `#f08a62`, block `#ff7a70`, wait `#8b97a6`;
+  - light: ok `#1f8a4c`, run `#2f6fd6`, review `#8a5a00`, fix `#b4451f`, block `#b3261e`, wait `#7a8594`.
+- **Task states:** done ok, running run, review review, fixing fix, blocked block, failed block, pending wait, skipped wait. Labels: Done, Running, In review, Fixing, Blocked, Failed, Pending, Skipped. A band cell that waits for you uses review.
+- **Session states:** running run, near ok, needs-you review, quiet wait, idle wait, shipped ok, failed block. Amber (review) always means "needs you or under review".
+- **Chart:** bar 3 px, gap 1 px; task and group charts at most 24 bars; session chart at most 60 bars; bar sizes 1, 2, 5, 10, 15, 30 minutes. `activity-chart.ts` reads these from the tokens.
+- **Glyphs:** task cell `■`; wait marker `▾`.
+- **Times:** a clock time is `HH:MM`, with the date (`Dec 15, 23:10`) when not today; a duration is `13m`, `2h 05m`. One fixture table of inputs and texts is run against the model formatter and against the page script's formatter.
+- **Per surface:**
+  - page: a build step writes the token block into `monitor.html` between marker comments (`:root` variables in the style; `LABEL`, `VAR` and chart sizes in the script). The template stays one standalone file. A test fails when the block differs from the tokens.
+  - sidebar: CSS variables come from the tokens; the light palette under `body.vscode-light`, the dark one otherwise.
+  - band and pane: the terminal has no theme signal, so they use the dark palette.
+- **Review:** every task review checks that a change adds no surface-local colour, label, glyph, chart size or time format, and that the same data uses the same component on every surface.
 
 ## Compatibility
 
