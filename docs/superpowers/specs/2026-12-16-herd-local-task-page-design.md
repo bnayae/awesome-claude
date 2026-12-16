@@ -169,6 +169,8 @@ The monitor skill is rewritten to match: the Herd page is the monitor, tasks thr
 
 ### 7. Sidebar chart window
 
+*Replaced by section 7b and Task 21 (owner, 2026-12-16): the sidebar charts follow the page rules and the 4-hour window is gone. Kept for the record.*
+
 `sessionSummary` charts the newest `maxBars × 5` minutes at most (4 hours at 48 bars), ending now or at the session's end. Bars are never longer than 5 minutes. Shorter sessions look as today. KPI numbers still cover the whole session.
 
 ### 7b. Sidebar charts match the page (*owner's request, 2026-12-16*)

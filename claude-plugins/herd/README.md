@@ -38,7 +38,7 @@ Set the plugin option **Agent pane** to off (in `/config`, or `pluginConfigs.her
 
 ### The session card
 
-Each session card shows the big picture: a task-state bar with done/total, an activity chart (working, waiting, idle per minute, up to 48 bars), KPIs (waited on you, subagents, tokens and a cost estimate, commits on the branch, last task done) and a task list you can open. A chat session with no task list keeps a one-line card with a mini chart. The tokens KPI shows `—` until a source sets it.
+Each session card shows the big picture: a task-state bar with done/total, an activity chart (bar height is tool calls; the whole session in up to 60 bars), KPIs (waited on you, subagents, tokens and a cost estimate, commits on the branch, last task done) and a task list you can open. A chat session with no task list keeps a one-line card with a mini chart. The tokens KPI shows `—` until a source sets it.
 
 Task data comes from `TodoWrite`, or from `TaskCreate` and `TaskUpdate`. Claude Code has those two only with `CLAUDE_CODE_ENABLE_TASKS=1`. A session with no task tool, and the states the native tools lack (`review`, `fixing`, `blocked`, `failed`, `skipped`), use `scripts/tasks.mjs <session> '<json array>'`. It sends the full list once, then only changes. It prints a line only when Herd needs the list again, and it always exits 0. The `SessionStart` note teaches every session this.
 
@@ -106,9 +106,10 @@ One exception to "exits at once": the `PermissionRequest` hook waits up to 120 s
 - **The monitor skill** is the only part that publishes anything: it creates a private claude.ai Artifact page for the job you asked it to track, and reports that page's URL to the local service. The service accepts only `https://claude.ai/` artifact URLs.
 
 - **A newer plugin replaces an older service.** The service reports its version in `/health`. When the plugin is newer, it stops the old service and starts its own. A newer service is never replaced by an older plugin.
-- **The summary** calls `claude -p --model haiku` on this machine, in its own helper folder, with no tools. The prompt text stays in memory and never goes to disk.
+- **The summary sends your prompt to Anthropic.** It is on by default. When a main-session prompt is longer than its first lines show (more than 3 lines, or a line over 120 characters), the service runs `claude -p --model haiku` on this machine, in its own helper folder, with no tools, and sends that prompt (up to 4000 characters) to Anthropic's Haiku model, as any Claude Code request is sent. Subagent prompts and short prompts are never sent. The prompt text stays in memory and never goes to disk. Set `HERD_SUMMARY=off` in the service's environment to stop it; the first lines of the prompt then stay as the summary.
+- **`scripts/task-state.mjs`** posts one task state to the service on `127.0.0.1` and exits 0, also on failure.
 
-Nothing else leaves your machine. Herd collects no analytics.
+Apart from the summary, nothing leaves your machine. Herd collects no analytics.
 
 ## Remove
 
