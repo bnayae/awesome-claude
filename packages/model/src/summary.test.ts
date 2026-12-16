@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent } from './agent.js';
-import { activityText, barHeight, barTone, formatTokens, isWaiting, kpiLine, sessionSummary, splitSubject, stateBarText, taskBars } from './summary.js';
+import { activityText, barHeight, barTone, formatTokens, isWaiting, kpiLine, sessionSummary, splitSubject, stateBarCells, taskBars } from './summary.js';
 import type { Bar, SessionSummary } from './summary.js';
 import type { SessionTask } from './task-list.js';
 
@@ -181,9 +181,9 @@ describe('text form', () => {
     kpis: { waitedMs: 20 * MIN, subagents: 1, ...over }, ...extra,
   });
 
-  it('stateBarText fills done/total', () => {
-    expect(stateBarText(base(), 10)).toBe('▰▰▰▰▰▱▱▱▱▱');
-    expect(stateBarText(base({}, { total: 0, done: 0 }), 4)).toBe('▱▱▱▱');
+  it('stateBarCells splits the cells into done and rest', () => {
+    expect(stateBarCells(base(), 10)).toEqual({ filled: 5, empty: 5 });
+    expect(stateBarCells(base({}, { total: 0, done: 0 }), 4)).toEqual({ filled: 0, empty: 4 });
   });
 
   it('activityText: one cell per bar, newest last, capped at the cells', () => {

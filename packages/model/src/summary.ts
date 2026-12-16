@@ -277,11 +277,11 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
 
 const LEVELS = '▁▂▃▄▅▆▇█';
 
-/** `▰▰▰▰▰▱▱▱▱▱`: done tasks of the total, in `cells` cells. */
-export function stateBarText(s: SessionSummary, cells: number): string {
+/** Done tasks of the total, split over `cells` cells: `filled` done, `empty` the rest. The caller draws both as one glyph in two colours. */
+export function stateBarCells(s: SessionSummary, cells: number): { filled: number; empty: number } {
   const n = Math.max(0, Math.floor(cells));
   const filled = s.total === 0 ? 0 : Math.round((s.done / s.total) * n);
-  return '▰'.repeat(filled) + '▱'.repeat(n - filled);
+  return { filled, empty: n - filled };
 }
 
 /** The newest `cells` bars as `▁▂▃▄▅▆▇█`: idle is the lowest level, the rest follow the bar's height. */

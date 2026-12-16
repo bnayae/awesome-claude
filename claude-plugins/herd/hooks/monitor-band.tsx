@@ -107,11 +107,8 @@ export function monitorOf(snapshotText: string, sessionId: string, local: boolea
   }
 }
 
-/** Ten cells, filled for the share of tasks done. */
-export function bar(done: number, total: number): string {
-  const filled = total === 0 ? 0 : Math.round((done / total) * 10)
-  return '▰'.repeat(filled) + '▱'.repeat(10 - filled)
-}
+/** The band draws at most this many cells. */
+const BAND_CELLS = 10
 
 export type BandCell = 'done' | 'running' | 'waiting' | 'failed' | 'skipped' | 'pending'
 
@@ -144,7 +141,7 @@ function cellOf(state: TaskState, waiting: boolean): BandCell {
  * (waiting, failed, running, done, skipped, pending). `waiting`: the session has an open question or ask,
  * so every running, review or fixing task shows as waiting.
  */
-export function bandCells(tasks: readonly { state: TaskState }[], waiting: boolean, max = 10): readonly BandCell[] {
+export function bandCells(tasks: readonly { state: TaskState }[], waiting: boolean, max = BAND_CELLS): readonly BandCell[] {
   const cells = tasks.map((t) => cellOf(t.state, waiting))
   if (cells.length <= max) return cells
   return Array.from({ length: max }, (_, i) => {
@@ -167,6 +164,7 @@ export function registerMonitorBand(on: On): void {
     const { Box, Text, Button } = $.ui.resolve(e)
     const all = m.total > 0 && m.done === m.total
     const cells = m.taskStates === undefined ? null : bandCells(m.taskStates.map((state) => ({ state })), m.waiting)
+    const fallbackFilled = m.total === 0 ? 0 : Math.round((m.done / m.total) * BAND_CELLS)
     const marked = cells?.includes('waiting') === true
     return (
       <Box flexDirection="row" gap={1} alignItems="flex-end">
@@ -179,10 +177,15 @@ export function registerMonitorBand(on: On): void {
               <Text>{`${' '.repeat(cells.indexOf('waiting'))}✋`}</Text>
             ) : null}
             <Box flexDirection="row">
-              {cells.map((c, i) => <Text key={String(i)} color={CELL_COLOR[c]}>{c === 'pending' ? '▱' : '▰'}</Text>)}
+              {cells.map((c, i) => <Text key={String(i)} color={CELL_COLOR[c]}>■</Text>)}
             </Box>
           </Box>
-        ) : m.total > 0 ? <Text color={all ? TEAL : RUN}>{bar(m.done, m.total)}</Text> : null}
+        ) : m.total > 0 ? (
+          <Box flexDirection="row">
+            <Text color={all ? TEAL : RUN}>{'■'.repeat(fallbackFilled)}</Text>
+            <Text color={CELL_COLOR.pending}>{'■'.repeat(BAND_CELLS - fallbackFilled)}</Text>
+          </Box>
+        ) : null}
         {m.total > 0 ? <Text dimColor>{`${String(m.done)}/${String(m.total)} tasks`}</Text> : null}
         {m.total === 0 && m.step !== undefined ? <Text dimColor wrap="truncate-end">{m.step}</Text> : null}
         {m.question !== undefined ? <Text color={AMBER} wrap="truncate-end">{`? waiting for you · ${m.question}`}</Text> : null}

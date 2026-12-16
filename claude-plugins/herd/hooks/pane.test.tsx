@@ -68,11 +68,10 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
       snapshot: snapshot([withSummary('Big', 5), withSummary('Old', 15), agent('Plain'), agent('Big-sub', { kind: 'subagent', sessionId: 'Big' })]),
     }))
     const ui = await $.ui.mount({ ...PANE, surface })
-    const rows = await ui.findAll({ type: 'Text', text: /^▰/ })
-    expect(rows).toHaveLength(2)
-    const [big, old] = [rows.find((r) => idle(r.text) === 6), rows.find((r) => idle(r.text) === 16)]
-    expect(big?.text).toMatch(/^▰▰▰▰▰▱▱▱▱▱ 5\/10  ▁{6}$/)
-    expect(old?.text).toBeTruthy()
+    const filled = await ui.findAll({ type: 'Text', text: '■■■■■' })
+    expect(filled.map((t) => t.props.color).sort()).toEqual(['#3fb950', '#3fb950', '#8b949e', '#8b949e'])
+    const tails = (await ui.findAll({ type: 'Text', text: /^ 5\/10  ▁+$/ })).map((t) => t.text)
+    expect(tails.map(idle).sort((x, y) => x - y)).toEqual([6, 16])
     const kpis = (await ui.findAll({ type: 'Text', text: /^waited / })).map((t) => t.text)
     expect(kpis).toHaveLength(2)
     expect(kpis).toContain('waited 0s · 1 subagent · 4.1M tok · 12 commits · last done 26m ago')

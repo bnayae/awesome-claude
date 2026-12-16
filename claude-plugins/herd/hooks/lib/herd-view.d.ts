@@ -87,6 +87,6 @@ export interface SessionSummary {
 }
 export declare function parseAgent(value: unknown): Agent | null
 export declare function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs: number): SessionSummary | null
-export declare function stateBarText(s: SessionSummary, cells: number): string
+export declare function stateBarCells(s: SessionSummary, cells: number): { readonly filled: number; readonly empty: number }
 export declare function activityText(s: SessionSummary, cells: number): string
 export declare function kpiLine(s: SessionSummary, nowMs: number): string

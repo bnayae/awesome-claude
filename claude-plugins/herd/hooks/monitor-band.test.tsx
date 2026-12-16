@@ -211,14 +211,20 @@ for (const surface of ['terminal', 'vscode'] as const) {
     on('state.get', stateFrom({ snapshot: snapshot({ taskList, tasks: { done: 0, total: 4 } }, { me: PAGE }) }))
     const ui = await $.ui.mount({ ...BAND, surface })
     expect(await ui.find({ type: 'Text', text: '2/4 tasks' })).toBeTruthy()
-    expect(await colorsOf(ui, '▰')).toContain('#3fb950')
-    expect(await colorsOf(ui, '▰')).toContain('#484f58')
-    expect(await colorsOf(ui, '▰')).toContain('#e3b341')
-    expect(await colorsOf(ui, '▱')).toContain('#8b949e')
+    expect(await colorsOf(ui, '■')).toEqual(['#3fb950', '#484f58', '#e3b341', '#8b949e'])
     expect(await ui.find({ type: 'Text', text: /✋/ })).toBeFalsy()
     await ui.unmount()
   })
 }
+
+test('without task states the band draws ten ■ cells: the done share in the current colour, the rest grey', async ($, on) => {
+  on('session.id', () => ({ value: 'me' }))
+  on('state.get', stateFrom({ snapshot: snapshot({ tasks: { done: 5, total: 10 } }, { me: PAGE }) }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const parts = await ui.findAll({ type: 'Text', text: /^■+$/ })
+  expect(parts.map((t) => [t.text, t.props.color])).toEqual([['■■■■■', '#d97757'], ['■■■■■', '#8b949e']])
+  await ui.unmount()
+})
 
 test('the ✋ line shows only while a cell waits', async ($, on) => {
   on('session.id', () => ({ value: 'me' }))
@@ -226,7 +232,7 @@ test('the ✋ line shows only while a cell waits', async ($, on) => {
   on('state.get', stateFrom({ snapshot: snapshot({ taskList }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
   expect(await ui.find({ type: 'Text', text: /✋/ })).toBeTruthy()
-  expect(await colorsOf(ui, '▰')).toContain('#f0883e')
+  expect(await colorsOf(ui, '■')).toContain('#f0883e')
   await ui.unmount()
 })
 

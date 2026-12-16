@@ -8,7 +8,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { HerdModUi } from '../types'
-import { activityText, kpiLine, modView, ORDERS, parseAgent, sessionSummary, stateBarText, type Agent, type ModGroup, type ModRibbon } from './lib/herd-view.js'
+import { activityText, kpiLine, modView, ORDERS, parseAgent, sessionSummary, stateBarCells, type Agent, type ModGroup, type ModRibbon } from './lib/herd-view.js'
 import { pageUrlOf } from './monitor-band'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
 import { installExtension, openEditorTab } from './vscode'
@@ -162,12 +162,19 @@ export function registerPane(on: On, options: PluginOptions): void {
       const stateCells = summary === null || summary.total === 0 ? 0 : Math.min(STATE_CELLS, room)
       const doneText = summary === null ? '' : ` ${String(summary.done)}/${String(summary.total)}`
       const activityCells = Math.min(ACTIVITY_MAX, Math.max(0, room - stateCells - doneText.length - 2))
-      const row = summary === null ? '' : `${summary.total > 0 ? `${stateBarText(summary, stateCells)}${doneText}  ` : ''}${activityText(summary, activityCells)}`
+      const bar = summary === null || summary.total === 0 ? null : stateBarCells(summary, stateCells)
+      const activity = summary === null ? '' : activityText(summary, activityCells)
       const page = r.agent.kind === 'session' ? pageUrlOf(snapshot, r.agent.sessionId) : null
       return (
         <Box flexDirection="column" marginLeft={DETAILS_INDENT}>
           <Text dimColor>{`Where     ${r.agent.repo.name} ${r.agent.place.kind === 'worktree' ? '⎇ worktree' : '⑂ branch'} ${r.agent.place.name}`}</Text>
-          {summary !== null && <Text color={STATE_COLOUR[r.state]}>{row}</Text>}
+          {summary !== null && (
+            <Box flexDirection="row">
+              {bar !== null && <Text color="#3fb950">{'■'.repeat(bar.filled)}</Text>}
+              {bar !== null && <Text color="#8b949e">{'■'.repeat(bar.empty)}</Text>}
+              <Text color={STATE_COLOUR[r.state]}>{`${bar === null ? '' : `${doneText}  `}${activity}`}</Text>
+            </Box>
+          )}
           {summary !== null && <Text dimColor>{kpiLine(summary, now)}</Text>}
           {page !== null && <Text dimColor>{`Monitor: ${page}`}</Text>}
           {r.agent.monitorUrl !== undefined && <Text dimColor>{`Task page: ${r.agent.monitorUrl}`}</Text>}

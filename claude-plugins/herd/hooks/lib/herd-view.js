@@ -1465,10 +1465,10 @@ function sessionSummary(agent, subagents, nowMs, maxBars = MAX_BARS2) {
   };
 }
 var LEVELS = "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588";
-function stateBarText(s, cells) {
+function stateBarCells(s, cells) {
   const n = Math.max(0, Math.floor(cells));
   const filled = s.total === 0 ? 0 : Math.round(s.done / s.total * n);
-  return "\u25B0".repeat(filled) + "\u25B1".repeat(n - filled);
+  return { filled, empty: n - filled };
 }
 function activityText(s, cells) {
   const level = (b) => barTone(b) === "idle" ? 0 : Math.min(7, Math.max(1, Math.round(barHeight(b) * 7)));
@@ -1616,7 +1616,7 @@ export {
   sessionActivity,
   sessionSummary,
   splitSubject,
-  stateBarText,
+  stateBarCells,
   str,
   streak,
   summarizeTool,
