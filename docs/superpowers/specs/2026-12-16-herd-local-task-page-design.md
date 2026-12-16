@@ -116,8 +116,12 @@ The calls come from the session's `timeline.detail`. It already counts, per minu
 | Chart | Where in the documents | Span | Bars |
 |---|---|---|---|
 | task | `tasks/<id>.activity` | the task's start to its end, or to now while it is open | at most 24, the newest; none for a task that never started or a span without work |
-| group | `meta/page.groups[]` = `{name, activity}` | the earliest task start to the latest task end in the group | at most 24, the newest |
+| group | `meta/page.groups[]` = `{name, activity?, startedAt?, endedAt?}` | the earliest task start to the latest task end in the group | at most 24, the newest |
 | session | `meta/page.activity` | the whole session, ending now or at the session's end | at most 60; the bar size grows (1, 2, 5, 10, 15, 30 minutes) so the whole session fits; a session longer than 30 hours keeps its newest 60 bars (*owner's request, 2026-12-16*) |
+
+**Group times** (*owner's request, 2026-12-16*). Each `meta/page.groups[]` entry is `{name, activity?, startedAt?, endedAt?}`. `startedAt` is the ISO time of the earliest task start in the group. `endedAt` is the latest task end, set only when every started task in the group has ended. A group with no started task has no entry. At the right end of the group heading the template shows `HH:MM – HH:MM · <duration>`, or `HH:MM – now · <duration>` while the group is open, with the duration counted to now in whole minutes (`45m`, `1h 05m`). A group that ended on another day than today shows the date too (`Dec 15, 23:10 – Dec 16, 00:40 · 1h 30m`).
+
+**Task times** (*owner's request, 2026-12-16*, as on the old page). A started task's document gains `startedAt` and, once it ended, `endedAt` (ISO). Under the task's chart, in small muted tabular numbers, the template shows the start time at the left and the end time at the right, or `now` while the task is open (`11:27` … `11:40`). A time from another day than today shows its date. A task with no start shows no times.
 
 Every field is optional. A page without them (every claude.ai page today) shows no chart. A chart changes at most once a minute.
 
@@ -166,6 +170,18 @@ The monitor skill is rewritten to match: the Herd page is the monitor, tasks thr
 ### 7. Sidebar chart window
 
 `sessionSummary` charts the newest `maxBars × 5` minutes at most (4 hours at 48 bars), ending now or at the session's end. Bars are never longer than 5 minutes. Shorter sessions look as today. KPI numbers still cover the whole session.
+
+### 7b. Sidebar charts match the page (*owner's request, 2026-12-16*)
+
+The sidebar card's charts follow the page's chart rules from section 3b. This replaces the chart window of section 7 for the expanded card's chart.
+
+- **Bars:** every bar is 3 px wide with a 1 px gap, in the head-line chart, the expanded chart and the task-row charts. A chart never stretches its bars. Where space is short, the oldest bars are cut off.
+- **Heights:** a bar's height follows its tool calls (`taskActivity`, `groupActivity`, `sessionActivity` levels), not the share of worked minutes.
+- **Expanded chart:** it covers the whole session. The bar size grows (1, 2, 5, 10, 15, 30 minutes) so it fits, at most 60 bars. Under it: the start time at the left, the duration in the middle (`1 bar = 5 min`), and `now` or the end time at the right.
+- **Head-line chart:** the newest 24 bars of the same data.
+- **Task rows** in the expanded card: the task's chart with its start and end times under it, as on the page.
+- **Kept from the sidebar:** the amber mark under a bar where the session waited for you, and the subagent dots.
+- **Summary line:** the 2-line summary (`Agent.task`) sits right under the card's head line, above every bar, on the closed and on the expanded card.
 
 ### 8. Version takeover
 

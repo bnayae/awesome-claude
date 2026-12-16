@@ -435,3 +435,41 @@ Added on 2026-12-16 at the owner's request: every chart bar keeps the same width
 - [ ] **Step 3: Harden the CSS.** `.act i { flex: 0 0 3px; width: 3px; min-width: 3px; max-width: 3px; box-sizing: border-box; }`; `.act { gap: 1px; flex-wrap: nowrap; }` (cutting stays `overflow: hidden` + `justify-content: flex-end`, so narrow space removes the oldest bars, never thins them); meter row `flex-wrap: nowrap`, the meter `flex: 1 1 auto; min-width: 40px`, the session chart `flex: 0 1 auto; min-width: 0; max-width: min(240px, 60%)`. Template tests assert each of these declarations.
 - [ ] **Step 4: Run** `node scripts/check-chart-bars.mjs`, `pnpm vitest run packages/webview-session-page`, `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm check:mod`. Expected: all pass. Paste the check's output into the report.
 - [ ] **Step 5: Commit** `fix(herd-page): chart bars keep one width in every layout; a browser check proves it`.
+
+### Task 17: Page: times on tasks and groups (after Task 16)
+
+Added on 2026-12-16 at the owner's request. Spec section 3b, "Group times" and "Task times".
+
+**Files:**
+- Modify: `packages/webview-session-page/src/documents.ts` (group entries), `claude-plugins/herd/skills/monitor/assets/monitor.html` (heading layout and text), `claude-plugins/herd/skills/monitor/SKILL.md` (the `meta/page` contract row, still at most 150 lines), both changelogs (one line in the 1.6.0 "new" list)
+- Test: `packages/webview-session-page/src/documents.test.ts`, `packages/webview-session-page/src/template.test.ts`
+
+- [ ] **Step 1: Write failing tests.**
+  - Documents, tasks: a running task started at 11:27 has `startedAt` (ISO) and no `endedAt`; a done task has both; a pending task has neither.
+  - Template, tasks: under the chart of a task started at 11:27 and ended at 11:40 the times row reads `11:27` at the left and `11:40` at the right; an open task reads `now` at the right; a task started yesterday shows the date; a task without `startedAt` shows no times row; the times row is no wider than its chart plus 40 px and does not change any bar width (rerun `check-chart-bars.mjs`).
+  - Documents: a group whose tasks started at 11:27 and 11:30 and ended at 11:40 and 11:35 gets `startedAt` 11:27 and `endedAt` 11:40 (ISO); with one task still open it has no `endedAt`; a group with only pending tasks has no entry; a group with a started task but no work still gets an entry with times and no `activity` key; two messages in the same minute give equal documents.
+  - Template (fixed clock): the heading of an ended group ends with `11:27 – 11:40 · 13m`; an open group started 65 minutes ago shows `– now · 1h 05m`; a group from yesterday shows the date on both ends; a group without times shows no time text; the time text sits at the right end of the heading (`margin-left: auto` on its element) and is written with `textContent`; a bad `startedAt` shows nothing.
+- [ ] **Step 2: Run** `pnpm vitest run packages/webview-session-page`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Use the tasks' `startedAt`/`endedAt` (not the chart's cut `from`). Template: the heading becomes a flex row; the times element is muted, tabular numbers, `margin-left: auto`; the chart stays after the count. The `meta/page` listener already redraws the groups. Keep the 3 px bar rules from Task 16 untouched, and rerun `node scripts/check-chart-bars.mjs`.
+- [ ] **Step 4: Run** the tests, `node scripts/check-chart-bars.mjs`, `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm check:mod`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(herd-page): tasks and groups show their start and end times`.
+
+### Task 18: Sidebar charts match the page (after Task 17)
+
+Added on 2026-12-16 at the owner's request. Spec section 7b.
+
+**Files:**
+- Modify: `packages/webview-agent-view/src/card.ts` (`activityChart` and its CSS), `packages/webview-agent-view/src/app.ts` (the three call sites, the summary line place), `packages/model/src/activity-chart.ts` only if the sidebar needs a level helper it does not export yet
+- Test: `packages/webview-agent-view/src/card.test.ts`, `packages/webview-agent-view/src/app.test.ts`
+
+- [ ] **Step 1: Write failing tests.**
+  - Card CSS: every chart bar rule is `flex: 0 0 3px; width: 3px; min-width: 3px; max-width: 3px`, gap `1px`; no chart rule gives a bar `flex: 1` or a percentage width.
+  - Expanded chart: a 14-hour session draws 56 bars of 15 minutes (whole session, levels from tool calls: a minute with 6 calls is taller than one with 1); a 3-minute session draws 3 bars, each 3 px (not one stretched bar); the times row shows the start time, `1 bar = <n> min` and `now`; an ended session shows its end time.
+  - Head-line chart: at most 24 bars, newest last.
+  - Task rows: a task's chart uses `taskActivity` levels and shows its start and end times (or `now`).
+  - The amber waiting mark and the subagent dots still show where they did.
+  - The summary line `.task` is the element right after `.l1` on the closed and on the expanded card, before any chart or bar.
+- [ ] **Step 2: Run** `pnpm vitest run packages/webview-agent-view packages/model`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Feed the charts from `sessionActivity` / `taskActivity` / `groupActivity` (the expanded chart: up to 60 bars; the head-line chart: its newest 24). Keep `sessionSummary`'s KPIs and counts. Remove code that only served the old share-of-minutes bars if nothing else uses it.
+- [ ] **Step 4: Run** the tests, `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test:ext`, `pnpm check:mod`. Expected: PASS. Add one line to both changelogs.
+- [ ] **Step 5: Commit** `feat(herd-view): sidebar charts match the page`.
