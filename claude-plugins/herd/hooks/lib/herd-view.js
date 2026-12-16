@@ -231,7 +231,7 @@ function toolKind(toolName) {
 }
 var UPKEEP_TOOLS = /* @__PURE__ */ new Set(["ArtifactData", "TaskCreate", "TaskUpdate", "TodoWrite"]);
 var UPKEEP_PREFIX = "mcp__claude-artifacts__db_";
-var UPKEEP_SCRIPT = /\/herd\/\S*\/(?:ask|task-state|monitor-link|report|session-note)\.mjs/;
+var UPKEEP_SCRIPT = /\/herd\/\S*\/(?:ask|task-state|monitor-link|report|session-note|tasks)\.mjs/;
 function isUpkeep(toolName, toolInput2) {
   if (UPKEEP_TOOLS.has(toolName) || toolName.startsWith(UPKEEP_PREFIX)) return true;
   const command = toolInput2["command"];
@@ -293,6 +293,55 @@ function barMinutesFor(durationMs, maxBars = MAX_BARS) {
 
 // ../../packages/model/src/task-list.ts
 var TASK_STATES = ["done", "skipped", "running", "review", "fixing", "blocked", "failed", "pending"];
+var GROUP_SEPARATOR = " \xB7 ";
+function splitSubject(subject) {
+  const at = subject.indexOf(GROUP_SEPARATOR);
+  if (at <= 0 || at + GROUP_SEPARATOR.length >= subject.length) return { title: subject };
+  return { group: subject.slice(0, at), title: subject.slice(at + GROUP_SEPARATOR.length) };
+}
+var MAX_ITEMS = 100;
+var MAX_ID = 64;
+var MAX_TEXT = 200;
+var ITEM_STATUS = {
+  ...Object.fromEntries(TASK_STATES.map((state) => [state, state])),
+  deleted: "deleted",
+  in_progress: "running",
+  completed: "done"
+};
+function parseTaskItem(value) {
+  if (!isRecord(value)) return null;
+  const id = str(value, "id");
+  if (id === void 0 || id.length < 1 || id.length > MAX_ID) return null;
+  const text2 = (record, key) => {
+    if (record[key] === void 0) return void 0;
+    const found = str(record, key);
+    return found === void 0 ? null : found.slice(0, MAX_TEXT);
+  };
+  const title = text2(value, "title");
+  const group = text2(value, "group");
+  const note = text2(value, "note");
+  if (title === null || group === null || note === null) return null;
+  const word = value["status"];
+  const status = typeof word === "string" ? ITEM_STATUS[word] : void 0;
+  if (word !== void 0 && status === void 0) return null;
+  return {
+    id,
+    ...title === void 0 ? {} : { title },
+    ...group === void 0 ? {} : { group },
+    ...status === void 0 ? {} : { status },
+    ...note === void 0 ? {} : { note }
+  };
+}
+function parseTaskItems(json) {
+  if (!Array.isArray(json) || json.length < 1 || json.length > MAX_ITEMS) return null;
+  const items = [];
+  for (const value of json) {
+    const item = parseTaskItem(value);
+    if (item === null) return null;
+    items.push(item);
+  }
+  return items;
+}
 var NATIVE_STATE = { pending: "pending", in_progress: "running", completed: "done" };
 var isFinished = (state) => state === "done" || state === "skipped";
 var ENDED = ["done", "skipped", "failed"];
@@ -328,6 +377,22 @@ function upsert(list, id, update) {
   const found = list.some((row) => row.id === id);
   return found ? list.map((row) => row.id === id ? update(row) : row) : [...list, update(void 0)];
 }
+function itemSubject(item, row) {
+  const before = row?.subject === void 0 ? void 0 : splitSubject(row.subject);
+  const title = item.title ?? before?.title;
+  const group = item.group ?? before?.group;
+  if (title === void 0) return void 0;
+  return group === void 0 ? title : `${group}${GROUP_SEPARATOR}${title}`;
+}
+function applyItem(list, item, now) {
+  if (item.status === "deleted") return list.filter((row) => row.id !== item.id);
+  const { status, note } = item;
+  return upsert(list, item.id, (row) => {
+    const subject = itemSubject(item, row);
+    if (row === void 0) return newRow(item.id, subject, status ?? "pending", now, note);
+    return moveTo(subject === void 0 ? row : { ...row, subject }, status ?? row.state, now, note);
+  });
+}
 function applyTaskChange(list, change, now) {
   switch (change.kind) {
     case "native": {
@@ -348,6 +413,8 @@ function applyTaskChange(list, change, now) {
         (row) => row === void 0 ? newRow(change.id, note ?? `Task ${change.id}`, state, now, note) : moveTo(row, state, now, note)
       );
     }
+    case "items":
+      return change.items.reduce((rows, item) => applyItem(rows, item, now), [...list]);
     case "todos": {
       const kept = list.filter((row) => !TODO_ID.test(row.id));
       const todos = change.todos.map((todo, i) => {
@@ -567,6 +634,14 @@ function applyTaskReport(state, sessionId, taskId, taskState2, note, now) {
   if (agent === void 0 || agent.kind !== "session") return null;
   const change = { kind: "report", id: taskId, state: taskState2, ...note === void 0 ? {} : { note } };
   return put(state, withTaskChange(agent, change, now));
+}
+function applyTaskItems(state, sessionId, items, now) {
+  const agent = state.agents[sessionId];
+  if (agent === void 0 || agent.kind !== "session") return "unknown-session";
+  const list = agent.taskList ?? [];
+  const needsTitle = items.some((item) => item.status !== "deleted" && item.title === void 0 && list.find((row) => row.id === item.id)?.subject === void 0);
+  if (needsTitle) return "resend";
+  return put(state, withTaskChange(agent, { kind: "items", items }, now));
 }
 function applyCommits(state, sessionId, commits) {
   const agent = state.agents[sessionId];
@@ -1231,12 +1306,6 @@ function isWaiting(b) {
 function barHeight(b) {
   return barTone(b) === "idle" ? 0.12 : Math.max(0.25, Math.min(1, b.working));
 }
-var GROUP_SEPARATOR = " \xB7 ";
-function splitSubject(subject) {
-  const at = subject.indexOf(GROUP_SEPARATOR);
-  if (at <= 0 || at + GROUP_SEPARATOR.length >= subject.length) return { title: subject };
-  return { group: subject.slice(0, at), title: subject.slice(at + GROUP_SEPARATOR.length) };
-}
 function formatTokens(n) {
   const trim = (value) => value.toFixed(1).replace(/\.0$/, "");
   if (n >= 1e6) return `${trim(n / 1e6)} M`;
@@ -1419,6 +1488,7 @@ export {
   CHROME_NOT_FOUND,
   DEFAULT_STATE_SETTINGS,
   EMPTY_HERD,
+  GROUP_SEPARATOR,
   ORDERS,
   PAGE_REASK_MS,
   TASK_STATES,
@@ -1437,6 +1507,7 @@ export {
   applyHookEvent,
   applyMonitorLink,
   applyTaskChange,
+  applyTaskItems,
   applyTaskReport,
   avatarFor,
   badgeMarkdown,
@@ -1479,6 +1550,7 @@ export {
   parsePageClientMessage,
   parsePageServerMessage,
   parseProfileSetting,
+  parseTaskItems,
   parseUsageDays,
   pruneStale,
   requestPage,

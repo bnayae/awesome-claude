@@ -4,7 +4,7 @@ import { isRecord } from './guards.js';
 import { dayKey, type DayStats } from './stats.js';
 import { summarizeTool, type HookEvent } from './hook-event.js';
 import { isUpkeep, toolKind, type ToolKind } from './activity.js';
-import { applyTaskChange, markTaskWork, taskCounts, type TaskChange, type TaskState } from './task-list.js';
+import { applyTaskChange, markTaskWork, taskCounts, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 import { addWaiting, markWork, minuteOf } from './timeline.js';
 
 /** Where an agent works. Resolved from its `cwd` by the caller (git lookup lives outside the model). */
@@ -297,6 +297,20 @@ export function applyTaskReport(state: HerdState, sessionId: string, taskId: str
   if (agent === undefined || agent.kind !== 'session') return null;
   const change: TaskChange = { kind: 'report', id: taskId, state: taskState, ...(note === undefined ? {} : { note }) };
   return put(state, withTaskChange(agent, change, now));
+}
+
+/**
+ * Applies task items from a script. Gives 'unknown-session' when the session is not
+ * running here; 'resend' (nothing applied) when a live item has no title and the row cannot supply
+ * one, because subjects never reach disk and an idle session comes back without them.
+ */
+export function applyTaskItems(state: HerdState, sessionId: string, items: readonly TaskItem[], now: number): HerdState | 'unknown-session' | 'resend' {
+  const agent = state.agents[sessionId];
+  if (agent === undefined || agent.kind !== 'session') return 'unknown-session';
+  const list = agent.taskList ?? [];
+  const needsTitle = items.some((item) => item.status !== 'deleted' && item.title === undefined && list.find((row) => row.id === item.id)?.subject === undefined);
+  if (needsTitle) return 'resend';
+  return put(state, withTaskChange(agent, { kind: 'items', items }, now));
 }
 
 /** Sets the commit count of a running session. Any other session leaves the state as it was. */

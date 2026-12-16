@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
-import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, EMPTY_HERD, isHerdState, PAGE_REASK_MS, pruneStale, requestPage, claudePageRow, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
+import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, EMPTY_HERD, isHerdState, PAGE_REASK_MS, pruneStale, requestPage, claudePageRow, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
 
@@ -510,6 +510,45 @@ describe('task tools feed the task list', () => {
     expect(applyTaskReport(EMPTY_HERD, 'nope', '1', 'done', undefined, T0)).toBeNull();
     const ended = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
     expect(applyTaskReport(ended, 's1', '1', 'done', undefined, T0)).toBeNull();
+  });
+  describe('applyTaskItems', () => {
+    test('is unknown-session for an unknown or history-only session', () => {
+      expect(applyTaskItems(EMPTY_HERD, 'nope', [{ id: '1', title: 'A' }], T0)).toBe('unknown-session');
+      const ended = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
+      expect(applyTaskItems(ended, 's1', [{ id: '1', title: 'A' }], T0)).toBe('unknown-session');
+    });
+    test('a new id without a title asks for a resend and changes nothing', () => {
+      const s = started();
+      expect(applyTaskItems(s, 's1', [{ id: '1', status: 'running' }], T0)).toBe('resend');
+    });
+    test('a known row without a subject needs a title', () => {
+      const s = started();
+      const session = s.agents['s1'];
+      if (session === undefined) throw new Error('setup');
+      const bare: HerdState = { ...s, agents: { s1: { ...session, taskList: [{ id: '1', state: 'pending', since: T0, reviewRounds: 0 }] } } };
+      expect(applyTaskItems(bare, 's1', [{ id: '1', status: 'running' }], T0)).toBe('resend');
+      const next = applyTaskItems(bare, 's1', [{ id: '1', title: 'A', status: 'running' }], T0);
+      expect(next).not.toBe('resend');
+      expect(next === 'resend' || next === 'unknown-session' ? undefined : next.agents['s1']?.taskList).toMatchObject([{ id: '1', subject: 'A', state: 'running' }]);
+    });
+    test('applies nothing when one item needs a resend', () => {
+      const known = applyTaskItems(started(), 's1', [{ id: '1', title: 'A' }], T0);
+      if (known === 'resend' || known === 'unknown-session') throw new Error('setup');
+      expect(applyTaskItems(known, 's1', [{ id: '1', status: 'done' }, { id: '2', status: 'done' }], T0 + 1)).toBe('resend');
+    });
+    test('a valid call sets the list and the counts', () => {
+      const next = applyTaskItems(started(), 's1', [{ id: '1', title: 'A', status: 'done' }, { id: '2', title: 'B' }], T0 + 1);
+      if (next === 'resend' || next === 'unknown-session') throw new Error('unexpected');
+      expect(next.agents['s1']?.taskList).toMatchObject([{ id: '1', subject: 'A', state: 'done' }, { id: '2', subject: 'B', state: 'pending' }]);
+      expect(next.agents['s1']?.tasks).toEqual({ done: 1, total: 2 });
+    });
+    test('a deleted item needs no title', () => {
+      const known = applyTaskItems(started(), 's1', [{ id: '1', title: 'A' }], T0);
+      if (known === 'resend' || known === 'unknown-session') throw new Error('setup');
+      const next = applyTaskItems(known, 's1', [{ id: '1', status: 'deleted' }, { id: '7', status: 'deleted' }], T0 + 1);
+      if (next === 'resend' || next === 'unknown-session') throw new Error('unexpected');
+      expect(next.agents['s1']?.taskList).toEqual([]);
+    });
   });
   test('applyCommits sets the count on a running session and ignores others', () => {
     expect(applyCommits(started(), 's1', 3).agents['s1']?.commits).toBe(3);

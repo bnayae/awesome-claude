@@ -2,7 +2,7 @@ import type { Agent } from './agent.js';
 import { TOOL_KINDS, type ToolKind } from './activity.js';
 import { estimateCost } from './price.js';
 import { formatAge } from './view.js';
-import { isFinished, taskCounts, type SessionTask, type TaskState } from './task-list.js';
+import { isFinished, splitSubject, taskCounts, type SessionTask, type TaskState } from './task-list.js';
 import { barMinutesFor, MS_PER_MINUTE, minuteOf, type MinuteDetail, type MinuteRun } from './timeline.js';
 
 const MAX_BARS = 48;
@@ -68,14 +68,7 @@ export function barHeight(b: Bar): number {
   return barTone(b) === 'idle' ? 0.12 : Math.max(0.25, Math.min(1, b.working));
 }
 
-const GROUP_SEPARATOR = ' · ';
-
-/** Splits `Group · Title` at the first separator. A subject that starts or ends with the separator has no group. */
-export function splitSubject(subject: string): { group?: string; title: string } {
-  const at = subject.indexOf(GROUP_SEPARATOR);
-  if (at <= 0 || at + GROUP_SEPARATOR.length >= subject.length) return { title: subject };
-  return { group: subject.slice(0, at), title: subject.slice(at + GROUP_SEPARATOR.length) };
-}
+export { splitSubject };
 
 export function formatTokens(n: number): string {
   const trim = (value: number): string => value.toFixed(1).replace(/\.0$/, '');

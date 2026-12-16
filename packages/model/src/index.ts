@@ -2,7 +2,7 @@ export type { Agent } from './agent.js';
 export { DEFAULT_STATE_SETTINGS, deriveState, type AgentState, type StateSettings } from './state.js';
 export { parseHookEvent, summarizeTool, type HookEvent, type HookEventName, type ToolInput } from './hook-event.js';
 export { bool, isRecord, num, str, type JsonRecord } from './guards.js';
-export { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, claudePageRow, EMPTY_HERD, isHerdState, PAGE_REASK_MS, pruneStale, requestPage, type ClaudePageRow, type HerdState, type Place, type PlaceResolver, type PolledAgent } from './herd.js';
+export { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, claudePageRow, EMPTY_HERD, isHerdState, PAGE_REASK_MS, pruneStale, requestPage, type ClaudePageRow, type HerdState, type Place, type PlaceResolver, type PolledAgent } from './herd.js';
 export { activityAt, ageTone, avatarFor, buildView, formatAge, formatElapsed, nowText, ORDERS, WINDOWS, type Avatar, type ArchivedEntry, type Counts, type GroupModel, type Grouping, type Order, type RibbonModel, type ViewModel, type ViewOptions } from './view.js';
 export { badgeMarkdown, badgeStats, dayKey, parseDays, parseDayStats, streak, type BadgeStats, type DayKey, type DayStats, type StreakMode } from './stats.js';
 export { parseAgent } from './parse-agent.js';
@@ -11,7 +11,7 @@ export { addUsage, parseUsageDays, USAGE_KEEP_DAYS, usageKeyOf, type UsageDays }
 export { isMonitorUrl } from './monitor-url.js';
 export { ANSWER_MAX, parseAskAnswer, parseAskSpec, type Ask, type AskAnswer, type AskSpec } from './ask.js';
 export { parseOpenChoice, parsePageClientMessage, parsePageServerMessage, parseProfileSetting, type PageClientMessage, type PageServerMessage } from './page-protocol.js';
-export { applyTaskChange, isFinished, markTaskWork, TASK_STATES, taskCounts, type SessionTask, type StateChange, type TaskChange, type TaskState } from './task-list.js';
+export { applyTaskChange, GROUP_SEPARATOR, isFinished, markTaskWork, parseTaskItems, TASK_STATES, taskCounts, type SessionTask, type StateChange, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 export { addWaiting, barMinutesFor, markWork, markWorking, type MinuteDetail, type MinuteRun, type Timeline } from './timeline.js';
 export { activityText, barHeight, barTone, formatTokens, isWaiting, kpiLine, sessionSummary, splitSubject, stateBarText, taskBars, type Bar, type SessionSummary, type TaskGroup } from './summary.js';
 export { estimateCost } from './price.js';

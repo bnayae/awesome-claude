@@ -21,6 +21,7 @@ describe('isUpkeep', () => {
     expect(isUpkeep('Bash', { command: 'node "/Users/a/.claude/plugins/cache/awesome-claude/herd/1.4.0/scripts/task-state.mjs" s 1 review' })).toBe(true);
     expect(isUpkeep('Bash', { command: 'node scripts/task-state.mjs' })).toBe(false);
     expect(isUpkeep('Bash', { command: 'pnpm test' })).toBe(false);
+    expect(isUpkeep('Bash', { command: 'node "/x/herd/1.6.0/scripts/tasks.mjs" "s" \'[]\'' })).toBe(true);
     expect(isUpkeep('Read', {})).toBe(false);
   });
 });
