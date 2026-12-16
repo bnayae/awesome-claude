@@ -404,3 +404,19 @@ Added on 2026-12-16 at the owner's request. The terminal font draws `â–°` and `â
 - [ ] **Step 3: Implement.** Draw the filled and empty parts as sibling `<Text>` elements in one row, each with its colour. Remove `stateBarText` and `bar()` if nothing else uses them.
 - [ ] **Step 4: Run** the tests, `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm check:mod`. Expected: PASS; commit the regenerated `herd-view.js`.
 - [ ] **Step 5: Commit** `fix(herd): band and pane task cells share one size`.
+
+### Task 15: Page charts: thin equal bars, the session chart fits the whole session
+
+Added on 2026-12-16 at the owner's request, after Task 13. Spec section 3b (updated).
+
+**Files:**
+- Modify: `packages/model/src/activity-chart.ts` (`sessionActivity`), `claude-plugins/herd/skills/monitor/assets/monitor.html` (chart CSS, the session chart's place, the bar-count limit)
+- Test: `packages/model/src/activity-chart.test.ts`, `packages/webview-session-page/src/template.test.ts`
+
+- [ ] **Step 1: Write failing tests.**
+  - Model: a 3-hour session gives `barMinutes === 5` and 36 bars (the whole session, no 4-hour window); a 14-hour session gives `barMinutes === 15` and 56 bars, `fromMs` at the session start minute; a 40-hour session gives `barMinutes === 30`, 60 bars, the newest kept; a 30-minute session gives 1-minute bars; at most 60 bars always.
+  - Template: the style block gives `.act i` `width: 3px` and `flex: none`, and `.act` `gap: 1px`; a session chart with 60 bars draws; 61 bars draws no chart; the session chart is the last child of the meter row (it sits right of the meter), and the meter keeps `flex: 1`.
+- [ ] **Step 2: Run** `pnpm vitest run packages/model packages/webview-session-page`. Expected: FAIL.
+- [ ] **Step 3: Implement.** `sessionActivity`: span = the whole session; size `barMinutesFor(span, 60)`; keep the newest 60 bars. Template: bars 3 px with a 1 px gap in all charts; put the meter and the session chart in one row (`display: flex; align-items: center; gap: 12px`), meter `flex: 1`, chart `flex: none; max-width: 240px`. Task and group charts keep their 24-bar rule.
+- [ ] **Step 4: Run** the tests, `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm check:mod`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(herd-page): thin equal chart bars; the session chart fits the whole session`.
