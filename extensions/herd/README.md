@@ -67,7 +67,7 @@ The extension works alone: it reads `claude agents --json --all`, so it sees you
 
 ### Badge
 
-The badge card copies a [shields.io](https://shields.io) badge as Markdown, for example `![agents](https://img.shields.io/badge/agents-12%20shipped%20%C2%B7%2092%25-d97757)`. Herd never loads or sends it; it only goes somewhere if you paste it. Daily numbers are kept in `~/.claude-herd/stats.json` so the streak survives restarts.
+The badge card copies a [shields.io](https://shields.io) badge as Markdown, for example `![agents](https://img.shields.io/badge/agents-12%20shipped%20%C2%B7%2092%25-4cc283)`. Herd never loads or sends it; it only goes somewhere if you paste it. Daily numbers are kept in `~/.claude-herd/stats.json` so the streak survives restarts.
 
 ### Add-ons
 

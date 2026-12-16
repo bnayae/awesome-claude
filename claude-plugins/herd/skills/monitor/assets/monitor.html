@@ -167,6 +167,7 @@ td .act-box .act { margin-left: 0; }
 // State order, labels, colour variables, chart sizes, chart texts and the clock and duration formatters, from the design tokens (`pnpm gen:tokens`).
 /* herd-tokens:script:start */
 const ORDER = ["done","review","fixing","running","blocked","failed","pending","skipped"];
+const FINISHED = ["done","skipped"];
 const LABEL = {"done":"Done","running":"Running","review":"In review","fixing":"Fixing","blocked":"Blocked","failed":"Failed","pending":"Pending","skipped":"Skipped"};
 const VAR = {"done":"--ok","running":"--run","review":"--review","fixing":"--fix","blocked":"--block","failed":"--block","pending":"--wait","skipped":"--wait"};
 const CHART = {"taskBars":24,"sessionBars":60};
@@ -235,6 +236,7 @@ function syncNeeds() {
   if (!askOpen) document.title = show ? "● Needs you · " + BASE_TITLE : BASE_TITLE;
 }
 const expandedGroups = new Set(); // groups whose done rows the viewer opened while collapse is on
+const EMPTY_GROUPS = [...document.getElementById("groups").childNodes].map(n => n.cloneNode(true)); // the placeholder for an empty list
 let lastRows = [];
 let groupInfo = new Map(); // group name -> {activity?, startedAt?, endedAt?}, from meta/page.groups
 let sessionChart = null; // the drawn session chart, at the right end of the meter row
@@ -263,16 +265,24 @@ function render(rows) {
   })).sort((a, b) => a.order - b.order);
   blocked = tasks.filter(t => t.status === "blocked");
   syncNeeds();
-  if (!tasks.length) return;
+  const meter = document.getElementById("meter"); meter.replaceChildren();
+  const legend = document.getElementById("legend"); legend.replaceChildren();
+  if (!tasks.length) {
+    // An emptied list leaves no stale rows: the placeholder comes back, the count and meter clear.
+    document.getElementById("count").replaceChildren();
+    document.getElementById("collapseDone").hidden = true;
+    groups.replaceChildren(...EMPTY_GROUPS.map(n => n.cloneNode(true)));
+    return;
+  }
 
   const counts = Object.fromEntries(ORDER.map(s => [s, 0]));
   tasks.forEach(t => counts[t.status]++);
   const total = tasks.length;
-  document.getElementById("count").replaceChildren(el("b", null, String(counts.done)), document.createTextNode(` of ${total} tasks done`));
+  // Done and skipped both count as finished, as on every Herd surface (FINISHED, from the tokens).
+  const finished = tasks.filter(t => FINISHED.includes(t.status)).length;
+  document.getElementById("count").replaceChildren(el("b", null, String(finished)), document.createTextNode(` of ${total} tasks done`));
   document.getElementById("collapseDone").hidden = counts.done === 0;
 
-  const meter = document.getElementById("meter"); meter.replaceChildren();
-  const legend = document.getElementById("legend"); legend.replaceChildren();
   ORDER.forEach(s => {
     if (!counts[s]) return;
     const seg = el("span"); seg.style.width = (counts[s] / total * 100) + "%"; seg.style.background = `var(${VAR[s]})`;
@@ -285,15 +295,19 @@ function render(rows) {
   tasks.forEach(t => { if (!byGroup.has(t.group)) byGroup.set(t.group, []); byGroup.get(t.group).push(t); });
   const current = tasks.find(t => t.status === "running" || t.status === "review" || t.status === "fixing");
 
+  // A keyboard user on a fold button keeps the focus when the groups are drawn again.
+  const focused = document.activeElement;
+  const focusGroup = focused && groups.contains(focused) && focused.closest(".done-fold") ? focused.closest("section").dataset.group : null;
+  let refocus = null;
   groups.replaceChildren();
   for (const [group, list] of byGroup) {
     const doneList = list.filter(t => t.status === "done");
     const h2 = el("h2", null, group);
-    h2.appendChild(el("span", "gcount", `${doneList.length} of ${list.length} done`));
+    h2.appendChild(el("span", "gcount", `${list.filter(t => FINISHED.includes(t.status)).length} of ${list.length} done`));
     const info = groupInfo.get(group);
     const gChart = chart(info && info.activity); if (gChart) h2.appendChild(gChart);
     const gTime = groupTime(info); if (gTime) h2.appendChild(gTime);
-    const sec = el("section"); sec.appendChild(h2);
+    const sec = el("section"); sec.dataset.group = group; sec.appendChild(h2);
     const wrap = el("div", "tablewrap"); const table = el("table");
     const head = el("tr"); ["Task", "What", "Status", "Note", "Updated"].forEach(h => head.appendChild(el("th", null, h)));
     const thead = el("thead"); thead.appendChild(head); table.appendChild(thead);
@@ -311,6 +325,7 @@ function render(rows) {
         render(lastRows);
       });
       td.appendChild(b); tr.appendChild(td); tbody.appendChild(tr);
+      if (focusGroup === group) refocus = b;
     }
     list.forEach(t => {
       if (fold && t.status === "done") return;
@@ -328,6 +343,7 @@ function render(rows) {
     });
     table.appendChild(tbody); wrap.appendChild(table); sec.appendChild(wrap); groups.appendChild(sec);
   }
+  if (refocus) refocus.focus();
 }
 
 function setLive(on, text) {

@@ -1,4 +1,5 @@
 import type { HerdState } from './herd.js';
+import { PALETTE } from './design-tokens.js';
 import { isRecord, num } from './guards.js';
 
 /** One day's numbers, as kept in the stats file. */
@@ -105,5 +106,6 @@ export function badgeStats(state: HerdState, days: Readonly<Record<DayKey, DaySt
 /** A shields.io badge as Markdown (spec 6.5). Nothing is fetched or sent unless the user pastes it. */
 export function badgeMarkdown(stats: BadgeStats): string {
   const label = stats.successPercent === null ? `${String(stats.shipped)} shipped` : `${String(stats.shipped)} shipped · ${String(stats.successPercent)}%`;
-  return `![agents](https://img.shields.io/badge/agents-${encodeURIComponent(label)}-d97757)`;
+  // The shipped colour: the ok tone, without its `#` (shields.io takes bare hex).
+  return `![agents](https://img.shields.io/badge/agents-${encodeURIComponent(label)}-${PALETTE.dark.ok.slice(1)})`;
 }

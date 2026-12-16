@@ -1,4 +1,4 @@
-import { AGENT_STATE_GLYPH, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, headLineNow, isMonitorUrl, sessionActivity, sessionMarks, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, headLineNow, isMonitorUrl, sessionActivity, sessionMarks, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
@@ -18,15 +18,11 @@ interface Permission {
   readonly detail: string;
 }
 
-const STATE_TITLE: Readonly<Record<RibbonModel['state'], string>> = {
-  running: 'Running',
-  near: 'Near done: 75%+ of its tasks',
-  'needs-you': 'Needs you: Claude waits for your answer',
-  quiet: 'Quiet: no step for a while',
-  idle: 'Idle: turn ended, waiting for your prompt',
-  shipped: 'Shipped: finished successfully',
-  failed: 'Failed: error, or stopped by you',
-};
+/** The state icon's tooltip: the token label, then what it means (`Idle: turn ended, waiting for your prompt`). */
+function stateTitle(state: RibbonModel['state']): string {
+  const hint: string | undefined = state === 'running' ? undefined : AGENT_STATE_HINT[state];
+  return hint === undefined ? AGENT_STATE_LABEL[state] : `${AGENT_STATE_LABEL[state]}: ${hint}`;
+}
 
 /** Actions the row draws itself (📌, Open ▾): the menu lists the other actions (Stop, add-ons) after a separator. */
 const ROW_ACTIONS: ReadonlySet<string> = new Set(['herd.pin', 'herd.openChat']);
@@ -487,7 +483,7 @@ export class AgentView extends LitElement {
       t !== undefined && t.total > 0 && (r.state === 'running' || r.state === 'near' || r.state === 'quiet')
         ? svg`<svg class="ring" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" class="rt"/><circle cx="10" cy="10" r="8" class="rf" stroke-dasharray="${((t.done / t.total) * 50.3).toFixed(1)} 50.3"/></svg>`
         : nothing;
-    return html`<span class="ico st-${r.state}" title=${STATE_TITLE[r.state]}>${ring}<span class="g">${AGENT_STATE_GLYPH[r.state]}</span></span>`;
+    return html`<span class="ico st-${r.state}" title=${stateTitle(r.state)}>${ring}<span class="g">${AGENT_STATE_GLYPH[r.state]}</span></span>`;
   }
 
   /** Every icon says what it is on hover: the repository for a letter, the agent type for an emoji. */
@@ -591,14 +587,14 @@ export class AgentView extends LitElement {
       a.place.name === '' && this.ui.grouping !== 'flat'
         ? nothing
         : html`<span class="ch" title=${`${a.place.kind === 'worktree' ? 'Worktree' : 'Branch'} ${a.place.name}`}>${this.ui.grouping === 'flat' ? html`<b>${a.repo.name}</b> ` : nothing}${a.place.kind === 'worktree' ? '⎇' : '⑂'} ${a.place.name}</span>`,
-      t === undefined || t.total === 0
+      // A session whose card body shows the state bar needs no second progress look.
+      t === undefined || t.total === 0 || (summary !== null && summary.total > 0)
         ? nothing
         : html`<span class="ch" title=${`Tasks: ${String(t.done)} of ${String(t.total)} done`}><span class="pb"><i ${cssom({ width: `${String(Math.round((t.done / t.total) * 100))}%` })}></i></span>${t.done}/${t.total}</span>`,
       a.errors === 0 ? nothing : html`<span class="ch err" title="Errors">⚠ ${a.errors}</span>`,
       a.tokens === undefined ? nothing : html`<span class="ch" title=${`Tokens${a.model === undefined ? '' : ` · ${a.model}`}`}>◔ ${a.tokens.toLocaleString()}</span>`,
-      activity.some((v) => v > 0)
-        ? html`<span class="spark" title="tool calls per second, last 30 s">${activity.map((v) => html`<i ${cssom({ height: `${String(v > 0 ? 3 + v * 3 : 1)}px` })}></i>`)}</span>`
-        : nothing,
+      // A session's card body has its own activity chart; the per-second sparkline is for the rest.
+      summary === null && activity.some((v) => v > 0) ? this.spark(activity) : nothing,
     ].filter((c) => c !== nothing);
     const subagents = r.subagents;
     if (chips.length === 0 && subagents.length === 0 && summary === null) return html`<div class="det"><span class="dim">Nothing reported yet.</span>${this.claudePage(a)}</div>`;
@@ -608,6 +604,16 @@ export class AgentView extends LitElement {
       ${this.claudePage(a)}
       ${subagents.length === 0 ? nothing : html`<div class="subs">${subagents.map((sub) => html`<div class="subr">${this.icon(sub)}${this.avatar(sub.avatar, this.avatarTitle(sub.agent))}<span class="sn">${sub.agent.name}</span><span class="ss">${sub.now}</span><span class="el">${sub.elapsed}</span></div>`)}</div>`}
     </div>`;
+  }
+
+  /**
+   * Tool calls per second over the last 30 s, drawn by the chart rules: bars `--bar` wide with a `--gap` gap, a level is
+   * the second's calls over the most in any second, a worked bar is at least `--bar-min` tall, an idle second the idle tick.
+   */
+  private spark(activity: readonly number[]): TemplateResult {
+    const most = Math.max(...activity);
+    return html`<span class="spark" title="tool calls per second, last 30 s">${activity.map((v) =>
+      v > 0 ? html`<i ${cssom({ height: `${String(Math.round((v / most) * 100))}%` })}></i>` : html`<i class="idle"></i>`)}</span>`;
   }
 
   /** The claude.ai page row: the link once the session has a page (checked again here, the host opens it); else nothing. */

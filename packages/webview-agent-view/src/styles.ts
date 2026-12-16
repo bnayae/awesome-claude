@@ -64,8 +64,9 @@ ${AGENT_STATE_STYLES}
 .pb { height:4px; background:var(--line); border-radius:2px; overflow:hidden; width:90px; }
 .pb i { display:block; height:100%; background:var(--run); }
 .s-near .pb i { background:var(--ok); }
-.spark { display:flex; align-items:flex-end; gap:1px; height:12px; }
-.spark i { width:3px; background:color-mix(in srgb, var(--run) 60%, transparent); border-radius:1px; }
+.spark { display:flex; align-items:flex-end; gap:var(--gap); height:12px; }
+.spark i { display:block; flex:0 0 var(--bar); width:var(--bar); min-height:var(--bar-min); background:var(--run); border-radius:1px 1px 0 0; }
+.spark i.idle { height:var(--bar-idle); min-height:0; background:var(--idle); border-radius:0; }
 .tl { font-family:var(--mono); font-size:10.5px; color:var(--dim); flex:1; min-width:0; }
 .tl div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .tl div::before { content:"• "; }
@@ -96,8 +97,9 @@ ${AGENT_STATE_STYLES}
 .badge { display:inline-flex; font:11px/18px Verdana, sans-serif; border-radius:3px; overflow:hidden; user-select:none; }
 .badge > span { padding:0 6px; display:inline-flex; align-items:center; gap:3px; }
 .badge .bl { background:var(--badge-label); color:var(--on-badge); } .badge .br { background:var(--badge-count); color:var(--on-badge); }
-.badge .bs { background:var(--ok); color:var(--on-tone); }
-.badge .bf { background:var(--block); color:var(--on-tone); }
+/* Badge fills: the state tone, darkened where a theme needs it for 4.5:1 text (--bs-dark, --bf-dark). */
+.badge .bs { background:color-mix(in srgb, black var(--bs-dark), var(--ok)); color:var(--on-tone); }
+.badge .bf { background:color-mix(in srgb, black var(--bf-dark), var(--block)); color:var(--on-tone); }
 .roll { display:inline-flex; height:18px; overflow:hidden; font-variant-numeric:tabular-nums; }
 .roll .col { display:inline-flex; flex-direction:column; }
 .roll .col span { height:18px; line-height:18px; }

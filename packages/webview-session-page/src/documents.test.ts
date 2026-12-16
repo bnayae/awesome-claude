@@ -1,4 +1,4 @@
-import { ANSWER_MAX, type AskSpec, type MinuteDetail, type SessionTask } from '@herd/model';
+import { AGENT_STATE_LABEL, ANSWER_MAX, type AskSpec, type MinuteDetail, type SessionTask } from '@herd/model';
 import { describe, expect, test } from 'vitest';
 import { answerFor, askDoc, metaDoc, taskDocs } from './documents.js';
 import { agent, NOW, page } from './fixtures.js';
@@ -199,7 +199,7 @@ describe('metaDoc', () => {
 
   test('the state label follows deriveState', () => {
     expect(metaDoc(page({ session: agent({ question: 'Allow?' }) })).subtitle).toBe('api · main · Needs you');
-    expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: true })).subtitle).toBe('api · main · Idle · waiting for your prompt');
+    expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: true })).subtitle).toBe(`api · main · ${AGENT_STATE_LABEL.idle}`);
     expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: false })).subtitle).toBe('api · main · Shipped');
   });
 

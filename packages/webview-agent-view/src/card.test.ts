@@ -132,9 +132,9 @@ describe('activityChart', () => {
     expect(second?.querySelector('.ws')).not.toBeNull();
     expect(third?.querySelector('.ws')).toBeNull();
     expect(el('.achart').classList.contains('dots')).toBe(true);
-    expect(first?.getAttribute('title')).toBe('09:00–09:01 · busy · 5 subagents');
-    expect(second?.getAttribute('title')).toBe('09:01–09:02 · waiting on you · 2 subagents');
-    expect(third?.getAttribute('title')).toBe('09:02–09:03 · idle');
+    expect(first?.getAttribute('title')).toBe(`09:00${CHART_TEXT.range}09:01 · busy · 5 subagents`);
+    expect(second?.getAttribute('title')).toBe(`09:01${CHART_TEXT.range}09:02 · waiting on you · 2 subagents`);
+    expect(third?.getAttribute('title')).toBe(`09:02${CHART_TEXT.range}09:03 · idle`);
   });
 
   test('a session chart keeps its dot band even with no subagent, so its bar scale does not jump', () => {
@@ -240,7 +240,8 @@ describe('barTitle', () => {
   /** A bar of Jan 2 2026, 12:04 local time; `now` is the same day. */
   const M = new Date(2026, 0, 2, 12, 4).getTime() / MIN;
   const NOW_MS = (M + 60) * MIN;
-  const range = '12:04–12:06';
+  // The range is written as on every chart label: `CHART_TEXT.range`.
+  const range = `12:04${CHART_TEXT.range}12:06`;
 
   test('busy or idle, then waiting, then subagents', () => {
     expect(barTitle(M, 2, 0.5, undefined, NOW_MS)).toBe(`${range} · busy`);
@@ -251,7 +252,7 @@ describe('barTitle', () => {
   });
 
   test('a bar from another day than now shows its date', () => {
-    expect(barTitle(M, 2, 0, undefined, NOW_MS + 24 * 60 * MIN)).toBe('Jan 2, 12:04–Jan 2, 12:06 · idle');
+    expect(barTitle(M, 2, 0, undefined, NOW_MS + 24 * 60 * MIN)).toBe(`Jan 2, 12:04${CHART_TEXT.range}Jan 2, 12:06 · idle`);
   });
 });
 
@@ -471,9 +472,22 @@ describe('CARD_STYLES', () => {
     }
   });
 
+  test('every badge tone reads at 4.5:1 or more in dark and light themes', () => {
+    // A badge fill: its tone, darkened by `pct`% black where a theme needs it for contrast (`--bs-dark`, `--bf-dark`).
+    const fill = (name: 'bs' | 'bf', theme: 'dark' | 'light', tone: string): string => {
+      const scope = theme === 'light' ? /body\.vscode-light \{([^}]*)\}/.exec(CARD_STYLES)?.[1] ?? '' : /:root \{([^}]*)\}/.exec(CARD_STYLES)?.[1] ?? '';
+      const pct = Number(new RegExp(`--${name}-dark:(\\d+)%`).exec(scope)?.[1] ?? '0');
+      return over('#000000', pct, tone);
+    };
+    expect(STYLES).toMatch(/\.badge \.bs \{ background:color-mix\(in srgb, black var\(--bs-dark\), var\(--ok\)\); color:var\(--on-tone\); \}/);
+    expect(STYLES).toMatch(/\.badge \.bf \{ background:color-mix\(in srgb, black var\(--bf-dark\), var\(--block\)\); color:var\(--on-tone\); \}/);
+    for (const theme of ['dark', 'light'] as const) {
+      expect(contrast(ON_TONE[theme], fill('bs', theme, PALETTE[theme].ok)), `${theme} shipped`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(ON_TONE[theme], fill('bf', theme, PALETTE[theme].block)), `${theme} failed`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   test('the agents badge: shipped and failed take their state tones; the greys and the now-step colour are tokens', () => {
-    expect(STYLES).toMatch(/\.badge \.bs \{ background:var\(--ok\); color:var\(--on-tone\); \}/);
-    expect(STYLES).toMatch(/\.badge \.bf \{ background:var\(--block\); color:var\(--on-tone\); \}/);
     expect(STYLES).toMatch(/\.badge \.bl \{ background:var\(--badge-label\); color:var\(--on-badge\); \}/);
     expect(CARD_STYLES).toContain(`--badge-label:${INK.badgeLabel};`);
     expect(CARD_STYLES).toContain(`--now-step:${INK.nowStep};`);

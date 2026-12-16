@@ -24,71 +24,6 @@ function num(record, key) {
   return typeof value === "number" && Number.isFinite(value) ? value : void 0;
 }
 
-// ../../packages/model/src/stats.ts
-function parseDayStats(value) {
-  if (!isRecord(value)) return null;
-  const shipped = num(value, "shipped");
-  const failed = num(value, "failed");
-  const agentMs = num(value, "agentMs");
-  const fastestMs = num(value, "fastestMs");
-  if (shipped === void 0 || failed === void 0 || agentMs === void 0) return null;
-  return fastestMs === void 0 ? { shipped, failed, agentMs } : { shipped, failed, agentMs, fastestMs };
-}
-function parseDays(value) {
-  const days = {};
-  if (!isRecord(value)) return days;
-  for (const [key, entry] of Object.entries(value)) {
-    const day = parseDayStats(entry);
-    if (day !== null) days[key] = day;
-  }
-  return days;
-}
-function dayKey(ms) {
-  const d = new Date(ms);
-  return `${String(d.getFullYear())}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-function previousDay(key) {
-  const [y, m, d] = key.split("-").map(Number);
-  return dayKey(new Date(y ?? 1970, (m ?? 1) - 1, (d ?? 1) - 1, 12).getTime());
-}
-function isWeekend(key) {
-  const [y, m, d] = key.split("-").map(Number);
-  const weekday = new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1, 12).getDay();
-  return weekday === 0 || weekday === 6;
-}
-function streak(days, today, mode) {
-  const counts = (key2) => !(mode === "workdays" && isWeekend(key2));
-  const shipped = (key2) => (days[key2]?.shipped ?? 0) > 0;
-  let key = today;
-  if (!shipped(key) || !counts(key)) key = previousDay(key);
-  let n = 0;
-  for (let i = 0; i < 4e3; i++) {
-    if (counts(key)) {
-      if (!shipped(key)) break;
-      n += 1;
-    }
-    key = previousDay(key);
-  }
-  return n;
-}
-function badgeStats(state, days, nowMs, mode) {
-  const todayKey = dayKey(nowMs);
-  const isToday = state.today.day === todayKey;
-  const live = isToday ? state.today : { shipped: 0, failed: 0, agentMs: 0 };
-  const merged = { ...days, [todayKey]: live };
-  const ended = live.shipped + live.failed;
-  return {
-    shipped: live.shipped,
-    successPercent: ended === 0 ? null : Math.round(live.shipped / ended * 100),
-    streak: streak(merged, todayKey, mode),
-    ...live.fastestMs === void 0 ? {} : { fastestMs: live.fastestMs },
-    agentMs: live.agentMs
-  };
-}
-
-// ../../packages/model/src/activity.ts
-var TOOL_KINDS = ["reading", "editing", "commands", "delegating", "web", "other"];
-
 // ../../packages/model/src/design-tokens.ts
 var PALETTE = {
   dark: { ok: "#4cc283", run: "#6ea2ff", review: "#e0b453", fix: "#f08a62", block: "#ff7a70", wait: "#8b97a6" },
@@ -104,6 +39,7 @@ var TASK_STATE_TONE = {
   pending: "wait",
   skipped: "wait"
 };
+var FINISHED_STATES = ["done", "skipped"];
 var AGENT_STATE_TONE = {
   running: "run",
   near: "ok",
@@ -177,6 +113,71 @@ var TIME_FIXTURES = [
   { kind: "span", ms: 65 * 6e4, text: "1h 05m" }
 ];
 
+// ../../packages/model/src/stats.ts
+function parseDayStats(value) {
+  if (!isRecord(value)) return null;
+  const shipped = num(value, "shipped");
+  const failed = num(value, "failed");
+  const agentMs = num(value, "agentMs");
+  const fastestMs = num(value, "fastestMs");
+  if (shipped === void 0 || failed === void 0 || agentMs === void 0) return null;
+  return fastestMs === void 0 ? { shipped, failed, agentMs } : { shipped, failed, agentMs, fastestMs };
+}
+function parseDays(value) {
+  const days = {};
+  if (!isRecord(value)) return days;
+  for (const [key, entry] of Object.entries(value)) {
+    const day = parseDayStats(entry);
+    if (day !== null) days[key] = day;
+  }
+  return days;
+}
+function dayKey(ms) {
+  const d = new Date(ms);
+  return `${String(d.getFullYear())}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function previousDay(key) {
+  const [y, m, d] = key.split("-").map(Number);
+  return dayKey(new Date(y ?? 1970, (m ?? 1) - 1, (d ?? 1) - 1, 12).getTime());
+}
+function isWeekend(key) {
+  const [y, m, d] = key.split("-").map(Number);
+  const weekday = new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1, 12).getDay();
+  return weekday === 0 || weekday === 6;
+}
+function streak(days, today, mode) {
+  const counts = (key2) => !(mode === "workdays" && isWeekend(key2));
+  const shipped = (key2) => (days[key2]?.shipped ?? 0) > 0;
+  let key = today;
+  if (!shipped(key) || !counts(key)) key = previousDay(key);
+  let n = 0;
+  for (let i = 0; i < 4e3; i++) {
+    if (counts(key)) {
+      if (!shipped(key)) break;
+      n += 1;
+    }
+    key = previousDay(key);
+  }
+  return n;
+}
+function badgeStats(state, days, nowMs, mode) {
+  const todayKey = dayKey(nowMs);
+  const isToday = state.today.day === todayKey;
+  const live = isToday ? state.today : { shipped: 0, failed: 0, agentMs: 0 };
+  const merged = { ...days, [todayKey]: live };
+  const ended = live.shipped + live.failed;
+  return {
+    shipped: live.shipped,
+    successPercent: ended === 0 ? null : Math.round(live.shipped / ended * 100),
+    streak: streak(merged, todayKey, mode),
+    ...live.fastestMs === void 0 ? {} : { fastestMs: live.fastestMs },
+    agentMs: live.agentMs
+  };
+}
+
+// ../../packages/model/src/activity.ts
+var TOOL_KINDS = ["reading", "editing", "commands", "delegating", "web", "other"];
+
 // ../../packages/model/src/timeline.ts
 var MAX_RUNS = 2e3;
 var MS_PER_MINUTE = 6e4;
@@ -201,7 +202,7 @@ var ITEM_STATUS = new Map([
   ["in_progress", "running"],
   ["completed", "done"]
 ]);
-var isFinished = (state) => state === "done" || state === "skipped";
+var isFinished = (state) => FINISHED_STATES.some((s) => s === state);
 function taskCounts(list) {
   return { done: list.filter((row) => isFinished(row.state)).length, total: list.length };
 }

@@ -1,7 +1,7 @@
 // Pure mapping from a Herd page message to the documents the claude.ai task page template reads.
 import {
-  ANSWER_MAX, deriveState, groupActivity, sessionActivity, splitSubject, taskActivity, taskEnd,
-  type ActivityLevels, type Agent, type AgentState, type AskAnswer, type AskSpec, type PageServerMessage, type SessionTask, type TaskState,
+  AGENT_STATE_LABEL, ANSWER_MAX, deriveState, groupActivity, sessionActivity, splitSubject, taskActivity, taskEnd,
+  type ActivityLevels, type Agent, type AskAnswer, type AskSpec, type PageServerMessage, type SessionTask, type TaskState,
 } from '@herd/model';
 
 /** A bar chart of tool calls: one level (0 to 1) per bar, oldest first, over the span `from` to `to` (ISO). No `to`: the span ends now. */
@@ -71,15 +71,6 @@ export interface MetaDoc {
   readonly groups?: readonly GroupDoc[];
 }
 
-const STATE_LABEL: Readonly<Record<AgentState, string>> = {
-  running: 'Running',
-  near: 'Near done',
-  'needs-you': 'Needs you',
-  quiet: 'Quiet',
-  idle: 'Idle · waiting for your prompt',
-  shipped: 'Shipped',
-  failed: 'Failed',
-};
 
 const DEFAULT_GROUP = 'Tasks';
 const APPROVE = 'Approve';
@@ -162,7 +153,7 @@ export function metaDoc(message: PageServerMessage): MetaDoc {
   const session = message.session;
   if (session === null) return { title: '', subtitle: 'This session is no longer tracked.' };
   const state = deriveState(session, message.nowMs, undefined, message.live);
-  const subtitle = `${session.repo.name} · ${session.place.name} · ${STATE_LABEL[state]}`;
+  const subtitle = `${session.repo.name} · ${session.place.name} · ${AGENT_STATE_LABEL[state]}`;
   const groups = groupDocs(session, message.nowMs);
   return {
     title: session.name,

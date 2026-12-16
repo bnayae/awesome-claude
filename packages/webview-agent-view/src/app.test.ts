@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { AGENT_STATE_GLYPH, EMPTY_HERD, formatClock, type Agent, type ChromeInfo, type HerdState, type MinuteDetail, type SessionTask, type Timeline } from '@herd/model';
+import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, EMPTY_HERD, formatClock, type Agent, type ChromeInfo, type HerdState, type MinuteDetail, type SessionTask, type Timeline } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { AgentView, motion } from './app.js';
 import type { HostMessage, ViewMessage } from './messages.js';
@@ -403,6 +403,34 @@ describe('hover descriptions', () => {
     for (const sel of ['.ico', '.mono, .av', '[data-act=menu]', '[data-act=pin]', '[data-act=archive]']) {
       expect(q(`.rib[data-id="a"] ${sel}`)?.getAttribute('title') ?? '', sel).not.toBe('');
     }
+  });
+
+  test('the state icon says the token label and its explanation', async () => {
+    await show(stateMsg(herd([agent('a'), agent('w', { question: 'Allow?' })])));
+    expect(q('.rib[data-id="a"] .ico')?.getAttribute('title')).toBe(AGENT_STATE_LABEL.running);
+    expect(q('.rib[data-id="w"] .ico')?.getAttribute('title')).toBe(`${AGENT_STATE_LABEL['needs-you']}: ${AGENT_STATE_HINT['needs-you']}`);
+  });
+});
+
+describe('expanded card charts', () => {
+  test('a session card has one activity chart: no sparkline and no done chip next to the state bar', async () => {
+    const start = Math.floor((NOW - 60_000) / 60_000);
+    const c = agent('c', { activity: [0, 2, 1], taskList: [{ id: '1', state: 'done', since: NOW, doneAt: NOW, reviewRounds: 0 }, { id: '2', state: 'running', since: NOW, reviewRounds: 0 }], tasks: { done: 1, total: 2 }, timeline: { working: [[start, start]], waiting: [], detail: [{ minute: start, kinds: { editing: 1 }, agents: 0 }] } });
+    await show(stateMsg(herd([c])), { type: 'ui', ui: { grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: ['c'], collapsedRepos: [] } });
+    expect(qa('.rib[data-id="c"] .achart.full')).toHaveLength(1);
+    expect(qa('.rib[data-id="c"] .spark')).toHaveLength(0);
+    expect(qa('.rib[data-id="c"] .pb')).toHaveLength(0);
+    expect(qa('.rib[data-id="c"] .sbar')).toHaveLength(1);
+  });
+
+  test('a chat session sparkline (no card body) follows the chart tokens: worked bars by level, idle seconds as the idle tick', async () => {
+    await show(stateMsg(herd([agent('s', { activity: [0, 4, 2] })])), { type: 'ui', ui: { grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: ['s'], collapsedRepos: [] } });
+    const bars = qa('.spark i');
+    expect(bars.map((b) => b.className)).toEqual(['idle', '', '']);
+    expect(bars.map((b) => (b instanceof HTMLElement ? b.style.height : ''))).toEqual(['', '100%', '50%']);
+    expect(STYLES).toMatch(/\.spark \{[^}]*gap:var\(--gap\)/);
+    expect(STYLES).toMatch(/\.spark i \{[^}]*width:var\(--bar\)[^}]*min-height:var\(--bar-min\)[^}]*background:var\(--run\)/);
+    expect(STYLES).toMatch(/\.spark i\.idle \{[^}]*height:var\(--bar-idle\)[^}]*background:var\(--idle\)/);
   });
 });
 

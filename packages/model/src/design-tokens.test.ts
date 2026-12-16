@@ -3,6 +3,8 @@ import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
   AGENT_STATE_GLYPH,
+  AGENT_STATE_HINT,
+  AGENT_STATE_LABEL,
   AGENT_STATE_TONE,
   barSizeText,
   CHART,
@@ -22,9 +24,11 @@ import {
   PALETTE,
   TASK_STATE_LABEL,
   TASK_STATE_ORDER,
+  FINISHED_STATES,
   TASK_STATE_TONE,
   TIME_FIXTURES,
 } from './design-tokens.js';
+import { isFinished, TASK_STATES } from './task-list.js';
 import { barMinutesFor } from './timeline.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
@@ -40,6 +44,20 @@ describe('design tokens hold the spec section 10 values', () => {
   test('task states: tones and labels', () => {
     expect(TASK_STATE_TONE).toEqual({ done: 'ok', running: 'run', review: 'review', fixing: 'fix', blocked: 'block', failed: 'block', pending: 'wait', skipped: 'wait' });
     expect(TASK_STATE_LABEL).toEqual({ done: 'Done', running: 'Running', review: 'In review', fixing: 'Fixing', blocked: 'Blocked', failed: 'Failed', pending: 'Pending', skipped: 'Skipped' });
+  });
+
+  test('session states: labels and the explanations the sidebar tooltip adds', () => {
+    expect(AGENT_STATE_LABEL).toEqual({ running: 'Running', near: 'Near done', 'needs-you': 'Needs you', quiet: 'Quiet', idle: 'Idle', shipped: 'Shipped', failed: 'Failed' });
+    expect(AGENT_STATE_HINT).toEqual({
+      near: '75%+ of its tasks', 'needs-you': 'Claude waits for your answer', quiet: 'no step for a while',
+      idle: 'turn ended, waiting for your prompt', shipped: 'finished successfully', failed: 'error, or stopped by you',
+    });
+  });
+
+  test('finished task states: done and skipped, the one rule every surface counts by', () => {
+    expect(FINISHED_STATES).toEqual(['done', 'skipped']);
+    expect(TASK_STATES.filter(isFinished)).toEqual([...FINISHED_STATES]);
+    expect(pageTokenScript()).toContain(`const FINISHED = ${JSON.stringify(FINISHED_STATES)};`);
   });
 
   test('session states: tones', () => {

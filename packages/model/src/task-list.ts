@@ -1,3 +1,4 @@
+import { FINISHED_STATES } from './design-tokens.js';
 import { isRecord, str, type JsonRecord } from './guards.js';
 import { addMinute, MAX_RUNS, minuteOf, type MinuteRun } from './timeline.js';
 
@@ -104,8 +105,8 @@ export type TaskChange =
   | { readonly kind: 'items'; readonly items: readonly TaskItem[] };
 
 const NATIVE_STATE: Readonly<Record<NativeStatus, TaskState>> = { pending: 'pending', in_progress: 'running', completed: 'done' };
-/** `done` and `skipped` end a task for good: they count as finished. */
-export const isFinished = (state: TaskState): boolean => state === 'done' || state === 'skipped';
+/** `done` and `skipped` end a task for good: they count as finished (`FINISHED_STATES`, the rule of every surface). */
+export const isFinished = (state: TaskState): boolean => FINISHED_STATES.some((s) => s === state);
 const ENDED: readonly TaskState[] = ['done', 'skipped', 'failed'];
 const ACTIVE: readonly TaskState[] = ['running', 'review', 'fixing', 'blocked'];
 const TODO_ID = /^todo-\d+$/;

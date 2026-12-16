@@ -42,6 +42,9 @@ export const TASK_STATE_LABEL = {
   skipped: 'Skipped',
 } as const satisfies Readonly<Record<TaskState, string>>;
 
+/** `done` and `skipped` end a task for good: every surface counts them as finished (`N of M done`). */
+export const FINISHED_STATES = ['done', 'skipped'] as const satisfies readonly TaskState[];
+
 /** Review (amber) always means "needs you or under review". */
 export const AGENT_STATE_TONE = {
   running: 'run',
@@ -52,6 +55,27 @@ export const AGENT_STATE_TONE = {
   shipped: 'ok',
   failed: 'block',
 } as const satisfies Readonly<Record<AgentState, Tone>>;
+
+/** How a session state reads: the page subtitle and the head of the sidebar tooltip. */
+export const AGENT_STATE_LABEL = {
+  running: 'Running',
+  near: 'Near done',
+  'needs-you': 'Needs you',
+  quiet: 'Quiet',
+  idle: 'Idle',
+  shipped: 'Shipped',
+  failed: 'Failed',
+} as const satisfies Readonly<Record<AgentState, string>>;
+
+/** What a session state means, after its label in the sidebar tooltip (`Idle: turn ended, ...`). Running needs none. */
+export const AGENT_STATE_HINT = {
+  near: '75%+ of its tasks',
+  'needs-you': 'Claude waits for your answer',
+  quiet: 'no step for a while',
+  idle: 'turn ended, waiting for your prompt',
+  shipped: 'finished successfully',
+  failed: 'error, or stopped by you',
+} as const satisfies Readonly<Partial<Record<AgentState, string>>>;
 
 /** The glyph that marks a session state. */
 export const AGENT_STATE_GLYPH = {
@@ -202,11 +226,12 @@ export function pageTokenCss(): string {
   ].join('\n');
 }
 
-/** The page's generated script block: state order, labels, colour variables, chart sizes, chart texts and the time formatters. */
+/** The page's generated script block: state order, finished states, labels, colour variables, chart sizes, chart texts and the time formatters. */
 export function pageTokenScript(): string {
   const vars = Object.fromEntries(Object.entries(TASK_STATE_TONE).map(([state, tone]) => [state, `--${tone}`]));
   return [
     `const ORDER = ${JSON.stringify(TASK_STATE_ORDER)};`,
+    `const FINISHED = ${JSON.stringify(FINISHED_STATES)};`,
     `const LABEL = ${JSON.stringify(TASK_STATE_LABEL)};`,
     `const VAR = ${JSON.stringify(vars)};`,
     `const CHART = ${JSON.stringify({ taskBars: CHART.taskBars, sessionBars: CHART.sessionBars })};`,

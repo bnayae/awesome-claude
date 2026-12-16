@@ -48,14 +48,14 @@ export function stateBar(counts: Readonly<Record<TaskState, number>>, total: num
 /** Most agent dots drawn above one bar. More show a `+`. */
 const MAX_DOTS = 3;
 
-/** `12:04–12:06 · busy · waiting on you · 3 subagents`: the bar's time, whether it worked, and its marks. */
+/** `12:04 – 12:06 · busy · waiting on you · 3 subagents`: the bar's time, whether it worked, and its marks (`CHART_TEXT` range and join). */
 export function barTitle(minute: number, barMinutes: number, level: number, mark: BarMarks | undefined, nowMs: number): string {
-  const range = `${formatClock(minute * MIN, nowMs)}–${formatClock((minute + barMinutes) * MIN, nowMs)}`;
+  const range = `${formatClock(minute * MIN, nowMs)}${CHART_TEXT.range}${formatClock((minute + barMinutes) * MIN, nowMs)}`;
   const busy = level > 0 ? ['busy'] : [];
   const waiting = mark?.waiting === true ? ['waiting on you'] : [];
   const status = busy.length + waiting.length === 0 ? ['idle'] : [];
   const agents = mark !== undefined && mark.agents > 0 ? [plural(mark.agents, 'subagent')] : [];
-  return [range, ...busy, ...waiting, ...status, ...agents].join(' · ');
+  return [range, ...busy, ...waiting, ...status, ...agents].join(CHART_TEXT.join);
 }
 
 /** Options for `activityChart`. */
@@ -213,8 +213,8 @@ export const AGENT_STATE_STYLES = Object.entries(AGENT_STATE_TONE)
  */
 export const CARD_STYLES = `
 :root { ${toneVars(PALETTE.dark)} --on-tone:${ON_TONE.dark}; --idle: var(--line); ${chartCssVars()}
-  --now-step:${INK.nowStep}; --now-line:${INK.nowLine}; --badge-label:${INK.badgeLabel}; --badge-count:${INK.badgeCount}; --on-badge:${INK.onBadge}; }
-body.vscode-light { ${toneVars(PALETTE.light)} --on-tone:${ON_TONE.light}; }
+  --now-step:${INK.nowStep}; --now-line:${INK.nowLine}; --badge-label:${INK.badgeLabel}; --badge-count:${INK.badgeCount}; --on-badge:${INK.onBadge}; --bs-dark:0%; --bf-dark:0%; }
+body.vscode-light { ${toneVars(PALETTE.light)} --on-tone:${ON_TONE.light}; --bs-dark:10%; --bf-dark:0%; }
 ${TASK_STATE_ORDER.map((s) => `.hcard .st-${s} { color:var(--${TASK_STATE_TONE[s]}); }`).join('\n')}
 .hcard .ol { display:flex; align-items:center; gap:6px; min-width:0; margin-top:3px; }
 .hcard .sbar { display:flex; flex:1; min-width:80px; height:8px; border-radius:4px; overflow:hidden; background:color-mix(in srgb, var(--dim) 60%, transparent); }

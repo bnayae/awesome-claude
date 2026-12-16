@@ -72,7 +72,7 @@ describe('badge card', () => {
     click('.badge');
     await view.updateComplete;
     click('[data-act=copy-badge]');
-    expect(sent).toContainEqual({ type: 'copy', text: '![agents](https://img.shields.io/badge/agents-12%20shipped%20%C2%B7%2092%25-d97757)' });
+    expect(sent).toContainEqual({ type: 'copy', text: '![agents](https://img.shields.io/badge/agents-12%20shipped%20%C2%B7%2092%25-4cc283)' });
   });
 
   test('add-on stat rows show', async () => {

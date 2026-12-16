@@ -136,6 +136,38 @@ describe('tasks', () => {
     expect(byId('liveText').textContent).toBe('Live');
   });
 
+  test('done and skipped both count as finished, as on the band, the pane and the sidebar', () => {
+    herd.receive(page({ session: agent({ taskList: [
+      task('1', { subject: 'G · a', state: 'done' }), task('2', { subject: 'G · b', state: 'skipped' }), task('3', { subject: 'G · c', state: 'running' }),
+    ] }) }));
+    expect(byId('count').textContent).toBe('2 of 3 tasks done');
+    expect(document.querySelector('#groups section h2 .gcount')?.textContent).toBe('2 of 3 done');
+  });
+
+  test('an empty task list clears the rows, the count and the meter', () => {
+    herd.receive(page({ session: agent({ taskList: [task('1', { state: 'running' })] }) }));
+    expect(document.querySelectorAll('#groups tbody tr')).toHaveLength(1);
+    herd.receive(page({ session: agent({ taskList: [] }) }));
+    expect(document.querySelectorAll('#groups tbody tr')).toHaveLength(0);
+    expect(byId('count').textContent).toBe('');
+    expect(byId('meter').children).toHaveLength(0);
+    expect(byId('legend').children).toHaveLength(0);
+  });
+
+  test('a fold button keeps the keyboard focus when the page draws again', () => {
+    const session = agent({ taskList: [task('1', { subject: 'G · a', state: 'done' }), task('2', { subject: 'G · b', state: 'running' })] });
+    herd.receive(page({ session }));
+    byId('collapseDone').click();
+    const fold = (): HTMLElement | null => document.querySelector('#groups .done-fold button');
+    fold()?.focus();
+    expect(document.activeElement).toBe(fold());
+    // A new summary changes meta/page, so the page draws the groups again.
+    herd.receive(page({ session: { ...session, task: 'Now this' } }));
+    expect(byId('summary').textContent).toBe('Now this');
+    expect(fold()).not.toBeNull();
+    expect(document.activeElement).toBe(fold());
+  });
+
   test('a failed task shows a Failed pill', () => {
     herd.receive(page({ session: agent({ taskList: [task('1', { state: 'failed' })] }) }));
     const pill = document.querySelector('#groups .pill');
