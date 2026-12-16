@@ -7,7 +7,7 @@ New:
 - Activity charts on the task page: task, group and session charts. Bar height is the number of tool calls. Every bar is 6 px wide.
 - New script `scripts/tasks.mjs`: any session can report tasks (id, title, group, status, note) without a native task tool. Every session learns this at SessionStart. After a service restart the service asks for the list again (the history file never stores typed text).
 - Every session card shows a summary line: the first lines of the newest prompt, then a Haiku summary when the prompt is long (`HERD_SUMMARY=off` skips Haiku).
-- Chart window: the session chart shows only the newest `maxBars x 5` minutes of work, and a bar is never longer than 5 minutes. The chart title names the charted time.
+- Chart window: the session chart shows at most the newest 4 hours (48 bars of 5 minutes), and a bar is never longer than 5 minutes. The chart title names the charted time.
 - Band and `/herd` pane task cells are drawn as `■`, coloured by task state, and all cells have one size.
 - Takeover: a newer plugin or extension replaces an older running Herd service on its own. You no longer stop the old service by hand. The takeover never sends `/shutdown` to a port that does not answer like Herd. The SessionStart note is bounded by one 3 s deadline.
 - `PROTOCOL_VERSION` stays 3.
@@ -22,7 +22,7 @@ Breaking:
 - `@herd/herd-service`: `ensureService` has a fifth parameter `ownVersion` (default `HERD_PLUGIN_VERSION`). It may now shut down an older running service. Callers that must keep an old service alive must not call it with a newer version.
 - The task page of the local service is now `monitor.html`, fed by a `db` adapter. The old lit page API of the private package `packages/webview-session-page` (the `SessionPage` element and `Connection` type) is gone. Use the `db` adapter and the template instead.
 - Sidebar: the "Create claude.ai page" row and the webview view message `page-request` are removed. The page link shows only when the session has a claude.ai link.
-- The running service is now replaced on update, so you do not need POST `/shutdown`. A service older than 1.6.0 does not do this: stop a 1.5.0 or older service once (POST `/shutdown`) so the 1.6.0 service starts.
+- The running service is now replaced on update. The plugin replaces an older service at the next session start, and the extension replaces it when it starts. This works for any older service, 1.5.0 included.
 
 ## Herd 1.5.0 (extension) and Claude plugin 1.5.0
 
