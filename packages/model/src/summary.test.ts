@@ -21,13 +21,43 @@ const task = (id: string, state: SessionTask['state'], doneAt?: number): Session
 });
 
 describe('sessionSummary', () => {
-  it('a smaller maxBars gives longer bars (default 48 is unchanged)', () => {
+  it('a smaller maxBars charts a shorter, recent window of 5 minute bars (default 48 is unchanged)', () => {
     const a = agent({ startedAt: T0, timeline: { working: [[1_000, 1_200]], waiting: [] } });
     const now = T0 + 200 * MIN;
     expect(sessionSummary(a, [], now)?.barMinutes).toBe(5);
     const capped = sessionSummary(a, [], now, 34);
-    expect(capped?.barMinutes).toBe(10);
+    expect(capped?.barMinutes).toBe(5);
     expect(capped?.bars.length).toBeLessThanOrEqual(34);
+    expect(capped?.endMinute).toBe(1_200);
+  });
+
+  describe('a long session charts its recent work', () => {
+    const HOUR = 60 * MIN;
+    const long = (over: Partial<Agent> = {}): Agent =>
+      agent({ timeline: { working: [[1_000 + 14 * 60 - 10, 1_000 + 14 * 60]], waiting: [[1_000 + 5, 1_000 + 64]] }, ...over });
+    const now = T0 + 14 * HOUR;
+
+    it('shows the newest 4 hours in 5 minute bars', () => {
+      const s = sessionSummary(long(), [], now);
+      const bars = s?.bars ?? [];
+      expect(bars.length).toBeLessThanOrEqual(48);
+      expect(s?.barMinutes).toBe(5);
+      expect((bars[1]?.minute ?? 0) - (bars[0]?.minute ?? 0)).toBe(5);
+      expect(s?.endMinute).toBe(1_000 + 14 * 60);
+      expect(s?.endMinute ?? 0).toBeLessThan((bars[bars.length - 1]?.minute ?? 0) + 5);
+      expect(bars.slice(-2).some((b) => b.working > 0)).toBe(true);
+    });
+
+    it('the waited KPI keeps the whole session', () => {
+      expect(sessionSummary(long(), [], now)?.kpis.waitedMs).toBe(60 * MIN);
+    });
+
+    it('an ended session charts the 4 hours before endedAt, not before now', () => {
+      const s = sessionSummary(long({ endedAt: T0 + 14 * HOUR }), [], T0 + 40 * HOUR);
+      expect(s?.endMinute).toBe(1_000 + 14 * 60);
+      expect(s?.bars[0]?.minute ?? 0).toBeGreaterThanOrEqual(1_000 + 14 * 60 - 240);
+      expect(s?.bars.slice(-2).some((b) => b.working > 0)).toBe(true);
+    });
   });
 
   it('is null with no taskList and no timeline', () => {
@@ -108,14 +138,14 @@ describe('bar fit', () => {
     expect(s?.bars).toHaveLength(25);
     expect(s?.bars[0]?.minute).toBe(720);
   });
-  it('48 h session: 48 bars of 30, last contains now', () => {
+  it('48 h session: the newest 48 bars of 5, last contains now', () => {
     const now = T0 + 48 * 60 * MIN;
     const s = sessionSummary(agent({ timeline: { working: [], waiting: [] } }), [], now);
-    expect(s?.barMinutes).toBe(30);
+    expect(s?.barMinutes).toBe(5);
     expect(s?.bars).toHaveLength(48);
     const last = s?.bars[47];
     const nowMin = Math.floor(now / MIN);
-    expect(last !== undefined && last.minute <= nowMin && nowMin <= last.minute + 29).toBe(true);
+    expect(last !== undefined && last.minute <= nowMin && nowMin <= last.minute + 4).toBe(true);
   });
 });
 

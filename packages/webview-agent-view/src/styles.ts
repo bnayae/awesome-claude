@@ -179,6 +179,7 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .toast .tt { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 /* Session card: needs-you pill on the head, then the sub line (repo · place · % done); the place truncates first. */
 .pill { flex:none; font-size:10.5px; line-height:15px; padding:0 6px; border-radius:8px; color:var(--amber); background:#4a3510; white-space:nowrap; }
+.task { font-size:11px; color:var(--dim); padding-left:24px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-line; }
 .sub { display:flex; min-width:0; font-size:11px; color:var(--dim); white-space:pre; padding-left:24px; }
 .sub > span { flex:none; }
 .sub > .sw { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }

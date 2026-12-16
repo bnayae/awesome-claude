@@ -508,6 +508,47 @@ describe('session card', () => {
   });
 });
 
+describe('summary line', () => {
+  const T = 100 * 3_600_000;
+  const TEXT = 'Fix the login bug\nand add a test';
+  const withTask = (over: Partial<Agent> = {}): Agent => agent('c', { startedAt: T - 60_000, lastStepAt: T - 1_000, task: TEXT, ...over });
+  const noTask: Agent = agent('c', { startedAt: T - 60_000, lastStepAt: T - 1_000 });
+  const at = (a: Agent[]): HostMessage => stateMsg(herd(a), { nowMs: T });
+  const done: SessionTask = { id: '1', subject: 'One', state: 'done', since: T - 9_000, reviewRounds: 0, doneAt: T - 5_000 };
+
+  test('shows under the head line with the full text as title, card closed', async () => {
+    await show(at([withTask()]));
+    const el = q('.rib[data-id="c"] .task');
+    expect(el?.textContent).toBe(TEXT);
+    expect(el?.getAttribute('title')).toBe(TEXT);
+    expect(q('.rib[data-id="c"] .l1')?.nextElementSibling).toBe(el);
+    expect(q('.rib[data-id="c"] .det')).toBeNull();
+  });
+
+  test.each([
+    ['tasks', { taskList: [done] }],
+    ['subagents', {}],
+    ['neither', {}],
+  ])('shows for a session with %s', async (name, over) => {
+    const sub = agent('c/x', { kind: 'subagent', sessionId: 'c', startedAt: T - 60_000, lastStepAt: T - 1_000 });
+    await show(at(name === 'subagents' ? [withTask(over), sub] : [withTask(over)]));
+    expect(text('.rib[data-id="c"] .task')).toBe('Fix the login bug and add a test');
+  });
+
+  test('is text, never HTML', async () => {
+    await show(at([withTask({ task: '<img src=x onerror=alert(1)>' })]));
+    expect(q('.rib[data-id="c"] .task img')).toBeNull();
+    expect(q('.rib[data-id="c"] .task')?.textContent).toBe('<img src=x onerror=alert(1)>');
+  });
+
+  test('a session without a task has none, and a subagent row never has one', async () => {
+    const sub = agent('c/x', { kind: 'subagent', sessionId: 'c', startedAt: T - 60_000, lastStepAt: T - 1_000, task: 'sub work' });
+    await show(at([noTask, sub]));
+    expect(q('.rib[data-id="c"] .task')).toBeNull();
+    expect(q('.rib[data-id="c/x"] .task')).toBeNull();
+  });
+});
+
 describe('claude.ai page row', () => {
   const URL_OK = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17';
   const expanded = (a: Agent, over: Partial<Extract<HostMessage, { type: 'state' }>> = {}): Promise<void> =>

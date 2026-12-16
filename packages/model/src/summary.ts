@@ -217,7 +217,7 @@ function groupTasks(list: readonly SessionTask[]): { name?: string; tasks: Sessi
   return groups;
 }
 
-/** `maxBars` caps the session chart's bars (default 48); a smaller cap makes each bar longer. */
+/** The session chart shows the newest `maxBars` 5-minute bars (default 48: 4 hours). The KPIs keep the whole session. */
 export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs: number, maxBars: number = MAX_BARS): SessionSummary | null {
   const { taskList, timeline } = agent;
   if (taskList === undefined && timeline === undefined) return null;
@@ -233,7 +233,8 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
   const durationMs = Math.max(0, endMs - agent.startedAt);
   const startMin = minuteOf(agent.startedAt);
   const endMin = Math.max(startMin, minuteOf(endMs));
-  const size = barMinutesFor((endMin - startMin + 1) * MS_PER_MINUTE, maxBars);
+  const chartStart = Math.max(startMin, endMin - maxBars * 5 + 1);
+  const size = barMinutesFor((endMin - chartStart + 1) * MS_PER_MINUTE, maxBars);
 
   const openWait: readonly MinuteRun[] =
     agent.waitingSince !== undefined && agent.endedAt === undefined ? [[minuteOf(agent.waitingSince), endMin]] : [];
@@ -242,7 +243,7 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
   const waitedMinutes = waiting.reduce((sum, [a, b]) => sum + (b - a + 1), 0);
 
   const cost = estimateCost(agent.model, agent.tokens);
-  const bars = buildBars(working, waiting, timeline?.detail ?? [], startMin, endMin, size, maxBars);
+  const bars = buildBars(working, waiting, timeline?.detail ?? [], chartStart, endMin, size, maxBars);
   const groups = groupTasks(list).map((g): TaskGroup => ({
     ...(g.name === undefined ? {} : { name: g.name }),
     tasks: g.tasks,

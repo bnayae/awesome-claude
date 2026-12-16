@@ -495,7 +495,7 @@ export class AgentView extends LitElement {
     const open = this.ui.expanded.includes(id) || r.pinned;
     const summary = this.summaryOf(r);
     const needsYou = (r.agent.question !== undefined || r.agent.ask !== undefined);
-    // A session with no tasks stays one line (spec anti-goal): its mini chart moves onto the head line.
+    // The summary line is the owner's exception to the one-line card (2026-12-16). A session with no tasks has no sub line: its mini chart sits on the head line.
     const hasTasks = summary !== null && summary.total > 0;
     return html`<div class="rib s-${r.state} hcard ${this.focusId === id ? 'focus' : ''}" data-id=${id}>
       <div class="l1" @click=${() => { this.focusId = id; this.setUi({ ...this.ui, expanded: this.toggle(this.ui.expanded, id) }); }}>
@@ -504,6 +504,7 @@ export class AgentView extends LitElement {
         <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${r.now}>${r.now}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}${summary !== null && !hasTasks ? activityChart(summary, 'mini') : nothing}<span class="el">${r.elapsed}</span>
         ${this.rowActions(r)}
       </div>
+      ${r.agent.kind === 'session' && r.agent.task !== undefined ? html`<div class="task" title=${r.agent.task}>${r.agent.task}</div>` : nothing}
       ${hasTasks ? html`${this.subLine(r, summary)}${this.oneLine(summary)}` : nothing}
       ${this.menuId === id ? this.menu(r) : nothing}
       ${r.state === 'needs-you' && !open ? html`<div class="acts">${this.answerButtons(r)}</div>` : nothing} ${open ? this.details(r, summary) : nothing}
