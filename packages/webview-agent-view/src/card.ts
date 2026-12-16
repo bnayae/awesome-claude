@@ -99,7 +99,8 @@ export function activityChart(chart: ActivityLevels | undefined, variant: 'mini'
   const startMin = Math.floor(chart.fromMs / MIN) + skip * chart.barMinutes;
   const levels = chart.bars.slice(skip);
   const shownMarks = marks?.slice(skip);
-  const dots = shownMarks?.some((m) => m.agents > 0) === true;
+  // A session chart always keeps the dot band, so its bars keep one scale when the first subagent starts.
+  const dots = shownMarks !== undefined;
   const start = formatClock(chart.fromMs, nowMs);
   const end = chart.toMs === undefined ? 'now' : formatClock(chart.toMs, nowMs);
   const size = `1 bar = ${String(chart.barMinutes)} min`;

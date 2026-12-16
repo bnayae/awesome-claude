@@ -125,6 +125,12 @@ describe('activityChart', () => {
     expect(third?.getAttribute('title')).toBe('09:02–09:03 · idle');
   });
 
+  test('a session chart keeps its dot band even with no subagent, so its bar scale does not jump', () => {
+    render(activityChart(levels([1, 0]), 'full', { nowMs: NOW_MS, marks: [{ waiting: false, agents: 0 }, { waiting: false, agents: 0 }] }), host);
+    expect(el('.achart').classList.contains('dots')).toBe(true);
+    expect(q('.ad')).toBeNull();
+  });
+
   test('a chart without marks draws no dots and no amber mark', () => {
     render(activityChart(levels([1, 0]), 'full', { nowMs: NOW_MS }), host);
     expect(q('.ad')).toBeNull();
