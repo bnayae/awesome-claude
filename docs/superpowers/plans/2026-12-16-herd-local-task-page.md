@@ -341,6 +341,46 @@ happy-dom does not enforce the content policy, load fonts, or order scripts. Thi
 
 - [ ] **Step 1:** Start the built service: `HERD_HOME=<scratchpad>/herd-accept HERD_SUMMARY=off node claude-plugins/herd/bin/herd-service.cjs` in the background. Read `service.json` from that folder.
 - [ ] **Step 2:** Post a `SessionStart` and a `UserPromptSubmit` hook event for session `accept-1` to `/hook`, then `/tasks` with 10 tasks in 3 groups (one `done`, one `running`, one `blocked` with a note, one `failed`), with the token header.
+- [ ] **Step 2b (Task 13):** Post `PreToolUse` hook events (tool `Read`) for `accept-1` in three different clock minutes: 1 call, then 6 calls, then 3 calls. Wait for the minute to change between the sets.
 - [ ] **Step 3:** Get the page URL from `GET /snapshot` (`pages['accept-1']`). Run Chrome headless (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new --enable-logging=stderr --virtual-time-budget=4000`) twice: once with `--dump-dom`, once with `--screenshot=<scratchpad>/herd-accept/page.png --window-size=1312,900`.
-- [ ] **Step 4: Expected:** the DOM holds `1</b> of 10 tasks done`, the three group headings, a `Failed` pill, the summary paragraph, and `Live` in `#liveText`. Chrome's stderr holds no `Refused to` line (a content policy block) and no `Uncaught`. The screenshot shows IBM Plex (compare a glyph row by eye with the owner's claude.ai screenshot) and the same layout.
+- [ ] **Step 4: Expected:** the DOM holds `1</b> of 10 tasks done`, the three group headings, a `Failed` pill, the summary paragraph, and `Live` in `#liveText`. Chrome's stderr holds no `Refused to` line (a content policy block) and no `Uncaught`. The screenshot shows IBM Plex (compare a glyph row by eye with the owner's claude.ai screenshot) and the same layout. For Task 13: the DOM holds a `class="act"` element in the header, in a group heading and in the running task's row; that row's bars have at least 2 different `height` values; stderr holds no `Refused to apply inline style`.
 - [ ] **Step 5:** Stop that service with `POST /shutdown`. Show the screenshot path to the owner.
+
+### Task 13: Page: activity charts (run after Task 8 and before Task 9)
+
+Added on 2026-12-16 at the owner's request. Spec: section 3b and goal 9.
+
+**Files:**
+- Create: `packages/model/src/activity-chart.ts`, `packages/model/src/activity-chart.test.ts`
+- Modify: `packages/model/src/index.ts` (export), `packages/model/src/summary.ts` (only to export a helper the new file needs), `packages/webview-session-page/src/documents.ts` and its caller in `db.ts`, `claude-plugins/herd/skills/monitor/assets/monitor.html`, `claude-plugins/herd/skills/monitor/SKILL.md` (data contract rows only; the file has a 150-line test limit)
+- Test: `packages/model/src/activity-chart.test.ts`, `packages/webview-session-page/src/documents.test.ts`, `packages/webview-session-page/src/template.test.ts`
+
+**Interfaces:**
+- Consumes: `Timeline.detail` (`MinuteDetail.kinds`), `SessionTask.startedAt` / `endedAt`, `Agent.startedAt` / `endedAt`, `barMinutesFor`, `splitSubject`, `TaskDoc`, `MetaDoc`.
+- Produces, in `@herd/model`:
+  - `interface ActivityLevels { readonly bars: readonly number[]; readonly barMinutes: 1 | 2 | 5 | 10 | 15 | 30; readonly fromMs: number; readonly toMs?: number }`
+  - `taskActivity(task: SessionTask, session: Agent, nowMs: number): ActivityLevels | undefined`
+  - `groupActivity(tasks: readonly SessionTask[], session: Agent, nowMs: number): ActivityLevels | undefined`
+  - `sessionActivity(session: Agent, nowMs: number): ActivityLevels | undefined`
+- Produces, in `documents.ts`:
+  - `interface ActivityDoc { readonly bars: readonly number[]; readonly barMinutes: number; readonly from: string; readonly to?: string }`
+  - `TaskDoc.activity?: ActivityDoc`; `MetaDoc.activity?: ActivityDoc`; `MetaDoc.groups?: readonly { readonly name: string; readonly activity: ActivityDoc }[]`
+  - `taskDocs(session: Agent | null, nowMs: number): TaskDoc[]`. A group's `name` equals the `group` of its task documents (`"Tasks"` for tasks without a group).
+
+- [ ] **Step 1: Write failing `activity-chart.test.ts` cases** (minutes are epoch minutes; build `detail` by hand):
+  - a task open for 30 minutes; minutes 0 to 9 have 1 call each, 10 to 19 have 6 each, 20 to 29 have 3 each: `barMinutes === 2`, 15 bars, `bars[0] === 0.17`, `bars[5] === 1`, `bars[14] === 0.5`, `new Set(bars).size >= 3`, no `toMs`.
+  - a minute with a detail entry and empty `kinds` counts as 1 call; a bar without detail is `0`; every level has at most 2 decimals.
+  - one worked minute in a 1-minute span gives `bars` equal to `[1]`.
+  - a task without `startedAt` and without work gives `undefined`; a started task whose span has no detail gives `undefined`.
+  - an ended task has `toMs === task.endedAt`.
+  - a task in state `review` over minutes with detail still gets levels above 0 (the chart does not use `task.work`).
+  - a 20-hour task: at most 24 bars, `barMinutes === 30`, the newest bars are kept, `fromMs` is the first kept bar's start.
+  - a group of two tasks: the span runs from the earlier start to the later end; no `toMs` while one task is open.
+  - a 14-hour session with work in its last 10 minutes: at most 48 bars, `barMinutes === 5`, the last bar holds the newest work; an ended session ends at `endedAt`; a 30-minute session gives 1-minute bars.
+- [ ] **Step 2: Write failing `documents.test.ts` cases**: a started task with detail gets `activity` with ISO `from` and no `to`; a pending task has no `activity` key; `metaDoc` carries `activity` and one `groups` entry per group that has a chart, with the same names as the task documents; a session without `timeline` gives no `activity` and no `groups` keys; two messages in the same minute with no new work give deep-equal documents.
+- [ ] **Step 3: Write failing `template.test.ts` cases** with the real template and the adapter: a session with busy and light minutes shows `.act` in the header, in the group heading and in the task's row; the row's `.act i` elements have at least 2 different `style.height` values; a bar at level 0 has the class `idle`; a session without a timeline shows no `.act`; a chart update keeps a group that the viewer opened under "Collapse done tasks" open; a task whose `activity.bars` is a string, or holds 49 values, shows no chart; the template source holds no `style="` attribute.
+- [ ] **Step 4: Run** `pnpm vitest run packages/model packages/webview-session-page`. Expected: FAIL.
+- [ ] **Step 5: Implement the model.** A bar's calls are the sum, over its minutes with detail, of `max(1, sum of kinds)`. A level is `Math.round(calls / maxCalls * 100) / 100`. Task and group charts: bar size `barMinutesFor(span, 24)`, at most the newest 24 bars. Session chart: start at `Math.max(startMin, endMin - 48 * 5 + 1)`, bar size `barMinutesFor(span, 48)`. Leave `taskBars`, `groupBars` and `sessionSummary` as they are.
+- [ ] **Step 6: Implement the documents and the template.** Template: one function builds a chart element (`<span class="act" role="img">` with one `<i>` per bar); heights with `el.style.height` (a level above 0 draws at least 15% high; level 0 gets the class `idle`); `title` and `aria-label` read like `11:00 – now · 1 bar = 2 min`. The `meta/page` listener keeps the session chart and the group charts and draws the rows again. Styles go in the template's one `<style>` block. Add the optional fields to the two data contract rows of `SKILL.md` with the words "Herd fills it on the local page".
+- [ ] **Step 7: Run** the tests of step 4 plus `pnpm vitest run claude-plugins/herd-tests packages/herd-service`, then `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm check:mod`. Expected: PASS, and `git status` shows the regenerated bundle only.
+- [ ] **Step 8: Commit** `feat(herd-page): activity charts on the task page`.

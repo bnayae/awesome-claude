@@ -22,13 +22,13 @@ The owner's words: "I want to click on monitor and see exactly what I'm seeing i
 6. **Every session says what it does.** A 2-line summary of the user's newest prompt sits at the root of the session, with or without tasks, on the page and on the sidebar card. Each new prompt replaces it on both.
 7. **The sidebar activity chart shows recent work**, not a 14-hour span squeezed flat.
 8. **A newer plugin or extension replaces an older running service.**
+9. **The page shows real activity.** A small bar chart sits in the page header, on each group heading and on each started task. A bar's height follows the number of tool calls in its minutes, so busy and light stretches look different. *Owner's request, 2026-12-16.*
 
 ## Non-goals
 
 - No change to the sidebar card layout beyond goals 6 and 7 and the removed row (see "What goes").
 - No change to page access: the ticket, the cookie, the Host and Origin checks stay as they are.
 - No change to how Claude publishes the claude.ai copy when the user asks for it in the chat (the skill's "Only when asked" section). The template stays valid there: every new field below is optional.
-- No activity chart on the page. *Claude's call:* the template has none, and "exactly the same" wins. Charts stay on the sidebar card.
 - No transcript reading. The owner picked explicit reports (option A) over a Haiku guess from the transcript (option B).
 
 ## Anti-goals
@@ -72,9 +72,9 @@ It keeps the socket to `ws://<host>/m/<sid>/ws` (retry every 1 s, as today) and 
 
 | Document | From |
 |---|---|
-| `tasks/<id>` | each `SessionTask`: `id`; `title` and `group` from `splitSubject(subject)` (no group: `"Tasks"`); `status` = state; `note`; `order` = list index; `updatedAt` = ISO of `since` |
+| `tasks/<id>` | each `SessionTask`: `id`; `title` and `group` from `splitSubject(subject)` (no group: `"Tasks"`); `status` = state; `note`; `order` = list index; `updatedAt` = ISO of `since`; `activity?` (section 3b) |
 | `asks/current` | the open Herd ask, or the session's waiting question, or `{open:false}` (below) |
-| `meta/page` | `{ title: session name, subtitle: "<repo> · <place> · <state label>", summary?: session.task }` |
+| `meta/page` | `{ title: session name, subtitle: "<repo> · <place> · <state label>", summary?: session.task, activity?, groups? }` (the last two: section 3b) |
 
 Socket down for 10 s or more, or the session no longer tracked: the adapter calls the tasks `error` callback with `{code: "herd-offline"}`; the template then shows "Live updates stopped (herd-offline). Reload to reconnect." A restarted service has a new port, so a reload cannot help: the adapter also sets the subtitle to "Herd restarted or stopped. Open the monitor again from Herd." while offline. The adapter passes a document to its listener only when that document changed, so a push for another session never wipes a reply the user is typing. It keeps retrying and calls `next` again when the socket is back.
 
@@ -98,6 +98,30 @@ A session that waits on a permission prompt or a notification (`session.question
 - `meta/page.title` replaces the `<h1>` text and the base of the tab title. `meta/page.summary` shows as one muted paragraph under the header; hidden when absent.
 
 The skill's data contract table gains these fields. Existing claude.ai pages keep working: they never set them.
+
+### 3b. Activity charts on the page
+
+*Owner's request, 2026-12-16. It replaces the earlier non-goal "no activity chart on the page", which was Claude's call.*
+
+The old page drew a task's chart from the share of worked minutes in each bar. With short bars that share is 0 or 1, so every worked bar had the same height. The new chart measures tool calls.
+
+**Data.** An activity chart is `{ bars: number[], barMinutes: number, from: string, to?: string }`:
+
+- `bars`: one level per bar, 0 to 1, two decimals, oldest first. A level is the bar's tool calls divided by the most calls in any bar of the same chart. A worked minute with no tool call counts as one call. A bar with no work is 0.
+- `barMinutes`: 1, 2, 5, 10, 15 or 30.
+- `from`, `to`: ISO times of the charted span. No `to` means the span is still open and ends now.
+
+The calls come from the session's `timeline.detail`. It already counts, per minute, the tool calls of the session and of its subagents. Monitor upkeep calls are not counted, as today. The chart covers every minute of the span, in any task state, so review time shows too.
+
+| Chart | Where in the documents | Span | Bars |
+|---|---|---|---|
+| task | `tasks/<id>.activity` | the task's start to its end, or to now while it is open | at most 24, the newest; none for a task that never started or a span without work |
+| group | `meta/page.groups[]` = `{name, activity}` | the earliest task start to the latest task end in the group | at most 24, the newest |
+| session | `meta/page.activity` | the newest 4 hours at most, ending now or at the session's end | at most 48, never longer than 5 minutes each |
+
+Every field is optional. A page without them (every claude.ai page today) shows no chart. A chart changes at most once a minute.
+
+**Template.** A chart is a row of thin bars in one accent colour, like the sidebar's chart. A bar at level 0 is a low grey tick. Places: after the title in a task's "What" cell, after the count in a group heading, and beside the progress meter in the header. The tooltip reads like `11:00 – now · 1 bar = 2 min`. The script sets each height with `element.style.height`, never with a `style` attribute: the content policy blocks inline style attributes. A chart update does not change which groups are folded. Bad chart data (not an array, more than 48 bars, a value that is not a number) draws no chart.
 
 ### 4. Tasks from every session
 
