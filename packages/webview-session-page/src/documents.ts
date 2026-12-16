@@ -1,6 +1,6 @@
 // Pure mapping from a Herd page message to the documents the claude.ai task page template reads.
 import {
-  AGENT_STATE_LABEL, ANSWER_MAX, deriveState, groupActivity, sessionActivity, splitSubject, taskActivity, taskEnd,
+  AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, deriveState, groupActivity, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd,
   type ActivityLevels, type Agent, type AskAnswer, type AskSpec, type PageServerMessage, type SessionTask, type TaskState,
 } from '@herd/model';
 
@@ -85,29 +85,32 @@ function activityDoc(levels: ActivityLevels | undefined): { activity: ActivityDo
 
 const groupOf = (t: SessionTask): string => splitSubject(t.subject ?? `Task ${t.id}`).group ?? DEFAULT_GROUP;
 
-/** The task rows. Charts change at most once a minute: they depend on `nowMs` only through its minute. */
-export function taskDocs(session: Agent | null, nowMs: number): TaskDoc[] {
+/**
+ * The task rows. Charts change at most once a minute: they depend on `nowMs` only through its minute. `live` is the
+ * page message's: an open task of an idle session (turn ended, process alive) has no end.
+ */
+export function taskDocs(session: Agent | null, nowMs: number, live = false): TaskDoc[] {
   if (session === null) return [];
   return (session.taskList ?? []).map((t, order) => {
     const { title } = splitSubject(t.subject ?? `Task ${t.id}`);
     return {
       id: t.id, title, group: groupOf(t), status: t.state, note: t.note ?? '', order, updatedAt: new Date(t.since).toISOString(),
-      ...activityDoc(taskActivity(t, session, nowMs)),
-      ...taskTimes(t, session.endedAt),
+      ...activityDoc(taskActivity(t, session, nowMs, live)),
+      ...taskTimes(t, sessionEnd(session, live)),
     };
   });
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/** A started task's start, and its end once it ended (or the session ended). Nothing for a task that never started. */
+/** A started task's start, and its end once it ended (or the session really ended). Nothing for a task that never started. */
 function taskTimes(t: SessionTask, sessionEndedAt: number | undefined): { startedAt?: string; endedAt?: string } {
   if (t.startedAt === undefined) return {};
   const end = taskEnd(t, sessionEndedAt);
   return { startedAt: iso(t.startedAt), ...(end === undefined ? {} : { endedAt: iso(end) }) };
 }
 
-/** The earliest start of the started tasks, and their latest end once every one of them ended (or the session ended). */
+/** The earliest start of the started tasks, and their latest end once every one of them ended (or the session really ended). */
 function groupTimes(tasks: readonly SessionTask[], sessionEndedAt: number | undefined): { startedAt?: string; endedAt?: string } {
   const started = tasks.flatMap((t) => (t.startedAt === undefined ? [] : [{ start: t.startedAt, end: taskEnd(t, sessionEndedAt) }]));
   if (started.length === 0) return {};
@@ -119,12 +122,12 @@ function groupTimes(tasks: readonly SessionTask[], sessionEndedAt: number | unde
 }
 
 /** One entry per group, in order of first appearance, for the groups with a started task or a chart. */
-function groupDocs(session: Agent, nowMs: number): GroupDoc[] {
+function groupDocs(session: Agent, nowMs: number, live: boolean): GroupDoc[] {
   const byName = new Map<string, SessionTask[]>();
   for (const t of session.taskList ?? []) byName.set(groupOf(t), [...(byName.get(groupOf(t)) ?? []), t]);
   return [...byName].flatMap(([name, tasks]) => {
-    const chart = activityDoc(groupActivity(tasks, session, nowMs));
-    const times = groupTimes(tasks, session.endedAt);
+    const chart = activityDoc(groupActivity(tasks, session, nowMs, live));
+    const times = groupTimes(tasks, sessionEnd(session, live));
     return 'activity' in chart || times.startedAt !== undefined ? [{ name, ...chart, ...times }] : [];
   });
 }
@@ -153,8 +156,9 @@ export function metaDoc(message: PageServerMessage): MetaDoc {
   const session = message.session;
   if (session === null) return { title: '', subtitle: 'This session is no longer tracked.' };
   const state = deriveState(session, message.nowMs, undefined, message.live);
-  const subtitle = `${session.repo.name} · ${session.place.name} · ${AGENT_STATE_LABEL[state]}`;
-  const groups = groupDocs(session, message.nowMs);
+  const note = state === 'idle' ? ` · ${AGENT_STATE_PAGE_NOTE.idle}` : '';
+  const subtitle = `${session.repo.name} · ${session.place.name} · ${AGENT_STATE_LABEL[state]}${note}`;
+  const groups = groupDocs(session, message.nowMs, message.live);
   return {
     title: session.name,
     subtitle,

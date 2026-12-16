@@ -2,6 +2,7 @@
 import { TOOL_KINDS } from './activity.js';
 import type { Agent } from './agent.js';
 import { CHART, TERMINAL_CHART, type BarMinutes, type Tone } from './design-tokens.js';
+import { sessionEnd } from './state.js';
 import { taskSpan } from './summary.js';
 import type { SessionTask } from './task-list.js';
 import { barMinutesFor, MS_PER_MINUTE, minuteOf, type MinuteDetail, type MinuteRun } from './timeline.js';
@@ -57,22 +58,26 @@ const endMinuteOf = (session: Agent, nowMs: number): number => minuteOf(session.
 
 /**
  * When a started task's span ends: its own end, or the session's end while the task is still open in a session that
- * ended. Undefined while both are open (the span ends now) and for a task that never started.
+ * really ended (`sessionEnd`, not an idle turn end). Undefined while both are open (the span ends now) and for a task
+ * that never started.
  */
 export function taskEnd(task: SessionTask, sessionEndedAt: number | undefined): number | undefined {
   if (task.startedAt === undefined) return undefined;
   return task.endedAt ?? sessionEndedAt;
 }
 
-/** The task's calls from its start to its end, or to now while it is open. Undefined for a task that never started or a span without work. */
-export function taskActivity(task: SessionTask, session: Agent, nowMs: number): ActivityLevels | undefined {
+/**
+ * The task's calls from its start to its end, or to now while it is open. Undefined for a task that never started or a
+ * span without work. `processAlive` as in `deriveState`: an open task of an idle session has no end.
+ */
+export function taskActivity(task: SessionTask, session: Agent, nowMs: number, processAlive = false): ActivityLevels | undefined {
   const span = taskSpan(task, endMinuteOf(session, nowMs));
   if (span === undefined) return undefined;
-  return levels(session.timeline?.detail ?? [], span, TASK_MAX_BARS, taskEnd(task, session.endedAt));
+  return levels(session.timeline?.detail ?? [], span, TASK_MAX_BARS, taskEnd(task, sessionEnd(session, processAlive)));
 }
 
 /** The group's calls from its earliest task start to its latest task end, or to now while a task is open. */
-export function groupActivity(tasks: readonly SessionTask[], session: Agent, nowMs: number): ActivityLevels | undefined {
+export function groupActivity(tasks: readonly SessionTask[], session: Agent, nowMs: number, processAlive = false): ActivityLevels | undefined {
   const endMin = endMinuteOf(session, nowMs);
   const started = tasks.flatMap((task) => {
     const span = taskSpan(task, endMin);
@@ -81,7 +86,7 @@ export function groupActivity(tasks: readonly SessionTask[], session: Agent, now
   if (started.length === 0) return undefined;
   const span: MinuteRun = [Math.min(...started.map(({ span: [a] }) => a)), Math.max(...started.map(({ span: [, b] }) => b))];
   const ends = started.flatMap(({ task }) => {
-    const end = taskEnd(task, session.endedAt);
+    const end = taskEnd(task, sessionEnd(session, processAlive));
     return end === undefined ? [] : [end];
   });
   const toMs = ends.length === started.length ? Math.max(...ends) : undefined;

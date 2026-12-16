@@ -80,6 +80,13 @@ describe('taskActivity', () => {
     expect(taskActivity(task(), s, at(50))?.toMs).toBe(at(10));
   });
 
+  it('an open task in an idle session (turn ended, process alive) has no end: it reads now', () => {
+    const s = session(calls(0, 9, 1), { endedAt: at(10) });
+    expect(taskActivity(task(), s, at(50), true)?.toMs).toBeUndefined();
+    expect(groupActivity([task()], s, at(50), true)?.toMs).toBeUndefined();
+    expect(groupActivity([task()], s, at(50), false)?.toMs).toBe(at(10));
+  });
+
   it('a task in review still shows the work in its span', () => {
     const a = taskActivity(task({ state: 'review', work: [] }), session(calls(0, 4, 2)), at(4));
     expect(a?.bars.every((level) => level > 0)).toBe(true);

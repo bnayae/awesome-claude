@@ -1,4 +1,4 @@
-import { AGENT_STATE_LABEL, ANSWER_MAX, type AskSpec, type MinuteDetail, type SessionTask } from '@herd/model';
+import { ANSWER_MAX, type AskSpec, type MinuteDetail, type SessionTask } from '@herd/model';
 import { describe, expect, test } from 'vitest';
 import { answerFor, askDoc, metaDoc, taskDocs } from './documents.js';
 import { agent, NOW, page } from './fixtures.js';
@@ -135,13 +135,28 @@ describe('times', () => {
     expect(meta.groups?.[0]).not.toHaveProperty('endedAt');
   });
 
-  test('an open task in an ended session ends at the session end: the task, its chart and its group', () => {
+  test('an open task in an ended session (process gone) ends at the session end: the task, its chart and its group', () => {
     const session = { ...timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]), endedAt: at(11, 40) };
-    const [doc] = taskDocs(session, at(12, 30));
+    const [doc] = taskDocs(session, at(12, 30), false);
     expect(doc?.endedAt).toBe(iso(at(11, 40)));
     expect(doc?.activity?.to).toBe(iso(at(11, 40)));
-    const meta = metaDoc(page({ session, nowMs: at(12, 30) }));
+    const meta = metaDoc(page({ session, nowMs: at(12, 30), live: false }));
     expect(meta.groups?.[0]).toMatchObject({ startedAt: iso(at(11, 27)), endedAt: iso(at(11, 40)) });
+  });
+
+  test('an open task in an idle session (turn ended, process alive) has no end: the task, its chart and its group read now', () => {
+    const session = { ...timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]), endedAt: at(11, 40) };
+    const [doc] = taskDocs(session, at(12, 30), true);
+    expect(doc?.endedAt).toBeUndefined();
+    expect(doc?.activity?.to).toBeUndefined();
+    const meta = metaDoc(page({ session, nowMs: at(12, 30), live: true }));
+    expect(meta.groups?.[0]).toEqual(expect.objectContaining({ startedAt: iso(at(11, 27)) }));
+    expect(meta.groups?.[0]?.endedAt).toBeUndefined();
+  });
+
+  test('a closed session (SessionEnd) ends its open tasks even while its process lives', () => {
+    const session = { ...timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]), endedAt: at(11, 40), closedAt: at(11, 41) };
+    expect(taskDocs(session, at(12, 30), true)[0]?.endedAt).toBe(iso(at(11, 40)));
   });
 
   test('a group of pending tasks has no entry; a started group without work has times and no chart', () => {
@@ -199,7 +214,7 @@ describe('metaDoc', () => {
 
   test('the state label follows deriveState', () => {
     expect(metaDoc(page({ session: agent({ question: 'Allow?' }) })).subtitle).toBe('api · main · Needs you');
-    expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: true })).subtitle).toBe(`api · main · ${AGENT_STATE_LABEL.idle}`);
+    expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: true })).subtitle).toBe('api · main · Idle · waiting for your prompt');
     expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: false })).subtitle).toBe('api · main · Shipped');
   });
 

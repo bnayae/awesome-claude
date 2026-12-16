@@ -22,3 +22,12 @@ export function deriveState(agent: Agent, now: number, settings: StateSettings =
   if (tasks !== undefined && tasks.total > 0 && tasks.done / tasks.total >= settings.nearDoneRatio) return 'near';
   return 'running';
 }
+
+/**
+ * When the session really ended: its `endedAt` once it failed, was closed (SessionEnd) or its process is gone.
+ * Undefined while it runs, and while it is idle (turn ended, process alive): `endedAt` is set at every turn end
+ * and cleared on the next prompt, so an idle session's open work still runs to now.
+ */
+export function sessionEnd(agent: Agent, processAlive: boolean): number | undefined {
+  return agent.endedAt !== undefined && deriveState(agent, agent.endedAt, DEFAULT_STATE_SETTINGS, processAlive) !== 'idle' ? agent.endedAt : undefined;
+}

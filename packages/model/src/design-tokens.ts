@@ -77,6 +77,11 @@ export const AGENT_STATE_HINT = {
   failed: 'error, or stopped by you',
 } as const satisfies Readonly<Partial<Record<AgentState, string>>>;
 
+/** What the task page subtitle adds after a state label (`Idle · waiting for your prompt`). */
+export const AGENT_STATE_PAGE_NOTE = {
+  idle: 'waiting for your prompt',
+} as const satisfies Readonly<Partial<Record<AgentState, string>>>;
+
 /** The glyph that marks a session state. */
 export const AGENT_STATE_GLYPH = {
   running: '✻',

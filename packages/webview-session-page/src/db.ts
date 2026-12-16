@@ -187,7 +187,7 @@ export function createDb(transport: Transport): HerdDb {
         return;
       }
       failure = undefined;
-      tasks.set(taskDocs(next.session, next.nowMs));
+      tasks.set(taskDocs(next.session, next.nowMs, next.live));
     },
     offline() {
       fail('herd-offline');

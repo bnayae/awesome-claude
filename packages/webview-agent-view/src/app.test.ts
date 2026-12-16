@@ -607,6 +607,19 @@ describe('session card', () => {
     expect(qa('.rib[data-id="c"] .trow[data-task="6"] .achart.task .times span').map((e) => e.textContent)).toEqual([clock(first * MIN), clock((first + 10) * MIN)]);
   });
 
+  test('an open task reads now while its session is idle, and stops at the session end once the process is gone', async () => {
+    const first = minute(T) - 20;
+    const t = row('7', 'running', { startedAt: first * MIN });
+    // The turn ended 2 s ago: an idle card stays; a shipped one still lingers, so both draw their task rows.
+    const endedAt = T - 2_000;
+    const c = card({ taskList: [t], timeline: worked(first, first + 20), endedAt });
+    const times = (): (string | null)[] => qa('.rib[data-id="c"] .trow[data-task="7"] .achart.task .times span').map((e) => e.textContent);
+    await show(at(herd([], { history: [c], pids: { c: 4242 } })), expand('c'));
+    expect(times()).toEqual([clock(first * MIN), 'now']);
+    await show(at(herd([], { history: [c] })), expand('c'));
+    expect(times()).toEqual([clock(first * MIN), clock(endedAt)]);
+  });
+
   test('the summary line sits right after the head line, above every chart and bar, closed and expanded', async () => {
     const c = card({ task: 'Fix the login bug' });
     for (const ui of [expand(), expand('c')]) {
