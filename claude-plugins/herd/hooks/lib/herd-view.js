@@ -1453,6 +1453,7 @@ function sessionSummary(agent, subagents, nowMs, maxBars = MAX_BARS2) {
     barMinutes: size,
     endMinute: endMin,
     durationMs,
+    chartMs: chartStart === startMin ? durationMs : (endMin - chartStart + 1) * MS_PER_MINUTE,
     kpis: {
       waitedMs: waitedMinutes * MS_PER_MINUTE,
       subagents: subagents.length,

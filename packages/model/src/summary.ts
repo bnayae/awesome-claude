@@ -45,6 +45,8 @@ export interface SessionSummary {
   /** The last minute of the session's axis (inclusive). The last bar may end here, before a full bar. */
   readonly endMinute: number;
   readonly durationMs: number;
+  /** The time the chart covers: the whole session, or the newest part of a long one. */
+  readonly chartMs: number;
   readonly kpis: {
     readonly waitedMs: number;
     readonly subagents: number;
@@ -261,6 +263,7 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
     barMinutes: size,
     endMinute: endMin,
     durationMs,
+    chartMs: chartStart === startMin ? durationMs : (endMin - chartStart + 1) * MS_PER_MINUTE,
     kpis: {
       waitedMs: waitedMinutes * MS_PER_MINUTE,
       subagents: subagents.length,

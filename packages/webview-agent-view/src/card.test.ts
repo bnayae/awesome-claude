@@ -29,7 +29,7 @@ const counts = (over: Partial<Record<TaskState, number>>): Record<TaskState, num
 const mkBar = (minute: number, working: number, waiting: number): Bar => ({ minute, working, waiting, kinds: {}, agents: 0, detail: false });
 const idle: Bar = mkBar(0, 0, 0);
 function summary(over: Partial<SessionSummary> = {}): SessionSummary {
-  return { counts: counts({}), total: 0, done: 0, pct: 0, tasks: [], groups: [], bars: [idle], barMinutes: 1, endMinute: 0, durationMs: MIN, kpis: { waitedMs: 0, subagents: 0 }, ...over };
+  return { counts: counts({}), total: 0, done: 0, pct: 0, tasks: [], groups: [], bars: [idle], barMinutes: 1, endMinute: 0, durationMs: MIN, chartMs: MIN, kpis: { waitedMs: 0, subagents: 0 }, ...over };
 }
 const task = (id: string, state: TaskState, over: Partial<SessionTask> = {}): SessionTask => ({ id, subject: `Task ${id}: work`, state, since: NOW - 9 * MIN, reviewRounds: 0, ...over });
 
@@ -59,13 +59,22 @@ describe('stateBar', () => {
 describe('activityChart', () => {
   // 20 bars of 5 minutes: 17 fully working, 3 idle; 20 minutes waited over 3h 23m.
   const bars: Bar[] = Array.from({ length: 20 }, (_, i) => mkBar(i * 5, i < 17 ? 1 : 0, 0));
-  const s = summary({ bars, barMinutes: 5, durationMs: (3 * 60 + 23) * MIN, kpis: { waitedMs: 20 * MIN, subagents: 0 } });
+  const s = summary({ bars, barMinutes: 5, durationMs: (3 * 60 + 23) * MIN, chartMs: (3 * 60 + 23) * MIN, kpis: { waitedMs: 20 * MIN, subagents: 0 } });
 
   test('says what the chart shows', () => {
     render(activityChart(s, 'full'), host);
     const chart = el('.achart');
     expect(chart.getAttribute('role')).toBe('img');
     expect(chart.getAttribute('aria-label')).toBe('Activity over 3 hours 23 minutes: 85% working, 20 minutes waiting for you');
+  });
+
+  test('a session longer than the chart names the charted time, not the session', () => {
+    const long = summary({ bars, barMinutes: 5, durationMs: 14 * 60 * MIN, chartMs: 4 * 60 * MIN, kpis: { waitedMs: 20 * MIN, subagents: 0 } });
+    render(activityChart(long, 'full'), host);
+    expect(el('.achart').getAttribute('aria-label')).toBe('Activity over 4 hours: 85% working, 20 minutes waiting for you (whole session)');
+    expect(text('.achart .axis')).toBe('4h 00m ago · 1 bar = 5 min · now');
+    render(activityChart(long, 'summary'), host);
+    expect(el('.achart.summary').getAttribute('title')).toBe('4h 00m ago – now · 1 bar = 5 min');
   });
 
   test('full chart: every bar and the axis', () => {

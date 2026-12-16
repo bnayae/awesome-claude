@@ -50,6 +50,8 @@ describe('sessionSummary', () => {
 
     it('the waited KPI keeps the whole session', () => {
       expect(sessionSummary(long(), [], now)?.kpis.waitedMs).toBe(60 * MIN);
+      expect(sessionSummary(long(), [], now)?.chartMs).toBe(240 * MIN);
+      expect(sessionSummary(long(), [], now)?.durationMs).toBe(14 * HOUR);
     });
 
     it('an ended session charts the 4 hours before endedAt, not before now', () => {
@@ -175,7 +177,7 @@ describe('formatTokens', () => {
 describe('text form', () => {
   const base = (over: Partial<SessionSummary['kpis']> = {}, extra: Partial<SessionSummary> = {}): SessionSummary => ({
     counts: { done: 5, skipped: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 5 },
-    total: 10, done: 5, pct: 50, tasks: [], groups: [], bars: [], barMinutes: 1, endMinute: 0, durationMs: 0,
+    total: 10, done: 5, pct: 50, tasks: [], groups: [], bars: [], barMinutes: 1, endMinute: 0, durationMs: 0, chartMs: 0,
     kpis: { waitedMs: 20 * MIN, subagents: 1, ...over }, ...extra,
   });
 

@@ -509,6 +509,12 @@ describe('session card', () => {
 });
 
 describe('summary line', () => {
+  test('the .task style is scoped: a task chart (class "achart task") is not styled by it', () => {
+    const rules = [...STYLES.matchAll(/(^|\n)([^{}\n]*\.task\b[^{}\n]*)\{/g)].map((m) => (m[2] ?? '').trim());
+    expect(rules).toContain('.rib > .task');
+    for (const selector of rules) expect(selector).toMatch(/^\.rib > \.task$|\.achart\.task|\.trow|\.hcard/);
+  });
+
   const T = 100 * 3_600_000;
   const TEXT = 'Fix the login bug\nand add a test';
   const withTask = (over: Partial<Agent> = {}): Agent => agent('c', { startedAt: T - 60_000, lastStepAt: T - 1_000, task: TEXT, ...over });

@@ -148,12 +148,12 @@ export function activityChart(s: SessionSummary, variant: 'mini' | 'full' | 'sum
   const dots = variant !== 'task' && (opts.dots ?? true);
   const working = all.length === 0 ? 0 : Math.round((all.reduce((sum, b) => sum + b.working, 0) / all.length) * 100);
   const label = opts.bars === undefined && opts.label === undefined
-    ? `Activity over ${minutesLong(s.durationMs)}: ${String(working)}% working, ${minutesLong(s.kpis.waitedMs)} waiting for you`
+    ? `Activity over ${minutesLong(s.chartMs)}: ${String(working)}% working, ${minutesLong(s.kpis.waitedMs)} waiting for you${s.chartMs < s.durationMs ? ' (whole session)' : ''}`
     : `${opts.label ?? 'Task'} activity: ${String(working)}% working`;
-  return html`<div class="achart ${variant}${dots ? ' dots' : ''}" role="img" aria-label=${label} title=${variant === 'summary' ? `${formatElapsed(s.durationMs)} ago – now · 1 bar = ${String(s.barMinutes)} min` : nothing}>
+  return html`<div class="achart ${variant}${dots ? ' dots' : ''}" role="img" aria-label=${label} title=${variant === 'summary' ? `${formatElapsed(s.chartMs)} ago – now · 1 bar = ${String(s.barMinutes)} min` : nothing}>
     <div class="bars">${bars.map((b) => barSlot(b, barMinutes, dots))}</div>
     ${variant === 'task' && opts.times !== undefined ? html`<div class="times"><span>${clockOf(opts.times.startedAt)}</span><span>${opts.times.endedAt === undefined ? 'now' : clockOf(opts.times.endedAt)}</span></div>` : nothing}
-    ${variant === 'full' ? html`<div class="axis"><span>${formatElapsed(s.durationMs)} ago</span><span> · 1 bar = ${s.barMinutes} min · </span><span>now</span></div>` : nothing}
+    ${variant === 'full' ? html`<div class="axis"><span>${formatElapsed(s.chartMs)} ago</span><span> · 1 bar = ${s.barMinutes} min · </span><span>now</span></div>` : nothing}
   </div>`;
 }
 
