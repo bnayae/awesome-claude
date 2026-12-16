@@ -4,11 +4,11 @@
 
 New:
 - The Herd page is now the claude.ai task page, served by the local service (`monitor.html`) with embedded fonts. It shows the task list, groups, notes and the open question, and you can answer a question on it. Nothing leaves your machine.
-- Activity charts on the task page: task, group and session charts. Bar height is the number of tool calls. Every bar is 6 px wide.
+- Activity charts on the task page: task, group and session charts. Bar height is the number of tool calls.
 - Task page charts have thin bars of one width: 3 px with a 1 px gap. The page's session chart covers the whole session in up to 60 bars. A bar covers up to 30 minutes.
 - New script `scripts/tasks.mjs`: any session can report tasks (id, title, group, status, note) without a native task tool. Every session learns this at SessionStart. After a service restart the service asks for the list again (the history file never stores typed text).
 - Every session card shows a summary line: the first lines of the newest prompt, then a Haiku summary when the prompt is long (`HERD_SUMMARY=off` skips Haiku).
-- Chart window: the session chart shows at most the newest 4 hours (48 bars of 5 minutes), and a bar is never longer than 5 minutes. The chart title names the charted time.
+- Sidebar chart window: the session chart on a sidebar card shows at most the newest 4 hours (48 bars of 5 minutes). A bar is never longer than 5 minutes. The chart title names the charted time. The task page's session chart covers the whole session (see above).
 - Band and `/herd` pane task cells are drawn as `■`, coloured by task state, and all cells have one size.
 - Takeover: a newer plugin or extension replaces an older running Herd service on its own. You no longer stop the old service by hand. The takeover never sends `/shutdown` to a port that does not answer like Herd. The SessionStart note is bounded by one 3 s deadline.
 - `PROTOCOL_VERSION` stays 3.

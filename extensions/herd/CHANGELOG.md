@@ -3,7 +3,7 @@
 ## 1.6.0
 
 - The Herd page is the claude.ai task page, served locally, with activity charts (bar height is tool calls). The "Create claude.ai page" row is gone from the sidebar; the claude.ai link shows when the session has one.
-- Every session card shows a summary line (the newest prompt). The session chart shows the newest work only.
+- Every session card shows a summary line (the newest prompt). The session chart on a sidebar card shows the newest work only.
 - Task page charts have thin bars of one width: 3 px with a 1 px gap. The page's session chart covers the whole session in up to 60 bars. A bar covers up to 30 minutes.
 - Task cells in the band and the `/herd` pane are `■` coloured by state.
 - A newer extension or plugin replaces an older running Herd service by itself. The extension replaces an older service when it starts, and the plugin does it at the next session start. This works for any older service, 1.5.0 included.
