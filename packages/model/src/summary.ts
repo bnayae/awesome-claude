@@ -1,6 +1,6 @@
 import type { Agent } from './agent.js';
 import { estimateCost } from './price.js';
-import { formatSpan } from './design-tokens.js';
+import { formatAgo, formatSpan } from './design-tokens.js';
 import { isFinished, splitSubject, taskCounts, type SessionTask, type TaskState } from './task-list.js';
 import { MS_PER_MINUTE, minuteOf, type MinuteRun } from './timeline.js';
 
@@ -138,6 +138,6 @@ export function kpiLine(s: SessionSummary, nowMs: number): string {
     plural(kpis.subagents, 'subagent'),
     ...(kpis.tokens === undefined ? [] : [`${formatTokens(kpis.tokens).replace(' ', '')} tok`]),
     ...(kpis.commits === undefined ? [] : [plural(kpis.commits, 'commit')]),
-    ...(kpis.lastDoneAt === undefined ? [] : [`last done ${formatSpan(nowMs - kpis.lastDoneAt)} ago`]),
+    ...(kpis.lastDoneAt === undefined ? [] : [`last done ${formatAgo(nowMs - kpis.lastDoneAt)}`]),
   ].join(' · ');
 }

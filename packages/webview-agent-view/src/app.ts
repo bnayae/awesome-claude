@@ -1,4 +1,4 @@
-import { AGENT_STATE_GLYPH, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatElapsed, formatSince, headLineNow, isMonitorUrl, sessionActivity, sessionMarks, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { AGENT_STATE_GLYPH, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, headLineNow, isMonitorUrl, sessionActivity, sessionMarks, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
@@ -437,7 +437,7 @@ export class AgentView extends LitElement {
   /** An archived row keeps the state it was in (dimmed), so the list still says how each one ended. */
   private archivedRow(r: RibbonModel): TemplateResult {
     const entry = this.archived[r.agent.sessionId];
-    const when = entry === undefined ? '' : `${ARCHIVE.past} ${formatSince(this.nowMs - entry.at)} ago`;
+    const when = entry === undefined ? '' : `${ARCHIVE.past} ${formatAgo(this.nowMs - entry.at)}`;
     return html`<div class="rib cl" data-id=${r.agent.id}>
       <div class="l1">
         ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
@@ -688,7 +688,7 @@ export class AgentView extends LitElement {
             if (!this.doneOpen.delete(sessionId)) this.doneOpen.add(sessionId);
             redraw();
           },
-        }, (t) => taskActivity(t, a, this.nowMs))}`;
+        }, (t) => taskActivity(t, a, this.nowMs), a.endedAt)}`;
   }
 
   private roll(n: number): TemplateResult {

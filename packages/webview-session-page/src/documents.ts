@@ -1,6 +1,6 @@
 // Pure mapping from a Herd page message to the documents the claude.ai task page template reads.
 import {
-  ANSWER_MAX, deriveState, groupActivity, sessionActivity, splitSubject, taskActivity,
+  ANSWER_MAX, deriveState, groupActivity, sessionActivity, splitSubject, taskActivity, taskEnd,
   type ActivityLevels, type Agent, type AgentState, type AskAnswer, type AskSpec, type PageServerMessage, type SessionTask, type TaskState,
 } from '@herd/model';
 
@@ -102,22 +102,23 @@ export function taskDocs(session: Agent | null, nowMs: number): TaskDoc[] {
     return {
       id: t.id, title, group: groupOf(t), status: t.state, note: t.note ?? '', order, updatedAt: new Date(t.since).toISOString(),
       ...activityDoc(taskActivity(t, session, nowMs)),
-      ...taskTimes(t),
+      ...taskTimes(t, session.endedAt),
     };
   });
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/** A started task's start, and its end once it ended. Nothing for a task that never started. */
-function taskTimes(t: SessionTask): { startedAt?: string; endedAt?: string } {
+/** A started task's start, and its end once it ended (or the session ended). Nothing for a task that never started. */
+function taskTimes(t: SessionTask, sessionEndedAt: number | undefined): { startedAt?: string; endedAt?: string } {
   if (t.startedAt === undefined) return {};
-  return { startedAt: iso(t.startedAt), ...(t.endedAt === undefined ? {} : { endedAt: iso(t.endedAt) }) };
+  const end = taskEnd(t, sessionEndedAt);
+  return { startedAt: iso(t.startedAt), ...(end === undefined ? {} : { endedAt: iso(end) }) };
 }
 
-/** The earliest start of the started tasks, and their latest end once every one of them ended. */
-function groupTimes(tasks: readonly SessionTask[]): { startedAt?: string; endedAt?: string } {
-  const started = tasks.flatMap((t) => (t.startedAt === undefined ? [] : [{ start: t.startedAt, end: t.endedAt }]));
+/** The earliest start of the started tasks, and their latest end once every one of them ended (or the session ended). */
+function groupTimes(tasks: readonly SessionTask[], sessionEndedAt: number | undefined): { startedAt?: string; endedAt?: string } {
+  const started = tasks.flatMap((t) => (t.startedAt === undefined ? [] : [{ start: t.startedAt, end: taskEnd(t, sessionEndedAt) }]));
   if (started.length === 0) return {};
   const ends = started.flatMap(({ end }) => (end === undefined ? [] : [end]));
   return {
@@ -132,7 +133,7 @@ function groupDocs(session: Agent, nowMs: number): GroupDoc[] {
   for (const t of session.taskList ?? []) byName.set(groupOf(t), [...(byName.get(groupOf(t)) ?? []), t]);
   return [...byName].flatMap(([name, tasks]) => {
     const chart = activityDoc(groupActivity(tasks, session, nowMs));
-    const times = groupTimes(tasks);
+    const times = groupTimes(tasks, session.endedAt);
     return 'activity' in chart || times.startedAt !== undefined ? [{ name, ...chart, ...times }] : [];
   });
 }

@@ -15,8 +15,8 @@ export { parseOpenChoice, parsePageClientMessage, parsePageServerMessage, parseP
 export { applyTaskChange, GROUP_SEPARATOR, isFinished, markTaskWork, parseTaskItems, TASK_STATES, taskCounts, type SessionTask, type StateChange, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 export { addWaiting, barMinutesFor, markWork, markWorking, type MinuteDetail, type MinuteRun, type Timeline } from './timeline.js';
 export { formatTokens, kpiLine, sessionSummary, splitSubject, stateBarCells, type SessionSummary, type TaskGroup } from './summary.js';
-export { groupActivity, sessionActivity, sessionMarks, taskActivity, terminalBars, type ActivityLevels, type BarMarks, type TerminalBar } from './activity-chart.js';
+export { groupActivity, sessionActivity, sessionMarks, taskActivity, taskEnd, terminalBars, type ActivityLevels, type BarMarks, type TerminalBar } from './activity-chart.js';
 export { estimateCost } from './price.js';
 export { isUpkeep, TOOL_KINDS, toolKind, type ToolKind } from './activity.js';
 export { CHROME_NOT_FOUND, chromeInfo, parseChromeInfo, parseOpenPageResult, type ChromeInfo, type ChromeProfile, type OpenPageResult } from './chrome-profile.js';
-export { AGENT_STATE_GLYPH, AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, formatClock, formatSince, formatSpan, GLYPH, INK, ON_TONE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, PALETTE, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TERMINAL_CHART, TIME_FIXTURES, TONES, type BarMinutes, type Palette, type TimeFixture, type Tone } from './design-tokens.js';
+export { AGENT_STATE_GLYPH, AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, formatAgo, formatClock, formatSince, formatSpan, GLYPH, INK, ON_TONE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, PALETTE, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TERMINAL_CHART, TIME_FIXTURES, TONES, type BarMinutes, type Palette, type TimeFixture, type Tone } from './design-tokens.js';

@@ -164,13 +164,17 @@ td .act-box .act { margin-left: 0; }
 //   Charts, all optional (Herd fills them on the local page): tasks/<id>.activity, meta/page.activity (the session),
 //   meta/page.groups [{name, activity?, startedAt?, endedAt?}] (name = the tasks' group). activity {bars: 0..1 per bar, oldest first, barMinutes, from, to?}.
 //   Times, all optional (ISO): tasks/<id>.startedAt/endedAt show under the task's chart; a group's show at the right of its heading.
-// State order, labels, colour variables, chart sizes and chart texts, from the design tokens (`pnpm gen:tokens`).
+// State order, labels, colour variables, chart sizes, chart texts and the clock and duration formatters, from the design tokens (`pnpm gen:tokens`).
 /* herd-tokens:script:start */
 const ORDER = ["done","review","fixing","running","blocked","failed","pending","skipped"];
 const LABEL = {"done":"Done","running":"Running","review":"In review","fixing":"Fixing","blocked":"Blocked","failed":"Failed","pending":"Pending","skipped":"Skipped"};
 const VAR = {"done":"--ok","running":"--run","review":"--review","fixing":"--fix","blocked":"--block","failed":"--block","pending":"--wait","skipped":"--wait"};
 const CHART = {"taskBars":24,"sessionBars":60};
 const CHART_TEXT = {"open":"now","range":" – ","join":" · ","barSize":"1 bar = {n} min"};
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const pad2 = n => String(n).padStart(2, "0");
+const clock = (d, withDate) => (withDate ? `${MONTHS[d.getMonth()]} ${d.getDate()}, ` : "") + `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+function duration(ms) { const m = Math.max(0, Math.floor(ms / 60000)); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${pad2(m % 60)}m`; }
 /* herd-tokens:script:end */
 let BASE_TITLE = document.title;
 
@@ -192,13 +196,9 @@ function chart(a) {
   });
   return box;
 }
-// Times in the viewer's local time, 24-hour: "11:27", or "Dec 15, 23:10" with the date. Built by hand, so every viewer sees one form.
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const pad2 = n => String(n).padStart(2, "0");
+// Times in the viewer's local time, 24-hour: `clock` and `duration` come from the token block above, so every viewer sees one form.
 function toDate(v) { if (typeof v !== "string") return null; const d = new Date(v); return isNaN(d) ? null : d; }
 const isToday = d => d.toDateString() === new Date().toDateString();
-const clock = (d, withDate) => (withDate ? `${MONTHS[d.getMonth()]} ${d.getDate()}, ` : "") + `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-function duration(ms) { const m = Math.max(0, Math.floor(ms / 60000)); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${pad2(m % 60)}m`; }
 // Under a task's chart: the start at the left, the end (or "now") at the right. None without a valid start.
 function taskTimes(t) {
   const start = toDate(t.startedAt); if (!start) return null;

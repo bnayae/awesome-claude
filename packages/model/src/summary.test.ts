@@ -110,6 +110,8 @@ describe('text form', () => {
     expect(kpiLine(base({ subagents: 2, commits: 1 }), now)).toBe('waited 20m · 2 subagents · 1 commit');
     // The shared duration form, as the sidebar: whole minutes, `2h 05m`.
     expect(kpiLine(base({ waitedMs: 20 * MIN + 5_000, lastDoneAt: now - 125 * MIN }), now)).toBe('waited 20m · 1 subagent · last done 2h 05m ago');
+    // Under a minute it reads `<1m ago`, never `0m ago`.
+    expect(kpiLine(base({ lastDoneAt: now - 30_000 }), now)).toBe('waited 20m · 1 subagent · last done <1m ago');
   });
 });
 

@@ -95,6 +95,15 @@ describe('design tokens', () => {
     expect(scriptText()).toContain(PAGE_TOKEN_MARKERS.script.start);
   });
 
+  test('the clock and duration formatters live only in the generated block: the page keeps no copy of its own', () => {
+    const block = between(PAGE_TOKEN_MARKERS.script);
+    const rest = scriptText().replace(block, '');
+    for (const name of [/const MONTHS =/, /const pad2 =/, /const clock =/, /function duration\(/]) {
+      expect(block, String(name)).toMatch(name);
+      expect(rest, String(name)).not.toMatch(name);
+    }
+  });
+
   test('each state pill takes the colour of its tone', () => {
     for (const [state, tone] of Object.entries(TASK_STATE_TONE)) expect(style()).toMatch(new RegExp(`\\.s-${state} \\{ color: var\\(--${tone}\\); \\}`));
   });

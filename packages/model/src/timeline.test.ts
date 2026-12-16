@@ -4,14 +4,17 @@ import { addWaiting, barMinutesFor, markWorking, type Timeline } from './timelin
 const MIN = 60_000;
 
 describe('barMinutesFor', () => {
+  // The caller names the bar limit: there is no default chart size.
   it.each([
-    [47 * MIN, 1],
-    [49 * MIN, 2],
-    [(3 * 60 + 23) * MIN, 5],
-    [24 * 60 * MIN, 30],
-    [48 * 60 * MIN, 30],
-  ])('%i ms -> %i', (ms, expected) => {
-    expect(barMinutesFor(ms)).toBe(expected);
+    [47 * MIN, 48, 1],
+    [49 * MIN, 48, 2],
+    [(3 * 60 + 23) * MIN, 48, 5],
+    [24 * 60 * MIN, 48, 30],
+    [48 * 60 * MIN, 48, 30],
+    [24 * MIN, 24, 1],
+    [25 * MIN, 24, 2],
+  ])('%i ms in %i bars -> %i', (ms, maxBars, expected) => {
+    expect(barMinutesFor(ms, maxBars)).toBe(expected);
   });
 });
 

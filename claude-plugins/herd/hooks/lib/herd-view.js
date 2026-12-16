@@ -147,6 +147,7 @@ var CHART = {
 };
 var TERMINAL_CHART = { blocks: "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588", work: "run", idle: "wait" };
 var GLYPH = { cell: "\u25A0", waitMark: "\u270B" };
+var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 var pad2 = (n) => String(n).padStart(2, "0");
 function formatSpan(ms) {
   const m = Math.max(0, Math.floor(ms / 6e4));
@@ -155,6 +156,15 @@ function formatSpan(ms) {
 function formatSince(ms) {
   return ms < 6e4 ? "<1m" : formatSpan(ms);
 }
+function formatAgo(ms) {
+  return `${formatSince(ms)} ago`;
+}
+var PAGE_TIME_SCRIPT = [
+  `const MONTHS = ${JSON.stringify(MONTHS)};`,
+  'const pad2 = n => String(n).padStart(2, "0");',
+  'const clock = (d, withDate) => (withDate ? `${MONTHS[d.getMonth()]} ${d.getDate()}, ` : "") + `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;',
+  "function duration(ms) { const m = Math.max(0, Math.floor(ms / 60000)); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${pad2(m % 60)}m`; }"
+];
 var at = (day, h, m) => new Date(2026, 11, day, h, m).getTime();
 var TIME_FIXTURES = [
   { kind: "clock", ms: at(16, 11, 27), nowMs: at(16, 12, 32), text: "11:27" },
@@ -170,10 +180,9 @@ var TIME_FIXTURES = [
 // ../../packages/model/src/timeline.ts
 var MAX_RUNS = 2e3;
 var MS_PER_MINUTE = 6e4;
-var MAX_BARS = 48;
 var BAR_SIZES = CHART.sizeStepsMin;
 var minuteOf = (ms) => Math.floor(ms / MS_PER_MINUTE);
-function barMinutesFor(durationMs, maxBars = MAX_BARS) {
+function barMinutesFor(durationMs, maxBars) {
   const minutes = Math.ceil(durationMs / MS_PER_MINUTE);
   return BAR_SIZES.find((size) => Math.ceil(minutes / size) <= maxBars) ?? 30;
 }
@@ -253,14 +262,7 @@ function avatarFor(agent) {
   return { kind: "emoji", emoji: AVATARS[(agent.agentType ?? agent.name).toLowerCase()] ?? "\u{1F916}" };
 }
 function formatElapsed(ms) {
-  const total = Math.max(0, Math.floor(ms / 1e3));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor(total % 3600 / 60);
-  const s = total % 60;
-  const pad = (n) => String(n).padStart(2, "0");
-  if (h > 0) return `${String(h)}h ${pad(m)}m`;
-  if (m > 0) return `${String(m)}m ${pad(s)}s`;
-  return `${String(s)}s`;
+  return formatSince(ms);
 }
 function nowText(agent, state, nowMs) {
   switch (state) {
@@ -650,7 +652,7 @@ function kpiLine(s, nowMs) {
     plural(kpis.subagents, "subagent"),
     ...kpis.tokens === void 0 ? [] : [`${formatTokens(kpis.tokens).replace(" ", "")} tok`],
     ...kpis.commits === void 0 ? [] : [plural(kpis.commits, "commit")],
-    ...kpis.lastDoneAt === void 0 ? [] : [`last done ${formatSpan(nowMs - kpis.lastDoneAt)} ago`]
+    ...kpis.lastDoneAt === void 0 ? [] : [`last done ${formatAgo(nowMs - kpis.lastDoneAt)}`]
   ].join(" \xB7 ");
 }
 

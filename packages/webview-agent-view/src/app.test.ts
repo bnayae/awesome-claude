@@ -552,6 +552,8 @@ describe('session card', () => {
       for (const x of head.querySelectorAll('.el, .racts')) x.remove();
       expect(head.textContent).not.toMatch(/\d+s\b/);
       expect(qa(`.rib[data-id="${id}"] .l1 .el`)).toHaveLength(1);
+      // The elapsed time is whole minutes too (owner, 2026-12-16).
+      expect(text(`.rib[data-id="${id}"] .l1 .el`), id).toMatch(/^(<1m|\d+m|\d+h \d\dm)$/);
     }
   });
 

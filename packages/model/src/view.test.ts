@@ -180,7 +180,8 @@ describe('idle sessions', () => {
 });
 
 test('formatElapsed', () => {
-  expect([59_000, 60_000, 312_000, 3_599_000, 3_600_000, 3_780_000].map(formatElapsed)).toEqual(['59s', '1m 00s', '5m 12s', '59m 59s', '1h 00m', '1h 03m']);
+  // Whole minutes, as every head line: `<1m` under a minute, never seconds (owner, 2026-12-16).
+  expect([0, 59_000, 60_000, 312_000, 3_599_000, 3_600_000, 3_780_000, 9_900_000].map(formatElapsed)).toEqual(['<1m', '<1m', '1m', '5m', '59m', '1h 00m', '1h 03m', '2h 45m']);
 });
 
 describe('avatarFor', () => {

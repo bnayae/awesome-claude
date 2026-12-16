@@ -3,7 +3,7 @@
  * Plain data and callbacks in, Lit templates out, so the Herd page can use them too.
  * Widths and heights go through CSSOM, never a `style` attribute (the CSP forbids inline styles).
  */
-import { AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, formatClock, formatSpan, formatTokens, INK, isFinished, ON_TONE, PALETTE, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, type ActivityLevels, type BarMarks, type Palette, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, formatAgo, formatClock, formatSpan, formatTokens, INK, isFinished, ON_TONE, PALETTE, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, taskEnd, TONES, type ActivityLevels, type BarMarks, type Palette, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { html, nothing, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
@@ -125,7 +125,7 @@ export function kpiGrid(kpis: SessionSummary['kpis'], nowMs: number): TemplateRe
     ['Subagents', String(kpis.subagents)],
     ['Tokens · cost', tokens],
     ['Commits', kpis.commits === undefined ? DASH : String(kpis.commits)],
-    ['Last done', kpis.lastDoneAt === undefined ? DASH : `${formatSpan(nowMs - kpis.lastDoneAt)} ago`],
+    ['Last done', kpis.lastDoneAt === undefined ? DASH : formatAgo(nowMs - kpis.lastDoneAt)],
   ];
   return html`<div class="kpis">${cells.map(([k, v]) => html`<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div></div>`)}</div>`;
 }
@@ -155,14 +155,15 @@ export function taskDrill(t: SessionTask, nowMs: number): TemplateResult {
 /** A task's chart levels (`taskActivity`), or undefined for a task without one. */
 export type TaskChartOf = (t: SessionTask) => ActivityLevels | undefined;
 
-/** The task's start and end, for the times under its chart. None for a task that never started. */
-function timesOf(t: SessionTask): ChartTimes | undefined {
+/** The task's start and end (or the session's end while it is open in an ended session), for the times under its chart. None for a task that never started. */
+function timesOf(t: SessionTask, sessionEndedAt: number | undefined): ChartTimes | undefined {
   if (t.startedAt === undefined) return undefined;
-  return { startedAt: t.startedAt, ...(t.endedAt === undefined ? {} : { endedAt: t.endedAt }) };
+  const end = taskEnd(t, sessionEndedAt);
+  return { startedAt: t.startedAt, ...(end === undefined ? {} : { endedAt: end }) };
 }
 
-function taskRow(t: SessionTask, chartOf: TaskChartOf, nowMs: number, ui: TaskListUi): TemplateResult {
-  const times = timesOf(t);
+function taskRow(t: SessionTask, chartOf: TaskChartOf, nowMs: number, ui: TaskListUi, sessionEndedAt: number | undefined): TemplateResult {
+  const times = timesOf(t, sessionEndedAt);
   const open = ui.openTaskId === t.id;
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -183,15 +184,15 @@ function taskRow(t: SessionTask, chartOf: TaskChartOf, nowMs: number, ui: TaskLi
     ${open ? taskDrill(t, nowMs) : nothing}`;
 }
 
-/** Open tasks first (at most 20, then `+ N more`); done tasks fold into one line. */
-export function taskList(s: SessionSummary, nowMs: number, ui: TaskListUi, chartOf: TaskChartOf): TemplateResult {
+/** Open tasks first (at most 20, then `+ N more`); done tasks fold into one line. `sessionEndedAt`: an open task of an ended session ends there. */
+export function taskList(s: SessionSummary, nowMs: number, ui: TaskListUi, chartOf: TaskChartOf, sessionEndedAt: number | undefined): TemplateResult {
   const open = s.tasks.filter((t) => !isFinished(t.state));
   const done = s.tasks.filter((t) => isFinished(t.state));
   const more = open.length - OPEN_ROWS;
   return html`<div class="tasks">
-    ${open.slice(0, OPEN_ROWS).map((t) => taskRow(t, chartOf, nowMs, ui))}
+    ${open.slice(0, OPEN_ROWS).map((t) => taskRow(t, chartOf, nowMs, ui, sessionEndedAt))}
     ${more > 0 ? html`<div class="more">+ ${more} more</div>` : nothing}
-    ${ui.doneOpen ? done.map((t) => taskRow(t, chartOf, nowMs, ui)) : nothing}
+    ${ui.doneOpen ? done.map((t) => taskRow(t, chartOf, nowMs, ui, sessionEndedAt)) : nothing}
     ${done.length === 0 ? nothing : html`<button class="fold" @click=${() => { ui.onToggleDone(); }}>${ui.doneOpen ? 'Hide done tasks' : `✓ ${plural(done.length, 'done task')}`}</button>`}
   </div>`;
 }

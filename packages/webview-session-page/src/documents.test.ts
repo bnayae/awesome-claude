@@ -135,6 +135,15 @@ describe('times', () => {
     expect(meta.groups?.[0]).not.toHaveProperty('endedAt');
   });
 
+  test('an open task in an ended session ends at the session end: the task, its chart and its group', () => {
+    const session = { ...timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]), endedAt: at(11, 40) };
+    const [doc] = taskDocs(session, at(12, 30));
+    expect(doc?.endedAt).toBe(iso(at(11, 40)));
+    expect(doc?.activity?.to).toBe(iso(at(11, 40)));
+    const meta = metaDoc(page({ session, nowMs: at(12, 30) }));
+    expect(meta.groups?.[0]).toMatchObject({ startedAt: iso(at(11, 27)), endedAt: iso(at(11, 40)) });
+  });
+
   test('a group of pending tasks has no entry; a started group without work has times and no chart', () => {
     const meta = metaDoc(page({ session: timed([
       task('1', { subject: 'Waiting · a' }),

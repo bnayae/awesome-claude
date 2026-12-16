@@ -10,6 +10,7 @@ import {
   chartCssVars,
   chartLabel,
   formatClock,
+  formatAgo,
   formatSince,
   formatSpan,
   GLYPH,
@@ -87,6 +88,7 @@ describe('time formats', () => {
   test('an age on a head line is whole minutes, and under a minute reads <1m', () => {
     expect([0, 35_000, 59_999, 60_000, 65_000, 125 * 60_000 + 5_000].map(formatSince)).toEqual(['<1m', '<1m', '<1m', '1m', '1m', '2h 05m']);
     expect(formatSince(-5_000)).toBe('<1m');
+    expect([30_000, 125 * 60_000].map(formatAgo)).toEqual(['<1m ago', '2h 05m ago']);
   });
 
   test.each(TIME_FIXTURES)('$kind $text', (f) => {

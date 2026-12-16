@@ -130,15 +130,9 @@ export function avatarFor(agent: Pick<Agent, 'kind' | 'repo' | 'agentType' | 'na
   return { kind: 'emoji', emoji: AVATARS[(agent.agentType ?? agent.name).toLowerCase()] ?? '🤖' };
 }
 
+/** Elapsed time in whole minutes, as every head line: `<1m`, `5m`, `2h 45m` (`formatSince`). Never seconds. */
 export function formatElapsed(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  if (h > 0) return `${String(h)}h ${pad(m)}m`;
-  if (m > 0) return `${String(m)}m ${pad(s)}s`;
-  return `${String(s)}s`;
+  return formatSince(ms);
 }
 
 export function nowText(agent: Agent, state: AgentState, nowMs: number): string {

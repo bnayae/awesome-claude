@@ -264,7 +264,7 @@ describe('kpiGrid', () => {
 
   test('a missing value shows a dash; tokens without a price show tokens only', () => {
     render(kpiGrid({ waitedMs: 125 * MIN + 5_000, subagents: 0, lastDoneAt: NOW - 30_000 }, NOW), host);
-    expect(qa('.kpis .v').map((v) => v.textContent)).toEqual(['2h 05m', '0', '—', '—', '0m ago']);
+    expect(qa('.kpis .v').map((v) => v.textContent)).toEqual(['2h 05m', '0', '—', '—', '<1m ago']);
     render(kpiGrid({ waitedMs: 0, subagents: 0 }, NOW), host);
     expect(qa('.kpis .v').map((v) => v.textContent)).toEqual(['0m', '0', '—', '—', '—']);
     render(kpiGrid({ waitedMs: 0, subagents: 0, tokens: 1500 }, NOW), host);
@@ -284,7 +284,7 @@ describe('taskList', () => {
   let tasks: SessionTask[] = [];
   /** A started task has a 2-bar chart (a worked bar, then an idle one); a task that never started has none. */
   const chartOf = (t: SessionTask): ActivityLevels | undefined => (t.startedAt === undefined ? undefined : { bars: [1, 0], barMinutes: 1, fromMs: t.startedAt, ...(t.endedAt === undefined ? {} : { toMs: t.endedAt }) });
-  const draw = (): void => { render(taskList(summary({ tasks }), NOW, ui(), chartOf), host); };
+  const draw = (): void => { render(taskList(summary({ tasks }), NOW, ui(), chartOf, undefined), host); };
   beforeEach(() => {
     openId = undefined;
     doneOpen = false;
@@ -319,10 +319,17 @@ describe('taskList', () => {
 
   test('a started task with no work yet shows its times without a chart, as on the page', () => {
     tasks = [task('1', 'running', { startedAt: NOW - 30 * MIN })];
-    render(taskList(summary({ tasks }), NOW, ui(), () => undefined), host);
+    render(taskList(summary({ tasks }), NOW, ui(), () => undefined, undefined), host);
     expect(q('.trow .bars')).toBeNull();
     expect(qa('.trow .achart.task .times span').map((e) => e.textContent)).toHaveLength(2);
     expect(qa('.trow .achart.task .times span')[1]?.textContent).toBe('now');
+  });
+
+  test('an open task in an ended session ends at the session end, not now', () => {
+    tasks = [task('1', 'running', { startedAt: NOW - 30 * MIN })];
+    render(taskList(summary({ tasks }), NOW, ui(), () => undefined, NOW - 5 * MIN), host);
+    const clock = (ms: number): string => `${String(new Date(ms).getHours()).padStart(2, '0')}:${String(new Date(ms).getMinutes()).padStart(2, '0')}`;
+    expect(qa('.trow .achart.task .times span').map((e) => e.textContent)).toEqual([clock(NOW - 30 * MIN), clock(NOW - 5 * MIN)]);
   });
 
   test('a skipped task reads Skipped, with its own dot and bar segment', () => {

@@ -148,6 +148,24 @@ export function formatSince(ms: number): string {
   return ms < 60_000 ? '<1m' : formatSpan(ms);
 }
 
+/** An age with `ago`, in whole minutes: `<1m ago`, `2h 05m ago`. */
+export function formatAgo(ms: number): string {
+  return `${formatSince(ms)} ago`;
+}
+
+/**
+ * The page's clock and duration formatters, as browser JavaScript. The template cannot import, so `pageTokenScript`
+ * writes these lines into its token block. They give the texts of `formatClock` and `formatSpan`: `TIME_FIXTURES`
+ * run against both, so a change to one that the other lacks fails a test. `clock(d, withDate)` takes a Date and
+ * writes the date when asked; `duration(ms)` is `formatSpan`.
+ */
+const PAGE_TIME_SCRIPT: readonly string[] = [
+  `const MONTHS = ${JSON.stringify(MONTHS)};`,
+  'const pad2 = n => String(n).padStart(2, "0");',
+  'const clock = (d, withDate) => (withDate ? `${MONTHS[d.getMonth()]} ${d.getDate()}, ` : "") + `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;',
+  'function duration(ms) { const m = Math.max(0, Math.floor(ms / 60000)); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${pad2(m % 60)}m`; }',
+];
+
 export type TimeFixture =
   | { readonly kind: 'clock'; readonly ms: number; readonly nowMs: number; readonly text: string }
   | { readonly kind: 'span'; readonly ms: number; readonly text: string };
@@ -184,7 +202,7 @@ export function pageTokenCss(): string {
   ].join('\n');
 }
 
-/** The page's generated script block: state order, labels, colour variables, chart sizes and chart texts. */
+/** The page's generated script block: state order, labels, colour variables, chart sizes, chart texts and the time formatters. */
 export function pageTokenScript(): string {
   const vars = Object.fromEntries(Object.entries(TASK_STATE_TONE).map(([state, tone]) => [state, `--${tone}`]));
   return [
@@ -193,6 +211,7 @@ export function pageTokenScript(): string {
     `const VAR = ${JSON.stringify(vars)};`,
     `const CHART = ${JSON.stringify({ taskBars: CHART.taskBars, sessionBars: CHART.sessionBars })};`,
     `const CHART_TEXT = ${JSON.stringify(CHART_TEXT)};`,
+    ...PAGE_TIME_SCRIPT,
     '',
   ].join('\n');
 }

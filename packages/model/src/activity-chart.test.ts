@@ -75,6 +75,11 @@ describe('taskActivity', () => {
     expect(a?.bars).toHaveLength(10);
   });
 
+  it('an open task in an ended session ends at the session end, not now', () => {
+    const s = session(calls(0, 9, 1), { endedAt: at(10) });
+    expect(taskActivity(task(), s, at(50))?.toMs).toBe(at(10));
+  });
+
   it('a task in review still shows the work in its span', () => {
     const a = taskActivity(task({ state: 'review', work: [] }), session(calls(0, 4, 2)), at(4));
     expect(a?.bars.every((level) => level > 0)).toBe(true);
@@ -103,6 +108,11 @@ describe('groupActivity', () => {
     const closed = groupActivity([first, { ...second, state: 'done', endedAt: at(11) }], s, at(13));
     expect(closed?.toMs).toBe(at(11));
     expect(closed?.bars).toHaveLength(12);
+  });
+
+  it('an open group in an ended session ends at the session end', () => {
+    const s = session(calls(0, 9, 1), { endedAt: at(10) });
+    expect(groupActivity([task(), task({ id: '2', endedAt: at(5) })], s, at(50))?.toMs).toBe(at(10));
   });
 
   it('no chart when no task started', () => {

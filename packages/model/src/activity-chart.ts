@@ -55,11 +55,20 @@ function levels(detail: readonly MinuteDetail[], [first, last]: MinuteRun, maxBa
 /** The last minute of a session's axis: its end, or now. */
 const endMinuteOf = (session: Agent, nowMs: number): number => minuteOf(session.endedAt ?? nowMs);
 
+/**
+ * When a started task's span ends: its own end, or the session's end while the task is still open in a session that
+ * ended. Undefined while both are open (the span ends now) and for a task that never started.
+ */
+export function taskEnd(task: SessionTask, sessionEndedAt: number | undefined): number | undefined {
+  if (task.startedAt === undefined) return undefined;
+  return task.endedAt ?? sessionEndedAt;
+}
+
 /** The task's calls from its start to its end, or to now while it is open. Undefined for a task that never started or a span without work. */
 export function taskActivity(task: SessionTask, session: Agent, nowMs: number): ActivityLevels | undefined {
   const span = taskSpan(task, endMinuteOf(session, nowMs));
   if (span === undefined) return undefined;
-  return levels(session.timeline?.detail ?? [], span, TASK_MAX_BARS, task.endedAt);
+  return levels(session.timeline?.detail ?? [], span, TASK_MAX_BARS, taskEnd(task, session.endedAt));
 }
 
 /** The group's calls from its earliest task start to its latest task end, or to now while a task is open. */
@@ -71,7 +80,10 @@ export function groupActivity(tasks: readonly SessionTask[], session: Agent, now
   });
   if (started.length === 0) return undefined;
   const span: MinuteRun = [Math.min(...started.map(({ span: [a] }) => a)), Math.max(...started.map(({ span: [, b] }) => b))];
-  const ends = started.flatMap(({ task }) => (task.endedAt === undefined ? [] : [task.endedAt]));
+  const ends = started.flatMap(({ task }) => {
+    const end = taskEnd(task, session.endedAt);
+    return end === undefined ? [] : [end];
+  });
   const toMs = ends.length === started.length ? Math.max(...ends) : undefined;
   return levels(session.timeline?.detail ?? [], span, TASK_MAX_BARS, toMs);
 }
