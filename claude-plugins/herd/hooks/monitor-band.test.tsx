@@ -219,12 +219,12 @@ for (const surface of ['terminal', 'vscode'] as const) {
   })
 }
 
-test('without task states the band draws ten ■ cells: the done share in the current colour, the rest grey', async ($, on) => {
+test('without task states the band draws ten ■ cells: the done share in the done colour, the rest in the pending colour', async ($, on) => {
   on('session.id', () => ({ value: 'me' }))
   on('state.get', stateFrom({ snapshot: snapshot({ tasks: { done: 5, total: 10 } }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
   const parts = await ui.findAll({ type: 'Text', text: /^■+$/ })
-  expect(parts.map((t) => [t.text, t.props.color])).toEqual([['■■■■■', PALETTE.dark.run], ['■■■■■', tone('pending')]])
+  expect(parts.map((t) => [t.text, t.props.color])).toEqual([['■■■■■', tone('done')], ['■■■■■', tone('pending')]])
   await ui.unmount()
 })
 

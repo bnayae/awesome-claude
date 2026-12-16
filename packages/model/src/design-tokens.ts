@@ -28,6 +28,9 @@ export const TASK_STATE_TONE = {
   skipped: 'wait',
 } as const satisfies Readonly<Record<TaskState, Tone>>;
 
+/** The order task states show in on every surface: stacked bars, legends and counts. */
+export const TASK_STATE_ORDER = ['done', 'review', 'fixing', 'running', 'blocked', 'failed', 'pending', 'skipped'] as const satisfies readonly TaskState[];
+
 export const TASK_STATE_LABEL = {
   done: 'Done',
   running: 'Running',
@@ -49,6 +52,33 @@ export const AGENT_STATE_TONE = {
   shipped: 'ok',
   failed: 'block',
 } as const satisfies Readonly<Record<AgentState, Tone>>;
+
+/** The glyph that marks a session state. */
+export const AGENT_STATE_GLYPH = {
+  running: '✻',
+  near: '✻',
+  'needs-you': '?',
+  quiet: '⏸',
+  idle: '⏸',
+  shipped: '✓',
+  failed: '✕',
+} as const satisfies Readonly<Record<AgentState, string>>;
+
+/** Text drawn on a solid tone fill (a state badge), per theme. */
+export const ON_TONE = { dark: '#11161d', light: '#ffffff' } as const satisfies { readonly dark: string; readonly light: string };
+
+/**
+ * Colours shared by more than one surface that are not state colours: the "what it does now" text and the
+ * greys of the agents badge. The terminal has no theme signal, so these hold one value.
+ */
+export const INK = {
+  nowStep: '#7aa7c7',
+  /** The current step in the sidebar's step list. */
+  nowLine: '#9cdcfe',
+  badgeLabel: '#555555',
+  badgeCount: '#3a3a3a',
+  onBadge: '#ffffff',
+} as const;
 
 /** Chart sizes on every surface. A bar never stretches: a chart with more bars is wider. */
 export const CHART = {
@@ -118,10 +148,11 @@ export function pageTokenCss(): string {
   ].join('\n');
 }
 
-/** The page's generated script block: state labels, state colour variables and chart sizes. */
+/** The page's generated script block: state order, labels, colour variables and chart sizes. */
 export function pageTokenScript(): string {
   const vars = Object.fromEntries(Object.entries(TASK_STATE_TONE).map(([state, tone]) => [state, `--${tone}`]));
   return [
+    `const ORDER = ${JSON.stringify(TASK_STATE_ORDER)};`,
     `const LABEL = ${JSON.stringify(TASK_STATE_LABEL)};`,
     `const VAR = ${JSON.stringify(vars)};`,
     `const CHART = ${JSON.stringify({ taskBars: CHART.taskBars, sessionBars: CHART.sessionBars })};`,

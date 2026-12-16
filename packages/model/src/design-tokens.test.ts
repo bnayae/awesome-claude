@@ -2,14 +2,18 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
+  AGENT_STATE_GLYPH,
   AGENT_STATE_TONE,
   CHART,
   formatClock,
   formatSpan,
   GLYPH,
+  INK,
+  ON_TONE,
   PAGE_TOKEN_MARKERS,
   PALETTE,
   TASK_STATE_LABEL,
+  TASK_STATE_ORDER,
   TASK_STATE_TONE,
   TIME_FIXTURES,
 } from './design-tokens.js';
@@ -32,6 +36,13 @@ describe('design tokens hold the spec section 10 values', () => {
 
   test('session states: tones', () => {
     expect(AGENT_STATE_TONE).toEqual({ running: 'run', near: 'ok', 'needs-you': 'review', quiet: 'wait', idle: 'wait', shipped: 'ok', failed: 'block' });
+  });
+
+  test('session state glyphs, task state order, ink', () => {
+    expect(AGENT_STATE_GLYPH).toEqual({ running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', idle: '⏸', shipped: '✓', failed: '✕' });
+    expect(TASK_STATE_ORDER).toEqual(['done', 'review', 'fixing', 'running', 'blocked', 'failed', 'pending', 'skipped']);
+    expect(ON_TONE).toEqual({ dark: '#11161d', light: '#ffffff' });
+    expect(INK).toEqual({ nowStep: '#7aa7c7', nowLine: '#9cdcfe', badgeLabel: '#555555', badgeCount: '#3a3a3a', onBadge: '#ffffff' });
   });
 
   test('chart sizes and glyphs', () => {
@@ -58,8 +69,8 @@ describe('time formats', () => {
   });
 });
 
-/** Every palette hex, lower case. */
-const PALETTE_HEX: readonly string[] = [...Object.values(PALETTE.dark), ...Object.values(PALETTE.light)];
+/** Every state colour, lower case. */
+const TOKEN_HEX: ReadonlySet<string> = new Set([...Object.values(PALETTE.dark), ...Object.values(PALETTE.light)]);
 
 function filesUnder(dir: string, skip: readonly string[]): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -70,9 +81,29 @@ function filesUnder(dir: string, skip: readonly string[]): string[] {
   });
 }
 
-function paletteHexIn(text: string): string[] {
-  const lower = text.toLowerCase();
-  return PALETTE_HEX.filter((hex) => new RegExp(`${hex}(?![0-9a-f])`).test(lower));
+/** `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa` as its three channels. */
+function channels(hex: string): readonly number[] {
+  const digits = hex.slice(1);
+  const full = digits.length <= 4 ? digits.replace(/./g, '$&$&') : digits;
+  return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
+}
+
+/** A grey (or blue-grey): its channels differ by little. Neutral text, surface and border colours may stay. */
+const isNeutral = (hex: string): boolean => {
+  const c = channels(hex);
+  return Math.max(...c) - Math.min(...c) <= 28;
+};
+
+/**
+ * Hex colours a surface may not hold: any state colour, and any colour that is not neutral (tokens hold those). A VS Code theme
+ * fallback (`var(--vscode-…, #hex)`) is the theme's colour, not ours, and is skipped.
+ */
+function forbiddenHexIn(text: string): string[] {
+  const lower = text.toLowerCase().replace(/var\(--vscode-[\w-]+,\s*#[0-9a-f]{3,8}\)/g, '');
+  return [...lower.matchAll(/#[0-9a-f]{3,8}\b/g)]
+    .map((m) => m[0])
+    .filter((hex) => [4, 5, 7, 9].includes(hex.length))
+    .filter((hex) => TOKEN_HEX.has(hex) || !isNeutral(hex));
 }
 
 /** The page template without its generated token blocks. */
@@ -88,18 +119,22 @@ function pageOutsideTokens(): string {
   return page;
 }
 
-describe('no surface keeps its own copy of a palette colour', () => {
+describe('no surface keeps its own copy of a state colour', () => {
+  test('the scan catches a token colour and any colour that is not neutral, and skips VS Code fallbacks', () => {
+    expect(forbiddenHexIn('a { color:#8b97a6; b:#d97757; c:#555; d:#11161d; e: var(--vscode-x, #0e639c); f:#7aa7c7; }')).toEqual(['#8b97a6', '#d97757', '#7aa7c7']);
+  });
+
   test('sidebar and mod sources (outside the generated lib)', () => {
     const files = [
       ...filesUnder(path.join(ROOT, 'packages/webview-agent-view/src'), []),
       ...filesUnder(path.join(ROOT, 'claude-plugins/herd/hooks'), [path.join(ROOT, 'claude-plugins/herd/hooks/lib')]),
     ];
     expect(files.length).toBeGreaterThan(5);
-    const found = files.flatMap((file) => paletteHexIn(readFileSync(file, 'utf8')).map((hex) => `${path.relative(ROOT, file)}: ${hex}`));
+    const found = files.flatMap((file) => forbiddenHexIn(readFileSync(file, 'utf8')).map((hex) => `${path.relative(ROOT, file)}: ${hex}`));
     expect(found).toEqual([]);
   });
 
   test('the page, outside its generated token blocks', () => {
-    expect(paletteHexIn(pageOutsideTokens())).toEqual([]);
+    expect(forbiddenHexIn(pageOutsideTokens())).toEqual([]);
   });
 });

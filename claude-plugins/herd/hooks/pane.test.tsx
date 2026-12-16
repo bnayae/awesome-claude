@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { AGENT_STATE_TONE, PALETTE, TASK_STATE_TONE } from './lib/herd-view.js'
+import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, PALETTE, TASK_STATE_TONE } from './lib/herd-view.js'
 
 const PANE = {
   plugin: 'herd',
@@ -35,8 +35,12 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     for (const part of [' agents ', ' 2 running ', ' 1 shipped ', ' 2 ✕ ']) expect(await ui.find({ type: 'Text', text: part })).toBeTruthy()
     // Each state glyph takes its session state's tone from the dark palette.
     const glyphColour = async (glyph: string) => (await ui.findAll({ type: 'Text', text: glyph })).map((t) => t.props.color)
-    expect(await glyphColour('?')).toContain(PALETTE.dark[AGENT_STATE_TONE['needs-you']])
-    expect(await glyphColour('✻')).toContain(PALETTE.dark[AGENT_STATE_TONE.running])
+    expect(await glyphColour(AGENT_STATE_GLYPH['needs-you'])).toContain(PALETTE.dark[AGENT_STATE_TONE['needs-you']])
+    expect(await glyphColour(AGENT_STATE_GLYPH.running)).toContain(PALETTE.dark[AGENT_STATE_TONE.running])
+    // The badge: shipped and failed take their state tones.
+    const fill = async (part: string) => (await ui.findAll({ type: 'Text', text: part })).map((t) => t.props.backgroundColor)
+    expect(await fill(' 1 shipped ')).toEqual([PALETTE.dark[AGENT_STATE_TONE.shipped]])
+    expect(await fill(' 2 ✕ ')).toEqual([PALETTE.dark[AGENT_STATE_TONE.failed]])
     await ui.unmount()
   })
 
@@ -74,13 +78,15 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
       snapshot: snapshot([withSummary('Big', 5), withSummary('Old', 15), agent('Plain'), agent('Big-sub', { kind: 'subagent', sessionId: 'Big' })]),
     }))
     const ui = await $.ui.mount({ ...PANE, surface })
-    const filled = await ui.findAll({ type: 'Text', text: '■■■■■' })
-    expect(filled.map((t) => t.props.color).sort()).toEqual([PALETTE.dark[TASK_STATE_TONE.done], PALETTE.dark[TASK_STATE_TONE.done], PALETTE.dark[TASK_STATE_TONE.pending], PALETTE.dark[TASK_STATE_TONE.pending]].sort())
+    // One ■ per task, coloured by state, as the band draws it: 5 done then 5 pending, for each of the two sessions.
+    const cells = (await ui.findAll({ type: 'Text', text: GLYPH.cell })).map((t) => t.props.color)
+    const one = [...Array<string>(5).fill(PALETTE.dark[TASK_STATE_TONE.done]), ...Array<string>(5).fill(PALETTE.dark[TASK_STATE_TONE.pending])]
+    expect(cells).toEqual([...one, ...one])
     const tails = (await ui.findAll({ type: 'Text', text: /^ 5\/10  ▁+$/ })).map((t) => t.text)
     expect(tails.map(idle).sort((x, y) => x - y)).toEqual([6, 16])
     const kpis = (await ui.findAll({ type: 'Text', text: /^waited / })).map((t) => t.text)
     expect(kpis).toHaveLength(2)
-    expect(kpis).toContain('waited 0s · 1 subagent · 4.1M tok · 12 commits · last done 26m ago')
+    expect(kpis).toContain('waited 0m · 1 subagent · 4.1M tok · 12 commits · last done 26m ago')
     expect(await ui.find({ type: 'Text', text: /tool calls/ })).toBeFalsy()
     expect(await ui.find({ type: 'Text', text: /^Steps/ })).toBeFalsy()
     expect(await ui.find({ type: 'Text', text: /^Progress/ })).toBeFalsy()

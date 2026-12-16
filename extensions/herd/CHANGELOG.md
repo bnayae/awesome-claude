@@ -8,6 +8,7 @@
 - Task page times: each started task shows its start and end time (or `now`) under its chart. Each group heading shows its start, its end (or `now`) and its duration at the right.
 - Task cells in the band and the `/herd` pane are `■` coloured by state.
 - The sidebar, the band and the `/herd` pane now use the task page colours, in light and dark themes.
+- The band, the pane and the sidebar use the page colours, labels and time formats.
 - A newer extension or plugin replaces an older running Herd service by itself. The extension replaces an older service when it starts, and the plugin does it at the next session start. This works for any older service, 1.5.0 included.
 - Update the extension together with the plugin.
 

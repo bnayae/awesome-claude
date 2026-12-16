@@ -268,6 +268,7 @@ var TASK_STATE_TONE = {
   pending: "wait",
   skipped: "wait"
 };
+var TASK_STATE_ORDER = ["done", "review", "fixing", "running", "blocked", "failed", "pending", "skipped"];
 var TASK_STATE_LABEL = {
   done: "Done",
   running: "Running",
@@ -286,6 +287,24 @@ var AGENT_STATE_TONE = {
   idle: "wait",
   shipped: "ok",
   failed: "block"
+};
+var AGENT_STATE_GLYPH = {
+  running: "\u273B",
+  near: "\u273B",
+  "needs-you": "?",
+  quiet: "\u23F8",
+  idle: "\u23F8",
+  shipped: "\u2713",
+  failed: "\u2715"
+};
+var ON_TONE = { dark: "#11161d", light: "#ffffff" };
+var INK = {
+  nowStep: "#7aa7c7",
+  /** The current step in the sidebar's step list. */
+  nowLine: "#9cdcfe",
+  badgeLabel: "#555555",
+  badgeCount: "#3a3a3a",
+  onBadge: "#ffffff"
 };
 var CHART = {
   barPx: 3,
@@ -334,6 +353,7 @@ function pageTokenCss() {
 function pageTokenScript() {
   const vars = Object.fromEntries(Object.entries(TASK_STATE_TONE).map(([state, tone]) => [state, `--${tone}`]));
   return [
+    `const ORDER = ${JSON.stringify(TASK_STATE_ORDER)};`,
     `const LABEL = ${JSON.stringify(TASK_STATE_LABEL)};`,
     `const VAR = ${JSON.stringify(vars)};`,
     `const CHART = ${JSON.stringify({ taskBars: CHART.taskBars, sessionBars: CHART.sessionBars })};`,
@@ -1571,11 +1591,11 @@ var plural = (n, word) => `${String(n)} ${word}${n === 1 ? "" : "s"}`;
 function kpiLine(s, nowMs) {
   const { kpis } = s;
   return [
-    `waited ${formatAge(kpis.waitedMs)}`,
+    `waited ${formatSpan(kpis.waitedMs)}`,
     plural(kpis.subagents, "subagent"),
     ...kpis.tokens === void 0 ? [] : [`${formatTokens(kpis.tokens).replace(" ", "")} tok`],
     ...kpis.commits === void 0 ? [] : [plural(kpis.commits, "commit")],
-    ...kpis.lastDoneAt === void 0 ? [] : [`last done ${formatAge(nowMs - kpis.lastDoneAt)} ago`]
+    ...kpis.lastDoneAt === void 0 ? [] : [`last done ${formatSpan(nowMs - kpis.lastDoneAt)} ago`]
   ].join(" \xB7 ");
 }
 
@@ -1632,6 +1652,7 @@ function sessionActivity(session2, nowMs) {
   return levels(detail, [startMin, endMin], SESSION_MAX_BARS, session2.endedAt);
 }
 export {
+  AGENT_STATE_GLYPH,
   AGENT_STATE_TONE,
   ANSWER_MAX,
   CHART,
@@ -1640,6 +1661,8 @@ export {
   EMPTY_HERD,
   GLYPH,
   GROUP_SEPARATOR,
+  INK,
+  ON_TONE,
   ORDERS,
   PAGE_TOKEN_MARKERS,
   PALETTE,
@@ -1647,6 +1670,7 @@ export {
   SUMMARY_MAX,
   TASK_STATES,
   TASK_STATE_LABEL,
+  TASK_STATE_ORDER,
   TASK_STATE_TONE,
   TIME_FIXTURES,
   TONES,

@@ -48,6 +48,8 @@ export interface Agent {
   readonly id: string
   readonly kind: 'session' | 'subagent'
   readonly sessionId: string
+  /** The session's tasks in their own order (the band and pane draw one cell per task in this order). */
+  readonly taskList?: readonly SessionTask[]
 }
 export type TaskState = 'done' | 'skipped' | 'running' | 'review' | 'fixing' | 'blocked' | 'failed' | 'pending'
 export declare const TASK_STATES: readonly TaskState[]
@@ -99,3 +101,7 @@ export declare const TASK_STATE_TONE: Readonly<Record<TaskState, Tone>>
 export declare const TASK_STATE_LABEL: Readonly<Record<TaskState, string>>
 export declare const AGENT_STATE_TONE: Readonly<Record<AgentState, Tone>>
 export declare const GLYPH: { readonly cell: '■'; readonly waitMark: '▾' }
+export declare const TASK_STATE_ORDER: readonly TaskState[]
+export declare const AGENT_STATE_GLYPH: Readonly<Record<AgentState, string>>
+export declare const ON_TONE: { readonly dark: string; readonly light: string }
+export declare const INK: { readonly nowStep: string; readonly nowLine: string; readonly badgeLabel: string; readonly badgeCount: string; readonly onBadge: string }

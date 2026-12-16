@@ -1,7 +1,7 @@
 import type { Agent } from './agent.js';
 import { TOOL_KINDS, type ToolKind } from './activity.js';
 import { estimateCost } from './price.js';
-import { formatAge } from './view.js';
+import { formatSpan } from './design-tokens.js';
 import { isFinished, splitSubject, taskCounts, type SessionTask, type TaskState } from './task-list.js';
 import { barMinutesFor, MS_PER_MINUTE, minuteOf, type MinuteDetail, type MinuteRun } from './timeline.js';
 
@@ -295,14 +295,14 @@ export function activityText(s: SessionSummary, cells: number): string {
 
 const plural = (n: number, word: string): string => `${String(n)} ${word}${n === 1 ? '' : 's'}`;
 
-/** `waited 20m · 1 subagent · 4.1M tok · 12 commits · last done 26m ago`; parts with an unknown value are left out. */
+/** `waited 20m · 1 subagent · 4.1M tok · 12 commits · last done 2h 05m ago` (durations in the shared form); parts with an unknown value are left out. */
 export function kpiLine(s: SessionSummary, nowMs: number): string {
   const { kpis } = s;
   return [
-    `waited ${formatAge(kpis.waitedMs)}`,
+    `waited ${formatSpan(kpis.waitedMs)}`,
     plural(kpis.subagents, 'subagent'),
     ...(kpis.tokens === undefined ? [] : [`${formatTokens(kpis.tokens).replace(' ', '')} tok`]),
     ...(kpis.commits === undefined ? [] : [plural(kpis.commits, 'commit')]),
-    ...(kpis.lastDoneAt === undefined ? [] : [`last done ${formatAge(nowMs - kpis.lastDoneAt)} ago`]),
+    ...(kpis.lastDoneAt === undefined ? [] : [`last done ${formatSpan(nowMs - kpis.lastDoneAt)} ago`]),
   ].join(' · ');
 }

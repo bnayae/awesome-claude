@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { AGENT_STATE_TONE, PALETTE, TASK_STATE_TONE, TONES, type Bar, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { AGENT_STATE_TONE, INK, ON_TONE, PALETTE, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, type Bar, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { render } from 'lit';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { activityChart, barTitle, CARD_STYLES, kpiGrid, stateBar, taskList, type TaskListUi } from './card.js';
@@ -39,9 +39,10 @@ describe('stateBar', () => {
     render(stateBar(counts({ done: 5, running: 1, review: 1, blocked: 1, pending: 2 }), 10), host);
     const bar = el('.sbar');
     expect(bar.getAttribute('role')).toBe('img');
-    expect(bar.getAttribute('aria-label')).toBe('5 done, 1 running, 1 in review, 1 blocked, 2 pending, of 10 tasks');
-    expect(qa('.sbar > i').map((s) => s.getAttribute('title'))).toEqual(['5 done', '1 running', '1 in review', '1 blocked', '2 pending']);
-    expect(qa('.sbar > i').map((s) => s.className)).toEqual(['st-done', 'st-running', 'st-review', 'st-blocked', 'st-pending']);
+    expect(bar.getAttribute('aria-label')).toBe('5 done, 1 in review, 1 running, 1 blocked, 2 pending, of 10 tasks');
+    expect(qa('.sbar > i').map((s) => s.getAttribute('title'))).toEqual(['5 done', '1 in review', '1 running', '1 blocked', '2 pending']);
+    expect(qa('.sbar > i').map((s) => s.className)).toEqual(TASK_STATE_ORDER.filter((st) => ['done', 'running', 'review', 'blocked', 'pending'].includes(st)).map((st) => `st-${st}`));
+    expect(qa('.sbar > i').map((s) => s.className)).toEqual(['st-done', 'st-review', 'st-running', 'st-blocked', 'st-pending']);
     expect(el('.sbar > i.st-done').style.width).toBe('50%');
   });
 
@@ -189,10 +190,14 @@ describe('activityChart', () => {
 
   test('opts.times adds a start and end line under the task chart; open work ends at now; no opts.times, no line', () => {
     const at = (h: number, m: number): number => new Date(2026, 0, 2, h, m).getTime();
-    render(activityChart(summary(), 'task', { bars: [mkBar(0, 1, 0)], times: { startedAt: at(9, 5), endedAt: at(14, 30) } }), host);
+    const nowMs = at(15, 0);
+    render(activityChart(summary(), 'task', { bars: [mkBar(0, 1, 0)], times: { startedAt: at(9, 5), endedAt: at(14, 30) }, nowMs }), host);
     expect(qa('.achart.task .times span').map((e) => e.textContent)).toEqual(['09:05', '14:30']);
-    render(activityChart(summary(), 'task', { bars: [mkBar(0, 1, 0)], times: { startedAt: at(9, 5) } }), host);
+    render(activityChart(summary(), 'task', { bars: [mkBar(0, 1, 0)], times: { startedAt: at(9, 5) }, nowMs }), host);
     expect(qa('.achart.task .times span').map((e) => e.textContent)).toEqual(['09:05', 'now']);
+    // A time from another day than now shows its date, as on the page.
+    render(activityChart(summary(), 'task', { bars: [mkBar(0, 1, 0)], times: { startedAt: new Date(2026, 0, 1, 23, 10).getTime() }, nowMs }), host);
+    expect(qa('.achart.task .times span').map((e) => e.textContent)).toEqual(['Jan 1, 23:10', 'now']);
     render(activityChart(summary(), 'task', { bars: [mkBar(0, 1, 0)] }), host);
     expect(host.querySelector('.times')).toBeNull();
     expect(CARD_STYLES).toMatch(/\.achart \.times\s*\{[^}]*font-size:9\.5px/);
@@ -205,31 +210,33 @@ describe('activityChart', () => {
 });
 
 describe('barTitle', () => {
-  const at = (minute: number): string => {
-    const d = new Date(minute * MIN);
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  };
-  const range = `${at(724)}–${at(726)}`;
-  const bar = (over: Partial<Bar>): Bar => ({ minute: 724, working: 0, waiting: 0, kinds: {}, agents: 0, detail: false, ...over });
+  /** Bars of Jan 2 2026, 12:04 local time; `now` is the same day. */
+  const M = new Date(2026, 0, 2, 12, 4).getTime() / MIN;
+  const NOW_MS = (M + 60) * MIN;
+  const range = '12:04–12:06';
+  const bar = (over: Partial<Bar>): Bar => ({ minute: M, working: 0, waiting: 0, kinds: {}, agents: 0, detail: false, ...over });
 
   test('kinds in tool order, zero kinds left out, and subagents', () => {
-    expect(barTitle(bar({ working: 1, kinds: { commands: 1, editing: 2, web: 0 }, agents: 3, detail: true }), 2)).toBe(`${range} · busy · editing 2 · commands 1 · 3 subagents`);
-    expect(barTitle(bar({ working: 1, kinds: { reading: 4 }, agents: 1, detail: true }), 2)).toBe(`${range} · busy · reading 4 · 1 subagent`);
+    expect(barTitle(bar({ working: 1, kinds: { commands: 1, editing: 2, web: 0 }, agents: 3, detail: true }), 2, NOW_MS)).toBe(`${range} · busy · editing 2 · commands 1 · 3 subagents`);
+    expect(barTitle(bar({ working: 1, kinds: { reading: 4 }, agents: 1, detail: true }), 2, NOW_MS)).toBe(`${range} · busy · reading 4 · 1 subagent`);
   });
   test('busy with detail but no tools', () => {
-    expect(barTitle(bar({ working: 0.5, detail: true }), 2)).toBe(`${range} · busy · thinking or writing`);
+    expect(barTitle(bar({ working: 0.5, detail: true }), 2, NOW_MS)).toBe(`${range} · busy · thinking or writing`);
   });
   test('state label leads the activity, capitalised', () => {
-    expect(barTitle(bar({ working: 1, kinds: { editing: 2 }, detail: true, state: 'review' }), 2)).toBe(`${range} · In review · busy · editing 2`);
-    expect(barTitle(bar({ state: 'done' }), 2)).toBe(`${range} · Done · idle`);
+    expect(barTitle(bar({ working: 1, kinds: { editing: 2 }, detail: true, state: 'review' }), 2, NOW_MS)).toBe(`${range} · In review · busy · editing 2`);
+    expect(barTitle(bar({ state: 'done' }), 2, NOW_MS)).toBe(`${range} · Done · idle`);
   });
   test('busy without detail (old data)', () => {
-    expect(barTitle(bar({ working: 0.5 }), 2)).toBe(`${range} · busy`);
+    expect(barTitle(bar({ working: 0.5 }), 2, NOW_MS)).toBe(`${range} · busy`);
+  });
+  test('a bar from another day than now shows its date', () => {
+    expect(barTitle(bar({}), 2, NOW_MS + 24 * 60 * MIN)).toBe('Jan 2, 12:04–Jan 2, 12:06 · idle');
   });
   test('waiting only, idle, and busy then waiting', () => {
-    expect(barTitle(bar({ waiting: 1 }), 2)).toBe(`${range} · waiting on you`);
-    expect(barTitle(bar({}), 2)).toBe(`${range} · idle`);
-    expect(barTitle(bar({ working: 1, waiting: 0.5, kinds: { editing: 1 }, detail: true }), 2)).toBe(`${range} · busy · editing 1 · waiting on you`);
+    expect(barTitle(bar({ waiting: 1 }), 2, NOW_MS)).toBe(`${range} · waiting on you`);
+    expect(barTitle(bar({}), 2, NOW_MS)).toBe(`${range} · idle`);
+    expect(barTitle(bar({ working: 1, waiting: 0.5, kinds: { editing: 1 }, detail: true }), 2, NOW_MS)).toBe(`${range} · busy · editing 1 · waiting on you`);
   });
 });
 
@@ -241,6 +248,8 @@ describe('kpiGrid', () => {
   });
 
   test('a missing value shows a dash; tokens without a price show tokens only', () => {
+    render(kpiGrid({ waitedMs: 125 * MIN + 5_000, subagents: 0, lastDoneAt: NOW - 30_000 }, NOW), host);
+    expect(qa('.kpis .v').map((v) => v.textContent)).toEqual(['2h 05m', '0', '—', '—', '0m ago']);
     render(kpiGrid({ waitedMs: 0, subagents: 0 }, NOW), host);
     expect(qa('.kpis .v').map((v) => v.textContent)).toEqual(['0m', '0', '—', '—', '—']);
     render(kpiGrid({ waitedMs: 0, subagents: 0, tokens: 1500 }, NOW), host);
@@ -318,7 +327,7 @@ describe('taskList', () => {
     el('.trow[data-task="6"]').click();
     expect(qa('.drill')).toHaveLength(1);
     expect(qa('.drill .flow > span')).toHaveLength(4);
-    expect(text('.drill')).toContain('review for 9m');
+    expect(text('.drill')).toContain('in review for 9m');
     expect(text('.drill')).toContain('Review rounds: 1');
     expect(text('.drill')).toContain('Commits: —');
     expect(text('.drill')).not.toContain('Blocked:');
@@ -389,6 +398,51 @@ describe('CARD_STYLES', () => {
     for (const [state, tone] of Object.entries(TASK_STATE_TONE)) {
       expect(CARD_STYLES).toMatch(new RegExp(`\\.hcard \\.st-${state}\\s*\\{\\s*color:var\\(--${tone}\\)`));
       expect(CARD_STYLES).toMatch(new RegExp(`i\\.b-st-${state}\\s*\\{\\s*background:var\\(--${tone}\\)`));
+    }
+  });
+
+  /** WCAG relative luminance of `#rrggbb`. */
+  const luminance = (hex: string): number => {
+    const lin = (i: number): number => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * lin(1) + 0.7152 * lin(3) + 0.0722 * lin(5);
+  };
+  const contrast = (a: string, b: string): number => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
+  };
+  /** `pct`% of `top` over `bottom`, as `color-mix(in srgb, top pct%, transparent)` drawn on `bottom`. */
+  const over = (top: string, pct: number, bottom: string): string => `#${[1, 3, 5].map((i) => {
+    const v = Math.round((parseInt(top.slice(i, i + 2), 16) * pct + parseInt(bottom.slice(i, i + 2), 16) * (100 - pct)) / 100);
+    return v.toString(16).padStart(2, '0');
+  }).join('')}`;
+  /** The VS Code default editor backgrounds, dark and light. */
+  const EDITOR = { dark: '#1e1e1e', light: '#ffffff' } as const;
+
+  test('the needs-you pill and badge read at 4.5:1 or more in dark and light themes', () => {
+    const pill = /\.pill \{[^}]*color:var\(--review\); background:color-mix\(in srgb, var\(--review\) (\d+)%, transparent\)/.exec(STYLES);
+    expect(pill).not.toBeNull();
+    const pct = Number(pill?.[1]);
+    expect(STYLES).toMatch(/\.st-needs-you \.g \{ background:var\(--review\); color:var\(--on-tone\);/);
+    expect(CARD_STYLES).toContain(`--on-tone:${ON_TONE.dark};`);
+    expect(CARD_STYLES).toContain(`--on-tone:${ON_TONE.light};`);
+    for (const theme of ['dark', 'light'] as const) {
+      const review = PALETTE[theme].review;
+      expect(contrast(review, over(review, pct, EDITOR[theme])), `${theme} pill`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(ON_TONE[theme], review), `${theme} badge`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  test('the agents badge: shipped and failed take their state tones; the greys and the now-step colour are tokens', () => {
+    expect(STYLES).toMatch(/\.badge \.bs \{ background:var\(--ok\); color:var\(--on-tone\); \}/);
+    expect(STYLES).toMatch(/\.badge \.bf \{ background:var\(--block\); color:var\(--on-tone\); \}/);
+    expect(STYLES).toMatch(/\.badge \.bl \{ background:var\(--badge-label\); color:var\(--on-badge\); \}/);
+    expect(CARD_STYLES).toContain(`--badge-label:${INK.badgeLabel};`);
+    expect(CARD_STYLES).toContain(`--now-step:${INK.nowStep};`);
+    for (const [state, tone] of [['needs-you', 'review'], ['failed', 'block'], ['shipped', 'ok']] as const) {
+      expect(STYLES).toContain(`.s-${state} .inl { color:var(--${tone}); }`);
     }
   });
 

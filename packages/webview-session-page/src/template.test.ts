@@ -400,8 +400,12 @@ describe('activity charts', () => {
       for (const f of TIME_FIXTURES) {
         if (f.kind === 'clock') {
           vi.setSystemTime(f.nowMs);
-          await loosePage([timed({ startedAt: new Date(f.ms).toISOString() })]);
+          const iso = new Date(f.ms).toISOString();
+          await loosePage([{ ...timed({ startedAt: iso, updatedAt: iso }), activity: { bars: [1], barMinutes: 2, from: iso } }]);
           expect(times()[0], f.text).toBe(f.text);
+          // The updated column and the chart tooltip use the same clock: no locale form.
+          expect(document.querySelector('#groups td.when')?.textContent, f.text).toBe(f.text);
+          expect(document.querySelector('#groups td .act')?.getAttribute('title'), f.text).toBe(`${f.text} – now · 1 bar = 2 min`);
         } else {
           const start = new Date(2026, 11, 16, 9, 0).getTime();
           vi.setSystemTime(start + f.ms);
@@ -427,6 +431,7 @@ interface LooseRow {
   readonly activity: { readonly bars: string | readonly number[]; readonly barMinutes: number; readonly from: string };
   readonly startedAt?: string;
   readonly endedAt?: string;
+  readonly updatedAt?: string;
 }
 
 interface LooseMeta {

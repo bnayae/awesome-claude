@@ -12,10 +12,12 @@ New:
 - Sidebar chart window: the session chart on a sidebar card shows at most the newest 4 hours (48 bars of 5 minutes). A bar is never longer than 5 minutes. The chart title names the charted time. The task page's session chart covers the whole session (see above).
 - Band and `/herd` pane task cells are drawn as `■`, coloured by task state, and all cells have one size.
 - One design system: the sidebar, the band and the pane now use the task page colours. State colours, labels, chart sizes, glyphs and time formats come from one token module (`packages/model/src/design-tokens.ts`). `pnpm gen:tokens` writes them into `monitor.html`.
+- The band, the pane and the sidebar use the page colours, labels and time formats. Durations read `2h 05m`, and a clock time from another day shows its date (`Dec 15, 23:10`). The pane draws one `■` per task, coloured by state, as the band does.
 - Takeover: a newer plugin or extension replaces an older running Herd service on its own. You no longer stop the old service by hand. The takeover never sends `/shutdown` to a port that does not answer like Herd. The SessionStart note is bounded by one 3 s deadline.
 - `PROTOCOL_VERSION` stays 3.
 
 Breaking:
+- `@herd/model`: `kpiLine` writes its durations in the shared form (`waited 20m`, `last done 2h 05m ago`), not `formatAge` (`20m 5s`). Callers that parse or compare its text must expect the new form.
 - The "Create claude.ai page" request is removed (the Herd page replaces it). The `x-herd-accepts` header is ignored. `/hook` always answers 204 and never `200 {"pageRequest":true}`. `report.mjs` prints no hook output. Callers must stop sending the header and stop reading a reply from `/hook`.
 - `@herd/model`: `requestPage`, `PAGE_REASK_MS`, `Agent.pageRequestedAt`, `claudePageRow` and `ClaudePageRow` are removed (the row is inlined where it was used). Remove every use. Old saved data that has `pageRequestedAt` still loads; the field is dropped.
 - `@herd/herd-service`: `HerdClient.requestPage` is removed. Classes that implement `HerdClient` must drop the method. The client message `page-request` is removed from `ClientMessage`; the service ignores it, so stop sending it and remove the case from exhaustive switches.

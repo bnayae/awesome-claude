@@ -3,7 +3,7 @@
  * Plain data and callbacks in, Lit templates out, so the Herd page can use them too.
  * Widths and heights go through CSSOM, never a `style` attribute (the CSP forbids inline styles).
  */
-import { AGENT_STATE_TONE, barHeight, barTone, formatAge, formatElapsed, formatTokens, isFinished, isWaiting, PALETTE, taskBars, TASK_STATE_LABEL, TASK_STATE_TONE, TASK_STATES, TONES, TOOL_KINDS, type Bar, type Palette, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { AGENT_STATE_TONE, barHeight, barTone, formatClock, formatElapsed, formatSpan, formatTokens, INK, isFinished, isWaiting, ON_TONE, PALETTE, taskBars, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, TOOL_KINDS, type Bar, type Palette, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { html, nothing, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
@@ -34,12 +34,6 @@ const FLOW: readonly TaskState[] = ['pending', 'running', 'review', 'done'];
 /** The flow step a state stands on. Blocked and failed stop while running. */
 const FLOW_STEP: Readonly<Record<TaskState, number>> = { pending: 0, running: 1, blocked: 1, failed: 1, review: 2, fixing: 2, done: 3, skipped: 3 };
 
-/** Whole minutes, short: `9m`, `3h 23m`. */
-function minutesText(ms: number): string {
-  const whole = Math.floor(Math.max(0, ms) / MIN) * MIN;
-  return whole === 0 ? '0m' : formatAge(whole);
-}
-
 const plural = (n: number, word: string): string => `${String(n)} ${word}${n === 1 ? '' : 's'}`;
 
 /** Whole minutes, long: `3 hours 23 minutes`. */
@@ -51,16 +45,10 @@ function minutesLong(ms: number): string {
   return m === 0 ? plural(h, 'hour') : `${plural(h, 'hour')} ${plural(m, 'minute')}`;
 }
 
-function clock(minute: number): string {
-  const d = new Date(minute * MIN);
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
 /** Task states as one stacked bar. Nothing when there are no tasks. */
 export function stateBar(counts: Readonly<Record<TaskState, number>>, total: number): TemplateResult | typeof nothing {
   if (total === 0) return nothing;
-  const shown = TASK_STATES.filter((s) => counts[s] > 0);
+  const shown = TASK_STATE_ORDER.filter((s) => counts[s] > 0);
   const label = `${shown.map((s) => `${String(counts[s])} ${stateLabel(s)}`).join(', ')}, of ${String(total)} tasks`;
   return html`<div class="sbar" role="img" aria-label=${label}>${shown.map(
     (s) => html`<i class="st-${s}" title=${`${String(counts[s])} ${stateLabel(s)}`} ${cssom({ width: `${String((counts[s] / total) * 100)}%`, 'min-width': '1px' })}></i>`,
@@ -71,13 +59,13 @@ export function stateBar(counts: Readonly<Record<TaskState, number>>, total: num
 const MAX_DOTS = 3;
 
 /** `12:04–12:06 · In review · busy · editing 2 · commands 1 · 3 subagents`. Data stored before detail existed says only `busy`. */
-export function barTitle(b: Bar, barMinutes: number): string {
-  const range = `${clock(b.minute)}–${clock(b.minute + barMinutes)}`;
+export function barTitle(b: Bar, barMinutes: number, nowMs: number): string {
+  const range = `${formatClock(b.minute * MIN, nowMs)}–${formatClock((b.minute + barMinutes) * MIN, nowMs)}`;
   const kinds = TOOL_KINDS.flatMap((kind) => {
     const n = b.kinds[kind];
     return n === undefined || n === 0 ? [] : [`${kind} ${String(n)}`];
   });
-  const state = b.state === undefined ? [] : [stateLabel(b.state).charAt(0).toUpperCase() + stateLabel(b.state).slice(1)];
+  const state = b.state === undefined ? [] : [TASK_STATE_LABEL[b.state]];
   const busy = barTone(b) === 'working' ? ['busy', ...(kinds.length > 0 ? kinds : b.detail ? ['thinking or writing'] : [])] : [];
   const waiting = isWaiting(b) ? ['waiting on you'] : [];
   const status = busy.length + waiting.length === 0 ? ['idle'] : [];
@@ -95,6 +83,8 @@ export interface ActivityChartOptions {
   readonly label?: string;
   /** Task variant: show `HH:MM` start and end (or `now` while open) under the chart. */
   readonly times?: ChartTimes;
+  /** Now, for clock times: a time from another day shows its date. Default: the end of the session's axis. */
+  readonly nowMs?: number;
 }
 
 /** When the charted work started and ended (ms). No `endedAt` means it is still open: the end reads `now`. */
@@ -103,21 +93,15 @@ export interface ChartTimes {
   readonly endedAt?: number;
 }
 
-/** `HH:MM`, local time. */
-function clockOf(ms: number): string {
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
 /** `b-working`, plus `b-st-<state>` on a busy task or group bar so it takes the status color. Idle bars stay grey. */
 function barClass(b: Bar): string {
   const tone = barTone(b);
   return tone === 'working' && b.state !== undefined ? `b-${tone} b-st-${b.state}` : `b-${tone}`;
 }
 
-function barSlot(b: Bar, barMinutes: number, dots: boolean): TemplateResult {
+function barSlot(b: Bar, barMinutes: number, dots: boolean, nowMs: number): TemplateResult {
   const shown = Math.min(b.agents, MAX_DOTS);
-  return html`<span class="bs" title=${barTitle(b, barMinutes)}>
+  return html`<span class="bs" title=${barTitle(b, barMinutes, nowMs)}>
     ${dots && b.agents > 0 ? html`<span class="ads">${Array.from({ length: shown }, () => html`<i class="ad"></i>`)}${b.agents > MAX_DOTS ? html`<i class="ad-more">+</i>` : nothing}</span>` : nothing}
     <i class="${barClass(b)}" ${cssom({ height: `${String(Math.round(barHeight(b) * 100))}%` })}></i>
     ${isWaiting(b) ? html`<i class="ws"></i>` : nothing}
@@ -130,6 +114,7 @@ function barSlot(b: Bar, barMinutes: number, dots: boolean): TemplateResult {
  */
 export function activityChart(s: SessionSummary, variant: 'mini' | 'full' | 'summary' | 'task', opts: ActivityChartOptions = {}): TemplateResult | typeof nothing {
   const all = opts.bars ?? s.bars;
+  const nowMs = opts.nowMs ?? s.endMinute * MIN;
   if (variant === 'task' && all.length === 0) return nothing;
   const first = all[0];
   const second = all[1];
@@ -142,8 +127,8 @@ export function activityChart(s: SessionSummary, variant: 'mini' | 'full' | 'sum
     ? `Activity over ${minutesLong(s.chartMs)}: ${String(working)}% working, ${minutesLong(s.kpis.waitedMs)} waiting for you${s.chartMs < s.durationMs ? ' (whole session)' : ''}`
     : `${opts.label ?? 'Task'} activity: ${String(working)}% working`;
   return html`<div class="achart ${variant}${dots ? ' dots' : ''}" role="img" aria-label=${label} title=${variant === 'summary' ? `${formatElapsed(s.chartMs)} ago – now · 1 bar = ${String(s.barMinutes)} min` : nothing}>
-    <div class="bars">${bars.map((b) => barSlot(b, barMinutes, dots))}</div>
-    ${variant === 'task' && opts.times !== undefined ? html`<div class="times"><span>${clockOf(opts.times.startedAt)}</span><span>${opts.times.endedAt === undefined ? 'now' : clockOf(opts.times.endedAt)}</span></div>` : nothing}
+    <div class="bars">${bars.map((b) => barSlot(b, barMinutes, dots, nowMs))}</div>
+    ${variant === 'task' && opts.times !== undefined ? html`<div class="times"><span>${formatClock(opts.times.startedAt, nowMs)}</span><span>${opts.times.endedAt === undefined ? 'now' : formatClock(opts.times.endedAt, nowMs)}</span></div>` : nothing}
     ${variant === 'full' ? html`<div class="axis"><span>${formatElapsed(s.chartMs)} ago</span><span> · 1 bar = ${s.barMinutes} min · </span><span>now</span></div>` : nothing}
   </div>`;
 }
@@ -156,11 +141,11 @@ function costText(cost: number): string {
 export function kpiGrid(kpis: SessionSummary['kpis'], nowMs: number): TemplateResult {
   const tokens = kpis.tokens === undefined ? DASH : `${formatTokens(kpis.tokens)}${kpis.cost === undefined ? '' : ` · ≈ $${costText(kpis.cost)}`}`;
   const cells: readonly (readonly [string, string])[] = [
-    ['Waited on you', minutesText(kpis.waitedMs)],
+    ['Waited on you', formatSpan(kpis.waitedMs)],
     ['Subagents', String(kpis.subagents)],
     ['Tokens · cost', tokens],
     ['Commits', kpis.commits === undefined ? DASH : String(kpis.commits)],
-    ['Last done', kpis.lastDoneAt === undefined ? DASH : `${minutesText(nowMs - kpis.lastDoneAt)} ago`],
+    ['Last done', kpis.lastDoneAt === undefined ? DASH : `${formatSpan(nowMs - kpis.lastDoneAt)} ago`],
   ];
   return html`<div class="kpis">${cells.map(([k, v]) => html`<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div></div>`)}</div>`;
 }
@@ -180,7 +165,7 @@ export function taskDrill(t: SessionTask, nowMs: number): TemplateResult {
   const step = FLOW_STEP[t.state];
   return html`<div class="drill">
     <div class="flow">${FLOW.map((s, i) => html`<span class=${i > step ? '' : `on st-${i === step ? t.state : s}`} title=${s}></span>`)}</div>
-    <div>${t.state} for ${minutesText(nowMs - t.since)}</div>
+    <div>${stateLabel(t.state)} for ${formatSpan(nowMs - t.since)}</div>
     <div>Review rounds: ${t.reviewRounds}</div>
     ${t.state === 'blocked' ? html`<div>Blocked: ${t.blockedReason ?? DASH}</div>` : nothing}
     <div>Commits: ${DASH}</div>
@@ -201,9 +186,9 @@ function taskRow(t: SessionTask, s: SessionSummary, nowMs: number, ui: TaskListU
     }
   };
   const title = titleOf(t);
-  const time = t.state === 'pending' ? stateLabel('pending') : `${stateLabel(t.state)} · ${minutesText(nowMs - t.since)}`;
+  const time = t.state === 'pending' ? stateLabel('pending') : `${stateLabel(t.state)} · ${formatSpan(nowMs - t.since)}`;
   return html`<div class="trow ${open ? 'sel' : ''}" data-task=${t.id} role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} title=${title} @click=${() => { ui.onToggleTask(t.id); }} @keydown=${onKey}>
-      <span class="dot st-${t.state}">${DOT[t.state]}</span><span class="tn" title=${title}>${title}</span>${activityChart(s, 'task', { bars: taskBars(t, s), dots: false })}<span class="tt">${time}</span>
+      <span class="dot st-${t.state}">${DOT[t.state]}</span><span class="tn" title=${title}>${title}</span>${activityChart(s, 'task', { bars: taskBars(t, s), dots: false, nowMs })}<span class="tt">${time}</span>
     </div>
     ${open ? taskDrill(t, nowMs) : nothing}`;
 }
@@ -236,9 +221,10 @@ export const AGENT_STATE_STYLES = Object.entries(AGENT_STATE_TONE)
  * must give a full-width ancestor `container-type: inline-size` for the narrow layout.
  */
 export const CARD_STYLES = `
-:root { ${toneVars(PALETTE.dark)} --act: var(--focus); --idle: var(--line); }
-body.vscode-light { ${toneVars(PALETTE.light)} }
-${TASK_STATES.map((s) => `.hcard .st-${s} { color:var(--${TASK_STATE_TONE[s]}); }`).join('\n')}
+:root { ${toneVars(PALETTE.dark)} --on-tone:${ON_TONE.dark}; --act: var(--focus); --idle: var(--line);
+  --now-step:${INK.nowStep}; --now-line:${INK.nowLine}; --badge-label:${INK.badgeLabel}; --badge-count:${INK.badgeCount}; --on-badge:${INK.onBadge}; }
+body.vscode-light { ${toneVars(PALETTE.light)} --on-tone:${ON_TONE.light}; }
+${TASK_STATE_ORDER.map((s) => `.hcard .st-${s} { color:var(--${TASK_STATE_TONE[s]}); }`).join('\n')}
 .hcard .ol { display:flex; align-items:center; gap:6px; min-width:0; margin-top:3px; }
 .hcard .sbar { display:flex; flex:1; min-width:80px; height:8px; border-radius:4px; overflow:hidden; background:color-mix(in srgb, var(--dim) 60%, transparent); }
 .hcard .sbar > i { display:block; height:100%; background:currentColor; }
@@ -257,7 +243,7 @@ ${TASK_STATES.map((s) => `.hcard .st-${s} { color:var(--${TASK_STATE_TONE[s]}); 
 .hcard .achart .ad-more { flex:none; font-style:normal; font-size:7px; line-height:3px; color:var(--dim); }
 .hcard .achart .b-working { background:var(--act); } .hcard .achart .b-idle { background:var(--idle); }
 /* Task and group bars take the status color of the pills and the state bar. */
-${TASK_STATES.map((s) => `.hcard .achart .bs > i.b-st-${s} { background:var(--${TASK_STATE_TONE[s]}); }`).join('\n')}
+${TASK_STATE_ORDER.map((s) => `.hcard .achart .bs > i.b-st-${s} { background:var(--${TASK_STATE_TONE[s]}); }`).join('\n')}
 .hcard .achart.mini { flex:none; width:70px; }
 .hcard .achart.mini .bars { width:70px; height:14px; }
 .hcard .achart.mini .bars > .bs { flex:0 0 calc((70px - 23px) / 24); }

@@ -1,4 +1,4 @@
-import { type Agent, ageTone, avatarFor, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, isMonitorUrl, sessionSummary, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { AGENT_STATE_GLYPH, type Agent, ageTone, avatarFor, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, isMonitorUrl, sessionSummary, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
@@ -21,7 +21,6 @@ const STATE_TITLE: Readonly<Record<RibbonModel['state'], string>> = {
   shipped: 'Shipped: finished successfully',
   failed: 'Failed: error, or stopped by you',
 };
-const STATE_GLYPH: Readonly<Record<RibbonModel['state'], string>> = { running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', idle: '⏸', shipped: '✓', failed: '✕' };
 
 /** Actions the row draws itself (📌, Open ▾): the menu lists the other actions (Stop, add-ons) after a separator. */
 const ROW_ACTIONS: ReadonlySet<string> = new Set(['herd.pin', 'herd.openChat']);
@@ -482,7 +481,7 @@ export class AgentView extends LitElement {
       t !== undefined && t.total > 0 && (r.state === 'running' || r.state === 'near' || r.state === 'quiet')
         ? svg`<svg class="ring" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" class="rt"/><circle cx="10" cy="10" r="8" class="rf" stroke-dasharray="${((t.done / t.total) * 50.3).toFixed(1)} 50.3"/></svg>`
         : nothing;
-    return html`<span class="ico st-${r.state}" title=${STATE_TITLE[r.state]}>${ring}<span class="g">${STATE_GLYPH[r.state]}</span></span>`;
+    return html`<span class="ico st-${r.state}" title=${STATE_TITLE[r.state]}>${ring}<span class="g">${AGENT_STATE_GLYPH[r.state]}</span></span>`;
   }
 
   /** Every icon says what it is on hover: the repository for a letter, the agent type for an emoji. */
@@ -501,7 +500,7 @@ export class AgentView extends LitElement {
       <div class="l1" @click=${() => { this.focusId = id; this.setUi({ ...this.ui, expanded: this.toggle(this.ui.expanded, id) }); }}>
         ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
         ${r.pinned ? html`<span class="pinm" title="Pinned: stays open">📌</span>` : nothing}
-        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${r.now}>${r.now}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}${summary !== null && !hasTasks ? activityChart(summary, 'mini') : nothing}<span class="el">${r.elapsed}</span>
+        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${r.now}>${r.now}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}${summary !== null && !hasTasks ? activityChart(summary, 'mini', { nowMs: this.nowMs }) : nothing}<span class="el">${r.elapsed}</span>
         ${this.rowActions(r)}
       </div>
       ${r.agent.kind === 'session' && r.agent.task !== undefined ? html`<div class="task" title=${r.agent.task}>${r.agent.task}</div>` : nothing}
@@ -527,7 +526,7 @@ export class AgentView extends LitElement {
 
   /** State bar, `done/total` and the mini activity chart. Only for a session with tasks. */
   private oneLine(s: SessionSummary): TemplateResult {
-    return html`<div class="ol">${stateBar(s.counts, s.total)}<span class="dt">${s.done}/${s.total}</span>${activityChart(s, 'mini')}</div>`;
+    return html`<div class="ol">${stateBar(s.counts, s.total)}<span class="dt">${s.done}/${s.total}</span>${activityChart(s, 'mini', { nowMs: this.nowMs })}</div>`;
   }
 
   /** Open ▾, 📌 and Archive: shown on hover and keyboard focus, over the end of the line. */
@@ -664,7 +663,7 @@ export class AgentView extends LitElement {
   /** Expanded session card: full activity chart, KPIs, task list. */
   private cardBody(sessionId: string, s: SessionSummary): TemplateResult {
     const redraw = (): void => { this.requestUpdate(); };
-    return html`${activityChart(s, 'full')}${kpiGrid(s.kpis, this.nowMs)}${s.tasks.length === 0
+    return html`${activityChart(s, 'full', { nowMs: this.nowMs })}${kpiGrid(s.kpis, this.nowMs)}${s.tasks.length === 0
       ? nothing
       : taskList(s, this.nowMs, {
           openTaskId: this.drill?.sessionId === sessionId ? this.drill.taskId : undefined,

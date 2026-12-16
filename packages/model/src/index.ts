@@ -19,4 +19,4 @@ export { groupActivity, sessionActivity, taskActivity, type ActivityLevels } fro
 export { estimateCost } from './price.js';
 export { isUpkeep, TOOL_KINDS, toolKind, type ToolKind } from './activity.js';
 export { CHROME_NOT_FOUND, chromeInfo, parseChromeInfo, parseOpenPageResult, type ChromeInfo, type ChromeProfile, type OpenPageResult } from './chrome-profile.js';
-export { AGENT_STATE_TONE, CHART, formatClock, formatSpan, GLYPH, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, PALETTE, TASK_STATE_LABEL, TASK_STATE_TONE, TIME_FIXTURES, TONES, type BarMinutes, type Palette, type TimeFixture, type Tone } from './design-tokens.js';
+export { AGENT_STATE_GLYPH, AGENT_STATE_TONE, CHART, formatClock, formatSpan, GLYPH, INK, ON_TONE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, PALETTE, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, TONES, type BarMinutes, type Palette, type TimeFixture, type Tone } from './design-tokens.js';

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { EMPTY_HERD, type Agent, type ChromeInfo, type HerdState, type SessionTask } from '@herd/model';
+import { AGENT_STATE_GLYPH, EMPTY_HERD, type Agent, type ChromeInfo, type HerdState, type SessionTask } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { AgentView, motion } from './app.js';
 import type { HostMessage, ViewMessage } from './messages.js';
@@ -55,6 +55,12 @@ describe('needs-you strip', () => {
     await show(stateMsg(herd([waiting, agent('r')])));
     expect(text('.strip')).toContain('Session w');
     expect(text('.strip')).toContain('Allow Bash: rm -rf dist?');
+  });
+
+  test('each ribbon shows its state glyph from the tokens', async () => {
+    await show(stateMsg(herd([waiting, agent('r')])));
+    expect(text('.rib[data-id="w"] .ico .g')).toBe(AGENT_STATE_GLYPH['needs-you']);
+    expect(text('.rib[data-id="r"] .ico .g')).toBe(AGENT_STATE_GLYPH.running);
   });
 
   test('no Allow/Deny while answering from the view is off', async () => {
@@ -426,7 +432,7 @@ describe('session card', () => {
     expect(text('.rib[data-id="c"] .sub')).toBe('api · main · 50% done');
     const bar = q('.rib[data-id="c"] .ol .sbar');
     expect(bar?.getAttribute('role')).toBe('img');
-    expect(bar?.getAttribute('aria-label')).toBe('5 done, 1 running, 1 in review, 1 blocked, 2 pending, of 10 tasks');
+    expect(bar?.getAttribute('aria-label')).toBe('5 done, 1 in review, 1 running, 1 blocked, 2 pending, of 10 tasks');
     expect(qa('.rib[data-id="c"] .sbar > i').length).toBeLessThanOrEqual(7);
     expect(text('.rib[data-id="c"] .ol .dt')).toBe('5/10');
     expect(qa('.rib[data-id="c"] .ol .achart.mini .bars > .bs > i[class^="b-"]')).toHaveLength(24);

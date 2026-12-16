@@ -122,7 +122,7 @@ const CELL_TONE: Readonly<Record<BandCell, Tone>> = {
   pending: TASK_STATE_TONE.pending,
 }
 /** The terminal has no theme signal, so the band uses the dark palette. */
-const cellColor = (c: BandCell): string => PALETTE.dark[CELL_TONE[c]]
+export const cellColor = (c: BandCell): string => PALETTE.dark[CELL_TONE[c]]
 /** Which state a cell shows when tasks share it: the higher rank wins. */
 const CELL_RANK: Readonly<Record<BandCell, number>> = { waiting: 6, failed: 5, running: 4, done: 3, skipped: 2, pending: 1 }
 
@@ -186,7 +186,7 @@ export function registerMonitorBand(on: On): void {
           </Box>
         ) : m.total > 0 ? (
           <Box flexDirection="row">
-            <Text color={all ? OK : RUN}>{GLYPH.cell.repeat(fallbackFilled)}</Text>
+            <Text color={cellColor('done')}>{GLYPH.cell.repeat(fallbackFilled)}</Text>
             <Text color={cellColor('pending')}>{GLYPH.cell.repeat(BAND_CELLS - fallbackFilled)}</Text>
           </Box>
         ) : null}
