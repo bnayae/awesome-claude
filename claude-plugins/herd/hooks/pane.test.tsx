@@ -58,6 +58,50 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     }
   })
 
+  test(`${surface}: a session row shows its activity chart from tool calls, in the token tones`, async ($, on) => {
+    const MIN = 60_000
+    const m0 = Math.floor(Date.now() / MIN) - 1
+    // One idle minute, then 6 calls in one minute and 1 call in the next.
+    const detail = [{ minute: m0, kinds: { editing: 6 }, agents: 0 }, { minute: m0 + 1, kinds: { editing: 1 }, agents: 0 }]
+    on('state.get', stateFrom({
+      connection: { status: 'ok' },
+      snapshot: snapshot([agent('Busy', { startedAt: (m0 - 1) * MIN, timeline: { working: [[m0, m0 + 1]], waiting: [], detail } })]),
+    }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const runs = await ui.findAll({ type: 'Text', text: /^[▁▂▃▄▅▆▇█]+$/ })
+    const glyphs = runs.map((t) => t.text ?? '').join('')
+    const height = (i: number) => '▁▂▃▄▅▆▇█'.indexOf(glyphs.charAt(i))
+    // The idle minute is the lowest block; the minute with 6 calls stands taller than the minute with 1.
+    expect(height(0)).toBe(0)
+    expect(height(1)).toBe(7)
+    expect(height(2)).toBeGreaterThan(0)
+    expect(height(1)).toBeGreaterThan(height(2))
+    // Worked bars take the run tone (the page's accent), the idle tick the wait tone: both from the tokens.
+    expect(runs[0]?.text).toBe('▁')
+    expect(runs[0]?.props.color).toBe(PALETTE.dark.wait)
+    expect(runs[1]?.text?.startsWith('█')).toBe(true)
+    expect(runs[1]?.props.color).toBe(PALETTE.dark.run)
+    await ui.unmount()
+  })
+
+  test(`${surface}: a quiet row shows its step and the chart, not its quiet age`, async ($, on) => {
+    const now = Date.now()
+    on('state.get', stateFrom({
+      connection: { status: 'ok' },
+      // Started 2 h ago, so the elapsed time reads `2h 00m`; quiet for 65 s after a minute of work.
+      snapshot: snapshot([agent('Calm', {
+        startedAt: now - 2 * 3_600_000, lastStepAt: now - 65_000, currentStep: 'Edit: a.ts',
+        timeline: { working: [], waiting: [], detail: [{ minute: Math.floor((now - 65_000) / 60_000), kinds: { editing: 2 }, agents: 0 }] },
+      })]),
+    }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: 'Edit: a.ts' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^[▁▂▃▄▅▆▇█]+$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /Edit: a\.ts · / })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /\d+s\b/ })).toBeFalsy()
+    await ui.unmount()
+  })
+
   test(`${surface}: the agent detail shows "Monitor: <page url>" for every session, "Task page: <url>" only when set`, async ($, on) => {
     const url = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17'
     const page = (id: string) => `http://localhost:4821/m/${id}?t=${'a'.repeat(64)}`
@@ -85,7 +129,6 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     ]
     const startedAt = (ago: number) => now - ago * MIN
     const withSummary = (id: string, ago: number) => agent(id, { startedAt: startedAt(ago), taskList: tasks, tokens: 4_100_000, commits: 12, timeline: { working: [], waiting: [] } })
-    const idle = (text: string | undefined) => (text ?? '').split('  ')[1]?.length ?? 0
     on('state.get', stateFrom({
       ui: { shape: 'ui-1', value: { order: 'needs', expanded: ['Big', 'Old', 'Plain'] } },
       connection: { status: 'ok' },
@@ -96,8 +139,8 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     const cells = (await ui.findAll({ type: 'Text', text: GLYPH.cell })).map((t) => t.props.color)
     const one = [...Array<string>(5).fill(PALETTE.dark[TASK_STATE_TONE.done]), ...Array<string>(5).fill(PALETTE.dark[TASK_STATE_TONE.pending])]
     expect(cells).toEqual([...one, ...one])
-    const tails = (await ui.findAll({ type: 'Text', text: /^ 5\/10  ▁+$/ })).map((t) => t.text)
-    expect(tails.map(idle).sort((x, y) => x - y)).toEqual([6, 16])
+    // The details row ends at the count: the activity chart is on the head line, not in the details.
+    expect((await ui.findAll({ type: 'Text', text: ' 5/10' })).map((t) => t.text)).toEqual([' 5/10', ' 5/10'])
     const kpis = (await ui.findAll({ type: 'Text', text: /^waited / })).map((t) => t.text)
     expect(kpis).toHaveLength(2)
     expect(kpis).toContain('waited 0m · 1 subagent · 4.1M tok · 12 commits · last done 26m ago')

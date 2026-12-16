@@ -8,7 +8,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { HerdModUi } from '../types'
-import { activityText, AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, INK, kpiLine, modView, ON_TONE, ORDERS, PALETTE, parseAgent, sessionSummary, type Agent, type ModGroup, type ModRibbon } from './lib/herd-view.js'
+import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, headLineNow, INK, kpiLine, modView, ON_TONE, ORDERS, PALETTE, parseAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
 import { bandCells, cellColor, pageUrlOf } from './monitor-band'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
 import { installExtension, openEditorTab } from './vscode'
@@ -50,7 +50,17 @@ function sessionAgents(text: string, sessionId: string): { readonly session: Age
 
 const DETAILS_INDENT = 4
 const STATE_CELLS = 10
-const ACTIVITY_MAX = 24
+/** Columns a head line keeps for its glyph, badge, name, now text and elapsed time; the chart gets the rest. */
+const HEAD_ROOM = 36
+
+/** Neighbouring bars of one tone, drawn as one Text. */
+function toneRuns(bars: readonly TerminalBar[]): readonly TerminalBar[] {
+  return bars.reduce<TerminalBar[]>((runs, b) => {
+    const last = runs.at(-1)
+    if (last !== undefined && last.tone === b.tone) return [...runs.slice(0, -1), { glyph: `${last.glyph}${b.glyph}`, tone: b.tone }]
+    return [...runs, b]
+  }, [])
+}
 
 type Ui = HerdModUi
 const cur = (u: Ui | undefined): Ui => u ?? DEFAULT_UI
@@ -158,17 +168,15 @@ export function registerPane(on: On, options: PluginOptions): void {
       const room = Math.max(0, e.props.bodyColumns - DETAILS_INDENT)
       // One cell per task, coloured by state, as the band draws them.
       const cells = summary === null || summary.total === 0 ? null : bandCells(found?.session.taskList ?? summary.tasks, r.state === 'needs-you', Math.min(STATE_CELLS, room))
-      const doneText = summary === null ? '' : ` ${String(summary.done)}/${String(summary.total)}`
-      const activityCells = Math.min(ACTIVITY_MAX, Math.max(0, room - (cells?.length ?? 0) - doneText.length - 2))
-      const activity = summary === null ? '' : activityText(summary, activityCells)
+      const doneText = summary === null || cells === null ? '' : ` ${String(summary.done)}/${String(summary.total)}`
       const page = r.agent.kind === 'session' ? pageUrlOf(snapshot, r.agent.sessionId) : null
       return (
         <Box flexDirection="column" marginLeft={DETAILS_INDENT}>
           <Text dimColor>{`Where     ${r.agent.repo.name} ${r.agent.place.kind === 'worktree' ? '⎇ worktree' : '⑂ branch'} ${r.agent.place.name}`}</Text>
-          {summary !== null && (
+          {cells !== null && (
             <Box flexDirection="row">
-              {cells?.map((c, i) => <Text key={String(i)} color={cellColor(c)}>{GLYPH.cell}</Text>)}
-              <Text color={stateColour(r.state)}>{`${cells === null ? '' : `${doneText}  `}${activity}`}</Text>
+              {cells.map((c, i) => <Text key={String(i)} color={cellColor(c)}>{GLYPH.cell}</Text>)}
+              <Text color={stateColour(r.state)}>{doneText}</Text>
             </Box>
           )}
           {summary !== null && <Text dimColor>{kpiLine(summary, now)}</Text>}
@@ -178,7 +186,23 @@ export function registerPane(on: On, options: PluginOptions): void {
       )
     }
 
-    /** One ribbon line: state glyph, badge, name (press to expand), what it does now, elapsed on the right. */
+    /**
+     * A session's activity chart from its tool calls (`sessionActivity`), the newest bars that fit, as the sidebar's head
+     * line. One block glyph per bar, one column each: the terminal has one text size. Tones come from the tokens.
+     */
+    const chart = (r: ModRibbon) => {
+      if (r.agent.kind !== 'session') return null
+      const session = parseAgent(r.agent)
+      const bars = session === null ? [] : terminalBars(sessionActivity(session, now), e.props.bodyColumns - HEAD_ROOM)
+      if (bars.length === 0) return null
+      return (
+        <Box flexDirection="row" flexShrink={0}>
+          {toneRuns(bars).map((b, i) => <Text key={String(i)} color={PALETTE.dark[b.tone]}>{b.glyph}</Text>)}
+        </Box>
+      )
+    }
+
+    /** One ribbon line: state glyph, badge, name (press to expand), what it does now, its chart, elapsed on the right. */
     const ribbon = (r: ModRibbon) => {
       const open = ui.expanded.includes(r.agent.id)
       return (
@@ -192,8 +216,9 @@ export function registerPane(on: On, options: PluginOptions): void {
               </Button>
             </Box>
             <Box flexGrow={1} flexShrink={1} minWidth={0}>
-              <Text color={INK.nowStep} mono wrap="truncate-end">{r.now}</Text>
+              <Text color={INK.nowStep} mono wrap="truncate-end">{headLineNow(r)}</Text>
             </Box>
+            {chart(r)}
             <Text dimColor tabular>{r.elapsed}</Text>
           </Box>
           {r.subagents.map((s) => (

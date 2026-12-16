@@ -117,6 +117,12 @@ export function chartLabel(from: string, to: string, barMinutes: number): string
   return `${from}${CHART_TEXT.range}${to}${CHART_TEXT.join}${barSizeText(barMinutes)}`;
 }
 
+/**
+ * The terminal (band and pane) has one text size, so a chart bar is one block glyph, one column wide: a terminal limit.
+ * A bar with no work is the lowest block in the idle tone; a bar with any work stands above it in the work tone (the page's accent).
+ */
+export const TERMINAL_CHART = { blocks: '▁▂▃▄▅▆▇█', work: 'run', idle: 'wait' } as const satisfies { readonly blocks: string; readonly work: Tone; readonly idle: Tone };
+
 /** `waitMark` sits over each task that waits for you, at the surface's caption size where it has one. */
 export const GLYPH = { cell: '■', waitMark: '✋' } as const;
 

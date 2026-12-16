@@ -1,7 +1,7 @@
 // Activity charts for the task page: bar heights follow the tool calls in each bar.
 import { TOOL_KINDS } from './activity.js';
 import type { Agent } from './agent.js';
-import { CHART, type BarMinutes } from './design-tokens.js';
+import { CHART, TERMINAL_CHART, type BarMinutes, type Tone } from './design-tokens.js';
 import { taskSpan } from './summary.js';
 import type { SessionTask } from './task-list.js';
 import { barMinutesFor, MS_PER_MINUTE, minuteOf, type MinuteDetail, type MinuteRun } from './timeline.js';
@@ -109,4 +109,25 @@ export function sessionMarks(session: Agent, chart: ActivityLevels, nowMs: numbe
       agents: detail.reduce((most, d) => (d.minute >= first && d.minute <= last ? Math.max(most, d.agents) : most), 0),
     };
   });
+}
+
+/** One terminal column of a chart: its block glyph and its tone. */
+export interface TerminalBar {
+  readonly glyph: string;
+  readonly tone: Tone;
+}
+
+/**
+ * The newest bars of `chart` that fit in `cells` columns, at most `CHART.taskBars` (as the sidebar's head-line chart).
+ * A bar with no work is the lowest block; a bar with any work is at least the next one up, so it always stands above idle.
+ */
+export function terminalBars(chart: ActivityLevels | undefined, cells: number): readonly TerminalBar[] {
+  const keep = Math.min(CHART.taskBars, Math.max(0, Math.floor(cells)));
+  if (chart === undefined || keep === 0) return [];
+  const top = TERMINAL_CHART.blocks.length - 1;
+  return chart.bars.slice(-keep).map((level): TerminalBar =>
+    level > 0
+      ? { glyph: TERMINAL_CHART.blocks.charAt(Math.min(top, Math.max(1, Math.round(level * top)))), tone: TERMINAL_CHART.work }
+      : { glyph: TERMINAL_CHART.blocks.charAt(0), tone: TERMINAL_CHART.idle },
+  );
 }

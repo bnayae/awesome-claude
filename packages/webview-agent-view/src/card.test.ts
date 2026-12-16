@@ -28,7 +28,7 @@ function el(sel: string): HTMLElement {
 
 const counts = (over: Partial<Record<TaskState, number>>): Record<TaskState, number> => ({ done: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 0, skipped: 0, ...over });
 function summary(over: Partial<SessionSummary> = {}): SessionSummary {
-  return { counts: counts({}), total: 0, done: 0, pct: 0, tasks: [], groups: [], bars: [], barMinutes: 1, endMinute: 0, durationMs: MIN, chartMs: MIN, kpis: { waitedMs: 0, subagents: 0 }, ...over };
+  return { counts: counts({}), total: 0, done: 0, pct: 0, tasks: [], groups: [], durationMs: MIN, kpis: { waitedMs: 0, subagents: 0 }, ...over };
 }
 const task = (id: string, state: TaskState, over: Partial<SessionTask> = {}): SessionTask => ({ id, subject: `Task ${id}: work`, state, since: NOW - 9 * MIN, reviewRounds: 0, ...over });
 

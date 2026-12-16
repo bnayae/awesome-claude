@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { groupActivity, sessionActivity, sessionMarks, taskActivity } from './activity-chart.js';
+import { groupActivity, sessionActivity, sessionMarks, taskActivity, terminalBars } from './activity-chart.js';
 import type { Agent } from './agent.js';
+import { CHART, TERMINAL_CHART } from './design-tokens.js';
 import type { SessionTask } from './task-list.js';
 import type { MinuteDetail } from './timeline.js';
 
@@ -186,5 +187,30 @@ describe('sessionMarks', () => {
     const a = sessionActivity(s, at(9));
     const marks = a === undefined ? [] : sessionMarks(s, a, at(9));
     expect(marks.map((m) => m.waiting)).toEqual([false, false, false, false]);
+  });
+});
+
+describe('terminalBars', () => {
+  const chart = (bars: readonly number[]) => ({ bars, barMinutes: 1 as const, fromMs: at(0) });
+
+  it('one block glyph per bar: idle is the lowest block in the idle tone, work stands above it in the work tone', () => {
+    const out = terminalBars(chart([0, 0.01, 0.5, 1]), 10);
+    expect(out.map((b) => b.glyph).join('')).toBe('▁▂▅█');
+    expect(out.map((b) => b.tone)).toEqual([TERMINAL_CHART.idle, TERMINAL_CHART.work, TERMINAL_CHART.work, TERMINAL_CHART.work]);
+  });
+
+  it('6 calls in one minute and 1 in the next: the first bar is taller', () => {
+    const a = sessionActivity(session([...calls(0, 0, 6), ...calls(1, 1, 1)]), at(1));
+    const [first, second] = terminalBars(a, 10).map((b) => TERMINAL_CHART.blocks.indexOf(b.glyph));
+    expect(first).toBeGreaterThan(second ?? Infinity);
+    expect(second).toBeGreaterThan(0);
+  });
+
+  it('keeps the newest bars that fit, at most the head-line count', () => {
+    const bars = Array.from({ length: 40 }, (_, i) => (i === 39 ? 1 : 0));
+    expect(terminalBars(chart(bars), 3).map((b) => b.glyph).join('')).toBe('▁▁█');
+    expect(terminalBars(chart(bars), 100)).toHaveLength(CHART.taskBars);
+    expect(terminalBars(chart(bars), 0)).toEqual([]);
+    expect(terminalBars(undefined, 10)).toEqual([]);
   });
 });

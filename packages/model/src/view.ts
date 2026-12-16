@@ -162,6 +162,14 @@ export function nowText(agent: Agent, state: AgentState, nowMs: number): string 
   }
 }
 
+/**
+ * The text a session's head line shows: its now text, except that a quiet session shows only its step. The quiet age
+ * gives its place to the activity chart; the elapsed time is the head line's only duration (owner, 2026-12-16).
+ */
+export function headLineNow(r: Pick<RibbonModel, 'agent' | 'state' | 'now'>): string {
+  return r.state === 'quiet' ? (r.agent.currentStep ?? '') : r.now;
+}
+
 /** "Needs you first" rank (spec 6.3). */
 const RANK: Readonly<Record<AgentState, number>> = { 'needs-you': 0, failed: 1, quiet: 2, near: 3, running: 4, idle: 5, shipped: 6 };
 

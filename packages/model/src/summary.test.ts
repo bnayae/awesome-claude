@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent } from './agent.js';
-import { activityText, barHeight, barTone, formatTokens, isWaiting, kpiLine, sessionSummary, splitSubject, stateBarCells } from './summary.js';
-import type { Bar, SessionSummary } from './summary.js';
+import { formatTokens, kpiLine, sessionSummary, splitSubject, stateBarCells } from './summary.js';
+import type { SessionSummary } from './summary.js';
 import type { SessionTask } from './task-list.js';
 
 const MIN = 60_000;
@@ -15,50 +15,25 @@ function agent(over: Partial<Agent> = {}): Agent {
     ...over,
   };
 }
-const mkBar = (minute: number, working: number, waiting: number): Bar => ({ minute, working, waiting, kinds: {}, agents: 0, detail: false });
 const task = (id: string, state: SessionTask['state'], doneAt?: number): SessionTask => ({
   id, state, since: 0, reviewRounds: 0, ...(doneAt === undefined ? {} : { doneAt }),
 });
 
 describe('sessionSummary', () => {
-  it('a smaller maxBars charts a shorter, recent window of 5 minute bars (default 48 is unchanged)', () => {
-    const a = agent({ startedAt: T0, timeline: { working: [[1_000, 1_200]], waiting: [] } });
-    const now = T0 + 200 * MIN;
-    expect(sessionSummary(a, [], now)?.barMinutes).toBe(5);
-    const capped = sessionSummary(a, [], now, 34);
-    expect(capped?.barMinutes).toBe(5);
-    expect(capped?.bars.length).toBeLessThanOrEqual(34);
-    expect(capped?.endMinute).toBe(1_200);
-  });
-
-  describe('a long session charts its recent work', () => {
+  describe('a long session keeps its whole time in the KPIs', () => {
     const HOUR = 60 * MIN;
     const long = (over: Partial<Agent> = {}): Agent =>
       agent({ timeline: { working: [[1_000 + 14 * 60 - 10, 1_000 + 14 * 60]], waiting: [[1_000 + 5, 1_000 + 64]] }, ...over });
     const now = T0 + 14 * HOUR;
 
-    it('shows the newest 4 hours in 5 minute bars', () => {
-      const s = sessionSummary(long(), [], now);
-      const bars = s?.bars ?? [];
-      expect(bars.length).toBeLessThanOrEqual(48);
-      expect(s?.barMinutes).toBe(5);
-      expect((bars[1]?.minute ?? 0) - (bars[0]?.minute ?? 0)).toBe(5);
-      expect(s?.endMinute).toBe(1_000 + 14 * 60);
-      expect(s?.endMinute ?? 0).toBeLessThan((bars[bars.length - 1]?.minute ?? 0) + 5);
-      expect(bars.slice(-2).some((b) => b.working > 0)).toBe(true);
-    });
-
     it('the waited KPI keeps the whole session', () => {
       expect(sessionSummary(long(), [], now)?.kpis.waitedMs).toBe(60 * MIN);
-      expect(sessionSummary(long(), [], now)?.chartMs).toBe(240 * MIN);
       expect(sessionSummary(long(), [], now)?.durationMs).toBe(14 * HOUR);
     });
 
-    it('an ended session charts the 4 hours before endedAt, not before now', () => {
-      const s = sessionSummary(long({ endedAt: T0 + 14 * HOUR }), [], T0 + 40 * HOUR);
-      expect(s?.endMinute).toBe(1_000 + 14 * 60);
-      expect(s?.bars[0]?.minute ?? 0).toBeGreaterThanOrEqual(1_000 + 14 * 60 - 240);
-      expect(s?.bars.slice(-2).some((b) => b.working > 0)).toBe(true);
+    it('has no chart of its own: the session chart is `sessionActivity`', () => {
+      const s = sessionSummary(long(), [], now);
+      for (const field of ['bars', 'barMinutes', 'endMinute', 'chartMs']) expect(s).not.toHaveProperty(field);
     });
   });
 
@@ -66,26 +41,8 @@ describe('sessionSummary', () => {
     expect(sessionSummary(agent(), [], T0)).toBeNull();
   });
 
-  it('idle advance: 11 bars, last 10 idle', () => {
-    const s = sessionSummary(agent({ timeline: { working: [[1000, 1000]], waiting: [] } }), [], T0 + 10 * MIN);
-    expect(s?.bars).toHaveLength(11);
-    expect(s?.barMinutes).toBe(1);
-    expect(barTone(s?.bars[0] ?? mkBar(0, 0, 0))).toBe('working');
-    expect(s?.bars.slice(1).map(barTone)).toEqual(Array<string>(10).fill('idle'));
-  });
-
-  it('never more than 48 bars, ends at endedAt', () => {
-    const long = sessionSummary(agent({ timeline: { working: [], waiting: [] } }), [], T0 + 48 * 60 * MIN);
-    expect(long?.bars.length).toBeLessThanOrEqual(48);
-    const ended = sessionSummary(agent({ endedAt: T0 + 5 * MIN, timeline: { working: [], waiting: [] } }), [], T0 + 999 * MIN);
-    expect(ended?.bars).toHaveLength(6);
-    expect(ended?.durationMs).toBe(5 * MIN);
-  });
-
   it('open wait counts up to now and into waitedMs', () => {
     const s = sessionSummary(agent({ waitingSince: T0 + 2 * MIN, timeline: { working: [], waiting: [] } }), [], T0 + 5 * MIN);
-    expect(s?.bars.map(barTone)).toEqual(Array<string>(6).fill('idle'));
-    expect(s?.bars.map(isWaiting)).toEqual([false, false, true, true, true, true]);
     expect(s?.kpis.waitedMs).toBe(4 * MIN);
   });
 
@@ -95,12 +52,6 @@ describe('sessionSummary', () => {
       [], T0 + 5 * MIN,
     );
     expect(s?.kpis.waitedMs).toBe(5 * MIN);
-  });
-
-  it('shares are fractions of a multi-minute bar', () => {
-    const s = sessionSummary(agent({ timeline: { working: [[1000, 1001]], waiting: [] } }), [], T0 + 100 * MIN);
-    expect(s?.barMinutes).toBe(5);
-    expect(s?.bars[0]).toEqual(mkBar(1000, 0.4, 0));
   });
 
   it('tasks: open first, then done; pct and counts', () => {
@@ -132,40 +83,6 @@ describe('sessionSummary', () => {
   });
 });
 
-describe('bar fit', () => {
-  it('shows every minute of a mid-minute session in 48 bars (size 2)', () => {
-    const start = 720 * MIN + 30_000;
-    const s = sessionSummary(agent({ startedAt: start, timeline: { working: [], waiting: [] } }), [], 768 * MIN + 10_000);
-    expect(s?.barMinutes).toBe(2);
-    expect(s?.bars).toHaveLength(25);
-    expect(s?.bars[0]?.minute).toBe(720);
-  });
-  it('48 h session: the newest 48 bars of 5, last contains now', () => {
-    const now = T0 + 48 * 60 * MIN;
-    const s = sessionSummary(agent({ timeline: { working: [], waiting: [] } }), [], now);
-    expect(s?.barMinutes).toBe(5);
-    expect(s?.bars).toHaveLength(48);
-    const last = s?.bars[47];
-    const nowMin = Math.floor(now / MIN);
-    expect(last !== undefined && last.minute <= nowMin && nowMin <= last.minute + 4).toBe(true);
-  });
-});
-
-describe('barTone and barHeight', () => {
-  it('tones', () => {
-    expect(barTone(mkBar(0, 0.2, 0.6))).toBe('working');
-    expect(barTone(mkBar(0, 0.8, 0))).toBe('working');
-    expect(barTone(mkBar(0, 0, 0))).toBe('idle');
-    expect(barTone(mkBar(0, 0, 1))).toBe('idle');
-  });
-  it('heights', () => {
-    expect(barHeight(mkBar(0, 0, 0))).toBe(0.12);
-    expect(barHeight(mkBar(0, 0, 1))).toBe(0.12);
-    expect(barHeight(mkBar(0, 0.1, 0))).toBe(0.25);
-    expect(barHeight(mkBar(0, 0.8, 0.5))).toBe(0.8);
-  });
-});
-
 describe('formatTokens', () => {
   it('formats', () => {
     expect(formatTokens(4_100_000)).toBe('4.1 M');
@@ -177,20 +94,13 @@ describe('formatTokens', () => {
 describe('text form', () => {
   const base = (over: Partial<SessionSummary['kpis']> = {}, extra: Partial<SessionSummary> = {}): SessionSummary => ({
     counts: { done: 5, skipped: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 5 },
-    total: 10, done: 5, pct: 50, tasks: [], groups: [], bars: [], barMinutes: 1, endMinute: 0, durationMs: 0, chartMs: 0,
+    total: 10, done: 5, pct: 50, tasks: [], groups: [], durationMs: 0,
     kpis: { waitedMs: 20 * MIN, subagents: 1, ...over }, ...extra,
   });
 
   it('stateBarCells splits the cells into done and rest', () => {
     expect(stateBarCells(base(), 10)).toEqual({ filled: 5, empty: 5 });
     expect(stateBarCells(base({}, { total: 0, done: 0 }), 4)).toEqual({ filled: 0, empty: 4 });
-  });
-
-  it('activityText: one cell per bar, newest last, capped at the cells', () => {
-    const bar = (working: number, waiting: number): Bar => mkBar(0, working, waiting);
-    const s = base({}, { bars: [bar(0, 0), bar(1, 0), bar(0.5, 0), bar(0, 1)] });
-    expect(activityText(s, 10)).toBe('▁█▅▁');
-    expect(activityText(s, 2)).toBe('▅▁');
   });
 
   it('kpiLine joins the known parts and pluralises', () => {
@@ -200,32 +110,6 @@ describe('text form', () => {
     expect(kpiLine(base({ subagents: 2, commits: 1 }), now)).toBe('waited 20m · 2 subagents · 1 commit');
     // The shared duration form, as the sidebar: whole minutes, `2h 05m`.
     expect(kpiLine(base({ waitedMs: 20 * MIN + 5_000, lastDoneAt: now - 125 * MIN }), now)).toBe('waited 20m · 1 subagent · last done 2h 05m ago');
-  });
-});
-
-describe('bars show work only', () => {
-  it('waiting-only minutes draw no bar height', () => {
-    const s = sessionSummary(agent({ timeline: { working: [], waiting: [[1000, 1009]] } }), [], T0 + 9 * MIN);
-    expect(s?.bars).toHaveLength(10);
-    expect(s?.bars.map(barTone)).toEqual(Array<string>(10).fill('idle'));
-    expect(s?.bars.map(barHeight)).toEqual(Array<number>(10).fill(0.12));
-    expect(s?.bars.every(isWaiting)).toBe(true);
-  });
-
-  it('bar detail sums kinds and keeps max agents', () => {
-    const detail = [
-      { minute: 1000, kinds: { editing: 2 }, agents: 1 },
-      { minute: 1001, kinds: { commands: 1 }, agents: 3 },
-    ];
-    const s = sessionSummary(agent({ timeline: { working: [[1000, 1001]], waiting: [], detail } }), [], T0 + 100 * MIN);
-    expect(s?.barMinutes).toBe(5);
-    expect(s?.bars[0]).toMatchObject({ kinds: { editing: 2, commands: 1 }, agents: 3, detail: true });
-    expect(s?.bars[1]).toMatchObject({ kinds: {}, agents: 0, detail: false });
-  });
-
-  it('bar without detail', () => {
-    const s = sessionSummary(agent({ timeline: { working: [[1000, 1000]], waiting: [] } }), [], T0 + 2 * MIN);
-    expect(s?.bars[0]).toMatchObject({ detail: false, kinds: {}, agents: 0 });
   });
 });
 
@@ -261,11 +145,5 @@ describe('groups', () => {
     expect(s.groups[0]?.tasks.map((t) => t.id)).toEqual(['a', 'c']);
     // Group charts come from `groupActivity` now; a group carries no bars of its own.
     expect(s.groups[0]).not.toHaveProperty('bars');
-  });
-
-  it('the last, clipped session bar divides by its real span', () => {
-    const s = sessionSummary(agent({ timeline: { working: [[1048, 1048]], waiting: [] } }), [], T0 + 48 * MIN);
-    expect(s?.barMinutes).toBe(2);
-    expect(s?.bars.at(-1)).toMatchObject({ minute: 1048, working: 1 });
   });
 });

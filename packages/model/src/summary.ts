@@ -1,24 +1,8 @@
 import type { Agent } from './agent.js';
-import { TOOL_KINDS, type ToolKind } from './activity.js';
 import { estimateCost } from './price.js';
 import { formatSpan } from './design-tokens.js';
 import { isFinished, splitSubject, taskCounts, type SessionTask, type TaskState } from './task-list.js';
-import { barMinutesFor, MS_PER_MINUTE, minuteOf, type MinuteDetail, type MinuteRun } from './timeline.js';
-
-const MAX_BARS = 48;
-
-/** Shares (0..1) of one bar's minutes spent working and waiting, plus what the work was. */
-export interface Bar {
-  readonly minute: number;
-  readonly working: number;
-  readonly waiting: number;
-  /** Tool calls per kind, summed over the bar's minutes. */
-  readonly kinds: Partial<Record<ToolKind, number>>;
-  /** The most subagents running at once in any minute of the bar. */
-  readonly agents: number;
-  /** False when no minute detail fell in the bar (data stored before detail existed). */
-  readonly detail: boolean;
-}
+import { MS_PER_MINUTE, minuteOf, type MinuteRun } from './timeline.js';
 
 /** Tasks that share a group name (the part of the subject before ` · `). */
 export interface TaskGroup {
@@ -35,13 +19,7 @@ export interface SessionSummary {
   readonly pct: number;
   readonly tasks: readonly SessionTask[];
   readonly groups: readonly TaskGroup[];
-  readonly bars: readonly Bar[];
-  readonly barMinutes: number;
-  /** The last minute of the session's axis (inclusive). The last bar may end here, before a full bar. */
-  readonly endMinute: number;
   readonly durationMs: number;
-  /** The time the chart covers: the whole session, or the newest part of a long one. */
-  readonly chartMs: number;
   readonly kpis: {
     readonly waitedMs: number;
     readonly subagents: number;
@@ -50,19 +28,6 @@ export interface SessionSummary {
     readonly commits?: number;
     readonly lastDoneAt?: number;
   };
-}
-
-export function barTone(b: Bar): 'working' | 'idle' {
-  return b.working > 0 ? 'working' : 'idle';
-}
-
-/** True when the session waited on the user in any minute of the bar. Waiting adds no height. */
-export function isWaiting(b: Bar): boolean {
-  return b.waiting > 0;
-}
-
-export function barHeight(b: Bar): number {
-  return barTone(b) === 'idle' ? 0.12 : Math.max(0.25, Math.min(1, b.working));
 }
 
 export { splitSubject };
@@ -83,46 +48,6 @@ function mergeRuns(runs: readonly MinuteRun[]): MinuteRun[] {
     if (prev !== undefined && run[0] <= prev[1] + 1) return [...out.slice(0, -1), [prev[0], Math.max(prev[1], run[1])]];
     return [...out, run];
   }, []);
-}
-
-/** Minutes of `runs` that fall in `[first, last]`. */
-function overlap(runs: readonly MinuteRun[], first: number, last: number): number {
-  return runs.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, last) - Math.max(a, first) + 1), 0);
-}
-
-function buildBars(
-  working: readonly MinuteRun[],
-  waiting: readonly MinuteRun[],
-  detail: readonly MinuteDetail[],
-  startMin: number,
-  endMin: number,
-  size: number,
-  maxBars: number = MAX_BARS,
-): Bar[] {
-  const count = Math.ceil((endMin - startMin + 1) / size);
-  const firstBar = Math.max(0, count - maxBars);
-  return Array.from({ length: count - firstBar }, (_, i): Bar => {
-    const first = startMin + (firstBar + i) * size;
-    const last = Math.min(first + size - 1, endMin);
-    const span = last - first + 1;
-    const inBar = detail.filter((d) => d.minute >= first && d.minute <= last);
-    const kinds = inBar.reduce<Partial<Record<ToolKind, number>>>((sum, d) => {
-      const next = { ...sum };
-      for (const kind of TOOL_KINDS) {
-        const n = d.kinds[kind];
-        if (n !== undefined) next[kind] = (next[kind] ?? 0) + n;
-      }
-      return next;
-    }, {});
-    return {
-      minute: first,
-      working: overlap(working, first, last) / span,
-      waiting: overlap(waiting, first, last) / span,
-      kinds,
-      agents: inBar.reduce((max, d) => Math.max(max, d.agents), 0),
-      detail: inBar.length > 0,
-    };
-  });
 }
 
 /** The minutes a task was active: `[first, last]`. Old data without `startedAt` uses its work runs. Undefined for a task that never started. */
@@ -149,8 +74,8 @@ function groupTasks(list: readonly SessionTask[]): { name?: string; tasks: Sessi
   return groups;
 }
 
-/** The session chart shows the newest `maxBars` 5-minute bars (default 48: 4 hours). The KPIs keep the whole session. */
-export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs: number, maxBars: number = MAX_BARS): SessionSummary | null {
+/** Task counts, groups and KPIs of the whole session. Its activity chart is `sessionActivity` (tool calls). */
+export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs: number): SessionSummary | null {
   const { taskList, timeline } = agent;
   if (taskList === undefined && timeline === undefined) return null;
 
@@ -165,17 +90,13 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
   const durationMs = Math.max(0, endMs - agent.startedAt);
   const startMin = minuteOf(agent.startedAt);
   const endMin = Math.max(startMin, minuteOf(endMs));
-  const chartStart = Math.max(startMin, endMin - maxBars * 5 + 1);
-  const size = barMinutesFor((endMin - chartStart + 1) * MS_PER_MINUTE, maxBars);
 
   const openWait: readonly MinuteRun[] =
     agent.waitingSince !== undefined && agent.endedAt === undefined ? [[minuteOf(agent.waitingSince), endMin]] : [];
-  const working = timeline?.working ?? [];
   const waiting = mergeRuns([...(timeline?.waiting ?? []), ...openWait]);
   const waitedMinutes = waiting.reduce((sum, [a, b]) => sum + (b - a + 1), 0);
 
   const cost = estimateCost(agent.model, agent.tokens);
-  const bars = buildBars(working, waiting, timeline?.detail ?? [], chartStart, endMin, size, maxBars);
   const groups = groupTasks(list).map((g): TaskGroup => ({
     ...(g.name === undefined ? {} : { name: g.name }),
     tasks: g.tasks,
@@ -188,11 +109,7 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
     pct: total === 0 ? 0 : Math.round((done / total) * 100),
     tasks,
     groups,
-    bars,
-    barMinutes: size,
-    endMinute: endMin,
     durationMs,
-    chartMs: chartStart === startMin ? durationMs : (endMin - chartStart + 1) * MS_PER_MINUTE,
     kpis: {
       waitedMs: waitedMinutes * MS_PER_MINUTE,
       subagents: subagents.length,
@@ -204,22 +121,11 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
   };
 }
 
-const LEVELS = '▁▂▃▄▅▆▇█';
-
 /** Done tasks of the total, split over `cells` cells: `filled` done, `empty` the rest. The caller draws both as one glyph in two colours. */
 export function stateBarCells(s: SessionSummary, cells: number): { filled: number; empty: number } {
   const n = Math.max(0, Math.floor(cells));
   const filled = s.total === 0 ? 0 : Math.round((s.done / s.total) * n);
   return { filled, empty: n - filled };
-}
-
-/** The newest `cells` bars as `▁▂▃▄▅▆▇█`: idle is the lowest level, the rest follow the bar's height. */
-export function activityText(s: SessionSummary, cells: number): string {
-  const level = (b: Bar): number => (barTone(b) === 'idle' ? 0 : Math.min(7, Math.max(1, Math.round(barHeight(b) * 7))));
-  return s.bars
-    .slice(-Math.max(0, Math.floor(cells)))
-    .map((b) => LEVELS.charAt(level(b)))
-    .join('');
 }
 
 const plural = (n: number, word: string): string => `${String(n)} ${word}${n === 1 ? '' : 's'}`;

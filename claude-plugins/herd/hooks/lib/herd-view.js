@@ -156,6 +156,7 @@ var CHART = {
   /** Bar sizes in minutes. The smallest that fits the span is used. */
   sizeStepsMin: [1, 2, 5, 10, 15, 30]
 };
+var TERMINAL_CHART = { blocks: "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588", work: "run", idle: "wait" };
 var GLYPH = { cell: "\u25A0", waitMark: "\u270B" };
 var pad2 = (n) => String(n).padStart(2, "0");
 function formatSpan(ms) {
@@ -290,6 +291,9 @@ function nowText(agent, state, nowMs) {
     case "running":
       return agent.currentStep ?? "busy";
   }
+}
+function headLineNow(r) {
+  return r.state === "quiet" ? r.agent.currentStep ?? "" : r.now;
 }
 var RANK = { "needs-you": 0, failed: 1, quiet: 2, near: 3, running: 4, idle: 5, shipped: 6 };
 function ratio(agent) {
@@ -579,13 +583,6 @@ function estimateCost(model, tokens) {
 }
 
 // ../../packages/model/src/summary.ts
-var MAX_BARS2 = 48;
-function barTone(b) {
-  return b.working > 0 ? "working" : "idle";
-}
-function barHeight(b) {
-  return barTone(b) === "idle" ? 0.12 : Math.max(0.25, Math.min(1, b.working));
-}
 function formatTokens(n) {
   const trim = (value) => value.toFixed(1).replace(/\.0$/, "");
   if (n >= 1e6) return `${trim(n / 1e6)} M`;
@@ -601,35 +598,6 @@ function mergeRuns(runs) {
     return [...out, run];
   }, []);
 }
-function overlap(runs, first, last) {
-  return runs.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, last) - Math.max(a, first) + 1), 0);
-}
-function buildBars(working, waiting, detail, startMin, endMin, size, maxBars = MAX_BARS2) {
-  const count = Math.ceil((endMin - startMin + 1) / size);
-  const firstBar = Math.max(0, count - maxBars);
-  return Array.from({ length: count - firstBar }, (_, i) => {
-    const first = startMin + (firstBar + i) * size;
-    const last = Math.min(first + size - 1, endMin);
-    const span = last - first + 1;
-    const inBar = detail.filter((d) => d.minute >= first && d.minute <= last);
-    const kinds = inBar.reduce((sum, d) => {
-      const next = { ...sum };
-      for (const kind of TOOL_KINDS) {
-        const n = d.kinds[kind];
-        if (n !== void 0) next[kind] = (next[kind] ?? 0) + n;
-      }
-      return next;
-    }, {});
-    return {
-      minute: first,
-      working: overlap(working, first, last) / span,
-      waiting: overlap(waiting, first, last) / span,
-      kinds,
-      agents: inBar.reduce((max, d) => Math.max(max, d.agents), 0),
-      detail: inBar.length > 0
-    };
-  });
-}
 function groupTasks(list) {
   const groups = [];
   for (const t of list) {
@@ -640,7 +608,7 @@ function groupTasks(list) {
   }
   return groups;
 }
-function sessionSummary(agent, subagents, nowMs, maxBars = MAX_BARS2) {
+function sessionSummary(agent, subagents, nowMs) {
   const { taskList, timeline } = agent;
   if (taskList === void 0 && timeline === void 0) return null;
   const list = taskList ?? [];
@@ -653,14 +621,10 @@ function sessionSummary(agent, subagents, nowMs, maxBars = MAX_BARS2) {
   const durationMs = Math.max(0, endMs - agent.startedAt);
   const startMin = minuteOf(agent.startedAt);
   const endMin = Math.max(startMin, minuteOf(endMs));
-  const chartStart = Math.max(startMin, endMin - maxBars * 5 + 1);
-  const size = barMinutesFor((endMin - chartStart + 1) * MS_PER_MINUTE, maxBars);
   const openWait = agent.waitingSince !== void 0 && agent.endedAt === void 0 ? [[minuteOf(agent.waitingSince), endMin]] : [];
-  const working = timeline?.working ?? [];
   const waiting = mergeRuns([...timeline?.waiting ?? [], ...openWait]);
   const waitedMinutes = waiting.reduce((sum, [a, b]) => sum + (b - a + 1), 0);
   const cost = estimateCost(agent.model, agent.tokens);
-  const bars = buildBars(working, waiting, timeline?.detail ?? [], chartStart, endMin, size, maxBars);
   const groups = groupTasks(list).map((g) => ({
     ...g.name === void 0 ? {} : { name: g.name },
     tasks: g.tasks,
@@ -673,11 +637,7 @@ function sessionSummary(agent, subagents, nowMs, maxBars = MAX_BARS2) {
     pct: total === 0 ? 0 : Math.round(done / total * 100),
     tasks,
     groups,
-    bars,
-    barMinutes: size,
-    endMinute: endMin,
     durationMs,
-    chartMs: chartStart === startMin ? durationMs : (endMin - chartStart + 1) * MS_PER_MINUTE,
     kpis: {
       waitedMs: waitedMinutes * MS_PER_MINUTE,
       subagents: subagents.length,
@@ -688,15 +648,10 @@ function sessionSummary(agent, subagents, nowMs, maxBars = MAX_BARS2) {
     }
   };
 }
-var LEVELS = "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588";
 function stateBarCells(s, cells) {
   const n = Math.max(0, Math.floor(cells));
   const filled = s.total === 0 ? 0 : Math.round(s.done / s.total * n);
   return { filled, empty: n - filled };
-}
-function activityText(s, cells) {
-  const level = (b) => barTone(b) === "idle" ? 0 : Math.min(7, Math.max(1, Math.round(barHeight(b) * 7)));
-  return s.bars.slice(-Math.max(0, Math.floor(cells))).map((b) => LEVELS.charAt(level(b))).join("");
 }
 var plural = (n, word) => `${String(n)} ${word}${n === 1 ? "" : "s"}`;
 function kpiLine(s, nowMs) {
@@ -713,6 +668,46 @@ function kpiLine(s, nowMs) {
 // ../../packages/model/src/activity-chart.ts
 var TASK_MAX_BARS = CHART.taskBars;
 var SESSION_MAX_BARS = CHART.sessionBars;
+function callsIn(d) {
+  return Math.max(1, TOOL_KINDS.reduce((sum, kind) => sum + (d.kinds[kind] ?? 0), 0));
+}
+function levels(detail, [first, last], maxBars, toMs) {
+  const size = barMinutesFor((last - first + 1) * MS_PER_MINUTE, maxBars);
+  const count = Math.ceil((last - first + 1) / size);
+  const firstBar = Math.max(0, count - maxBars);
+  const start = first + firstBar * size;
+  const calls = new Array(count - firstBar).fill(0);
+  for (const d of detail) {
+    if (d.minute < start || d.minute > last) continue;
+    const i = Math.floor((d.minute - start) / size);
+    calls[i] = (calls[i] ?? 0) + callsIn(d);
+  }
+  const most = Math.max(0, ...calls);
+  if (most === 0) return void 0;
+  return {
+    // A bar with any work never reads 0: only a bar with no work is idle.
+    bars: calls.map((n) => n === 0 ? 0 : Math.max(0.01, Math.round(n / most * 100) / 100)),
+    barMinutes: size,
+    fromMs: start * MS_PER_MINUTE,
+    ...toMs === void 0 ? {} : { toMs }
+  };
+}
+var endMinuteOf = (session, nowMs) => minuteOf(session.endedAt ?? nowMs);
+function sessionActivity(session, nowMs) {
+  const detail = session.timeline?.detail;
+  if (detail === void 0) return void 0;
+  const startMin = minuteOf(session.startedAt);
+  const endMin = Math.max(startMin, endMinuteOf(session, nowMs));
+  return levels(detail, [startMin, endMin], SESSION_MAX_BARS, session.endedAt);
+}
+function terminalBars(chart, cells) {
+  const keep = Math.min(CHART.taskBars, Math.max(0, Math.floor(cells)));
+  if (chart === void 0 || keep === 0) return [];
+  const top = TERMINAL_CHART.blocks.length - 1;
+  return chart.bars.slice(-keep).map(
+    (level) => level > 0 ? { glyph: TERMINAL_CHART.blocks.charAt(Math.min(top, Math.max(1, Math.round(level * top)))), tone: TERMINAL_CHART.work } : { glyph: TERMINAL_CHART.blocks.charAt(0), tone: TERMINAL_CHART.idle }
+  );
+}
 export {
   AGENT_STATE_GLYPH,
   AGENT_STATE_TONE,
@@ -725,11 +720,13 @@ export {
   TASK_STATE_LABEL,
   TASK_STATE_ORDER,
   TASK_STATE_TONE,
-  activityText,
+  headLineNow,
   isFinished,
   kpiLine,
   modView,
   parseAgent,
+  sessionActivity,
   sessionSummary,
-  stateBarCells
+  stateBarCells,
+  terminalBars
 };

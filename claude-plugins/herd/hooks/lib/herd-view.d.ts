@@ -64,19 +64,12 @@ export interface SessionTask {
   readonly note?: string
   readonly blockedReason?: string
 }
-export interface Bar {
-  readonly minute: number
-  readonly working: number
-  readonly waiting: number
-}
 export interface SessionSummary {
   readonly counts: Record<TaskState, number>
   readonly total: number
   readonly done: number
   readonly pct: number
   readonly tasks: readonly SessionTask[]
-  readonly bars: readonly Bar[]
-  readonly barMinutes: number
   readonly durationMs: number
   readonly kpis: {
     readonly waitedMs: number
@@ -90,8 +83,23 @@ export interface SessionSummary {
 export declare function parseAgent(value: unknown): Agent | null
 export declare function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs: number): SessionSummary | null
 export declare function stateBarCells(s: SessionSummary, cells: number): { readonly filled: number; readonly empty: number }
-export declare function activityText(s: SessionSummary, cells: number): string
 export declare function kpiLine(s: SessionSummary, nowMs: number): string
+/** A session's activity chart: one level per bar (0 to 1, tool calls), oldest first. */
+export interface ActivityLevels {
+  readonly bars: readonly number[]
+  readonly barMinutes: number
+  readonly fromMs: number
+  readonly toMs?: number
+}
+export declare function sessionActivity(session: Agent, nowMs: number): ActivityLevels | undefined
+/** One terminal column of a chart: its block glyph and its tone. */
+export interface TerminalBar {
+  readonly glyph: string
+  readonly tone: Tone
+}
+export declare function terminalBars(chart: ActivityLevels | undefined, cells: number): readonly TerminalBar[]
+/** A ribbon's head-line text: its now text, or only its step when quiet (the chart takes the quiet age's place). */
+export declare function headLineNow(r: ModRibbon): string
 // Design tokens (packages/model/src/design-tokens.ts). `AGENT_STATE_TONE` also maps `idle` at run time;
 // this file's `AgentState` leaves it out, as the mod never draws it.
 export type Tone = 'ok' | 'run' | 'review' | 'fix' | 'block' | 'wait'

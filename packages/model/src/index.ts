@@ -3,7 +3,7 @@ export { DEFAULT_STATE_SETTINGS, deriveState, type AgentState, type StateSetting
 export { parseHookEvent, summarizeTool, type HookEvent, type HookEventName, type ToolInput } from './hook-event.js';
 export { bool, isRecord, num, str, type JsonRecord } from './guards.js';
 export { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, isHerdState, pruneStale, type HerdState, type Place, type PlaceResolver, type PolledAgent } from './herd.js';
-export { activityAt, ageTone, avatarFor, buildView, formatElapsed, nowText, ORDERS, WINDOWS, type Avatar, type ArchivedEntry, type Counts, type GroupModel, type Grouping, type Order, type RibbonModel, type ViewModel, type ViewOptions } from './view.js';
+export { activityAt, ageTone, avatarFor, buildView, formatElapsed, headLineNow, nowText, ORDERS, WINDOWS, type Avatar, type ArchivedEntry, type Counts, type GroupModel, type Grouping, type Order, type RibbonModel, type ViewModel, type ViewOptions } from './view.js';
 export { badgeMarkdown, badgeStats, dayKey, parseDays, parseDayStats, streak, type BadgeStats, type DayKey, type DayStats, type StreakMode } from './stats.js';
 export { PROMPT_MAX, promptExcerpt, SUMMARY_MAX } from './prompt-excerpt.js';
 export { parseAgent } from './parse-agent.js';
@@ -14,9 +14,9 @@ export { ANSWER_MAX, parseAskAnswer, parseAskSpec, type Ask, type AskAnswer, typ
 export { parseOpenChoice, parsePageClientMessage, parsePageServerMessage, parseProfileSetting, type PageClientMessage, type PageServerMessage } from './page-protocol.js';
 export { applyTaskChange, GROUP_SEPARATOR, isFinished, markTaskWork, parseTaskItems, TASK_STATES, taskCounts, type SessionTask, type StateChange, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 export { addWaiting, barMinutesFor, markWork, markWorking, type MinuteDetail, type MinuteRun, type Timeline } from './timeline.js';
-export { activityText, barHeight, barTone, formatTokens, isWaiting, kpiLine, sessionSummary, splitSubject, stateBarCells, type Bar, type SessionSummary, type TaskGroup } from './summary.js';
-export { groupActivity, sessionActivity, sessionMarks, taskActivity, type ActivityLevels, type BarMarks } from './activity-chart.js';
+export { formatTokens, kpiLine, sessionSummary, splitSubject, stateBarCells, type SessionSummary, type TaskGroup } from './summary.js';
+export { groupActivity, sessionActivity, sessionMarks, taskActivity, terminalBars, type ActivityLevels, type BarMarks, type TerminalBar } from './activity-chart.js';
 export { estimateCost } from './price.js';
 export { isUpkeep, TOOL_KINDS, toolKind, type ToolKind } from './activity.js';
 export { CHROME_NOT_FOUND, chromeInfo, parseChromeInfo, parseOpenPageResult, type ChromeInfo, type ChromeProfile, type OpenPageResult } from './chrome-profile.js';
-export { AGENT_STATE_GLYPH, AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, formatClock, formatSince, formatSpan, GLYPH, INK, ON_TONE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, PALETTE, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, TONES, type BarMinutes, type Palette, type TimeFixture, type Tone } from './design-tokens.js';
+export { AGENT_STATE_GLYPH, AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, formatClock, formatSince, formatSpan, GLYPH, INK, ON_TONE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, PALETTE, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TERMINAL_CHART, TIME_FIXTURES, TONES, type BarMinutes, type Palette, type TimeFixture, type Tone } from './design-tokens.js';

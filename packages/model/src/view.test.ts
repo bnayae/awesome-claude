@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Agent } from './agent.js';
 import { EMPTY_HERD, type HerdState } from './herd.js';
-import { activityAt, ageTone, avatarFor, buildView, formatElapsed, nowText, ORDERS, WINDOWS, type ViewOptions } from './view.js';
+import { activityAt, ageTone, avatarFor, buildView, formatElapsed, headLineNow, nowText, ORDERS, WINDOWS, type RibbonModel, type ViewOptions } from './view.js';
 
 const NOW = 1_000_000;
 function agent(id: string, over: Partial<Agent> = {}): Agent {
@@ -104,6 +104,23 @@ describe('nowText', () => {
   test('running with a step, and a poll-only session with none', () => {
     expect(nowText(agent('x', { currentStep: 'Bash: ls' }), 'running', NOW)).toBe('Bash: ls');
     expect(nowText(agent('x'), 'running', NOW)).toBe('busy');
+  });
+});
+
+describe('headLineNow', () => {
+  const ribbon = (id: string): RibbonModel | undefined => buildView(six, opts(), NOW).groups.flatMap((g) => g.ribbons).find((r) => r.agent.id === id);
+  test('a quiet head line keeps its step and drops the age: the chart sits there (owner, 2026-12-16)', () => {
+    const quiet = ribbon('quiet');
+    expect(quiet?.now).toBe('Grep: x · <1m');
+    expect(quiet === undefined ? '' : headLineNow(quiet)).toBe('Grep: x');
+    const bare = buildView(herd([agent('q', { lastStepAt: NOW - 4 * 60_000 })]), opts(), NOW).groups.flatMap((g) => g.ribbons)[0];
+    expect(bare === undefined ? 'x' : headLineNow(bare)).toBe('');
+  });
+  test('every other state shows its now text', () => {
+    for (const id of ['run1', 'near', 'wait']) {
+      const r = ribbon(id);
+      expect(r === undefined ? '' : headLineNow(r)).toBe(r?.now);
+    }
   });
 });
 

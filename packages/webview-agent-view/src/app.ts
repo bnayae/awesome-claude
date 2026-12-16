@@ -1,4 +1,4 @@
-import { AGENT_STATE_GLYPH, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatElapsed, formatSince, isMonitorUrl, sessionActivity, sessionMarks, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { AGENT_STATE_GLYPH, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatElapsed, formatSince, headLineNow, isMonitorUrl, sessionActivity, sessionMarks, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
@@ -506,7 +506,7 @@ export class AgentView extends LitElement {
     const chart = sessionActivity(r.agent, this.nowMs);
     const session: SessionChart | undefined = chart === undefined ? undefined : { chart, marks: sessionMarks(r.agent, chart, this.nowMs) };
     // The head line has one duration, the elapsed time: the quiet age (seconds resolution) gives its place to the chart (owner, 2026-12-16).
-    const now = r.state === 'quiet' ? (r.agent.currentStep ?? '') : r.now;
+    const now = headLineNow(r);
     return html`<div class="rib s-${r.state} hcard ${this.focusId === id ? 'focus' : ''}" data-id=${id}>
       <div class="l1" @click=${() => { this.focusId = id; this.setUi({ ...this.ui, expanded: this.toggle(this.ui.expanded, id) }); }}>
         ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
