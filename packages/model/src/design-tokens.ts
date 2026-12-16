@@ -137,6 +137,11 @@ export function formatSpan(ms: number): string {
   return m < 60 ? `${String(m)}m` : `${String(Math.floor(m / 60))}h ${pad2(m % 60)}m`;
 }
 
+/** An age on a head line, in whole minutes (`formatSpan`); under a minute it reads `<1m`. A head line never shows seconds. */
+export function formatSince(ms: number): string {
+  return ms < 60_000 ? '<1m' : formatSpan(ms);
+}
+
 export type TimeFixture =
   | { readonly kind: 'clock'; readonly ms: number; readonly nowMs: number; readonly text: string }
   | { readonly kind: 'span'; readonly ms: number; readonly text: string };

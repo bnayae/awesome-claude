@@ -10,6 +10,7 @@ import {
   chartCssVars,
   chartLabel,
   formatClock,
+  formatSince,
   formatSpan,
   GLYPH,
   INK,
@@ -81,6 +82,11 @@ describe('time formats', () => {
   test('the fixture table covers same-day and other-day clocks, minutes-only and hours-and-minutes durations', () => {
     const texts = TIME_FIXTURES.map((f) => f.text);
     expect(texts).toEqual(expect.arrayContaining(['11:27', 'Dec 15, 23:10', '13m', '2h 05m']));
+  });
+
+  test('an age on a head line is whole minutes, and under a minute reads <1m', () => {
+    expect([0, 35_000, 59_999, 60_000, 65_000, 125 * 60_000 + 5_000].map(formatSince)).toEqual(['<1m', '<1m', '<1m', '1m', '1m', '2h 05m']);
+    expect(formatSince(-5_000)).toBe('<1m');
   });
 
   test.each(TIME_FIXTURES)('$kind $text', (f) => {

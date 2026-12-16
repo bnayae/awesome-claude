@@ -1,6 +1,7 @@
 import type { Agent } from './agent.js';
 import type { HerdState } from './herd.js';
 import { DEFAULT_STATE_SETTINGS, deriveState, type AgentState, type StateSettings } from './state.js';
+import { formatSince } from './design-tokens.js';
 
 export type Grouping = 'repo' | 'flat';
 export type Order = 'needs' | 'near' | 'started' | 'active';
@@ -46,24 +47,6 @@ export const WINDOWS: readonly { readonly id: string; readonly label: string; re
 /** The agent's latest sign of life: its last step, or the moment it started waiting for you. */
 export function activityAt(agent: Agent): number {
   return agent.waitingSince === undefined ? agent.lastStepAt : Math.max(agent.lastStepAt, agent.waitingSince);
-}
-
-/** An age in its three largest units, zeros left out: `1d 3h 12m`, `3h 5s`, `31s`. */
-export function formatAge(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const parts: readonly (readonly [number, string])[] = [
-    [Math.floor(total / 86_400), 'd'],
-    [Math.floor((total % 86_400) / 3600), 'h'],
-    [Math.floor((total % 3600) / 60), 'm'],
-    [total % 60, 's'],
-  ];
-  const first = parts.findIndex(([n]) => n > 0);
-  if (first === -1) return '0s';
-  return parts
-    .slice(first, first + 3)
-    .filter(([n]) => n > 0)
-    .map(([n, u]) => `${String(n)}${u}`)
-    .join(' ');
 }
 
 const TONE_FROM_MS = 60_000;
@@ -161,9 +144,10 @@ export function formatElapsed(ms: number): string {
 export function nowText(agent: Agent, state: AgentState, nowMs: number): string {
   switch (state) {
     case 'needs-you':
-      return `Waiting ${formatAge(nowMs - (agent.waitingSince ?? agent.lastStepAt))} · ${agent.question ?? 'Claude is waiting for you'}`;
+      // Whole minutes: no head line shows seconds (owner, 2026-12-16).
+      return `Waiting ${formatSince(nowMs - (agent.waitingSince ?? agent.lastStepAt))} · ${agent.question ?? 'Claude is waiting for you'}`;
     case 'quiet': {
-      const quiet = formatAge(nowMs - agent.lastStepAt);
+      const quiet = formatSince(nowMs - agent.lastStepAt);
       return agent.currentStep === undefined ? quiet : `${agent.currentStep} · ${quiet}`;
     }
     case 'idle':

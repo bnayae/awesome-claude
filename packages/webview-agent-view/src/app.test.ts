@@ -363,7 +363,7 @@ describe('archive', () => {
     expect(text('.arch-h')).toMatch(/^▸\s*Archived\s*1$/);
     click('.arch-h');
     await view.updateComplete;
-    expect(text('.rib.cl[data-id="s"] .inl')).toBe('archived 1h ago');
+    expect(text('.rib.cl[data-id="s"] .inl')).toBe('archived 1h 00m ago');
     click('.rib.cl[data-id="s"] [data-act=restore]');
     expect(sent.at(-1)).toEqual({ type: 'restore', sessionId: 's' });
   });
@@ -586,6 +586,23 @@ describe('session card', () => {
       const below = qa('.rib[data-id="c"] .achart, .rib[data-id="c"] .sbar').filter((x) => x.closest('.l1') === null);
       expect(below.length).toBeGreaterThan(0);
       for (const x of below) expect((summaryLine?.compareDocumentPosition(x) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  test('head-line ages are whole minutes: a 65 s wait reads 1m, a 35 s old archive reads <1m; no head line shows seconds', async () => {
+    const waiting = card({ question: 'Allow Bash?', waitingSince: T - 65_000 });
+    const archived = { a: { at: T - 35_000, activityAt: T - 60_000 } };
+    await show(at(herd([waiting, agent('a', { startedAt: start, lastStepAt: T - 60_000 })]), { archived }), { type: 'ui', ui: { ...baseUi, activeWithin: 'all' } });
+    expect(text('.rib[data-id="c"] .l1 .inl')).toBe('Waiting 1m · Allow Bash?');
+    click('.arch-h');
+    await view.updateComplete;
+    expect(text('.rib.cl[data-id="a"] .inl')).toBe('archived <1m ago');
+    for (const head of qa('.rib .l1')) {
+      const copy = head.cloneNode(true);
+      if (!(copy instanceof HTMLElement)) throw new Error('no head line');
+      // `.el` is the elapsed time (spec 7b's one duration); `.racts` holds buttons.
+      for (const x of copy.querySelectorAll('.el, .racts')) x.remove();
+      expect(copy.textContent).not.toMatch(/\d+s\b/);
     }
   });
 

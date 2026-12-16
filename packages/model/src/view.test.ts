@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Agent } from './agent.js';
 import { EMPTY_HERD, type HerdState } from './herd.js';
-import { activityAt, ageTone, avatarFor, buildView, formatAge, formatElapsed, nowText, ORDERS, WINDOWS, type ViewOptions } from './view.js';
+import { activityAt, ageTone, avatarFor, buildView, formatElapsed, nowText, ORDERS, WINDOWS, type ViewOptions } from './view.js';
 
 const NOW = 1_000_000;
 function agent(id: string, over: Partial<Agent> = {}): Agent {
@@ -87,13 +87,15 @@ describe('filter', () => {
 });
 
 describe('nowText', () => {
-  test('needs you', () => {
-    expect(nowText(agent('x', { question: 'Allow Bash: rm?', waitingSince: NOW - 35_000 }), 'needs-you', NOW)).toBe('Waiting 35s · Allow Bash: rm?');
+  test('needs you: the wait in whole minutes, never seconds (owner, 2026-12-16)', () => {
+    expect(nowText(agent('x', { question: 'Allow Bash: rm?', waitingSince: NOW - 65_000 }), 'needs-you', NOW)).toBe('Waiting 1m · Allow Bash: rm?');
+    expect(nowText(agent('x', { question: 'Allow Bash: rm?', waitingSince: NOW - 35_000 }), 'needs-you', NOW)).toBe('Waiting <1m · Allow Bash: rm?');
+    expect(nowText(agent('x', { waitingSince: NOW - 125 * 60_000 - 5_000 }), 'needs-you', NOW)).toBe('Waiting 2h 05m · Claude is waiting for you');
   });
-  test('quiet with and without a step', () => {
-    expect(nowText(agent('x', { currentStep: 'Grep: x', lastStepAt: NOW - 31_000 }), 'quiet', NOW)).toBe('Grep: x · 31s');
-    expect(nowText(agent('x', { lastStepAt: NOW - 31_000 }), 'quiet', NOW)).toBe('31s');
-    expect(nowText(agent('x', { lastStepAt: NOW - (86_400 + 3 * 3600 + 12 * 60 + 5) * 1000 }), 'quiet', NOW)).toBe('1d 3h 12m');
+  test('quiet with and without a step: the age in whole minutes', () => {
+    expect(nowText(agent('x', { currentStep: 'Grep: x', lastStepAt: NOW - 31_000 }), 'quiet', NOW)).toBe('Grep: x · <1m');
+    expect(nowText(agent('x', { lastStepAt: NOW - 4 * 60_000 - 5_000 }), 'quiet', NOW)).toBe('4m');
+    expect(nowText(agent('x', { lastStepAt: NOW - (86_400 + 3 * 3600 + 12 * 60 + 5) * 1000 }), 'quiet', NOW)).toBe('27h 12m');
   });
   test('shipped and failed', () => {
     expect(nowText(agent('x'), 'shipped', NOW)).toBe('✓ shipped');
@@ -183,21 +185,6 @@ test('counts and success percent', () => {
 
 test('needs-you list for the strip', () => {
   expect(buildView(six, opts(), NOW).needsYou.map((r) => r.agent.id)).toEqual(['wait']);
-});
-
-describe('formatAge', () => {
-  test.each([
-    [0, '0s'],
-    [31_000, '31s'],
-    [(4 * 60 + 5) * 1000, '4m 5s'],
-    [(3 * 3600 + 12 * 60) * 1000, '3h 12m'],
-    [(3 * 3600 + 5) * 1000, '3h 5s'],
-    [(86_400 + 3 * 3600 + 12 * 60 + 5) * 1000, '1d 3h 12m'],
-    [(7 * 86_400 + 5) * 1000, '7d'],
-    [-5_000, '0s'],
-  ])('%i ms is %s (three largest units)', (ms, out) => {
-    expect(formatAge(ms)).toBe(out);
-  });
 });
 
 describe('ageTone', () => {

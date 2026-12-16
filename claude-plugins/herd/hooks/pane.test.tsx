@@ -44,6 +44,20 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     await ui.unmount()
   })
 
+  test(`${surface}: a waiting row shows its wait in whole minutes, never seconds`, async ($, on) => {
+    on('state.get', stateFrom({
+      connection: { status: 'ok' },
+      snapshot: snapshot([agent('Fix login', { question: 'Allow Bash?', waitingSince: Date.now() - 65_000 })]),
+    }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const waits = (await ui.findAll({ type: 'Text', text: /Waiting / })).map((t) => t.text ?? '')
+    expect(waits.length).toBeGreaterThan(0)
+    for (const w of waits) {
+      expect(w).toMatch(/Waiting 1m · Allow Bash\?/)
+      expect(w).not.toMatch(/\d+s\b/)
+    }
+  })
+
   test(`${surface}: the agent detail shows "Monitor: <page url>" for every session, "Task page: <url>" only when set`, async ($, on) => {
     const url = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17'
     const page = (id: string) => `http://localhost:4821/m/${id}?t=${'a'.repeat(64)}`

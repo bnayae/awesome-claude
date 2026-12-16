@@ -162,6 +162,9 @@ function formatSpan(ms) {
   const m = Math.max(0, Math.floor(ms / 6e4));
   return m < 60 ? `${String(m)}m` : `${String(Math.floor(m / 60))}h ${pad2(m % 60)}m`;
 }
+function formatSince(ms) {
+  return ms < 6e4 ? "<1m" : formatSpan(ms);
+}
 var at = (day, h, m) => new Date(2026, 11, day, h, m).getTime();
 var TIME_FIXTURES = [
   { kind: "clock", ms: at(16, 11, 27), nowMs: at(16, 12, 32), text: "11:27" },
@@ -235,18 +238,6 @@ var WINDOWS = [
 function activityAt(agent) {
   return agent.waitingSince === void 0 ? agent.lastStepAt : Math.max(agent.lastStepAt, agent.waitingSince);
 }
-function formatAge(ms) {
-  const total = Math.max(0, Math.floor(ms / 1e3));
-  const parts = [
-    [Math.floor(total / 86400), "d"],
-    [Math.floor(total % 86400 / 3600), "h"],
-    [Math.floor(total % 3600 / 60), "m"],
-    [total % 60, "s"]
-  ];
-  const first = parts.findIndex(([n]) => n > 0);
-  if (first === -1) return "0s";
-  return parts.slice(first, first + 3).filter(([n]) => n > 0).map(([n, u]) => `${String(n)}${u}`).join(" ");
-}
 var TONE_TO_MS = 4 * 36e5;
 var SHIPPED_LINGER_MS = 4e3;
 var FAILED_LINGER_MS = 6e4;
@@ -284,9 +275,9 @@ function formatElapsed(ms) {
 function nowText(agent, state, nowMs) {
   switch (state) {
     case "needs-you":
-      return `Waiting ${formatAge(nowMs - (agent.waitingSince ?? agent.lastStepAt))} \xB7 ${agent.question ?? "Claude is waiting for you"}`;
+      return `Waiting ${formatSince(nowMs - (agent.waitingSince ?? agent.lastStepAt))} \xB7 ${agent.question ?? "Claude is waiting for you"}`;
     case "quiet": {
-      const quiet = formatAge(nowMs - agent.lastStepAt);
+      const quiet = formatSince(nowMs - agent.lastStepAt);
       return agent.currentStep === void 0 ? quiet : `${agent.currentStep} \xB7 ${quiet}`;
     }
     case "idle":
