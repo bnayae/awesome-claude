@@ -1,22 +1,74 @@
 // A real-browser check of the task page charts: every bar is 3px wide with a 1px gap,
 // at any window width and device scale, and the meter keeps room beside the session chart.
+// Headless Chrome clamps a window narrower than about 500px, so the window is always WINDOW px wide and each run
+// sets the page width with a harness-only `html { width }` rule: the layout sees that width whatever the window is.
+// Each run records the viewport and device pixel ratio Chrome really used, and fails when they differ from the request.
+// A squeeze run makes the meter row so narrow that the session chart must cut its oldest bars.
 // Node built-ins only. It never starts, stops or contacts a Herd service: the page gets a fixed fake db.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const CHROME = process.env.CHROME_PATH ?? [
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome',
-  '/usr/bin/google-chrome-stable',
-  '/usr/bin/chromium',
-  '/usr/bin/chromium-browser',
-].find((p) => existsSync(p));
+/** Fails the check with one line. */
+function fail(message) {
+  console.log(`check:bars failed: ${message}`);
+  process.exit(1);
+}
+
+function runnable(file) {
+  try {
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A set CHROME_PATH must work; without it, the first Chrome found, or none. */
+function findChrome() {
+  const chosen = process.env.CHROME_PATH;
+  if (chosen !== undefined && chosen !== '') {
+    if (!existsSync(chosen) || !runnable(chosen)) fail(`CHROME_PATH is set but not runnable: ${chosen}`);
+    return chosen;
+  }
+  return [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].find((p) => existsSync(p) && runnable(p));
+}
+
+/** `text` with the one `search` replaced; fails when `search` is not there. A function replacer keeps `$` in `value` literal. */
+function replaceOnce(text, search, value) {
+  const found = typeof search === 'string' ? text.includes(search) : search.test(text);
+  if (!found) fail(`the template has no ${String(search)}; the harness cannot be built`);
+  return text.replace(search, () => value);
+}
+
+/** Every occurrence of `search` replaced; fails when there is none. */
+function replaceEvery(text, search, value) {
+  if (!text.includes(search)) fail(`the template has no ${search}; the harness cannot be built`);
+  return text.replaceAll(search, () => value);
+}
+
+const CHROME = findChrome();
 
 const WIDTHS = [1400, 980, 700, 480, 360];
 const SCALES = [1, 2];
+/**
+ * Squeeze runs: the meter row is this narrow, so the 60-bar session chart (239px) cannot fit and must cut its oldest bars.
+ * The row itself is narrowed: a narrow page column does not do it, because the task tables' 560px minimum widens the column.
+ */
+const SQUEEZE_ROW = 200;
+const SQUEEZE_WIDTH = 700;
+/** The headless window width of every run. */
+const WINDOW = 1400;
+/** The session chart takes at most this share of its row. */
+const MAX_CHART_SHARE = 0.6;
 const BAR = 3;
 const GAP = 1;
 const MIN_METER = 40;
@@ -83,13 +135,66 @@ setTimeout(() => {
     times: b.querySelector('.act-times') ? b.querySelector('.act-times').getBoundingClientRect().width : -1,
   }));
   const groupTimes = document.querySelectorAll('section h2 .gtime').length;
-  document.getElementById('result').textContent = JSON.stringify({ charts: charts.length, bars: charts.map((c) => c.length), widths, gaps, meterWidth: meter ? meter.getBoundingClientRect().width : 0, boxes, groupTimes });
+  const row = meter ? meter.parentElement : null;
+  const session = row ? row.querySelector('.act') : null;
+  document.getElementById('result').textContent = JSON.stringify({
+    viewport: window.innerWidth, ratio: window.devicePixelRatio,
+    charts: charts.length, bars: charts.map((c) => c.length), widths, gaps, meterWidth: meter ? meter.getBoundingClientRect().width : 0, boxes, groupTimes,
+    rowWidth: row ? row.getBoundingClientRect().width : 0,
+    pageWidth: document.documentElement.getBoundingClientRect().width,
+    // Cut: the oldest bar starts left of the chart's box (overflow toward the start is clipped, and scrollWidth does not count it).
+    session: session ? { width: session.getBoundingClientRect().width, cut: session.querySelector('i') !== null && session.querySelector('i').getBoundingClientRect().left < session.getBoundingClientRect().left - 0.5 } : null,
+  });
   } catch (e) {
     document.getElementById('result').textContent = JSON.stringify({ error: String(e) });
   }
 }, 300);
 </script>
 `;
+
+/** One Chrome run of `file`: the measurement, or a problem line. */
+function measureIn(file, scale, where) {
+  const profile = mkdtempSync(path.join(work, 'profile-'));
+  const run = spawnSync(CHROME, [
+    '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+    `--user-data-dir=${profile}`, `--window-size=${String(WINDOW)},900`, `--force-device-scale-factor=${String(scale)}`,
+    '--virtual-time-budget=3000', '--dump-dom', pathToFileURL(file).href,
+  ], { encoding: 'utf8', timeout: 60_000 });
+  rmSync(profile, { recursive: true, force: true });
+  if (run.error !== undefined) return { problem: `${where}: Chrome did not run: ${run.error.message}` };
+  const match = /<pre id="result">([^<]*)<\/pre>/.exec(run.stdout ?? '');
+  if (match === null || match[1] === '') return { problem: `${where}: no measurement (chrome exit ${String(run.status)})` };
+  const text = match[1].replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+  let result;
+  try {
+    result = JSON.parse(text);
+  } catch (e) {
+    return { problem: `${where}: the measurement is not JSON (${e instanceof Error ? e.message : String(e)}): ${text.slice(0, 120)}` };
+  }
+  if (typeof result.error === 'string') return { problem: `${where}: the measuring script failed: ${result.error}` };
+  return { result };
+}
+
+/** The checks every run makes. */
+function checkRun(result, width, scale, where) {
+  if (result.viewport !== WINDOW) problems.push(`${where}: Chrome rendered a ${String(result.viewport)}px viewport, not ${String(WINDOW)}px`);
+  if (Math.abs(result.pageWidth - width) > EPS) problems.push(`${where}: the page is ${String(result.pageWidth)}px wide, not ${String(width)}px`);
+  if (result.ratio !== scale) problems.push(`${where}: Chrome rendered at device pixel ratio ${String(result.ratio)}, not ${String(scale)}`);
+  if (result.charts !== 7) problems.push(`${where}: ${String(result.charts)} charts, expected 7`);
+  result.widths.forEach((w, i) => { if (Math.abs(w - BAR) > EPS) problems.push(`${where}: bar ${String(i)} is ${String(w)}px wide, expected ${String(BAR)}`); });
+  result.gaps.forEach((g, i) => { if (Math.abs(g - GAP) > EPS) problems.push(`${where}: gap ${String(i)} is ${String(g)}px, expected ${String(GAP)}`); });
+  if (result.boxes.length !== 4) problems.push(`${where}: ${String(result.boxes.length)} task times rows, expected 4`);
+  result.boxes.forEach((b, i) => {
+    if (b.times < 0) problems.push(`${where}: task ${String(i)} has no times row`);
+    else if (b.times > b.chart + TIMES_SLACK + EPS) problems.push(`${where}: task ${String(i)} times row is ${String(b.times)}px, its chart ${String(b.chart)}px`);
+  });
+  if (result.groupTimes !== 3) problems.push(`${where}: ${String(result.groupTimes)} group times, expected 3`);
+  if (result.meterWidth < MIN_METER) problems.push(`${where}: meter is ${String(result.meterWidth)}px wide, expected at least ${String(MIN_METER)}`);
+  if (result.session === null) problems.push(`${where}: no session chart in the meter row`);
+  else if (result.session.width > result.rowWidth * MAX_CHART_SHARE + EPS) {
+    problems.push(`${where}: the session chart is ${String(result.session.width)}px of a ${String(result.rowWidth)}px row, more than ${String(MAX_CHART_SHARE * 100)}%`);
+  }
+}
 
 if (CHROME === undefined) {
   console.log('check:bars skipped: no Chrome');
@@ -101,48 +206,37 @@ const problems = [];
 let runs = 0;
 try {
   // No outside fonts: the check makes no network request.
-  const page = template
-    .replace(/<link rel="stylesheet" href="https:\/\/fonts\.googleapis\.com[^>]*>\n?/, '')
-    .replaceAll('__TITLE__', 'Chart bars')
-    .replaceAll('__SUBTITLE__', 'repo · main')
-    .replace('<script>', `${fakeDb}<script>`)
-    + measure;
-  const file = path.join(work, 'harness.html');
-  writeFileSync(file, page);
-  const url = pathToFileURL(file).href;
+  let page = replaceOnce(template, /<link rel="stylesheet" href="https:\/\/fonts\.googleapis\.com[^>]*>\n?/, '');
+  page = replaceEvery(page, '__TITLE__', 'Chart bars');
+  page = replaceEvery(page, '__SUBTITLE__', 'repo · main');
+  page = replaceOnce(page, '<script>', `${fakeDb}<script>`) + measure;
+  /** The harness at a page width, with an extra harness-only rule. The served page has neither. */
+  const harness = (name, width, extra = '') => {
+    const file = path.join(work, `${name}.html`);
+    writeFileSync(file, replaceOnce(page, '</style>', `</style>\n<style>html { width: ${String(width)}px; } ${extra}</style>`));
+    return file;
+  };
+  const squeezeFile = harness('squeeze', SQUEEZE_WIDTH, `.meter-row { width: ${String(SQUEEZE_ROW)}px; }`);
 
   for (const width of WIDTHS) {
     for (const scale of SCALES) {
       runs += 1;
       const where = `width ${String(width)} scale ${String(scale)}`;
-      const profile = mkdtempSync(path.join(work, 'profile-'));
-      const run = spawnSync(CHROME, [
-        '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
-        `--user-data-dir=${profile}`, `--window-size=${String(width)},900`, `--force-device-scale-factor=${String(scale)}`,
-        '--virtual-time-budget=3000', '--dump-dom', url,
-      ], { encoding: 'utf8', timeout: 60_000 });
-      rmSync(profile, { recursive: true, force: true });
-      const match = /<pre id="result">([^<]*)<\/pre>/.exec(run.stdout ?? '');
-      if (match === null || match[1] === '') {
-        problems.push(`${where}: no measurement (chrome exit ${String(run.status)})`);
-        continue;
-      }
-      const result = JSON.parse(match[1].replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>'));
-      if (typeof result.error === 'string') {
-        problems.push(`${where}: the measuring script failed: ${result.error}`);
-        continue;
-      }
-      if (result.charts !== 7) problems.push(`${where}: ${String(result.charts)} charts, expected 7`);
-      result.widths.forEach((w, i) => { if (Math.abs(w - BAR) > EPS) problems.push(`${where}: bar ${String(i)} is ${String(w)}px wide, expected ${String(BAR)}`); });
-      result.gaps.forEach((g, i) => { if (Math.abs(g - GAP) > EPS) problems.push(`${where}: gap ${String(i)} is ${String(g)}px, expected ${String(GAP)}`); });
-      if (result.boxes.length !== 4) problems.push(`${where}: ${String(result.boxes.length)} task times rows, expected 4`);
-      result.boxes.forEach((b, i) => {
-        if (b.times < 0) problems.push(`${where}: task ${String(i)} has no times row`);
-        else if (b.times > b.chart + TIMES_SLACK + EPS) problems.push(`${where}: task ${String(i)} times row is ${String(b.times)}px, its chart ${String(b.chart)}px`);
-      });
-      if (result.groupTimes !== 3) problems.push(`${where}: ${String(result.groupTimes)} group times, expected 3`);
-      if (result.meterWidth < MIN_METER) problems.push(`${where}: meter is ${String(result.meterWidth)}px wide, expected at least ${String(MIN_METER)}`);
+      const { result, problem } = measureIn(harness(`width-${String(width)}`, width), scale, where);
+      if (problem !== undefined) problems.push(problem);
+      else checkRun(result, width, scale, where);
     }
+  }
+  for (const scale of SCALES) {
+    runs += 1;
+    const where = `squeeze (meter row ${String(SQUEEZE_ROW)}px) scale ${String(scale)}`;
+    const { result, problem } = measureIn(squeezeFile, scale, where);
+    if (problem !== undefined) {
+      problems.push(problem);
+      continue;
+    }
+    checkRun(result, SQUEEZE_WIDTH, scale, where);
+    if (result.session !== null && !result.session.cut) problems.push(`${where}: the session chart was not cut, so the squeeze did not happen`);
   }
 } finally {
   rmSync(work, { recursive: true, force: true });
@@ -152,4 +246,4 @@ if (problems.length > 0) {
   for (const p of problems) console.log(p);
   process.exit(1);
 }
-console.log(`check:bars passed: ${String(runs)} runs (widths ${WIDTHS.join(', ')}; scales ${SCALES.join(', ')}), every bar ${String(BAR)}px, every gap ${String(GAP)}px, meter at least ${String(MIN_METER)}px, every times row within ${String(TIMES_SLACK)}px of its chart`);
+console.log(`check:bars passed: ${String(runs)} runs (page widths ${WIDTHS.join(', ')} in a ${String(WINDOW)}px window, and a ${String(SQUEEZE_ROW)}px meter row squeeze; scales ${SCALES.join(', ')}; viewport and pixel ratio confirmed), session chart at most ${String(MAX_CHART_SHARE * 100)}% of its row, every bar ${String(BAR)}px, every gap ${String(GAP)}px, meter at least ${String(MIN_METER)}px, every times row within ${String(TIMES_SLACK)}px of its chart`);
