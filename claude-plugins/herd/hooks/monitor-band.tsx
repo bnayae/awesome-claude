@@ -173,8 +173,9 @@ export function registerMonitorBand(on: On): void {
         {cells !== null ? (
           <Box flexDirection="column">
             {marked ? (
-              // ✋ is two columns wide and a cell one: it sits over the first waiting cell, padded to it.
-              <Text>{`${' '.repeat(cells.indexOf('waiting'))}✋`}</Text>
+              // One ▾ over each waiting cell. ▾ is one column wide, like a cell, so column i of this line is cell i.
+              // An emoji (two columns, drawn larger) would cover the next cell and leave it unclear which task waits.
+              <Text color={CELL_COLOR.waiting}>{cells.map((c) => (c === 'waiting' ? '▾' : ' ')).join('').trimEnd()}</Text>
             ) : null}
             <Box flexDirection="row">
               {cells.map((c, i) => <Text key={String(i)} color={CELL_COLOR[c]}>■</Text>)}
