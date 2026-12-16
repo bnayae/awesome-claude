@@ -517,3 +517,27 @@ Added on 2026-12-16 at the owner's request ("yes, minutes only, and chart in the
 - The band and pane stop using the old share-of-worked-minutes bars from `sessionSummary`. If nothing else uses them afterwards, remove them, with a CHANGELOG Breaking entry.
 - Tests: a pane row with 6 calls in one minute and 1 call in another draws the first bar taller. A quiet row shows no `\d+s` text. The chart's colours come from the tokens.
 - Run `pnpm check` and `pnpm check:mod`. Commit `feat(herd-plugin): pane and band activity from tool calls`.
+
+### Task 22: Release 1.6.1: flaky tests (running)
+
+Two pre-existing flaky tests, root cause first. Report: flaky-report.md.
+
+### Task 23: Page task table, 1.6.1 (spec section 11)
+
+**Files:** `packages/model/src/design-tokens.ts` (`TASK_STATE_GLYPH`, `CHART.rowBars = 12`), `claude-plugins/herd/skills/monitor/assets/monitor.html` (generated token block + table), `packages/webview-session-page` (if the task doc needs the row chart), `scripts/check-chart-bars.mjs` (the Activity column charts and the 360 px no-scroll check), template and design-token tests.
+
+- [ ] Failing tests: no id column and `#<id>` before the title; one icon per state from the token, label as tooltip and screen-reader text at narrow width, icon + label at wide width; no status header; legend shows icons; Activity column replaces Updated with at most 12 bars, newest last; at 600 px or less the Note column is hidden and the note shows on hover and focus, with `ⓘ`; drift test covers the new tokens.
+- [ ] check:bars: the Activity charts keep 3 px bars and 1 px gaps; at 360 px the page has no sideways scroll.
+- [ ] `pnpm gen:tokens`, `pnpm check`, `pnpm check:mod`. Commit `feat(herd-page): denser task table with state icons and an activity column`.
+
+### Task 24: Sidebar task state icons and pane summary line, 1.6.1
+
+- [ ] Sidebar task rows and task drill show `TASK_STATE_GLYPH` with the state tone and label tooltip.
+- [ ] The pane shows the 2-line summary under its head line, from the same data as the sidebar.
+- [ ] A test proves a task added mid-session through `tasks.mjs` grows the band, page and sidebar counts.
+- [ ] `pnpm check`, `pnpm check:mod`. Commit.
+
+### Task 25: Release 1.6.1
+
+- [ ] Bump `plugin.json`, `extensions/herd/package.json` and `HERD_PLUGIN_VERSION` to 1.6.1; entries in both changelogs.
+- [ ] Full gate: `pnpm check`, `pnpm check:mod`; browser acceptance at 360 px and wide.

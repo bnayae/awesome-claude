@@ -219,6 +219,23 @@ The same data looks the same on every Herd surface: the page, the sidebar, the b
   - band and pane: the terminal has no theme signal, so they use the dark palette.
 - **Review:** every task review checks that a change adds no surface-local colour, label, glyph, chart size or time format, and that the same data uses the same component on every surface.
 
+### 11. Release 1.6.1 (*owner's requests, 2026-12-16*)
+
+Approved in the playground `herd-table-final.html`.
+
+- **Task table on the page:**
+  - No Task id column. The id is a muted mono `#1` before the title.
+  - One icon per task state, a new token `TASK_STATE_GLYPH`: done `✓`, running `▶`, review `◉`, fixing `↻`, blocked `‖`, failed `✕`, pending `○`, skipped `⤼`. Colour from `TASK_STATE_TONE`.
+  - The status column has no header. Narrow windows show the icon only, with the label as tooltip and screen-reader text. Wide windows show icon + label in the pill, so users learn the icons.
+  - The state legend under the meter shows the icons.
+  - The Updated column is replaced by an Activity column: a per-task chart of at most 12 bars (`CHART.rowBars`), newest at the right, same bar rules as every chart (3 px, 1 px gap, 2 px idle tick, at least 3 px with work), levels from `taskActivity`.
+  - Narrow windows (600 px or less): the Note column is hidden; the note shows on hover and on keyboard focus of its row, as a styled card from a data attribute and CSS only (content policy unchanged); a row with a note shows a muted `ⓘ` after its title.
+  - The tables drop their 560 px minimum width on narrow windows, so the page has no sideways scroll at 360 px.
+- **Same icons elsewhere:** the sidebar uses `TASK_STATE_GLYPH` wherever it shows a task's state (task rows, task drill). The band and pane keep one `■` cell per task (owner's equal-cells rule, Ruling 5): their cells show state by colour.
+- **Pane summary line:** the pane shows the session's 2-line summary (`Agent.task`) under its head line, as the sidebar does.
+- **Tasks added later:** a task Claude adds mid-session reaches Herd (band, page, sidebar) through `tasks.mjs`; a test proves the count grows.
+- **Not in 1.6.1:** group heading spacing (the owner decides after the playground).
+
 ## Compatibility
 
 - **Old reporter, new service:** it still posts hooks; the `x-herd-accepts` header is ignored. Fine.
