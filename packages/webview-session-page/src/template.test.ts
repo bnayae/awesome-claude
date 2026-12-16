@@ -289,13 +289,24 @@ describe('activity charts', () => {
     await loosePage([row('1', [0, 0.5, 1]), row('2', Array.from({ length: 15 }, (_, i) => i / 14))]);
     const charts = [...document.querySelectorAll('#groups .act')];
     expect(charts.map((c) => c.querySelectorAll('i').length)).toEqual([3, 15]);
-    const style = /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
-    const rule = /\.act i \{([^}]*)\}/.exec(style)?.[1] ?? '';
-    expect(rule).toContain('flex: none');
-    expect(rule).toContain('width: 3px');
-    expect(/\.act \{([^}]*)\}/.exec(style)?.[1]).toContain('gap: 1px');
-    expect(/\.meter-row \.meter \{([^}]*)\}/.exec(style)?.[1]).toContain('flex: 1');
     expect(template).not.toContain('style="');
+  });
+
+  test('the chart CSS holds bars at one width in every layout, and the meter keeps room', () => {
+    const style = /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+    /** The body of the one-line rule whose selector is exactly `selector`. */
+    const rule = (selector: string): string => style.split('\n').find((line) => line.startsWith(`${selector} {`)) ?? '';
+    const wanted: readonly (readonly [string, readonly string[]])[] = [
+      ['.act i', ['flex: 0 0 3px', 'width: 3px', 'min-width: 3px', 'max-width: 3px', 'box-sizing: border-box']],
+      ['.act', ['gap: 1px', 'flex-wrap: nowrap', 'overflow: hidden', 'justify-content: flex-end']],
+      ['.meter-row', ['flex-wrap: nowrap']],
+      ['.meter-row .meter', ['flex: 1 1 auto', 'min-width: 40px']],
+      ['.meter-row .act', ['flex: 0 1 auto', 'min-width: 0', 'max-width: min(240px, 60%)']],
+    ];
+    for (const [selector, declarations] of wanted) {
+      const body = rule(selector);
+      for (const d of declarations) expect(body, selector).toContain(` ${d};`);
+    }
   });
 });
 

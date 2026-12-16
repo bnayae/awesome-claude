@@ -84,15 +84,16 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 .ask.answered { border-color: var(--ok); }
 .ask.answered .ask-head { color: var(--ok); }
 .ask.answered .pulse { background: var(--ok); animation: none; }
-/* Activity charts: one bar per <i>, every bar 3px wide with a 1px gap. A chart is as wide as its bars; when space is short the oldest bars are cut off. */
-.act { display: inline-flex; align-items: flex-end; justify-content: flex-end; gap: 1px; overflow: hidden; max-width: 100%; height: 16px; vertical-align: middle; }
-.act i { flex: none; width: 3px; background: var(--accent); border-radius: 1px 1px 0 0; }
+/* Activity charts: one bar per <i>, every bar 3px wide with a 1px gap, in every layout. A chart is as wide as its bars;
+   when space is short the oldest bars are cut off (overflow + flex-end), never made thinner. */
+.act { display: inline-flex; flex-wrap: nowrap; align-items: flex-end; justify-content: flex-end; gap: 1px; overflow: hidden; max-width: 100%; height: 16px; vertical-align: middle; }
+.act i { flex: 0 0 3px; width: 3px; min-width: 3px; max-width: 3px; box-sizing: border-box; background: var(--accent); border-radius: 1px 1px 0 0; }
 .act i.idle { height: 2px; background: var(--line); }
 td .act, h2 .act { margin-left: 10px; }
-/* The session chart sits at the right end of the meter row, with room for 60 bars. */
-.meter-row { display: flex; align-items: center; gap: 12px; }
-.meter-row .meter { flex: 1; }
-.meter-row .act { flex: none; max-width: 240px; }
+/* The session chart sits at the right end of the meter row, with room for 60 bars. The meter always keeps 40px. */
+.meter-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; }
+.meter-row .meter { flex: 1 1 auto; min-width: 40px; }
+.meter-row .act { flex: 0 1 auto; min-width: 0; max-width: min(240px, 60%); }
 </style>
 
 <div class="wrap">
