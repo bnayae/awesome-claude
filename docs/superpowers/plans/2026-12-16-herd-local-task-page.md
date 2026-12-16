@@ -420,3 +420,18 @@ Added on 2026-12-16 at the owner's request, after Task 13. Spec section 3b (upda
 - [ ] **Step 3: Implement.** `sessionActivity`: span = the whole session; size `barMinutesFor(span, 60)`; keep the newest 60 bars. Template: bars 3 px with a 1 px gap in all charts; put the meter and the session chart in one row (`display: flex; align-items: center; gap: 12px`), meter `flex: 1`, chart `flex: none; max-width: 240px`. Task and group charts keep their 24-bar rule.
 - [ ] **Step 4: Run** the tests, `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm check:mod`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(herd-page): thin equal chart bars; the session chart fits the whole session`.
+
+### Task 16: Page charts: bar width is fixed in every case, and a real browser proves it
+
+Added on 2026-12-16 at the owner's request: every chart bar keeps the same width whatever the window size, the bar count, the zoom of one chart against another, or where the chart sits.
+
+**Files:**
+- Modify: `claude-plugins/herd/skills/monitor/assets/monitor.html` (chart CSS only)
+- Create: `scripts/check-chart-bars.mjs` (a real-browser layout check), and a root `package.json` script `check:bars`
+- Test: `packages/webview-session-page/src/template.test.ts` (CSS assertions)
+
+- [ ] **Step 1: Write the browser check** `scripts/check-chart-bars.mjs`, Node built-ins only. It writes a harness HTML file into the OS temp folder: the template text with `__TITLE__`/`__SUBTITLE__` filled, plus, before the template's inline script, a small script that defines `window.claude.use("db")` returning fixed documents: 4 groups; task charts with 1, 3, 24 and 24 bars; group charts with 2 and 24 bars; a session chart with 60 bars; levels from 0 to 1 including 0 and 0.01; one task title 200 characters long; one note 300 characters long. After the first render a measuring script reads `getBoundingClientRect().width` of every `.act i` and writes `{widths:[...], gaps:[...], meterWidth}` as JSON into a `<pre id="result">`. It runs Chrome headless (`--headless=new --dump-dom --virtual-time-budget=3000`, a temp `--user-data-dir`) on that file at window widths 1400, 980, 700, 480 and 360, and with `--force-device-scale-factor` 1 and 2. It fails (exit 1, one line per problem) unless, in every run: every bar width is exactly 3 (±0.01), every gap between neighbour bars in one chart is exactly 1 (±0.01), and the meter is at least 40 px wide. It prints one summary line when all pass. If Chrome is not installed it prints `check:bars skipped: no Chrome` and exits 0.
+- [ ] **Step 2: Run it** on the current template. Expected: it fails at 360 px (the reviewer found the session chart can squeeze the meter there), or passes; record the output either way.
+- [ ] **Step 3: Harden the CSS.** `.act i { flex: 0 0 3px; width: 3px; min-width: 3px; max-width: 3px; box-sizing: border-box; }`; `.act { gap: 1px; flex-wrap: nowrap; }` (cutting stays `overflow: hidden` + `justify-content: flex-end`, so narrow space removes the oldest bars, never thins them); meter row `flex-wrap: nowrap`, the meter `flex: 1 1 auto; min-width: 40px`, the session chart `flex: 0 1 auto; min-width: 0; max-width: min(240px, 60%)`. Template tests assert each of these declarations.
+- [ ] **Step 4: Run** `node scripts/check-chart-bars.mjs`, `pnpm vitest run packages/webview-session-page`, `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm check:mod`. Expected: all pass. Paste the check's output into the report.
+- [ ] **Step 5: Commit** `fix(herd-page): chart bars keep one width in every layout; a browser check proves it`.
