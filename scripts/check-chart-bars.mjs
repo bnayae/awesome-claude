@@ -1,4 +1,5 @@
-// A real-browser check of the task page charts: every bar is 3px wide with a 1px gap,
+// A real-browser check of the task page charts: every bar is CHART.barPx wide with a CHART.gapPx gap, a worked bar is at least
+// CHART.minBarPx tall (above the CHART.idlePx idle tick),
 // at any window width and device scale, and the meter keeps room beside the session chart.
 // Headless Chrome clamps a window narrower than about 500px, so the window is always WINDOW px wide and each run
 // sets the page width with a harness-only `html { width }` rule: the layout sees that width whatever the window is.
@@ -10,6 +11,7 @@ import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, w
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { CHART } from '../packages/model/src/design-tokens.ts';
 
 /** Fails the check with one line. */
 function fail(message) {
@@ -69,8 +71,11 @@ const SQUEEZE_WIDTH = 700;
 const WINDOW = 1400;
 /** The session chart takes at most this share of its row. */
 const MAX_CHART_SHARE = 0.6;
-const BAR = 3;
-const GAP = 1;
+/** Sizes from the design tokens, so the check follows a token change. */
+const BAR = CHART.barPx;
+const GAP = CHART.gapPx;
+const IDLE = CHART.idlePx;
+const MIN_BAR = CHART.minBarPx;
 const MIN_METER = 40;
 const EPS = 0.01;
 
@@ -128,6 +133,7 @@ setTimeout(() => {
   try {
   const charts = [...document.querySelectorAll('.act')].map((c) => [...c.querySelectorAll('i')].map((i) => i.getBoundingClientRect()));
   const widths = charts.flat().map((r) => r.width);
+  const heights = [...document.querySelectorAll('.act i')].map((i) => ({ idle: i.classList.contains('idle'), h: i.getBoundingClientRect().height }));
   const gaps = charts.flatMap((rs) => rs.slice(1).map((r, k) => r.left - rs[k].right));
   const meter = document.getElementById('meter');
   const boxes = [...document.querySelectorAll('.act-box')].map((b) => ({
@@ -139,7 +145,7 @@ setTimeout(() => {
   const session = row ? row.querySelector('.act') : null;
   document.getElementById('result').textContent = JSON.stringify({
     viewport: window.innerWidth, ratio: window.devicePixelRatio,
-    charts: charts.length, bars: charts.map((c) => c.length), widths, gaps, meterWidth: meter ? meter.getBoundingClientRect().width : 0, boxes, groupTimes,
+    charts: charts.length, bars: charts.map((c) => c.length), widths, gaps, heights, meterWidth: meter ? meter.getBoundingClientRect().width : 0, boxes, groupTimes,
     rowWidth: row ? row.getBoundingClientRect().width : 0,
     pageWidth: document.documentElement.getBoundingClientRect().width,
     // Cut: the oldest bar starts left of the chart's box (overflow toward the start is clipped, and scrollWidth does not count it).
@@ -182,6 +188,11 @@ function checkRun(result, width, scale, where) {
   if (result.ratio !== scale) problems.push(`${where}: Chrome rendered at device pixel ratio ${String(result.ratio)}, not ${String(scale)}`);
   if (result.charts !== 7) problems.push(`${where}: ${String(result.charts)} charts, expected 7`);
   result.widths.forEach((w, i) => { if (Math.abs(w - BAR) > EPS) problems.push(`${where}: bar ${String(i)} is ${String(w)}px wide, expected ${String(BAR)}`); });
+  result.heights.forEach((b, i) => {
+    if (b.idle && Math.abs(b.h - IDLE) > EPS) problems.push(`${where}: idle bar ${String(i)} is ${String(b.h)}px tall, expected ${String(IDLE)}`);
+    if (!b.idle && b.h < MIN_BAR - EPS) problems.push(`${where}: worked bar ${String(i)} is ${String(b.h)}px tall, less than ${String(MIN_BAR)}`);
+  });
+  if (!result.heights.some((b) => b.idle) || !result.heights.some((b) => !b.idle)) problems.push(`${where}: the charts need idle and worked bars`);
   result.gaps.forEach((g, i) => { if (Math.abs(g - GAP) > EPS) problems.push(`${where}: gap ${String(i)} is ${String(g)}px, expected ${String(GAP)}`); });
   if (result.boxes.length !== 4) problems.push(`${where}: ${String(result.boxes.length)} task times rows, expected 4`);
   result.boxes.forEach((b, i) => {
@@ -246,4 +257,4 @@ if (problems.length > 0) {
   for (const p of problems) console.log(p);
   process.exit(1);
 }
-console.log(`check:bars passed: ${String(runs)} runs (page widths ${WIDTHS.join(', ')} in a ${String(WINDOW)}px window, and a ${String(SQUEEZE_ROW)}px meter row squeeze; scales ${SCALES.join(', ')}; viewport and pixel ratio confirmed), session chart at most ${String(MAX_CHART_SHARE * 100)}% of its row, every bar ${String(BAR)}px, every gap ${String(GAP)}px, meter at least ${String(MIN_METER)}px, every times row within ${String(TIMES_SLACK)}px of its chart`);
+console.log(`check:bars passed: ${String(runs)} runs (page widths ${WIDTHS.join(', ')} in a ${String(WINDOW)}px window, and a ${String(SQUEEZE_ROW)}px meter row squeeze; scales ${SCALES.join(', ')}; viewport and pixel ratio confirmed), session chart at most ${String(MAX_CHART_SHARE * 100)}% of its row, every bar ${String(BAR)}px, every gap ${String(GAP)}px, every idle bar ${String(IDLE)}px and every worked bar at least ${String(MIN_BAR)}px tall, meter at least ${String(MIN_METER)}px, every times row within ${String(TIMES_SLACK)}px of its chart`);

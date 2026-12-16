@@ -6,7 +6,7 @@
 - Every session card shows a summary line (the newest prompt).
 - Task page charts have thin bars of one width: 3 px with a 1 px gap. The page's session chart covers the whole session in up to 60 bars. A bar covers up to 30 minutes.
 - Task page times: each started task shows its start and end time (or `now`) under its chart. Each group heading shows its start, its end (or `now`) and its duration at the right.
-- Sidebar charts look like the task page charts: thin bars of one width, height by tool calls. The open card's chart covers the whole session, each task row shows its start and end times, and the closed card's head line shows the newest bars in place of the quiet time.
+- Sidebar charts look like the task page charts: thin bars of one width, height by tool calls. The open card's chart covers the whole session, each task row shows its start and end times, and the closed card's head line shows the newest bars in place of the quiet time. On the page and in the sidebar, a bar with any work is at least 3 px tall, always above the 2 px idle tick.
 - Task cells in the band and the `/herd` pane are `■` coloured by state.
 - The sidebar, the band and the `/herd` pane now use the task page colours, in light and dark themes.
 - The band, the pane and the sidebar use the page colours, labels and time formats.

@@ -84,6 +84,10 @@ export const INK = {
 export const CHART = {
   barPx: 3,
   gapPx: 1,
+  /** A bar with no work is a low tick this tall. */
+  idlePx: 2,
+  /** A bar with any work is at least this tall, on every chart height: always taller than the idle tick. */
+  minBarPx: 3,
   /** Task and group charts keep at most this many bars, the newest. */
   taskBars: 24,
   /** A session chart has at most this many bars. */
@@ -94,6 +98,24 @@ export const CHART = {
 
 /** Minutes one bar covers. */
 export type BarMinutes = (typeof CHART.sizeStepsMin)[number];
+
+/** The chart size variables, the same on the page and the sidebar: bar width, gap, idle tick, least height of a worked bar. */
+export function chartCssVars(): string {
+  return `--bar: ${String(CHART.barPx)}px; --gap: ${String(CHART.gapPx)}px; --bar-idle: ${String(CHART.idlePx)}px; --bar-min: ${String(CHART.minBarPx)}px;`;
+}
+
+/** Chart texts: the label `11:00 – now · 1 bar = 2 min`, and `now` for a span that is still open. `{n}` is the bar size in minutes. */
+export const CHART_TEXT = { open: 'now', range: ' – ', join: ' · ', barSize: '1 bar = {n} min' } as const;
+
+/** `1 bar = 5 min`. */
+export function barSizeText(barMinutes: number): string {
+  return CHART_TEXT.barSize.replace('{n}', String(barMinutes));
+}
+
+/** A chart's label from its clock texts: `11:00 – now · 1 bar = 2 min`. */
+export function chartLabel(from: string, to: string, barMinutes: number): string {
+  return `${from}${CHART_TEXT.range}${to}${CHART_TEXT.join}${barSizeText(barMinutes)}`;
+}
 
 /** `waitMark` sits over each task that waits for you, at the surface's caption size where it has one. */
 export const GLYPH = { cell: '■', waitMark: '✋' } as const;
@@ -137,7 +159,7 @@ const cssVars = (p: Palette): string => TONES.map((t) => `--${t}: ${p[t]};`).joi
 
 /**
  * The page's generated style block: the palette as `:root` variables (light, then dark by system setting or
- * `data-theme`). `scripts/gen-page-tokens.mjs` writes it between the css marker comments.
+ * `data-theme`), then the chart size variables. `scripts/gen-page-tokens.mjs` writes it between the css marker comments.
  */
 export function pageTokenCss(): string {
   const dark = cssVars(PALETTE.dark);
@@ -145,11 +167,13 @@ export function pageTokenCss(): string {
     `:root { ${cssVars(PALETTE.light)} }`,
     `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ${dark} } }`,
     `:root[data-theme="dark"] { ${dark} }`,
+    // The session chart has room for its 60 bars.
+    `:root { ${chartCssVars()} --session-chart: ${String(CHART.sessionBars * (CHART.barPx + CHART.gapPx))}px; }`,
     '',
   ].join('\n');
 }
 
-/** The page's generated script block: state order, labels, colour variables and chart sizes. */
+/** The page's generated script block: state order, labels, colour variables, chart sizes and chart texts. */
 export function pageTokenScript(): string {
   const vars = Object.fromEntries(Object.entries(TASK_STATE_TONE).map(([state, tone]) => [state, `--${tone}`]));
   return [
@@ -157,6 +181,7 @@ export function pageTokenScript(): string {
     `const LABEL = ${JSON.stringify(TASK_STATE_LABEL)};`,
     `const VAR = ${JSON.stringify(vars)};`,
     `const CHART = ${JSON.stringify({ taskBars: CHART.taskBars, sessionBars: CHART.sessionBars })};`,
+    `const CHART_TEXT = ${JSON.stringify(CHART_TEXT)};`,
     '',
   ].join('\n');
 }

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { AGENT_STATE_TONE, CHART, INK, ON_TONE, PALETTE, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, type ActivityLevels, type BarMarks, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { AGENT_STATE_TONE, CHART, CHART_TEXT, chartCssVars, chartLabel, INK, ON_TONE, PALETTE, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, type ActivityLevels, type BarMarks, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { render } from 'lit';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { activityChart, barTitle, CARD_STYLES, kpiGrid, stateBar, taskList, type TaskListUi } from './card.js';
@@ -89,13 +89,25 @@ describe('activityChart', () => {
     expect(barsIn().map((b) => b.style.height)).toEqual(['50%', '100%', '25%']);
   });
 
-  test('a worked bar is at least 15% tall, as on the page; an idle bar is a low tick with no height of its own', () => {
+  test('a worked bar takes its level as height (the least height is in the CSS); an idle bar is a tick with no height of its own', () => {
     render(activityChart(levels([0.01, 0]), 'full', { nowMs: NOW_MS }), host);
     const [worked, idle] = barsIn();
     expect(worked?.className).toBe('b');
-    expect(worked?.style.height).toBe('15%');
+    expect(worked?.style.height).toBe('1%');
     expect(idle?.className).toBe('b idle');
     expect(idle?.style.height).toBe('');
+  });
+
+  test('the label is the shared chart label', () => {
+    render(activityChart(levels([1], { barMinutes: 2 }), 'mini', { nowMs: NOW_MS }), host);
+    expect(el('.achart').getAttribute('aria-label')).toBe(chartLabel('09:00', CHART_TEXT.open, 2));
+  });
+
+  test('a started task without a chart still shows its start and end times', () => {
+    render(activityChart(undefined, 'task', { nowMs: NOW_MS, times: { startedAt: day(9, 5) } }), host);
+    expect(q('.achart.task .bars')).toBeNull();
+    expect(q('.achart.task')?.getAttribute('role')).toBeNull();
+    expect(qa('.achart.task .times span').map((e) => e.textContent)).toEqual(['09:05', 'now']);
   });
 
   test('the head-line chart draws the newest 24 bars, newest last', () => {
@@ -170,9 +182,25 @@ describe('chart styles', () => {
   /** `var(--x)` replaced by the value `:root` gives `--x`. */
   const resolve = (body: string): string => body.replace(/var\(--([\w-]+)\)/g, (all, name: string) => new RegExp(`--${name}:\\s*([^;]+);`).exec(root)?.[1]?.trim() ?? all);
 
-  test('the bar width and gap come from the chart tokens', () => {
-    expect(root).toContain(`--bar:${String(CHART.barPx)}px;`);
-    expect(root).toContain(`--gap:${String(CHART.gapPx)}px;`);
+  test('the bar width, gap, idle tick and least bar height come from the chart tokens', () => {
+    expect(root).toContain(chartCssVars());
+  });
+
+  /** A px length, after `var()` is resolved; 0 for none. */
+  const px = (body: string, prop: string): number => Number(new RegExp(`(?:^|[\\s;{])${prop}:\\s*([\\d.]+)px`).exec(resolve(body))?.[1] ?? 0);
+
+  test.each(['mini', 'full', 'task'] as const)('on the %s chart a bar with any work is always taller than an idle bar', (variant) => {
+    const worked = px(rule('.hcard .achart .bs > i.b'), 'min-height');
+    const idle = px(rule('.hcard .achart .bs > i.b.idle'), 'height');
+    expect(rule('.hcard .achart .bs > i.b.idle')).toMatch(/min-height:0;/);
+    expect(worked).toBe(CHART.minBarPx);
+    expect(idle).toBe(CHART.idlePx);
+    expect(worked).toBeGreaterThan(idle);
+    // The room a bar has: the chart height less the mark band under the bars and the dot band over them.
+    const bars = rule(`.hcard .achart.${variant} .bars`);
+    const padBottom = /padding-bottom:/.test(bars) ? px(bars, 'padding-bottom') : px(rule('.hcard .achart .bars'), 'padding-bottom');
+    const padTop = variant === 'task' ? 0 : px(rule('.hcard .achart.dots .bars > .bs'), 'padding-top');
+    expect(px(bars, 'height') - padBottom - padTop).toBeGreaterThanOrEqual(worked);
   });
 
   test('every bar is 3 px wide with a 1 px gap, and never stretches', () => {
@@ -278,7 +306,7 @@ describe('taskList', () => {
   test('a started row has its task chart right after the title, with its start and end times; a pending row has none', () => {
     tasks = [task('1', 'running', { startedAt: NOW - 30 * MIN }), task('2', 'pending'), task('3', 'review', { startedAt: NOW - 30 * MIN, endedAt: NOW - 10 * MIN })];
     draw();
-    expect(qa('.trow .achart.task')).toHaveLength(2);
+    expect(qa('.trow .achart.task .bars')).toHaveLength(2);
     expect(qa('.trow[data-task="2"] .achart')).toHaveLength(0);
     expect(el('.trow .tn').nextElementSibling?.className).toBe('achart task');
     expect(qa('.trow[data-task="1"] .achart.task .bars > .bs > i.b').map((x) => x.className)).toEqual(['b', 'b idle']);
@@ -287,6 +315,14 @@ describe('taskList', () => {
     const clock = (ms: number): string => `${String(new Date(ms).getHours()).padStart(2, '0')}:${String(new Date(ms).getMinutes()).padStart(2, '0')}`;
     expect(qa('.trow[data-task="1"] .times span').map((e) => e.textContent)).toEqual([clock(NOW - 30 * MIN), 'now']);
     expect(qa('.trow[data-task="3"] .times span').map((e) => e.textContent)).toEqual([clock(NOW - 30 * MIN), clock(NOW - 10 * MIN)]);
+  });
+
+  test('a started task with no work yet shows its times without a chart, as on the page', () => {
+    tasks = [task('1', 'running', { startedAt: NOW - 30 * MIN })];
+    render(taskList(summary({ tasks }), NOW, ui(), () => undefined), host);
+    expect(q('.trow .bars')).toBeNull();
+    expect(qa('.trow .achart.task .times span').map((e) => e.textContent)).toHaveLength(2);
+    expect(qa('.trow .achart.task .times span')[1]?.textContent).toBe('now');
   });
 
   test('a skipped task reads Skipped, with its own dot and bar segment', () => {

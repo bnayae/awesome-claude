@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { CHART, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_TONE, TIME_FIXTURES, type Ask, type MinuteDetail, type PageClientMessage, type SessionTask } from '@herd/model';
+import { CHART, CHART_TEXT, chartCssVars, chartLabel, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_TONE, TIME_FIXTURES, type Ask, type MinuteDetail, type PageClientMessage, type SessionTask } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
@@ -99,12 +99,19 @@ describe('design tokens', () => {
     for (const [state, tone] of Object.entries(TASK_STATE_TONE)) expect(style()).toMatch(new RegExp(`\\.s-${state} \\{ color: var\\(--${tone}\\); \\}`));
   });
 
-  test('the chart CSS sizes are the token sizes', () => {
+  test('the chart CSS sizes come from the generated token block', () => {
     const rule = (selector: string): string => style().split('\n').find((line) => line.startsWith(`${selector} {`)) ?? '';
-    const bar = `${String(CHART.barPx)}px`;
-    expect(rule('.act i')).toContain(` width: ${bar};`);
-    expect(rule('.act')).toContain(` gap: ${String(CHART.gapPx)}px;`);
-    expect(rule('.meter-row .act')).toContain(`max-width: min(${String(CHART.sessionBars * (CHART.barPx + CHART.gapPx))}px, 60%)`);
+    expect(between(PAGE_TOKEN_MARKERS.css)).toContain(`:root { ${chartCssVars()} --session-chart: ${String(CHART.sessionBars * (CHART.barPx + CHART.gapPx))}px; }`);
+    expect(rule('.act i')).toContain(' flex: 0 0 var(--bar); width: var(--bar); min-width: var(--bar); max-width: var(--bar); min-height: var(--bar-min);');
+    expect(rule('.act i.idle')).toContain(' height: var(--bar-idle); min-height: 0;');
+    expect(rule('.act')).toContain(' gap: var(--gap);');
+    expect(rule('.meter-row .act')).toContain('max-width: min(var(--session-chart), 60%)');
+    // Outside the token block, no chart rule writes a size of its own.
+    // (The corner radius is not a chart size.)
+    for (const selector of ['.act', '.act i', '.act i.idle', '.meter-row .act']) expect(rule(selector).replace(/border-radius:[^;]*;/, ''), selector).not.toMatch(/\b[123]px\b|240px/);
+    // A bar with any work is taller than the idle tick, in the 16px chart.
+    expect(CHART.minBarPx).toBeGreaterThan(CHART.idlePx);
+    expect(rule('.act')).toContain(' height: 16px;');
   });
 });
 
@@ -280,6 +287,14 @@ describe('activity charts', () => {
     expect(cell?.querySelector('.act')?.getAttribute('title')).toMatch(/ – now · 1 bar = 1 min$/);
   });
 
+  test('a worked bar takes its level as height, with no floor of its own: the least height is the CSS --bar-min', () => {
+    herd.receive(charted(9));
+    const heights = [...document.querySelectorAll('.act i:not(.idle)')].flatMap((i) => (i instanceof HTMLElement ? [i.style.height] : []));
+    expect(heights.length).toBeGreaterThan(0);
+    for (const h of heights) expect(h).toMatch(/^\d+%$/);
+    expect(heights.some((h) => Number.parseInt(h, 10) < 15)).toBe(true);
+  });
+
   test('a bar at level 0 is an idle tick', () => {
     herd.receive(charted(9));
     expect(document.querySelectorAll('.meter-row .act i.idle').length).toBeGreaterThan(0);
@@ -332,11 +347,11 @@ describe('activity charts', () => {
     /** The body of the one-line rule whose selector is exactly `selector`. */
     const rule = (selector: string): string => style.split('\n').find((line) => line.startsWith(`${selector} {`)) ?? '';
     const wanted: readonly (readonly [string, readonly string[]])[] = [
-      ['.act i', ['flex: 0 0 3px', 'width: 3px', 'min-width: 3px', 'max-width: 3px', 'box-sizing: border-box']],
-      ['.act', ['gap: 1px', 'flex-wrap: nowrap', 'overflow: hidden', 'justify-content: flex-end']],
+      ['.act i', ['flex: 0 0 var(--bar)', 'width: var(--bar)', 'min-width: var(--bar)', 'max-width: var(--bar)', 'box-sizing: border-box']],
+      ['.act', ['gap: var(--gap)', 'flex-wrap: nowrap', 'overflow: hidden', 'justify-content: flex-end']],
       ['.meter-row', ['flex-wrap: nowrap']],
       ['.meter-row .meter', ['flex: 1 1 auto', 'min-width: 40px']],
-      ['.meter-row .act', ['flex: 0 1 auto', 'min-width: 0', 'max-width: min(240px, 60%)']],
+      ['.meter-row .act', ['flex: 0 1 auto', 'min-width: 0', 'max-width: min(var(--session-chart), 60%)']],
     ];
     for (const [selector, declarations] of wanted) {
       const body = rule(selector);
@@ -405,7 +420,7 @@ describe('activity charts', () => {
           expect(times()[0], f.text).toBe(f.text);
           // The updated column and the chart tooltip use the same clock: no locale form.
           expect(document.querySelector('#groups td.when')?.textContent, f.text).toBe(f.text);
-          expect(document.querySelector('#groups td .act')?.getAttribute('title'), f.text).toBe(`${f.text} – now · 1 bar = 2 min`);
+          expect(document.querySelector('#groups td .act')?.getAttribute('title'), f.text).toBe(chartLabel(f.text, CHART_TEXT.open, 2));
         } else {
           const start = new Date(2026, 11, 16, 9, 0).getTime();
           vi.setSystemTime(start + f.ms);

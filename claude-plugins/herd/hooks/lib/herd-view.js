@@ -145,6 +145,10 @@ var INK = {
 var CHART = {
   barPx: 3,
   gapPx: 1,
+  /** A bar with no work is a low tick this tall. */
+  idlePx: 2,
+  /** A bar with any work is at least this tall, on every chart height: always taller than the idle tick. */
+  minBarPx: 3,
   /** Task and group charts keep at most this many bars, the newest. */
   taskBars: 24,
   /** A session chart has at most this many bars. */

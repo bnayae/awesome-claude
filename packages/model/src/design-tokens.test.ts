@@ -4,13 +4,19 @@ import { describe, expect, test } from 'vitest';
 import {
   AGENT_STATE_GLYPH,
   AGENT_STATE_TONE,
+  barSizeText,
   CHART,
+  CHART_TEXT,
+  chartCssVars,
+  chartLabel,
   formatClock,
   formatSpan,
   GLYPH,
   INK,
   ON_TONE,
   PAGE_TOKEN_MARKERS,
+  pageTokenCss,
+  pageTokenScript,
   PALETTE,
   TASK_STATE_LABEL,
   TASK_STATE_ORDER,
@@ -46,8 +52,21 @@ describe('design tokens hold the spec section 10 values', () => {
   });
 
   test('chart sizes and glyphs', () => {
-    expect(CHART).toEqual({ barPx: 3, gapPx: 1, taskBars: 24, sessionBars: 60, sizeStepsMin: [1, 2, 5, 10, 15, 30] });
+    expect(CHART).toEqual({ barPx: 3, gapPx: 1, idlePx: 2, minBarPx: 3, taskBars: 24, sessionBars: 60, sizeStepsMin: [1, 2, 5, 10, 15, 30] });
     expect(GLYPH).toEqual({ cell: '■', waitMark: '✋' });
+  });
+
+  test('a bar with any work is always taller than the idle tick', () => {
+    expect(CHART.minBarPx).toBeGreaterThan(CHART.idlePx);
+  });
+
+  test('chart size variables and texts, for the page and the sidebar', () => {
+    expect(chartCssVars()).toBe('--bar: 3px; --gap: 1px; --bar-idle: 2px; --bar-min: 3px;');
+    expect(CHART_TEXT).toEqual({ open: 'now', range: ' – ', join: ' · ', barSize: '1 bar = {n} min' });
+    expect(barSizeText(15)).toBe('1 bar = 15 min');
+    expect(chartLabel('11:00', CHART_TEXT.open, 2)).toBe('11:00 – now · 1 bar = 2 min');
+    expect(pageTokenCss()).toContain(`:root { ${chartCssVars()} --session-chart: 240px; }`);
+    expect(pageTokenScript()).toContain(`const CHART_TEXT = ${JSON.stringify(CHART_TEXT)};`);
   });
 
   test('the bar size steps come from the tokens', () => {

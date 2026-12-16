@@ -11,6 +11,7 @@
 :root { --ok: #1f8a4c; --run: #2f6fd6; --review: #8a5a00; --fix: #b4451f; --block: #b3261e; --wait: #7a8594; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --ok: #4cc283; --run: #6ea2ff; --review: #e0b453; --fix: #f08a62; --block: #ff7a70; --wait: #8b97a6; } }
 :root[data-theme="dark"] { --ok: #4cc283; --run: #6ea2ff; --review: #e0b453; --fix: #f08a62; --block: #ff7a70; --wait: #8b97a6; }
+:root { --bar: 3px; --gap: 1px; --bar-idle: 2px; --bar-min: 3px; --session-chart: 240px; }
 /* herd-tokens:css:end */
 :root {
   --bg: #f6f7f9; --surface: #ffffff; --fg: #17202b; --muted: #5d6877; --line: #dde2e8;
@@ -88,16 +89,17 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 .ask.answered { border-color: var(--ok); }
 .ask.answered .ask-head { color: var(--ok); }
 .ask.answered .pulse { background: var(--ok); animation: none; }
-/* Activity charts: one bar per <i>, every bar 3px wide with a 1px gap, in every layout. A chart is as wide as its bars;
-   when space is short the oldest bars are cut off (overflow + flex-end), never made thinner. */
-.act { display: inline-flex; flex-wrap: nowrap; align-items: flex-end; justify-content: flex-end; gap: 1px; overflow: hidden; max-width: 100%; height: 16px; vertical-align: middle; }
-.act i { flex: 0 0 3px; width: 3px; min-width: 3px; max-width: 3px; box-sizing: border-box; background: var(--accent); border-radius: 1px 1px 0 0; }
-.act i.idle { height: 2px; background: var(--line); }
+/* Activity charts: one bar per <i>, every bar --bar wide with a --gap gap, in every layout (chart tokens). A chart is as wide
+   as its bars; when space is short the oldest bars are cut off (overflow + flex-end), never made thinner.
+   A bar with any work is at least --bar-min tall, always above the --bar-idle tick. */
+.act { display: inline-flex; flex-wrap: nowrap; align-items: flex-end; justify-content: flex-end; gap: var(--gap); overflow: hidden; max-width: 100%; height: 16px; vertical-align: middle; }
+.act i { flex: 0 0 var(--bar); width: var(--bar); min-width: var(--bar); max-width: var(--bar); min-height: var(--bar-min); box-sizing: border-box; background: var(--accent); border-radius: 1px 1px 0 0; }
+.act i.idle { height: var(--bar-idle); min-height: 0; background: var(--line); }
 td .act, h2 .act { margin-left: 10px; }
 /* The session chart sits at the right end of the meter row, with room for 60 bars. The meter always keeps 40px. */
 .meter-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; }
 .meter-row .meter { flex: 1 1 auto; min-width: 40px; }
-.meter-row .act { flex: 0 1 auto; min-width: 0; max-width: min(240px, 60%); }
+.meter-row .act { flex: 0 1 auto; min-width: 0; max-width: min(var(--session-chart), 60%); }
 /* A task's chart with its start time under the left end and its end time (or now) under the right end.
    The times row takes the chart's width; when the chart is too narrow for both, the end time wraps to a second line. */
 .act-box { display: inline-flex; flex-direction: column; align-items: flex-start; max-width: 100%; margin-left: 10px; vertical-align: middle; }
@@ -162,12 +164,13 @@ td .act-box .act { margin-left: 0; }
 //   Charts, all optional (Herd fills them on the local page): tasks/<id>.activity, meta/page.activity (the session),
 //   meta/page.groups [{name, activity?, startedAt?, endedAt?}] (name = the tasks' group). activity {bars: 0..1 per bar, oldest first, barMinutes, from, to?}.
 //   Times, all optional (ISO): tasks/<id>.startedAt/endedAt show under the task's chart; a group's show at the right of its heading.
-// State order, labels, colour variables and chart sizes, from the design tokens (`pnpm gen:tokens`).
+// State order, labels, colour variables, chart sizes and chart texts, from the design tokens (`pnpm gen:tokens`).
 /* herd-tokens:script:start */
 const ORDER = ["done","review","fixing","running","blocked","failed","pending","skipped"];
 const LABEL = {"done":"Done","running":"Running","review":"In review","fixing":"Fixing","blocked":"Blocked","failed":"Failed","pending":"Pending","skipped":"Skipped"};
 const VAR = {"done":"--ok","running":"--run","review":"--review","fixing":"--fix","blocked":"--block","failed":"--block","pending":"--wait","skipped":"--wait"};
 const CHART = {"taskBars":24,"sessionBars":60};
+const CHART_TEXT = {"open":"now","range":" – ","join":" · ","barSize":"1 bar = {n} min"};
 /* herd-tokens:script:end */
 let BASE_TITLE = document.title;
 
@@ -179,12 +182,12 @@ function chart(a) {
   const from = new Date(a.from);
   if (typeof a.from !== "string" || isNaN(from)) return null;
   const to = typeof a.to === "string" && !isNaN(new Date(a.to)) ? new Date(a.to) : null;
-  const label = `${clock(from, !isToday(from))} – ${to ? clock(to, !isToday(to)) : "now"} · 1 bar = ${Number(a.barMinutes) || 1} min`;
+  const label = clock(from, !isToday(from)) + CHART_TEXT.range + (to ? clock(to, !isToday(to)) : CHART_TEXT.open) + CHART_TEXT.join + CHART_TEXT.barSize.replace("{n}", String(Number(a.barMinutes) || 1));
   const box = el("span", "act"); box.setAttribute("role", "img"); box.setAttribute("aria-label", label); box.title = label;
   bars.forEach(v => {
     const level = Math.min(1, Math.max(0, v));
     const bar = el("i", level > 0 ? null : "idle");
-    if (level > 0) bar.style.height = Math.round(Math.max(0.15, level) * 100) + "%";
+    if (level > 0) bar.style.height = Math.round(level * 100) + "%";
     box.appendChild(bar);
   });
   return box;
@@ -201,7 +204,7 @@ function taskTimes(t) {
   const start = toDate(t.startedAt); if (!start) return null;
   const end = toDate(t.endedAt);
   const row = el("span", "act-times");
-  row.append(el("span", null, clock(start, !isToday(start))), el("span", null, end ? clock(end, !isToday(end)) : "now"));
+  row.append(el("span", null, clock(start, !isToday(start))), el("span", null, end ? clock(end, !isToday(end)) : CHART_TEXT.open));
   return row;
 }
 // At the right of a group heading: "11:27 – 11:40 · 13m", or "11:27 – now · 1h 05m" while open. Another day: dates on both ends.
@@ -209,7 +212,7 @@ function groupTime(g) {
   const start = toDate(g && g.startedAt); if (!start) return null;
   const end = toDate(g.endedAt);
   const withDate = !isToday(start) || (end !== null && !isToday(end));
-  return el("span", "gtime", `${clock(start, withDate)} – ${end ? clock(end, withDate) : "now"} · ${duration((end || new Date()) - start)}`);
+  return el("span", "gtime", clock(start, withDate) + CHART_TEXT.range + (end ? clock(end, withDate) : CHART_TEXT.open) + CHART_TEXT.join + duration((end || new Date()) - start));
 }
 function fmtTime(v) { const d = toDate(v); return d ? clock(d, !isToday(d)) : ""; }
 
