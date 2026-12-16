@@ -3970,12 +3970,49 @@ function splitSubject(subject) {
   if (at <= 0 || at + GROUP_SEPARATOR.length >= subject.length) return { title: subject };
   return { group: subject.slice(0, at), title: subject.slice(at + GROUP_SEPARATOR.length) };
 }
+var MAX_ITEMS = 100;
+var MAX_ID = 64;
+var MAX_TEXT = 200;
 var ITEM_STATUS = new Map([
   ...TASK_STATES.map((state) => [state, state]),
   ["deleted", "deleted"],
   ["in_progress", "running"],
   ["completed", "done"]
 ]);
+function parseTaskItem(value) {
+  if (!isRecord(value)) return null;
+  const id = str(value, "id");
+  if (id === void 0 || id.length < 1 || id.length > MAX_ID) return null;
+  const text2 = (record, key) => {
+    if (record[key] === void 0) return void 0;
+    const found = str(record, key);
+    return found === void 0 ? null : found.slice(0, MAX_TEXT);
+  };
+  const title = text2(value, "title");
+  const group = text2(value, "group");
+  const note = text2(value, "note");
+  if (title === null || group === null || note === null) return null;
+  const word = value["status"];
+  const status = typeof word === "string" ? ITEM_STATUS.get(word) : void 0;
+  if (word !== void 0 && status === void 0) return null;
+  return {
+    id,
+    ...title === void 0 ? {} : { title },
+    ...group === void 0 ? {} : { group },
+    ...status === void 0 ? {} : { status },
+    ...note === void 0 ? {} : { note }
+  };
+}
+function parseTaskItems(json) {
+  if (!Array.isArray(json) || json.length < 1 || json.length > MAX_ITEMS) return null;
+  const items = [];
+  for (const value of json) {
+    const item = parseTaskItem(value);
+    if (item === null) return null;
+    items.push(item);
+  }
+  return items;
+}
 var NATIVE_STATE = { pending: "pending", in_progress: "running", completed: "done" };
 var isFinished = (state) => state === "done" || state === "skipped";
 var ENDED = ["done", "skipped", "failed"];
@@ -4268,6 +4305,14 @@ function applyTaskReport(state, sessionId, taskId, taskState2, note, now) {
   if (agent === void 0 || agent.kind !== "session") return null;
   const change = { kind: "report", id: taskId, state: taskState2, ...note === void 0 ? {} : { note } };
   return put(state, withTaskChange(agent, change, now));
+}
+function applyTaskItems(state, sessionId, items, now) {
+  const agent = state.agents[sessionId];
+  if (agent === void 0 || agent.kind !== "session") return "unknown-session";
+  const list = agent.taskList ?? [];
+  const needsTitle = items.some((item) => item.status !== "deleted" && item.title === void 0 && list.find((row) => row.id === item.id)?.subject === void 0);
+  if (needsTitle) return "resend";
+  return put(state, withTaskChange(agent, { kind: "items", items }, now));
 }
 function applyCommits(state, sessionId, commits) {
   const agent = state.agents[sessionId];
@@ -5897,6 +5942,27 @@ async function startServer(options) {
         const next = applyTaskReport(state, sessionId, taskId, taskState2, note?.slice(0, MAX_NOTE), now());
         if (next === null) {
           send(res, 404);
+          return;
+        }
+        update(next);
+        send(res, 204);
+        return;
+      }
+      if (route === "/tasks") {
+        const raw = parseJson(body);
+        const sessionId = isRecord(raw) ? raw["sessionId"] : void 0;
+        const items = isRecord(raw) ? parseTaskItems(raw["tasks"]) : null;
+        if (typeof sessionId !== "string" || sessionId === "" || items === null) {
+          send(res, 400);
+          return;
+        }
+        const next = applyTaskItems(state, sessionId, items, now());
+        if (next === "unknown-session") {
+          send(res, 404);
+          return;
+        }
+        if (next === "resend") {
+          send(res, 409, { resend: true });
           return;
         }
         update(next);

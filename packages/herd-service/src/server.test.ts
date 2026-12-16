@@ -143,6 +143,25 @@ describe('herd service', () => {
     expect((await post(info, '/task-state', { sessionId: 's1', taskId: '2', state: 'skipped' })).status).toBe(204);
   });
 
+  test('POST /tasks: 401, 400 bad body, 404 unknown session, 409 resend keeps the state, 204 puts the row in the next state', async () => {
+    const info = await start();
+    await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
+    const item = { id: '1', title: 'Write it', group: 'Plan', status: 'running' };
+    expect((await post(info, '/tasks', { sessionId: 's1', tasks: [item] }, 'wrong')).status).toBe(401);
+    expect((await post(info, '/tasks', { sessionId: 's1', tasks: [] })).status).toBe(400);
+    expect((await post(info, '/tasks', { tasks: [item] })).status).toBe(400);
+    expect((await post(info, '/tasks', { sessionId: 'ghost', tasks: [item] })).status).toBe(404);
+    const late = await post(info, '/tasks', { sessionId: 's1', tasks: [{ id: '9', status: 'done' }] });
+    expect(late.status).toBe(409);
+    expect(await late.json()).toEqual({ resend: true });
+    const snapshot = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState };
+    expect(snapshot.state.agents['s1']?.taskList).toBeUndefined();
+    const hasRow = (m: ServerMessage): boolean => (m.type === 'state' || m.type === 'snapshot') && stateOf(m).agents['s1']?.taskList?.length === 1;
+    const { message } = waitFor(info, 'view', hasRow);
+    expect((await post(info, '/tasks', { sessionId: 's1', tasks: [item] })).status).toBe(204);
+    expect(stateOf(await message).agents['s1']?.taskList?.[0]).toMatchObject({ id: '1' });
+  });
+
   test('unparsable hook input still answers 204', async () => {
     const info = await start();
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/hook`, { method: 'POST', headers: { 'x-herd-token': info.token }, body: 'nope' });

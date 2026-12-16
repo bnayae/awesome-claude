@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, requestPage, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, requestPage, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
@@ -492,6 +492,27 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const next = applyTaskReport(state, sessionId, taskId, taskState, note?.slice(0, MAX_NOTE), now());
         if (next === null) {
           send(res, 404);
+          return;
+        }
+        update(next);
+        send(res, 204);
+        return;
+      }
+      if (route === '/tasks') {
+        const raw = parseJson(body);
+        const sessionId = isRecord(raw) ? raw['sessionId'] : undefined;
+        const items = isRecord(raw) ? parseTaskItems(raw['tasks']) : null;
+        if (typeof sessionId !== 'string' || sessionId === '' || items === null) {
+          send(res, 400);
+          return;
+        }
+        const next = applyTaskItems(state, sessionId, items, now());
+        if (next === 'unknown-session') {
+          send(res, 404);
+          return;
+        }
+        if (next === 'resend') {
+          send(res, 409, { resend: true });
           return;
         }
         update(next);
