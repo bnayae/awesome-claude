@@ -273,11 +273,25 @@ describe('idle stop', () => {
   });
 
   test('a connected client keeps it running', async () => {
+    // The service's clock stands still until the client is in, so a slow connect cannot use up the
+    // idle time. Real time would race: 50 ms from start to the client's hello is not always enough.
+    let clock = 0;
+    let running = false;
     let stopped = false;
-    const info = await start({ idleStopMs: 50, onIdleStop: () => { stopped = true; } });
-    await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
+    let resolveStop: () => void = () => undefined;
+    const stop = new Promise<void>((r) => { resolveStop = r; });
+    // Once running, each read of the clock is 10 s past the last: every idle check finds the idle time passed.
+    const now = (): number => (running ? (clock += 10_000) : clock);
+    const info = await start({ idleStopMs: 50, now, onIdleStop: () => { stopped = true; resolveStop(); } });
+    const { client, message } = waitFor(info, 'view', (m) => m.type === 'snapshot');
+    await message;
+    running = true;
     await new Promise((r) => setTimeout(r, 200));
     expect(stopped).toBe(false);
+    // The client was what kept it running: once it leaves, the service stops at its next idle check.
+    client.close();
+    await stop;
+    expect(stopped).toBe(true);
   });
 });
 
