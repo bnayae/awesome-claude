@@ -180,7 +180,7 @@ The sidebar card's charts follow the page's chart rules from section 3b. This re
 - **Expanded chart:** it covers the whole session. The bar size grows (1, 2, 5, 10, 15, 30 minutes) so it fits, at most 60 bars. Under it: the start time at the left, the duration in the middle (`1 bar = 5 min`), and `now` or the end time at the right.
 - **Head-line chart:** the newest 24 bars of the same data.
 - **Task rows** in the expanded card: the task's chart with its start and end times under it, as on the page.
-- **Head line, closed card:** the head-line chart sits where the quiet age was. The quiet age (`2h 45m 39s`, seconds resolution) is gone from the head line. The elapsed time is the only duration on it (*owner, 2026-12-16*). Every other age a head line shows (`Waiting 1m · …`, `archived 3m ago`) is in whole minutes, from the shared `formatSpan`; no head line on any surface shows seconds (*owner, 2026-12-16*).
+- **Head line, closed card:** the head-line chart sits where the quiet age was. The quiet age (`2h 45m 39s`, seconds resolution) is gone from the head line. The elapsed time is the only duration on it (*owner, 2026-12-16*). Every other age a head line shows (`Waiting 1m · …`, `archived 3m ago`) is in whole minutes, from the shared `formatSpan`; no head line on any surface shows seconds (*owner, 2026-12-16*). The elapsed time is whole minutes too (`<1m`, `5m`, `2h 45m`), wherever it shows: head lines, subagent rows and the badge's agent time (*owner, 2026-12-16*).
 - **Kept from the sidebar:** the amber mark under a bar where the session waited for you, and the subagent dots.
 - **Summary line:** the 2-line summary (`Agent.task`) sits right under the card's head line, above every bar, on the closed and on the expanded card.
 
