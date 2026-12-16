@@ -148,12 +148,12 @@ describe('session-note.mjs', () => {
     expect(note.length).toBeLessThan(1_500);
   });
 
-  test('no service within 1.5 s: prints nothing and exits 0', async () => {
+  test('no service within 3 s: prints nothing and exits 0', async () => {
     const started = Date.now();
     const r = await run('session-note.mjs', [], input);
     expect(r).toEqual({ code: 0, stdout: '', stderr: '' });
-    expect(Date.now() - started).toBeLessThan(3_000);
-  });
+    expect(Date.now() - started).toBeLessThan(4_500);
+  }, 10_000);
 
   test('bad stdin prints nothing and exits 0', async () => {
     await startFake(healthyService({ s1: pageUrl }));

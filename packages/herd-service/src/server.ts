@@ -26,7 +26,7 @@ export interface ServerOptions {
   readonly pollMs: number;
   readonly idleStopMs: number;
   readonly permissionWaitMs: number;
-  /** Plugin version the setup check expects. */
+  /** Plugin version the setup check expects, and the version `/health` reports. */
   readonly pluginVersion?: string;
   readonly now?: () => number;
   readonly log?: (line: string) => void;
@@ -489,7 +489,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (req.method === 'GET' && route === '/health') {
         const challenge = req.headers['x-herd-challenge'];
         const proof = typeof challenge === 'string' && challenge !== '' ? { proof: proveChallenge(answerKey, challenge) } : {};
-        send(res, 200, { protocol: PROTOCOL_VERSION, pid: process.pid, ...proof });
+        send(res, 200, { protocol: PROTOCOL_VERSION, pid: process.pid, version: options.pluginVersion ?? HERD_PLUGIN_VERSION, ...proof });
         return;
       }
       if (req.method !== 'POST') {

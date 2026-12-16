@@ -5,7 +5,8 @@
 import path from 'node:path';
 import { readServiceInfo, readStdin, startServiceIfDown } from './lib.mjs';
 
-const WAIT_MS = 1500;
+// Covers an old service's stop (up to 1 s) and the new one's start.
+const WAIT_MS = 3000;
 const POLL_MS = 100;
 
 /**

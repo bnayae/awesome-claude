@@ -163,7 +163,7 @@ export function proveChallenge(answerKey: string, challenge: string): string {
  * Asks the service in `info` for its health with a fresh challenge, and accepts it only when it
  * proves the answer key from the 0600 file. A process that took over a dead service's port cannot.
  */
-export async function verifiedHealth(info: { port: number; token: string; answerKey: string; pid: number }, timeoutMs: number): Promise<{ protocol: number; pid: number } | null> {
+export async function verifiedHealth(info: { port: number; token: string; answerKey: string; pid: number }, timeoutMs: number): Promise<{ protocol: number; pid: number; version?: string } | null> {
   const challenge = randomBytes(16).toString('hex');
   try {
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, {
@@ -177,7 +177,9 @@ export async function verifiedHealth(info: { port: number; token: string; answer
     const proof = Buffer.from(str(body, 'proof') ?? '');
     const expected = Buffer.from(proveChallenge(info.answerKey, challenge));
     if (protocol === undefined || pid !== info.pid || proof.length !== expected.length || !timingSafeEqual(proof, expected)) return null;
-    return { protocol, pid };
+    // An older service sends no version.
+    const version = str(body, 'version');
+    return version === undefined ? { protocol, pid } : { protocol, pid, version };
   } catch {
     return null;
   }

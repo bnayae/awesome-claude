@@ -99,10 +99,10 @@ describe('herd service', () => {
     expect((await fetch(`http://127.0.0.1:${String(info.port)}/health`)).status).toBe(401);
   });
 
-  test('health answers protocol and pid', async () => {
-    const info = await start();
+  test('health answers protocol, pid and version', async () => {
+    const info = await start({ pluginVersion: '1.6.0' });
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-herd-token': info.token } });
-    expect(await res.json()).toEqual({ protocol: 3, pid: process.pid });
+    expect(await res.json()).toEqual({ protocol: 3, pid: process.pid, version: '1.6.0' });
   });
 
   test('a hook event reaches a client snapshot', async () => {

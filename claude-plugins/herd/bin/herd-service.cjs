@@ -5606,7 +5606,8 @@ async function verifiedHealth(info, timeoutMs) {
     const proof = Buffer.from(str(body, "proof") ?? "");
     const expected = Buffer.from(proveChallenge(info.answerKey, challenge));
     if (protocol === void 0 || pid !== info.pid || proof.length !== expected.length || !(0, import_node_crypto3.timingSafeEqual)(proof, expected)) return null;
-    return { protocol, pid };
+    const version = str(body, "version");
+    return version === void 0 ? { protocol, pid } : { protocol, pid, version };
   } catch {
     return null;
   }
@@ -5985,7 +5986,7 @@ async function startServer(options) {
       if (req.method === "GET" && route === "/health") {
         const challenge = req.headers["x-herd-challenge"];
         const proof = typeof challenge === "string" && challenge !== "" ? { proof: proveChallenge(answerKey, challenge) } : {};
-        send(res, 200, { protocol: PROTOCOL_VERSION, pid: process.pid, ...proof });
+        send(res, 200, { protocol: PROTOCOL_VERSION, pid: process.pid, version: options.pluginVersion ?? HERD_PLUGIN_VERSION, ...proof });
         return;
       }
       if (req.method !== "POST") {
