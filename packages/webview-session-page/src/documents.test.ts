@@ -22,24 +22,24 @@ describe('taskDocs', () => {
         task('2', { state: 'failed' }),
       ],
     });
-    expect(taskDocs(session, NOW)).toEqual([
+    expect(taskDocs(session, NOW, false)).toEqual([
       { id: '1', title: 'Install deps', group: 'Setup', status: 'running', note: 'npm ci', order: 0, updatedAt: '2026-12-16T09:30:00.000Z' },
       { id: '2', title: 'Task 2', group: 'Tasks', status: 'failed', note: '', order: 1, updatedAt: '2026-12-16T09:30:00.000Z' },
     ]);
   });
 
   test('a subject with no group goes under Tasks', () => {
-    expect(taskDocs(agent({ taskList: [task('3', { subject: 'Write docs' })] }), NOW)[0]).toMatchObject({ title: 'Write docs', group: 'Tasks' });
+    expect(taskDocs(agent({ taskList: [task('3', { subject: 'Write docs' })] }), NOW, false)[0]).toMatchObject({ title: 'Write docs', group: 'Tasks' });
   });
 
   test('keeps markup in a title as plain text', () => {
     const title = '<img src=x onerror=alert(1)>';
-    expect(taskDocs(agent({ taskList: [task('1', { subject: title })] }), NOW)[0]?.title).toBe(title);
+    expect(taskDocs(agent({ taskList: [task('1', { subject: title })] }), NOW, false)[0]?.title).toBe(title);
   });
 
   test('no session or no task list gives no tasks', () => {
-    expect(taskDocs(null, NOW)).toEqual([]);
-    expect(taskDocs(agent(), NOW)).toEqual([]);
+    expect(taskDocs(null, NOW, false)).toEqual([]);
+    expect(taskDocs(agent(), NOW, false)).toEqual([]);
   });
 });
 
@@ -61,7 +61,7 @@ describe('activity charts', () => {
   const message = page({ session: charted, nowMs: at(9) + 10_000 });
 
   test('a started task with detail gets a chart with an ISO from and no to; a pending task has none', () => {
-    const [first, second, third] = taskDocs(charted, message.nowMs);
+    const [first, second, third] = taskDocs(charted, message.nowMs, false);
     expect(first?.activity).toEqual({ bars: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1], barMinutes: 1, from: new Date(at(0)).toISOString() });
     expect(second?.activity?.from).toBe(new Date(at(5)).toISOString());
     expect(second?.activity).not.toHaveProperty('to');
@@ -70,7 +70,7 @@ describe('activity charts', () => {
 
   test('an ended task chart has a to', () => {
     const ended = agent({ ...charted, taskList: [task('1', { state: 'done', startedAt: at(0), endedAt: at(4) })] });
-    expect(taskDocs(ended, message.nowMs)[0]?.activity?.to).toBe(new Date(at(4)).toISOString());
+    expect(taskDocs(ended, message.nowMs, false)[0]?.activity?.to).toBe(new Date(at(4)).toISOString());
   });
 
   test('meta carries the session chart and one group chart per charted group, named like the task documents', () => {
@@ -78,7 +78,7 @@ describe('activity charts', () => {
     expect(meta.activity?.barMinutes).toBe(2);
     expect(meta.activity?.bars.at(-1)).toBe(1);
     expect(meta.groups?.map((g) => g.name)).toEqual(['Setup', 'Tasks']);
-    const names = new Set(taskDocs(charted, message.nowMs).map((t) => t.group));
+    const names = new Set(taskDocs(charted, message.nowMs, false).map((t) => t.group));
     for (const g of meta.groups ?? []) expect(names.has(g.name)).toBe(true);
     expect(meta.groups?.[1]?.activity?.from).toBe(new Date(at(5)).toISOString());
   });
@@ -93,7 +93,7 @@ describe('activity charts', () => {
   test('two messages in the same minute with no new work give equal documents', () => {
     const later = page({ session: charted, nowMs: at(9) + 50_000 });
     expect(metaDoc(later)).toEqual(metaDoc(message));
-    expect(taskDocs(charted, later.nowMs)).toEqual(taskDocs(charted, message.nowMs));
+    expect(taskDocs(charted, later.nowMs, false)).toEqual(taskDocs(charted, message.nowMs, false));
   });
 });
 
@@ -110,7 +110,7 @@ describe('times', () => {
       task('1', { state: 'running', startedAt: at(11, 27) }),
       task('2', { state: 'done', startedAt: at(11, 27), endedAt: at(11, 40) }),
       task('3'),
-    ]), at(11, 45));
+    ]), at(11, 45), false);
     expect(docs[0]?.startedAt).toBe(iso(at(11, 27)));
     expect(docs[0]).not.toHaveProperty('endedAt');
     expect(docs[1]).toMatchObject({ startedAt: iso(at(11, 27)), endedAt: iso(at(11, 40)) });
@@ -170,7 +170,7 @@ describe('times', () => {
   test('two messages in the same minute give equal documents', () => {
     const session = timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]);
     expect(metaDoc(page({ session, nowMs: at(11, 45) + 50_000 }))).toEqual(metaDoc(page({ session, nowMs: at(11, 45) + 1_000 })));
-    expect(taskDocs(session, at(11, 45) + 50_000)).toEqual(taskDocs(session, at(11, 45) + 1_000));
+    expect(taskDocs(session, at(11, 45) + 50_000, false)).toEqual(taskDocs(session, at(11, 45) + 1_000, false));
   });
 });
 

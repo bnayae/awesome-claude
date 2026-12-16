@@ -35,7 +35,7 @@ const pending: SessionTask = { id: '9', state: 'pending', since: at(0), reviewRo
 describe('taskActivity', () => {
   it('bar heights follow the tool calls in each bar', () => {
     const s = session([...calls(0, 9, 1), ...calls(10, 19, 6), ...calls(20, 29, 3)]);
-    const a = taskActivity(task(), s, at(29) + 30_000);
+    const a = taskActivity(task(), s, at(29) + 30_000, false);
     expect(a?.barMinutes).toBe(2);
     expect(a?.bars).toHaveLength(15);
     expect(a?.bars[0]).toBe(0.17);
@@ -48,36 +48,36 @@ describe('taskActivity', () => {
 
   it('a minute with empty kinds counts as 1 call; a bar without detail is 0; levels have 2 decimals at most', () => {
     const detail: MinuteDetail[] = [{ minute: M0, kinds: {}, agents: 0 }, ...calls(2, 2, 3), ...calls(5, 5, 7)];
-    const a = taskActivity(task(), session(detail), at(6));
+    const a = taskActivity(task(), session(detail), at(6), false);
     expect(a?.barMinutes).toBe(1);
     expect(a?.bars).toEqual([0.14, 0, 0.43, 0, 0, 1, 0]);
     for (const level of a?.bars ?? []) expect(Math.round(level * 100) / 100).toBe(level);
   });
 
   it('a bar with any work is never 0', () => {
-    expect(taskActivity(task(), session([...calls(0, 0, 1), ...calls(1, 1, 300)]), at(1))?.bars).toEqual([0.01, 1]);
+    expect(taskActivity(task(), session([...calls(0, 0, 1), ...calls(1, 1, 300)]), at(1), false)?.bars).toEqual([0.01, 1]);
   });
 
   it('one worked minute in a 1-minute span is one full bar', () => {
-    expect(taskActivity(task(), session(calls(0, 0, 4)), at(0))?.bars).toEqual([1]);
+    expect(taskActivity(task(), session(calls(0, 0, 4)), at(0), false)?.bars).toEqual([1]);
   });
 
   it('no chart for a task that never started or a span without work', () => {
     const s = session(calls(0, 9, 2));
-    expect(taskActivity(pending, s, at(9))).toBeUndefined();
-    expect(taskActivity(task({ startedAt: at(20) }), s, at(25))).toBeUndefined();
+    expect(taskActivity(pending, s, at(9), false)).toBeUndefined();
+    expect(taskActivity(task({ startedAt: at(20) }), s, at(25), false)).toBeUndefined();
   });
 
   it('an ended task ends at endedAt', () => {
     const endedAt = at(9) + 12_345;
-    const a = taskActivity(task({ state: 'done', endedAt }), session(calls(0, 20, 2)), at(20));
+    const a = taskActivity(task({ state: 'done', endedAt }), session(calls(0, 20, 2)), at(20), false);
     expect(a?.toMs).toBe(endedAt);
     expect(a?.bars).toHaveLength(10);
   });
 
   it('an open task in an ended session ends at the session end, not now', () => {
     const s = session(calls(0, 9, 1), { endedAt: at(10) });
-    expect(taskActivity(task(), s, at(50))?.toMs).toBe(at(10));
+    expect(taskActivity(task(), s, at(50), false)?.toMs).toBe(at(10));
   });
 
   it('an open task in an idle session (turn ended, process alive) has no end: it reads now', () => {
@@ -88,13 +88,13 @@ describe('taskActivity', () => {
   });
 
   it('a task in review still shows the work in its span', () => {
-    const a = taskActivity(task({ state: 'review', work: [] }), session(calls(0, 4, 2)), at(4));
+    const a = taskActivity(task({ state: 'review', work: [] }), session(calls(0, 4, 2)), at(4), false);
     expect(a?.bars.every((level) => level > 0)).toBe(true);
   });
 
   it('a 20-hour task keeps the newest 24 bars of 30 minutes', () => {
     const s = session([...calls(0, 0, 9), ...calls(1199, 1199, 2)]);
-    const a = taskActivity(task(), s, at(1199));
+    const a = taskActivity(task(), s, at(1199), false);
     expect(a?.barMinutes).toBe(30);
     expect(a?.bars.length).toBeLessThanOrEqual(24);
     expect(a?.bars[a.bars.length - 1]).toBe(1);
@@ -107,23 +107,23 @@ describe('groupActivity', () => {
     const s = session([...calls(0, 3, 1), ...calls(10, 13, 4)]);
     const first = task({ id: '1', state: 'done', startedAt: at(0), endedAt: at(5) });
     const second = task({ id: '2', startedAt: at(8) });
-    const open = groupActivity([first, second], s, at(13));
+    const open = groupActivity([first, second], s, at(13), false);
     expect(open?.fromMs).toBe(at(0));
     expect(open?.bars).toHaveLength(14);
     expect(open?.bars[13]).toBe(1);
     expect(open).not.toHaveProperty('toMs');
-    const closed = groupActivity([first, { ...second, state: 'done', endedAt: at(11) }], s, at(13));
+    const closed = groupActivity([first, { ...second, state: 'done', endedAt: at(11) }], s, at(13), false);
     expect(closed?.toMs).toBe(at(11));
     expect(closed?.bars).toHaveLength(12);
   });
 
   it('an open group in an ended session ends at the session end', () => {
     const s = session(calls(0, 9, 1), { endedAt: at(10) });
-    expect(groupActivity([task(), task({ id: '2', endedAt: at(5) })], s, at(50))?.toMs).toBe(at(10));
+    expect(groupActivity([task(), task({ id: '2', endedAt: at(5) })], s, at(50), false)?.toMs).toBe(at(10));
   });
 
   it('no chart when no task started', () => {
-    expect(groupActivity([pending], session(calls(0, 3, 1)), at(3))).toBeUndefined();
+    expect(groupActivity([pending], session(calls(0, 3, 1)), at(3), false)).toBeUndefined();
   });
 });
 

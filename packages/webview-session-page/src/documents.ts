@@ -89,7 +89,7 @@ const groupOf = (t: SessionTask): string => splitSubject(t.subject ?? `Task ${t.
  * The task rows. Charts change at most once a minute: they depend on `nowMs` only through its minute. `live` is the
  * page message's: an open task of an idle session (turn ended, process alive) has no end.
  */
-export function taskDocs(session: Agent | null, nowMs: number, live = false): TaskDoc[] {
+export function taskDocs(session: Agent | null, nowMs: number, live: boolean): TaskDoc[] {
   if (session === null) return [];
   return (session.taskList ?? []).map((t, order) => {
     const { title } = splitSubject(t.subject ?? `Task ${t.id}`);

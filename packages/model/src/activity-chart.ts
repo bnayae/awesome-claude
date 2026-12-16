@@ -70,14 +70,14 @@ export function taskEnd(task: SessionTask, sessionEndedAt: number | undefined): 
  * The task's calls from its start to its end, or to now while it is open. Undefined for a task that never started or a
  * span without work. `processAlive` as in `deriveState`: an open task of an idle session has no end.
  */
-export function taskActivity(task: SessionTask, session: Agent, nowMs: number, processAlive = false): ActivityLevels | undefined {
+export function taskActivity(task: SessionTask, session: Agent, nowMs: number, processAlive: boolean): ActivityLevels | undefined {
   const span = taskSpan(task, endMinuteOf(session, nowMs));
   if (span === undefined) return undefined;
   return levels(session.timeline?.detail ?? [], span, TASK_MAX_BARS, taskEnd(task, sessionEnd(session, processAlive)));
 }
 
 /** The group's calls from its earliest task start to its latest task end, or to now while a task is open. */
-export function groupActivity(tasks: readonly SessionTask[], session: Agent, nowMs: number, processAlive = false): ActivityLevels | undefined {
+export function groupActivity(tasks: readonly SessionTask[], session: Agent, nowMs: number, processAlive: boolean): ActivityLevels | undefined {
   const endMin = endMinuteOf(session, nowMs);
   const started = tasks.flatMap((task) => {
     const span = taskSpan(task, endMin);
