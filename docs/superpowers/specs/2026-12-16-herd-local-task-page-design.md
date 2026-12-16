@@ -121,7 +121,7 @@ The calls come from the session's `timeline.detail`. It already counts, per minu
 
 Every field is optional. A page without them (every claude.ai page today) shows no chart. A chart changes at most once a minute.
 
-**Template.** A chart is a row of thin bars in one accent colour, like the sidebar's chart. A bar at level 0 is a low grey tick. Places: after the title in a task's "What" cell, after the count in a group heading, and beside the progress meter in the header. The tooltip reads like `11:00 – now · 1 bar = 2 min`. The script sets each height with `element.style.height`, never with a `style` attribute: the content policy blocks inline style attributes. A chart update does not change which groups are folded. Bad chart data (not an array, more than 48 bars, a value that is not a number) draws no chart.
+**Template.** A chart is a row of thin bars in one accent colour, like the sidebar's chart. A bar at level 0 is a low grey tick. Every bar on the page has the same width: 6 px, with a 1 px gap, in the task, group and session charts alike (*owner's request, 2026-12-16*). So a chart with more bars is wider, and a chart never stretches its bars to fill a fixed width. Where the space is too narrow, the oldest bars are cut off. Places: after the title in a task's "What" cell, after the count in a group heading, and beside the progress meter in the header. The tooltip reads like `11:00 – now · 1 bar = 2 min`. The script sets each height with `element.style.height`, never with a `style` attribute: the content policy blocks inline style attributes. A chart update does not change which groups are folded. Bad chart data (not an array, more than 48 bars, a value that is not a number) draws no chart.
 
 ### 4. Tasks from every session
 
