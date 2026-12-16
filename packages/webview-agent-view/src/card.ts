@@ -3,7 +3,7 @@
  * Plain data and callbacks in, Lit templates out, so the Herd page can use them too.
  * Widths and heights go through CSSOM, never a `style` attribute (the CSP forbids inline styles).
  */
-import { AGENT_STATE_TONE, barHeight, barTone, formatClock, formatElapsed, formatSpan, formatTokens, INK, isFinished, isWaiting, ON_TONE, PALETTE, taskBars, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, TOOL_KINDS, type Bar, type Palette, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { AGENT_STATE_TONE, CHART, formatClock, formatSpan, formatTokens, INK, isFinished, ON_TONE, PALETTE, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, type ActivityLevels, type BarMarks, type Palette, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { html, nothing, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
@@ -21,7 +21,6 @@ export function cssom(styles: Readonly<Record<string, string>>): DirectiveResult
 }
 
 const MIN = 60_000;
-const MINI_BARS = 24;
 const OPEN_ROWS = 20;
 const DASH = '—';
 
@@ -36,15 +35,6 @@ const FLOW_STEP: Readonly<Record<TaskState, number>> = { pending: 0, running: 1,
 
 const plural = (n: number, word: string): string => `${String(n)} ${word}${n === 1 ? '' : 's'}`;
 
-/** Whole minutes, long: `3 hours 23 minutes`. */
-function minutesLong(ms: number): string {
-  const total = Math.floor(Math.max(0, ms) / MIN);
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  if (h === 0) return plural(m, 'minute');
-  return m === 0 ? plural(h, 'hour') : `${plural(h, 'hour')} ${plural(m, 'minute')}`;
-}
-
 /** Task states as one stacked bar. Nothing when there are no tasks. */
 export function stateBar(counts: Readonly<Record<TaskState, number>>, total: number): TemplateResult | typeof nothing {
   if (total === 0) return nothing;
@@ -57,34 +47,27 @@ export function stateBar(counts: Readonly<Record<TaskState, number>>, total: num
 
 /** Most agent dots drawn above one bar. More show a `+`. */
 const MAX_DOTS = 3;
+/** A worked bar is drawn at least this tall, as on the page, so a little work still shows. */
+const MIN_LEVEL = 0.15;
 
-/** `12:04–12:06 · In review · busy · editing 2 · commands 1 · 3 subagents`. Data stored before detail existed says only `busy`. */
-export function barTitle(b: Bar, barMinutes: number, nowMs: number): string {
-  const range = `${formatClock(b.minute * MIN, nowMs)}–${formatClock((b.minute + barMinutes) * MIN, nowMs)}`;
-  const kinds = TOOL_KINDS.flatMap((kind) => {
-    const n = b.kinds[kind];
-    return n === undefined || n === 0 ? [] : [`${kind} ${String(n)}`];
-  });
-  const state = b.state === undefined ? [] : [TASK_STATE_LABEL[b.state]];
-  const busy = barTone(b) === 'working' ? ['busy', ...(kinds.length > 0 ? kinds : b.detail ? ['thinking or writing'] : [])] : [];
-  const waiting = isWaiting(b) ? ['waiting on you'] : [];
+/** `12:04–12:06 · busy · waiting on you · 3 subagents`: the bar's time, whether it worked, and its marks. */
+export function barTitle(minute: number, barMinutes: number, level: number, mark: BarMarks | undefined, nowMs: number): string {
+  const range = `${formatClock(minute * MIN, nowMs)}–${formatClock((minute + barMinutes) * MIN, nowMs)}`;
+  const busy = level > 0 ? ['busy'] : [];
+  const waiting = mark?.waiting === true ? ['waiting on you'] : [];
   const status = busy.length + waiting.length === 0 ? ['idle'] : [];
-  const agents = b.agents > 0 ? [plural(b.agents, 'subagent')] : [];
-  return [range, ...state, ...busy, ...waiting, ...status, ...agents].join(' · ');
+  const agents = mark !== undefined && mark.agents > 0 ? [plural(mark.agents, 'subagent')] : [];
+  return [range, ...busy, ...waiting, ...status, ...agents].join(' · ');
 }
 
-/**
- * Options for `activityChart`: bars to draw instead of the session's, whether to mark running subagents,
- * and what the chart is of (`label`, for the aria-label `<label> activity: N% working`; default `Task` with `bars`).
- */
-export interface ActivityChartOptions {
-  readonly bars?: readonly Bar[];
-  readonly dots?: boolean;
-  readonly label?: string;
-  /** Task variant: show `HH:MM` start and end (or `now` while open) under the chart. */
+/** Options for `activityChart`. */
+export interface ChartOptions {
+  /** Now, for clock times: a time from another day shows its date. */
+  readonly nowMs: number;
+  /** Session charts: one mark per bar (`sessionMarks`), for the amber mark and the subagent dots. */
+  readonly marks?: readonly BarMarks[];
+  /** Task charts: the start and end (or `now`) under the chart. */
   readonly times?: ChartTimes;
-  /** Now, for clock times: a time from another day shows its date. Default: the end of the session's axis. */
-  readonly nowMs?: number;
 }
 
 /** When the charted work started and ended (ms). No `endedAt` means it is still open: the end reads `now`. */
@@ -93,43 +76,42 @@ export interface ChartTimes {
   readonly endedAt?: number;
 }
 
-/** `b-working`, plus `b-st-<state>` on a busy task or group bar so it takes the status color. Idle bars stay grey. */
-function barClass(b: Bar): string {
-  const tone = barTone(b);
-  return tone === 'working' && b.state !== undefined ? `b-${tone} b-st-${b.state}` : `b-${tone}`;
-}
-
-function barSlot(b: Bar, barMinutes: number, dots: boolean, nowMs: number): TemplateResult {
-  const shown = Math.min(b.agents, MAX_DOTS);
-  return html`<span class="bs" title=${barTitle(b, barMinutes, nowMs)}>
-    ${dots && b.agents > 0 ? html`<span class="ads">${Array.from({ length: shown }, () => html`<i class="ad"></i>`)}${b.agents > MAX_DOTS ? html`<i class="ad-more">+</i>` : nothing}</span>` : nothing}
-    <i class="${barClass(b)}" ${cssom({ height: `${String(Math.round(barHeight(b) * 100))}%` })}></i>
-    ${isWaiting(b) ? html`<i class="ws"></i>` : nothing}
+function barSlot(minute: number, barMinutes: number, level: number, mark: BarMarks | undefined, nowMs: number): TemplateResult {
+  const shown = Math.min(mark?.agents ?? 0, MAX_DOTS);
+  return html`<span class="bs" title=${barTitle(minute, barMinutes, level, mark, nowMs)}>
+    ${shown > 0 ? html`<span class="ads">${Array.from({ length: shown }, () => html`<i class="ad"></i>`)}${(mark?.agents ?? 0) > MAX_DOTS ? html`<i class="ad-more">+</i>` : nothing}</span>` : nothing}
+    ${level > 0 ? html`<i class="b" ${cssom({ height: `${String(Math.round(Math.max(MIN_LEVEL, Math.min(1, level)) * 100))}%` })}></i>` : html`<i class="b idle"></i>`}
+    ${mark?.waiting === true ? html`<i class="ws"></i>` : nothing}
   </span>`;
 }
 
 /**
- * Activity bars. `mini`: the last 24, no axis. `full`: every bar, with an axis. `summary`: every bar, no axis; the range is its tooltip. `task`: a small chart for one task; nothing without bars.
- * `opts.bars` replaces the session's bars (task and group charts). `opts.dots` (default on) marks running subagents.
+ * An activity chart: one thin bar per level (`taskActivity`, `sessionActivity`), as on the task page. Every bar has the
+ * same width; a chart never stretches its bars, and where space is short the oldest bars are cut off.
+ * `mini`: the newest 24 bars, for the head line. `full`: every bar, with the start, the bar size and the end under it.
+ * `task`: a task's chart, with its start and end under it when `opts.times` is set. Nothing without levels.
  */
-export function activityChart(s: SessionSummary, variant: 'mini' | 'full' | 'summary' | 'task', opts: ActivityChartOptions = {}): TemplateResult | typeof nothing {
-  const all = opts.bars ?? s.bars;
-  const nowMs = opts.nowMs ?? s.endMinute * MIN;
-  if (variant === 'task' && all.length === 0) return nothing;
-  const first = all[0];
-  const second = all[1];
-  /** Task and group bars have their own size; a lone bar is one minute (a span of up to 24 minutes uses 1-minute bars). */
-  const barMinutes = opts.bars === undefined || first === undefined ? s.barMinutes : second === undefined ? 1 : second.minute - first.minute;
-  const bars = variant === 'mini' ? all.slice(-MINI_BARS) : all;
-  const dots = variant !== 'task' && (opts.dots ?? true);
-  const working = all.length === 0 ? 0 : Math.round((all.reduce((sum, b) => sum + b.working, 0) / all.length) * 100);
-  const label = opts.bars === undefined && opts.label === undefined
-    ? `Activity over ${minutesLong(s.chartMs)}: ${String(working)}% working, ${minutesLong(s.kpis.waitedMs)} waiting for you${s.chartMs < s.durationMs ? ' (whole session)' : ''}`
-    : `${opts.label ?? 'Task'} activity: ${String(working)}% working`;
-  return html`<div class="achart ${variant}${dots ? ' dots' : ''}" role="img" aria-label=${label} title=${variant === 'summary' ? `${formatElapsed(s.chartMs)} ago – now · 1 bar = ${String(s.barMinutes)} min` : nothing}>
-    <div class="bars">${bars.map((b) => barSlot(b, barMinutes, dots, nowMs))}</div>
-    ${variant === 'task' && opts.times !== undefined ? html`<div class="times"><span>${formatClock(opts.times.startedAt, nowMs)}</span><span>${opts.times.endedAt === undefined ? 'now' : formatClock(opts.times.endedAt, nowMs)}</span></div>` : nothing}
-    ${variant === 'full' ? html`<div class="axis"><span>${formatElapsed(s.chartMs)} ago</span><span> · 1 bar = ${s.barMinutes} min · </span><span>now</span></div>` : nothing}
+export function activityChart(chart: ActivityLevels | undefined, variant: 'mini' | 'full' | 'task', opts: ChartOptions): TemplateResult | typeof nothing {
+  if (chart === undefined || chart.bars.length === 0) return nothing;
+  const { nowMs, marks } = opts;
+  const keep = variant === 'mini' ? Math.min(chart.bars.length, CHART.taskBars) : chart.bars.length;
+  const skip = chart.bars.length - keep;
+  const startMin = Math.floor(chart.fromMs / MIN) + skip * chart.barMinutes;
+  const levels = chart.bars.slice(skip);
+  const shownMarks = marks?.slice(skip);
+  const dots = shownMarks?.some((m) => m.agents > 0) === true;
+  const start = formatClock(chart.fromMs, nowMs);
+  const end = chart.toMs === undefined ? 'now' : formatClock(chart.toMs, nowMs);
+  const size = `1 bar = ${String(chart.barMinutes)} min`;
+  const label = `${start} – ${end} · ${size}`;
+  const times = variant === 'full'
+    ? html`<div class="times"><span>${start}</span><span>${size}</span><span>${end}</span></div>`
+    : variant === 'task' && opts.times !== undefined
+      ? html`<div class="times"><span>${formatClock(opts.times.startedAt, nowMs)}</span><span>${opts.times.endedAt === undefined ? 'now' : formatClock(opts.times.endedAt, nowMs)}</span></div>`
+      : nothing;
+  return html`<div class="achart ${variant}${dots ? ' dots' : ''}" role="img" aria-label=${label} title=${label}>
+    <div class="bars">${levels.map((level, i) => barSlot(startMin + i * chart.barMinutes, chart.barMinutes, level, shownMarks?.[i], nowMs))}</div>
+    ${times}
   </div>`;
 }
 
@@ -172,7 +154,17 @@ export function taskDrill(t: SessionTask, nowMs: number): TemplateResult {
   </div>`;
 }
 
-function taskRow(t: SessionTask, s: SessionSummary, nowMs: number, ui: TaskListUi): TemplateResult {
+/** A task's chart levels (`taskActivity`), or undefined for a task without one. */
+export type TaskChartOf = (t: SessionTask) => ActivityLevels | undefined;
+
+/** The task's start and end, for the times under its chart. None for a task that never started. */
+function timesOf(t: SessionTask): ChartTimes | undefined {
+  if (t.startedAt === undefined) return undefined;
+  return { startedAt: t.startedAt, ...(t.endedAt === undefined ? {} : { endedAt: t.endedAt }) };
+}
+
+function taskRow(t: SessionTask, chartOf: TaskChartOf, nowMs: number, ui: TaskListUi): TemplateResult {
+  const times = timesOf(t);
   const open = ui.openTaskId === t.id;
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -188,20 +180,20 @@ function taskRow(t: SessionTask, s: SessionSummary, nowMs: number, ui: TaskListU
   const title = titleOf(t);
   const time = t.state === 'pending' ? stateLabel('pending') : `${stateLabel(t.state)} · ${formatSpan(nowMs - t.since)}`;
   return html`<div class="trow ${open ? 'sel' : ''}" data-task=${t.id} role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} title=${title} @click=${() => { ui.onToggleTask(t.id); }} @keydown=${onKey}>
-      <span class="dot st-${t.state}">${DOT[t.state]}</span><span class="tn" title=${title}>${title}</span>${activityChart(s, 'task', { bars: taskBars(t, s), dots: false, nowMs })}<span class="tt">${time}</span>
+      <span class="dot st-${t.state}">${DOT[t.state]}</span><span class="tn" title=${title}>${title}</span>${activityChart(chartOf(t), 'task', { nowMs, ...(times === undefined ? {} : { times }) })}<span class="tt">${time}</span>
     </div>
     ${open ? taskDrill(t, nowMs) : nothing}`;
 }
 
 /** Open tasks first (at most 20, then `+ N more`); done tasks fold into one line. */
-export function taskList(s: SessionSummary, nowMs: number, ui: TaskListUi): TemplateResult {
+export function taskList(s: SessionSummary, nowMs: number, ui: TaskListUi, chartOf: TaskChartOf): TemplateResult {
   const open = s.tasks.filter((t) => !isFinished(t.state));
   const done = s.tasks.filter((t) => isFinished(t.state));
   const more = open.length - OPEN_ROWS;
   return html`<div class="tasks">
-    ${open.slice(0, OPEN_ROWS).map((t) => taskRow(t, s, nowMs, ui))}
+    ${open.slice(0, OPEN_ROWS).map((t) => taskRow(t, chartOf, nowMs, ui))}
     ${more > 0 ? html`<div class="more">+ ${more} more</div>` : nothing}
-    ${ui.doneOpen ? done.map((t) => taskRow(t, s, nowMs, ui)) : nothing}
+    ${ui.doneOpen ? done.map((t) => taskRow(t, chartOf, nowMs, ui)) : nothing}
     ${done.length === 0 ? nothing : html`<button class="fold" @click=${() => { ui.onToggleDone(); }}>${ui.doneOpen ? 'Hide done tasks' : `✓ ${plural(done.length, 'done task')}`}</button>`}
   </div>`;
 }
@@ -221,7 +213,7 @@ export const AGENT_STATE_STYLES = Object.entries(AGENT_STATE_TONE)
  * must give a full-width ancestor `container-type: inline-size` for the narrow layout.
  */
 export const CARD_STYLES = `
-:root { ${toneVars(PALETTE.dark)} --on-tone:${ON_TONE.dark}; --act: var(--focus); --idle: var(--line);
+:root { ${toneVars(PALETTE.dark)} --on-tone:${ON_TONE.dark}; --idle: var(--line); --bar:${String(CHART.barPx)}px; --gap:${String(CHART.gapPx)}px;
   --now-step:${INK.nowStep}; --now-line:${INK.nowLine}; --badge-label:${INK.badgeLabel}; --badge-count:${INK.badgeCount}; --on-badge:${INK.onBadge}; }
 body.vscode-light { ${toneVars(PALETTE.light)} --on-tone:${ON_TONE.light}; }
 ${TASK_STATE_ORDER.map((s) => `.hcard .st-${s} { color:var(--${TASK_STATE_TONE[s]}); }`).join('\n')}
@@ -231,30 +223,30 @@ ${TASK_STATE_ORDER.map((s) => `.hcard .st-${s} { color:var(--${TASK_STATE_TONE[s
 .hcard .sbar > i.st-failed { box-shadow: inset 0 0 0 1px var(--hi); }
 .hcard .sbar > i { transition: width .2s ease-out; }
 .hcard .dt { font-size:11px; color:var(--hi); white-space:nowrap; font-variant-numeric:tabular-nums; }
-.hcard .achart .bars { box-sizing:border-box; display:flex; align-items:stretch; gap:1px; padding-bottom:3px; }
-.hcard .achart .bs { box-sizing:border-box; position:relative; display:flex; flex-direction:column; justify-content:flex-end; }
+/* Activity charts, as on the task page: every bar is --bar wide with a --gap gap (the chart tokens). A chart is as wide
+   as its bars; where space is short the oldest bars are cut off (overflow and flex-end), never made thinner. */
+.hcard .achart { display:flex; flex-direction:column; align-items:flex-start; width:max-content; min-width:0; max-width:100%; }
+.hcard .achart .bars { box-sizing:border-box; display:flex; flex-wrap:nowrap; align-items:stretch; justify-content:flex-end; gap:var(--gap); overflow:hidden; max-width:100%; padding-bottom:var(--bar); }
+.hcard .achart .bars > .bs { flex:0 0 var(--bar); width:var(--bar); min-width:var(--bar); max-width:var(--bar); box-sizing:border-box; position:relative; display:flex; flex-direction:column; justify-content:flex-end; }
 /* Dots sit in a band above the bars, never on a bar: bars take the slot height under the band. */
 .hcard .achart.dots .bars > .bs { padding-top:4px; }
-.hcard .achart .bs > i { display:block; border-radius:1px 1px 0 0; }
-.hcard .achart .bs > i.ws { position:absolute; left:0; right:0; bottom:-3px; height:2px; border-radius:0; background:var(--review); }
+.hcard .achart .bs > i.b { display:block; background:var(--run); border-radius:1px 1px 0 0; }
+.hcard .achart .bs > i.b.idle { height:2px; background:var(--idle); border-radius:0; }
+/* The amber mark: under a bar where the session waited for you, in the band the bars leave free. */
+.hcard .achart .bs > i.ws { position:absolute; left:0; right:0; top:100%; margin-top:1px; height:2px; background:var(--review); }
 /* One row of dots in the band. A narrow slot shows the dots that fit; the rest wrap out of sight. */
-.hcard .achart .ads { position:absolute; top:0; left:0; right:0; height:3px; overflow:hidden; display:flex; flex-wrap:wrap; justify-content:center; gap:0 1px; pointer-events:none; }
-.hcard .achart .ad { display:block; flex:none; width:3px; height:3px; border-radius:50%; background:var(--dim); }
-.hcard .achart .ad-more { flex:none; font-style:normal; font-size:7px; line-height:3px; color:var(--dim); }
-.hcard .achart .b-working { background:var(--act); } .hcard .achart .b-idle { background:var(--idle); }
-/* Task and group bars take the status color of the pills and the state bar. */
-${TASK_STATE_ORDER.map((s) => `.hcard .achart .bs > i.b-st-${s} { background:var(--${TASK_STATE_TONE[s]}); }`).join('\n')}
-.hcard .achart.mini { flex:none; width:70px; }
-.hcard .achart.mini .bars { width:70px; height:14px; }
-.hcard .achart.mini .bars > .bs { flex:0 0 calc((70px - 23px) / 24); }
+.hcard .achart .ads { position:absolute; top:0; left:0; right:0; height:var(--bar); overflow:hidden; display:flex; flex-wrap:wrap; justify-content:center; gap:0 var(--gap); pointer-events:none; }
+.hcard .achart .ad { display:block; flex:none; width:var(--bar); height:var(--bar); border-radius:50%; background:var(--dim); }
+.hcard .achart .ad-more { flex:none; font-style:normal; font-size:7px; line-height:var(--bar); color:var(--dim); }
+.hcard .achart.mini { flex:0 1 auto; }
+.hcard .achart.mini .bars { height:14px; }
 .hcard .achart.full { margin:6px 0; }
 .hcard .achart.full .bars { height:28px; }
-.hcard .achart.full .bars > .bs { flex:1; min-width:1px; }
-.hcard .achart.task { flex:none; width:48px; }
-.hcard .achart.task .bars { width:48px; height:12px; gap:0; padding-bottom:0; }
-.hcard .achart.task .bars > .bs { flex:1; min-width:0; }
-.hcard .achart .times { display:flex; justify-content:space-between; font-size:9.5px; line-height:1.2; color:var(--dim); font-variant-numeric:tabular-nums; }
-.hcard .achart .axis { display:flex; justify-content:space-between; white-space:pre; font-size:10.5px; color:var(--dim); margin-top:2px; }
+.hcard .achart.task { flex:0 1 auto; }
+.hcard .achart.task .bars { height:12px; padding-bottom:0; }
+/* Under a chart: the start at the left, the end (or now) at the right. The row takes the chart's width and wraps when it is too narrow. */
+.hcard .achart .times { display:flex; flex-wrap:wrap; justify-content:space-between; column-gap:6px; width:min-content; min-width:100%; font-size:9.5px; line-height:1.2; color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.hcard .achart .times span:last-child { margin-left:auto; }
 .hcard .kpis { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:4px 8px; margin:6px 0; }
 .hcard .kpis .k { font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .hcard .kpis .v { color:var(--hi); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
@@ -273,7 +265,6 @@ ${TASK_STATE_ORDER.map((s) => `.hcard .achart .bs > i.b-st-${s} { background:var
 .hcard .flow > span { flex:1; height:4px; border-radius:2px; background:var(--idle); }
 .hcard .flow > span.on { background:currentColor; }
 @container (max-width: 299px) {
-  .hcard .achart.mini { display:none; }
   .hcard .kpis { grid-template-columns:repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) { .hcard .sbar > i { transition:none !important; } }

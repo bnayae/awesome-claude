@@ -84,3 +84,29 @@ export function sessionActivity(session: Agent, nowMs: number): ActivityLevels |
   const endMin = Math.max(startMin, endMinuteOf(session, nowMs));
   return levels(detail, [startMin, endMin], SESSION_MAX_BARS, session.endedAt);
 }
+
+/** What else happened in one bar of a session chart: whether the session waited for you, and the most subagents running at once. */
+export interface BarMarks {
+  readonly waiting: boolean;
+  readonly agents: number;
+}
+
+/**
+ * One mark per bar of `chart` (a `sessionActivity` chart of `session`), on the same bars. A wait still open
+ * (`waitingSince`, session not ended) runs to now.
+ */
+export function sessionMarks(session: Agent, chart: ActivityLevels, nowMs: number): readonly BarMarks[] {
+  const openWait: readonly MinuteRun[] =
+    session.waitingSince !== undefined && session.endedAt === undefined ? [[minuteOf(session.waitingSince), endMinuteOf(session, nowMs)]] : [];
+  const waits = [...(session.timeline?.waiting ?? []), ...openWait];
+  const detail = session.timeline?.detail ?? [];
+  const startMin = minuteOf(chart.fromMs);
+  return chart.bars.map((_, i): BarMarks => {
+    const first = startMin + i * chart.barMinutes;
+    const last = first + chart.barMinutes - 1;
+    return {
+      waiting: waits.some(([a, b]) => a <= last && b >= first),
+      agents: detail.reduce((most, d) => (d.minute >= first && d.minute <= last ? Math.max(most, d.agents) : most), 0),
+    };
+  });
+}

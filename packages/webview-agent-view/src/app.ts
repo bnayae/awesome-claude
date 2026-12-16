@@ -1,9 +1,15 @@
-import { AGENT_STATE_GLYPH, type Agent, ageTone, avatarFor, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, isMonitorUrl, sessionSummary, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { AGENT_STATE_GLYPH, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, isMonitorUrl, sessionActivity, sessionMarks, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
 import { chipLabel, readyCount, setupCard, setupVisible } from './setup-card.js';
 import { DEFAULT_UI, NO_EXTRAS, parseHostMessage, type Extras, type KeyAction, type SetupState, type UiState, type ViewMessage } from './messages.js';
+
+/** A session's activity chart and its marks (amber wait mark, subagent dots), one per bar. */
+interface SessionChart {
+  readonly chart: ActivityLevels;
+  readonly marks: readonly BarMarks[];
+}
 
 interface Permission {
   readonly requestId: string;
@@ -494,19 +500,24 @@ export class AgentView extends LitElement {
     const open = this.ui.expanded.includes(id) || r.pinned;
     const summary = this.summaryOf(r);
     const needsYou = (r.agent.question !== undefined || r.agent.ask !== undefined);
-    // The summary line is the owner's exception to the one-line card (2026-12-16). A session with no tasks has no sub line: its mini chart sits on the head line.
+    // The summary line is the owner's exception to the one-line card (2026-12-16). A session with no tasks has no sub line.
     const hasTasks = summary !== null && summary.total > 0;
+    // One chart of the whole session (as on the task page): the head line shows its newest bars, the open card all of them.
+    const chart = sessionActivity(r.agent, this.nowMs);
+    const session: SessionChart | undefined = chart === undefined ? undefined : { chart, marks: sessionMarks(r.agent, chart, this.nowMs) };
+    // The head line has one duration, the elapsed time: the quiet age (seconds resolution) gives its place to the chart (owner, 2026-12-16).
+    const now = r.state === 'quiet' ? (r.agent.currentStep ?? '') : r.now;
     return html`<div class="rib s-${r.state} hcard ${this.focusId === id ? 'focus' : ''}" data-id=${id}>
       <div class="l1" @click=${() => { this.focusId = id; this.setUi({ ...this.ui, expanded: this.toggle(this.ui.expanded, id) }); }}>
         ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
         ${r.pinned ? html`<span class="pinm" title="Pinned: stays open">📌</span>` : nothing}
-        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${r.now}>${r.now}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}${summary !== null && !hasTasks ? activityChart(summary, 'mini', { nowMs: this.nowMs }) : nothing}<span class="el">${r.elapsed}</span>
+        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${now}>${now}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}${session === undefined ? nothing : activityChart(session.chart, 'mini', { nowMs: this.nowMs, marks: session.marks })}<span class="el">${r.elapsed}</span>
         ${this.rowActions(r)}
       </div>
       ${r.agent.kind === 'session' && r.agent.task !== undefined ? html`<div class="task" title=${r.agent.task}>${r.agent.task}</div>` : nothing}
       ${hasTasks ? html`${this.subLine(r, summary)}${this.oneLine(summary)}` : nothing}
       ${this.menuId === id ? this.menu(r) : nothing}
-      ${r.state === 'needs-you' && !open ? html`<div class="acts">${this.answerButtons(r)}</div>` : nothing} ${open ? this.details(r, summary) : nothing}
+      ${r.state === 'needs-you' && !open ? html`<div class="acts">${this.answerButtons(r)}</div>` : nothing} ${open ? this.details(r, summary, session) : nothing}
     </div>`;
   }
 
@@ -524,9 +535,9 @@ export class AgentView extends LitElement {
     </div>`;
   }
 
-  /** State bar, `done/total` and the mini activity chart. Only for a session with tasks. */
+  /** State bar and `done/total`. Only for a session with tasks. The activity chart is on the head line. */
   private oneLine(s: SessionSummary): TemplateResult {
-    return html`<div class="ol">${stateBar(s.counts, s.total)}<span class="dt">${s.done}/${s.total}</span>${activityChart(s, 'mini', { nowMs: this.nowMs })}</div>`;
+    return html`<div class="ol">${stateBar(s.counts, s.total)}<span class="dt">${s.done}/${s.total}</span></div>`;
   }
 
   /** Open ▾, 📌 and Archive: shown on hover and keyboard focus, over the end of the line. */
@@ -572,7 +583,7 @@ export class AgentView extends LitElement {
    * then the last steps and subagents. Actions live on the line (Open ▾). A session shows no tool calls
    * and no steps; its card body (activity, KPIs, tasks) follows the chips instead.
    */
-  private details(r: RibbonModel, summary: SessionSummary | null): TemplateResult {
+  private details(r: RibbonModel, summary: SessionSummary | null, session: SessionChart | undefined): TemplateResult {
     const a = r.agent;
     const t = a.tasks;
     const activity = a.activity.slice(-30);
@@ -593,7 +604,7 @@ export class AgentView extends LitElement {
     if (chips.length === 0 && subagents.length === 0 && summary === null) return html`<div class="det"><span class="dim">Nothing reported yet.</span>${this.claudePage(a)}</div>`;
     return html`<div class="det">
       ${chips.length === 0 ? nothing : html`<div class="chips">${chips}</div>`}
-      ${summary === null ? nothing : this.cardBody(a.sessionId, summary)}
+      ${summary === null ? nothing : this.cardBody(a, summary, session)}
       ${this.claudePage(a)}
       ${subagents.length === 0 ? nothing : html`<div class="subs">${subagents.map((sub) => html`<div class="subr">${this.icon(sub)}${this.avatar(sub.avatar, this.avatarTitle(sub.agent))}<span class="sn">${sub.agent.name}</span><span class="ss">${sub.now}</span><span class="el">${sub.elapsed}</span></div>`)}</div>`}
     </div>`;
@@ -660,10 +671,11 @@ export class AgentView extends LitElement {
     this.requestUpdate();
   }
 
-  /** Expanded session card: full activity chart, KPIs, task list. */
-  private cardBody(sessionId: string, s: SessionSummary): TemplateResult {
+  /** Expanded session card: the whole-session activity chart, KPIs, task list. */
+  private cardBody(a: Agent, s: SessionSummary, session: SessionChart | undefined): TemplateResult {
+    const { sessionId } = a;
     const redraw = (): void => { this.requestUpdate(); };
-    return html`${activityChart(s, 'full', { nowMs: this.nowMs })}${kpiGrid(s.kpis, this.nowMs)}${s.tasks.length === 0
+    return html`${session === undefined ? nothing : activityChart(session.chart, 'full', { nowMs: this.nowMs, marks: session.marks })}${kpiGrid(s.kpis, this.nowMs)}${s.tasks.length === 0
       ? nothing
       : taskList(s, this.nowMs, {
           openTaskId: this.drill?.sessionId === sessionId ? this.drill.taskId : undefined,
@@ -676,7 +688,7 @@ export class AgentView extends LitElement {
             if (!this.doneOpen.delete(sessionId)) this.doneOpen.add(sessionId);
             redraw();
           },
-        })}`;
+        }, (t) => taskActivity(t, a, this.nowMs))}`;
   }
 
   private roll(n: number): TemplateResult {

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { AGENT_STATE_TONE, INK, ON_TONE, PALETTE, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, type Bar, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { AGENT_STATE_TONE, CHART, INK, ON_TONE, PALETTE, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, type ActivityLevels, type BarMarks, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { render } from 'lit';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { activityChart, barTitle, CARD_STYLES, kpiGrid, stateBar, taskList, type TaskListUi } from './card.js';
@@ -27,10 +27,8 @@ function el(sel: string): HTMLElement {
 }
 
 const counts = (over: Partial<Record<TaskState, number>>): Record<TaskState, number> => ({ done: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 0, skipped: 0, ...over });
-const mkBar = (minute: number, working: number, waiting: number): Bar => ({ minute, working, waiting, kinds: {}, agents: 0, detail: false });
-const idle: Bar = mkBar(0, 0, 0);
 function summary(over: Partial<SessionSummary> = {}): SessionSummary {
-  return { counts: counts({}), total: 0, done: 0, pct: 0, tasks: [], groups: [], bars: [idle], barMinutes: 1, endMinute: 0, durationMs: MIN, chartMs: MIN, kpis: { waitedMs: 0, subagents: 0 }, ...over };
+  return { counts: counts({}), total: 0, done: 0, pct: 0, tasks: [], groups: [], bars: [], barMinutes: 1, endMinute: 0, durationMs: MIN, chartMs: MIN, kpis: { waitedMs: 0, subagents: 0 }, ...over };
 }
 const task = (id: string, state: TaskState, over: Partial<SessionTask> = {}): SessionTask => ({ id, subject: `Task ${id}: work`, state, since: NOW - 9 * MIN, reviewRounds: 0, ...over });
 
@@ -59,184 +57,167 @@ describe('stateBar', () => {
 });
 
 describe('activityChart', () => {
-  // 20 bars of 5 minutes: 17 fully working, 3 idle; 20 minutes waited over 3h 23m.
-  const bars: Bar[] = Array.from({ length: 20 }, (_, i) => mkBar(i * 5, i < 17 ? 1 : 0, 0));
-  const s = summary({ bars, barMinutes: 5, durationMs: (3 * 60 + 23) * MIN, chartMs: (3 * 60 + 23) * MIN, kpis: { waitedMs: 20 * MIN, subagents: 0 } });
+  /** Jan 2 2026, local time; `now` is the same day. */
+  const day = (h: number, m: number): number => new Date(2026, 0, 2, h, m).getTime();
+  const NOW_MS = day(15, 0);
+  const levels = (bars: readonly number[], over: Partial<ActivityLevels> = {}): ActivityLevels => ({ bars, barMinutes: 1, fromMs: day(9, 0), ...over });
+  const slots = (sel = '.achart'): Element[] => qa(`${sel} .bars > .bs`);
+  const barsIn = (sel = '.achart'): HTMLElement[] => qa(`${sel} .bars > .bs > i.b`).filter((e): e is HTMLElement => e instanceof HTMLElement);
 
-  test('says what the chart shows', () => {
-    render(activityChart(s, 'full'), host);
-    const chart = el('.achart');
-    expect(chart.getAttribute('role')).toBe('img');
-    expect(chart.getAttribute('aria-label')).toBe('Activity over 3 hours 23 minutes: 85% working, 20 minutes waiting for you');
+  test('the expanded chart draws every bar of the session, with start, bar size and now under it', () => {
+    // A 14-hour session: 56 bars of 15 minutes.
+    const bars = Array.from({ length: 56 }, (_, i) => (i === 3 ? 1 : i === 4 ? 0.17 : 0));
+    render(activityChart(levels(bars, { barMinutes: 15, fromMs: day(1, 0) }), 'full', { nowMs: NOW_MS }), host);
+    expect(slots('.achart.full')).toHaveLength(56);
+    expect(qa('.achart.full .times span').map((e) => e.textContent)).toEqual(['01:00', '1 bar = 15 min', 'now']);
+    const heights = barsIn('.achart.full').map((b) => b.style.height);
+    // Heights follow the calls: the bar with 6 times the calls is taller.
+    expect(heights[3]).toBe('100%');
+    expect(heights[4]).toBe('17%');
+    expect(el('.achart.full').getAttribute('aria-label')).toBe('01:00 – now · 1 bar = 15 min');
+    expect(el('.achart.full').getAttribute('title')).toBe('01:00 – now · 1 bar = 15 min');
   });
 
-  test('a session longer than the chart names the charted time, not the session', () => {
-    const long = summary({ bars, barMinutes: 5, durationMs: 14 * 60 * MIN, chartMs: 4 * 60 * MIN, kpis: { waitedMs: 20 * MIN, subagents: 0 } });
-    render(activityChart(long, 'full'), host);
-    expect(el('.achart').getAttribute('aria-label')).toBe('Activity over 4 hours: 85% working, 20 minutes waiting for you (whole session)');
-    expect(text('.achart .axis')).toBe('4h 00m ago · 1 bar = 5 min · now');
-    render(activityChart(long, 'summary'), host);
-    expect(el('.achart.summary').getAttribute('title')).toBe('4h 00m ago – now · 1 bar = 5 min');
+  test('an ended session shows its end time; a time from another day shows its date', () => {
+    render(activityChart(levels([1, 0.5], { fromMs: new Date(2026, 0, 1, 23, 10).getTime(), toMs: day(0, 40) }), 'full', { nowMs: NOW_MS }), host);
+    expect(qa('.achart.full .times span').map((e) => e.textContent)).toEqual(['Jan 1, 23:10', '1 bar = 1 min', '00:40']);
   });
 
-  test('full chart: every bar and the axis', () => {
-    render(activityChart(s, 'full'), host);
-    expect(qa('.achart.full .bars > .bs')).toHaveLength(20);
-    expect(text('.achart .axis')).toBe('3h 23m ago · 1 bar = 5 min · now');
+  test('a 3-minute session draws 3 bars, never one stretched bar', () => {
+    render(activityChart(levels([0.5, 1, 0.25]), 'full', { nowMs: NOW_MS }), host);
+    expect(slots()).toHaveLength(3);
+    expect(barsIn().map((b) => b.style.height)).toEqual(['50%', '100%', '25%']);
   });
 
-  test('sidebar card keeps its chart and axis', () => {
-    render(activityChart(s, 'full'), host);
-    expect(q('.achart.full .axis')).not.toBeNull();
-    expect(q('.achart.full')?.getAttribute('title')).toBeNull();
-    expect(CARD_STYLES).toMatch(/\.achart \.bars\s*\{[^}]*gap:1px/);
-    expect(CARD_STYLES).toMatch(/\.achart\.task \.bars\s*\{ width:48px; height:12px; gap:0/);
-    expect(CARD_STYLES).toMatch(/\.achart \.bs > i\s*\{ display:block; border-radius:1px 1px 0 0/);
-    expect(CARD_STYLES).not.toContain('color-mix(in srgb, var(--run) 55%');
+  test('a worked bar is at least 15% tall, as on the page; an idle bar is a low tick with no height of its own', () => {
+    render(activityChart(levels([0.01, 0]), 'full', { nowMs: NOW_MS }), host);
+    const [worked, idle] = barsIn();
+    expect(worked?.className).toBe('b');
+    expect(worked?.style.height).toBe('15%');
+    expect(idle?.className).toBe('b idle');
+    expect(idle?.style.height).toBe('');
   });
 
-  test('summary chart: every bar, no axis, the range in its title', () => {
-    render(activityChart(s, 'summary'), host);
-    expect(qa('.achart.summary .bars > .bs')).toHaveLength(20);
-    expect(q('.achart .axis')).toBeNull();
-    expect(el('.achart.summary').getAttribute('title')).toBe('3h 23m ago – now · 1 bar = 5 min');
+  test('the head-line chart draws the newest 24 bars, newest last', () => {
+    const bars = Array.from({ length: 60 }, (_, i) => Math.round(((i + 1) / 60) * 100) / 100);
+    const marks: BarMarks[] = bars.map((_, i) => ({ waiting: i === 59, agents: i === 36 ? 1 : 0 }));
+    render(activityChart(levels(bars), 'mini', { nowMs: NOW_MS, marks }), host);
+    expect(slots('.achart.mini')).toHaveLength(CHART.taskBars);
+    expect(barsIn('.achart.mini').at(-1)?.style.height).toBe('100%');
+    expect(barsIn('.achart.mini')[0]?.style.height).toBe('62%');
+    expect(slots('.achart.mini').map((s) => s.querySelector('.ws') !== null)).toEqual(Array.from({ length: 24 }, (_, i) => i === 23));
+    expect(slots('.achart.mini').map((s) => s.querySelectorAll('.ad').length)).toEqual(Array.from({ length: 24 }, (_, i) => (i === 0 ? 1 : 0)));
+    expect(q('.achart.mini .times')).toBeNull();
   });
 
-  test('mini chart: the last 24 bars, no axis', () => {
-    const many = Array.from({ length: 41 }, (_, i): Bar => mkBar(i * 5, 0.5, 0));
-    render(activityChart(summary({ bars: many, barMinutes: 5 }), 'mini'), host);
-    expect(qa('.achart.mini .bars > .bs')).toHaveLength(24);
-    expect(q('.achart .axis')).toBeNull();
-  });
-
-  test('bar colour and height follow the tone; waiting adds a strip but no height', () => {
-    const three: Bar[] = [mkBar(0, 0.8, 0), mkBar(5, 0, 0.6), mkBar(10, 0, 0)];
-    render(activityChart(summary({ bars: three, barMinutes: 5 }), 'full'), host);
-    const slots = qa('.achart .bars > .bs');
-    const bar = (i: number): HTMLElement => {
-      const found = slots[i]?.querySelector('i[class^="b-"]');
-      if (!(found instanceof HTMLElement)) throw new Error('no bar');
-      return found;
-    };
-    expect([bar(0).className, bar(1).className, bar(2).className]).toEqual(['b-working', 'b-idle', 'b-idle']);
-    expect(bar(0).style.height).toBe('80%');
-    expect(bar(1).style.height).toBe('12%');
-    expect(slots.map((x) => x.querySelector('.ws') !== null)).toEqual([false, true, false]);
-    expect(slots[0]?.getAttribute('title')).toMatch(/^\d\d:\d\d–\d\d:\d\d · busy$/);
-    expect(slots[1]?.getAttribute('title')).toMatch(/^\d\d:\d\d–\d\d:\d\d · waiting on you$/);
-  });
-
-  test('dots cap at 3 with a plus', () => {
-    const many: Bar = { ...mkBar(0, 1, 0), agents: 5, detail: true };
-    const two: Bar = { ...mkBar(5, 1, 0), agents: 2, detail: true };
-    render(activityChart(summary({ bars: [many, two], barMinutes: 5 }), 'full'), host);
-    const [first, second] = qa('.achart .bars > .bs');
+  test('the amber mark sits under a bar where the session waited; dots cap at 3 with a plus', () => {
+    const marks: BarMarks[] = [{ waiting: false, agents: 5 }, { waiting: true, agents: 2 }, { waiting: false, agents: 0 }];
+    render(activityChart(levels([1, 0, 0]), 'full', { nowMs: NOW_MS, marks }), host);
+    const [first, second, third] = slots();
     expect(first?.querySelectorAll('.ad')).toHaveLength(3);
     expect(first?.querySelectorAll('.ad-more')).toHaveLength(1);
     expect(second?.querySelectorAll('.ad')).toHaveLength(2);
-    expect(second?.querySelectorAll('.ad-more')).toHaveLength(0);
+    expect(second?.querySelector('.ws')).not.toBeNull();
+    expect(third?.querySelector('.ws')).toBeNull();
+    expect(el('.achart').classList.contains('dots')).toBe(true);
+    expect(first?.getAttribute('title')).toBe('09:00–09:01 · busy · 5 subagents');
+    expect(second?.getAttribute('title')).toBe('09:01–09:02 · waiting on you · 2 subagents');
+    expect(third?.getAttribute('title')).toBe('09:02–09:03 · idle');
   });
 
-  test('dots can be switched off, and the task variant never draws them', () => {
-    const b: Bar = { ...mkBar(0, 1, 0), agents: 2, detail: true };
-    render(activityChart(summary({ bars: [b] }), 'full', { dots: false }), host);
+  test('a chart without marks draws no dots and no amber mark', () => {
+    render(activityChart(levels([1, 0]), 'full', { nowMs: NOW_MS }), host);
     expect(q('.ad')).toBeNull();
-    render(activityChart(summary({ bars: [b] }), 'task'), host);
-    expect(q('.ad')).toBeNull();
-    expect(q('.achart.task .axis')).toBeNull();
+    expect(q('.ws')).toBeNull();
+    expect(el('.achart').classList.contains('dots')).toBe(false);
   });
 
-  test('a bar both working and waiting keeps its working height and also has the strip', () => {
-    render(activityChart(summary({ bars: [mkBar(0, 0.8, 0.5)], barMinutes: 5 }), 'full'), host);
-    expect(el('.achart .bs > i.b-working').style.height).toBe('80%');
-    expect(q('.achart .bs > .ws')).not.toBeNull();
-  });
-
-  test('a busy bar with a state takes its status color class; idle stays grey; waiting strip stays', () => {
-    const busy: Bar = { ...mkBar(0, 1, 0.5), state: 'review' };
-    const quiet: Bar = { ...mkBar(1, 0, 0), state: 'review' };
-    render(activityChart(summary(), 'task', { bars: [busy, quiet, mkBar(2, 1, 0)] }), host);
-    const bars = qa('.achart .bs > i:not(.ws)');
-    expect(bars.map((b) => b.className)).toEqual(['b-working b-st-review', 'b-idle', 'b-working']);
-    expect(q('.achart .bs > .ws')).not.toBeNull();
-  });
-
-  test('every state has a bar color matching its pill color', () => {
-    for (const state of ['running', 'review', 'fixing', 'blocked', 'failed', 'done', 'skipped'] as const) {
-      const color = new RegExp(`\\.st-[a-z, .st-]*${state}[^{]*\\{ color:([^;]+);`).exec(CARD_STYLES)?.[1];
-      expect(CARD_STYLES).toContain(`i.b-st-${state}`);
-      expect(color).toBeDefined();
-      expect(CARD_STYLES).toMatch(new RegExp(`i\\.b-st-${state}[^{]*\\{ background:${(color ?? '').replace(/[()]/g, '\\$&')};`));
+  test('no levels, no chart', () => {
+    for (const variant of ['mini', 'full', 'task'] as const) {
+      render(activityChart(undefined, variant, { nowMs: NOW_MS }), host);
+      expect(q('.achart')).toBeNull();
     }
   });
 
-  test('opts.label names the chart in its aria-label', () => {
-    render(activityChart(summary({ bars: [idle] }), 'task', { bars: [mkBar(0, 1, 0), idle], label: 'Design' }), host);
-    expect(el('.achart').getAttribute('aria-label')).toBe('Design activity: 50% working');
-    render(activityChart(summary({ bars: [idle] }), 'task', { bars: [mkBar(0, 1, 0)] }), host);
-    expect(el('.achart').getAttribute('aria-label')).toBe('Task activity: 100% working');
-  });
-
-  test('a chart that draws dots reserves a top band for them; task charts do not', () => {
-    render(activityChart(summary({ bars: [idle] }), 'full'), host);
-    expect(el('.achart').classList.contains('dots')).toBe(true);
-    render(activityChart(summary({ bars: [idle] }), 'full', { dots: false }), host);
-    expect(el('.achart').classList.contains('dots')).toBe(false);
-    render(activityChart(summary({ bars: [idle] }), 'task'), host);
-    expect(el('.achart').classList.contains('dots')).toBe(false);
-    expect(CARD_STYLES).toMatch(/\.achart\.dots \.bars > \.bs\s*\{[^}]*padding-top:/);
-    expect(CARD_STYLES).toMatch(/\.achart \.bars\s*\{[^}]*box-sizing:\s*border-box/);
-  });
-
-  test('opts.times adds a start and end line under the task chart; open work ends at now; no opts.times, no line', () => {
-    const at = (h: number, m: number): number => new Date(2026, 0, 2, h, m).getTime();
-    const nowMs = at(15, 0);
-    render(activityChart(summary(), 'task', { bars: [mkBar(0, 1, 0)], times: { startedAt: at(9, 5), endedAt: at(14, 30) }, nowMs }), host);
+  test('a task chart shows its start and end times, or now while it is open', () => {
+    const lv = levels([1, 0.5], { barMinutes: 2 });
+    render(activityChart(lv, 'task', { nowMs: NOW_MS, times: { startedAt: day(9, 5), endedAt: day(14, 30) } }), host);
     expect(qa('.achart.task .times span').map((e) => e.textContent)).toEqual(['09:05', '14:30']);
-    render(activityChart(summary(), 'task', { bars: [mkBar(0, 1, 0)], times: { startedAt: at(9, 5) }, nowMs }), host);
+    render(activityChart(lv, 'task', { nowMs: NOW_MS, times: { startedAt: day(9, 5) } }), host);
     expect(qa('.achart.task .times span').map((e) => e.textContent)).toEqual(['09:05', 'now']);
-    // A time from another day than now shows its date, as on the page.
-    render(activityChart(summary(), 'task', { bars: [mkBar(0, 1, 0)], times: { startedAt: new Date(2026, 0, 1, 23, 10).getTime() }, nowMs }), host);
+    render(activityChart(lv, 'task', { nowMs: NOW_MS, times: { startedAt: new Date(2026, 0, 1, 23, 10).getTime() } }), host);
     expect(qa('.achart.task .times span').map((e) => e.textContent)).toEqual(['Jan 1, 23:10', 'now']);
-    render(activityChart(summary(), 'task', { bars: [mkBar(0, 1, 0)] }), host);
-    expect(host.querySelector('.times')).toBeNull();
-    expect(CARD_STYLES).toMatch(/\.achart \.times\s*\{[^}]*font-size:9\.5px/);
+    render(activityChart(lv, 'task', { nowMs: NOW_MS }), host);
+    expect(q('.times')).toBeNull();
+  });
+});
+
+describe('chart styles', () => {
+  /** The body of the first rule whose selector is exactly `selector`. */
+  const rule = (selector: string): string => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`).exec(CARD_STYLES)?.[1]?.trim() ?? '';
+  };
+  /** The chart rules: every rule whose selector names `.achart`. */
+  const chartRules = (css: string): string[] => [...css.matchAll(/(^|\n)([^{}\n]*\.achart[^{}\n]*)\{([^}]*)\}/g)].map((m) => `${m[2] ?? ''}{${m[3] ?? ''}}`);
+  const root = rule(':root');
+  /** `var(--x)` replaced by the value `:root` gives `--x`. */
+  const resolve = (body: string): string => body.replace(/var\(--([\w-]+)\)/g, (all, name: string) => new RegExp(`--${name}:\\s*([^;]+);`).exec(root)?.[1]?.trim() ?? all);
+
+  test('the bar width and gap come from the chart tokens', () => {
+    expect(root).toContain(`--bar:${String(CHART.barPx)}px;`);
+    expect(root).toContain(`--gap:${String(CHART.gapPx)}px;`);
   });
 
-  test('opts.bars replaces the session bars', () => {
-    render(activityChart(summary({ bars: [idle, idle, idle] }), 'task', { bars: [mkBar(0, 1, 0)] }), host);
-    expect(qa('.achart.task .bars > .bs')).toHaveLength(1);
+  test('every bar is 3 px wide with a 1 px gap, and never stretches', () => {
+    expect(resolve(rule('.hcard .achart .bars > .bs'))).toMatch(/^flex:0 0 3px; width:3px; min-width:3px; max-width:3px;/);
+    expect(resolve(rule('.hcard .achart .bars'))).toMatch(/gap:1px;/);
+    for (const r of chartRules(CARD_STYLES)) {
+      expect(r).not.toMatch(/flex:\s*1\b/);
+      expect(r).not.toMatch(/(^|[\s;{])width:\s*[\d.]+%/);
+      expect(r).not.toMatch(/calc\(/);
+    }
+  });
+
+  test('where space is short the oldest bars are cut: bars line up at the end and overflow is hidden', () => {
+    const bars = rule('.hcard .achart .bars');
+    expect(bars).toMatch(/justify-content:flex-end;/);
+    expect(bars).toMatch(/overflow:hidden;/);
+    expect(bars).toMatch(/max-width:100%;/);
+  });
+
+  test('chart CSS holds no literal colour and no literal bar size: both come from the tokens', () => {
+    // The token block (`:root`) holds the only `3px`; a rule that wrote the size itself, even from `CHART.barPx`, would show it here.
+    const rules = chartRules(CARD_STYLES);
+    expect(rules.length).toBeGreaterThan(5);
+    for (const r of rules) {
+      expect(r).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+      expect(r).not.toMatch(/\b3px\b/);
+    }
+  });
+
+  test('worked bars take the page accent (the run tone); idle bars are a low grey tick', () => {
+    expect(rule('.hcard .achart .bs > i.b')).toMatch(/background:var\(--run\)/);
+    expect(rule('.hcard .achart .bs > i.b.idle')).toMatch(/background:var\(--idle\)/);
   });
 });
 
 describe('barTitle', () => {
-  /** Bars of Jan 2 2026, 12:04 local time; `now` is the same day. */
+  /** A bar of Jan 2 2026, 12:04 local time; `now` is the same day. */
   const M = new Date(2026, 0, 2, 12, 4).getTime() / MIN;
   const NOW_MS = (M + 60) * MIN;
   const range = '12:04–12:06';
-  const bar = (over: Partial<Bar>): Bar => ({ minute: M, working: 0, waiting: 0, kinds: {}, agents: 0, detail: false, ...over });
 
-  test('kinds in tool order, zero kinds left out, and subagents', () => {
-    expect(barTitle(bar({ working: 1, kinds: { commands: 1, editing: 2, web: 0 }, agents: 3, detail: true }), 2, NOW_MS)).toBe(`${range} · busy · editing 2 · commands 1 · 3 subagents`);
-    expect(barTitle(bar({ working: 1, kinds: { reading: 4 }, agents: 1, detail: true }), 2, NOW_MS)).toBe(`${range} · busy · reading 4 · 1 subagent`);
+  test('busy or idle, then waiting, then subagents', () => {
+    expect(barTitle(M, 2, 0.5, undefined, NOW_MS)).toBe(`${range} · busy`);
+    expect(barTitle(M, 2, 0, undefined, NOW_MS)).toBe(`${range} · idle`);
+    expect(barTitle(M, 2, 0, { waiting: true, agents: 0 }, NOW_MS)).toBe(`${range} · waiting on you`);
+    expect(barTitle(M, 2, 1, { waiting: true, agents: 1 }, NOW_MS)).toBe(`${range} · busy · waiting on you · 1 subagent`);
+    expect(barTitle(M, 2, 1, { waiting: false, agents: 3 }, NOW_MS)).toBe(`${range} · busy · 3 subagents`);
   });
-  test('busy with detail but no tools', () => {
-    expect(barTitle(bar({ working: 0.5, detail: true }), 2, NOW_MS)).toBe(`${range} · busy · thinking or writing`);
-  });
-  test('state label leads the activity, capitalised', () => {
-    expect(barTitle(bar({ working: 1, kinds: { editing: 2 }, detail: true, state: 'review' }), 2, NOW_MS)).toBe(`${range} · In review · busy · editing 2`);
-    expect(barTitle(bar({ state: 'done' }), 2, NOW_MS)).toBe(`${range} · Done · idle`);
-  });
-  test('busy without detail (old data)', () => {
-    expect(barTitle(bar({ working: 0.5 }), 2, NOW_MS)).toBe(`${range} · busy`);
-  });
+
   test('a bar from another day than now shows its date', () => {
-    expect(barTitle(bar({}), 2, NOW_MS + 24 * 60 * MIN)).toBe('Jan 2, 12:04–Jan 2, 12:06 · idle');
-  });
-  test('waiting only, idle, and busy then waiting', () => {
-    expect(barTitle(bar({ waiting: 1 }), 2, NOW_MS)).toBe(`${range} · waiting on you`);
-    expect(barTitle(bar({}), 2, NOW_MS)).toBe(`${range} · idle`);
-    expect(barTitle(bar({ working: 1, waiting: 0.5, kinds: { editing: 1 }, detail: true }), 2, NOW_MS)).toBe(`${range} · busy · editing 1 · waiting on you`);
+    expect(barTitle(M, 2, 0, undefined, NOW_MS + 24 * 60 * MIN)).toBe('Jan 2, 12:04–Jan 2, 12:06 · idle');
   });
 });
 
@@ -267,7 +248,9 @@ describe('taskList', () => {
     onToggleDone: () => { doneOpen = !doneOpen; draw(); },
   });
   let tasks: SessionTask[] = [];
-  const draw = (): void => { render(taskList(summary({ tasks, bars: [mkBar(0, 1, 0), mkBar(1, 0, 0)], endMinute: 1 }), NOW, ui()), host); };
+  /** A started task has a 2-bar chart (a worked bar, then an idle one); a task that never started has none. */
+  const chartOf = (t: SessionTask): ActivityLevels | undefined => (t.startedAt === undefined ? undefined : { bars: [1, 0], barMinutes: 1, fromMs: t.startedAt, ...(t.endedAt === undefined ? {} : { toMs: t.endedAt }) });
+  const draw = (): void => { render(taskList(summary({ tasks }), NOW, ui(), chartOf), host); };
   beforeEach(() => {
     openId = undefined;
     doneOpen = false;
@@ -286,13 +269,18 @@ describe('taskList', () => {
     expect(qa('.trow')).toHaveLength(3);
   });
 
-  test('a started row has a chart right after the title; a pending row has none', () => {
-    tasks = [task('1', 'running', { startedAt: 0, work: [[0, 0]] }), task('2', 'pending')];
+  test('a started row has its task chart right after the title, with its start and end times; a pending row has none', () => {
+    tasks = [task('1', 'running', { startedAt: NOW - 30 * MIN }), task('2', 'pending'), task('3', 'review', { startedAt: NOW - 30 * MIN, endedAt: NOW - 10 * MIN })];
     draw();
-    expect(qa('.trow .achart.task')).toHaveLength(1);
+    expect(qa('.trow .achart.task')).toHaveLength(2);
     expect(qa('.trow[data-task="2"] .achart')).toHaveLength(0);
     expect(el('.trow .tn').nextElementSibling?.className).toBe('achart task');
-    expect(qa('.trow[data-task="1"] .achart.task .bars > .bs i[class^="b-"]').map((x) => x.className)).toEqual(['b-working b-st-running', 'b-idle']);
+    expect(qa('.trow[data-task="1"] .achart.task .bars > .bs > i.b').map((x) => x.className)).toEqual(['b', 'b idle']);
+    // One accent colour, as on the page: a task bar takes no state colour.
+    expect(q('.trow .achart [class*="b-st-"]')).toBeNull();
+    const clock = (ms: number): string => `${String(new Date(ms).getHours()).padStart(2, '0')}:${String(new Date(ms).getMinutes()).padStart(2, '0')}`;
+    expect(qa('.trow[data-task="1"] .times span').map((e) => e.textContent)).toEqual([clock(NOW - 30 * MIN), 'now']);
+    expect(qa('.trow[data-task="3"] .times span').map((e) => e.textContent)).toEqual([clock(NOW - 30 * MIN), clock(NOW - 10 * MIN)]);
   });
 
   test('a skipped task reads Skipped, with its own dot and bar segment', () => {
@@ -397,7 +385,6 @@ describe('CARD_STYLES', () => {
     expect(outside).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     for (const [state, tone] of Object.entries(TASK_STATE_TONE)) {
       expect(CARD_STYLES).toMatch(new RegExp(`\\.hcard \\.st-${state}\\s*\\{\\s*color:var\\(--${tone}\\)`));
-      expect(CARD_STYLES).toMatch(new RegExp(`i\\.b-st-${state}\\s*\\{\\s*background:var\\(--${tone}\\)`));
     }
   });
 
@@ -454,7 +441,7 @@ describe('CARD_STYLES', () => {
   });
 
   test('state and activity tokens, segment motion off under reduced motion, narrow layout', () => {
-    for (const token of ['--act:var(--focus)', '--idle:var(--line)']) expect(CARD_STYLES.replace(/\s/g, '')).toContain(token);
+    for (const token of ['--idle:var(--line)']) expect(CARD_STYLES.replace(/\s/g, '')).toContain(token);
     expect(CARD_STYLES).toMatch(/\.sbar\s*\{[^}]*flex:\s*1[^}]*min-width:\s*80px/);
     expect(CARD_STYLES).toMatch(/transition:\s*width\s*\.2s\s*ease-out/);
     expect(CARD_STYLES).toMatch(/prefers-reduced-motion[^{]*\{[^}]*\.sbar/);

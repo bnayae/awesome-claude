@@ -6,8 +6,6 @@ import { isFinished, splitSubject, taskCounts, type SessionTask, type TaskState 
 import { barMinutesFor, MS_PER_MINUTE, minuteOf, type MinuteDetail, type MinuteRun } from './timeline.js';
 
 const MAX_BARS = 48;
-/** A task or group chart is small: at most this many bars. */
-const TASK_MAX_BARS = 24;
 
 /** Shares (0..1) of one bar's minutes spent working and waiting, plus what the work was. */
 export interface Bar {
@@ -20,8 +18,6 @@ export interface Bar {
   readonly agents: number;
   /** False when no minute detail fell in the bar (data stored before detail existed). */
   readonly detail: boolean;
-  /** Task and group bars: the status the bar is colored by (see `taskBars`). Session bars leave it unset. */
-  readonly state?: TaskState;
 }
 
 /** Tasks that share a group name (the part of the subject before ` · `). */
@@ -30,7 +26,6 @@ export interface TaskGroup {
   readonly tasks: readonly SessionTask[];
   readonly done: number;
   readonly total: number;
-  readonly bars: readonly Bar[];
 }
 
 export interface SessionSummary {
@@ -142,71 +137,6 @@ export function taskSpan(task: SessionTask, endMin: number): MinuteRun | undefin
   return head === undefined || tail === undefined ? undefined : [head[0], tail[1]];
 }
 
-/** One stretch of a task's life: it was in `state` for minutes `[first, last]`. */
-type StateSegment = readonly [first: number, last: number, state: TaskState];
-
-/** The states a task was in, as stretches of minutes. Old data without a history is its current state throughout. */
-function stateSegments(task: SessionTask): readonly StateSegment[] {
-  const history = task.states ?? [];
-  const head = history[0];
-  if (head === undefined) return [[-Infinity, Infinity, task.state]];
-  return [
-    [-Infinity, head[0] - 1, 'pending'],
-    ...history.map(([minute, state], i): StateSegment => {
-      const next = history[i + 1];
-      return [minute, next === undefined ? Infinity : next[0] - 1, state];
-    }),
-  ];
-}
-
-/** Active states, the most urgent first: a group bar shows the first one any of its tasks was in. */
-const URGENCY: readonly TaskState[] = ['blocked', 'fixing', 'review', 'running'];
-
-/** The state a task was in for most minutes of `[first, last]`; on a tie, the later state. */
-function majorityState(segments: readonly StateSegment[], first: number, last: number): TaskState | undefined {
-  const minutes = new Map<TaskState, number>();
-  for (const [a, b, state] of segments) minutes.set(state, (minutes.get(state) ?? 0) + overlap([[a, b]], first, last));
-  let best: { state: TaskState; n: number } | undefined;
-  for (const [a, b, state] of segments) {
-    const n = minutes.get(state) ?? 0;
-    if (overlap([[a, b]], first, last) > 0 && (best === undefined || n >= best.n)) best = { state, n };
-  }
-  return best?.state;
-}
-
-/** The most urgent active state any of `tasks` was in during `[first, last]`. */
-function urgentState(tasks: readonly (readonly StateSegment[])[], first: number, last: number): TaskState | undefined {
-  return URGENCY.find((state) => tasks.some((segments) => segments.some(([a, b, s]) => s === state && overlap([[a, b]], first, last) > 0)));
-}
-
-/**
- * Bars of `work` over `span`, at most 24, at a size that fits the span; none without work, so a task that never ran has no chart.
- * The last, clipped bar counts its real span. `stateOf` names each bar's state from its minutes `[first, last]`.
- */
-function spanBars(span: MinuteRun | undefined, work: readonly MinuteRun[], stateOf: (first: number, last: number) => TaskState | undefined): readonly Bar[] {
-  if (span === undefined || work.length === 0) return [];
-  const [first, last] = span;
-  const size = barMinutesFor((last - first + 1) * MS_PER_MINUTE, TASK_MAX_BARS);
-  return buildBars(work, [], [], first, last, size, TASK_MAX_BARS).map((bar) => {
-    const state = stateOf(bar.minute, Math.min(bar.minute + size - 1, last));
-    return state === undefined ? bar : { ...bar, state };
-  });
-}
-
-/** Bars of one task's work from its start to its end, or to now while it is open. Each bar has the state the task was in for most of it. Empty before the task starts. */
-export function taskBars(task: SessionTask, s: SessionSummary): readonly Bar[] {
-  const segments = stateSegments(task);
-  return spanBars(taskSpan(task, s.endMinute), mergeRuns(task.work ?? []), (a, b) => majorityState(segments, a, b));
-}
-
-/** Bars of a group's work from its earliest start to its latest end, or to now while a task is open. Each bar has the most urgent active state among the tasks. */
-function groupBars(tasks: readonly SessionTask[], endMin: number): readonly Bar[] {
-  const spans = tasks.map((t) => taskSpan(t, endMin)).filter((span): span is MinuteRun => span !== undefined);
-  const span: MinuteRun | undefined = spans.length === 0 ? undefined : [Math.min(...spans.map(([a]) => a)), Math.max(...spans.map(([, b]) => b))];
-  const segments = tasks.map(stateSegments);
-  return spanBars(span, mergeRuns(tasks.flatMap((t) => t.work ?? [])), (a, b) => urgentState(segments, a, b));
-}
-
 /** Groups tasks by subject prefix, in order of first appearance. Ungrouped tasks form one group without a name. */
 function groupTasks(list: readonly SessionTask[]): { name?: string; tasks: SessionTask[] }[] {
   const groups: { name?: string; tasks: SessionTask[] }[] = [];
@@ -250,7 +180,6 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
     ...(g.name === undefined ? {} : { name: g.name }),
     tasks: g.tasks,
     ...taskCounts(g.tasks),
-    bars: groupBars(g.tasks, endMin),
   }));
   return {
     counts,

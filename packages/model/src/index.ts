@@ -14,8 +14,8 @@ export { ANSWER_MAX, parseAskAnswer, parseAskSpec, type Ask, type AskAnswer, typ
 export { parseOpenChoice, parsePageClientMessage, parsePageServerMessage, parseProfileSetting, type PageClientMessage, type PageServerMessage } from './page-protocol.js';
 export { applyTaskChange, GROUP_SEPARATOR, isFinished, markTaskWork, parseTaskItems, TASK_STATES, taskCounts, type SessionTask, type StateChange, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 export { addWaiting, barMinutesFor, markWork, markWorking, type MinuteDetail, type MinuteRun, type Timeline } from './timeline.js';
-export { activityText, barHeight, barTone, formatTokens, isWaiting, kpiLine, sessionSummary, splitSubject, stateBarCells, taskBars, type Bar, type SessionSummary, type TaskGroup } from './summary.js';
-export { groupActivity, sessionActivity, taskActivity, type ActivityLevels } from './activity-chart.js';
+export { activityText, barHeight, barTone, formatTokens, isWaiting, kpiLine, sessionSummary, splitSubject, stateBarCells, type Bar, type SessionSummary, type TaskGroup } from './summary.js';
+export { groupActivity, sessionActivity, sessionMarks, taskActivity, type ActivityLevels, type BarMarks } from './activity-chart.js';
 export { estimateCost } from './price.js';
 export { isUpkeep, TOOL_KINDS, toolKind, type ToolKind } from './activity.js';
 export { CHROME_NOT_FOUND, chromeInfo, parseChromeInfo, parseOpenPageResult, type ChromeInfo, type ChromeProfile, type OpenPageResult } from './chrome-profile.js';

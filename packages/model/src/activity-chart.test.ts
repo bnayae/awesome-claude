@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupActivity, sessionActivity, taskActivity } from './activity-chart.js';
+import { groupActivity, sessionActivity, sessionMarks, taskActivity } from './activity-chart.js';
 import type { Agent } from './agent.js';
 import type { SessionTask } from './task-list.js';
 import type { MinuteDetail } from './timeline.js';
@@ -159,5 +159,32 @@ describe('sessionActivity', () => {
   it('no chart without a timeline', () => {
     const { timeline: _timeline, ...bare } = session([]);
     expect(sessionActivity(bare, at(10))).toBeUndefined();
+  });
+});
+
+describe('sessionMarks', () => {
+  it('one mark per bar, on the chart grid: waited minutes and the most subagents at once', () => {
+    const detail: MinuteDetail[] = [...calls(0, 9, 1), { minute: M0 + 3, kinds: { commands: 1 }, agents: 2 }, { minute: M0 + 70, kinds: {}, agents: 4 }];
+    const s = session(detail.sort((a, b) => a.minute - b.minute), { timeline: { working: [], waiting: [[M0 + 12, M0 + 13]], detail } });
+    const a = sessionActivity(s, at(89));
+    expect(a?.barMinutes).toBe(2);
+    const marks = a === undefined ? [] : sessionMarks(s, a, at(89));
+    expect(marks).toHaveLength(a?.bars.length ?? -1);
+    expect(marks.map((m) => m.waiting)).toEqual(marks.map((_, i) => i === 6));
+    expect(marks.map((m) => m.agents)).toEqual(marks.map((_, i) => (i === 1 ? 2 : i === 35 ? 4 : 0)));
+  });
+
+  it('an open wait marks every bar up to now', () => {
+    const s = session(calls(0, 3, 1), { waitingSince: at(6) });
+    const a = sessionActivity(s, at(9));
+    const marks = a === undefined ? [] : sessionMarks(s, a, at(9));
+    expect(marks.map((m) => m.waiting)).toEqual([false, false, false, false, false, false, true, true, true, true]);
+  });
+
+  it('an ended session ignores a wait left open', () => {
+    const s = session(calls(0, 3, 1), { waitingSince: at(2), endedAt: at(3) });
+    const a = sessionActivity(s, at(9));
+    const marks = a === undefined ? [] : sessionMarks(s, a, at(9));
+    expect(marks.map((m) => m.waiting)).toEqual([false, false, false, false]);
   });
 });

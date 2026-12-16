@@ -585,7 +585,6 @@ function estimateCost(model, tokens) {
 
 // ../../packages/model/src/summary.ts
 var MAX_BARS2 = 48;
-var TASK_MAX_BARS = 24;
 function barTone(b) {
   return b.working > 0 ? "working" : "idle";
 }
@@ -636,47 +635,6 @@ function buildBars(working, waiting, detail, startMin, endMin, size, maxBars = M
     };
   });
 }
-function taskSpan(task, endMin) {
-  if (task.startedAt !== void 0) {
-    const first = minuteOf(task.startedAt);
-    return [first, Math.max(first, task.endedAt === void 0 ? endMin : minuteOf(task.endedAt))];
-  }
-  const work = mergeRuns(task.work ?? []);
-  const head = work[0];
-  const tail = work[work.length - 1];
-  return head === void 0 || tail === void 0 ? void 0 : [head[0], tail[1]];
-}
-function stateSegments(task) {
-  const history = task.states ?? [];
-  const head = history[0];
-  if (head === void 0) return [[-Infinity, Infinity, task.state]];
-  return [
-    [-Infinity, head[0] - 1, "pending"],
-    ...history.map(([minute, state], i) => {
-      const next = history[i + 1];
-      return [minute, next === void 0 ? Infinity : next[0] - 1, state];
-    })
-  ];
-}
-var URGENCY = ["blocked", "fixing", "review", "running"];
-function urgentState(tasks, first, last) {
-  return URGENCY.find((state) => tasks.some((segments) => segments.some(([a, b, s]) => s === state && overlap([[a, b]], first, last) > 0)));
-}
-function spanBars(span, work, stateOf) {
-  if (span === void 0 || work.length === 0) return [];
-  const [first, last] = span;
-  const size = barMinutesFor((last - first + 1) * MS_PER_MINUTE, TASK_MAX_BARS);
-  return buildBars(work, [], [], first, last, size, TASK_MAX_BARS).map((bar) => {
-    const state = stateOf(bar.minute, Math.min(bar.minute + size - 1, last));
-    return state === void 0 ? bar : { ...bar, state };
-  });
-}
-function groupBars(tasks, endMin) {
-  const spans = tasks.map((t) => taskSpan(t, endMin)).filter((span2) => span2 !== void 0);
-  const span = spans.length === 0 ? void 0 : [Math.min(...spans.map(([a]) => a)), Math.max(...spans.map(([, b]) => b))];
-  const segments = tasks.map(stateSegments);
-  return spanBars(span, mergeRuns(tasks.flatMap((t) => t.work ?? [])), (a, b) => urgentState(segments, a, b));
-}
 function groupTasks(list) {
   const groups = [];
   for (const t of list) {
@@ -711,8 +669,7 @@ function sessionSummary(agent, subagents, nowMs, maxBars = MAX_BARS2) {
   const groups = groupTasks(list).map((g) => ({
     ...g.name === void 0 ? {} : { name: g.name },
     tasks: g.tasks,
-    ...taskCounts(g.tasks),
-    bars: groupBars(g.tasks, endMin)
+    ...taskCounts(g.tasks)
   }));
   return {
     counts,
@@ -759,7 +716,7 @@ function kpiLine(s, nowMs) {
 }
 
 // ../../packages/model/src/activity-chart.ts
-var TASK_MAX_BARS2 = CHART.taskBars;
+var TASK_MAX_BARS = CHART.taskBars;
 var SESSION_MAX_BARS = CHART.sessionBars;
 export {
   AGENT_STATE_GLYPH,

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { AGENT_STATE_GLYPH, EMPTY_HERD, type Agent, type ChromeInfo, type HerdState, type SessionTask } from '@herd/model';
+import { AGENT_STATE_GLYPH, EMPTY_HERD, formatClock, type Agent, type ChromeInfo, type HerdState, type MinuteDetail, type SessionTask, type Timeline } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { AgentView, motion } from './app.js';
 import type { HostMessage, ViewMessage } from './messages.js';
@@ -246,7 +246,7 @@ describe('review fixes', () => {
     };
     try {
       const start = Math.floor((NOW - 60_000) / 60_000);
-      const c = agent('c', { taskList: [{ id: '1', state: 'done', since: NOW, doneAt: NOW, reviewRounds: 0 }, { id: '2', state: 'running', since: NOW, reviewRounds: 0 }], timeline: { working: [[start, start]], waiting: [] } });
+      const c = agent('c', { taskList: [{ id: '1', state: 'done', since: NOW, doneAt: NOW, reviewRounds: 0 }, { id: '2', state: 'running', since: NOW, reviewRounds: 0 }], timeline: { working: [[start, start]], waiting: [], detail: [{ minute: start, kinds: { editing: 1 }, agents: 0 }] } });
       await show(stateMsg(herd([agent('a', { tasks: { done: 1, total: 4 } }), c], { today: { day: 'd', shipped: 12, failed: 0, agentMs: 0 } })), { type: 'ui', ui: { grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: ['a', 'c'], collapsedRepos: [] } });
     } finally {
       Element.prototype.setAttribute = original;
@@ -259,7 +259,7 @@ describe('review fixes', () => {
     expect(bar instanceof HTMLElement ? bar.style.width : '').toBe('25%');
     const segment = q('.rib[data-id="c"] .sbar > i');
     expect(segment instanceof HTMLElement ? segment.style.width : '').toBe('50%');
-    const activity = q('.rib[data-id="c"] .achart.full .bars > .bs > i[class^="b-"]');
+    const activity = q('.rib[data-id="c"] .achart.full .bars > .bs > i.b:not(.idle)');
     expect(activity instanceof HTMLElement ? activity.style.height : '').toBe('100%');
   });
 
@@ -392,7 +392,8 @@ describe('filter row', () => {
     await show(stateMsg(herd([agent('a', { lastStepAt: NOW - 30_000 }), agent('b', { lastStepAt: NOW - 5 * 3_600_000 })]), { quietAfterMs: 25_000 }), { type: 'ui', ui: { ...baseUi, activeWithin: 'all' } });
     expect(q('.rib[data-id="a"] .inl')?.className).not.toMatch(/age-[123]/);
     expect(q('.rib[data-id="b"] .inl')?.className).toMatch(/age-3/);
-    expect(text('.rib[data-id="b"] .inl')).toBe('Edit: a.ts · 5h');
+    // The quiet age (seconds resolution) is gone from the head line; the step stays.
+    expect(text('.rib[data-id="b"] .inl')).toBe('Edit: a.ts');
   });
 });
 
@@ -423,11 +424,16 @@ describe('session card', () => {
   const start = T - 203 * MIN;
   /** A session with no task list and no activity. */
   const bare = (over: Partial<Agent> = {}): Agent => agent('c', { startedAt: start, lastStepAt: T - 1_000, ...over });
-  const card = (over: Partial<Agent> = {}): Agent => bare({ taskList: tasks, timeline: { working: [[minute(start), minute(start) + 100]], waiting: [] }, ...over });
+  /** One detail entry per minute from `first` to `last` (epoch minutes), each with `n` tool calls. */
+  const calls = (first: number, last: number, n = 1): MinuteDetail[] => Array.from({ length: last - first + 1 }, (_, i) => ({ minute: first + i, kinds: { editing: n }, agents: 0 }));
+  const worked = (first: number, last: number): Timeline => ({ working: [[first, last]], waiting: [], detail: calls(first, last) });
+  const card = (over: Partial<Agent> = {}): Agent => bare({ taskList: tasks, timeline: worked(minute(start), minute(start) + 100), ...over });
+  /** The shared clock text: `HH:MM`, with the date when not on the day of `nowMs`. */
+  const clock = (ms: number, nowMs = T): string => formatClock(ms, nowMs);
   const at = (state: HerdState, over: Partial<Extract<HostMessage, { type: 'state' }>> = {}): HostMessage => stateMsg(state, { nowMs: T, ...over });
   const expand = (...ids: string[]) => ({ type: 'ui', ui: { ...baseUi, expanded: ids } });
 
-  test('collapsed: sub line with % done, then the state bar, done/total and the mini chart', async () => {
+  test('collapsed: sub line with % done, then the state bar and done/total; the chart is on the head line', async () => {
     await show(at(herd([card()])));
     expect(text('.rib[data-id="c"] .sub')).toBe('api · main · 50% done');
     const bar = q('.rib[data-id="c"] .ol .sbar');
@@ -435,20 +441,26 @@ describe('session card', () => {
     expect(bar?.getAttribute('aria-label')).toBe('5 done, 1 in review, 1 running, 1 blocked, 2 pending, of 10 tasks');
     expect(qa('.rib[data-id="c"] .sbar > i').length).toBeLessThanOrEqual(7);
     expect(text('.rib[data-id="c"] .ol .dt')).toBe('5/10');
-    expect(qa('.rib[data-id="c"] .ol .achart.mini .bars > .bs > i[class^="b-"]')).toHaveLength(24);
-    expect(q('.rib[data-id="c"] .l1 .achart')).toBeNull();
+    expect(q('.rib[data-id="c"] .ol .achart')).toBeNull();
+    expect(qa('.rib[data-id="c"] .achart')).toHaveLength(1);
+    expect(qa('.rib[data-id="c"] .l1 .achart.mini .bars > .bs')).toHaveLength(24);
     expect(q('.rib[data-id="c"] .kpis')).toBeNull();
   });
 
   test('no task list: the card stays one line, with the mini chart on the head line', async () => {
-    await show(at(herd([bare({ timeline: { working: [[minute(start), minute(start) + 100]], waiting: [] } })])));
+    await show(at(herd([bare({ timeline: worked(minute(start), minute(start) + 100) })])));
     expect(q('.rib[data-id="c"] .sub')).toBeNull();
     expect(q('.rib[data-id="c"] .ol')).toBeNull();
     expect(q('.rib[data-id="c"] .sbar')).toBeNull();
     const chart = q('.rib[data-id="c"] .l1 .achart.mini');
     expect(chart?.getAttribute('role')).toBe('img');
     expect(chart?.nextElementSibling?.classList.contains('el')).toBe(true);
-    expect(qa('.rib[data-id="c"] .l1 .achart.mini .bars > .bs > i[class^="b-"]')).toHaveLength(24);
+    expect(qa('.rib[data-id="c"] .l1 .achart.mini .bars > .bs')).toHaveLength(24);
+  });
+
+  test('a session stored without per-minute detail has no chart', async () => {
+    await show(at(herd([bare({ timeline: { working: [[minute(start), minute(start) + 100]], waiting: [] } })])));
+    expect(q('.rib[data-id="c"] .achart')).toBeNull();
   });
 
   test('no task list and no activity: drawn as before, one line, no chart', async () => {
@@ -461,7 +473,7 @@ describe('session card', () => {
 
   test('expanded: full chart, KPI grid and task list; no tool calls, no steps', async () => {
     await show(at(herd([card()])), expand('c'));
-    expect(text('.rib[data-id="c"] .achart.full .axis')).toBe('3h 23m ago · 1 bar = 5 min · now');
+    expect(qa('.rib[data-id="c"] .achart.full .times span').map((e) => e.textContent)).toEqual([clock(start), '1 bar = 5 min', 'now']);
     expect(qa('.rib[data-id="c"] .kpis .k').map((k) => k.textContent)).toEqual(['Waited on you', 'Subagents', 'Tokens · cost', 'Commits', 'Last done']);
     expect(qa('.rib[data-id="c"] .kpis .v').map((v) => v.textContent)).toEqual(['0m', '0', '—', '—', '26m ago']);
     expect(text('.rib[data-id="c"]')).not.toContain('⚙');
@@ -487,13 +499,13 @@ describe('session card', () => {
   });
 
   test('bars advance with time: same state, 10 minutes later, 10 more idle bars', async () => {
-    const short = card({ startedAt: T - 10 * MIN, timeline: { working: [[minute(T - 10 * MIN), minute(T)]], waiting: [] } });
+    const short = card({ startedAt: T - 10 * MIN, timeline: worked(minute(T - 10 * MIN), minute(T)) });
     await show(at(herd([short])), expand('c'));
-    const before = qa('.rib[data-id="c"] .achart.full .bars > .bs > i[class^="b-"]').length;
+    const before = qa('.rib[data-id="c"] .achart.full .bars > .bs > i.b').length;
     await show(at(herd([short]), { nowMs: T + 10 * MIN }));
-    const bars = qa('.rib[data-id="c"] .achart.full .bars > .bs > i[class^="b-"]');
+    const bars = qa('.rib[data-id="c"] .achart.full .bars > .bs > i.b');
     expect(bars.length).toBe(before + 10);
-    expect(bars.slice(-10).every((b) => b.className === 'b-idle')).toBe(true);
+    expect(bars.slice(-10).every((b) => b.className === 'b idle')).toBe(true);
   });
 
   test('the needs-you pill shows while there is a question or an ask; the head keeps what it does now', async () => {
@@ -504,6 +516,77 @@ describe('session card', () => {
     await show(at(herd([card()])));
     expect(q('.rib[data-id="c"] .pill')).toBeNull();
     expect(text('.rib[data-id="c"] .l1 .inl')).toBe('Edit: a.ts');
+  });
+
+  test('the expanded chart covers a 14-hour session in 56 bars of 15 minutes; heights follow the tool calls', async () => {
+    const first = minute(T) - 839;
+    const detail = [{ minute: first + 30, kinds: { editing: 6 }, agents: 0 }, { minute: first + 60, kinds: { editing: 1 }, agents: 0 }];
+    await show(at(herd([bare({ startedAt: first * MIN, timeline: { working: [[first + 30, first + 60]], waiting: [], detail } })])), expand('c'));
+    const bars = qa('.rib[data-id="c"] .achart.full .bars > .bs > i.b').filter((b): b is HTMLElement => b instanceof HTMLElement);
+    expect(bars).toHaveLength(56);
+    expect(bars[2]?.style.height).toBe('100%');
+    expect(bars[4]?.style.height).toBe('17%');
+    expect(qa('.rib[data-id="c"] .achart.full .times span').map((e) => e.textContent)).toEqual([clock(first * MIN), '1 bar = 15 min', 'now']);
+  });
+
+  test('a 3-minute session draws 3 bars; an ended one shows its end time', async () => {
+    const first = minute(T) - 2;
+    await show(at(herd([bare({ startedAt: first * MIN, timeline: worked(first, first + 2) })])), expand('c'));
+    expect(qa('.rib[data-id="c"] .achart.full .bars > .bs')).toHaveLength(3);
+    await show(at(herd([bare({ startedAt: first * MIN, endedAt: (first + 1) * MIN, timeline: worked(first, first + 1) })]), { nowMs: T + 60 * MIN }), expand('c'));
+    expect(qa('.rib[data-id="c"] .achart.full .times span').map((e) => e.textContent)).toEqual([clock(first * MIN, T + 60 * MIN), '1 bar = 1 min', clock((first + 1) * MIN, T + 60 * MIN)]);
+  });
+
+  test('closed card: every session row shows the head-line chart where the quiet age was; the elapsed time is its only duration', async () => {
+    const quiet = { lastStepAt: T - 2 * 3_600_000 - 45 * MIN - 39_000 };
+    const noTasks = agent('n', { startedAt: start, timeline: worked(minute(start), minute(start) + 100), ...quiet });
+    await show(at(herd([card(quiet), noTasks])));
+    for (const id of ['c', 'n']) {
+      const chart = q(`.rib[data-id="${id}"] .l1 .achart.mini`);
+      expect(chart, id).not.toBeNull();
+      expect(chart?.previousElementSibling?.classList.contains('inl'), id).toBe(true);
+      expect(chart?.nextElementSibling?.classList.contains('el'), id).toBe(true);
+      expect(text(`.rib[data-id="${id}"] .l1 .inl`)).toBe('Edit: a.ts');
+      const head = q(`.rib[data-id="${id}"] .l1`)?.cloneNode(true);
+      if (!(head instanceof HTMLElement)) throw new Error('no head line');
+      for (const x of head.querySelectorAll('.el, .racts')) x.remove();
+      expect(head.textContent).not.toMatch(/\d+s\b/);
+      expect(qa(`.rib[data-id="${id}"] .l1 .el`)).toHaveLength(1);
+    }
+  });
+
+  test('the amber mark and the subagent dots stay on the head-line and the expanded chart', async () => {
+    const first = minute(start);
+    const timeline = { working: [[first, first + 100]] as const, waiting: [[minute(T) - 1, minute(T) - 1]] as const, detail: [...calls(first, first + 100), { minute: minute(T) - 3, kinds: { editing: 1 }, agents: 2 }] };
+    await show(at(herd([card({ timeline })])));
+    expect(q('.rib[data-id="c"] .l1 .achart.mini .ws')).not.toBeNull();
+    expect(qa('.rib[data-id="c"] .l1 .achart.mini .ad')).toHaveLength(2);
+    await show(expand('c'));
+    expect(q('.rib[data-id="c"] .achart.full .ws')).not.toBeNull();
+    expect(qa('.rib[data-id="c"] .achart.full .ad')).toHaveLength(2);
+  });
+
+  test('task rows draw the task chart from its tool calls, with its start and end times', async () => {
+    const first = minute(T) - 20;
+    const t = row('7', 'running', { startedAt: first * MIN });
+    const ended = row('6', 'review', { startedAt: first * MIN, endedAt: (first + 10) * MIN });
+    await show(at(herd([card({ taskList: [t, ended], timeline: worked(first, first + 20) })])), expand('c'));
+    expect(qa('.rib[data-id="c"] .trow[data-task="7"] .achart.task .bars > .bs')).toHaveLength(21);
+    expect(qa('.rib[data-id="c"] .trow[data-task="7"] .achart.task .times span').map((e) => e.textContent)).toEqual([clock(first * MIN), 'now']);
+    expect(qa('.rib[data-id="c"] .trow[data-task="6"] .achart.task .bars > .bs')).toHaveLength(11);
+    expect(qa('.rib[data-id="c"] .trow[data-task="6"] .achart.task .times span').map((e) => e.textContent)).toEqual([clock(first * MIN), clock((first + 10) * MIN)]);
+  });
+
+  test('the summary line sits right after the head line, above every chart and bar, closed and expanded', async () => {
+    const c = card({ task: 'Fix the login bug' });
+    for (const ui of [expand(), expand('c')]) {
+      await show(at(herd([c])), ui);
+      const summaryLine = q('.rib[data-id="c"] .task');
+      expect(q('.rib[data-id="c"] .l1')?.nextElementSibling).toBe(summaryLine);
+      const below = qa('.rib[data-id="c"] .achart, .rib[data-id="c"] .sbar').filter((x) => x.closest('.l1') === null);
+      expect(below.length).toBeGreaterThan(0);
+      for (const x of below) expect((summaryLine?.compareDocumentPosition(x) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
   });
 
   test('Subagents counts the running subagents of the session', async () => {
