@@ -16,8 +16,6 @@ export {
   sessionActivity,
   sessionSummary,
   stateBarCells,
-  TASK_STATE_LABEL,
-  TASK_STATE_ORDER,
   TASK_STATE_TONE,
   TASK_STATES,
   terminalBars,

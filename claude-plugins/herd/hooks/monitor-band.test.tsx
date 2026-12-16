@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { browserCommand, webHref } from './browser'
-import { GLYPH, PALETTE, TASK_STATE_TONE, type TaskState } from './lib/herd-view.js'
+import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, PALETTE, TASK_STATE_TONE, TASK_STATES, type TaskState } from './lib/herd-view.js'
 
 /** Any text that holds the wait hand, and the marker line: spaces and hands only. */
 const HAND = new RegExp(GLYPH.waitMark, 'u')
@@ -98,7 +98,7 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     on('session.id', () => ({ value: 'me' }))
     on('state.get', stateFrom({ snapshot: snapshot({ monitorUrl: URL_, question: 'Ship it?' }, { me: PAGE }) }))
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect((await ui.find({ type: 'Text', text: /waiting for you/ }))?.text).toBe('? waiting for you · Ship it?')
+    expect((await ui.find({ type: 'Text', text: /waiting for you/ }))?.text).toBe(`${AGENT_STATE_GLYPH['needs-you']} waiting for you · Ship it?`)
     await ui.unmount()
   })
 }
@@ -183,16 +183,18 @@ test('the opener failing shows a toast with the reason', async ($, on) => {
   await ui.unmount()
 })
 
-test('bandCells: one cell per task, blocked is waiting', () => {
-  expect(bandCells(SIX.map((state) => ({ state: state as TaskState })), false)).toEqual(['done', 'done', 'running', 'waiting', 'failed', 'pending'])
+const cell = (state: TaskState, waiting = false) => ({ state, waiting })
+
+test('bandCells: one cell per task, each in its own state; nothing waits without an open question or ask', () => {
+  expect(bandCells(SIX.map((state) => ({ state: state as TaskState })), false)).toEqual(SIX.map((state) => cell(state as TaskState)))
+  expect(bandCells([{ state: 'review' }, { state: 'fixing' }, { state: 'skipped' }], false)).toEqual([cell('review'), cell('fixing'), cell('skipped')])
 })
 
-test('bandCells: review and fixing are running; skipped stays skipped', () => {
-  expect(bandCells([{ state: 'review' }, { state: 'fixing' }, { state: 'skipped' }], false)).toEqual(['running', 'running', 'skipped'])
-})
-
-test('bandCells: waiting turns every running cell to waiting', () => {
-  expect(bandCells([{ state: 'done' }, { state: 'running' }, { state: 'fixing' }, { state: 'pending' }], true)).toEqual(['done', 'waiting', 'waiting', 'pending'])
+test('bandCells: an open question or ask makes every running, review, fixing and blocked task wait; the cell keeps its state', () => {
+  const states: TaskState[] = ['done', 'running', 'review', 'fixing', 'blocked', 'failed', 'pending', 'skipped']
+  expect(bandCells(states.map((state) => ({ state })), true)).toEqual([
+    cell('done'), cell('running', true), cell('review', true), cell('fixing', true), cell('blocked', true), cell('failed'), cell('pending'), cell('skipped'),
+  ])
 })
 
 test('bandCells: 20 tasks fold to 10 cells, worst state wins', () => {
@@ -204,22 +206,28 @@ test('bandCells: 20 tasks fold to 10 cells, worst state wins', () => {
   tasks[19] = { state: 'skipped' }
   const cells = bandCells(tasks, false)
   expect(cells).toHaveLength(10)
-  expect(cells).toEqual(['done', 'running', 'failed', 'waiting', 'done', 'done', 'done', 'done', 'done', 'done'])
+  expect(cells.map((c) => c.state)).toEqual(['done', 'running', 'failed', 'blocked', 'done', 'done', 'done', 'done', 'done', 'done'])
+})
+
+test('bandCells: a folded cell waits when any of its tasks waits', () => {
+  expect(bandCells([{ state: 'blocked' }, { state: 'running' }], true, 1)).toEqual([cell('blocked', true)])
+  expect(bandCells([{ state: 'failed' }, { state: 'review' }], true, 1)).toEqual([cell('failed', true)])
 })
 
 test('bandCells: a folded cell of done and skipped is done', () => {
-  expect(bandCells([{ state: 'skipped' }, { state: 'done' }], false, 1)).toEqual(['done'])
-  expect(bandCells([{ state: 'skipped' }, { state: 'pending' }], false, 1)).toEqual(['skipped'])
+  expect(bandCells([{ state: 'skipped' }, { state: 'done' }], false, 1)).toEqual([cell('done')])
+  expect(bandCells([{ state: 'skipped' }, { state: 'pending' }], false, 1)).toEqual([cell('skipped')])
 })
 
 for (const surface of ['terminal', 'vscode'] as const) {
   test(`${surface}: the band draws a colored cell per task and counts done and skipped`, async ($, on) => {
     on('session.id', () => ({ value: 'me' }))
-    const taskList = ['done', 'skipped', 'running', 'pending'].map(row)
-    on('state.get', stateFrom({ snapshot: snapshot({ taskList, tasks: { done: 0, total: 4 } }, { me: PAGE }) }))
+    const states = TASK_STATES
+    on('state.get', stateFrom({ snapshot: snapshot({ taskList: states.map(row), tasks: { done: 0, total: states.length } }, { me: PAGE }) }))
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect(await ui.find({ type: 'Text', text: '2/4 tasks' })).toBeTruthy()
-    expect(await colorsOf(ui, '■')).toEqual([tone('done'), tone('skipped'), tone('running'), tone('pending')])
+    expect(await ui.find({ type: 'Text', text: `2/${String(states.length)} tasks` })).toBeTruthy()
+    // Each cell is its task state's tone, as on the page and the sidebar: review amber, fixing orange, blocked red.
+    expect(await colorsOf(ui, '■')).toEqual(states.map(tone))
     expect(await ui.find({ type: 'Text', text: HAND })).toBeFalsy()
     await ui.unmount()
   })
@@ -234,13 +242,39 @@ test('without task states the band draws ten ■ cells: the done share in the do
   await ui.unmount()
 })
 
-test('the ✋ line shows only while a cell waits', async ($, on) => {
+test('a blocked task with an open question: a red cell with the ✋ over it', async ($, on) => {
   on('session.id', () => ({ value: 'me' }))
   const taskList = ['done', 'blocked', 'pending'].map(row)
-  on('state.get', stateFrom({ snapshot: snapshot({ taskList }, { me: PAGE }) }))
+  on('state.get', stateFrom({ snapshot: snapshot({ taskList, question: 'Ship it?' }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
   expect(await ui.find({ type: 'Text', text: HAND })).toBeTruthy()
-  expect(await colorsOf(ui, '■')).toContain(PALETTE.dark.review)
+  expect(await colorsOf(ui, '■')).toEqual([tone('done'), tone('blocked'), tone('pending')])
+  await ui.unmount()
+})
+
+test('a blocked task with no open question or ask: a red cell and no ✋', async ($, on) => {
+  on('session.id', () => ({ value: 'me' }))
+  on('state.get', stateFrom({ snapshot: snapshot({ taskList: ['done', 'blocked'].map(row) }, { me: PAGE }) }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await ui.findAll({ type: 'Text', text: HAND })).toHaveLength(0)
+  expect(await colorsOf(ui, '■')).toEqual([tone('done'), tone('blocked')])
+  await ui.unmount()
+})
+
+test('the band mark ◉ takes the session state tone: amber while it waits for you', async ($, on) => {
+  on('session.id', () => ({ value: 'me' }))
+  on('state.get', stateFrom({ snapshot: snapshot({ taskList: ['running'].map(row), question: 'Ship it?' }, { me: PAGE }) }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await colorsOf(ui, '◉')).toEqual([PALETTE.dark[AGENT_STATE_TONE['needs-you']]])
+  await ui.unmount()
+})
+
+test('the done count is plain text, as the pane and the sidebar draw it', async ($, on) => {
+  on('session.id', () => ({ value: 'me' }))
+  on('state.get', stateFrom({ snapshot: snapshot({ taskList: ['done', 'running'].map(row) }, { me: PAGE }) }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const count = await ui.findAll({ type: 'Text', text: '1/2 tasks' })
+  expect(count.map((t) => [t.props.color, t.props.dimColor])).toEqual([[undefined, undefined]])
   await ui.unmount()
 })
 
@@ -265,7 +299,7 @@ test('an open ask turns the running cell to waiting', async ($, on) => {
 test('vscode: a small ✋ sits over every waiting cell, in the cell\'s own column', async ($, on) => {
   on('session.id', () => ({ value: 'me' }))
   const taskList = ['done', 'blocked', 'pending', 'blocked'].map(row)
-  on('state.get', stateFrom({ snapshot: snapshot({ taskList }, { me: PAGE }) }))
+  on('state.get', stateFrom({ snapshot: snapshot({ taskList, question: 'Ship it?' }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
   // Each hand is its own caption-size Text inside the marker line.
   const hands = (await ui.findAll({ type: 'Text', text: GLYPH.waitMark })).filter((t) => t.text === GLYPH.waitMark)
@@ -281,7 +315,7 @@ test('vscode: a small ✋ sits over every waiting cell, in the cell\'s own colum
 test('terminal: one ✋ only, over the first waiting cell', async ($, on) => {
   on('session.id', () => ({ value: 'me' }))
   const taskList = ['done', 'blocked', 'pending', 'blocked'].map(row)
-  on('state.get', stateFrom({ snapshot: snapshot({ taskList }, { me: PAGE }) }))
+  on('state.get', stateFrom({ snapshot: snapshot({ taskList, question: 'Ship it?' }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect((await ui.findAll({ type: 'Text', text: GLYPH.waitMark })).filter((t) => t.text === GLYPH.waitMark)).toHaveLength(1)
   const line = (await ui.findAll({ type: 'Text', text: HAND_LINE })).filter((t) => t.props.size !== 'caption')
@@ -292,7 +326,7 @@ test('terminal: one ✋ only, over the first waiting cell', async ($, on) => {
 
 test('the marker line and the cells are monospace, so a space and a ■ are one width', async ($, on) => {
   on('session.id', () => ({ value: 'me' }))
-  on('state.get', stateFrom({ snapshot: snapshot({ taskList: ['done', 'blocked'].map(row) }, { me: PAGE }) }))
+  on('state.get', stateFrom({ snapshot: snapshot({ taskList: ['done', 'blocked'].map(row), question: 'Ship it?' }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
   const line = (await ui.findAll({ type: 'Text', text: HAND_LINE })).filter((t) => t.props.size !== 'caption')
   expect(line.map((t) => t.props.mono)).toEqual([true])
@@ -304,7 +338,8 @@ test('the marker line and the cells are monospace, so a space and a ■ are one 
 test('a hand goes away once its task stops waiting; the last one takes the line with it', async ($, on) => {
   on('session.id', () => ({ value: 'me' }))
   let states = ['blocked', 'pending', 'blocked']
-  on('state.get', (_: unknown, e: { key: string }) => stateFrom({ snapshot: snapshot({ taskList: states.map(row) }, { me: PAGE }) })(_, e))
+  let question: string | undefined = 'Ship it?'
+  on('state.get', (_: unknown, e: { key: string }) => stateFrom({ snapshot: snapshot({ taskList: states.map(row), ...(question === undefined ? {} : { question }) }, { me: PAGE }) })(_, e))
   const render = async () => {
     const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
     const line = ((await ui.findAll({ type: 'Text', text: HAND_LINE })).filter((t) => t.props.size !== 'caption')).map((t) => t.text)
@@ -312,9 +347,13 @@ test('a hand goes away once its task stops waiting; the last one takes the line 
     return line
   }
   expect(await render()).toEqual([`${GLYPH.waitMark} ${GLYPH.waitMark}`])
-  states = ['running', 'pending', 'blocked']
+  states = ['done', 'pending', 'blocked']
   expect(await render()).toEqual([`  ${GLYPH.waitMark}`])
-  states = ['running', 'pending', 'done']
+  states = ['done', 'pending', 'done']
+  expect(await render()).toEqual([])
+  // The question closes: a blocked task stays red, its hand goes.
+  states = ['blocked', 'pending']
+  question = undefined
   expect(await render()).toEqual([])
 })
 

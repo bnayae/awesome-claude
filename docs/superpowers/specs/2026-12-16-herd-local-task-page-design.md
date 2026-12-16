@@ -204,11 +204,11 @@ The same data looks the same on every Herd surface: the page, the sidebar, the b
 - **Palette:** the page palette (the claude.ai look), dark and light:
   - dark: ok `#4cc283`, run `#6ea2ff`, review `#e0b453`, fix `#f08a62`, block `#ff7a70`, wait `#8b97a6`;
   - light: ok `#1f8a4c`, run `#2f6fd6`, review `#8a5a00`, fix `#b4451f`, block `#b3261e`, wait `#7a8594`.
-- **Task states:** done ok, running run, review review, fixing fix, blocked block, failed block, pending wait, skipped wait. Labels: Done, Running, In review, Fixing, Blocked, Failed, Pending, Skipped. A band cell that waits for you uses review.
+- **Task states:** done ok, running run, review review, fixing fix, blocked block, failed block, pending wait, skipped wait. Labels: Done, Running, In review, Fixing, Blocked, Failed, Pending, Skipped. A band or pane cell keeps its own state tone on every surface (blocked is red); a task waits for you when the session has an open question or ask and the task is running, in review, fixing or blocked, and a ✋ marks it (*owner default, 2026-12-16*).
 - **Session states:** running run, near ok, needs-you review, quiet wait, idle wait, shipped ok, failed block. Amber (review) always means "needs you or under review".
 - **Chart:** bar 3 px, gap 1 px; task and group charts at most 24 bars; session chart at most 60 bars; bar sizes 1, 2, 5, 10, 15, 30 minutes. `activity-chart.ts` reads these from the tokens.
 - **Glyphs:** task cell `■`; wait marker `✋`, drawn at the surface's caption size where it has one, over each waiting task, and gone once the task stops waiting (owner, 2026-12-16).
-- **Pane:** a session row shows its activity chart (newest bars, from `sessionActivity` levels) where it showed the quiet age, as the sidebar does; band and pane task progress use the same cells as each other (*owner, 2026-12-16*).
+- **Pane:** a session row shows its activity chart (newest bars, from `sessionActivity` levels) where it showed the quiet age, as the sidebar does; band and pane task progress use the same cells as each other, drawn by one shared helper with the ✋ marker line (*owner, 2026-12-16*).
 - **Terminal limits:** where the terminal cannot draw a token as specified (one text size, two-column emoji), it may differ in the smallest way that keeps the meaning. Example: the band shows one ✋, over the first waiting task.
 - **Times:** a clock time is `HH:MM`, with the date (`Dec 15, 23:10`) when not today; a duration is `13m`, `2h 05m`. One fixture table of inputs and texts is run against the model formatter and against the page script's formatter.
 - **Per surface:**

@@ -82,7 +82,7 @@ export interface SessionSummary {
 }
 export declare function parseAgent(value: unknown): Agent | null
 export declare function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs: number): SessionSummary | null
-export declare function stateBarCells(s: SessionSummary, cells: number): { readonly filled: number; readonly empty: number }
+export declare function stateBarCells(s: { readonly done: number; readonly total: number }, cells: number): { readonly filled: number; readonly empty: number }
 export declare function kpiLine(s: SessionSummary, nowMs: number): string
 /** A session's activity chart: one level per bar (0 to 1, tool calls), oldest first. */
 export interface ActivityLevels {
@@ -106,10 +106,8 @@ export type Tone = 'ok' | 'run' | 'review' | 'fix' | 'block' | 'wait'
 export type Palette = Readonly<Record<Tone, string>>
 export declare const PALETTE: { readonly dark: Palette; readonly light: Palette }
 export declare const TASK_STATE_TONE: Readonly<Record<TaskState, Tone>>
-export declare const TASK_STATE_LABEL: Readonly<Record<TaskState, string>>
 export declare const AGENT_STATE_TONE: Readonly<Record<AgentState, Tone>>
 export declare const GLYPH: { readonly cell: '■'; readonly waitMark: '✋' }
-export declare const TASK_STATE_ORDER: readonly TaskState[]
 export declare const AGENT_STATE_GLYPH: Readonly<Record<AgentState, string>>
 export declare const ON_TONE: { readonly dark: string; readonly light: string }
 export declare const INK: { readonly nowStep: string; readonly nowLine: string; readonly badgeLabel: string; readonly badgeCount: string; readonly onBadge: string }

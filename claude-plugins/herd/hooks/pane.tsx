@@ -8,8 +8,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { HerdModUi } from '../types'
-import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, headLineNow, INK, kpiLine, modView, ON_TONE, ORDERS, PALETTE, parseAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
-import { bandCells, cellColor, pageUrlOf } from './monitor-band'
+import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, headLineNow, INK, kpiLine, modView, ON_TONE, ORDERS, PALETTE, parseAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
+import { bandCells, pageUrlOf, taskCells } from './monitor-band'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
 import { installExtension, openEditorTab } from './vscode'
 
@@ -35,17 +35,14 @@ function parse(text: string): unknown {
   }
 }
 
-/** The session's agent and its subagents from the snapshot's state, as the model reads them. */
-function sessionAgents(text: string, sessionId: string): { readonly session: Agent; readonly subagents: readonly Agent[] } | null {
+/** Every agent in the snapshot's state, as the model reads them. */
+function snapshotAgents(text: string): readonly Agent[] {
   const json = parse(text)
-  if (!isRecord(json) || !isRecord(json['state']) || !isRecord(json['state']['agents'])) return null
-  const all = Object.values(json['state']['agents']).flatMap((v) => {
+  if (!isRecord(json) || !isRecord(json['state']) || !isRecord(json['state']['agents'])) return []
+  return Object.values(json['state']['agents']).flatMap((v) => {
     const a = parseAgent(v)
     return a === null ? [] : [a]
   })
-  const session = all.find((a) => a.id === sessionId && a.kind === 'session')
-  if (session === undefined) return null
-  return { session, subagents: all.filter((a) => a.kind === 'subagent' && a.sessionId === sessionId) }
 }
 
 const DETAILS_INDENT = 4
@@ -162,21 +159,25 @@ export function registerPane(on: On, options: PluginOptions): void {
       return <Text backgroundColor={a?.kind === 'letter' ? a.colour : '#aaaaaa'} color="#111111" bold>{` ${letter} `}</Text>
     }
 
+    // The snapshot's agents, read once per render: the details and the chart take the session from here.
+    const agents = snapshotAgents(snapshot)
+    const sessionOf = (r: ModRibbon): Agent | undefined => (r.agent.kind === 'session' ? agents.find((a) => a.id === r.agent.sessionId && a.kind === 'session') : undefined)
+
     const details = (r: ModRibbon) => {
-      const found = r.agent.kind === 'session' ? sessionAgents(snapshot, r.agent.sessionId) : null
-      const summary = found === null ? null : sessionSummary(found.session, found.subagents, now)
+      const session = sessionOf(r)
+      const subagents = session === undefined ? [] : agents.filter((a) => a.kind === 'subagent' && a.sessionId === session.sessionId)
+      const summary = session === undefined ? null : sessionSummary(session, subagents, now)
       const room = Math.max(0, e.props.bodyColumns - DETAILS_INDENT)
-      // One cell per task, coloured by state, as the band draws them.
-      const cells = summary === null || summary.total === 0 ? null : bandCells(found?.session.taskList ?? summary.tasks, r.state === 'needs-you', Math.min(STATE_CELLS, room))
-      const doneText = summary === null || cells === null ? '' : ` ${String(summary.done)}/${String(summary.total)}`
+      // The band's cells: one per task in its state tone, with the ✋ over each task that waits for you.
+      const cells = summary === null || summary.total === 0 ? null : bandCells(session?.taskList ?? summary.tasks, r.state === 'needs-you', Math.min(STATE_CELLS, room))
       const page = r.agent.kind === 'session' ? pageUrlOf(snapshot, r.agent.sessionId) : null
       return (
         <Box flexDirection="column" marginLeft={DETAILS_INDENT}>
           <Text dimColor>{`Where     ${r.agent.repo.name} ${r.agent.place.kind === 'worktree' ? '⎇ worktree' : '⑂ branch'} ${r.agent.place.name}`}</Text>
-          {cells !== null && (
-            <Box flexDirection="row">
-              {cells.map((c, i) => <Text key={String(i)} color={cellColor(c)}>{GLYPH.cell}</Text>)}
-              <Text color={stateColour(r.state)}>{doneText}</Text>
+          {summary !== null && cells !== null && (
+            <Box flexDirection="row" alignItems="flex-end">
+              {taskCells({ Box, Text }, cells, e.surface)}
+              <Text>{` ${String(summary.done)}/${String(summary.total)}`}</Text>
             </Box>
           )}
           {summary !== null && <Text dimColor>{kpiLine(summary, now)}</Text>}
@@ -191,9 +192,8 @@ export function registerPane(on: On, options: PluginOptions): void {
      * line. One block glyph per bar, one column each: the terminal has one text size. Tones come from the tokens.
      */
     const chart = (r: ModRibbon) => {
-      if (r.agent.kind !== 'session') return null
-      const session = parseAgent(r.agent)
-      const bars = session === null ? [] : terminalBars(sessionActivity(session, now), e.props.bodyColumns - HEAD_ROOM)
+      const session = sessionOf(r)
+      const bars = session === undefined ? [] : terminalBars(sessionActivity(session, now), e.props.bodyColumns - HEAD_ROOM)
       if (bars.length === 0) return null
       return (
         <Box flexDirection="row" flexShrink={0}>
@@ -261,7 +261,7 @@ export function registerPane(on: On, options: PluginOptions): void {
         {view.needsYou.length > 0 && (
           <Box flexDirection="column" borderStyle="round" borderColor={REVIEW} paddingX={1} marginTop={1}>
             {view.needsYou.map((r) => (
-              <Text color={REVIEW}>{`? ${r.agent.name} · ${r.agent.repo.name}: ${r.agent.question ?? 'Claude is waiting for you'}`}</Text>
+              <Text color={REVIEW}>{`${AGENT_STATE_GLYPH['needs-you']} ${r.agent.name} · ${r.agent.repo.name}: ${r.agent.question ?? 'Claude is waiting for you'}`}</Text>
             ))}
           </Box>
         )}

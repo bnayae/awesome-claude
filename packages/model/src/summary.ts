@@ -122,7 +122,7 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
 }
 
 /** Done tasks of the total, split over `cells` cells: `filled` done, `empty` the rest. The caller draws both as one glyph in two colours. */
-export function stateBarCells(s: SessionSummary, cells: number): { filled: number; empty: number } {
+export function stateBarCells(s: { readonly done: number; readonly total: number }, cells: number): { filled: number; empty: number } {
   const n = Math.max(0, Math.floor(cells));
   const filled = s.total === 0 ? 0 : Math.round((s.done / s.total) * n);
   return { filled, empty: n - filled };

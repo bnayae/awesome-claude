@@ -150,6 +150,27 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     await ui.unmount()
   })
 
+  test(`${surface}: an expanded waiting session draws the band's cells: state tones, mono, and the ✋ over waiting tasks`, async ($, on) => {
+    const taskList = ['done', 'running', 'blocked', 'pending'].map((state, i) => ({ id: String(i), state, since: 1, reviewRounds: 0 }))
+    on('state.get', stateFrom({
+      ui: { shape: 'ui-1', value: { order: 'needs', expanded: ['Wait'] } },
+      connection: { status: 'ok' },
+      snapshot: snapshot([agent('Wait', { question: 'Ship it?', waitingSince: Date.now(), taskList, timeline: { working: [], waiting: [] } })]),
+    }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const cells = await ui.findAll({ type: 'Text', text: GLYPH.cell })
+    expect(cells.map((t) => t.props.color)).toEqual(['done', 'running', 'blocked', 'pending'].map((st) => PALETTE.dark[TASK_STATE_TONE[st as 'done']]))
+    expect(cells.map((t) => t.props.mono)).toEqual([true, true, true, true])
+    // The terminal draws one hand, over the first waiting task; other surfaces one over each.
+    const hands = (await ui.findAll({ type: 'Text', text: GLYPH.waitMark })).filter((t) => t.text === GLYPH.waitMark)
+    expect(hands).toHaveLength(surface === 'terminal' ? 1 : 2)
+    // The done count is plain text, as on the band and the sidebar.
+    expect((await ui.findAll({ type: 'Text', text: ' 1/4' })).map((t) => [t.props.color, t.props.dimColor])).toEqual([[undefined, undefined]])
+    // The needs-you strip starts with the session state glyph.
+    expect(await ui.find({ type: 'Text', text: `${AGENT_STATE_GLYPH['needs-you']} Wait · api: Ship it?` })).toBeTruthy()
+    await ui.unmount()
+  })
+
   test(`${surface}: not connected shows the reason`, async ($, on) => {
     on('state.get', stateFrom({ connection: { status: 'down', reason: 'no service answers' } }))
     const ui = await $.ui.mount({ ...PANE, surface })

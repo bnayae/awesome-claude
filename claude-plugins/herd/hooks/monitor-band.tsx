@@ -5,10 +5,10 @@
 // drawn from its newest history entry. No page for this session, no row.
 // It draws from the snapshot the poll loop keeps (mod.tsx), so it needs no state of its own.
 import { atom, read } from 'claude-code'
-import type { On } from 'claude-code'
+import type { BoxProps, ElementConstructor, On, RenderElement, RenderSurface, TextProps } from 'claude-code'
 
 import { openInBrowser } from './browser'
-import { GLYPH, isFinished, PALETTE, TASK_STATE_TONE, TASK_STATES, type TaskState, type Tone } from './lib/herd-view.js'
+import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, isFinished, PALETTE, stateBarCells, TASK_STATE_TONE, TASK_STATES, type TaskState } from './lib/herd-view.js'
 
 const snapshotAtom = atom({ plugin: 'herd', key: 'snapshot' } as const, '')
 
@@ -110,52 +110,64 @@ export function monitorOf(snapshotText: string, sessionId: string, local: boolea
 /** The band draws at most this many cells. */
 const BAND_CELLS = 10
 
-export type BandCell = 'done' | 'running' | 'waiting' | 'failed' | 'skipped' | 'pending'
+/** One task cell: its task state, and whether the task waits for you (a ✋ sits over it). */
+export type BandCell = { readonly state: TaskState; readonly waiting: boolean }
 
-/** A cell takes its task state's tone; a cell that waits for you is review (amber). */
-const CELL_TONE: Readonly<Record<BandCell, Tone>> = {
-  done: TASK_STATE_TONE.done,
-  running: TASK_STATE_TONE.running,
-  waiting: 'review',
-  failed: TASK_STATE_TONE.failed,
-  skipped: TASK_STATE_TONE.skipped,
-  pending: TASK_STATE_TONE.pending,
-}
-/** The terminal has no theme signal, so the band uses the dark palette. */
-export const cellColor = (c: BandCell): string => PALETTE.dark[CELL_TONE[c]]
+/** A cell is its task state's tone, on every surface. The terminal has no theme signal, so the band and pane use the dark palette. */
+export const cellColor = (state: TaskState): string => PALETTE.dark[TASK_STATE_TONE[state]]
 /** Which state a cell shows when tasks share it: the higher rank wins. */
-const CELL_RANK: Readonly<Record<BandCell, number>> = { waiting: 6, failed: 5, running: 4, done: 3, skipped: 2, pending: 1 }
+const CELL_RANK: Readonly<Record<TaskState, number>> = { blocked: 8, failed: 7, fixing: 6, review: 5, running: 4, done: 3, skipped: 2, pending: 1 }
 
-function cellOf(state: TaskState, waiting: boolean): BandCell {
-  switch (state) {
-    case 'blocked': return 'waiting'
-    case 'running':
-    case 'review':
-    case 'fixing': return waiting ? 'waiting' : 'running'
-    case 'done':
-    case 'failed':
-    case 'skipped':
-    case 'pending': return state
-  }
-}
+/** The task states that wait for you while the session has an open question or ask. */
+const WAITS: readonly TaskState[] = ['running', 'review', 'fixing', 'blocked']
+/** A task waits for you when the session has an open question or ask and the task is running, in review, fixing or blocked. */
+const waitsForYou = (state: TaskState, sessionWaiting: boolean): boolean => sessionWaiting && WAITS.includes(state)
 
 /**
- * One cell per task, at most `max`: more tasks share cells in order, and the worst state wins
- * (waiting, failed, running, done, skipped, pending). `waiting`: the session has an open question or ask,
- * so every running, review or fixing task shows as waiting.
+ * One cell per task, at most `max`: more tasks share cells in order, the worst state wins (blocked, failed, fixing,
+ * review, running, done, skipped, pending), and a shared cell waits when any of its tasks waits.
+ * `sessionWaiting`: the session has an open question or ask.
  */
-export function bandCells(tasks: readonly { state: TaskState }[], waiting: boolean, max = BAND_CELLS): readonly BandCell[] {
-  const cells = tasks.map((t) => cellOf(t.state, waiting))
+export function bandCells(tasks: readonly { state: TaskState }[], sessionWaiting: boolean, max = BAND_CELLS): readonly BandCell[] {
+  const cells = tasks.map((t): BandCell => ({ state: t.state, waiting: waitsForYou(t.state, sessionWaiting) }))
   if (cells.length <= max) return cells
   return Array.from({ length: max }, (_, i) => {
     const group = cells.slice(Math.floor((i * cells.length) / max), Math.floor(((i + 1) * cells.length) / max))
-    return group.reduce((worst, c) => (CELL_RANK[c] > CELL_RANK[worst] ? c : worst))
+    const worst = group.reduce((w, c) => (CELL_RANK[c.state] > CELL_RANK[w.state] ? c : w))
+    return { state: worst.state, waiting: group.some((c) => c.waiting) }
   })
 }
 
-const OK = PALETTE.dark.ok
-const RUN = PALETTE.dark.run
-const REVIEW = PALETTE.dark.review
+/** The two elements the cell row is drawn with, as `$.ui.resolve(e)` hands them out. */
+export type CellElements = { readonly Box: ElementConstructor<BoxProps>; readonly Text: ElementConstructor<TextProps> }
+
+/**
+ * The task cells of the band and the pane: one ■ per cell in its state tone, and over it a marker line with a ✋ over each
+ * waiting cell, at caption size. The terminal has one text size and draws ✋ two columns wide, so it shows one hand, over
+ * the first waiting cell (spec 10, terminal limits). The marker line is built from the cells on every render, so a hand
+ * goes away once its task stops waiting.
+ */
+export function taskCells({ Box, Text }: CellElements, cells: readonly BandCell[], surface: RenderSurface): RenderElement {
+  const waitingAt = cells.flatMap((c, i) => (c.waiting ? [i] : []))
+  const hands = surface === 'terminal' ? waitingAt.slice(0, 1) : waitingAt
+  const lastHand = hands.at(-1)
+  return (
+    <Box flexDirection="column">
+      {lastHand !== undefined ? (
+        // Column i of this line is cell i: the spaces stay at body size and `mono` makes a space as wide as a ■.
+        <Text color={PALETTE.dark.review} mono>
+          {Array.from({ length: lastHand + 1 }, (_, i) => (hands.includes(i) ? <Text key={String(i)} size="caption">{GLYPH.waitMark}</Text> : ' '))}
+        </Text>
+      ) : null}
+      <Box flexDirection="row">
+        {cells.map((c, i) => <Text key={String(i)} color={cellColor(c.state)} mono>{GLYPH.cell}</Text>)}
+      </Box>
+    </Box>
+  )
+}
+
+/** The band's mark takes the session state tone: amber while it waits for you, ok when every task is finished, else run. */
+const markColor = (m: Monitor): string => PALETTE.dark[AGENT_STATE_TONE[m.waiting ? 'needs-you' : m.total > 0 && m.done === m.total ? 'near' : 'running']]
 
 export function registerMonitorBand(on: On): void {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -165,40 +177,23 @@ export function registerMonitorBand(on: On): void {
     const m = monitorOf(await read($, snapshotAtom), await $.session.id(), true)
     if (m === null) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
-    const all = m.total > 0 && m.done === m.total
     const cells = m.taskStates === undefined ? null : bandCells(m.taskStates.map((state) => ({ state })), m.waiting)
-    const fallbackFilled = m.total === 0 ? 0 : Math.round((m.done / m.total) * BAND_CELLS)
-    const waitingAt = cells?.flatMap((c, i) => (c === 'waiting' ? [i] : [])) ?? []
-    // The terminal has one text size and draws ✋ two columns wide, so it shows one hand, over the first waiting
-    // task (spec 10, terminal limits). Other surfaces show a small hand over every waiting task.
-    const hands = e.surface === 'terminal' ? waitingAt.slice(0, 1) : waitingAt
-    const lastHand = hands.at(-1)
+    const fallback = m.total === 0 ? null : stateBarCells({ done: m.done, total: m.total }, BAND_CELLS)
     return (
       <Box flexDirection="row" gap={1} alignItems="flex-end">
-        <Text color={all ? OK : RUN}>◉</Text>
+        <Text color={markColor(m)}>◉</Text>
         <Text bold>{m.total > 0 ? 'Task monitor' : 'Session monitor'}</Text>
         {cells !== null ? (
-          <Box flexDirection="column">
-            {lastHand !== undefined ? (
-              // Built from the current cells on every render, so a hand goes away once its task stops waiting.
-              // Column i of this line is cell i: the spaces stay at body size and `mono` makes a space as wide as a ■.
-              <Text color={cellColor('waiting')} mono>
-                {Array.from({ length: lastHand + 1 }, (_, i) => (hands.includes(i) ? <Text key={String(i)} size="caption">{GLYPH.waitMark}</Text> : ' '))}
-              </Text>
-            ) : null}
-            <Box flexDirection="row">
-              {cells.map((c, i) => <Text key={String(i)} color={cellColor(c)} mono>{GLYPH.cell}</Text>)}
-            </Box>
-          </Box>
-        ) : m.total > 0 ? (
+          taskCells({ Box, Text }, cells, e.surface)
+        ) : fallback !== null ? (
           <Box flexDirection="row">
-            <Text color={cellColor('done')}>{GLYPH.cell.repeat(fallbackFilled)}</Text>
-            <Text color={cellColor('pending')}>{GLYPH.cell.repeat(BAND_CELLS - fallbackFilled)}</Text>
+            <Text color={cellColor('done')}>{GLYPH.cell.repeat(fallback.filled)}</Text>
+            <Text color={cellColor('pending')}>{GLYPH.cell.repeat(fallback.empty)}</Text>
           </Box>
         ) : null}
-        {m.total > 0 ? <Text dimColor>{`${String(m.done)}/${String(m.total)} tasks`}</Text> : null}
+        {m.total > 0 ? <Text>{`${String(m.done)}/${String(m.total)} tasks`}</Text> : null}
         {m.total === 0 && m.step !== undefined ? <Text dimColor wrap="truncate-end">{m.step}</Text> : null}
-        {m.question !== undefined ? <Text color={REVIEW} wrap="truncate-end">{`? waiting for you · ${m.question}`}</Text> : null}
+        {m.question !== undefined ? <Text color={PALETTE.dark.review} wrap="truncate-end">{`${AGENT_STATE_GLYPH['needs-you']} waiting for you · ${m.question}`}</Text> : null}
         <Button key="open-monitor" plain onPress={() => openInBrowser($, m.url)}>
           <Text>Open monitor ↗</Text>
         </Button>

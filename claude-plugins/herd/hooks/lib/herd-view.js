@@ -104,17 +104,6 @@ var TASK_STATE_TONE = {
   pending: "wait",
   skipped: "wait"
 };
-var TASK_STATE_ORDER = ["done", "review", "fixing", "running", "blocked", "failed", "pending", "skipped"];
-var TASK_STATE_LABEL = {
-  done: "Done",
-  running: "Running",
-  review: "In review",
-  fixing: "Fixing",
-  blocked: "Blocked",
-  failed: "Failed",
-  pending: "Pending",
-  skipped: "Skipped"
-};
 var AGENT_STATE_TONE = {
   running: "run",
   near: "ok",
@@ -717,8 +706,6 @@ export {
   ORDERS,
   PALETTE,
   TASK_STATES,
-  TASK_STATE_LABEL,
-  TASK_STATE_ORDER,
   TASK_STATE_TONE,
   headLineNow,
   isFinished,
