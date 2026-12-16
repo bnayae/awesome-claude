@@ -208,6 +208,7 @@ describe('parseTaskItems', () => {
     expect(parseTaskItems([{ id: '' }])).toBeNull();
     expect(parseTaskItems([{ id: '1', status: 'nope' }])).toBeNull();
     expect(parseTaskItems([{ id: '1', title: 5 }])).toBeNull();
+    for (const status of ['constructor', '__proto__', 'toString']) expect(parseTaskItems([{ id: '1', status }])).toBeNull();
     expect(parseTaskItems({ id: '1' })).toBeNull();
   });
   it('cuts long text at 200', () => {

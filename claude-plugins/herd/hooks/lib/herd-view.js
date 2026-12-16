@@ -302,12 +302,12 @@ function splitSubject(subject) {
 var MAX_ITEMS = 100;
 var MAX_ID = 64;
 var MAX_TEXT = 200;
-var ITEM_STATUS = {
-  ...Object.fromEntries(TASK_STATES.map((state) => [state, state])),
-  deleted: "deleted",
-  in_progress: "running",
-  completed: "done"
-};
+var ITEM_STATUS = new Map([
+  ...TASK_STATES.map((state) => [state, state]),
+  ["deleted", "deleted"],
+  ["in_progress", "running"],
+  ["completed", "done"]
+]);
 function parseTaskItem(value) {
   if (!isRecord(value)) return null;
   const id = str(value, "id");
@@ -322,7 +322,7 @@ function parseTaskItem(value) {
   const note = text2(value, "note");
   if (title === null || group === null || note === null) return null;
   const word = value["status"];
-  const status = typeof word === "string" ? ITEM_STATUS[word] : void 0;
+  const status = typeof word === "string" ? ITEM_STATUS.get(word) : void 0;
   if (word !== void 0 && status === void 0) return null;
   return {
     id,

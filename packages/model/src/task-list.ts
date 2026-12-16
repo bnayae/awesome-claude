@@ -53,12 +53,12 @@ export function splitSubject(subject: string): { group?: string; title: string }
 const MAX_ITEMS = 100;
 const MAX_ID = 64;
 const MAX_TEXT = 200;
-const ITEM_STATUS: Readonly<Record<string, TaskState | 'deleted'>> = {
-  ...Object.fromEntries(TASK_STATES.map((state) => [state, state])),
-  deleted: 'deleted',
-  in_progress: 'running',
-  completed: 'done',
-};
+const ITEM_STATUS: ReadonlyMap<string, TaskState | 'deleted'> = new Map<string, TaskState | 'deleted'>([
+  ...TASK_STATES.map((state): [string, TaskState] => [state, state]),
+  ['deleted', 'deleted'],
+  ['in_progress', 'running'],
+  ['completed', 'done'],
+]);
 
 function parseTaskItem(value: unknown): TaskItem | null {
   if (!isRecord(value)) return null;
@@ -74,7 +74,7 @@ function parseTaskItem(value: unknown): TaskItem | null {
   const note = text(value, 'note');
   if (title === null || group === null || note === null) return null;
   const word = value['status'];
-  const status = typeof word === 'string' ? ITEM_STATUS[word] : undefined;
+  const status = typeof word === 'string' ? ITEM_STATUS.get(word) : undefined;
   if (word !== undefined && status === undefined) return null;
   return {
     id,
