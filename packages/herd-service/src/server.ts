@@ -8,6 +8,7 @@ import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-o
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { pageHostFor, pageTicket, pageUrl, SESSION_ID, type PageHost } from './page-access.js';
 import { createPageClients, pageMessage, pageSocketSession, servePage, type PageAccess } from './page-clients.js';
+import { buildShell, fallbackPolicy, fallbackShell, shellPolicy, type PageFonts } from './page-shell.js';
 import { freshLinks, loadMonitorLinks, saveMonitorLinks, type MonitorLinks } from './monitor-links-store.js';
 import { loadHistory, saveHistory } from './history-store.js';
 import { createPageRequests } from './page-requests.js';
@@ -38,6 +39,10 @@ export interface ServerOptions {
   readonly source?: (emit: (event: HookEvent) => void) => () => void;
   /** The monitor page script served at `/m/<sessionId>/app.js`. */
   readonly pageAsset?: () => string;
+  /** The task page template the shell at `/m/<sessionId>` is built from. Absent: a bare shell that loads the script. */
+  readonly pageTemplate?: () => string;
+  /** The fonts served at `/m/<sessionId>/fonts.css` and `/m/<sessionId>/fonts/<name>.woff2`. */
+  readonly pageFonts?: () => PageFonts;
   /** Where Chrome profiles are read and how Chrome is started (default: this machine). */
   readonly chrome?: ChromeEnv;
   /** Improves a cut prompt's task text. Absent: the excerpt stays. */
@@ -145,6 +150,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const answerKey = randomBytes(32).toString('hex');
   // Signs page tickets. New per start and never written to disk.
   const pageKey = randomBytes(32).toString('hex');
+  const pageTemplate = options.pageTemplate?.();
+  // Hashes the template's inline blocks now, before the service listens: a template without them stops the start.
+  if (pageTemplate !== undefined) shellPolicy(pageTemplate, 0);
+  const pageFonts: PageFonts = options.pageFonts?.() ?? { css: '', files: {} };
   const places = new Map<string, Place>();
   const resolve = (cwd: string): Place => {
     const known = places.get(cwd);
@@ -319,7 +328,21 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     openPage,
     setChromeProfile,
   });
-  const pageAccess = (): PageAccess => ({ port, pageKey, pageAsset: options.pageAsset ?? (() => '// no page bundle') });
+  const pageShell = (sessionId: string): string => {
+    if (pageTemplate === undefined) return fallbackShell(sessionId);
+    const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
+    if (session === undefined) return buildShell(pageTemplate, sessionId, 'Herd monitor', '');
+    const subtitle = [session.repo.name, session.place.name].filter((part) => part !== '').join(' · ');
+    return buildShell(pageTemplate, sessionId, session.name === '' ? 'Herd monitor' : session.name, subtitle);
+  };
+  const pageAccess = (): PageAccess => ({
+    port,
+    pageKey,
+    pageAsset: options.pageAsset ?? (() => '// no page bundle'),
+    shell: pageShell,
+    shellPolicy: pageTemplate === undefined ? fallbackPolicy(port) : shellPolicy(pageTemplate, port),
+    fonts: pageFonts,
+  });
   const isKnown = (sessionId: string): boolean => state.agents[sessionId] !== undefined || state.history.some((h) => h.id === sessionId);
   const update = (change: HerdState): void => {
     if (change === state) return;

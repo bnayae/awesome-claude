@@ -3,6 +3,8 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { execFileRunner, type Exec } from '@herd/claude-cli';
 import { gitRunner } from '@herd/git';
+import pageTemplate from 'monitor-template';
+import pageFonts from 'page-fonts';
 import sessionPageScript from 'session-page-bundle';
 import { herdHome } from './discovery.js';
 import { startFakeSource } from './fake-source.js';
@@ -46,6 +48,8 @@ async function main(): Promise<void> {
     helperCwd: helperReal,
     ...(process.env['HERD_SUMMARY'] === 'off' ? {} : { summarize: claudeSummarizer(claude, helperReal) }),
     pageAsset: () => sessionPageScript,
+    pageTemplate: () => pageTemplate,
+    pageFonts: () => pageFonts,
     log,
     onIdleStop: () => process.exit(0),
     ...(fake ? { source: (emit) => startFakeSource(emit, process.env['HERD_FAKE_ROOT']) } : {}),

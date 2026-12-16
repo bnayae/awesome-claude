@@ -9,12 +9,18 @@ import { ensureService } from './start.js';
 let home: string;
 let script: string;
 
-// The page script comes from a separate build (esbuild.mjs); these tests do not serve it.
+// The page script, template and fonts come from esbuild.mjs; these tests do not serve them.
+// The stub template still has the two inline blocks the service hashes at start.
+const PAGE_STUBS: Readonly<Record<string, esbuild.OnLoadResult>> = {
+  'session-page-bundle': { contents: '', loader: 'text' },
+  'monitor-template': { contents: '<style></style><script></script>', loader: 'text' },
+  'page-fonts': { contents: 'export default { css: "", files: {} };', loader: 'js' },
+};
 const pageStub: esbuild.Plugin = {
-  name: 'session-page-stub',
+  name: 'page-stubs',
   setup(build) {
-    build.onResolve({ filter: /^session-page-bundle$/ }, () => ({ path: 'session-page-bundle', namespace: 'page-stub' }));
-    build.onLoad({ filter: /.*/, namespace: 'page-stub' }, () => ({ contents: '', loader: 'text' }));
+    build.onResolve({ filter: /^(session-page-bundle|monitor-template|page-fonts)$/ }, (args) => ({ path: args.path, namespace: 'page-stub' }));
+    build.onLoad({ filter: /.*/, namespace: 'page-stub' }, (args) => PAGE_STUBS[args.path] ?? null);
   },
 };
 

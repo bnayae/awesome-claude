@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { parseClientMessage, parseServerMessage, PROTOCOL_VERSION, type ClientRole, type ServerMessage } from './protocol.js';
+import { buildShell, shellPolicy } from './page-shell.js';
 import { startServer, type ChromeEnv, type RunningServer } from './server.js';
 import type { Summarize } from './summarizer.js';
 import { loadSettings, saveSettings, SETTINGS_VERSION } from './settings-store.js';
@@ -1070,6 +1071,72 @@ describe('local session page (session monitor)', () => {
     expect(script.headers['content-type']).toBe('text/javascript; charset=utf-8');
     expect(script.body).toBe('console.log("page")');
     expect((await get(info, '/m/s1/app.css', { cookie: c })).status).toBe(404);
+  });
+
+  describe('with the task page template', () => {
+    const template = readFileSync(path.join(import.meta.dirname, '../../../claude-plugins/herd/skills/monitor/assets/monitor.html'), 'utf8');
+    const fontBytes = Uint8Array.from([0x77, 0x4f, 0x46, 0x32, 1, 2, 3]);
+    const pageFonts = { css: '@font-face { font-family: "IBM Plex Sans"; src: url("fonts/sans-400.woff2") format("woff2"); }', files: { 'sans-400.woff2': fontBytes } };
+    const startPage = async (): Promise<ServiceInfo> => {
+      // git says /r/api is the repo `api` on branch `main`.
+      const git = (args: readonly string[]): string | null => (args[0] === 'branch' ? 'main' : args.includes('--git-common-dir') ? '/r/api/.git' : '/r/api');
+      const info = await start({ pageTemplate: () => template, pageFonts: () => pageFonts, gitRun: git });
+      await hook(info, { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
+      return info;
+    };
+
+    test('the shell is the template, titled with the session, under the template policy', async () => {
+      const info = await startPage();
+      const ticket = await ticketOf(info, 's1');
+      const snap = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState };
+      const agent = snap.state.agents['s1'];
+      if (agent === undefined) throw new Error('no agent s1');
+      const shell = await get(info, '/m/s1', { cookie: cookie(ticket) });
+      expect(shell.status).toBe(200);
+      expect(shell.body).toBe(buildShell(template, 's1', agent.name, 'api · main'));
+      expect(shell.body).toContain('<script src="/m/s1/app.js"></script>');
+      expect(shell.body).not.toContain(ticket);
+      expect(shell.headers['content-security-policy']).toBe(shellPolicy(template, info.port));
+      expect(shell.headers['referrer-policy']).toBe('no-referrer');
+      expect(shell.headers['cache-control']).toBe('no-store');
+    });
+
+    test('an untracked session gets the title Herd monitor', async () => {
+      const info = await startPage();
+      // A cookie stays valid after its session leaves the service: here, pushed out of the history by 50 newer ones.
+      await hook(info, { session_id: 'ghost', cwd: '/r/api', hook_event_name: 'SessionStart' });
+      const ghost = cookie(await ticketOf(info, 'ghost'));
+      for (const id of ['ghost', ...Array.from({ length: 50 }, (_, i) => `n${String(i)}`)]) {
+        await hook(info, { session_id: id, cwd: '/r/api', hook_event_name: 'SessionStart' });
+        await hook(info, { session_id: id, cwd: '/r/api', hook_event_name: 'SessionEnd' });
+      }
+      const snap = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState };
+      expect(snap.state.agents['ghost']).toBeUndefined();
+      expect(snap.state.history.some((h) => h.id === 'ghost')).toBe(false);
+      const shell = await get(info, '/m/ghost', { cookie: ghost });
+      expect(shell.status).toBe(200);
+      expect(shell.body).toBe(buildShell(template, 'ghost', 'Herd monitor', ''));
+    });
+
+    test('fonts.css and the font files need the cookie; an unknown font is 404', async () => {
+      const info = await startPage();
+      const c = cookie(await ticketOf(info, 's1'));
+      const css = await get(info, '/m/s1/fonts.css', { cookie: c });
+      expect(css.status).toBe(200);
+      expect(css.headers['content-type']).toBe('text/css; charset=utf-8');
+      expect(css.headers['cache-control']).toBe('no-store');
+      expect(css.body).toBe(pageFonts.css);
+      const font = await fetch(`http://127.0.0.1:${String(info.port)}/m/s1/fonts/sans-400.woff2`, { headers: { cookie: c } });
+      expect(font.status).toBe(200);
+      expect(font.headers.get('content-type')).toBe('font/woff2');
+      expect(new Uint8Array(await font.arrayBuffer())).toEqual(fontBytes);
+      expect((await get(info, '/m/s1/fonts.css')).status).toBe(403);
+      expect((await get(info, '/m/s1/fonts/sans-400.woff2')).status).toBe(403);
+      expect((await get(info, '/m/s1/fonts/mono-400.woff2', { cookie: c })).status).toBe(404);
+      expect((await get(info, '/m/s1/fonts/Bad.woff2', { cookie: c })).status).toBe(404);
+      expect((await get(info, '/m/s1/fonts/toString', { cookie: c })).status).toBe(404);
+      expect((await get(info, '/m/s1/fonts/constructor.woff2', { cookie: c })).status).toBe(404);
+    });
   });
 
   test('the default page script is a stub', async () => {
