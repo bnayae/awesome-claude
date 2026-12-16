@@ -508,3 +508,12 @@ Added on 2026-12-16 at the owner's request. Spec section 10.
 ### Task 20: Band: a small wait marker over its task
 
 Added on 2026-12-16 at the owner's request. Brief: `.superpowers/sdd/2026-12-16-herd-local-task-page/task-20-brief.md`. The `▾` glyph and the waiting colour come from Task 19's tokens if Task 19 has landed; else use the literal and Task 19 moves it.
+
+### Task 21: Band and pane: activity from tool calls, chart in the pane (after Task 18)
+
+Added on 2026-12-16 at the owner's request ("yes, minutes only, and chart in the pane"). Spec sections 7b and 10.
+
+- The pane's session row shows an activity chart where the quiet age was. Its levels come from `sessionActivity` (tool calls), the newest bars that fit, and it uses the design tokens. The terminal draws bars with block glyphs (`▁▂▃▄▅▆▇█`), one column per bar: this is a terminal limit.
+- The band and pane stop using the old share-of-worked-minutes bars from `sessionSummary`. If nothing else uses them afterwards, remove them, with a CHANGELOG Breaking entry.
+- Tests: a pane row with 6 calls in one minute and 1 call in another draws the first bar taller. A quiet row shows no `\d+s` text. The chart's colours come from the tokens.
+- Run `pnpm check` and `pnpm check:mod`. Commit `feat(herd-plugin): pane and band activity from tool calls`.
