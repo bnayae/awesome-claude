@@ -61,10 +61,10 @@ test('client message keeps only ask-answer: page-request, open-page and set-chro
 
 const chrome = { profiles: [{ dir: 'Default', name: 'Work', email: 'w@x.io' }, { dir: 'Profile 1', name: 'Home' }], defaultProfile: 'Default' };
 
-test('page message keeps a valid chrome field and drops a bad one', () => {
-  expect(parsePageServerMessage({ ...page, chrome })).toEqual({ ...page, chrome });
+test('a page message has no chrome field: an old service that sends one still parses, without it', () => {
+  expect(parsePageServerMessage({ ...page, chrome })).toEqual(page);
   expect(parsePageServerMessage({ ...page, chrome: { profiles: 'x' } })).toEqual(page);
-  expect('chrome' in (parsePageServerMessage(page) ?? {})).toBe(false);
+  expect('chrome' in (parsePageServerMessage({ ...page, chrome }) ?? {})).toBe(false);
 });
 
 test('parseChromeInfo checks profiles and drops a default that is not listed', () => {

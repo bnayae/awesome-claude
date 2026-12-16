@@ -283,12 +283,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
   /** The last read, read once if nothing has read it yet. Polls (`GET /snapshot`) use this. */
   const cachedChrome = (): ChromeInfo => (chromeRead ? chrome : refreshChrome());
-  /** Sends the new Chrome default to every client and page; `update` would skip it, the herd state did not change. */
+  /** Sends the new Chrome default to every client; `update` would skip it, the herd state did not change. Pages have no picker. */
   const announceChrome = (next: ChromeInfo = chromeOpener.info()): void => {
     chrome = next;
     chromeRead = true;
     broadcast({ type: 'state', state, pages: pagesOf(state), chrome });
-    pages.push();
   };
   /** Never rejects: an unexpected throw is logged and answered with ok false. */
   const openPage = (sessionId: string, choice: OpenChoice): Promise<OpenPageResult> =>
@@ -307,7 +306,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (chromeOpener.setDefault(profile)) announceChrome();
   };
   const pages = createPageClients({
-    message: (sessionId) => pageMessage(state, sessionId, now(), chrome),
+    message: (sessionId) => pageMessage(state, sessionId, now()),
     askAnswer: (sessionId, askId, raw) => {
       const held = asks.get(sessionId);
       const ask = state.agents[sessionId]?.ask;
@@ -376,11 +375,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   /** The number of each session's newest prompt. A summary applies only while its number is the newest. */
   const newestPrompt = new Map<string, number>();
   let promptCount = 0;
+  /** Aborted on stop: a running summary helper is killed with the service. */
+  const summaries = new AbortController();
   const summarizePrompt = async (sessionId: string, number: number, prompt: string): Promise<void> => {
     const summarize = options.summarize;
     if (summarize === undefined) return;
     try {
-      const summary = await summarize(prompt);
+      const summary = await summarize(prompt, summaries.signal);
       if (summary instanceof Error) {
         log(`prompt summary failed: ${summary.message}`);
         return;
@@ -803,6 +804,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearInterval(pollTimer);
       clearInterval(idleTimer);
       stopSource?.();
+      summaries.abort();
       for (const { finish } of pending.values()) finish(undefined);
       for (const { finish } of [...asks.values()]) finish({ error: 'herd unavailable' });
       for (const ws of clients.keys()) ws.terminate();

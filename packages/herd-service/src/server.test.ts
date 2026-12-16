@@ -1264,6 +1264,8 @@ describe('local session page (session monitor)', () => {
     await hook(info, { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'pwd' } });
     await page.next((m) => m.session?.currentStep === 'Bash: pwd');
     expect(page.texts.every((t) => parsePageServerMessage(JSON.parse(t)) !== null)).toBe(true);
+    // The page has no Chrome picker: its messages carry no Chrome profiles.
+    expect(page.texts.filter((t) => t.includes('"chrome"'))).toEqual([]);
     expect(chromeRuns).toEqual([]);
     const snap = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState; chrome?: { defaultProfile?: string } };
     expect(snap.state.agents['s1']).not.toHaveProperty('pageRequestedAt');
@@ -1432,7 +1434,8 @@ describe('hook reply', () => {
 
 describe('prompt summary', () => {
   const LONG = 'one\ntwo\nthree\nfour';
-  const hookEvent = (sessionId: string, prompt: string, extra: Partial<HookEvent> = {}): HookEvent => ({ event: 'UserPromptSubmit', sessionId, cwd: '/r/api', prompt, ...extra }) as HookEvent;
+  type PromptEvent = Extract<HookEvent, { event: 'UserPromptSubmit' }>;
+  const hookEvent = (sessionId: string, prompt: string, extra: { readonly agentId?: string } = {}): PromptEvent => ({ event: 'UserPromptSubmit', sessionId, cwd: '/r/api', prompt, ...extra });
   /** The first snapshot a new view client gets. */
   async function snapshot(info: ServiceInfo): Promise<HerdState> {
     const { message } = waitFor(info, 'view', (m) => m.type === 'snapshot');
@@ -1464,6 +1467,20 @@ describe('prompt summary', () => {
     fake.settle(0, 'Fix login bug');
     await later();
     expect(taskOf(await snapshot(info), 's1')).toBe('Fix login bug');
+  });
+
+  test('stopping the service aborts every running summary', async () => {
+    const signals: AbortSignal[] = [];
+    await start({ summarize: (_prompt, signal) => {
+      if (signal !== undefined) signals.push(signal);
+      return new Promise(() => undefined);
+    } });
+    server?.emit(hookEvent('s1', LONG));
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+    await server?.stop();
+    server = undefined;
+    expect(signals[0]?.aborted).toBe(true);
   });
 
   test('a short prompt is not summarized', async () => {

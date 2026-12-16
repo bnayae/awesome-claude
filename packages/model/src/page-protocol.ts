@@ -1,6 +1,5 @@
 import type { Agent } from './agent.js';
 import type { Ask } from './ask.js';
-import { parseChromeInfo, type ChromeInfo } from './chrome-profile.js';
 import { isRecord, num, str, type JsonRecord } from './guards.js';
 
 /** What the service pushes to a monitor page. */
@@ -13,8 +12,6 @@ export type PageServerMessage = {
   readonly nowMs: number;
   /** The session's process is alive (the `claude agents` poll sees it). */
   readonly live: boolean;
-  /** Chrome profiles for the "open the claude.ai page" picker. An older service leaves it out. */
-  readonly chrome?: ChromeInfo;
 };
 
 /** The service checks `answer` with `parseAskAnswer` against its own spec. */
@@ -37,8 +34,7 @@ export function parsePageServerMessage(json: unknown): PageServerMessage | null 
   if (session !== null && !isAgent(session)) return null;
   if (!Array.isArray(subagents) || !subagents.every(isAgent)) return null;
   if (ask !== null && !isAsk(ask)) return null;
-  const chrome = parseChromeInfo(json['chrome']);
-  return { type: 'page', session, subagents, ask, nowMs, live: json['live'] === true, ...(chrome === undefined ? {} : { chrome }) };
+  return { type: 'page', session, subagents, ask, nowMs, live: json['live'] === true };
 }
 
 export function parsePageClientMessage(json: unknown): PageClientMessage | null {

@@ -4359,8 +4359,16 @@ function applyTaskItems(state, sessionId, items, now) {
   if (needsTitle) return "resend";
   return put(state, withTaskChange(agent, { kind: "items", items }, now));
 }
+function cutAtWord(text2, max) {
+  if (text2.length <= max) return text2;
+  let room = text2.slice(0, max - 1);
+  if (/[\uD800-\uDBFF]$/.test(room)) room = room.slice(0, -1);
+  const boundary = Math.max(room.lastIndexOf(" "), room.lastIndexOf("\n"));
+  const kept = (boundary > 0 ? room.slice(0, boundary) : room).trimEnd();
+  return `${kept}\u2026`;
+}
 function applyTaskSummary(state, sessionId, text2) {
-  const task = text2.split("\n").map((line) => line.trim()).filter((line) => line !== "").slice(0, 2).join("\n").slice(0, SUMMARY_MAX);
+  const task = cutAtWord(text2.split("\n").map((line) => line.trim()).filter((line) => line !== "").slice(0, 2).join("\n"), SUMMARY_MAX);
   if (task === "") return state;
   const running = state.agents[sessionId];
   if (running !== void 0) return running.kind === "session" ? put(state, { ...running, task }) : state;
@@ -4706,12 +4714,6 @@ function parseAskAnswer(json, spec) {
   }
 }
 
-// ../model/src/chrome-profile.ts
-var CHROME_NOT_FOUND = "Chrome not found";
-function chromeInfo(profiles, defaultProfile) {
-  return defaultProfile !== void 0 && profiles.some((p) => p.dir === defaultProfile) ? { profiles, defaultProfile } : { profiles };
-}
-
 // ../model/src/page-protocol.ts
 function parsePageClientMessage(json) {
   if (!isRecord(json)) return null;
@@ -4750,6 +4752,12 @@ var RATES = [
 // ../model/src/activity-chart.ts
 var TASK_MAX_BARS = CHART.taskBars;
 var SESSION_MAX_BARS = CHART.sessionBars;
+
+// ../model/src/chrome-profile.ts
+var CHROME_NOT_FOUND = "Chrome not found";
+function chromeInfo(profiles, defaultProfile) {
+  return defaultProfile !== void 0 && profiles.some((p) => p.dir === defaultProfile) ? { profiles, defaultProfile } : { profiles };
+}
 
 // ../claude-cli/src/run.ts
 var import_node_child_process = require("node:child_process");
@@ -4886,7 +4894,7 @@ var page_fonts_default = {
 };
 
 // ../webview-session-page/dist/session-page.js
-var session_page_default = '(function(){var e={quietAfterMs:25e3,nearDoneRatio:.75};function t(t,n,r=e,i=!1){if(t.endedAt!==void 0)return t.failReason===void 0?i&&t.closedAt===void 0?`idle`:`shipped`:`failed`;if(t.question!==void 0)return`needs-you`;if(n-t.lastStepAt>=r.quietAfterMs)return`quiet`;let a=t.tasks;return a!==void 0&&a.total>0&&a.done/a.total>=r.nearDoneRatio?`near`:`running`}function n(e){return typeof e==`object`&&!!e&&!Array.isArray(e)}function r(e,t){let n=e[t];return typeof n==`string`?n:void 0}function i(e,t){let n=e[t];return typeof n==`number`&&Number.isFinite(n)?n:void 0}var a={running:`Running`,near:`Near done`,"needs-you":`Needs you`,quiet:`Quiet`,idle:`Idle`,shipped:`Shipped`,failed:`Failed`},o={barPx:3,gapPx:1,idlePx:2,minBarPx:3,taskBars:24,sessionBars:60,sizeStepsMin:[1,2,5,10,15,30]};`${JSON.stringify([`Jan`,`Feb`,`Mar`,`Apr`,`May`,`Jun`,`Jul`,`Aug`,`Sep`,`Oct`,`Nov`,`Dec`])}`;var s=(e,t,n)=>new Date(2026,11,e,t,n).getTime();s(16,11,27),s(16,12,32),s(16,0,5),s(16,23,59),s(15,23,10),s(16,12,32),s(2,9,4),s(16,12,32);var c=[`reading`,`editing`,`commands`,`delegating`,`web`,`other`],l=6e4,u=o.sizeStepsMin,d=e=>Math.floor(e/l);function f(e,t){let n=Math.ceil(e/l);return u.find(e=>Math.ceil(n/e)<=t)??30}var p=[`done`,`skipped`,`running`,`review`,`fixing`,`blocked`,`failed`,`pending`],m=` \xB7 `;function h(e){let t=e.indexOf(m);return t<=0||t+3>=e.length?{title:e}:{group:e.slice(0,t),title:e.slice(t+3)}}new Map([...p.map(e=>[e,e]),[`deleted`,`deleted`],[`in_progress`,`running`],[`completed`,`done`]]);function g(e){if(!n(e))return null;let t=r(e,`dir`),i=r(e,`name`),a=e.email;return t===void 0||i===void 0||a!==void 0&&typeof a!=`string`?null:a===void 0?{dir:t,name:i}:{dir:t,name:i,email:a}}function _(e,t){return t!==void 0&&e.some(e=>e.dir===t)?{profiles:e,defaultProfile:t}:{profiles:e}}function v(e){if(!n(e))return;let t=e.profiles;if(!Array.isArray(t))return;let i=[];for(let e of t){let t=g(e);if(t===null)return;i.push(t)}return _(i,r(e,`defaultProfile`))}function y(e){return n(e)&&r(e,`id`)!==void 0&&r(e,`sessionId`)!==void 0&&(e.kind===`session`||e.kind===`subagent`)}function b(e){return n(e)&&r(e,`id`)!==void 0&&n(e.spec)}function ee(e){if(!n(e)||e.type!==`page`)return null;let{session:t,subagents:r,ask:a}=e,o=i(e,`nowMs`);if(o===void 0||t!==null&&!y(t)||!Array.isArray(r)||!r.every(y)||a!==null&&!b(a))return null;let s=v(e.chrome);return{type:`page`,session:t,subagents:r,ask:a,nowMs:o,live:e.live===!0,...s===void 0?{}:{chrome:s}}}var x=(e,t)=>(3*e+t)/4/1e6;x(4,20),x(5,25),x(3,15),x(2,10),x(1,5),x(.1,.5);function te(e){return e.filter(([e,t])=>e<=t).sort((e,t)=>e[0]-t[0]).reduce((e,t)=>{let n=e[e.length-1];return n!==void 0&&t[0]<=n[1]+1?[...e.slice(0,-1),[n[0],Math.max(n[1],t[1])]]:[...e,t]},[])}function S(e,t){if(e.startedAt!==void 0){let n=d(e.startedAt);return[n,Math.max(n,e.endedAt===void 0?t:d(e.endedAt))]}let n=te(e.work??[]),r=n[0],i=n[n.length-1];return r===void 0||i===void 0?void 0:[r[0],i[1]]}var C=o.taskBars,w=o.sessionBars;function T(e){return Math.max(1,c.reduce((t,n)=>t+(e.kinds[n]??0),0))}function E(e,[t,n],r,i){let a=f((n-t+1)*l,r),o=Math.ceil((n-t+1)/a),s=Math.max(0,o-r),c=t+s*a,u=Array(o-s).fill(0);for(let t of e){if(t.minute<c||t.minute>n)continue;let e=Math.floor((t.minute-c)/a);u[e]=(u[e]??0)+T(t)}let d=Math.max(0,...u);if(d!==0)return{bars:u.map(e=>e===0?0:Math.max(.01,Math.round(e/d*100)/100)),barMinutes:a,fromMs:c*l,...i===void 0?{}:{toMs:i}}}var D=(e,t)=>d(e.endedAt??t);function O(e,t){if(e.startedAt!==void 0)return e.endedAt??t}function k(e,t,n){let r=S(e,D(t,n));if(r!==void 0)return E(t.timeline?.detail??[],r,C,O(e,t.endedAt))}function A(e,t,n){let r=D(t,n),i=e.flatMap(e=>{let t=S(e,r);return t===void 0?[]:[{task:e,span:t}]});if(i.length===0)return;let a=[Math.min(...i.map(({span:[e]})=>e)),Math.max(...i.map(({span:[,e]})=>e))],o=i.flatMap(({task:e})=>{let n=O(e,t.endedAt);return n===void 0?[]:[n]}),s=o.length===i.length?Math.max(...o):void 0;return E(t.timeline?.detail??[],a,C,s)}function ne(e,t){let n=e.timeline?.detail;if(n===void 0)return;let r=d(e.startedAt);return E(n,[r,Math.max(r,D(e,t))],w,e.endedAt)}var re=`Tasks`,j=`Approve`,M=`Reject`,N=`Or reject with a reason`;function P(e){if(e===void 0)return{};let{bars:t,barMinutes:n,fromMs:r,toMs:i}=e;return{activity:{bars:t,barMinutes:n,from:new Date(r).toISOString(),...i===void 0?{}:{to:new Date(i).toISOString()}}}}var F=e=>h(e.subject??`Task ${e.id}`).group??re;function I(e,t){return e===null?[]:(e.taskList??[]).map((n,r)=>{let{title:i}=h(n.subject??`Task ${n.id}`);return{id:n.id,title:i,group:F(n),status:n.state,note:n.note??``,order:r,updatedAt:new Date(n.since).toISOString(),...P(k(n,e,t)),...R(n,e.endedAt)}})}var L=e=>new Date(e).toISOString();function R(e,t){if(e.startedAt===void 0)return{};let n=O(e,t);return{startedAt:L(e.startedAt),...n===void 0?{}:{endedAt:L(n)}}}function z(e,t){let n=e.flatMap(e=>e.startedAt===void 0?[]:[{start:e.startedAt,end:O(e,t)}]);if(n.length===0)return{};let r=n.flatMap(({end:e})=>e===void 0?[]:[e]);return{startedAt:L(Math.min(...n.map(({start:e})=>e))),...r.length===n.length?{endedAt:L(Math.max(...r))}:{}}}function B(e,t){let n=new Map;for(let t of e.taskList??[])n.set(F(t),[...n.get(F(t))??[],t]);return[...n].flatMap(([n,r])=>{let i=P(A(r,e,t)),a=z(r,e.endedAt);return`activity`in i||a.startedAt!==void 0?[{name:n,...i,...a}]:[]})}function V(e){let t=e.ask;if(t===null){let t=e.session?.question;return t===void 0?{open:!1}:{open:!0,question:t,answerOn:`chat`}}let n=t.spec,r={open:!0,question:n.question,...n.detail===void 0?{}:{detail:n.detail}};switch(n.kind){case`choice`:return{...r,options:n.options.map(e=>({label:e})),reply:!1};case`approval`:return{...r,options:[{label:j},{label:M}],replyLabel:N,...n.link===void 0?{}:{link:n.link}};case`text`:return r}}function H(e){let n=e.session;if(n===null)return{title:``,subtitle:`This session is no longer tracked.`};let r=t(n,e.nowMs,void 0,e.live),i=`${n.repo.name} \xB7 ${n.place.name} \xB7 ${a[r]}`,o=B(n,e.nowMs);return{title:n.name,subtitle:i,...n.task===void 0||n.task===``?{}:{summary:n.task},...P(ne(n,e.nowMs)),...o.length===0?{}:{groups:o}}}function U(e,t){if(t.trim()===``||t.length>4e3)return null;switch(e.kind){case`choice`:{let n=e.options.find(e=>e===t||e.trim()===t.trim());return n===void 0?null:{kind:`choice`,choice:n}}case`approval`:return t===j?{kind:`approval`,decision:`approve`}:{kind:`approval`,decision:`reject`,reason:t===M?``:t};case`text`:return{kind:`text`,text:t}}}var W=class extends Error{code;constructor(e){super(e),this.name=`DbError`,this.code=e}},G=`Herd restarted or stopped. Open the monitor again from Herd.`;function K(e){return{use:t=>Promise.resolve(t===`db`?e:void 0)}}var q=class{snapshot;listeners=new Set;last;constructor(e){this.snapshot=e}get current(){return this.last?.value}set(e){let t=JSON.stringify(e);if(this.last?.key!==t){this.last={key:t,value:e};for(let t of[...this.listeners])t.next(this.snapshot(e))}}fail(e){this.last=void 0;for(let t of[...this.listeners])t.error?.(e)}add(e,t){return this.listeners.add(e),t===void 0?this.last!==void 0&&e.next(this.snapshot(this.last.value)):e.error?.(t),()=>{this.listeners.delete(e)}}},J=e=>({exists:!0,data:()=>e}),Y=e=>({docs:e.map(e=>({data:()=>e}))}),ie={onSnapshot:e=>(e({exists:!1,data:()=>({})}),()=>void 0)},ae={orderBy:()=>({onSnapshot:e=>(e({docs:[]}),()=>void 0)})};function oe(e){let t=new q(Y),n=new q(J),r=new q(J),i=null,a;function o(e){a?.code!==e&&(a=new W(e),t.fail(a))}function s(t){let n=i?.ask??null;if(n===null)return Promise.reject(new W(`no-ask`));let r=t.answer===void 0?null:U(n.spec,t.answer);return r===null?Promise.reject(new W(`bad-answer`)):e.send({type:`ask-answer`,askId:n.id,answer:r})?Promise.resolve():Promise.reject(new W(`herd-offline`))}let c={onSnapshot:(e,t)=>n.add({next:e,error:t},void 0),update:s},l={onSnapshot:(e,t)=>r.add({next:e,error:t},void 0)},u={orderBy:()=>({onSnapshot:(e,n)=>t.add({next:e,error:n},a)})};function d(e){return e===`asks/current`?c:e===`meta/page`?l:ie}function f(e){return e===`tasks`?u:ae}return{db:{doc:d,collection:f},receive(e){i=e,n.set(V(e)),r.set(H(e)),e.session===null?o(`herd-untracked`):(a=void 0,t.set(I(e.session,e.nowMs)))},offline(){o(`herd-offline`),r.set({...r.current??{title:``},subtitle:G})}}}var se=1e3,ce=1e4,X=null,Z=null,Q=oe({send(e){return X?.readyState===WebSocket.OPEN&&(X.send(JSON.stringify(e)),!0)}});window.claude=K(Q.db);function le(e){if(typeof e.data!=`string`)return;let t;try{t=JSON.parse(e.data)}catch{return}let n=ee(t);n!==null&&Q.receive(n)}function $(){let e=new WebSocket(`ws://${location.host}${location.pathname}/ws`);X=e,e.addEventListener(`open`,()=>{Z=null}),e.addEventListener(`message`,le),e.addEventListener(`close`,()=>{let e=Date.now();Z??=e,e-Z>=ce&&Q.offline(),setTimeout($,se)})}$()})();';
+var session_page_default = '(function(){var e={quietAfterMs:25e3,nearDoneRatio:.75};function t(t,n,r=e,i=!1){if(t.endedAt!==void 0)return t.failReason===void 0?i&&t.closedAt===void 0?`idle`:`shipped`:`failed`;if(t.question!==void 0)return`needs-you`;if(n-t.lastStepAt>=r.quietAfterMs)return`quiet`;let a=t.tasks;return a!==void 0&&a.total>0&&a.done/a.total>=r.nearDoneRatio?`near`:`running`}function n(e){return typeof e==`object`&&!!e&&!Array.isArray(e)}function r(e,t){let n=e[t];return typeof n==`string`?n:void 0}function i(e,t){let n=e[t];return typeof n==`number`&&Number.isFinite(n)?n:void 0}var a={running:`Running`,near:`Near done`,"needs-you":`Needs you`,quiet:`Quiet`,idle:`Idle`,shipped:`Shipped`,failed:`Failed`},o={barPx:3,gapPx:1,idlePx:2,minBarPx:3,taskBars:24,sessionBars:60,sizeStepsMin:[1,2,5,10,15,30]};`${JSON.stringify([`Jan`,`Feb`,`Mar`,`Apr`,`May`,`Jun`,`Jul`,`Aug`,`Sep`,`Oct`,`Nov`,`Dec`])}`;var s=(e,t,n)=>new Date(2026,11,e,t,n).getTime();s(16,11,27),s(16,12,32),s(16,0,5),s(16,23,59),s(15,23,10),s(16,12,32),s(2,9,4),s(16,12,32);var c=[`reading`,`editing`,`commands`,`delegating`,`web`,`other`],l=6e4,u=o.sizeStepsMin,d=e=>Math.floor(e/l);function f(e,t){let n=Math.ceil(e/l);return u.find(e=>Math.ceil(n/e)<=t)??30}var p=[`done`,`skipped`,`running`,`review`,`fixing`,`blocked`,`failed`,`pending`],m=` \xB7 `;function h(e){let t=e.indexOf(m);return t<=0||t+3>=e.length?{title:e}:{group:e.slice(0,t),title:e.slice(t+3)}}new Map([...p.map(e=>[e,e]),[`deleted`,`deleted`],[`in_progress`,`running`],[`completed`,`done`]]);function g(e){return n(e)&&r(e,`id`)!==void 0&&r(e,`sessionId`)!==void 0&&(e.kind===`session`||e.kind===`subagent`)}function _(e){return n(e)&&r(e,`id`)!==void 0&&n(e.spec)}function v(e){if(!n(e)||e.type!==`page`)return null;let{session:t,subagents:r,ask:a}=e,o=i(e,`nowMs`);return o===void 0||t!==null&&!g(t)||!Array.isArray(r)||!r.every(g)||a!==null&&!_(a)?null:{type:`page`,session:t,subagents:r,ask:a,nowMs:o,live:e.live===!0}}var y=(e,t)=>(3*e+t)/4/1e6;y(4,20),y(5,25),y(3,15),y(2,10),y(1,5),y(.1,.5);function b(e){return e.filter(([e,t])=>e<=t).sort((e,t)=>e[0]-t[0]).reduce((e,t)=>{let n=e[e.length-1];return n!==void 0&&t[0]<=n[1]+1?[...e.slice(0,-1),[n[0],Math.max(n[1],t[1])]]:[...e,t]},[])}function x(e,t){if(e.startedAt!==void 0){let n=d(e.startedAt);return[n,Math.max(n,e.endedAt===void 0?t:d(e.endedAt))]}let n=b(e.work??[]),r=n[0],i=n[n.length-1];return r===void 0||i===void 0?void 0:[r[0],i[1]]}var S=o.taskBars,ee=o.sessionBars;function te(e){return Math.max(1,c.reduce((t,n)=>t+(e.kinds[n]??0),0))}function C(e,[t,n],r,i){let a=f((n-t+1)*l,r),o=Math.ceil((n-t+1)/a),s=Math.max(0,o-r),c=t+s*a,u=Array(o-s).fill(0);for(let t of e){if(t.minute<c||t.minute>n)continue;let e=Math.floor((t.minute-c)/a);u[e]=(u[e]??0)+te(t)}let d=Math.max(0,...u);if(d!==0)return{bars:u.map(e=>e===0?0:Math.max(.01,Math.round(e/d*100)/100)),barMinutes:a,fromMs:c*l,...i===void 0?{}:{toMs:i}}}var w=(e,t)=>d(e.endedAt??t);function T(e,t){if(e.startedAt!==void 0)return e.endedAt??t}function E(e,t,n){let r=x(e,w(t,n));if(r!==void 0)return C(t.timeline?.detail??[],r,S,T(e,t.endedAt))}function ne(e,t,n){let r=w(t,n),i=e.flatMap(e=>{let t=x(e,r);return t===void 0?[]:[{task:e,span:t}]});if(i.length===0)return;let a=[Math.min(...i.map(({span:[e]})=>e)),Math.max(...i.map(({span:[,e]})=>e))],o=i.flatMap(({task:e})=>{let n=T(e,t.endedAt);return n===void 0?[]:[n]}),s=o.length===i.length?Math.max(...o):void 0;return C(t.timeline?.detail??[],a,S,s)}function D(e,t){let n=e.timeline?.detail;if(n===void 0)return;let r=d(e.startedAt);return C(n,[r,Math.max(r,w(e,t))],ee,e.endedAt)}var O=`Tasks`,k=`Approve`,A=`Reject`,re=`Or reject with a reason`;function j(e){if(e===void 0)return{};let{bars:t,barMinutes:n,fromMs:r,toMs:i}=e;return{activity:{bars:t,barMinutes:n,from:new Date(r).toISOString(),...i===void 0?{}:{to:new Date(i).toISOString()}}}}var M=e=>h(e.subject??`Task ${e.id}`).group??O;function N(e,t){return e===null?[]:(e.taskList??[]).map((n,r)=>{let{title:i}=h(n.subject??`Task ${n.id}`);return{id:n.id,title:i,group:M(n),status:n.state,note:n.note??``,order:r,updatedAt:new Date(n.since).toISOString(),...j(E(n,e,t)),...F(n,e.endedAt)}})}var P=e=>new Date(e).toISOString();function F(e,t){if(e.startedAt===void 0)return{};let n=T(e,t);return{startedAt:P(e.startedAt),...n===void 0?{}:{endedAt:P(n)}}}function I(e,t){let n=e.flatMap(e=>e.startedAt===void 0?[]:[{start:e.startedAt,end:T(e,t)}]);if(n.length===0)return{};let r=n.flatMap(({end:e})=>e===void 0?[]:[e]);return{startedAt:P(Math.min(...n.map(({start:e})=>e))),...r.length===n.length?{endedAt:P(Math.max(...r))}:{}}}function L(e,t){let n=new Map;for(let t of e.taskList??[])n.set(M(t),[...n.get(M(t))??[],t]);return[...n].flatMap(([n,r])=>{let i=j(ne(r,e,t)),a=I(r,e.endedAt);return`activity`in i||a.startedAt!==void 0?[{name:n,...i,...a}]:[]})}function R(e){let t=e.ask;if(t===null){let t=e.session?.question;return t===void 0?{open:!1}:{open:!0,question:t,answerOn:`chat`}}let n=t.spec,r={open:!0,question:n.question,...n.detail===void 0?{}:{detail:n.detail}};switch(n.kind){case`choice`:return{...r,options:n.options.map(e=>({label:e})),reply:!1};case`approval`:return{...r,options:[{label:k},{label:A}],replyLabel:re,...n.link===void 0?{}:{link:n.link}};case`text`:return r}}function z(e){let n=e.session;if(n===null)return{title:``,subtitle:`This session is no longer tracked.`};let r=t(n,e.nowMs,void 0,e.live),i=`${n.repo.name} \xB7 ${n.place.name} \xB7 ${a[r]}`,o=L(n,e.nowMs);return{title:n.name,subtitle:i,...n.task===void 0||n.task===``?{}:{summary:n.task},...j(D(n,e.nowMs)),...o.length===0?{}:{groups:o}}}function B(e,t){if(t.trim()===``||t.length>4e3)return null;switch(e.kind){case`choice`:{let n=e.options.find(e=>e===t||e.trim()===t.trim());return n===void 0?null:{kind:`choice`,choice:n}}case`approval`:return t===k?{kind:`approval`,decision:`approve`}:{kind:`approval`,decision:`reject`,reason:t===A?``:t};case`text`:return{kind:`text`,text:t}}}var V=class extends Error{code;constructor(e){super(e),this.name=`DbError`,this.code=e}},H=`Herd restarted or stopped. Open the monitor again from Herd.`;function U(e){return{use:t=>Promise.resolve(t===`db`?e:void 0)}}var W=class{snapshot;listeners=new Set;last;constructor(e){this.snapshot=e}get current(){return this.last?.value}set(e){let t=JSON.stringify(e);if(this.last?.key!==t){this.last={key:t,value:e};for(let t of[...this.listeners])t.next(this.snapshot(e))}}fail(e){this.last=void 0;for(let t of[...this.listeners])t.error?.(e)}add(e,t){return this.listeners.add(e),t===void 0?this.last!==void 0&&e.next(this.snapshot(this.last.value)):e.error?.(t),()=>{this.listeners.delete(e)}}},G=e=>({exists:!0,data:()=>e}),K=e=>({docs:e.map(e=>({data:()=>e}))}),q={onSnapshot:e=>(e({exists:!1,data:()=>({})}),()=>void 0)},J={orderBy:()=>({onSnapshot:e=>(e({docs:[]}),()=>void 0)})};function Y(e){let t=new W(K),n=new W(G),r=new W(G),i=null,a;function o(e){a?.code!==e&&(a=new V(e),t.fail(a))}function s(t){let n=i?.ask??null;if(n===null)return Promise.reject(new V(`no-ask`));let r=t.answer===void 0?null:B(n.spec,t.answer);return r===null?Promise.reject(new V(`bad-answer`)):e.send({type:`ask-answer`,askId:n.id,answer:r})?Promise.resolve():Promise.reject(new V(`herd-offline`))}let c={onSnapshot:(e,t)=>n.add({next:e,error:t},void 0),update:s},l={onSnapshot:(e,t)=>r.add({next:e,error:t},void 0)},u={orderBy:()=>({onSnapshot:(e,n)=>t.add({next:e,error:n},a)})};function d(e){return e===`asks/current`?c:e===`meta/page`?l:q}function f(e){return e===`tasks`?u:J}return{db:{doc:d,collection:f},receive(e){i=e,n.set(R(e)),r.set(z(e)),e.session===null?o(`herd-untracked`):(a=void 0,t.set(N(e.session,e.nowMs)))},offline(){o(`herd-offline`),r.set({...r.current??{title:``},subtitle:H})}}}var ie=1e3,ae=1e4,X=null,Z=null,Q=Y({send(e){return X?.readyState===WebSocket.OPEN&&(X.send(JSON.stringify(e)),!0)}});window.claude=U(Q.db);function oe(e){if(typeof e.data!=`string`)return;let t;try{t=JSON.parse(e.data)}catch{return}let n=v(t);n!==null&&Q.receive(n)}function $(){let e=new WebSocket(`ws://${location.host}${location.pathname}/ws`);X=e,e.addEventListener(`open`,()=>{Z=null}),e.addEventListener(`message`,oe),e.addEventListener(`close`,()=>{let e=Date.now();Z??=e,e-Z>=ae&&Q.offline(),setTimeout($,ie)})}$()})();';
 
 // src/discovery.ts
 var import_node_fs = require("node:fs");
@@ -5416,11 +5424,11 @@ function pageSocketSession(req, route, access) {
   if (!hostAllowed(req.headers.host, access.port) || !originAllowed(req.headers.origin, access.port)) return null;
   return cookieValid(req, access, path8.sessionId) ? path8.sessionId : null;
 }
-function pageMessage(state, sessionId, nowMs, chrome) {
+function pageMessage(state, sessionId, nowMs) {
   const running = state.agents[sessionId];
   const session2 = running ?? state.history.find((h) => h.id === sessionId) ?? null;
   const subagents = Object.values(state.agents).filter((a) => a.kind === "subagent" && a.sessionId === sessionId);
-  return { type: "page", session: session2, subagents, ask: running?.ask ?? null, nowMs, live: state.pids[sessionId] !== void 0, ...chrome === void 0 ? {} : { chrome } };
+  return { type: "page", session: session2, subagents, ask: running?.ask ?? null, nowMs, live: state.pids[sessionId] !== void 0 };
 }
 function createPageClients(handlers) {
   const sockets = /* @__PURE__ */ new Map();
@@ -5844,7 +5852,6 @@ async function startServer(options) {
     chrome = next;
     chromeRead = true;
     broadcast({ type: "state", state, pages: pagesOf(state), chrome });
-    pages.push();
   };
   const openPage = (sessionId, choice) => tryOpenPage(sessionId, choice).catch((error) => {
     log(`open-page failed: ${String(error)}`);
@@ -5860,7 +5867,7 @@ async function startServer(options) {
     if (chromeOpener.setDefault(profile)) announceChrome();
   };
   const pages = createPageClients({
-    message: (sessionId) => pageMessage(state, sessionId, now(), chrome),
+    message: (sessionId) => pageMessage(state, sessionId, now()),
     askAnswer: (sessionId, askId, raw) => {
       const held = asks.get(sessionId);
       const ask = state.agents[sessionId]?.ask;
@@ -5925,11 +5932,12 @@ async function startServer(options) {
   };
   const newestPrompt = /* @__PURE__ */ new Map();
   let promptCount = 0;
+  const summaries = new AbortController();
   const summarizePrompt = async (sessionId, number, prompt) => {
     const summarize = options.summarize;
     if (summarize === void 0) return;
     try {
-      const summary = await summarize(prompt);
+      const summary = await summarize(prompt, summaries.signal);
       if (summary instanceof Error) {
         log(`prompt summary failed: ${summary.message}`);
         return;
@@ -6326,6 +6334,7 @@ async function startServer(options) {
       clearInterval(pollTimer);
       clearInterval(idleTimer);
       stopSource?.();
+      summaries.abort();
       for (const { finish } of pending.values()) finish(void 0);
       for (const { finish } of [...asks.values()]) finish({ error: "herd unavailable" });
       for (const ws of clients.keys()) ws.terminate();
@@ -6351,7 +6360,11 @@ var SUMMARY_SYSTEM_PROMPT = "You write a status line. The user message is a requ
 var DEFAULT_TIMEOUT_MS = 1e4;
 function claudeSummarizer(claude, cwd, timeoutMs = DEFAULT_TIMEOUT_MS) {
   const args = ["-p", "--model", "haiku", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--system-prompt", SUMMARY_SYSTEM_PROMPT];
-  return (prompt) => new Promise((resolve) => {
+  return (prompt, signal) => new Promise((resolve) => {
+    if (signal?.aborted === true) {
+      resolve(new Error("summary stopped"));
+      return;
+    }
     let out = "";
     let err = "";
     let done = false;
@@ -6359,9 +6372,15 @@ function claudeSummarizer(claude, cwd, timeoutMs = DEFAULT_TIMEOUT_MS) {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       resolve(result);
     };
+    const onAbort = () => {
+      child.kill("SIGKILL");
+      finish(new Error("summary stopped"));
+    };
     const child = (0, import_node_child_process4.spawn)(claude, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+    signal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       finish(new Error(`summary timed out after ${String(timeoutMs)} ms`));

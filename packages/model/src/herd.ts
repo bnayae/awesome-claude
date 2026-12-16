@@ -298,11 +298,25 @@ export function applyTaskItems(state: HerdState, sessionId: string, items: reado
 }
 
 /**
+ * `text` cut to at most `max` characters: at the last word boundary that leaves room for `…`, or inside a word longer
+ * than the room. Never splits a surrogate pair and leaves no whitespace before the `…`. Text that fits is kept whole.
+ */
+function cutAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let room = text.slice(0, max - 1);
+  // A high surrogate at the end is half of a pair: drop it.
+  if (/[\uD800-\uDBFF]$/.test(room)) room = room.slice(0, -1);
+  const boundary = Math.max(room.lastIndexOf(' '), room.lastIndexOf('\n'));
+  const kept = (boundary > 0 ? room.slice(0, boundary) : room).trimEnd();
+  return `${kept}…`;
+}
+
+/**
  * Sets `task` on a running session, or on its history entry. The text is trimmed, cut to 2 non-empty
- * lines and `SUMMARY_MAX` characters. An empty text or an unknown session changes nothing.
+ * lines and `SUMMARY_MAX` characters (at a word boundary, ending with `…`). An empty text or an unknown session changes nothing.
  */
 export function applyTaskSummary(state: HerdState, sessionId: string, text: string): HerdState {
-  const task = text.split('\n').map((line) => line.trim()).filter((line) => line !== '').slice(0, 2).join('\n').slice(0, SUMMARY_MAX);
+  const task = cutAtWord(text.split('\n').map((line) => line.trim()).filter((line) => line !== '').slice(0, 2).join('\n'), SUMMARY_MAX);
   if (task === '') return state;
   const running = state.agents[sessionId];
   if (running !== undefined) return running.kind === 'session' ? put(state, { ...running, task }) : state;

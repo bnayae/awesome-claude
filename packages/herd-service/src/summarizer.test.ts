@@ -56,6 +56,32 @@ describe('claudeSummarizer', () => {
     expect(() => process.kill(pid, 0)).toThrow();
   });
 
+  test('an abort kills the running helper and returns an Error', async () => {
+    const pidFile = path.join(dir, 'pid');
+    const summarize = claudeSummarizer(fake(`require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`), dir, 30_000);
+    const stop = new AbortController();
+    const pending = summarize('hello', stop.signal);
+    for (let i = 0; i < 50; i += 1) {
+      await new Promise((done) => setTimeout(done, 20));
+      try { readFileSync(pidFile, 'utf8'); break; } catch { /* not started yet */ }
+    }
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+    stop.abort();
+    expect(await pending).toBeInstanceOf(Error);
+    await new Promise((done) => setTimeout(done, 100));
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+
+  test('an already aborted signal starts no helper', async () => {
+    const stop = new AbortController();
+    stop.abort();
+    const marker = path.join(dir, 'ran');
+    const result = await claudeSummarizer(fake(`require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'x');`), dir)('hello', stop.signal);
+    expect(result).toBeInstanceOf(Error);
+    await new Promise((done) => setTimeout(done, 100));
+    expect(() => readFileSync(marker)).toThrow();
+  });
+
   test('returns an Error when the program exits with 1', async () => {
     const result = await claudeSummarizer(fake('process.stderr.write("bad"); process.exit(1);'), dir)('hello');
     expect(result).toBeInstanceOf(Error);

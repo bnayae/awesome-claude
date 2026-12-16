@@ -275,6 +275,29 @@ describe('task text', () => {
     expect(applyTaskSummary(s, 's1', 'a\n\nb\nc').agents['s1']?.task).toBe('a\nb');
     expect(applyTaskSummary(s, 's1', 'y'.repeat(300)).agents['s1']?.task).toHaveLength(140);
   });
+  test('a long summary is cut at a word boundary and ends with …, never mid-word or after a space', () => {
+    const s = run([{ event: 'SessionStart', ...b }]);
+    const task = applyTaskSummary(s, 's1', 'refactor '.repeat(30)).agents['s1']?.task ?? '';
+    expect(task.length).toBeLessThanOrEqual(140);
+    expect(task).toMatch(/ refactor…$/);
+    expect(task).not.toMatch(/\s…$/);
+    // Two lines: the newline is a boundary too, and no whitespace is left before the ….
+    const two = applyTaskSummary(s, 's1', `Fix the login flow\n${'and the signup page '.repeat(10)}`).agents['s1']?.task ?? '';
+    expect(two.startsWith('Fix the login flow\nand the signup page')).toBe(true);
+    expect(two.length).toBeLessThanOrEqual(140);
+    expect(two).toMatch(/\S…$/);
+    // One word longer than the room is cut inside it, still with the ….
+    const word = applyTaskSummary(s, 's1', 'y'.repeat(300)).agents['s1']?.task ?? '';
+    expect(word).toBe(`${'y'.repeat(139)}…`);
+  });
+  test('a cut never splits a surrogate pair', () => {
+    const s = run([{ event: 'SessionStart', ...b }]);
+    const task = applyTaskSummary(s, 's1', `${'a'.repeat(138)}😀${'b'.repeat(10)}`).agents['s1']?.task ?? '';
+    expect(task).toBe(`${'a'.repeat(138)}…`);
+    expect(task).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u);
+    // A text that fits is kept whole, emoji and all.
+    expect(applyTaskSummary(s, 's1', 'Ship it 😀').agents['s1']?.task).toBe('Ship it 😀');
+  });
   test('applyTaskSummary sets task on a session in history', () => {
     const s = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
     expect(s.agents['s1']).toBeUndefined();
