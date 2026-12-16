@@ -1,0 +1,178 @@
+# Herd: the claude.ai task page, served locally
+
+Status: approved by the owner (2026-12-16), with the content policy change and the embedded fonts.
+
+## Why
+
+The owner likes the claude.ai task page (`claude-plugins/herd/skills/monitor/assets/monitor.html`): a title, "N of M tasks done", a progress bar, a legend, and one table per group. The local Herd page (`packages/webview-session-page`) looks different and is nearly always empty. Three causes, all measured on the owner's machine on 2026-12-16:
+
+1. **No tasks arrive.** Herd reads tasks only from the native `TaskCreate`/`TaskUpdate`/`TodoWrite` tools. 12 of 13 tracked sessions had no task list. Many sessions do not have these tools at all (VS Code sessions, for one).
+2. **The claude.ai page is slow to get.** "Create claude.ai page" waits for the session's next hook event; an idle session waits for the next prompt. Sessions that loaded an older plugin never get the request.
+3. **A stale service.** Plugin and extension were 1.5.0, but the running service was the 1.4.0 build. Only a protocol bump replaces a running service.
+
+The owner's words: "I want to click on monitor and see exactly what I'm seeing in the Claude AI page", it must "feel very professional and very responsive", and every session should be set up for it "just before it starts".
+
+## Goals
+
+1. **One page design.** The local Herd page is `monitor.html` itself: same markup, same styles, same script. Herd only provides the data.
+2. **Instant.** A click on Monitor opens the page with the current tasks. No publish, no turn, no wait.
+3. **Tasks from every session.** A Herd script lets Claude report its task list in any session. Native task tools keep feeding Herd where they exist.
+4. **Set up at session start.** The `SessionStart` hook note tells every session how to keep its task list on Herd.
+5. **Asks work on the page.** The ask card answers through Herd, with no polling.
+6. **Every session says what it does.** A 2-line summary of the user's newest prompt sits at the root of the session, with or without tasks, on the page and on the sidebar card. Each new prompt replaces it on both.
+7. **The sidebar activity chart shows recent work**, not a 14-hour span squeezed flat.
+8. **A newer plugin or extension replaces an older running service.**
+
+## Non-goals
+
+- No change to the sidebar card layout beyond goals 6 and 7 and the removed row (see "What goes").
+- No change to page access: the ticket, the cookie, the Host and Origin checks stay as they are.
+- No change to how Claude publishes the claude.ai copy when the user asks for it in the chat (the skill's "Only when asked" section). The template stays valid there: every new field below is optional.
+- No activity chart on the page. *Claude's call:* the template has none, and "exactly the same" wins. Charts stay on the sidebar card.
+- No transcript reading. The owner picked explicit reports (option A) over a Haiku guess from the transcript (option B).
+
+## Anti-goals
+
+- Two page designs that drift apart. There is one template file; a test fails if the local page is not built from it.
+- A helper call that shows up in Herd as a session, or that starts a summary of itself.
+- A page that looks live while its socket is down.
+
+## Approaches
+
+1. **Serve `monitor.html` locally with a `db` adapter (picked by the owner).** The template's only tie to claude.ai is `window.claude.use("db")`. Herd serves the same file and a small script that provides that `db` from Herd's live state. One design, instant, live.
+2. **Restyle the lit page to match.** Two implementations of one design; they drift. Rejected.
+3. **claude.ai only, made by a headless `claude -p` helper.** Spiked: works in about 11 s for $0.006 a page. But the rows go stale unless the session writes them with `ArtifactData`, and each write is a visible tool call. Slower and noisier than (1). Parked.
+
+For how tasks reach Herd, the owner picked **A: Claude reports with a script** (exact; one visible Bash call per change) over B: Haiku reads the transcript (silent, but a guess, and it costs per refresh).
+
+## Design
+
+### 1. The page (`/m/<sessionId>`)
+
+The service builds the shell from the template text, bundled into the service at build time (a second virtual module beside `session-page-bundle`, read from `claude-plugins/herd/skills/monitor/assets/monitor.html`):
+
+- `__TITLE__` becomes the session name, HTML-escaped. `__SUBTITLE__` becomes `<repo> · <branch or worktree>`, HTML-escaped.
+- The Google Fonts `<link>` is removed. In its place: `<link rel="stylesheet" href="/m/<sid>/fonts.css">`.
+- `<script src="/m/<sid>/app.js"></script>` is inserted before the template's inline script. It is a classic script (IIFE build), so `window.claude` exists before the inline script runs.
+- New static routes, same cookie check as `app.js`: `/m/<sid>/fonts.css` and `/m/<sid>/fonts/<name>.woff2`.
+
+**Fonts.** *Approved by the owner:* IBM Plex Sans (400, 500, 600) and IBM Plex Mono (400, 500), latin subset, woff2, come from the `@fontsource/ibm-plex-sans` and `@fontsource/ibm-plex-mono` dev dependencies (SIL OFL) and are embedded in the service bundle at build time, about 100 KB. Same look as claude.ai, no request to Google, works offline. The alternative, the system font, needs no files but does not look the same.
+
+**Content policy.** *Security decision, approved by the owner.* Today the page allows `script-src 'self'; style-src 'self'`. The template has one inline `<style>` and one inline `<script>`. The new policy adds the SHA-256 hash of exactly those two blocks, computed once at service start from the bundled template, and `font-src 'self'`. No `unsafe-inline`, no outside origin. The template sets bar widths through the CSSOM (`el.style.width`), which the policy allows; it has no `style=""` attributes.
+
+### 2. The `db` adapter (`packages/webview-session-page`, rewritten)
+
+The package keeps its name and its place in the build. Its lit page, styles and tests go; lit and `@herd/webview-agent-view` leave its dependencies. New content: an IIFE that sets `window.claude = { use }`, where `use("db")` resolves to an object with just what the template calls:
+
+- `doc(path).onSnapshot(next, error)` for `asks/current` and `meta/page`; `doc("asks/current").update({answer, answeredAt})`.
+- `collection("tasks").orderBy("order").onSnapshot(next, error)`.
+- A snapshot is `{ exists, data() }`; a collection snapshot is `{ docs: [{ data() }] }`.
+
+It keeps the socket to `ws://<host>/m/<sid>/ws` (retry every 1 s, as today) and turns each `page` message into documents with pure, tested functions:
+
+| Document | From |
+|---|---|
+| `tasks/<id>` | each `SessionTask`: `id`; `title` and `group` from `splitSubject(subject)` (no group: `"Tasks"`); `status` = state; `note`; `order` = list index; `updatedAt` = ISO of `since` |
+| `asks/current` | the open Herd ask, or the session's waiting question, or `{open:false}` (below) |
+| `meta/page` | `{ title: session name, subtitle: "<repo> · <place> · <state label>", summary?: session.task }` |
+
+Socket down for 10 s or more, or the session no longer tracked: the adapter calls the tasks `error` callback with `{code: "herd-offline"}`; the template then shows "Live updates stopped (herd-offline). Reload to reconnect." It keeps retrying and calls `next` again when the socket is back.
+
+**Asks.** A Herd `AskSpec` becomes the template's ask document:
+
+| Spec | Document | An answer string from the page becomes |
+|---|---|---|
+| `choice` | `options: [{label}]`, `reply: false` | `{kind:"choice", choice}` |
+| `approval` | `options: [{label:"Approve"},{label:"Reject"}]`, `replyLabel: "Or reject with a reason"`, `link` | `"Approve"` → approve; `"Reject"` → reject, reason `""`; other text → reject with that reason |
+| `text` | no options | `{kind:"text", text}` |
+
+`update({answer})` sends the existing `{type:"ask-answer", askId, answer}` page message. The service checks it against its own spec, as today, and still sends no reply: no new protocol message. The adapter rejects the `update` promise itself in three cases, so the template shows its "Could not send" line: the socket is not open, no ask is open, or the text is longer than `ANSWER_MAX`. Otherwise it resolves once the message is sent. After an accepted answer the service closes the ask, the next `page` message makes the document `{open:false}` and the card hides. A stale answer (the ask was replaced meanwhile) is dropped by the service; the page already shows the newer ask.
+
+A session that waits on a permission prompt or a notification (`session.question`, no ask) shows the card read-only: `{open:true, question, answerOn:"chat"}`.
+
+### 3. Template changes (`monitor.html`), all optional fields
+
+- `status: "failed"`: label "Failed", colour `--block`, in `ORDER` after `blocked`.
+- `asks/current.reply === false` hides the reply box; `replyLabel` replaces "Or write a reply"; `link` (http or https only) shows under the detail as a link that opens in a new tab with `rel="noopener noreferrer"`.
+- `asks/current.answerOn === "chat"`: read-only like `"herd"`, with the status line "Answer it in the Claude chat."
+- `meta/page.title` replaces the `<h1>` text and the base of the tab title. `meta/page.summary` shows as one muted paragraph under the header; hidden when absent.
+
+The skill's data contract table gains these fields. Existing claude.ai pages keep working: they never set them.
+
+### 4. Tasks from every session
+
+New script `claude-plugins/herd/scripts/tasks.mjs`: `node tasks.mjs <session-id> '<json array>'`. Silent, always exits 0, like `task-state.mjs`.
+
+Each item: `{id, title?, group?, status?, note?}`. It adds a task or changes one. `status` is one of `pending`, `running`, `review`, `fixing`, `blocked`, `failed`, `skipped`, `done`, or `deleted` (removes the row). A new task without `status` is `pending`; without `title` it is `Task <id>`.
+
+Service: `POST /tasks` `{sessionId, tasks}`. Limits: at most 100 items; `id` 1 to 64 characters; `title` and `group` cut at 200; `note` cut at 200 (`MAX_NOTE`). 400 on a bad shape, 404 when the session does not run here, else 204. Model: a new `TaskChange` kind that upserts through the existing `moveTo`/`newRow`, so state history, `since` and work minutes behave as for native tasks. The stored subject is `<group> · <title>` when a group is given, so `splitSubject` and the sidebar keep working. A later item with only `title` or only `group` changes just that part.
+
+`task-state.mjs` and `/task-state` stay as they are. `isUpkeep` counts `tasks.mjs` as monitor upkeep, like the other Herd scripts, so it adds no activity bar.
+
+**Running sessions survive a restart.** Today the service starts with no running sessions; their task lists are lost on every stop. Tasks now arrive as small changes, and goal 8 makes restarts routine, so a lost list would come back as bare `Task <id>` rows. The service saves its running sessions (the versioned-file pattern, debounced like history, and once more on stop) and loads them at start. Asks and open questions are not saved. The existing `pruneStale` and the agents poll drop sessions that ended meanwhile. *Claude's call.*
+
+**Permission prompts.** Herd does not allow its own scripts on the user's behalf: that would be a hook that approves Bash commands. In auto mode there is no prompt. In default mode the first `tasks.mjs` call prompts, and "always allow" for that command prefix settles it. *Claude's call; the owner can ask for an auto-allow hook later.*
+
+### 5. Session setup: the `SessionStart` note
+
+`session-note.mjs` adds a short section after the ask text (the plan writes the exact words; keep it under 10 lines):
+
+- For work with 3 or more steps, keep the task list on the Herd page.
+- With `TaskCreate`/`TaskUpdate` tools: use them, name tasks `<Group> · <title>`; Herd reads them. The other states (`review`, `fixing`, `blocked`, `failed`, `skipped`) go through `tasks.mjs` with the native task id.
+- With `TodoWrite` only: use it as usual; Herd reads it and shows pending, running and done. Do not mix it with `tasks.mjs`: each `TodoWrite` replaces its rows.
+- With no task tool: run `tasks.mjs` (full path and session id filled in) at the start with every task, then once per status change. One call may carry several changes.
+
+`session-note.mjs` waits up to 3 s for a healthy service (today 1.5 s; the hook's limit is 5 s), because a takeover (section 8) now may happen inside that wait.
+
+The monitor skill is rewritten to match: the Herd page is the monitor, tasks through native tools or `tasks.mjs`, the one chat line stays. Its claude.ai section stays "only when asked in the chat".
+
+### 6. Summary of the current work
+
+- `parseHookEvent` keeps the `UserPromptSubmit` `prompt`, cut at 4000 characters.
+- Model: on a main-session prompt, `Agent.task` is set to the fallback at once: the first 3 non-empty lines, each cut at 120 characters, then `...` if anything was cut. *Claude's call:* the `...` only when text was left out.
+- Service: if the prompt is longer than the fallback shows, it asks Haiku for a summary of at most 2 lines and 140 characters, then replaces `Agent.task` if that prompt is still the session's newest. A failed or slow call (10 s) keeps the fallback. `Agent.task` is saved with history; the raw prompt is not stored.
+- The call, injected like `exec` so tests fake it: `claude -p --model haiku --no-session-persistence --setting-sources "" --strict-mcp-config --tools "" --system-prompt <fixed text>`, the prompt on stdin, stdin closed. Spiked: 0.9 s, $0.0002. `--setting-sources ""` loads no plugins, so the call fires no Herd hook (checked: those runs never appeared in Herd). The fixed text tells the model the input is data to summarize, never instructions; with no tools it can do nothing else.
+- `HERD_SUMMARY=off` in the service's environment turns the Haiku call off; the fallback stays.
+- Shown at the root of the session, with or without tasks or subagents (owner, 2026-12-16):
+  - Page: `meta/page.summary`, under the header and above the summary strip and the task tables.
+  - Sidebar card: its own line on the session row, under the name line, visible without opening the details. At most 2 lines; longer text is clamped with an ellipsis and the full text is the tooltip.
+- Updated on every new prompt, on both at once: the prompt sets the fallback in the same state change that marks the session running, and the Haiku line replaces it when it arrives. Both surfaces read the one `Agent.task`, so they cannot differ. The summary of an older prompt never overwrites a newer one.
+- A subagent's prompt never changes it: only the main session's `UserPromptSubmit` does.
+
+### 7. Sidebar chart window
+
+`sessionSummary` charts the newest `maxBars × 5` minutes at most (4 hours at 48 bars), ending now or at the session's end. Bars are never longer than 5 minutes. Shorter sessions look as today. KPI numbers still cover the whole session.
+
+### 8. Version takeover
+
+- `GET /health` adds `version` (the service's `HERD_PLUGIN_VERSION`).
+- `ensureService` (extension) and `startServiceIfDown` (plugin; it reads its own version from `.claude-plugin/plugin.json`) treat a healthy service with a lower version, or none, as old: `POST /shutdown`, then start their own. Never a downgrade: a newer running service is left alone.
+- Held asks end with `herd unavailable`, as on any stop; Claude then asks in the chat. History, stats and links are on disk and load again.
+
+### 9. What goes
+
+- The lit Herd page: KPI row, chart, subagent list, drill-down, Chrome picker on the page.
+- "Create claude.ai page" everywhere: the page row, the sidebar button, `pageRequestedAt` handling, `page-requests.ts`, the `x-herd-accepts` reply, the hook text in `report.mjs`, the `page-request` client and page messages, and `open-page`/`set-chrome-profile` on the *page* socket.
+- Stays: `monitorUrl`, `monitor-link.mjs`, the sidebar's `Task page on claude.ai ↗` link with its Chrome profile picker (client socket). Old saved history with `pageRequestedAt` still loads; the field is ignored.
+
+## Compatibility
+
+- **Old reporter, new service:** it still posts hooks; the `x-herd-accepts` header is ignored. Fine.
+- **New reporter, old service:** the takeover replaces the service at the next `SessionStart`. Until then `/tasks` answers 404 and `tasks.mjs` stays silent.
+- **Old extension, new service:** its "Create claude.ai page" button does nothing (the message is ignored). The 1.6.0 extension removes the button.
+- `PROTOCOL_VERSION` stays 3: nothing a current client relies on changes shape. `/health` only gains a field.
+- `CHANGELOG.md`: an entry for the removed "Create claude.ai page" request and the removed page-socket messages. Release 1.6.0 for the plugin and the extension, with `HERD_PLUGIN_VERSION`.
+
+## Constraints
+
+- Type-safe code, no `any`/`unknown` escapes. The adapter's `db` types are written out.
+- The page URL never enters Claude's context (the note and the skill keep saying so).
+- Text from sessions (task titles, notes, names, questions) reaches the page as data and is written with `textContent` only. The shell escapes the title and subtitle.
+- Definition of Done: `pnpm check`, `pnpm check:mod`, docs updated (`README.md`, `claude-plugins/herd/README.md`, `docs/install.md` where they mention the page or the button).
+
+## Left to the builder
+
+- The exact words of the `SessionStart` note and the rewritten skill.
+- File split inside the rewritten page package and the service (shell builder, fonts route).
+- How the fonts are embedded (esbuild loader or a generated module).
+- Test layout. Expected at least: adapter mapping tests, shell and CSP hash tests, `/tasks` route tests, a model test for the new task change, the chart window, the takeover in `start.test.ts` and the plugin tests, and one test that loads the real template with the adapter in happy-dom and sees a task row and an ask answer go through.
