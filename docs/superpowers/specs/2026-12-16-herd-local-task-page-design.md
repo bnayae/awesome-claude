@@ -76,7 +76,7 @@ It keeps the socket to `ws://<host>/m/<sid>/ws` (retry every 1 s, as today) and 
 | `asks/current` | the open Herd ask, or the session's waiting question, or `{open:false}` (below) |
 | `meta/page` | `{ title: session name, subtitle: "<repo> · <place> · <state label>", summary?: session.task }` |
 
-Socket down for 10 s or more, or the session no longer tracked: the adapter calls the tasks `error` callback with `{code: "herd-offline"}`; the template then shows "Live updates stopped (herd-offline). Reload to reconnect." It keeps retrying and calls `next` again when the socket is back.
+Socket down for 10 s or more, or the session no longer tracked: the adapter calls the tasks `error` callback with `{code: "herd-offline"}`; the template then shows "Live updates stopped (herd-offline). Reload to reconnect." A restarted service has a new port, so a reload cannot help: the adapter also sets the subtitle to "Herd restarted or stopped. Open the monitor again from Herd." while offline. The adapter passes a document to its listener only when that document changed, so a push for another session never wipes a reply the user is typing. It keeps retrying and calls `next` again when the socket is back.
 
 **Asks.** A Herd `AskSpec` becomes the template's ask document:
 
@@ -101,7 +101,7 @@ The skill's data contract table gains these fields. Existing claude.ai pages kee
 
 ### 4. Tasks from every session
 
-New script `claude-plugins/herd/scripts/tasks.mjs`: `node tasks.mjs <session-id> '<json array>'`. Silent, always exits 0, like `task-state.mjs`.
+New script `claude-plugins/herd/scripts/tasks.mjs`: `node tasks.mjs <session-id> '<json array>'`. It always exits 0. It prints nothing when the list was taken, and one fixed line when Claude must act: the list could not be read (bad JSON, bad shape), or Herd needs it again (below). A silent failure here would bring back "no tasks arrive". The native words `in_progress` and `completed` are read as `running` and `done`.
 
 Each item: `{id, title?, group?, status?, note?}`. It adds a task or changes one. `status` is one of `pending`, `running`, `review`, `fixing`, `blocked`, `failed`, `skipped`, `done`, or `deleted` (removes the row). A new task without `status` is `pending`. A new task needs a `title` (see "After a service restart").
 
@@ -109,7 +109,7 @@ Service: `POST /tasks` `{sessionId, tasks}`. Limits: at most 100 items; `id` 1 t
 
 `task-state.mjs` and `/task-state` stay as they are. `isUpkeep` counts `tasks.mjs` as monitor upkeep, like the other Herd scripts, so it adds no activity bar.
 
-**After a service restart.** The service keeps running sessions in memory only, and the history file by design never stores what a person typed (task subjects, notes, questions; see `history-store.ts`). That rule stays: no new file holds task titles. Instead the service asks for the list again. A `/tasks` change for an id it does not know needs a `title`; without one the service applies nothing and answers 409 `{"resend":true}`. `tasks.mjs` then prints one line: `Herd lost the task list (it restarted). Send every task again with id, title, group and status.` Claude reads it as the command's output and resends. So a new task always needs a `title`. *Changed after approval (2026-12-16): the approved draft saved running sessions to disk; that broke the rule above.*
+**After a service restart.** The service keeps running sessions in memory only, and the history file by design never stores what a person typed (task subjects, notes, questions; see `history-store.ts`). That rule stays: no new file holds task titles. Instead the service asks for the list again. A `/tasks` change for an id it does not know, or for a row that lost its subject (an idle session read back from the history file), needs a `title`; without one the service applies nothing and answers 409 `{"resend":true}`. `tasks.mjs` then prints one line: `Herd lost the task list (it restarted). Send every task again with id, title, group and status.` Claude reads it as the command's output and resends. So a new task always needs a `title`. *Changed after approval (2026-12-16): the approved draft saved running sessions to disk; that broke the rule above.*
 
 **Permission prompts.** Herd does not allow its own scripts on the user's behalf: that would be a hook that approves Bash commands. In auto mode there is no prompt. In default mode the first `tasks.mjs` call prompts, and "always allow" for that command prefix settles it. *Claude's call; the owner can ask for an auto-allow hook later.*
 
@@ -131,7 +131,7 @@ The monitor skill is rewritten to match: the Herd page is the monitor, tasks thr
 - `parseHookEvent` keeps the `UserPromptSubmit` `prompt`, cut at 4000 characters.
 - Model: on a main-session prompt, `Agent.task` is set to the fallback at once: the first 3 non-empty lines, each cut at 120 characters, then `...` if anything was cut. *Claude's call:* the `...` only when text was left out.
 - Service: if the prompt is longer than the fallback shows, it asks Haiku for a summary of at most 2 lines and 140 characters, then replaces `Agent.task` if that prompt is still the session's newest. A failed or slow call (10 s) keeps the fallback. `Agent.task` lives in memory only, like questions and steps: the history file drops it, and the raw prompt is never stored. After a service restart a session shows no summary until its next prompt.
-- The call, injected like `exec` so tests fake it: `claude -p --model haiku --no-session-persistence --setting-sources "" --strict-mcp-config --tools "" --system-prompt <fixed text>`, the prompt on stdin, stdin closed. Spiked: 0.9 s, $0.0002. `--setting-sources ""` loads no plugins, so the call fires no Herd hook (checked: those runs never appeared in Herd). The fixed text tells the model the input is data to summarize, never instructions; with no tools it can do nothing else.
+- The call, injected like `exec` so tests fake it: `claude -p --model haiku --no-session-persistence --setting-sources "" --strict-mcp-config --tools "" --system-prompt <fixed text>`, the prompt on stdin, stdin closed. Spiked: 0.9 s, $0.0002. `--setting-sources ""` loads no plugins, so the call fires no Herd hook. `claude agents` does list the helper while it runs (checked), so it runs in its own folder, `<home>/helper`, and the service drops polled rows and hook events from that folder. The fixed text tells the model the input is data to summarize, never instructions; with no tools it can do nothing else.
 - `HERD_SUMMARY=off` in the service's environment turns the Haiku call off; the fallback stays.
 - Shown at the root of the session, with or without tasks or subagents (owner, 2026-12-16):
   - Page: `meta/page.summary`, under the header and above the summary strip and the task tables.
