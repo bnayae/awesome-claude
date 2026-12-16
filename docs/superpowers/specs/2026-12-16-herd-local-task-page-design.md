@@ -207,7 +207,7 @@ The same data looks the same on every Herd surface: the page, the sidebar, the b
 - **Task states:** done ok, running run, review review, fixing fix, blocked block, failed block, pending wait, skipped wait. Labels: Done, Running, In review, Fixing, Blocked, Failed, Pending, Skipped. A band cell that waits for you uses review.
 - **Session states:** running run, near ok, needs-you review, quiet wait, idle wait, shipped ok, failed block. Amber (review) always means "needs you or under review".
 - **Chart:** bar 3 px, gap 1 px; task and group charts at most 24 bars; session chart at most 60 bars; bar sizes 1, 2, 5, 10, 15, 30 minutes. `activity-chart.ts` reads these from the tokens.
-- **Glyphs:** task cell `■`; wait marker `▾`.
+- **Glyphs:** task cell `■`; wait marker `✋`, drawn at the surface's caption size where it has one (owner, 2026-12-16).
 - **Times:** a clock time is `HH:MM`, with the date (`Dec 15, 23:10`) when not today; a duration is `13m`, `2h 05m`. One fixture table of inputs and texts is run against the model formatter and against the page script's formatter.
 - **Per surface:**
   - page: a build step writes the token block into `monitor.html` between marker comments (`:root` variables in the style; `LABEL`, `VAR` and chart sizes in the script). The template stays one standalone file. A test fails when the block differs from the tokens.
