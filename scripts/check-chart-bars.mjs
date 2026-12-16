@@ -217,6 +217,81 @@ function checkRun(result, width, scale, where) {
   }
 }
 
+/**
+ * The VS Code sidebar: the built webview bundle (`pnpm build` writes it) in a page with a fake VS Code host, fed one
+ * session with tasks and tool calls, its card open. Its head-line, open-card and task charts must keep the same bar
+ * rules as the page, at the sidebar's own width.
+ */
+const SIDEBAR_BUNDLE = new URL('../packages/webview-agent-view/dist/agent-view.js', import.meta.url);
+const SIDEBAR_WIDTHS = [300, 220];
+
+function sidebarHarness() {
+  if (!existsSync(SIDEBAR_BUNDLE)) fail('no packages/webview-agent-view/dist/agent-view.js: run pnpm build first');
+  const bundle = readFileSync(SIDEBAR_BUNDLE, 'utf8');
+  if (bundle.includes('</script')) fail('the sidebar bundle holds </script; it cannot be inlined');
+  const MIN = 60_000;
+  const now = Math.floor(Date.now() / MIN) * MIN;
+  const m0 = now / MIN - 50;
+  // Every third minute idle; worked minutes from 1 to 40 calls, so the least worked bar is tiny next to the most.
+  const detail = Array.from({ length: 50 }, (_, i) => i).filter((i) => i % 3 !== 2).map((i) => ({ minute: m0 + i, kinds: { editing: i === 0 ? 40 : 1 + (i % 4) }, agents: 0 }));
+  const session = {
+    id: 's1', kind: 'session', sessionId: 's1', name: 'Chart bars', repo: { name: 'repo', root: '/r' }, place: { kind: 'branch', name: 'main', path: '/r' },
+    startedAt: m0 * MIN, lastStepAt: now - 5_000, toolCalls: 3, errors: 0, recentSteps: ['Edit: a.ts'], activity: [], currentStep: 'Edit: a.ts',
+    taskList: [
+      { id: '1', subject: 'Write the parser', state: 'running', since: now - 40 * MIN, reviewRounds: 0, startedAt: now - 40 * MIN },
+      { id: '2', subject: 'Install deps', state: 'done', since: now - 45 * MIN, reviewRounds: 0, startedAt: (m0 + 1) * MIN, endedAt: now - 45 * MIN, doneAt: now - 45 * MIN },
+    ],
+    timeline: { working: [[m0, m0 + 49]], waiting: [], detail },
+  };
+  const state = { agents: { s1: session }, history: [], today: { day: '', shipped: 0, failed: 0, agentMs: 0 }, sources: { s1: 'hook' }, pids: {}, turnEnded: {}, kinds: {} };
+  const messages = [
+    { type: 'state', state, setup: null, connected: true, answerFromView: false, nowMs: now, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], legacyCommands: [], quietAfterMs: 25_000, badge: null, extras: { actions: {}, openers: {}, avatars: {}, stats: [] }, archived: {} },
+    { type: 'ui', ui: { grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: ['s1'], collapsedRepos: [] } },
+  ];
+  return (width) => `<!DOCTYPE html>
+<meta charset="utf-8">
+<style>html { width: ${String(width)}px; } body { margin: 0; }</style>
+<pre id="result"></pre>
+<script>window.acquireVsCodeApi = () => ({ postMessage() {} });</script>
+<script type="module">${bundle}</script>
+<script type="module">
+for (const m of ${JSON.stringify(messages)}) window.postMessage(m, '*');
+setTimeout(() => {
+  try {
+    const charts = [...document.querySelectorAll('.achart .bars')].map((b) => ({ variant: b.parentElement.className, slots: [...b.querySelectorAll(':scope > .bs')].map((s) => s.getBoundingClientRect()) }));
+    const heights = [...document.querySelectorAll('.achart .bs > i.b')].map((i) => ({ idle: i.classList.contains('idle'), h: i.getBoundingClientRect().height }));
+    document.getElementById('result').textContent = JSON.stringify({
+      viewport: window.innerWidth, ratio: window.devicePixelRatio, pageWidth: document.documentElement.getBoundingClientRect().width,
+      variants: charts.map((c) => c.variant), bars: charts.map((c) => c.slots.length),
+      widths: charts.flatMap((c) => c.slots.map((r) => r.width)),
+      gaps: charts.flatMap((c) => c.slots.slice(1).map((r, k) => r.left - c.slots[k].right)),
+      heights,
+    });
+  } catch (e) {
+    document.getElementById('result').textContent = JSON.stringify({ error: String(e) });
+  }
+}, 300);
+</script>
+`;
+}
+
+/** The checks of every sidebar run. */
+function checkSidebar(result, width, scale, where) {
+  if (result.viewport !== WINDOW) problems.push(`${where}: Chrome rendered a ${String(result.viewport)}px viewport, not ${String(WINDOW)}px`);
+  if (Math.abs(result.pageWidth - width) > EPS) problems.push(`${where}: the sidebar is ${String(result.pageWidth)}px wide, not ${String(width)}px`);
+  if (result.ratio !== scale) problems.push(`${where}: Chrome rendered at device pixel ratio ${String(result.ratio)}, not ${String(scale)}`);
+  for (const variant of ['mini', 'full', 'task']) {
+    if (!result.variants.some((v) => v.split(' ').includes(variant))) problems.push(`${where}: no ${variant} chart in the sidebar`);
+  }
+  result.widths.forEach((w, i) => { if (Math.abs(w - BAR) > EPS) problems.push(`${where}: sidebar bar ${String(i)} is ${String(w)}px wide, expected ${String(BAR)}`); });
+  result.gaps.forEach((g, i) => { if (Math.abs(g - GAP) > EPS) problems.push(`${where}: sidebar gap ${String(i)} is ${String(g)}px, expected ${String(GAP)}`); });
+  result.heights.forEach((b, i) => {
+    if (b.idle && Math.abs(b.h - IDLE) > EPS) problems.push(`${where}: sidebar idle bar ${String(i)} is ${String(b.h)}px tall, expected ${String(IDLE)}`);
+    if (!b.idle && b.h < MIN_BAR - EPS) problems.push(`${where}: sidebar worked bar ${String(i)} is ${String(b.h)}px tall, less than ${String(MIN_BAR)}`);
+  });
+  if (!result.heights.some((b) => b.idle) || !result.heights.some((b) => !b.idle)) problems.push(`${where}: the sidebar charts need idle and worked bars`);
+}
+
 if (CHROME === undefined) {
   console.log('check:bars skipped: no Chrome');
   process.exit(0);
@@ -261,6 +336,18 @@ try {
     if (Math.abs(result.rowWidth - SQUEEZE_ROW) > EPS) problems.push(`${where}: the meter row is ${String(result.rowWidth)}px wide, not ${String(SQUEEZE_ROW)}px`);
     if (result.session !== null && !result.session.cut) problems.push(`${where}: the session chart was not cut, so the squeeze did not happen`);
   }
+  const sidebar = sidebarHarness();
+  for (const width of SIDEBAR_WIDTHS) {
+    const file = path.join(work, `sidebar-${String(width)}.html`);
+    writeFileSync(file, sidebar(width));
+    for (const scale of SCALES) {
+      runs += 1;
+      const where = `sidebar width ${String(width)} scale ${String(scale)}`;
+      const { result, problem } = measureIn(file, scale, where);
+      if (problem !== undefined) problems.push(problem);
+      else checkSidebar(result, width, scale, where);
+    }
+  }
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
@@ -269,4 +356,4 @@ if (problems.length > 0) {
   for (const p of problems) console.log(p);
   process.exit(1);
 }
-console.log(`check:bars passed: ${String(runs)} runs (page widths ${WIDTHS.join(', ')} in a ${String(WINDOW)}px window, and a ${String(SQUEEZE_ROW)}px meter row squeeze; scales ${SCALES.join(', ')}; viewport and pixel ratio confirmed), session chart at most ${String(MAX_CHART_SHARE * 100)}% of its row, every bar ${String(BAR)}px, every gap ${String(GAP)}px, every idle bar ${String(IDLE)}px and every worked bar at least ${String(MIN_BAR)}px tall, meter at least ${String(MIN_METER)}px, every times row within ${String(TIMES_SLACK)}px of its chart`);
+console.log(`check:bars passed: ${String(runs)} runs (page widths ${WIDTHS.join(', ')} in a ${String(WINDOW)}px window, a ${String(SQUEEZE_ROW)}px meter row squeeze, and the VS Code sidebar at ${SIDEBAR_WIDTHS.join(', ')}px; scales ${SCALES.join(', ')}; viewport and pixel ratio confirmed), session chart at most ${String(MAX_CHART_SHARE * 100)}% of its row, every bar ${String(BAR)}px, every gap ${String(GAP)}px, every idle bar ${String(IDLE)}px and every worked bar at least ${String(MIN_BAR)}px tall, meter at least ${String(MIN_METER)}px, every times row within ${String(TIMES_SLACK)}px of its chart`);
