@@ -100,7 +100,7 @@ export declare const PALETTE: { readonly dark: Palette; readonly light: Palette 
 export declare const TASK_STATE_TONE: Readonly<Record<TaskState, Tone>>
 export declare const TASK_STATE_LABEL: Readonly<Record<TaskState, string>>
 export declare const AGENT_STATE_TONE: Readonly<Record<AgentState, Tone>>
-export declare const GLYPH: { readonly cell: '■'; readonly waitMark: '▾' }
+export declare const GLYPH: { readonly cell: '■'; readonly waitMark: '✋' }
 export declare const TASK_STATE_ORDER: readonly TaskState[]
 export declare const AGENT_STATE_GLYPH: Readonly<Record<AgentState, string>>
 export declare const ON_TONE: { readonly dark: string; readonly light: string }

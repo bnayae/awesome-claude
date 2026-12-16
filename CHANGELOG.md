@@ -11,6 +11,7 @@ New:
 - Every session card shows a summary line: the first lines of the newest prompt, then a Haiku summary when the prompt is long (`HERD_SUMMARY=off` skips Haiku).
 - Sidebar chart window: the session chart on a sidebar card shows at most the newest 4 hours (48 bars of 5 minutes). A bar is never longer than 5 minutes. The chart title names the charted time. The task page's session chart covers the whole session (see above).
 - Band and `/herd` pane task cells are drawn as `■`, coloured by task state, and all cells have one size.
+- The band shows a small ✋ over each task that waits for you, and removes it once the task stops waiting. The terminal shows one ✋, over the first waiting task.
 - One design system: the sidebar, the band and the pane now use the task page colours. State colours, labels, chart sizes, glyphs and time formats come from one token module (`packages/model/src/design-tokens.ts`). `pnpm gen:tokens` writes them into `monitor.html`.
 - The band, the pane and the sidebar use the page colours, labels and time formats. Durations read `2h 05m`, and a clock time from another day shows its date (`Dec 15, 23:10`). The pane draws one `■` per task, coloured by state, as the band does.
 - Takeover: a newer plugin or extension replaces an older running Herd service on its own. You no longer stop the old service by hand. The takeover never sends `/shutdown` to a port that does not answer like Herd. The SessionStart note is bounded by one 3 s deadline.

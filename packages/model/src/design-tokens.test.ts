@@ -47,7 +47,7 @@ describe('design tokens hold the spec section 10 values', () => {
 
   test('chart sizes and glyphs', () => {
     expect(CHART).toEqual({ barPx: 3, gapPx: 1, taskBars: 24, sessionBars: 60, sizeStepsMin: [1, 2, 5, 10, 15, 30] });
-    expect(GLYPH).toEqual({ cell: '■', waitMark: '▾' });
+    expect(GLYPH).toEqual({ cell: '■', waitMark: '✋' });
   });
 
   test('the bar size steps come from the tokens', () => {

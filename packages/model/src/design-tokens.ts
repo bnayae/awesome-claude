@@ -95,7 +95,8 @@ export const CHART = {
 /** Minutes one bar covers. */
 export type BarMinutes = (typeof CHART.sizeStepsMin)[number];
 
-export const GLYPH = { cell: '■', waitMark: '▾' } as const;
+/** `waitMark` sits over each task that waits for you, at the surface's caption size where it has one. */
+export const GLYPH = { cell: '■', waitMark: '✋' } as const;
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 const pad2 = (n: number): string => String(n).padStart(2, '0');

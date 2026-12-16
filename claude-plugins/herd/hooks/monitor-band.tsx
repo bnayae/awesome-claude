@@ -168,20 +168,26 @@ export function registerMonitorBand(on: On): void {
     const all = m.total > 0 && m.done === m.total
     const cells = m.taskStates === undefined ? null : bandCells(m.taskStates.map((state) => ({ state })), m.waiting)
     const fallbackFilled = m.total === 0 ? 0 : Math.round((m.done / m.total) * BAND_CELLS)
-    const marked = cells?.includes('waiting') === true
+    const waitingAt = cells?.flatMap((c, i) => (c === 'waiting' ? [i] : [])) ?? []
+    // The terminal has one text size and draws ✋ two columns wide, so it shows one hand, over the first waiting
+    // task (spec 10, terminal limits). Other surfaces show a small hand over every waiting task.
+    const hands = e.surface === 'terminal' ? waitingAt.slice(0, 1) : waitingAt
+    const lastHand = hands.at(-1)
     return (
       <Box flexDirection="row" gap={1} alignItems="flex-end">
         <Text color={all ? OK : RUN}>◉</Text>
         <Text bold>{m.total > 0 ? 'Task monitor' : 'Session monitor'}</Text>
         {cells !== null ? (
           <Box flexDirection="column">
-            {marked ? (
-              // One ▾ over each waiting cell. ▾ is one column wide, like a cell, so column i of this line is cell i.
-              // An emoji (two columns, drawn larger) would cover the next cell and leave it unclear which task waits.
-              <Text color={cellColor('waiting')}>{cells.map((c) => (c === 'waiting' ? GLYPH.waitMark : ' ')).join('').trimEnd()}</Text>
+            {lastHand !== undefined ? (
+              // Built from the current cells on every render, so a hand goes away once its task stops waiting.
+              // Column i of this line is cell i: the spaces stay at body size and `mono` makes a space as wide as a ■.
+              <Text color={cellColor('waiting')} mono>
+                {Array.from({ length: lastHand + 1 }, (_, i) => (hands.includes(i) ? <Text key={String(i)} size="caption">{GLYPH.waitMark}</Text> : ' '))}
+              </Text>
             ) : null}
             <Box flexDirection="row">
-              {cells.map((c, i) => <Text key={String(i)} color={cellColor(c)}>{GLYPH.cell}</Text>)}
+              {cells.map((c, i) => <Text key={String(i)} color={cellColor(c)} mono>{GLYPH.cell}</Text>)}
             </Box>
           </Box>
         ) : m.total > 0 ? (
