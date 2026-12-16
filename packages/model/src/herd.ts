@@ -268,30 +268,11 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
   }
 }
 
-/** Sets the monitor page on a session and ends its page request. Null when the session is not running here. The caller checks the URL. */
+/** Sets the monitor page on a session. Null when the session is not running here. The caller checks the URL. */
 export function applyMonitorLink(state: HerdState, sessionId: string, url: string): HerdState | null {
   const agent = state.agents[sessionId];
   if (agent === undefined || agent.kind !== 'session') return null;
-  const { pageRequestedAt: _requested, ...rest } = agent;
-  return put(state, { ...rest, monitorUrl: url });
-}
-
-/** After this long with no page, a request may be asked again (the rows offer "Ask again"). */
-export const PAGE_REASK_MS = 2 * 60_000;
-
-/**
- * Marks that the user asked for the claude.ai page of a session, running or idle in history (an idle
- * session gets it on its next turn). No change for an unknown id, a subagent, or a session that already
- * has its page. A request younger than `PAGE_REASK_MS` stays as it is; an older one takes the new time,
- * so the hook carries it again.
- */
-export function requestPage(state: HerdState, sessionId: string, now: number): HerdState {
-  const running = state.agents[sessionId];
-  const agent = running ?? state.history.find((h) => h.id === sessionId);
-  if (agent === undefined || agent.kind !== 'session' || agent.monitorUrl !== undefined) return state;
-  if (agent.pageRequestedAt !== undefined && now - agent.pageRequestedAt < PAGE_REASK_MS) return state;
-  const asked: Agent = { ...agent, pageRequestedAt: now };
-  return running === undefined ? { ...state, history: state.history.map((h) => (h === agent ? asked : h)) } : put(state, asked);
+  return put(state, { ...agent, monitorUrl: url });
 }
 
 /** Sets a task's state from a report. Null when the session is not running here. */
@@ -404,17 +385,15 @@ export function pruneStale(state: HerdState, now: number, alive: (pid: number) =
 }
 
 /**
- * An agent may omit `monitorUrl` (a string when present; the host re-checks the URL itself),
- * `pageRequestedAt` (a finite number when present) and `ask` (an object with a string `id` when present).
+ * An agent may omit `task` (a string when present), `monitorUrl` (a string when present; the host re-checks
+ * the URL itself) and `ask` (an object with a string `id` when present).
  */
 function hasValidOptionalFields(agent: unknown): boolean {
   if (!isRecord(agent)) return false;
   const ask = agent['ask'];
-  const requested = agent['pageRequestedAt'];
   return (
     (agent['task'] === undefined || typeof agent['task'] === 'string') &&
     (agent['monitorUrl'] === undefined || typeof agent['monitorUrl'] === 'string') &&
-    (requested === undefined || (typeof requested === 'number' && Number.isFinite(requested))) &&
     (ask === undefined || (isRecord(ask) && typeof ask['id'] === 'string'))
   );
 }
@@ -436,23 +415,4 @@ export function isHerdState(value: unknown): value is HerdState {
     isRecord(value['turnEnded']) &&
     isRecord(value['kinds'])
   );
-}
-
-/** What the claude.ai page row of a session shows. */
-export type ClaudePageRow =
-  | { readonly kind: 'link'; readonly url: string }
-  | { readonly kind: 'requested'; readonly askAgain: boolean }
-  | { readonly kind: 'create' }
-  | { readonly kind: 'none' };
-
-/**
- * The page row: the link once there is a page; else the request, with "Ask again" once it is older than
- * `PAGE_REASK_MS`; else a Create button. No button for a session that takes no more turns (closed, failed, or
- * ended with no live process).
- */
-export function claudePageRow(agent: Agent, nowMs: number, processAlive = false): ClaudePageRow {
-  if (agent.monitorUrl !== undefined) return { kind: 'link', url: agent.monitorUrl };
-  const more = agent.closedAt === undefined && agent.failReason === undefined && (agent.endedAt === undefined || processAlive);
-  if (agent.pageRequestedAt !== undefined) return { kind: 'requested', askAgain: more && nowMs - agent.pageRequestedAt >= PAGE_REASK_MS };
-  return more ? { kind: 'create' } : { kind: 'none' };
 }

@@ -53,11 +53,6 @@ export class HerdConnection implements vscode.Disposable {
     this.client?.stop(sessionId);
   }
 
-  /** Asks the service to have the session make its claude.ai page on its next turn. Dropped while not connected. */
-  requestPage(sessionId: string): void {
-    this.client?.requestPage(sessionId);
-  }
-
   /**
    * Asks the service to open the session's claude.ai page in Chrome and resolves with its answer.
    * Not connected, an older service (it sends no `chrome`), or no answer within `timeoutMs`: ok false,

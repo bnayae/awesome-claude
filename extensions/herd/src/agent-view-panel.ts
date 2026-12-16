@@ -313,10 +313,6 @@ export class AgentView implements vscode.Disposable {
       case 'open-monitor':
         this.openMonitor(message.agentId);
         break;
-      case 'page-request':
-        // The service acts only on a known session and ignores any other id.
-        this.deps.core.connection.requestPage(message.agentId);
-        break;
       case 'open-page':
         this.openClaudePage(message.agentId, {
           ...(message.profile === undefined ? {} : { profile: message.profile }),

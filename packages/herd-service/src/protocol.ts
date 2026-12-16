@@ -42,8 +42,6 @@ export type ClientMessage =
   | { readonly type: 'hello'; readonly protocol: number; readonly role: ClientRole }
   | { readonly type: 'answer'; readonly requestId: string; readonly behavior: Behavior }
   | { readonly type: 'stop'; readonly sessionId: string }
-  /** The user asked for the session's claude.ai page. An older service ignores it. */
-  | { readonly type: 'page-request'; readonly sessionId: string }
   /** Open the session's claude.ai page in Chrome. No URL: the service uses the one it stored. The reply is `open-page-result`. */
   | ({ readonly type: 'open-page'; readonly sessionId: string } & OpenChoice)
   /** Store (or with `null`, clear) the default Chrome profile. No reply; the next state carries it. */
@@ -58,7 +56,7 @@ export function parseClientMessage(json: unknown): ClientMessage | null {
     if (protocol === undefined || (role !== 'view' && role !== 'mod' && role !== 'status')) return null;
     return { type, protocol, role };
   }
-  if (type === 'stop' || type === 'page-request') {
+  if (type === 'stop') {
     const sessionId = str(json, 'sessionId');
     return sessionId === undefined ? null : { type, sessionId };
   }

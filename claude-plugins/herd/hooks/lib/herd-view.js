@@ -632,17 +632,7 @@ function applyHookEvent(input, event, now, resolve) {
 function applyMonitorLink(state, sessionId, url) {
   const agent = state.agents[sessionId];
   if (agent === void 0 || agent.kind !== "session") return null;
-  const { pageRequestedAt: _requested, ...rest } = agent;
-  return put(state, { ...rest, monitorUrl: url });
-}
-var PAGE_REASK_MS = 2 * 6e4;
-function requestPage(state, sessionId, now) {
-  const running = state.agents[sessionId];
-  const agent = running ?? state.history.find((h) => h.id === sessionId);
-  if (agent === void 0 || agent.kind !== "session" || agent.monitorUrl !== void 0) return state;
-  if (agent.pageRequestedAt !== void 0 && now - agent.pageRequestedAt < PAGE_REASK_MS) return state;
-  const asked = { ...agent, pageRequestedAt: now };
-  return running === void 0 ? { ...state, history: state.history.map((h) => h === agent ? asked : h) } : put(state, asked);
+  return put(state, { ...agent, monitorUrl: url });
 }
 function applyTaskReport(state, sessionId, taskId, taskState2, note, now) {
   const agent = state.agents[sessionId];
@@ -724,17 +714,10 @@ function pruneStale(state, now, alive) {
 function hasValidOptionalFields(agent) {
   if (!isRecord(agent)) return false;
   const ask = agent["ask"];
-  const requested = agent["pageRequestedAt"];
-  return (agent["task"] === void 0 || typeof agent["task"] === "string") && (agent["monitorUrl"] === void 0 || typeof agent["monitorUrl"] === "string") && (requested === void 0 || typeof requested === "number" && Number.isFinite(requested)) && (ask === void 0 || isRecord(ask) && typeof ask["id"] === "string");
+  return (agent["task"] === void 0 || typeof agent["task"] === "string") && (agent["monitorUrl"] === void 0 || typeof agent["monitorUrl"] === "string") && (ask === void 0 || isRecord(ask) && typeof ask["id"] === "string");
 }
 function isHerdState(value) {
   return isRecord(value) && isRecord(value["agents"]) && Object.values(value["agents"]).every(hasValidOptionalFields) && Array.isArray(value["history"]) && value["history"].every(hasValidOptionalFields) && isRecord(value["today"]) && isRecord(value["sources"]) && isRecord(value["pids"]) && isRecord(value["turnEnded"]) && isRecord(value["kinds"]);
-}
-function claudePageRow(agent, nowMs, processAlive = false) {
-  if (agent.monitorUrl !== void 0) return { kind: "link", url: agent.monitorUrl };
-  const more = agent.closedAt === void 0 && agent.failReason === void 0 && (agent.endedAt === void 0 || processAlive);
-  if (agent.pageRequestedAt !== void 0) return { kind: "requested", askAgain: more && nowMs - agent.pageRequestedAt >= PAGE_REASK_MS };
-  return more ? { kind: "create" } : { kind: "none" };
 }
 
 // ../../packages/model/src/view.ts
@@ -1056,7 +1039,6 @@ function parseAgent(value) {
     tokens: num(value, "tokens"),
     model: str(value, "model"),
     failReason: str(value, "failReason"),
-    pageRequestedAt: num(value, "pageRequestedAt"),
     closedAt: num(value, "closedAt"),
     taskList,
     timeline,
@@ -1279,12 +1261,6 @@ function parsePageClientMessage(json) {
     const askId = str(json, "askId");
     if (askId === void 0 || !("answer" in json)) return null;
     return { type, askId, answer: json["answer"] };
-  }
-  if (type === "page-request") return { type };
-  if (type === "open-page") return parseOpenChoice(json);
-  if (type === "set-chrome-profile") {
-    const profile = parseProfileSetting(json);
-    return profile === void 0 ? null : { type, profile };
   }
   return null;
 }
@@ -1514,7 +1490,6 @@ export {
   EMPTY_HERD,
   GROUP_SEPARATOR,
   ORDERS,
-  PAGE_REASK_MS,
   PROMPT_MAX,
   SUMMARY_MAX,
   TASK_STATES,
@@ -1545,7 +1520,6 @@ export {
   bool,
   buildView,
   chromeInfo,
-  claudePageRow,
   dayKey,
   deriveState,
   estimateCost,
@@ -1581,7 +1555,6 @@ export {
   parseUsageDays,
   promptExcerpt,
   pruneStale,
-  requestPage,
   sessionSummary,
   splitSubject,
   stateBarText,

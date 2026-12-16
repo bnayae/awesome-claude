@@ -59,54 +59,25 @@ test('report: a live service receives the event', async () => {
   expect(seen).toBe(true);
 });
 
-describe('report: a page request from Herd', () => {
-  const INSTRUCTION = "The user asked for a claude.ai task page for this session. Make it with the herd monitor skill, section 'Only when asked: the claude.ai page', then run monitor-link.mjs.";
+test('report: prints nothing for a prompt or a tool call, also when the service answers 200 with pageRequest', async () => {
+  const accepts: (string | string[] | undefined)[] = [];
+  const fake = createServer((req, res) => {
+    accepts.push(req.headers['x-herd-accepts']);
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ pageRequest: true }));
+  });
+  await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
+  const address = fake.address();
+  if (address === null || typeof address === 'string') throw new Error('no port');
+  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: 'a'.repeat(64), answerKey: 'b'.repeat(64), pid: process.pid, protocol: 3 }));
   const prompt = { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit', prompt: 'go on' };
   const tool = { session_id: 's1', cwd: '/r/api', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } };
-  const requestPage = async (): Promise<void> => {
-    server = await startTestServer();
-    const info = readServiceInfo(home);
-    if (info === null) throw new Error('no info');
-    await runScript('report.mjs', sessionStart);
-    await new Promise<void>((resolve) => {
-      let asked = false;
-      client = connect(info, 'mod', (m) => {
-        if (m.type !== 'snapshot' && m.type !== 'state') return;
-        if (m.state.agents['s1']?.pageRequestedAt !== undefined) resolve();
-        else if (!asked) {
-          asked = true;
-          client?.requestPage('s1');
-        }
-      });
-    });
-  };
-
-  test('nothing requested: prints nothing', async () => {
-    server = await startTestServer();
-    expect(await runScript('report.mjs', prompt)).toMatchObject({ code: 0, stdout: '' });
-  });
-
-  test('prints the instruction once on the next prompt, then nothing', async () => {
-    await requestPage();
-    const first = await runScript('report.mjs', prompt);
-    expect(first.code).toBe(0);
-    expect(JSON.parse(first.stdout)).toEqual({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: INSTRUCTION } });
+  try {
     expect(await runScript('report.mjs', prompt)).toMatchObject({ code: 0, stdout: '' });
     expect(await runScript('report.mjs', tool)).toMatchObject({ code: 0, stdout: '' });
-  });
-
-  test('a subagent tool call prints nothing and leaves it for the main session tool call', async () => {
-    await requestPage();
-    expect(await runScript('report.mjs', { ...tool, agent_id: 'a1', agent_type: 'Explore' })).toMatchObject({ code: 0, stdout: '' });
-    const r = await runScript('report.mjs', tool);
-    expect(JSON.parse(r.stdout)).toEqual({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: INSTRUCTION } });
-  });
-
-  test('a Stop event prints nothing and keeps the request', async () => {
-    await requestPage();
-    expect(await runScript('report.mjs', { ...prompt, hook_event_name: 'Stop' })).toMatchObject({ code: 0, stdout: '' });
-    expect(JSON.parse((await runScript('report.mjs', prompt)).stdout)).toMatchObject({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit' } });
-  });
+  } finally {
+    fake.close();
+  }
+  expect(accepts).toEqual([undefined, undefined]);
 });
 
 test('report: bad stdin still exits 0 silently', async () => {

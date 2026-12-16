@@ -51,11 +51,11 @@ describe('parseAgent session facts', () => {
   });
 });
 
-describe('parseAgent page request', () => {
-  test('keeps a finite pageRequestedAt and drops a bad one', () => {
-    expect(parseAgent({ ...base, pageRequestedAt: 7 })?.pageRequestedAt).toBe(7);
-    expect(parseAgent({ ...base, pageRequestedAt: 'x' })).not.toHaveProperty('pageRequestedAt');
-    expect(parseAgent(base)).not.toHaveProperty('pageRequestedAt');
+describe('parseAgent optional fields', () => {
+  test('reads old saved data that still has pageRequestedAt and drops the field', () => {
+    const a = parseAgent({ ...base, pageRequestedAt: 7 });
+    expect(a).not.toBeNull();
+    expect(a).not.toHaveProperty('pageRequestedAt');
   });
   test('keeps a finite closedAt and drops a bad one', () => {
     expect(parseAgent({ ...base, closedAt: 9 })?.closedAt).toBe(9);

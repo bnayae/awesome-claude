@@ -5,7 +5,7 @@ import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Exec } from '@herd/claude-cli';
-import { isRecord, parseOpenPageResult, parsePageServerMessage, type HerdState, type HookEvent, type OpenPageResult, type PageServerMessage } from '@herd/model';
+import { isRecord, parsePageServerMessage, type HerdState, type HookEvent, type PageServerMessage } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
@@ -390,6 +390,9 @@ describe('old clients (chrome profile)', () => {
     expect(parseClientMessage({ type: 'open-page', sessionId: 's1', profile: 1 })).toBeNull();
     expect(parseClientMessage({ type: 'set-chrome-profile', profile: null })).toEqual({ type: 'set-chrome-profile', profile: null });
     expect(parseClientMessage({ type: 'set-chrome-profile' })).toBeNull();
+  });
+  test('client messages: page-request is no longer a message', () => {
+    expect(parseClientMessage({ type: 'page-request', sessionId: 's' })).toBeNull();
   });
 });
 
@@ -1249,49 +1252,22 @@ describe('local session page (session monitor)', () => {
     server = undefined;
     expect(await (await again).json()).toEqual({ error: 'herd unavailable' });
   });
-  test('a page-request acts only on the page\'s own session, whatever session id it carries', async () => {
-    const info = await sessions('s1', 's2');
-    const page = await pageFor(info, 's1');
-    await page.next(() => true);
-    page.send({ type: 'page-request', sessionId: 's2' });
-    const requested = await page.next((m) => m.session?.pageRequestedAt !== undefined);
-    expect(requested.session?.id).toBe('s1');
-    const snap = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState };
-    expect(snap.state.agents['s1']?.pageRequestedAt).toBeTypeOf('number');
-    expect(snap.state.agents['s2']?.pageRequestedAt).toBeUndefined();
-  });
-  test('an unexpected throw in the opener answers the page ok false', async () => {
-    const local = path.join(home, 'win');
-    writeLocalState(path.join(local, 'Google', 'Chrome', 'User Data', 'Local State'), ['Default', 'Work']);
-    const info = await start({ chrome: { ...fakeChrome(), platform: 'win32', env: { LOCALAPPDATA: local }, exists: () => { throw new Error('boom'); } } });
-    await hook(info, { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'SessionStart' });
-    await post(info, '/monitor', { sessionId: 's1', url: 'https://claude.ai/artifact/one' });
-    const page = await pageFor(info, 's1');
-    await page.next(() => true);
-    page.send({ type: 'open-page' });
-    let result: OpenPageResult | null = null;
-    for (let i = 0; i < 100 && result === null; i += 1) {
-      result = page.texts.map((t) => parseOpenPageResult(JSON.parse(t))).find((r) => r !== null) ?? null;
-      if (result === null) await new Promise((r) => setTimeout(r, 20));
-    }
-    expect(result).toEqual({ type: 'open-page-result', sessionId: 's1', ok: false, message: 'could not open Chrome' });
-  });
-  test('page open acts only on its own session', async () => {
+  test('a page socket cannot ask for a claude.ai page, open Chrome or set the Chrome profile', async () => {
     writeProfiles(['Default', 'Work']);
-    const info = await sessions('s1', 's2');
+    const info = await sessions('s1');
     await post(info, '/monitor', { sessionId: 's1', url: 'https://claude.ai/artifact/one' });
-    await post(info, '/monitor', { sessionId: 's2', url: 'https://claude.ai/artifact/two' });
     const page = await pageFor(info, 's1');
-    const first = await page.next(() => true);
-    expect(first.chrome).toEqual({ profiles: [{ dir: 'Default', name: 'Work', email: 'work@x.io' }] });
-    page.send({ type: 'open-page', sessionId: 's2', url: 'https://evil.example/' });
-    let result: OpenPageResult | null = null;
-    for (let i = 0; i < 100 && result === null; i += 1) {
-      result = page.texts.map((t) => parseOpenPageResult(JSON.parse(t))).find((r) => r !== null) ?? null;
-      if (result === null) await new Promise((r) => setTimeout(r, 20));
-    }
-    expect(result).toEqual({ type: 'open-page-result', sessionId: 's1', ok: true });
-    expect(chromeRuns).toEqual([['google-chrome', '--profile-directory=Default', 'https://claude.ai/artifact/one']]);
+    await page.next(() => true);
+    page.send({ type: 'page-request' });
+    page.send({ type: 'open-page', profile: 'Default' });
+    page.send({ type: 'set-chrome-profile', profile: 'Default' });
+    await hook(info, { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'pwd' } });
+    await page.next((m) => m.session?.currentStep === 'Bash: pwd');
+    expect(page.texts.every((t) => parsePageServerMessage(JSON.parse(t)) !== null)).toBe(true);
+    expect(chromeRuns).toEqual([]);
+    const snap = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState; chrome?: { defaultProfile?: string } };
+    expect(snap.state.agents['s1']).not.toHaveProperty('pageRequestedAt');
+    expect(snap.chrome?.defaultProfile).toBeUndefined();
   });
 });
 
@@ -1438,77 +1414,19 @@ describe('branch commits on a step change', () => {
   });
 });
 
-describe('page request delivery (hook)', () => {
-  const ACCEPT = { 'x-herd-accepts': 'page-request' };
-  const hook = (info: ServiceInfo, body: object, headers: Record<string, string> = ACCEPT): Promise<Response> =>
+describe('hook reply', () => {
+  const hook = (info: ServiceInfo, body: object, headers: Record<string, string>): Promise<Response> =>
     fetch(`http://127.0.0.1:${String(info.port)}/hook`, { method: 'POST', headers: { 'x-herd-token': info.token, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
   const prompt = { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit' };
   const tool = { session_id: 's1', cwd: '/r/api', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } };
-  const requested = async (info: ServiceInfo): Promise<void> => {
-    const { client, message } = waitFor(info, 'view', (m) => (m.type === 'state' || m.type === 'snapshot') && [...Object.values(stateOf(m).agents), ...stateOf(m).history].some((a) => a.id === 's1' && a.pageRequestedAt !== undefined));
-    await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
-    client.requestPage('s1');
-    await message;
-  };
 
-  test('nothing requested: 204', async () => {
+  test('/hook answers 204 with and without the x-herd-accepts header', async () => {
     const info = await start();
-    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
-    expect((await hook(info, prompt)).status).toBe(204);
-  });
-
-  test('an idle session: the next prompt gets the request once, then 204', async () => {
-    const info = await start();
-    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
-    await hook(info, { ...prompt, hook_event_name: 'Stop' });
-    await requested(info);
-    const first = await hook(info, prompt);
-    expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ pageRequest: true });
-    expect((await hook(info, tool)).status).toBe(204);
-    expect((await hook(info, prompt)).status).toBe(204);
-  });
-
-  test('a running session gets it on its next main-session tool call; a subagent tool call or another event does not take it', async () => {
-    const info = await start();
-    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
-    await requested(info);
-    expect((await hook(info, { ...tool, agent_id: 'a1', agent_type: 'Explore' })).status).toBe(204);
-    expect((await hook(info, { ...prompt, hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'x' })).status).toBe(204);
-    expect((await hook(info, tool)).status).toBe(200);
-  });
-
-  test('a caller that does not say it accepts the request leaves it for one that does', async () => {
-    const info = await start();
-    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
-    await requested(info);
-    expect((await hook(info, tool, {})).status).toBe(204);
-    expect((await hook(info, tool)).status).toBe(200);
-  });
-
-  test('Ask again after two minutes: the hook carries it once more', async () => {
-    let clock = Date.now();
-    const info = await start({ now: () => clock });
-    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
-    await requested(info);
-    expect((await hook(info, tool)).status).toBe(200);
-    expect((await hook(info, tool)).status).toBe(204);
-    clock += 2 * 60_000;
-    const { client, message } = waitFor(info, 'view', (m) => (m.type === 'state' || m.type === 'snapshot') && stateOf(m).agents['s1']?.pageRequestedAt === clock);
-    await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
-    client.requestPage('s1');
-    await message;
-    expect((await hook(info, tool)).status).toBe(200);
-    expect((await hook(info, tool)).status).toBe(204);
-  });
-
-  test('a view client cannot request a page for an unknown session', async () => {
-    const info = await start();
-    const { client } = waitFor(info, 'view', () => false);
-    await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
-    client.requestPage('ghost');
-    await hook(info, { ...prompt, session_id: 'ghost', hook_event_name: 'SessionStart' });
-    expect((await hook(info, { ...prompt, session_id: 'ghost' })).status).toBe(204);
+    for (const headers of [{}, { 'x-herd-accepts': 'page-request' }]) {
+      expect((await hook(info, { ...prompt, hook_event_name: 'SessionStart' }, headers)).status).toBe(204);
+      expect((await hook(info, prompt, headers)).status).toBe(204);
+      expect((await hook(info, tool, headers)).status).toBe(204);
+    }
   });
 });
 

@@ -90,7 +90,6 @@ export type ViewMessage =
   | { readonly type: 'action'; readonly agentId: string; readonly actionId: string }
   | { readonly type: 'open-with'; readonly agentId: string; readonly openerId: string }
   | { readonly type: 'open-monitor'; readonly agentId: string }
-  | { readonly type: 'page-request'; readonly agentId: string }
   /** Open the claude.ai page in Chrome. No profile: the service uses the default. `remember` stores `profile` as the default. */
   | { readonly type: 'open-page'; readonly agentId: string; readonly profile?: string; readonly remember?: boolean }
   /** `null` clears the default Chrome profile. */
@@ -296,11 +295,9 @@ export function parseViewMessage(json: unknown): ViewMessage | null {
       const openerId = str(json, 'openerId');
       return agentId === undefined || openerId === undefined ? null : { type: 'open-with', agentId, openerId };
     }
-    case 'open-monitor':
-    case 'page-request': {
+    case 'open-monitor': {
       const agentId = str(json, 'agentId');
-      if (agentId === undefined) return null;
-      return str(json, 'type') === 'page-request' ? { type: 'page-request', agentId } : { type: 'open-monitor', agentId };
+      return agentId === undefined ? null : { type: 'open-monitor', agentId };
     }
     case 'open-page': {
       const agentId = str(json, 'agentId');

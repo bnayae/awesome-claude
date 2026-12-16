@@ -4307,17 +4307,7 @@ function applyHookEvent(input, event, now, resolve) {
 function applyMonitorLink(state, sessionId, url) {
   const agent = state.agents[sessionId];
   if (agent === void 0 || agent.kind !== "session") return null;
-  const { pageRequestedAt: _requested, ...rest } = agent;
-  return put(state, { ...rest, monitorUrl: url });
-}
-var PAGE_REASK_MS = 2 * 6e4;
-function requestPage(state, sessionId, now) {
-  const running = state.agents[sessionId];
-  const agent = running ?? state.history.find((h) => h.id === sessionId);
-  if (agent === void 0 || agent.kind !== "session" || agent.monitorUrl !== void 0) return state;
-  if (agent.pageRequestedAt !== void 0 && now - agent.pageRequestedAt < PAGE_REASK_MS) return state;
-  const asked = { ...agent, pageRequestedAt: now };
-  return running === void 0 ? { ...state, history: state.history.map((h) => h === agent ? asked : h) } : put(state, asked);
+  return put(state, { ...agent, monitorUrl: url });
 }
 function applyTaskReport(state, sessionId, taskId, taskState2, note, now) {
   const agent = state.agents[sessionId];
@@ -4532,7 +4522,6 @@ function parseAgent(value) {
     tokens: num(value, "tokens"),
     model: str(value, "model"),
     failReason: str(value, "failReason"),
-    pageRequestedAt: num(value, "pageRequestedAt"),
     closedAt: num(value, "closedAt"),
     taskList,
     timeline,
@@ -4695,12 +4684,6 @@ function parsePageClientMessage(json) {
     const askId = str(json, "askId");
     if (askId === void 0 || !("answer" in json)) return null;
     return { type, askId, answer: json["answer"] };
-  }
-  if (type === "page-request") return { type };
-  if (type === "open-page") return parseOpenChoice(json);
-  if (type === "set-chrome-profile") {
-    const profile = parseProfileSetting(json);
-    return profile === void 0 ? null : { type, profile };
   }
   return null;
 }
@@ -5413,12 +5396,6 @@ function createPageClients(handlers) {
       ws.on("message", (data) => {
         const message = parsePageClientMessage(parseText(rawText(data)));
         if (message?.type === "ask-answer") handlers.askAnswer(sessionId, message.askId, message.answer);
-        else if (message?.type === "page-request") handlers.pageRequest(sessionId);
-        else if (message?.type === "open-page") {
-          void handlers.openPage(sessionId, message).catch(() => ({ type: "open-page-result", sessionId, ok: false, message: "could not open Chrome" })).then((result) => {
-            ws.send(JSON.stringify(result));
-          });
-        } else if (message?.type === "set-chrome-profile") handlers.setChromeProfile(message.profile);
       });
       ws.on("close", () => {
         sockets.delete(ws);
@@ -5552,31 +5529,6 @@ function saveHistory(home, history) {
   saveVersioned(home, SPEC3, { history: history.slice(0, LIMIT).map(forDisk) });
 }
 
-// src/page-requests.ts
-var PAGE_REQUEST_EVENTS = /* @__PURE__ */ new Set(["UserPromptSubmit", "PreToolUse"]);
-function createPageRequests() {
-  const sent = /* @__PURE__ */ new Map();
-  return {
-    /** True once per request: the hook for this event should tell Claude to make the page. Call after the event is applied. */
-    take(state, event) {
-      if (!PAGE_REQUEST_EVENTS.has(event.event) || event.agentId !== void 0) return false;
-      const requestedAt = state.agents[event.sessionId]?.pageRequestedAt;
-      if (requestedAt === void 0 || sent.get(event.sessionId) === requestedAt) return false;
-      sent.set(event.sessionId, requestedAt);
-      return true;
-    },
-    /** Forgets sessions that left the state: neither running nor in history. An idle session keeps its entry. */
-    prune(state) {
-      for (const sessionId of [...sent.keys()]) {
-        if (state.agents[sessionId] === void 0 && !state.history.some((h) => h.id === sessionId)) sent.delete(sessionId);
-      }
-    },
-    get size() {
-      return sent.size;
-    }
-  };
-}
-
 // src/stats-store.ts
 var STATS_VERSION = 1;
 var MIGRATIONS4 = [(data) => data];
@@ -5613,7 +5565,7 @@ function parseClientMessage(json) {
     if (protocol === void 0 || role !== "view" && role !== "mod" && role !== "status") return null;
     return { type, protocol, role };
   }
-  if (type === "stop" || type === "page-request") {
+  if (type === "stop") {
     const sessionId = str(json, "sessionId");
     return sessionId === void 0 ? null : { type, sessionId };
   }
@@ -5668,7 +5620,6 @@ var SETUP_PARTS = ["extension", "reporter", "mod", "legacy"];
 var MAX_BODY = 1024 * 1024;
 var MAX_NOTE = 200;
 var GIT_EVERY_MS = 6e4;
-var ACCEPTS_HEADER = "x-herd-accepts";
 var MAX_CLIENT_MESSAGE = 64 * 1024;
 async function otherServiceAlive(info, ownPort) {
   if (info.port === ownPort) return false;
@@ -5754,8 +5705,7 @@ async function startServer(options) {
     history: state.history.map((h) => {
       const link = links[h.id];
       if (link === void 0 || h.kind !== "session" || h.monitorUrl !== void 0) return h;
-      const { pageRequestedAt: _requested, ...rest } = h;
-      return { ...rest, monitorUrl: link.url };
+      return { ...h, monitorUrl: link.url };
     })
   };
   const rememberLink = (sessionId, url) => {
@@ -5831,7 +5781,6 @@ async function startServer(options) {
   let lastBusyAt = now();
   let polls = 0;
   let lastPollError = "";
-  const pageRequests = createPageRequests();
   let pageHost = "127.0.0.1";
   const pagesOf = (from) => {
     const ids = [...Object.values(from.agents), ...from.history].filter((a) => a.kind === "session" && SESSION_ID.test(a.id)).map((a) => a.id);
@@ -5877,12 +5826,7 @@ async function startServer(options) {
       if (held?.id !== askId || ask?.id !== askId) return;
       const answer = parseAskAnswer(raw, ask.spec);
       if (answer !== null) held.finish({ answer });
-    },
-    pageRequest: (sessionId) => {
-      update(requestPage(state, sessionId, now()));
-    },
-    openPage,
-    setChromeProfile
+    }
   });
   const pageShell = (sessionId) => {
     if (pageTemplate === void 0) return fallbackShell(sessionId);
@@ -5916,7 +5860,6 @@ async function startServer(options) {
     for (const sessionId of [...gitRanAt.keys()]) {
       if (state.agents[sessionId] === void 0) gitRanAt.delete(sessionId);
     }
-    pageRequests.prune(state);
     for (const sessionId of [...newestPrompt.keys()]) {
       if (!isKnown(sessionId)) newestPrompt.delete(sessionId);
     }
@@ -6053,10 +5996,6 @@ async function startServer(options) {
       if (route === "/hook") {
         const event = parseHookEvent(parseJson(body));
         if (event !== null) emit(event);
-        if (event !== null && req.headers[ACCEPTS_HEADER] === "page-request" && pageRequests.take(state, event)) {
-          send(res, 200, { pageRequest: true });
-          return;
-        }
         send(res, 204);
         return;
       }
@@ -6214,8 +6153,6 @@ async function startServer(options) {
         ws.send(JSON.stringify({ type: "snapshot", protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state), chrome: refreshChrome() }));
       } else if (message?.type === "stop") {
         void stopSession(ws, message.sessionId);
-      } else if (message?.type === "page-request") {
-        update(requestPage(state, message.sessionId, now()));
       } else if (message?.type === "open-page") {
         void openPage(message.sessionId, message).then((result) => {
           ws.send(JSON.stringify(result));

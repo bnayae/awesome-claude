@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, applyTaskSummary, promptExcerpt, requestPage, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, applyTaskSummary, promptExcerpt, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
@@ -11,7 +11,6 @@ import { createPageClients, pageMessage, pageSocketSession, servePage, type Page
 import { buildShell, fallbackPolicy, fallbackShell, shellPolicy, type PageFonts } from './page-shell.js';
 import { freshLinks, loadMonitorLinks, saveMonitorLinks, type MonitorLinks } from './monitor-links-store.js';
 import { loadHistory, saveHistory } from './history-store.js';
-import { createPageRequests } from './page-requests.js';
 import { loadStats, saveStats } from './stats-store.js';
 import type { Summarize } from './summarizer.js';
 import { loadUsage, saveUsage } from './usage-store.js';
@@ -75,8 +74,6 @@ const MAX_BODY = 1024 * 1024;
 const MAX_NOTE = 200;
 /** Least time between two git runs for one session. */
 const GIT_EVERY_MS = 60_000;
-/** A `/hook` caller sends this to say it turns a page request into hook output. Older reporters do not. */
-const ACCEPTS_HEADER = 'x-herd-accepts';
 /** Client messages are small (hello, answer). Larger frames close that client. */
 const MAX_CLIENT_MESSAGE = 64 * 1024;
 
@@ -183,8 +180,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     history: state.history.map((h) => {
       const link = links[h.id];
       if (link === undefined || h.kind !== 'session' || h.monitorUrl !== undefined) return h;
-      const { pageRequestedAt: _requested, ...rest } = h;
-      return { ...rest, monitorUrl: link.url };
+      return { ...h, monitorUrl: link.url };
     }),
   };
   const rememberLink = (sessionId: string, url: string): void => {
@@ -264,8 +260,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let lastBusyAt = now();
   let polls = 0;
   let lastPollError = '';
-  /** Which page request each session's hook already carried (spike S16). */
-  const pageRequests = createPageRequests();
 
   // Decided once the `::1` bind is known: `localhost` may resolve to `::1`.
   let pageHost: PageHost = '127.0.0.1';
@@ -322,11 +316,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const answer = parseAskAnswer(raw, ask.spec);
       if (answer !== null) held.finish({ answer });
     },
-    pageRequest: (sessionId) => {
-      update(requestPage(state, sessionId, now()));
-    },
-    openPage,
-    setChromeProfile,
   });
   const pageShell = (sessionId: string): string => {
     if (pageTemplate === undefined) return fallbackShell(sessionId);
@@ -360,7 +349,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     for (const sessionId of [...gitRanAt.keys()]) {
       if (state.agents[sessionId] === undefined) gitRanAt.delete(sessionId);
     }
-    pageRequests.prune(state);
     for (const sessionId of [...newestPrompt.keys()]) {
       if (!isKnown(sessionId)) newestPrompt.delete(sessionId);
     }
@@ -512,11 +500,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (route === '/hook') {
         const event = parseHookEvent(parseJson(body));
         if (event !== null) emit(event);
-        // Checked after the event: a prompt brings an idle session back from history first.
-        if (event !== null && req.headers[ACCEPTS_HEADER] === 'page-request' && pageRequests.take(state, event)) {
-          send(res, 200, { pageRequest: true });
-          return;
-        }
         send(res, 204);
         return;
       }
@@ -680,8 +663,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           ws.send(JSON.stringify({ type: 'snapshot', protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state), chrome: refreshChrome() } satisfies ServerMessage));
         } else if (message?.type === 'stop') {
           void stopSession(ws, message.sessionId);
-        } else if (message?.type === 'page-request') {
-          update(requestPage(state, message.sessionId, now()));
         } else if (message?.type === 'open-page') {
           // Only to the asking client, like `stopped`.
           void openPage(message.sessionId, message).then((result) => {

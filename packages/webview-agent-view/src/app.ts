@@ -1,4 +1,4 @@
-import { type Agent, ageTone, avatarFor, claudePageRow, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, isMonitorUrl, sessionSummary, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { type Agent, ageTone, avatarFor, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, isMonitorUrl, sessionSummary, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
@@ -599,23 +599,9 @@ export class AgentView extends LitElement {
     </div>`;
   }
 
-  /**
-   * The claude.ai page row: the link (checked again here, the host opens it), or that it was asked for
-   * (with Ask again once old), or a button that asks the session to make it on its next turn.
-   */
+  /** The claude.ai page row: the link once the session has a page (checked again here, the host opens it); else nothing. */
   private claudePage(a: Agent): TemplateResult | typeof nothing {
-    const row = claudePageRow(a, this.nowMs, this.herd?.pids[a.id] !== undefined);
-    const ask = (label: string): TemplateResult => html`<button class="btn" data-act="page-request" ?disabled=${!this.connected} @click=${() => { this.post({ type: 'page-request', agentId: a.id }); }}>${label}</button>`;
-    switch (row.kind) {
-      case 'link':
-        return isMonitorUrl(row.url) ? this.pageLink(a.id, row.url) : nothing;
-      case 'requested':
-        return html`<div class="pgrow"><span class="dim">claude.ai page requested · made on the next turn</span>${row.askAgain ? html` ${ask('Ask again')}` : nothing}</div>`;
-      case 'create':
-        return html`<div class="pgrow">${ask('Create claude.ai page')}</div>`;
-      case 'none':
-        return nothing;
-    }
+    return a.monitorUrl !== undefined && isMonitorUrl(a.monitorUrl) ? this.pageLink(a.id, a.monitorUrl) : nothing;
   }
 
   /**

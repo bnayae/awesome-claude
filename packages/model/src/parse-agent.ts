@@ -140,7 +140,6 @@ export function parseAgent(value: unknown): Agent | null {
     tokens: num(value, 'tokens'),
     model: str(value, 'model'),
     failReason: str(value, 'failReason'),
-    pageRequestedAt: num(value, 'pageRequestedAt'),
     closedAt: num(value, 'closedAt'),
     taskList,
     timeline,

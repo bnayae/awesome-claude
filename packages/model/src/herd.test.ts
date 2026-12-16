@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
-import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, isHerdState, PAGE_REASK_MS, pruneStale, requestPage, claudePageRow, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
+import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, isHerdState, pruneStale, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
 
@@ -294,37 +294,7 @@ describe('task text', () => {
   });
 });
 
-describe('page request', () => {
-  const URL_OK = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17';
-  test('requestPage sets pageRequestedAt on a running session', () => {
-    const s = ev({ event: 'SessionStart', ...b });
-    expect(requestPage(s, 's1', T0 + 9).agents['s1']?.pageRequestedAt).toBe(T0 + 9);
-  });
-  test('requestPage sets it on an idle session in history, and a revive keeps it', () => {
-    const idle = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
-    expect(idle.agents['s1']).toBeUndefined();
-    const requested = requestPage(idle, 's1', T0 + 9);
-    expect(requested.history[0]?.pageRequestedAt).toBe(T0 + 9);
-    const revived = ev({ event: 'UserPromptSubmit', ...b }, requested, T0 + 20);
-    expect(revived.agents['s1']?.pageRequestedAt).toBe(T0 + 9);
-  });
-  test('requestPage keeps the first request time', () => {
-    const s = requestPage(ev({ event: 'SessionStart', ...b }), 's1', T0 + 9);
-    expect(requestPage(s, 's1', T0 + 50)).toBe(s);
-  });
-  test('requestPage changes nothing for an unknown id, a subagent, or a session with a page', () => {
-    const s = ev({ event: 'SubagentStart', ...b, agentId: 'x', agentType: 'Explore' }, ev({ event: 'SessionStart', ...b }));
-    expect(requestPage(s, 'nope', T0)).toBe(s);
-    expect(requestPage(s, 's1/x', T0)).toBe(s);
-    const linked = applyMonitorLink(s, 's1', URL_OK);
-    if (linked === null) throw new Error('no link');
-    expect(requestPage(linked, 's1', T0)).toBe(linked);
-  });
-  test('a request older than PAGE_REASK_MS can be asked again and takes the new time', () => {
-    const s = requestPage(ev({ event: 'SessionStart', ...b }), 's1', T0);
-    expect(requestPage(s, 's1', T0 + PAGE_REASK_MS - 1)).toBe(s);
-    expect(requestPage(s, 's1', T0 + PAGE_REASK_MS).agents['s1']?.pageRequestedAt).toBe(T0 + PAGE_REASK_MS);
-  });
+describe('closed sessions', () => {
   test('SessionEnd marks an idle history session closed; a revive clears it', () => {
     const closed = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }, { event: 'SessionEnd', ...b }]);
     expect(closed.history[0]?.closedAt).toBe(T0 + 2000);
@@ -338,35 +308,12 @@ describe('page request', () => {
     const view = buildView(after, { grouping: 'flat', order: 'needs', filter: '', pinned: new Set() }, T0 + 1_000_000);
     expect(view.groups.flatMap((g) => g.ribbons)).toEqual([]);
   });
-  test('claudePageRow: link, requested (Ask again once old), create, and no button for a closed or failed session or an ended one with no live process', () => {
+  test('isHerdState accepts old saved data that still has pageRequestedAt', () => {
     const s = ev({ event: 'SessionStart', ...b });
-    const a = s.agents['s1'];
-    if (a === undefined) throw new Error('no agent');
-    expect(claudePageRow({ ...a, monitorUrl: URL_OK, pageRequestedAt: T0 }, T0)).toEqual({ kind: 'link', url: URL_OK });
-    expect(claudePageRow({ ...a, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS - 1)).toEqual({ kind: 'requested', askAgain: false });
-    expect(claudePageRow({ ...a, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS)).toEqual({ kind: 'requested', askAgain: true });
-    expect(claudePageRow(a, T0)).toEqual({ kind: 'create' });
-    expect(claudePageRow({ ...a, endedAt: T0 }, T0, true)).toEqual({ kind: 'create' });
-    expect(claudePageRow({ ...a, endedAt: T0 }, T0)).toEqual({ kind: 'none' });
-    expect(claudePageRow({ ...a, endedAt: T0, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS)).toEqual({ kind: 'requested', askAgain: false });
-    expect(claudePageRow({ ...a, endedAt: T0, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS, true)).toEqual({ kind: 'requested', askAgain: true });
-    expect(claudePageRow({ ...a, endedAt: T0, closedAt: T0 }, T0)).toEqual({ kind: 'none' });
-    expect(claudePageRow({ ...a, endedAt: T0, failReason: 'x' }, T0)).toEqual({ kind: 'none' });
-    expect(claudePageRow({ ...a, endedAt: T0, closedAt: T0, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS)).toEqual({ kind: 'requested', askAgain: false });
-  });
-  test('applyMonitorLink clears the request', () => {
-    const s = requestPage(ev({ event: 'SessionStart', ...b }), 's1', T0 + 9);
-    const linked = applyMonitorLink(s, 's1', URL_OK);
-    expect(linked?.agents['s1']?.monitorUrl).toBe(URL_OK);
-    expect(linked?.agents['s1']).not.toHaveProperty('pageRequestedAt');
-  });
-  test('isHerdState rejects a pageRequestedAt that is not a number', () => {
-    const s = requestPage(ev({ event: 'SessionStart', ...b }), 's1', T0);
     const agent = s.agents['s1'];
     if (agent === undefined) throw new Error('no agent');
-    expect(isHerdState(s)).toBe(true);
-    expect(isHerdState({ ...s, agents: { s1: { ...agent, pageRequestedAt: 'soon' } } })).toBe(false);
-    expect(isHerdState({ ...s, history: [{ ...agent, pageRequestedAt: Number.NaN }] })).toBe(false);
+    expect(isHerdState({ ...s, agents: { s1: { ...agent, pageRequestedAt: T0 } } })).toBe(true);
+    expect(isHerdState({ ...s, history: [{ ...agent, pageRequestedAt: 'soon' }] })).toBe(true);
   });
 });
 
