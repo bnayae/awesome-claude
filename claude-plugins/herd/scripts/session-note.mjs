@@ -5,20 +5,23 @@
 import path from 'node:path';
 import { readServiceInfo, readStdin, startServiceIfDown } from './lib.mjs';
 
-// Covers an old service's stop (up to 1 s) and the new one's start.
+// One deadline from the hook's start bounds every wait: an old service's stop (up to about 2 s),
+// the new one's start and the last request. The hook's timeout is 5 s.
 const WAIT_MS = 3000;
 const POLL_MS = 100;
+const deadline = Date.now() + WAIT_MS;
 
 /**
  * Asks the service for a path. Resolves with the parsed JSON, or null on any failure.
  * @param {string} route
+ * @param {number} timeoutMs
  * @returns {Promise<unknown>}
  */
-async function get(route) {
+async function get(route, timeoutMs) {
   const info = readServiceInfo();
   if (info === null) return null;
   try {
-    const res = await fetch(`http://127.0.0.1:${info.port}${route}`, { headers: { 'x-herd-token': info.token }, signal: AbortSignal.timeout(400) });
+    const res = await fetch(`http://127.0.0.1:${info.port}${route}`, { headers: { 'x-herd-token': info.token }, signal: AbortSignal.timeout(timeoutMs) });
     return res.ok ? await res.json() : null;
   } catch {
     return null;
@@ -63,11 +66,10 @@ try {
   const sessionId = typeof input?.session_id === 'string' ? input.session_id : '';
   if (sessionId !== '') {
     await startServiceIfDown();
-    const deadline = Date.now() + WAIT_MS;
     let healthy = false;
     while (!healthy && Date.now() < deadline) {
-      healthy = await get('/health') !== null;
-      if (!healthy) await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      healthy = await get('/health', Math.min(400, Math.max(1, deadline - Date.now()))) !== null;
+      if (!healthy) await new Promise((resolve) => setTimeout(resolve, Math.min(POLL_MS, Math.max(0, deadline - Date.now()))));
     }
     if (healthy) {
       process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: noteFor(sessionId) } })}\n`);

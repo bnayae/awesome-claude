@@ -64,14 +64,17 @@ function compareVersions(a, b) {
 
 /**
  * Asks the service in `info` for its health. Resolves with the reported version (`'0.0.0'` when
- * it sends none), or null when it does not answer.
+ * it sends none), or null when it does not answer or the answer is not Herd's: a Herd health
+ * answer is a JSON object with a numeric `protocol`. Another program on a dead service's port
+ * is never asked to shut down.
  */
 async function healthVersion(info, timeoutMs) {
   try {
     const res = await fetch(`http://127.0.0.1:${info.port}/health`, { headers: { 'x-herd-token': info.token }, signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) return null;
     const body = await res.json().catch(() => null);
-    return typeof body?.version === 'string' ? body.version : '0.0.0';
+    if (typeof body !== 'object' || body === null || typeof body.protocol !== 'number') return null;
+    return typeof body.version === 'string' ? body.version : '0.0.0';
   } catch {
     return null;
   }
