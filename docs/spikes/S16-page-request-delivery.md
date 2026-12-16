@@ -1,3 +1,5 @@
+> Superseded by the 2026-12-16 local task page design: the request flow was removed.
+
 # S16: Deliver a "make the claude.ai page" request to a session
 
 Date: 2026-12-15. Method: read the Claude Code hooks reference (https://code.claude.com/docs/en/hooks) and the Herd plugin's own hook scripts. Docs-verified only. Nothing was run in a live Claude Code session.

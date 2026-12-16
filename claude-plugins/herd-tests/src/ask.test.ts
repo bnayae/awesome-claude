@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -145,7 +145,19 @@ describe('session-note.mjs', () => {
     expect(note).toContain('"kind":"text"');
     expect(note).toContain('"s1" \'<spec>\'');
     expect(note).not.toContain(token);
-    expect(note.length).toBeLessThan(1_500);
+    expect(note.length).toBeLessThan(3_000);
+  });
+
+  test('the note teaches the task list with the absolute tasks.mjs path and the session id', async () => {
+    await startFake(healthyService({ s1: pageUrl }));
+    const r = await run('session-note.mjs', [], input);
+    const out = JSON.parse(r.stdout) as { hookSpecificOutput: { additionalContext: string } };
+    const note = out.hookSpecificOutput.additionalContext;
+    expect(note).toContain('For work with 3 or more steps, keep a task list on the Herd page.');
+    expect(note).toContain(`node "${path.join(realpathSync(plugin), 'scripts', 'tasks.mjs')}" "s1" '[{"id":"1","title":"Install deps","group":"Setup"}]'`);
+    expect(note).toContain('status: pending, running, review, fixing, blocked, failed, skipped, done, deleted.');
+    expect(note.split('\n').at(-1)).toBe('One call may carry several changes. The script prints a line only when you must act on it.');
+    expect(note).not.toContain('http://');
   });
 
   test('no service within 3 s: prints nothing and exits 0', async () => {
