@@ -1,5 +1,16 @@
 // Pure mapping from a Herd page message to the documents the claude.ai task page template reads.
-import { ANSWER_MAX, deriveState, splitSubject, type Agent, type AgentState, type AskAnswer, type AskSpec, type PageServerMessage, type TaskState } from '@herd/model';
+import {
+  ANSWER_MAX, deriveState, groupActivity, sessionActivity, splitSubject, taskActivity,
+  type ActivityLevels, type Agent, type AgentState, type AskAnswer, type AskSpec, type PageServerMessage, type SessionTask, type TaskState,
+} from '@herd/model';
+
+/** A bar chart of tool calls: one level (0 to 1) per bar, oldest first, over the span `from` to `to` (ISO). No `to`: the span ends now. */
+export interface ActivityDoc {
+  readonly bars: readonly number[];
+  readonly barMinutes: number;
+  readonly from: string;
+  readonly to?: string;
+}
 
 /** One row of `tasks/<id>`. */
 export interface TaskDoc {
@@ -10,6 +21,8 @@ export interface TaskDoc {
   readonly note: string;
   readonly order: number;
   readonly updatedAt: string;
+  /** None for a task that never started or a span without work. */
+  readonly activity?: ActivityDoc;
 }
 
 export interface AskOption {
@@ -37,6 +50,10 @@ export interface MetaDoc {
   readonly title: string;
   readonly subtitle: string;
   readonly summary?: string;
+  /** The session's chart: its newest 4 hours at most. */
+  readonly activity?: ActivityDoc;
+  /** One chart per group that has one. `name` is the `group` of the group's task documents. */
+  readonly groups?: readonly { readonly name: string; readonly activity: ActivityDoc }[];
 }
 
 const STATE_LABEL: Readonly<Record<AgentState, string>> = {
@@ -54,10 +71,33 @@ const APPROVE = 'Approve';
 const REJECT = 'Reject';
 const REJECT_LABEL = 'Or reject with a reason';
 
-export function taskDocs(session: Agent | null): TaskDoc[] {
-  return (session?.taskList ?? []).map((t, order) => {
-    const { group, title } = splitSubject(t.subject ?? `Task ${t.id}`);
-    return { id: t.id, title, group: group ?? DEFAULT_GROUP, status: t.state, note: t.note ?? '', order, updatedAt: new Date(t.since).toISOString() };
+function activityDoc(levels: ActivityLevels | undefined): { activity: ActivityDoc } | Record<string, never> {
+  if (levels === undefined) return {};
+  const { bars, barMinutes, fromMs, toMs } = levels;
+  return { activity: { bars, barMinutes, from: new Date(fromMs).toISOString(), ...(toMs === undefined ? {} : { to: new Date(toMs).toISOString() }) } };
+}
+
+const groupOf = (t: SessionTask): string => splitSubject(t.subject ?? `Task ${t.id}`).group ?? DEFAULT_GROUP;
+
+/** The task rows. Charts change at most once a minute: they depend on `nowMs` only through its minute. */
+export function taskDocs(session: Agent | null, nowMs: number): TaskDoc[] {
+  if (session === null) return [];
+  return (session.taskList ?? []).map((t, order) => {
+    const { title } = splitSubject(t.subject ?? `Task ${t.id}`);
+    return {
+      id: t.id, title, group: groupOf(t), status: t.state, note: t.note ?? '', order, updatedAt: new Date(t.since).toISOString(),
+      ...activityDoc(taskActivity(t, session, nowMs)),
+    };
+  });
+}
+
+/** One chart per group, in order of first appearance, for the groups that have one. */
+function groupCharts(session: Agent, nowMs: number): { name: string; activity: ActivityDoc }[] {
+  const byName = new Map<string, SessionTask[]>();
+  for (const t of session.taskList ?? []) byName.set(groupOf(t), [...(byName.get(groupOf(t)) ?? []), t]);
+  return [...byName].flatMap(([name, tasks]) => {
+    const chart = activityDoc(groupActivity(tasks, session, nowMs));
+    return 'activity' in chart ? [{ name, activity: chart.activity }] : [];
   });
 }
 
@@ -80,13 +120,20 @@ export function askDoc(message: PageServerMessage): AskDoc {
   }
 }
 
-/** Title, `repo · place · state`, and the summary of the current work. Depends on `nowMs` only through the state label. */
+/** Title, `repo · place · state`, the summary of the current work, and the charts. Depends on `nowMs` only through the state label and its minute. */
 export function metaDoc(message: PageServerMessage): MetaDoc {
   const session = message.session;
   if (session === null) return { title: '', subtitle: 'This session is no longer tracked.' };
   const state = deriveState(session, message.nowMs, undefined, message.live);
   const subtitle = `${session.repo.name} · ${session.place.name} · ${STATE_LABEL[state]}`;
-  return { title: session.name, subtitle, ...(session.task === undefined || session.task === '' ? {} : { summary: session.task }) };
+  const groups = groupCharts(session, message.nowMs);
+  return {
+    title: session.name,
+    subtitle,
+    ...(session.task === undefined || session.task === '' ? {} : { summary: session.task }),
+    ...activityDoc(sessionActivity(session, message.nowMs)),
+    ...(groups.length === 0 ? {} : { groups }),
+  };
 }
 
 /** The answer a text from the page gives to `spec`, or null when it does not answer it. */

@@ -1485,6 +1485,60 @@ function kpiLine(s, nowMs) {
     ...kpis.lastDoneAt === void 0 ? [] : [`last done ${formatAge(nowMs - kpis.lastDoneAt)} ago`]
   ].join(" \xB7 ");
 }
+
+// ../../packages/model/src/activity-chart.ts
+var TASK_MAX_BARS2 = 24;
+var SESSION_MAX_BARS = 48;
+var SESSION_BAR_MINUTES = 5;
+function callsIn(d) {
+  return Math.max(1, TOOL_KINDS.reduce((sum, kind) => sum + (d.kinds[kind] ?? 0), 0));
+}
+function levels(detail, [first, last], maxBars, toMs) {
+  const size = barMinutesFor((last - first + 1) * MS_PER_MINUTE, maxBars);
+  const count = Math.ceil((last - first + 1) / size);
+  const firstBar = Math.max(0, count - maxBars);
+  const start = first + firstBar * size;
+  const calls = new Array(count - firstBar).fill(0);
+  for (const d of detail) {
+    if (d.minute < start || d.minute > last) continue;
+    const i = Math.floor((d.minute - start) / size);
+    calls[i] = (calls[i] ?? 0) + callsIn(d);
+  }
+  const most = Math.max(0, ...calls);
+  if (most === 0) return void 0;
+  return {
+    bars: calls.map((n) => Math.round(n / most * 100) / 100),
+    barMinutes: size,
+    fromMs: start * MS_PER_MINUTE,
+    ...toMs === void 0 ? {} : { toMs }
+  };
+}
+var endMinuteOf = (session2, nowMs) => minuteOf(session2.endedAt ?? nowMs);
+function taskActivity(task, session2, nowMs) {
+  const span = taskSpan(task, endMinuteOf(session2, nowMs));
+  if (span === void 0) return void 0;
+  return levels(session2.timeline?.detail ?? [], span, TASK_MAX_BARS2, task.endedAt);
+}
+function groupActivity(tasks, session2, nowMs) {
+  const endMin = endMinuteOf(session2, nowMs);
+  const started = tasks.flatMap((task) => {
+    const span2 = taskSpan(task, endMin);
+    return span2 === void 0 ? [] : [{ task, span: span2 }];
+  });
+  if (started.length === 0) return void 0;
+  const span = [Math.min(...started.map(({ span: [a] }) => a)), Math.max(...started.map(({ span: [, b] }) => b))];
+  const ends = started.flatMap(({ task }) => task.endedAt === void 0 ? [] : [task.endedAt]);
+  const toMs = ends.length === started.length ? Math.max(...ends) : void 0;
+  return levels(session2.timeline?.detail ?? [], span, TASK_MAX_BARS2, toMs);
+}
+function sessionActivity(session2, nowMs) {
+  const detail = session2.timeline?.detail;
+  if (detail === void 0) return void 0;
+  const startMin = minuteOf(session2.startedAt);
+  const endMin = Math.max(startMin, endMinuteOf(session2, nowMs));
+  const first = Math.max(startMin, endMin - SESSION_MAX_BARS * SESSION_BAR_MINUTES + 1);
+  return levels(detail, [first, endMin], SESSION_MAX_BARS, session2.endedAt);
+}
 export {
   ANSWER_MAX,
   CHROME_NOT_FOUND,
@@ -1528,6 +1582,7 @@ export {
   formatAge,
   formatElapsed,
   formatTokens,
+  groupActivity,
   isFinished,
   isHerdState,
   isMonitorUrl,
@@ -1557,12 +1612,14 @@ export {
   parseUsageDays,
   promptExcerpt,
   pruneStale,
+  sessionActivity,
   sessionSummary,
   splitSubject,
   stateBarText,
   str,
   streak,
   summarizeTool,
+  taskActivity,
   taskBars,
   taskCounts,
   toolKind,

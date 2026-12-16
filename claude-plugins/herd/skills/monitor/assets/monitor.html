@@ -84,6 +84,11 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 .ask.answered { border-color: var(--ok); }
 .ask.answered .ask-head { color: var(--ok); }
 .ask.answered .pulse { background: var(--ok); animation: none; }
+/* Activity charts: one bar per <i>, every bar 6px wide with a 1px gap. A chart is as wide as its bars; when space is short the oldest bars are cut off. */
+.act { display: inline-flex; align-items: flex-end; justify-content: flex-end; gap: 1px; overflow: hidden; max-width: 100%; height: 16px; vertical-align: middle; }
+.act i { flex: none; width: 6px; background: var(--accent); border-radius: 1px 1px 0 0; }
+.act i.idle { height: 2px; background: var(--line); }
+td .act, h2 .act { margin-left: 10px; }
 </style>
 
 <div class="wrap">
@@ -139,12 +144,32 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 //   reply false hides the reply box; replyLabel replaces its label; link (http or https) shows under the detail.
 //   answerOn "herd" or "chat": the question is answered elsewhere; the card is read-only and the page never writes `answer`.
 //   meta/page    {subtitle, title?, summary?}   (optional; subtitle and title override the ones baked into the page)
+//   Charts, all optional (Herd fills them on the local page): tasks/<id>.activity, meta/page.activity (the session),
+//   meta/page.groups [{name, activity}] (name = the tasks' group). activity {bars: 0..1 per bar, oldest first, barMinutes, from, to?}.
 const ORDER = ["done", "review", "fixing", "running", "blocked", "failed", "pending", "skipped"];
 const LABEL = { done: "Done", review: "In review", fixing: "Fixing", running: "Running", blocked: "Blocked", failed: "Failed", pending: "Pending", skipped: "Skipped" };
 const VAR = { done: "--ok", review: "--review", fixing: "--fix", running: "--run", blocked: "--block", failed: "--block", pending: "--wait", skipped: "--wait" };
 let BASE_TITLE = document.title;
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+// A chart of tool calls, or null for missing or bad data. Heights go through element.style: the content policy blocks style attributes.
+function chart(a) {
+  const bars = a && a.bars;
+  if (!Array.isArray(bars) || bars.length === 0 || bars.length > 48 || !bars.every(v => typeof v === "number" && Number.isFinite(v))) return null;
+  const from = new Date(a.from);
+  if (typeof a.from !== "string" || isNaN(from)) return null;
+  const to = typeof a.to === "string" && !isNaN(new Date(a.to)) ? new Date(a.to) : null;
+  const hm = d => d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const label = `${hm(from)} – ${to ? hm(to) : "now"} · 1 bar = ${Number(a.barMinutes) || 1} min`;
+  const box = el("span", "act"); box.setAttribute("role", "img"); box.setAttribute("aria-label", label); box.title = label;
+  bars.forEach(v => {
+    const level = Math.min(1, Math.max(0, v));
+    const bar = el("i", level > 0 ? null : "idle");
+    if (level > 0) bar.style.height = Math.round(Math.max(0.15, level) * 100) + "%";
+    box.appendChild(bar);
+  });
+  return box;
+}
 function fmtTime(v) {
   if (typeof v !== "string") return "";
   const d = new Date(v); if (isNaN(d)) return "";
@@ -171,6 +196,8 @@ function syncNeeds() {
 }
 const expandedGroups = new Set(); // groups whose done rows the viewer opened while collapse is on
 let lastRows = [];
+let groupCharts = new Map(); // group name -> activity, from meta/page.groups
+let sessionChart = null; // the drawn session chart, beside the task count
 
 function syncToggle() {
   const b = document.getElementById("collapseDone");
@@ -192,7 +219,7 @@ function render(rows) {
   const tasks = rows.map(r => ({
     id: String(r.id ?? ""), title: String(r.title ?? ""), group: String(r.group ?? r.plan ?? "Tasks"),
     status: ORDER.includes(r.status) ? r.status : "pending", note: String(r.note ?? ""),
-    order: Number(r.order) || 0, updatedAt: r.updatedAt
+    order: Number(r.order) || 0, updatedAt: r.updatedAt, activity: r.activity
   })).sort((a, b) => a.order - b.order);
   blocked = tasks.filter(t => t.status === "blocked");
   syncNeeds();
@@ -223,6 +250,7 @@ function render(rows) {
     const doneList = list.filter(t => t.status === "done");
     const h2 = el("h2", null, group);
     h2.appendChild(el("span", "gcount", `${doneList.length} of ${list.length} done`));
+    const gChart = chart(groupCharts.get(group)); if (gChart) h2.appendChild(gChart);
     const sec = el("section"); sec.appendChild(h2);
     const wrap = el("div", "tablewrap"); const table = el("table");
     const head = el("tr"); ["Task", "What", "Status", "Note", "Updated"].forEach(h => head.appendChild(el("th", null, h)));
@@ -246,7 +274,9 @@ function render(rows) {
       if (fold && t.status === "done") return;
       const tr = el("tr"); if (current && t.id === current.id) tr.className = "current";
       tr.appendChild(el("td", "id", t.id));
-      tr.appendChild(el("td", null, t.title));
+      const what = el("td", null, t.title);
+      const tChart = chart(t.activity); if (tChart) what.appendChild(tChart);
+      tr.appendChild(what);
       const st = el("td"); st.appendChild(el("span", "pill s-" + t.status, LABEL[t.status])); tr.appendChild(st);
       tr.appendChild(el("td", "note", t.note));
       tr.appendChild(el("td", "when", fmtTime(t.updatedAt)));
@@ -342,6 +372,12 @@ function setLive(on, text) {
     const summary = document.getElementById("summary");
     const text = typeof m.summary === "string" ? m.summary.trim() : "";
     summary.hidden = !text; summary.textContent = text;
+    // Charts: keep them, then draw again. The fold state (collapseDone, expandedGroups) stays as it is.
+    if (sessionChart) sessionChart.remove();
+    sessionChart = chart(m.activity);
+    if (sessionChart) document.getElementById("count").after(sessionChart);
+    groupCharts = new Map((Array.isArray(m.groups) ? m.groups : []).filter(g => g && typeof g.name === "string").map(g => [g.name, g.activity]));
+    render(lastRows);
   }, () => {});
 
   db.collection("tasks").orderBy("order").onSnapshot(snap => {

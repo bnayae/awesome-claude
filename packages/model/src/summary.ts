@@ -131,7 +131,7 @@ function buildBars(
 }
 
 /** The minutes a task was active: `[first, last]`. Old data without `startedAt` uses its work runs. Undefined for a task that never started. */
-function taskSpan(task: SessionTask, endMin: number): MinuteRun | undefined {
+export function taskSpan(task: SessionTask, endMin: number): MinuteRun | undefined {
   if (task.startedAt !== undefined) {
     const first = minuteOf(task.startedAt);
     return [first, Math.max(first, task.endedAt === undefined ? endMin : minuteOf(task.endedAt))];

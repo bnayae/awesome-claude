@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { Ask, PageClientMessage, SessionTask } from '@herd/model';
+import type { Ask, MinuteDetail, PageClientMessage, SessionTask } from '@herd/model';
 import { beforeEach, describe, expect, test } from 'vitest';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
@@ -193,6 +193,111 @@ describe('asks', () => {
     expect(textArea('askText').value).toBe('Ada Lov');
   });
 });
+
+describe('activity charts', () => {
+  const MIN = 60_000;
+  const M0 = 29_000_000;
+  const at = (minute: number): number => (M0 + minute) * MIN;
+  /** Busy and light minutes in turn: 8 calls, then 1. */
+  const detail = (last: number): MinuteDetail[] =>
+    Array.from({ length: last + 1 }, (_, i) => ({ minute: M0 + i, kinds: { commands: i % 2 === 0 ? 8 : 1 }, agents: 0 }));
+  const tasks = [
+    task('1', { subject: 'Setup · Build', state: 'running', startedAt: at(0) }),
+    task('2', { subject: 'Setup · Install', state: 'done', startedAt: at(0), endedAt: at(2) }),
+  ];
+  const charted = (last: number) => page({
+    session: agent({ startedAt: at(-20), timeline: { working: [[M0, M0 + last]], waiting: [], detail: detail(last) }, taskList: tasks }),
+    nowMs: at(last) + 1_000,
+  });
+
+  /** Feeds the page rows and a meta document the adapter would never write. */
+  async function loosePage(rows: readonly LooseRow[], meta: LooseMeta = {}): Promise<void> {
+    const snap = <T>(value: T) => ({ exists: true, data: () => value });
+    const fake = {
+      doc: (path: string) => ({
+        onSnapshot: (next: (s: { exists: boolean; data: () => LooseMeta }) => void) => { next(snap(path === 'meta/page' ? meta : {})); return () => undefined; },
+        update: () => Promise.resolve(),
+      }),
+      collection: () => ({
+        orderBy: () => ({
+          onSnapshot: (next: (s: { docs: { data: () => LooseRow }[] }) => void) => { next({ docs: rows.map((r) => ({ data: () => r })) }); return () => undefined; },
+        }),
+      }),
+    };
+    // The page reads whatever a db gives it: this db gives data the typed adapter cannot.
+    Object.defineProperty(window, 'claude', { configurable: true, writable: true, value: { use: () => Promise.resolve(fake) } });
+    document.body.innerHTML = bodyMarkup();
+    runScript();
+    await settle();
+  }
+  const row = (id: string, bars: string | readonly number[]): LooseRow => ({ id, title: `Task ${id}`, status: 'running', order: Number(id), activity: { bars, barMinutes: 2, from: '2026-12-16T09:00:00.000Z' } });
+
+  test('charts show in the summary, the group heading and the task row', () => {
+    herd.receive(charted(9));
+    expect(document.querySelectorAll('.summary .act')).toHaveLength(1);
+    expect(document.querySelector('#groups section h2 .act')).not.toBeNull();
+    const cell = document.querySelector('#groups tbody tr')?.children[1];
+    expect(cell?.textContent).toBe('Build');
+    const bars = [...(cell?.querySelectorAll('.act i') ?? [])].filter((i) => i instanceof HTMLElement);
+    expect(bars.length).toBeGreaterThan(1);
+    expect(new Set(bars.map((i) => i.style.height)).size).toBeGreaterThanOrEqual(2);
+    expect(cell?.querySelector('.act')?.getAttribute('role')).toBe('img');
+    expect(cell?.querySelector('.act')?.getAttribute('title')).toMatch(/ – now · 1 bar = 1 min$/);
+  });
+
+  test('a bar at level 0 is an idle tick', () => {
+    herd.receive(charted(9));
+    expect(document.querySelectorAll('.summary .act i.idle').length).toBeGreaterThan(0);
+  });
+
+  test('a session without a timeline shows no chart', () => {
+    herd.receive(page({ session: agent({ taskList: tasks }) }));
+    expect(document.querySelectorAll('.act')).toHaveLength(0);
+  });
+
+  test('a chart update keeps a group the viewer opened under Collapse done tasks open', () => {
+    herd.receive(charted(9));
+    byId('collapseDone').click();
+    const fold = (): HTMLElement | null => document.querySelector('#groups .done-fold button');
+    fold()?.click();
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true');
+    const before = document.querySelectorAll('.summary .act i').length;
+    herd.receive(charted(10));
+    expect(document.querySelectorAll('.summary .act i').length).not.toBe(before);
+    expect(document.querySelectorAll('.summary .act')).toHaveLength(1);
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelectorAll('#groups tbody tr:not(.done-fold)')).toHaveLength(2);
+  });
+
+  test('bad chart data draws no chart', async () => {
+    await loosePage([row('1', '0.5,1'), row('2', Array.from({ length: 49 }, () => 1)), row('3', [0.5, Number.NaN])], { activity: { bars: 'x' } });
+    expect(document.querySelectorAll('#groups tbody tr')).toHaveLength(3);
+    expect(document.querySelectorAll('.act')).toHaveLength(0);
+  });
+
+  test('every bar is its own fixed-width element: one i per bar, 6px wide, never stretched', async () => {
+    await loosePage([row('1', [0, 0.5, 1]), row('2', Array.from({ length: 15 }, (_, i) => i / 14))]);
+    const charts = [...document.querySelectorAll('#groups .act')];
+    expect(charts.map((c) => c.querySelectorAll('i').length)).toEqual([3, 15]);
+    const style = /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+    const rule = /\.act i \{([^}]*)\}/.exec(style)?.[1] ?? '';
+    expect(rule).toContain('flex: none');
+    expect(rule).toContain('width: 6px');
+    expect(template).not.toContain('style="');
+  });
+});
+
+interface LooseRow {
+  readonly id: string;
+  readonly title: string;
+  readonly status: string;
+  readonly order: number;
+  readonly activity: { readonly bars: string | readonly number[]; readonly barMinutes: number; readonly from: string };
+}
+
+interface LooseMeta {
+  readonly activity?: { readonly bars: string };
+}
 
 describe('offline', () => {
   test('live text says updates stopped', () => {

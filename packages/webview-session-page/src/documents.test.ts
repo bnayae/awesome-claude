@@ -1,4 +1,4 @@
-import { ANSWER_MAX, type AskSpec, type SessionTask } from '@herd/model';
+import { ANSWER_MAX, type AskSpec, type MinuteDetail, type SessionTask } from '@herd/model';
 import { describe, expect, test } from 'vitest';
 import { answerFor, askDoc, metaDoc, taskDocs } from './documents.js';
 import { agent, NOW, page } from './fixtures.js';
@@ -22,24 +22,77 @@ describe('taskDocs', () => {
         task('2', { state: 'failed' }),
       ],
     });
-    expect(taskDocs(session)).toEqual([
+    expect(taskDocs(session, NOW)).toEqual([
       { id: '1', title: 'Install deps', group: 'Setup', status: 'running', note: 'npm ci', order: 0, updatedAt: '2026-12-16T09:30:00.000Z' },
       { id: '2', title: 'Task 2', group: 'Tasks', status: 'failed', note: '', order: 1, updatedAt: '2026-12-16T09:30:00.000Z' },
     ]);
   });
 
   test('a subject with no group goes under Tasks', () => {
-    expect(taskDocs(agent({ taskList: [task('3', { subject: 'Write docs' })] }))[0]).toMatchObject({ title: 'Write docs', group: 'Tasks' });
+    expect(taskDocs(agent({ taskList: [task('3', { subject: 'Write docs' })] }), NOW)[0]).toMatchObject({ title: 'Write docs', group: 'Tasks' });
   });
 
   test('keeps markup in a title as plain text', () => {
     const title = '<img src=x onerror=alert(1)>';
-    expect(taskDocs(agent({ taskList: [task('1', { subject: title })] }))[0]?.title).toBe(title);
+    expect(taskDocs(agent({ taskList: [task('1', { subject: title })] }), NOW)[0]?.title).toBe(title);
   });
 
   test('no session or no task list gives no tasks', () => {
-    expect(taskDocs(null)).toEqual([]);
-    expect(taskDocs(agent())).toEqual([]);
+    expect(taskDocs(null, NOW)).toEqual([]);
+    expect(taskDocs(agent(), NOW)).toEqual([]);
+  });
+});
+
+describe('activity charts', () => {
+  const MIN = 60_000;
+  /** Epoch minute 0 of the charts, and an hour of session before it. */
+  const M0 = 29_000_000;
+  const at = (minute: number): number => (M0 + minute) * MIN;
+  const detail: MinuteDetail[] = Array.from({ length: 10 }, (_, i) => ({ minute: M0 + i, kinds: { editing: i + 1 }, agents: 0 }));
+  const charted = agent({
+    startedAt: at(-60),
+    timeline: { working: [[M0, M0 + 9]], waiting: [], detail },
+    taskList: [
+      task('1', { subject: 'Setup · Install deps', state: 'running', startedAt: at(0) }),
+      task('2', { subject: 'Write docs', state: 'review', startedAt: at(5) }),
+      task('3', { subject: 'Setup · Lint', state: 'pending' }),
+    ],
+  });
+  const message = page({ session: charted, nowMs: at(9) + 10_000 });
+
+  test('a started task with detail gets a chart with an ISO from and no to; a pending task has none', () => {
+    const [first, second, third] = taskDocs(charted, message.nowMs);
+    expect(first?.activity).toEqual({ bars: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1], barMinutes: 1, from: new Date(at(0)).toISOString() });
+    expect(second?.activity?.from).toBe(new Date(at(5)).toISOString());
+    expect(second?.activity).not.toHaveProperty('to');
+    expect(third).not.toHaveProperty('activity');
+  });
+
+  test('an ended task chart has a to', () => {
+    const ended = agent({ ...charted, taskList: [task('1', { state: 'done', startedAt: at(0), endedAt: at(4) })] });
+    expect(taskDocs(ended, message.nowMs)[0]?.activity?.to).toBe(new Date(at(4)).toISOString());
+  });
+
+  test('meta carries the session chart and one group chart per charted group, named like the task documents', () => {
+    const meta = metaDoc(message);
+    expect(meta.activity?.barMinutes).toBe(2);
+    expect(meta.activity?.bars.at(-1)).toBe(1);
+    expect(meta.groups?.map((g) => g.name)).toEqual(['Setup', 'Tasks']);
+    const names = new Set(taskDocs(charted, message.nowMs).map((t) => t.group));
+    for (const g of meta.groups ?? []) expect(names.has(g.name)).toBe(true);
+    expect(meta.groups?.[1]?.activity.from).toBe(new Date(at(5)).toISOString());
+  });
+
+  test('a session without a timeline has no activity and no groups keys', () => {
+    const meta = metaDoc(page({ session: agent({ taskList: [task('1', { state: 'running', startedAt: NOW })] }) }));
+    expect(meta).not.toHaveProperty('activity');
+    expect(meta).not.toHaveProperty('groups');
+  });
+
+  test('two messages in the same minute with no new work give equal documents', () => {
+    const later = page({ session: charted, nowMs: at(9) + 50_000 });
+    expect(metaDoc(later)).toEqual(metaDoc(message));
+    expect(taskDocs(charted, later.nowMs)).toEqual(taskDocs(charted, message.nowMs));
   });
 });
 
