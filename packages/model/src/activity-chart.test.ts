@@ -110,14 +110,37 @@ describe('groupActivity', () => {
 });
 
 describe('sessionActivity', () => {
-  it('a 14-hour session shows its newest 4 hours in 5-minute bars', () => {
+  it('a 3-hour session fits whole in 5-minute bars', () => {
+    const a = sessionActivity(session(calls(0, 179, 1)), at(179));
+    expect(a?.barMinutes).toBe(5);
+    expect(a?.bars).toHaveLength(36);
+    expect(a?.fromMs).toBe(at(0));
+  });
+
+  it('a 14-hour session fits whole in 15-minute bars', () => {
     const s = session([...calls(0, 10, 3), ...calls(830, 839, 2)]);
     const a = sessionActivity(s, at(839));
-    expect(a?.barMinutes).toBe(5);
-    expect(a?.bars.length).toBeLessThanOrEqual(48);
-    expect(a?.bars[a.bars.length - 1]).toBe(1);
-    expect(a?.fromMs).toBe(at(839 - 48 * 5 + 1));
+    expect(a?.barMinutes).toBe(15);
+    expect(a?.bars).toHaveLength(56);
+    expect(a?.fromMs).toBe(at(0));
+    expect(a?.bars[0]).toBe(1);
     expect(a).not.toHaveProperty('toMs');
+  });
+
+  it('a 40-hour session keeps the newest 60 bars of 30 minutes', () => {
+    const s = session([...calls(0, 0, 9), ...calls(2399, 2399, 2)]);
+    const a = sessionActivity(s, at(2399));
+    expect(a?.barMinutes).toBe(30);
+    expect(a?.bars).toHaveLength(60);
+    expect(a?.bars[59]).toBe(1);
+    expect(a?.fromMs).toBe(at(2400 - 60 * 30));
+  });
+
+  it('never more than 60 bars', () => {
+    for (const minutes of [1, 59, 61, 120, 600, 1800, 1801, 5000]) {
+      const a = sessionActivity(session(calls(minutes - 1, minutes - 1, 1)), at(minutes - 1));
+      expect(a?.bars.length).toBeLessThanOrEqual(60);
+    }
   });
 
   it('an ended session ends at endedAt', () => {

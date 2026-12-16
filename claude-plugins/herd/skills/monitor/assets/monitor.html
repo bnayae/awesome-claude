@@ -84,11 +84,15 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 .ask.answered { border-color: var(--ok); }
 .ask.answered .ask-head { color: var(--ok); }
 .ask.answered .pulse { background: var(--ok); animation: none; }
-/* Activity charts: one bar per <i>, every bar 6px wide with a 1px gap. A chart is as wide as its bars; when space is short the oldest bars are cut off. */
+/* Activity charts: one bar per <i>, every bar 3px wide with a 1px gap. A chart is as wide as its bars; when space is short the oldest bars are cut off. */
 .act { display: inline-flex; align-items: flex-end; justify-content: flex-end; gap: 1px; overflow: hidden; max-width: 100%; height: 16px; vertical-align: middle; }
-.act i { flex: none; width: 6px; background: var(--accent); border-radius: 1px 1px 0 0; }
+.act i { flex: none; width: 3px; background: var(--accent); border-radius: 1px 1px 0 0; }
 .act i.idle { height: 2px; background: var(--line); }
 td .act, h2 .act { margin-left: 10px; }
+/* The session chart sits at the right end of the meter row, with room for 60 bars. */
+.meter-row { display: flex; align-items: center; gap: 12px; }
+.meter-row .meter { flex: 1; }
+.meter-row .act { flex: none; max-width: 240px; }
 </style>
 
 <div class="wrap">
@@ -128,7 +132,7 @@ td .act, h2 .act { margin-left: 10px; }
       <div class="count" id="count">Waiting for the task list…</div>
       <button class="toggle" id="collapseDone" type="button" aria-pressed="false" hidden>Collapse done tasks</button>
     </div>
-    <div class="meter" id="meter" role="img" aria-label="Progress by status"></div>
+    <div class="meter-row"><div class="meter" id="meter" role="img" aria-label="Progress by status"></div></div>
     <div class="legend" id="legend"></div>
   </div>
 
@@ -155,7 +159,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 // A chart of tool calls, or null for missing or bad data. Heights go through element.style: the content policy blocks style attributes.
 function chart(a) {
   const bars = a && a.bars;
-  if (!Array.isArray(bars) || bars.length === 0 || bars.length > 48 || !bars.every(v => typeof v === "number" && Number.isFinite(v))) return null;
+  if (!Array.isArray(bars) || bars.length === 0 || bars.length > 60 || !bars.every(v => typeof v === "number" && Number.isFinite(v))) return null;
   const from = new Date(a.from);
   if (typeof a.from !== "string" || isNaN(from)) return null;
   const to = typeof a.to === "string" && !isNaN(new Date(a.to)) ? new Date(a.to) : null;
@@ -197,7 +201,7 @@ function syncNeeds() {
 const expandedGroups = new Set(); // groups whose done rows the viewer opened while collapse is on
 let lastRows = [];
 let groupCharts = new Map(); // group name -> activity, from meta/page.groups
-let sessionChart = null; // the drawn session chart, beside the task count
+let sessionChart = null; // the drawn session chart, at the right end of the meter row
 
 function syncToggle() {
   const b = document.getElementById("collapseDone");
@@ -375,7 +379,7 @@ function setLive(on, text) {
     // Charts: keep them, then draw again. The fold state (collapseDone, expandedGroups) stays as it is.
     if (sessionChart) sessionChart.remove();
     sessionChart = chart(m.activity);
-    if (sessionChart) document.getElementById("count").after(sessionChart);
+    if (sessionChart) document.getElementById("meter").after(sessionChart);
     groupCharts = new Map((Array.isArray(m.groups) ? m.groups : []).filter(g => g && typeof g.name === "string").map(g => [g.name, g.activity]));
     render(lastRows);
   }, () => {});

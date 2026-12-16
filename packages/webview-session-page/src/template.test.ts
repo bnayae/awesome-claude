@@ -232,9 +232,9 @@ describe('activity charts', () => {
   }
   const row = (id: string, bars: string | readonly number[]): LooseRow => ({ id, title: `Task ${id}`, status: 'running', order: Number(id), activity: { bars, barMinutes: 2, from: '2026-12-16T09:00:00.000Z' } });
 
-  test('charts show in the summary, the group heading and the task row', () => {
+  test('charts show in the meter row, the group heading and the task row', () => {
     herd.receive(charted(9));
-    expect(document.querySelectorAll('.summary .act')).toHaveLength(1);
+    expect(document.querySelectorAll('.meter-row .act')).toHaveLength(1);
     expect(document.querySelector('#groups section h2 .act')).not.toBeNull();
     const cell = document.querySelector('#groups tbody tr')?.children[1];
     expect(cell?.textContent).toBe('Build');
@@ -247,7 +247,7 @@ describe('activity charts', () => {
 
   test('a bar at level 0 is an idle tick', () => {
     herd.receive(charted(9));
-    expect(document.querySelectorAll('.summary .act i.idle').length).toBeGreaterThan(0);
+    expect(document.querySelectorAll('.meter-row .act i.idle').length).toBeGreaterThan(0);
   });
 
   test('a session without a timeline shows no chart', () => {
@@ -261,28 +261,40 @@ describe('activity charts', () => {
     const fold = (): HTMLElement | null => document.querySelector('#groups .done-fold button');
     fold()?.click();
     expect(fold()?.getAttribute('aria-expanded')).toBe('true');
-    const before = document.querySelectorAll('.summary .act i').length;
+    const before = document.querySelectorAll('.meter-row .act i').length;
     herd.receive(charted(10));
-    expect(document.querySelectorAll('.summary .act i').length).not.toBe(before);
-    expect(document.querySelectorAll('.summary .act')).toHaveLength(1);
+    expect(document.querySelectorAll('.meter-row .act i').length).not.toBe(before);
+    expect(document.querySelectorAll('.meter-row .act')).toHaveLength(1);
     expect(fold()?.getAttribute('aria-expanded')).toBe('true');
     expect(document.querySelectorAll('#groups tbody tr:not(.done-fold)')).toHaveLength(2);
   });
 
   test('bad chart data draws no chart', async () => {
-    await loosePage([row('1', '0.5,1'), row('2', Array.from({ length: 49 }, () => 1)), row('3', [0.5, Number.NaN])], { activity: { bars: 'x' } });
+    await loosePage([row('1', '0.5,1'), row('2', Array.from({ length: 61 }, () => 1)), row('3', [0.5, Number.NaN])], { activity: { bars: 'x' } });
     expect(document.querySelectorAll('#groups tbody tr')).toHaveLength(3);
     expect(document.querySelectorAll('.act')).toHaveLength(0);
   });
 
-  test('every bar is its own fixed-width element: one i per bar, 6px wide, never stretched', async () => {
+  test('a session chart of 60 bars draws at the right end of the meter row; 61 bars draw none', async () => {
+    const session = (n: number): LooseMeta => ({ activity: { bars: Array.from({ length: n }, () => 1), barMinutes: 30, from: '2026-12-16T09:00:00.000Z' } });
+    await loosePage([row('1', [1])], session(60));
+    const meterRow = byId('meter').parentElement;
+    expect(meterRow?.lastElementChild?.classList.contains('act')).toBe(true);
+    expect(meterRow?.querySelectorAll('.act i')).toHaveLength(60);
+    await loosePage([row('1', [1])], session(61));
+    expect(byId('meter').parentElement?.querySelector('.act')).toBeNull();
+  });
+
+  test('every bar is its own fixed-width element: one i per bar, 3px wide with a 1px gap, never stretched', async () => {
     await loosePage([row('1', [0, 0.5, 1]), row('2', Array.from({ length: 15 }, (_, i) => i / 14))]);
     const charts = [...document.querySelectorAll('#groups .act')];
     expect(charts.map((c) => c.querySelectorAll('i').length)).toEqual([3, 15]);
     const style = /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
     const rule = /\.act i \{([^}]*)\}/.exec(style)?.[1] ?? '';
     expect(rule).toContain('flex: none');
-    expect(rule).toContain('width: 6px');
+    expect(rule).toContain('width: 3px');
+    expect(/\.act \{([^}]*)\}/.exec(style)?.[1]).toContain('gap: 1px');
+    expect(/\.meter-row \.meter \{([^}]*)\}/.exec(style)?.[1]).toContain('flex: 1');
     expect(template).not.toContain('style="');
   });
 });
@@ -296,7 +308,7 @@ interface LooseRow {
 }
 
 interface LooseMeta {
-  readonly activity?: { readonly bars: string };
+  readonly activity?: { readonly bars: string | readonly number[]; readonly barMinutes?: number; readonly from?: string };
 }
 
 describe('offline', () => {

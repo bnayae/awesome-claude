@@ -7,9 +7,8 @@ import { barMinutesFor, MS_PER_MINUTE, minuteOf, type MinuteDetail, type MinuteR
 
 /** A task or group chart has at most this many bars, the newest. */
 const TASK_MAX_BARS = 24;
-/** A session chart has at most this many bars of at most 5 minutes: the newest 4 hours. */
-const SESSION_MAX_BARS = 48;
-const SESSION_BAR_MINUTES = 5;
+/** A session chart has at most this many bars. The bar size grows so the whole session fits; past 30 hours the newest bars are kept. */
+const SESSION_MAX_BARS = 60;
 
 /** One level per bar, 0 to 1 with 2 decimals, oldest first. A level is the bar's tool calls divided by the most calls in any bar. */
 export interface ActivityLevels {
@@ -76,12 +75,11 @@ export function groupActivity(tasks: readonly SessionTask[], session: Agent, now
   return levels(session.timeline?.detail ?? [], span, TASK_MAX_BARS, toMs);
 }
 
-/** The session's calls over its newest 4 hours at most, ending now or at the session's end. */
+/** The session's calls over the whole session, ending now or at the session's end. */
 export function sessionActivity(session: Agent, nowMs: number): ActivityLevels | undefined {
   const detail = session.timeline?.detail;
   if (detail === undefined) return undefined;
   const startMin = minuteOf(session.startedAt);
   const endMin = Math.max(startMin, endMinuteOf(session, nowMs));
-  const first = Math.max(startMin, endMin - SESSION_MAX_BARS * SESSION_BAR_MINUTES + 1);
-  return levels(detail, [first, endMin], SESSION_MAX_BARS, session.endedAt);
+  return levels(detail, [startMin, endMin], SESSION_MAX_BARS, session.endedAt);
 }

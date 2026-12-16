@@ -50,7 +50,7 @@ export interface MetaDoc {
   readonly title: string;
   readonly subtitle: string;
   readonly summary?: string;
-  /** The session's chart: its newest 4 hours at most. */
+  /** The session's chart: the whole session, at most 60 bars. */
   readonly activity?: ActivityDoc;
   /** One chart per group that has one. `name` is the `group` of the group's task documents. */
   readonly groups?: readonly { readonly name: string; readonly activity: ActivityDoc }[];

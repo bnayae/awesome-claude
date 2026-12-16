@@ -1488,8 +1488,7 @@ function kpiLine(s, nowMs) {
 
 // ../../packages/model/src/activity-chart.ts
 var TASK_MAX_BARS2 = 24;
-var SESSION_MAX_BARS = 48;
-var SESSION_BAR_MINUTES = 5;
+var SESSION_MAX_BARS = 60;
 function callsIn(d) {
   return Math.max(1, TOOL_KINDS.reduce((sum, kind) => sum + (d.kinds[kind] ?? 0), 0));
 }
@@ -1537,8 +1536,7 @@ function sessionActivity(session2, nowMs) {
   if (detail === void 0) return void 0;
   const startMin = minuteOf(session2.startedAt);
   const endMin = Math.max(startMin, endMinuteOf(session2, nowMs));
-  const first = Math.max(startMin, endMin - SESSION_MAX_BARS * SESSION_BAR_MINUTES + 1);
-  return levels(detail, [first, endMin], SESSION_MAX_BARS, session2.endedAt);
+  return levels(detail, [startMin, endMin], SESSION_MAX_BARS, session2.endedAt);
 }
 export {
   ANSWER_MAX,
