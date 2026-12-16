@@ -252,11 +252,104 @@ function isUpkeep(toolName, toolInput2) {
   return toolName === "Bash" && typeof command === "string" && UPKEEP_SCRIPT.test(command);
 }
 
+// ../../packages/model/src/design-tokens.ts
+var TONES = ["ok", "run", "review", "fix", "block", "wait"];
+var PALETTE = {
+  dark: { ok: "#4cc283", run: "#6ea2ff", review: "#e0b453", fix: "#f08a62", block: "#ff7a70", wait: "#8b97a6" },
+  light: { ok: "#1f8a4c", run: "#2f6fd6", review: "#8a5a00", fix: "#b4451f", block: "#b3261e", wait: "#7a8594" }
+};
+var TASK_STATE_TONE = {
+  done: "ok",
+  running: "run",
+  review: "review",
+  fixing: "fix",
+  blocked: "block",
+  failed: "block",
+  pending: "wait",
+  skipped: "wait"
+};
+var TASK_STATE_LABEL = {
+  done: "Done",
+  running: "Running",
+  review: "In review",
+  fixing: "Fixing",
+  blocked: "Blocked",
+  failed: "Failed",
+  pending: "Pending",
+  skipped: "Skipped"
+};
+var AGENT_STATE_TONE = {
+  running: "run",
+  near: "ok",
+  "needs-you": "review",
+  quiet: "wait",
+  idle: "wait",
+  shipped: "ok",
+  failed: "block"
+};
+var CHART = {
+  barPx: 3,
+  gapPx: 1,
+  /** Task and group charts keep at most this many bars, the newest. */
+  taskBars: 24,
+  /** A session chart has at most this many bars. */
+  sessionBars: 60,
+  /** Bar sizes in minutes. The smallest that fits the span is used. */
+  sizeStepsMin: [1, 2, 5, 10, 15, 30]
+};
+var GLYPH = { cell: "\u25A0", waitMark: "\u25BE" };
+var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+var pad2 = (n) => String(n).padStart(2, "0");
+function formatClock(ms, nowMs) {
+  const d = new Date(ms);
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  if (d.toDateString() === new Date(nowMs).toDateString()) return time;
+  return `${MONTHS[d.getMonth()] ?? ""} ${String(d.getDate())}, ${time}`;
+}
+function formatSpan(ms) {
+  const m = Math.max(0, Math.floor(ms / 6e4));
+  return m < 60 ? `${String(m)}m` : `${String(Math.floor(m / 60))}h ${pad2(m % 60)}m`;
+}
+var at = (day, h, m) => new Date(2026, 11, day, h, m).getTime();
+var TIME_FIXTURES = [
+  { kind: "clock", ms: at(16, 11, 27), nowMs: at(16, 12, 32), text: "11:27" },
+  { kind: "clock", ms: at(16, 0, 5), nowMs: at(16, 23, 59), text: "00:05" },
+  { kind: "clock", ms: at(15, 23, 10), nowMs: at(16, 12, 32), text: "Dec 15, 23:10" },
+  { kind: "clock", ms: at(2, 9, 4), nowMs: at(16, 12, 32), text: "Dec 2, 09:04" },
+  { kind: "span", ms: 13 * 6e4, text: "13m" },
+  { kind: "span", ms: 59 * 6e4 + 59e3, text: "59m" },
+  { kind: "span", ms: 125 * 6e4, text: "2h 05m" },
+  { kind: "span", ms: 65 * 6e4, text: "1h 05m" }
+];
+var cssVars = (p) => TONES.map((t) => `--${t}: ${p[t]};`).join(" ");
+function pageTokenCss() {
+  const dark = cssVars(PALETTE.dark);
+  return [
+    `:root { ${cssVars(PALETTE.light)} }`,
+    `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ${dark} } }`,
+    `:root[data-theme="dark"] { ${dark} }`,
+    ""
+  ].join("\n");
+}
+function pageTokenScript() {
+  const vars = Object.fromEntries(Object.entries(TASK_STATE_TONE).map(([state, tone]) => [state, `--${tone}`]));
+  return [
+    `const LABEL = ${JSON.stringify(TASK_STATE_LABEL)};`,
+    `const VAR = ${JSON.stringify(vars)};`,
+    `const CHART = ${JSON.stringify({ taskBars: CHART.taskBars, sessionBars: CHART.sessionBars })};`,
+    ""
+  ].join("\n");
+}
+var PAGE_TOKEN_MARKERS = {
+  css: { start: "/* herd-tokens:css:start */\n", end: "/* herd-tokens:css:end */" },
+  script: { start: "/* herd-tokens:script:start */\n", end: "/* herd-tokens:script:end */" }
+};
+
 // ../../packages/model/src/timeline.ts
 var MAX_RUNS = 2e3;
 var MS_PER_MINUTE = 6e4;
 var MAX_BARS = 48;
-var BAR_SIZES = [1, 2, 5, 10, 15, 30];
+var BAR_SIZES = CHART.sizeStepsMin;
 var minuteOf = (ms) => Math.floor(ms / MS_PER_MINUTE);
 var EMPTY = { working: [], waiting: [] };
 function capRuns(runs) {
@@ -309,9 +402,9 @@ function barMinutesFor(durationMs, maxBars = MAX_BARS) {
 var TASK_STATES = ["done", "skipped", "running", "review", "fixing", "blocked", "failed", "pending"];
 var GROUP_SEPARATOR = " \xB7 ";
 function splitSubject(subject) {
-  const at = subject.indexOf(GROUP_SEPARATOR);
-  if (at <= 0 || at + GROUP_SEPARATOR.length >= subject.length) return { title: subject };
-  return { group: subject.slice(0, at), title: subject.slice(at + GROUP_SEPARATOR.length) };
+  const at2 = subject.indexOf(GROUP_SEPARATOR);
+  if (at2 <= 0 || at2 + GROUP_SEPARATOR.length >= subject.length) return { title: subject };
+  return { group: subject.slice(0, at2), title: subject.slice(at2 + GROUP_SEPARATOR.length) };
 }
 var MAX_ITEMS = 100;
 var MAX_ID = 64;
@@ -1487,8 +1580,8 @@ function kpiLine(s, nowMs) {
 }
 
 // ../../packages/model/src/activity-chart.ts
-var TASK_MAX_BARS2 = 24;
-var SESSION_MAX_BARS = 60;
+var TASK_MAX_BARS2 = CHART.taskBars;
+var SESSION_MAX_BARS = CHART.sessionBars;
 function callsIn(d) {
   return Math.max(1, TOOL_KINDS.reduce((sum, kind) => sum + (d.kinds[kind] ?? 0), 0));
 }
@@ -1539,15 +1632,24 @@ function sessionActivity(session2, nowMs) {
   return levels(detail, [startMin, endMin], SESSION_MAX_BARS, session2.endedAt);
 }
 export {
+  AGENT_STATE_TONE,
   ANSWER_MAX,
+  CHART,
   CHROME_NOT_FOUND,
   DEFAULT_STATE_SETTINGS,
   EMPTY_HERD,
+  GLYPH,
   GROUP_SEPARATOR,
   ORDERS,
+  PAGE_TOKEN_MARKERS,
+  PALETTE,
   PROMPT_MAX,
   SUMMARY_MAX,
   TASK_STATES,
+  TASK_STATE_LABEL,
+  TASK_STATE_TONE,
+  TIME_FIXTURES,
+  TONES,
   TOOL_KINDS,
   USAGE_KEEP_DAYS,
   WINDOWS,
@@ -1579,7 +1681,9 @@ export {
   deriveState,
   estimateCost,
   formatAge,
+  formatClock,
   formatElapsed,
+  formatSpan,
   formatTokens,
   groupActivity,
   isFinished,
@@ -1595,6 +1699,8 @@ export {
   modView,
   nowText,
   num,
+  pageTokenCss,
+  pageTokenScript,
   parseAgent,
   parseAskAnswer,
   parseAskSpec,

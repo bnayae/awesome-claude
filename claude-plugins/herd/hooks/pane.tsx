@@ -8,7 +8,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { HerdModUi } from '../types'
-import { activityText, kpiLine, modView, ORDERS, parseAgent, sessionSummary, stateBarCells, type Agent, type ModGroup, type ModRibbon } from './lib/herd-view.js'
+import { activityText, AGENT_STATE_TONE, GLYPH as TOKEN_GLYPH, kpiLine, modView, ORDERS, PALETTE, parseAgent, sessionSummary, stateBarCells, TASK_STATE_TONE, type Agent, type ModGroup, type ModRibbon } from './lib/herd-view.js'
 import { pageUrlOf } from './monitor-band'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
 import { installExtension, openEditorTab } from './vscode'
@@ -22,10 +22,12 @@ const vscodeAtom = atom({ plugin: 'herd', key: 'vscode' } as const, UNCHECKED)
 const PANE = 'herd'
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const GLYPH: Readonly<Record<ModRibbon['state'], string>> = { running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', shipped: '✓', failed: '✕' }
-// The tab's state colours (spec 6.2) and badge colours, so both views read the same.
-const STATE_COLOUR: Readonly<Record<ModRibbon['state'], string>> = { running: '#d97757', near: '#3fb9a0', 'needs-you': '#e2a03f', quiet: '#8a8a8a', shipped: '#3fb950', failed: '#f85149' }
-const AMBER = '#e2a03f'
-const RUN = '#d97757'
+// State colours come from the design tokens. The terminal has no theme signal, so the pane uses the dark palette.
+const stateColour = (state: ModRibbon['state']): string => PALETTE.dark[AGENT_STATE_TONE[state]]
+const REVIEW = PALETTE.dark.review
+const RUN = PALETTE.dark.run
+/** The tab's badge colour for the shipped count (a badge colour, not a state colour). */
+const BADGE_SHIPPED = '#d97757'
 const NOW_COLOUR = '#7aa7c7'
 const SEG_ON = '#3c3c3c'
 
@@ -170,9 +172,9 @@ export function registerPane(on: On, options: PluginOptions): void {
           <Text dimColor>{`Where     ${r.agent.repo.name} ${r.agent.place.kind === 'worktree' ? '⎇ worktree' : '⑂ branch'} ${r.agent.place.name}`}</Text>
           {summary !== null && (
             <Box flexDirection="row">
-              {bar !== null && <Text color="#3fb950">{'■'.repeat(bar.filled)}</Text>}
-              {bar !== null && <Text color="#8b949e">{'■'.repeat(bar.empty)}</Text>}
-              <Text color={STATE_COLOUR[r.state]}>{`${bar === null ? '' : `${doneText}  `}${activity}`}</Text>
+              {bar !== null && <Text color={PALETTE.dark[TASK_STATE_TONE.done]}>{TOKEN_GLYPH.cell.repeat(bar.filled)}</Text>}
+              {bar !== null && <Text color={PALETTE.dark[TASK_STATE_TONE.pending]}>{TOKEN_GLYPH.cell.repeat(bar.empty)}</Text>}
+              <Text color={stateColour(r.state)}>{`${bar === null ? '' : `${doneText}  `}${activity}`}</Text>
             </Box>
           )}
           {summary !== null && <Text dimColor>{kpiLine(summary, now)}</Text>}
@@ -188,7 +190,7 @@ export function registerPane(on: On, options: PluginOptions): void {
       return (
         <Box flexDirection="column">
           <Box flexDirection="row" gap={1}>
-            <Text color={STATE_COLOUR[r.state]}>{GLYPH[r.state]}</Text>
+            <Text color={stateColour(r.state)}>{GLYPH[r.state]}</Text>
             {badge(r, r.agent.repo.name)}
             <Box flexShrink={1} minWidth={0}>
               <Button key={`rib:${r.agent.id}`} plain onPress={() => update($, uiAtom, (u) => ({ ...cur(u), expanded: toggle(cur(u).expanded, r.agent.id) }))}>
@@ -202,7 +204,7 @@ export function registerPane(on: On, options: PluginOptions): void {
           </Box>
           {r.subagents.map((s) => (
             <Box flexDirection="row" gap={1} marginLeft={4}>
-              <Text color={STATE_COLOUR[s.state]}>{`↳ ${GLYPH[s.state]}`}</Text>
+              <Text color={stateColour(s.state)}>{`↳ ${GLYPH[s.state]}`}</Text>
               <Text wrap="truncate-end">{s.agent.name}</Text>
               <Box flexGrow={1} flexShrink={1} minWidth={0}>
                 <Text color={NOW_COLOUR} mono wrap="truncate-end">{s.now}</Text>
@@ -226,7 +228,7 @@ export function registerPane(on: On, options: PluginOptions): void {
             {badge(g.ribbons[0], g.repo, true)}
             <Text bold>{` ${g.repo} `}</Text>
             <Text color={RUN}>{`✻ ${String(g.running)}`}</Text>
-            {g.needsYou > 0 && <Text color={AMBER}>{` ? ${String(g.needsYou)}`}</Text>}
+            {g.needsYou > 0 && <Text color={REVIEW}>{` ? ${String(g.needsYou)}`}</Text>}
           </Button>
           {!shut && g.ribbons.map(ribbon)}
         </Box>
@@ -240,7 +242,7 @@ export function registerPane(on: On, options: PluginOptions): void {
         {view.needsYou.length > 0 && (
           <Box flexDirection="column" borderStyle="round" borderColor="#6b4f1f" paddingX={1} marginTop={1}>
             {view.needsYou.map((r) => (
-              <Text color={AMBER}>{`? ${r.agent.name} · ${r.agent.repo.name}: ${r.agent.question ?? 'Claude is waiting for you'}`}</Text>
+              <Text color={REVIEW}>{`? ${r.agent.name} · ${r.agent.repo.name}: ${r.agent.question ?? 'Claude is waiting for you'}`}</Text>
             ))}
           </Box>
         )}
@@ -249,7 +251,7 @@ export function registerPane(on: On, options: PluginOptions): void {
         <Box flexDirection="row" marginTop={1}>
           <Text backgroundColor="#555555" color="#ffffff">{' agents '}</Text>
           <Text backgroundColor="#3a3a3a" color="#ffffff">{` ${String(c.running)} running `}</Text>
-          <Text backgroundColor={RUN} color="#ffffff">{` ${String(c.shipped)} shipped `}</Text>
+          <Text backgroundColor={BADGE_SHIPPED} color="#ffffff">{` ${String(c.shipped)} shipped `}</Text>
           {c.failed > 0 && <Text backgroundColor="#b62324" color="#ffffff">{` ${String(c.failed)} ✕ `}</Text>}
         </Box>
       </Box>

@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import type { Bar, SessionSummary, SessionTask, TaskState } from '@herd/model';
+import { AGENT_STATE_TONE, PALETTE, TASK_STATE_TONE, TONES, type Bar, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { render } from 'lit';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { activityChart, barTitle, CARD_STYLES, kpiGrid, stateBar, taskList, type TaskListUi } from './card.js';
+import { STYLES } from './styles.js';
 
 const MIN = 60_000;
 const NOW = 1_000 * MIN;
@@ -294,7 +295,7 @@ describe('taskList', () => {
     render(stateBar(counts({ skipped: 1, done: 1 }), 2), host);
     expect(qa('.sbar > i').map((i) => i.className)).toEqual(['st-done', 'st-skipped']);
     expect(el('.sbar').getAttribute('aria-label')).toBe('1 done, 1 skipped, of 2 tasks');
-    expect(CARD_STYLES).toMatch(/\.st-skipped\s*\{\s*color:#484f58/);
+    expect(CARD_STYLES).toMatch(/\.st-skipped\s*\{\s*color:var\(--wait\)/);
   });
 
   test('a long title keeps its full text in the tooltip', () => {
@@ -368,8 +369,38 @@ describe('taskList', () => {
 });
 
 describe('CARD_STYLES', () => {
+  /** The tone variables a rule's body declares, in token order. */
+  const varsIn = (selector: string): Readonly<Record<string, string>> => {
+    const body = new RegExp(`(?:^|\\n)${selector.replace(/[.]/g, '\\.')}\\s*\\{([^}]*)\\}`).exec(CARD_STYLES)?.[1] ?? '';
+    return Object.fromEntries(TONES.flatMap((t) => {
+      const v = new RegExp(`--${t}:\\s*(#[0-9a-f]{6})`).exec(body)?.[1];
+      return v === undefined ? [] : [[t, v] as const];
+    }));
+  };
+
+  test('the state colour variables are the dark palette, and the light one under body.vscode-light', () => {
+    expect(varsIn(':root')).toEqual(PALETTE.dark);
+    expect(varsIn('body.vscode-light')).toEqual(PALETTE.light);
+  });
+
+  test('no literal hex colour outside the palette variables; each state takes its tone', () => {
+    const outside = CARD_STYLES.replace(/(^|\n)(:root|body\.vscode-light)\s*\{[^}]*\}/g, '');
+    expect(outside).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    for (const [state, tone] of Object.entries(TASK_STATE_TONE)) {
+      expect(CARD_STYLES).toMatch(new RegExp(`\\.hcard \\.st-${state}\\s*\\{\\s*color:var\\(--${tone}\\)`));
+      expect(CARD_STYLES).toMatch(new RegExp(`i\\.b-st-${state}\\s*\\{\\s*background:var\\(--${tone}\\)`));
+    }
+  });
+
+  test('each session state takes its tone on the ribbon edge and the state glyph', () => {
+    for (const [state, tone] of Object.entries(AGENT_STATE_TONE)) {
+      expect(STYLES).toMatch(new RegExp(`\\.rib\\.s-${state} \\{ border-left-color:var\\(--${tone}\\)`));
+      expect(STYLES).toMatch(new RegExp(`\\.st-${state} \\{ color:var\\(--${tone}\\)`));
+    }
+  });
+
   test('state and activity tokens, segment motion off under reduced motion, narrow layout', () => {
-    for (const token of ['--review:#c586c0', '--fixing:#ce9178', '--act:var(--focus)', '--idle:var(--line)']) expect(CARD_STYLES.replace(/\s/g, '')).toContain(token);
+    for (const token of ['--act:var(--focus)', '--idle:var(--line)']) expect(CARD_STYLES.replace(/\s/g, '')).toContain(token);
     expect(CARD_STYLES).toMatch(/\.sbar\s*\{[^}]*flex:\s*1[^}]*min-width:\s*80px/);
     expect(CARD_STYLES).toMatch(/transition:\s*width\s*\.2s\s*ease-out/);
     expect(CARD_STYLES).toMatch(/prefers-reduced-motion[^{]*\{[^}]*\.sbar/);

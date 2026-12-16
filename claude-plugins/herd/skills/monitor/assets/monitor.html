@@ -6,20 +6,23 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
 /* Layout: one column. Ask card (only while Claude is blocked), summary strip, then task tables grouped by `group`. */
+/* State colours come from the design tokens (packages/model/src/design-tokens.ts). Run `pnpm gen:tokens` after a token change. */
+/* herd-tokens:css:start */
+:root { --ok: #1f8a4c; --run: #2f6fd6; --review: #8a5a00; --fix: #b4451f; --block: #b3261e; --wait: #7a8594; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --ok: #4cc283; --run: #6ea2ff; --review: #e0b453; --fix: #f08a62; --block: #ff7a70; --wait: #8b97a6; } }
+:root[data-theme="dark"] { --ok: #4cc283; --run: #6ea2ff; --review: #e0b453; --fix: #f08a62; --block: #ff7a70; --wait: #8b97a6; }
+/* herd-tokens:css:end */
 :root {
   --bg: #f6f7f9; --surface: #ffffff; --fg: #17202b; --muted: #5d6877; --line: #dde2e8;
-  --accent: #2f6fd6;
-  --ok: #1f8a4c; --run: #2f6fd6; --review: #8a5a00; --fix: #b4451f; --block: #b3261e; --wait: #7a8594;
+  --accent: var(--run);
   --font-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #11161d; --surface: #18202a; --fg: #e6ebf1; --muted: #98a3b1; --line: #2a3440;
-  --accent: #6ea2ff; --ok: #4cc283; --run: #6ea2ff; --review: #e0b453; --fix: #f08a62; --block: #ff7a70; --wait: #8b97a6;
   color-scheme: dark; } }
 :root[data-theme="dark"] {
   --bg: #11161d; --surface: #18202a; --fg: #e6ebf1; --muted: #98a3b1; --line: #2a3440;
-  --accent: #6ea2ff; --ok: #4cc283; --run: #6ea2ff; --review: #e0b453; --fix: #f08a62; --block: #ff7a70; --wait: #8b97a6;
   color-scheme: dark; }
 /* `hidden` must win over the display rules below (.ask is a grid, .ask-cmd a block). */
 [hidden] { display: none !important; }
@@ -160,15 +163,19 @@ td .act-box .act { margin-left: 0; }
 //   meta/page.groups [{name, activity?, startedAt?, endedAt?}] (name = the tasks' group). activity {bars: 0..1 per bar, oldest first, barMinutes, from, to?}.
 //   Times, all optional (ISO): tasks/<id>.startedAt/endedAt show under the task's chart; a group's show at the right of its heading.
 const ORDER = ["done", "review", "fixing", "running", "blocked", "failed", "pending", "skipped"];
-const LABEL = { done: "Done", review: "In review", fixing: "Fixing", running: "Running", blocked: "Blocked", failed: "Failed", pending: "Pending", skipped: "Skipped" };
-const VAR = { done: "--ok", review: "--review", fixing: "--fix", running: "--run", blocked: "--block", failed: "--block", pending: "--wait", skipped: "--wait" };
+// State labels, state colour variables and chart sizes, from the design tokens (`pnpm gen:tokens`).
+/* herd-tokens:script:start */
+const LABEL = {"done":"Done","running":"Running","review":"In review","fixing":"Fixing","blocked":"Blocked","failed":"Failed","pending":"Pending","skipped":"Skipped"};
+const VAR = {"done":"--ok","running":"--run","review":"--review","fixing":"--fix","blocked":"--block","failed":"--block","pending":"--wait","skipped":"--wait"};
+const CHART = {"taskBars":24,"sessionBars":60};
+/* herd-tokens:script:end */
 let BASE_TITLE = document.title;
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 // A chart of tool calls, or null for missing or bad data. Heights go through element.style: the content policy blocks style attributes.
 function chart(a) {
   const bars = a && a.bars;
-  if (!Array.isArray(bars) || bars.length === 0 || bars.length > 60 || !bars.every(v => typeof v === "number" && Number.isFinite(v))) return null;
+  if (!Array.isArray(bars) || bars.length === 0 || bars.length > CHART.sessionBars || !bars.every(v => typeof v === "number" && Number.isFinite(v))) return null;
   const from = new Date(a.from);
   if (typeof a.from !== "string" || isNaN(from)) return null;
   const to = typeof a.to === "string" && !isNaN(new Date(a.to)) ? new Date(a.to) : null;

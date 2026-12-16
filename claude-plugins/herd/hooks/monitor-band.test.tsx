@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { browserCommand, webHref } from './browser'
-import type { TaskState } from './lib/herd-view.js'
+import { PALETTE, TASK_STATE_TONE, type TaskState } from './lib/herd-view.js'
 import { bandCells } from './monitor-band'
 
 const BAND = {
@@ -40,6 +40,8 @@ function recordRuns(on: OnFn): (readonly string[])[] {
   return runs
 }
 
+/** The terminal has no theme signal: the band uses the dark palette. */
+const tone = (state: TaskState) => PALETTE.dark[TASK_STATE_TONE[state]]
 const colorsOf = async (ui: Mounted, glyph: string) => (await ui.findAll({ type: 'Text', text: glyph })).map((t) => t.props.color)
 
 /** The band's button opens `url` in the system browser, not as an in-panel link. */
@@ -211,7 +213,7 @@ for (const surface of ['terminal', 'vscode'] as const) {
     on('state.get', stateFrom({ snapshot: snapshot({ taskList, tasks: { done: 0, total: 4 } }, { me: PAGE }) }))
     const ui = await $.ui.mount({ ...BAND, surface })
     expect(await ui.find({ type: 'Text', text: '2/4 tasks' })).toBeTruthy()
-    expect(await colorsOf(ui, '■')).toEqual(['#3fb950', '#484f58', '#e3b341', '#8b949e'])
+    expect(await colorsOf(ui, '■')).toEqual([tone('done'), tone('skipped'), tone('running'), tone('pending')])
     expect(await ui.find({ type: 'Text', text: /▾/ })).toBeFalsy()
     await ui.unmount()
   })
@@ -222,7 +224,7 @@ test('without task states the band draws ten ■ cells: the done share in the cu
   on('state.get', stateFrom({ snapshot: snapshot({ tasks: { done: 5, total: 10 } }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
   const parts = await ui.findAll({ type: 'Text', text: /^■+$/ })
-  expect(parts.map((t) => [t.text, t.props.color])).toEqual([['■■■■■', '#d97757'], ['■■■■■', '#8b949e']])
+  expect(parts.map((t) => [t.text, t.props.color])).toEqual([['■■■■■', PALETTE.dark.run], ['■■■■■', tone('pending')]])
   await ui.unmount()
 })
 
@@ -232,7 +234,7 @@ test('the ▾ line shows only while a cell waits', async ($, on) => {
   on('state.get', stateFrom({ snapshot: snapshot({ taskList }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
   expect(await ui.find({ type: 'Text', text: /▾/ })).toBeTruthy()
-  expect(await colorsOf(ui, '■')).toContain('#f0883e')
+  expect(await colorsOf(ui, '■')).toContain(PALETTE.dark.review)
   await ui.unmount()
 })
 
@@ -261,7 +263,7 @@ test('a ▾ sits over every waiting cell, in the cell\'s own column', async ($, 
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
   const marks = await ui.findAll({ type: 'Text', text: /▾/ })
   expect(marks.map((t) => t.text)).toEqual([' ▾ ▾'])
-  expect(marks.map((t) => t.props.color)).toEqual(['#f0883e'])
+  expect(marks.map((t) => t.props.color)).toEqual([PALETTE.dark.review])
   await ui.unmount()
 })
 

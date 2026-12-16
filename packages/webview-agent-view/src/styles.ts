@@ -1,13 +1,12 @@
-import { CARD_STYLES } from './card.js';
+import { AGENT_STATE_STYLES, CARD_STYLES } from './card.js';
 
 /**
  * Agent view styles, ported from the approved prototype (docs/design/agent-view-prototype.html).
- * Text and surfaces use VS Code theme colours; state colours are fixed by spec 6.2.
+ * Text and surfaces use VS Code theme colours; state colours come from the design tokens (`CARD_STYLES`).
  * Loaded as a constructable stylesheet, so the webview CSP needs no inline styles.
  */
 export const STYLES = `
-:root { --run:#d97757; --near:#3fb9a0; --amber:#e2a03f; --green:#3fb950; --red:#f85149;
-  --txt: var(--vscode-foreground, #cccccc); --dim: var(--vscode-descriptionForeground, #8a8a8a);
+:root { --txt: var(--vscode-foreground, #cccccc); --dim: var(--vscode-descriptionForeground, #8a8a8a);
   --hi: var(--vscode-editor-foreground, #e8e8e8); --rib: var(--vscode-sideBar-background, #252526);
   --line: var(--vscode-panel-border, #333); --hover: var(--vscode-list-hoverBackground, #2a2d2e);
   --focus: var(--vscode-focusBorder, #3794ff); --mono: var(--vscode-editor-font-family, Menlo, Consolas, monospace); }
@@ -34,8 +33,8 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .note .sp { flex:1; }
 .rh { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--dim); margin:8px 0 4px; user-select:none; cursor:pointer; }
 .rh .rn { color:var(--hi); font-weight:600; }
-.rh .c-run { color:var(--run); } .rh .c-need { color:var(--amber); }
-.strip { border:1px solid #6b4f1f; background:linear-gradient(90deg, rgba(226,160,63,.18), transparent); border-radius:6px; padding:6px 8px; margin-bottom:8px; }
+.rh .c-run { color:var(--run); } .rh .c-need { color:var(--review); }
+.strip { border:1px solid #6b4f1f; background:linear-gradient(90deg, color-mix(in srgb, var(--review) 18%, transparent), transparent); border-radius:6px; padding:6px 8px; margin-bottom:8px; }
 .strip .sr { display:flex; align-items:center; gap:8px; min-width:0; }
 .strip .at { color:#f0c674; font-weight:600; white-space:nowrap; }
 .strip .ap { color:#d9c49a; font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1; }
@@ -43,11 +42,10 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .rib { position:relative; border-left:3px solid var(--run); background:var(--rib); border-radius:4px; padding:4px 8px; margin-bottom:3px; transition:opacity .8s; }
 .rib:hover { background:var(--hover); }
 .rib.focus { outline:1px solid var(--focus); }
-.rib.s-needs-you { border-left-color:var(--amber); background:linear-gradient(90deg, rgba(226,160,63,.12), var(--rib) 60%); }
-.rib.s-near { border-left-color:var(--near); }
-.rib.s-quiet, .rib.s-idle { border-left-color:#777; }
-.rib.s-shipped { border-left-color:var(--green); opacity:.55; }
-.rib.s-failed { border-left-color:var(--red); opacity:.7; }
+${AGENT_STATE_STYLES}
+.rib.s-needs-you { background:linear-gradient(90deg, color-mix(in srgb, var(--review) 12%, transparent), var(--rib) 60%); }
+.rib.s-shipped { opacity:.55; }
+.rib.s-failed { opacity:.7; }
 .l1 { display:flex; gap:6px; align-items:center; min-width:0; cursor:pointer; }
 .name { color:var(--hi); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:40%; }
 .el { color:var(--dim); font-size:11px; margin-left:auto; white-space:nowrap; padding-left:6px; font-variant-numeric:tabular-nums; }
@@ -65,9 +63,9 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .row .v { color:var(--hi); }
 .pb { height:4px; background:var(--line); border-radius:2px; overflow:hidden; width:90px; }
 .pb i { display:block; height:100%; background:var(--run); }
-.s-near .pb i { background:var(--near); }
+.s-near .pb i { background:var(--ok); }
 .spark { display:flex; align-items:flex-end; gap:1px; height:12px; }
-.spark i { width:3px; background:#d9775799; border-radius:1px; }
+.spark i { width:3px; background:color-mix(in srgb, var(--run) 60%, transparent); border-radius:1px; }
 .tl { font-family:var(--mono); font-size:10.5px; color:var(--dim); flex:1; min-width:0; }
 .tl div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .tl div::before { content:"• "; }
@@ -82,9 +80,8 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .ring { position:absolute; inset:0; transform:rotate(-90deg); }
 .ring .rt { fill:none; stroke:var(--line); stroke-width:2; }
 .ring .rf { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; }
-.st-running { color:var(--run); } .st-near { color:var(--near); }
-.st-needs-you .g { background:var(--amber); color:#1e1e1e; width:14px; height:14px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:10px; }
-.st-quiet, .st-idle { color:#8b8b8b; } .st-shipped { color:var(--green); font-weight:700; } .st-failed { color:var(--red); font-weight:700; }
+.st-needs-you .g { background:var(--review); color:#1e1e1e; width:14px; height:14px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:10px; }
+.st-shipped, .st-failed { font-weight:700; }
 /* Motion (spec 6.6): only the spinner and the needs-you bob loop; off with reduce motion. */
 .motion .st-running .g { animation:spin 2.4s linear infinite; }
 .motion .st-near .g { animation:spin 1.6s linear infinite; }
@@ -113,7 +110,7 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .card { border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin-bottom:8px; background:var(--rib); font-size:12px; }
 .card-h { display:flex; align-items:center; margin-bottom:6px; }
 .part { display:flex; gap:8px; align-items:flex-start; padding:4px 0; }
-.part .ps { width:14px; color:var(--dim); } .part .ps.ok { color:var(--green); }
+.part .ps { width:14px; color:var(--dim); } .part .ps.ok { color:var(--ok); }
 .part .pt { flex:1; min-width:0; }
 .dim { color:var(--dim); font-size:11px; }
 .cmds { font-family:var(--mono); font-size:11px; background: var(--vscode-textCodeBlock-background, #1b1b1b); border-radius:4px; padding:4px 6px; white-space:pre-wrap; word-break:break-all; margin:4px 0; }
@@ -178,7 +175,7 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .toast .ti { color:var(--dim); display:inline-flex; }
 .toast .tt { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 /* Session card: needs-you pill on the head, then the sub line (repo · place · % done); the place truncates first. */
-.pill { flex:none; font-size:10.5px; line-height:15px; padding:0 6px; border-radius:8px; color:var(--amber); background:#4a3510; white-space:nowrap; }
+.pill { flex:none; font-size:10.5px; line-height:15px; padding:0 6px; border-radius:8px; color:var(--review); background:#4a3510; white-space:nowrap; }
 .rib > .task { font-size:11px; color:var(--dim); padding-left:24px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-line; }
 .sub { display:flex; min-width:0; font-size:11px; color:var(--dim); white-space:pre; padding-left:24px; }
 .sub > span { flex:none; }

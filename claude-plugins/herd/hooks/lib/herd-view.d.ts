@@ -90,3 +90,12 @@ export declare function sessionSummary(agent: Agent, subagents: readonly Agent[]
 export declare function stateBarCells(s: SessionSummary, cells: number): { readonly filled: number; readonly empty: number }
 export declare function activityText(s: SessionSummary, cells: number): string
 export declare function kpiLine(s: SessionSummary, nowMs: number): string
+// Design tokens (packages/model/src/design-tokens.ts). `AGENT_STATE_TONE` also maps `idle` at run time;
+// this file's `AgentState` leaves it out, as the mod never draws it.
+export type Tone = 'ok' | 'run' | 'review' | 'fix' | 'block' | 'wait'
+export type Palette = Readonly<Record<Tone, string>>
+export declare const PALETTE: { readonly dark: Palette; readonly light: Palette }
+export declare const TASK_STATE_TONE: Readonly<Record<TaskState, Tone>>
+export declare const TASK_STATE_LABEL: Readonly<Record<TaskState, string>>
+export declare const AGENT_STATE_TONE: Readonly<Record<AgentState, Tone>>
+export declare const GLYPH: { readonly cell: '■'; readonly waitMark: '▾' }

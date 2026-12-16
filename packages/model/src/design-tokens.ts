@@ -1,0 +1,136 @@
+// One design system for every Herd surface: the page, the sidebar, the band and the pane (spec section 10).
+// No surface keeps its own copy of a state colour, a state label, a chart size, a glyph or a time format.
+// This file has no runtime imports: `scripts/gen-page-tokens.mjs` loads it with Node's type stripping.
+import type { AgentState } from './state.js';
+import type { TaskState } from './task-list.js';
+
+/** The six tones every state maps to. */
+export type Tone = 'ok' | 'run' | 'review' | 'fix' | 'block' | 'wait';
+export type Palette = Readonly<Record<Tone, string>>;
+
+/** The tones in one fixed order, for generated CSS. */
+export const TONES = ['ok', 'run', 'review', 'fix', 'block', 'wait'] as const satisfies readonly Tone[];
+
+/** The page palette (the claude.ai look). The terminal has no theme signal, so the band and pane use `dark`. */
+export const PALETTE = {
+  dark: { ok: '#4cc283', run: '#6ea2ff', review: '#e0b453', fix: '#f08a62', block: '#ff7a70', wait: '#8b97a6' },
+  light: { ok: '#1f8a4c', run: '#2f6fd6', review: '#8a5a00', fix: '#b4451f', block: '#b3261e', wait: '#7a8594' },
+} as const satisfies { readonly dark: Palette; readonly light: Palette };
+
+export const TASK_STATE_TONE = {
+  done: 'ok',
+  running: 'run',
+  review: 'review',
+  fixing: 'fix',
+  blocked: 'block',
+  failed: 'block',
+  pending: 'wait',
+  skipped: 'wait',
+} as const satisfies Readonly<Record<TaskState, Tone>>;
+
+export const TASK_STATE_LABEL = {
+  done: 'Done',
+  running: 'Running',
+  review: 'In review',
+  fixing: 'Fixing',
+  blocked: 'Blocked',
+  failed: 'Failed',
+  pending: 'Pending',
+  skipped: 'Skipped',
+} as const satisfies Readonly<Record<TaskState, string>>;
+
+/** Review (amber) always means "needs you or under review". */
+export const AGENT_STATE_TONE = {
+  running: 'run',
+  near: 'ok',
+  'needs-you': 'review',
+  quiet: 'wait',
+  idle: 'wait',
+  shipped: 'ok',
+  failed: 'block',
+} as const satisfies Readonly<Record<AgentState, Tone>>;
+
+/** Chart sizes on every surface. A bar never stretches: a chart with more bars is wider. */
+export const CHART = {
+  barPx: 3,
+  gapPx: 1,
+  /** Task and group charts keep at most this many bars, the newest. */
+  taskBars: 24,
+  /** A session chart has at most this many bars. */
+  sessionBars: 60,
+  /** Bar sizes in minutes. The smallest that fits the span is used. */
+  sizeStepsMin: [1, 2, 5, 10, 15, 30],
+} as const;
+
+/** Minutes one bar covers. */
+export type BarMinutes = (typeof CHART.sizeStepsMin)[number];
+
+export const GLYPH = { cell: '■', waitMark: '▾' } as const;
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const pad2 = (n: number): string => String(n).padStart(2, '0');
+
+/** `HH:MM` in local time, or `Dec 15, 23:10` when `ms` is not on the same local day as `nowMs`. */
+export function formatClock(ms: number, nowMs: number): string {
+  const d = new Date(ms);
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  if (d.toDateString() === new Date(nowMs).toDateString()) return time;
+  return `${MONTHS[d.getMonth()] ?? ''} ${String(d.getDate())}, ${time}`;
+}
+
+/** A duration in whole minutes: `13m`, `2h 05m`. */
+export function formatSpan(ms: number): string {
+  const m = Math.max(0, Math.floor(ms / 60_000));
+  return m < 60 ? `${String(m)}m` : `${String(Math.floor(m / 60))}h ${pad2(m % 60)}m`;
+}
+
+export type TimeFixture =
+  | { readonly kind: 'clock'; readonly ms: number; readonly nowMs: number; readonly text: string }
+  | { readonly kind: 'span'; readonly ms: number; readonly text: string };
+
+/** Local times, so the texts hold in any time zone. Run against the model and the page formatter alike. */
+const at = (day: number, h: number, m: number): number => new Date(2026, 11, day, h, m).getTime();
+
+export const TIME_FIXTURES: readonly TimeFixture[] = [
+  { kind: 'clock', ms: at(16, 11, 27), nowMs: at(16, 12, 32), text: '11:27' },
+  { kind: 'clock', ms: at(16, 0, 5), nowMs: at(16, 23, 59), text: '00:05' },
+  { kind: 'clock', ms: at(15, 23, 10), nowMs: at(16, 12, 32), text: 'Dec 15, 23:10' },
+  { kind: 'clock', ms: at(2, 9, 4), nowMs: at(16, 12, 32), text: 'Dec 2, 09:04' },
+  { kind: 'span', ms: 13 * 60_000, text: '13m' },
+  { kind: 'span', ms: 59 * 60_000 + 59_000, text: '59m' },
+  { kind: 'span', ms: 125 * 60_000, text: '2h 05m' },
+  { kind: 'span', ms: 65 * 60_000, text: '1h 05m' },
+];
+
+const cssVars = (p: Palette): string => TONES.map((t) => `--${t}: ${p[t]};`).join(' ');
+
+/**
+ * The page's generated style block: the palette as `:root` variables (light, then dark by system setting or
+ * `data-theme`). `scripts/gen-page-tokens.mjs` writes it between the css marker comments.
+ */
+export function pageTokenCss(): string {
+  const dark = cssVars(PALETTE.dark);
+  return [
+    `:root { ${cssVars(PALETTE.light)} }`,
+    `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ${dark} } }`,
+    `:root[data-theme="dark"] { ${dark} }`,
+    '',
+  ].join('\n');
+}
+
+/** The page's generated script block: state labels, state colour variables and chart sizes. */
+export function pageTokenScript(): string {
+  const vars = Object.fromEntries(Object.entries(TASK_STATE_TONE).map(([state, tone]) => [state, `--${tone}`]));
+  return [
+    `const LABEL = ${JSON.stringify(TASK_STATE_LABEL)};`,
+    `const VAR = ${JSON.stringify(vars)};`,
+    `const CHART = ${JSON.stringify({ taskBars: CHART.taskBars, sessionBars: CHART.sessionBars })};`,
+    '',
+  ].join('\n');
+}
+
+/** The marker comments around each generated block in `monitor.html`. */
+export const PAGE_TOKEN_MARKERS = {
+  css: { start: '/* herd-tokens:css:start */\n', end: '/* herd-tokens:css:end */' },
+  script: { start: '/* herd-tokens:script:start */\n', end: '/* herd-tokens:script:end */' },
+} as const;

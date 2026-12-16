@@ -1,5 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
+import { AGENT_STATE_TONE, PALETTE, TASK_STATE_TONE } from './lib/herd-view.js'
+
 const PANE = {
   plugin: 'herd',
   component: 'Pane',
@@ -31,6 +33,10 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     expect((await ui.find({ type: 'Text', text: /Allow Bash: rm -rf dist\?/ }))?.text).toMatch(/Fix login · api/)
     // The footer is the tab's badge: one coloured segment per figure.
     for (const part of [' agents ', ' 2 running ', ' 1 shipped ', ' 2 ✕ ']) expect(await ui.find({ type: 'Text', text: part })).toBeTruthy()
+    // Each state glyph takes its session state's tone from the dark palette.
+    const glyphColour = async (glyph: string) => (await ui.findAll({ type: 'Text', text: glyph })).map((t) => t.props.color)
+    expect(await glyphColour('?')).toContain(PALETTE.dark[AGENT_STATE_TONE['needs-you']])
+    expect(await glyphColour('✻')).toContain(PALETTE.dark[AGENT_STATE_TONE.running])
     await ui.unmount()
   })
 
@@ -69,7 +75,7 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     }))
     const ui = await $.ui.mount({ ...PANE, surface })
     const filled = await ui.findAll({ type: 'Text', text: '■■■■■' })
-    expect(filled.map((t) => t.props.color).sort()).toEqual(['#3fb950', '#3fb950', '#8b949e', '#8b949e'])
+    expect(filled.map((t) => t.props.color).sort()).toEqual([PALETTE.dark[TASK_STATE_TONE.done], PALETTE.dark[TASK_STATE_TONE.done], PALETTE.dark[TASK_STATE_TONE.pending], PALETTE.dark[TASK_STATE_TONE.pending]].sort())
     const tails = (await ui.findAll({ type: 'Text', text: /^ 5\/10  ▁+$/ })).map((t) => t.text)
     expect(tails.map(idle).sort((x, y) => x - y)).toEqual([6, 16])
     const kpis = (await ui.findAll({ type: 'Text', text: /^waited / })).map((t) => t.text)

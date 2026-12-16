@@ -3,7 +3,7 @@
  * Plain data and callbacks in, Lit templates out, so the Herd page can use them too.
  * Widths and heights go through CSSOM, never a `style` attribute (the CSP forbids inline styles).
  */
-import { barHeight, barTone, formatAge, formatElapsed, formatTokens, isFinished, isWaiting, taskBars, TASK_STATES, TOOL_KINDS, type Bar, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { AGENT_STATE_TONE, barHeight, barTone, formatAge, formatElapsed, formatTokens, isFinished, isWaiting, PALETTE, taskBars, TASK_STATE_LABEL, TASK_STATE_TONE, TASK_STATES, TONES, TOOL_KINDS, type Bar, type Palette, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { html, nothing, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
@@ -25,17 +25,8 @@ const MINI_BARS = 24;
 const OPEN_ROWS = 20;
 const DASH = '—';
 
-/** How a state reads in counts and task rows. */
-const STATE_LABEL: Readonly<Record<TaskState, string>> = {
-  done: 'done',
-  skipped: 'skipped',
-  running: 'running',
-  review: 'in review',
-  fixing: 'fixing',
-  blocked: 'blocked',
-  failed: 'failed',
-  pending: 'pending',
-};
+/** How a state reads in counts and task rows: the token label, lower case. */
+const stateLabel = (s: TaskState): string => TASK_STATE_LABEL[s].toLowerCase();
 const DOT: Readonly<Record<TaskState, string>> = { done: '✓', skipped: '–', running: '●', review: '●', fixing: '●', blocked: '●', failed: '●', pending: '○' };
 
 /** The drill-down flow: pending → running → review → done. */
@@ -70,9 +61,9 @@ function clock(minute: number): string {
 export function stateBar(counts: Readonly<Record<TaskState, number>>, total: number): TemplateResult | typeof nothing {
   if (total === 0) return nothing;
   const shown = TASK_STATES.filter((s) => counts[s] > 0);
-  const label = `${shown.map((s) => `${String(counts[s])} ${STATE_LABEL[s]}`).join(', ')}, of ${String(total)} tasks`;
+  const label = `${shown.map((s) => `${String(counts[s])} ${stateLabel(s)}`).join(', ')}, of ${String(total)} tasks`;
   return html`<div class="sbar" role="img" aria-label=${label}>${shown.map(
-    (s) => html`<i class="st-${s}" title=${`${String(counts[s])} ${STATE_LABEL[s]}`} ${cssom({ width: `${String((counts[s] / total) * 100)}%`, 'min-width': '1px' })}></i>`,
+    (s) => html`<i class="st-${s}" title=${`${String(counts[s])} ${stateLabel(s)}`} ${cssom({ width: `${String((counts[s] / total) * 100)}%`, 'min-width': '1px' })}></i>`,
   )}</div>`;
 }
 
@@ -86,7 +77,7 @@ export function barTitle(b: Bar, barMinutes: number): string {
     const n = b.kinds[kind];
     return n === undefined || n === 0 ? [] : [`${kind} ${String(n)}`];
   });
-  const state = b.state === undefined ? [] : [STATE_LABEL[b.state].charAt(0).toUpperCase() + STATE_LABEL[b.state].slice(1)];
+  const state = b.state === undefined ? [] : [stateLabel(b.state).charAt(0).toUpperCase() + stateLabel(b.state).slice(1)];
   const busy = barTone(b) === 'working' ? ['busy', ...(kinds.length > 0 ? kinds : b.detail ? ['thinking or writing'] : [])] : [];
   const waiting = isWaiting(b) ? ['waiting on you'] : [];
   const status = busy.length + waiting.length === 0 ? ['idle'] : [];
@@ -210,7 +201,7 @@ function taskRow(t: SessionTask, s: SessionSummary, nowMs: number, ui: TaskListU
     }
   };
   const title = titleOf(t);
-  const time = t.state === 'pending' ? STATE_LABEL.pending : `${STATE_LABEL[t.state]} · ${minutesText(nowMs - t.since)}`;
+  const time = t.state === 'pending' ? stateLabel('pending') : `${stateLabel(t.state)} · ${minutesText(nowMs - t.since)}`;
   return html`<div class="trow ${open ? 'sel' : ''}" data-task=${t.id} role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} title=${title} @click=${() => { ui.onToggleTask(t.id); }} @keydown=${onKey}>
       <span class="dot st-${t.state}">${DOT[t.state]}</span><span class="tn" title=${title}>${title}</span>${activityChart(s, 'task', { bars: taskBars(t, s), dots: false })}<span class="tt">${time}</span>
     </div>
@@ -230,17 +221,26 @@ export function taskList(s: SessionSummary, nowMs: number, ui: TaskListUi): Temp
   </div>`;
 }
 
+/** The six tone variables of one palette. */
+function toneVars(p: Palette): string {
+  return TONES.map((t) => `--${t}:${p[t]};`).join(' ');
+}
+
+/** Session state colours (ribbon edge and state glyph), one rule each, from the tokens. */
+export const AGENT_STATE_STYLES = Object.entries(AGENT_STATE_TONE)
+  .map(([state, tone]) => `.rib.s-${state} { border-left-color:var(--${tone}); }\n.st-${state} { color:var(--${tone}); }`)
+  .join('\n');
+
 /**
  * Styles for the parts above. Scoped under `.hcard` (the card root). The page that uses the parts
  * must give a full-width ancestor `container-type: inline-size` for the narrow layout.
  */
 export const CARD_STYLES = `
-:root { --review:#c586c0; --fixing:#ce9178; --pending: color-mix(in srgb, var(--dim) 60%, transparent); --act: var(--focus); --idle: var(--line); }
-.hcard .st-done { color:var(--green); } .hcard .st-running { color:var(--run); } .hcard .st-review { color:var(--review); }
-.hcard .st-fixing { color:var(--fixing); } .hcard .st-blocked, .hcard .st-failed { color:var(--red); } .hcard .st-pending { color:var(--pending); }
-.hcard .st-skipped { color:#484f58; }
+:root { ${toneVars(PALETTE.dark)} --act: var(--focus); --idle: var(--line); }
+body.vscode-light { ${toneVars(PALETTE.light)} }
+${TASK_STATES.map((s) => `.hcard .st-${s} { color:var(--${TASK_STATE_TONE[s]}); }`).join('\n')}
 .hcard .ol { display:flex; align-items:center; gap:6px; min-width:0; margin-top:3px; }
-.hcard .sbar { display:flex; flex:1; min-width:80px; height:8px; border-radius:4px; overflow:hidden; background:var(--pending); }
+.hcard .sbar { display:flex; flex:1; min-width:80px; height:8px; border-radius:4px; overflow:hidden; background:color-mix(in srgb, var(--dim) 60%, transparent); }
 .hcard .sbar > i { display:block; height:100%; background:currentColor; }
 .hcard .sbar > i.st-failed { box-shadow: inset 0 0 0 1px var(--hi); }
 .hcard .sbar > i { transition: width .2s ease-out; }
@@ -250,17 +250,14 @@ export const CARD_STYLES = `
 /* Dots sit in a band above the bars, never on a bar: bars take the slot height under the band. */
 .hcard .achart.dots .bars > .bs { padding-top:4px; }
 .hcard .achart .bs > i { display:block; border-radius:1px 1px 0 0; }
-.hcard .achart .bs > i.ws { position:absolute; left:0; right:0; bottom:-3px; height:2px; border-radius:0; background:var(--amber); }
+.hcard .achart .bs > i.ws { position:absolute; left:0; right:0; bottom:-3px; height:2px; border-radius:0; background:var(--review); }
 /* One row of dots in the band. A narrow slot shows the dots that fit; the rest wrap out of sight. */
 .hcard .achart .ads { position:absolute; top:0; left:0; right:0; height:3px; overflow:hidden; display:flex; flex-wrap:wrap; justify-content:center; gap:0 1px; pointer-events:none; }
 .hcard .achart .ad { display:block; flex:none; width:3px; height:3px; border-radius:50%; background:var(--dim); }
 .hcard .achart .ad-more { flex:none; font-style:normal; font-size:7px; line-height:3px; color:var(--dim); }
 .hcard .achart .b-working { background:var(--act); } .hcard .achart .b-idle { background:var(--idle); }
 /* Task and group bars take the status color of the pills and the state bar. */
-.hcard .achart .bs > i.b-st-running { background:var(--run); } .hcard .achart .bs > i.b-st-review { background:var(--review); }
-.hcard .achart .bs > i.b-st-fixing { background:var(--fixing); } .hcard .achart .bs > i.b-st-blocked, .hcard .achart .bs > i.b-st-failed { background:var(--red); }
-.hcard .achart .bs > i.b-st-done { background:var(--green); } .hcard .achart .bs > i.b-st-pending { background:var(--pending); }
-.hcard .achart .bs > i.b-st-skipped { background:#484f58; }
+${TASK_STATES.map((s) => `.hcard .achart .bs > i.b-st-${s} { background:var(--${TASK_STATE_TONE[s]}); }`).join('\n')}
 .hcard .achart.mini { flex:none; width:70px; }
 .hcard .achart.mini .bars { width:70px; height:14px; }
 .hcard .achart.mini .bars > .bs { flex:0 0 calc((70px - 23px) / 24); }

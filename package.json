@@ -16,7 +16,8 @@
     "test:ext": "pnpm -r --filter \"./extensions/*\" run test",
     "package": "node scripts/package.ts",
     "check:mod": "node scripts/check-mod.ts",
-    "check:bars": "node scripts/check-chart-bars.mjs"
+    "check:bars": "node scripts/check-chart-bars.mjs",
+    "gen:tokens": "node scripts/gen-page-tokens.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

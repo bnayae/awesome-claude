@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { Ask, MinuteDetail, PageClientMessage, SessionTask } from '@herd/model';
+import { CHART, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_TONE, TIME_FIXTURES, type Ask, type MinuteDetail, type PageClientMessage, type SessionTask } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
@@ -71,6 +71,40 @@ describe('template shape', () => {
     expect(template.split('<style>')).toHaveLength(2);
     expect(template.split('<script')).toHaveLength(2);
     expect(template).not.toContain('style="');
+  });
+});
+
+describe('design tokens', () => {
+  /** The text between a block's start and end marker comments. */
+  const between = ({ start, end }: { readonly start: string; readonly end: string }): string => {
+    const from = template.indexOf(start);
+    const to = template.indexOf(end);
+    expect(from, start).toBeGreaterThanOrEqual(0);
+    expect(template.indexOf(start, from + 1), 'one block only').toBe(-1);
+    return template.slice(from + start.length, to);
+  };
+  const style = (): string => /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+
+  test('the style token block is the generated palette (run pnpm gen:tokens after a token change)', () => {
+    expect(between(PAGE_TOKEN_MARKERS.css)).toBe(pageTokenCss());
+    expect(style()).toContain(PAGE_TOKEN_MARKERS.css.start);
+  });
+
+  test('the script token block is the generated labels, colour variables and chart sizes', () => {
+    expect(between(PAGE_TOKEN_MARKERS.script)).toBe(pageTokenScript());
+    expect(scriptText()).toContain(PAGE_TOKEN_MARKERS.script.start);
+  });
+
+  test('each state pill takes the colour of its tone', () => {
+    for (const [state, tone] of Object.entries(TASK_STATE_TONE)) expect(style()).toMatch(new RegExp(`\\.s-${state} \\{ color: var\\(--${tone}\\); \\}`));
+  });
+
+  test('the chart CSS sizes are the token sizes', () => {
+    const rule = (selector: string): string => style().split('\n').find((line) => line.startsWith(`${selector} {`)) ?? '';
+    const bar = `${String(CHART.barPx)}px`;
+    expect(rule('.act i')).toContain(` width: ${bar};`);
+    expect(rule('.act')).toContain(` gap: ${String(CHART.gapPx)}px;`);
+    expect(rule('.meter-row .act')).toContain(`max-width: min(${String(CHART.sessionBars * (CHART.barPx + CHART.gapPx))}px, 60%)`);
   });
 });
 
@@ -360,6 +394,21 @@ describe('activity charts', () => {
     test('a group from yesterday shows the date on both ends', async () => {
       await loosePage([timed({})], { groups: [{ name: 'Tasks', startedAt: local(23, 10, 15), endedAt: local(0, 40) }] });
       expect(groupTime()?.textContent).toBe('Dec 15, 23:10 – Dec 16, 00:40 · 1h 30m');
+    });
+
+    test('the page formats the shared time fixtures as the model does', async () => {
+      for (const f of TIME_FIXTURES) {
+        if (f.kind === 'clock') {
+          vi.setSystemTime(f.nowMs);
+          await loosePage([timed({ startedAt: new Date(f.ms).toISOString() })]);
+          expect(times()[0], f.text).toBe(f.text);
+        } else {
+          const start = new Date(2026, 11, 16, 9, 0).getTime();
+          vi.setSystemTime(start + f.ms);
+          await loosePage([timed({})], { groups: [{ name: 'Tasks', startedAt: new Date(start).toISOString(), endedAt: new Date(start + f.ms).toISOString() }] });
+          expect(groupTime()?.textContent.split(' · ')[1], f.text).toBe(f.text);
+        }
+      }
     });
 
     test('a group without times or with a bad start shows no time text', async () => {

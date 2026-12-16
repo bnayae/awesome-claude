@@ -1,19 +1,20 @@
 // Activity charts for the task page: bar heights follow the tool calls in each bar.
 import { TOOL_KINDS } from './activity.js';
 import type { Agent } from './agent.js';
+import { CHART, type BarMinutes } from './design-tokens.js';
 import { taskSpan } from './summary.js';
 import type { SessionTask } from './task-list.js';
 import { barMinutesFor, MS_PER_MINUTE, minuteOf, type MinuteDetail, type MinuteRun } from './timeline.js';
 
 /** A task or group chart has at most this many bars, the newest. */
-const TASK_MAX_BARS = 24;
+const TASK_MAX_BARS = CHART.taskBars;
 /** A session chart has at most this many bars. The bar size grows so the whole session fits; past 30 hours the newest bars are kept. */
-const SESSION_MAX_BARS = 60;
+const SESSION_MAX_BARS = CHART.sessionBars;
 
 /** One level per bar, 0 to 1 with 2 decimals, oldest first. A level is the bar's tool calls divided by the most calls in any bar. */
 export interface ActivityLevels {
   readonly bars: readonly number[];
-  readonly barMinutes: 1 | 2 | 5 | 10 | 15 | 30;
+  readonly barMinutes: BarMinutes;
   /** Epoch ms of the first bar's start. */
   readonly fromMs: number;
   /** Epoch ms the span ended. None while it is still open. */

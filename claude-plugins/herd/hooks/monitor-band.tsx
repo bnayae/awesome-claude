@@ -8,7 +8,7 @@ import { atom, read } from 'claude-code'
 import type { On } from 'claude-code'
 
 import { openInBrowser } from './browser'
-import { isFinished, TASK_STATES, type TaskState } from './lib/herd-view.js'
+import { GLYPH, isFinished, PALETTE, TASK_STATE_TONE, TASK_STATES, type TaskState, type Tone } from './lib/herd-view.js'
 
 const snapshotAtom = atom({ plugin: 'herd', key: 'snapshot' } as const, '')
 
@@ -112,14 +112,17 @@ const BAND_CELLS = 10
 
 export type BandCell = 'done' | 'running' | 'waiting' | 'failed' | 'skipped' | 'pending'
 
-const CELL_COLOR: Readonly<Record<BandCell, string>> = {
-  done: '#3fb950',
-  running: '#e3b341',
-  waiting: '#f0883e',
-  failed: '#f85149',
-  skipped: '#484f58',
-  pending: '#8b949e',
+/** A cell takes its task state's tone; a cell that waits for you is review (amber). */
+const CELL_TONE: Readonly<Record<BandCell, Tone>> = {
+  done: TASK_STATE_TONE.done,
+  running: TASK_STATE_TONE.running,
+  waiting: 'review',
+  failed: TASK_STATE_TONE.failed,
+  skipped: TASK_STATE_TONE.skipped,
+  pending: TASK_STATE_TONE.pending,
 }
+/** The terminal has no theme signal, so the band uses the dark palette. */
+const cellColor = (c: BandCell): string => PALETTE.dark[CELL_TONE[c]]
 /** Which state a cell shows when tasks share it: the higher rank wins. */
 const CELL_RANK: Readonly<Record<BandCell, number>> = { waiting: 6, failed: 5, running: 4, done: 3, skipped: 2, pending: 1 }
 
@@ -150,9 +153,9 @@ export function bandCells(tasks: readonly { state: TaskState }[], waiting: boole
   })
 }
 
-const TEAL = '#3fb9a0'
-const RUN = '#d97757'
-const AMBER = '#e2a03f'
+const OK = PALETTE.dark.ok
+const RUN = PALETTE.dark.run
+const REVIEW = PALETTE.dark.review
 
 export function registerMonitorBand(on: On): void {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -168,28 +171,28 @@ export function registerMonitorBand(on: On): void {
     const marked = cells?.includes('waiting') === true
     return (
       <Box flexDirection="row" gap={1} alignItems="flex-end">
-        <Text color={all ? TEAL : RUN}>◉</Text>
+        <Text color={all ? OK : RUN}>◉</Text>
         <Text bold>{m.total > 0 ? 'Task monitor' : 'Session monitor'}</Text>
         {cells !== null ? (
           <Box flexDirection="column">
             {marked ? (
               // One ▾ over each waiting cell. ▾ is one column wide, like a cell, so column i of this line is cell i.
               // An emoji (two columns, drawn larger) would cover the next cell and leave it unclear which task waits.
-              <Text color={CELL_COLOR.waiting}>{cells.map((c) => (c === 'waiting' ? '▾' : ' ')).join('').trimEnd()}</Text>
+              <Text color={cellColor('waiting')}>{cells.map((c) => (c === 'waiting' ? GLYPH.waitMark : ' ')).join('').trimEnd()}</Text>
             ) : null}
             <Box flexDirection="row">
-              {cells.map((c, i) => <Text key={String(i)} color={CELL_COLOR[c]}>■</Text>)}
+              {cells.map((c, i) => <Text key={String(i)} color={cellColor(c)}>{GLYPH.cell}</Text>)}
             </Box>
           </Box>
         ) : m.total > 0 ? (
           <Box flexDirection="row">
-            <Text color={all ? TEAL : RUN}>{'■'.repeat(fallbackFilled)}</Text>
-            <Text color={CELL_COLOR.pending}>{'■'.repeat(BAND_CELLS - fallbackFilled)}</Text>
+            <Text color={all ? OK : RUN}>{GLYPH.cell.repeat(fallbackFilled)}</Text>
+            <Text color={cellColor('pending')}>{GLYPH.cell.repeat(BAND_CELLS - fallbackFilled)}</Text>
           </Box>
         ) : null}
         {m.total > 0 ? <Text dimColor>{`${String(m.done)}/${String(m.total)} tasks`}</Text> : null}
         {m.total === 0 && m.step !== undefined ? <Text dimColor wrap="truncate-end">{m.step}</Text> : null}
-        {m.question !== undefined ? <Text color={AMBER} wrap="truncate-end">{`? waiting for you · ${m.question}`}</Text> : null}
+        {m.question !== undefined ? <Text color={REVIEW} wrap="truncate-end">{`? waiting for you · ${m.question}`}</Text> : null}
         <Button key="open-monitor" plain onPress={() => openInBrowser($, m.url)}>
           <Text>Open monitor ↗</Text>
         </Button>
