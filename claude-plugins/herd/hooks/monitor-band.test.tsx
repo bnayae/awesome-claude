@@ -339,7 +339,7 @@ test('a hand goes away once its task stops waiting; the last one takes the line 
   on('session.id', () => ({ value: 'me' }))
   let states = ['blocked', 'pending', 'blocked']
   let question: string | undefined = 'Ship it?'
-  on('state.get', (_: unknown, e: { key: string }) => stateFrom({ snapshot: snapshot({ taskList: states.map(row), ...(question === undefined ? {} : { question }) }, { me: PAGE }) })(_, e))
+  on('state.get', (...args: Parameters<ReturnType<typeof stateFrom>>) => stateFrom({ snapshot: snapshot({ taskList: states.map(row), ...(question === undefined ? {} : { question }) }, { me: PAGE }) })(...args))
   const render = async () => {
     const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
     const line = ((await ui.findAll({ type: 'Text', text: HAND_LINE })).filter((t) => t.props.size !== 'caption')).map((t) => t.text)
