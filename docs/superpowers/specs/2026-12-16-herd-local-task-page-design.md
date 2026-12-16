@@ -1,6 +1,6 @@
 # Herd: the claude.ai task page, served locally
 
-Status: approved by the owner (2026-12-16), with the content policy change and the embedded fonts.
+Status: built (2026-12-16). Approved by the owner, with the content policy change and the embedded fonts.
 
 ## Why
 
@@ -76,7 +76,7 @@ It keeps the socket to `ws://<host>/m/<sid>/ws` (retry every 1 s, as today) and 
 | `asks/current` | the open Herd ask, or the session's waiting question, or `{open:false}` (below) |
 | `meta/page` | `{ title: session name, subtitle: "<repo> · <place> · <state label>", summary?: session.task, activity?, groups? }` (the last two: section 3b) |
 
-Socket down for 10 s or more, or the session no longer tracked: the adapter calls the tasks `error` callback with `{code: "herd-offline"}`; the template then shows "Live updates stopped (herd-offline). Reload to reconnect." A restarted service has a new port, so a reload cannot help: the adapter also sets the subtitle to "Herd restarted or stopped. Open the monitor again from Herd." while offline. The adapter passes a document to its listener only when that document changed, so a push for another session never wipes a reply the user is typing. It keeps retrying and calls `next` again when the socket is back.
+Socket down for 10 s or more: the adapter calls the tasks `error` callback with `{code: "herd-offline"}`. A session the service no longer tracks gives `{code: "herd-untracked"}` instead. The template then shows "Live updates stopped (herd-offline). Reload to reconnect." A restarted service has a new port, so a reload cannot help: the adapter also sets the subtitle to "Herd restarted or stopped. Open the monitor again from Herd." while offline. The adapter passes a document to its listener only when that document changed, so a push for another session never wipes a reply the user is typing. It keeps retrying and calls `next` again when the socket is back.
 
 **Asks.** A Herd `AskSpec` becomes the template's ask document:
 

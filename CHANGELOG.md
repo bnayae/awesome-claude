@@ -1,5 +1,29 @@
 # Changelog
 
+## Herd 1.6.0 (extension) and Claude plugin 1.6.0
+
+New:
+- The Herd page is now the claude.ai task page, served by the local service (`monitor.html`) with embedded fonts. It shows the task list, groups, notes and the open question, and you can answer a question on it. Nothing leaves your machine.
+- Activity charts on the task page: task, group and session charts. Bar height is the number of tool calls. Every bar is 6 px wide.
+- New script `scripts/tasks.mjs`: any session can report tasks (id, title, group, status, note) without a native task tool. Every session learns this at SessionStart. After a service restart the service asks for the list again (the history file never stores typed text).
+- Every session card shows a summary line: the first lines of the newest prompt, then a Haiku summary when the prompt is long (`HERD_SUMMARY=off` skips Haiku).
+- Chart window: the session chart shows only the newest `maxBars x 5` minutes of work, and a bar is never longer than 5 minutes. The chart title names the charted time.
+- Band and `/herd` pane task cells are drawn as `■`, coloured by task state, and all cells have one size.
+- Takeover: a newer plugin or extension replaces an older running Herd service on its own. You no longer stop the old service by hand. The takeover never sends `/shutdown` to a port that does not answer like Herd. The SessionStart note is bounded by one 3 s deadline.
+- `PROTOCOL_VERSION` stays 3.
+
+Breaking:
+- The "Create claude.ai page" request is removed (the Herd page replaces it). The `x-herd-accepts` header is ignored. `/hook` always answers 204 and never `200 {"pageRequest":true}`. `report.mjs` prints no hook output. Callers must stop sending the header and stop reading a reply from `/hook`.
+- `@herd/model`: `requestPage`, `PAGE_REASK_MS`, `Agent.pageRequestedAt`, `claudePageRow` and `ClaudePageRow` are removed (the row is inlined where it was used). Remove every use. Old saved data that has `pageRequestedAt` still loads; the field is dropped.
+- `@herd/herd-service`: `HerdClient.requestPage` is removed. Classes that implement `HerdClient` must drop the method. The client message `page-request` is removed from `ClientMessage`; the service ignores it, so stop sending it and remove the case from exhaustive switches.
+- Page socket: the messages `page-request`, `open-page` and `set-chrome-profile` are gone. `PageClientMessage` is only `ask-answer`, and `parsePageClientMessage` returns `null` for the others. `PageHandlers.pageRequest`, `PageHandlers.openPage` and `PageHandlers.setChromeProfile` are removed. Callers must use only `message` and `askAnswer`. Chrome profile choice stays on the client socket (`open-page`, `set-chrome-profile` there are unchanged).
+- `@herd/model`: `stateBarText` is removed. Use `stateBarCells(s, cells)`, which returns `{ filled, empty }` (counts of cells), and draw the cells yourself.
+- `@herd/model`: `SessionSummary` has a new required field `chartMs` (the charted time in ms). Code that builds a `SessionSummary` by hand must set it. `sessionSummary` now charts at most the newest `maxBars x 5` minutes, and bars are never longer than 5 minutes, so charts of long sessions show less history.
+- `@herd/herd-service`: `ensureService` has a fifth parameter `ownVersion` (default `HERD_PLUGIN_VERSION`). It may now shut down an older running service. Callers that must keep an old service alive must not call it with a newer version.
+- The task page of the local service is now `monitor.html`, fed by a `db` adapter. The old lit page API of the private package `packages/webview-session-page` (the `SessionPage` element and `Connection` type) is gone. Use the `db` adapter and the template instead.
+- Sidebar: the "Create claude.ai page" row and the webview view message `page-request` are removed. The page link shows only when the session has a claude.ai link.
+- The running service is now replaced on update, so you do not need POST `/shutdown`. A service older than 1.6.0 does not do this: stop a 1.5.0 or older service once (POST `/shutdown`) so the 1.6.0 service starts.
+
 ## Herd 1.5.0 (extension) and Claude plugin 1.5.0
 
 - With two or more Chrome profiles, clicking `Task page on claude.ai ↗` asks `Open in which Chrome profile?`. `Remember my choice` saves a default. `✎ <profile name>` changes or clears it (`Clear default`). With zero or one profile it works as before.

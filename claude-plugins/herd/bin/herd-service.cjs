@@ -4779,7 +4779,7 @@ function listPlugins(exec, cwd) {
 
 // ../claude-cli/src/setup.ts
 var HERD_PLUGIN_ID = "herd@awesome-claude";
-var HERD_PLUGIN_VERSION = "1.5.0";
+var HERD_PLUGIN_VERSION = "1.6.0";
 var LEGACY_PLUGIN_ID = "fleet@fleet-local";
 function compareVersions(a, b) {
   const pa = a.split(".").map((p) => Number.parseInt(p, 10) || 0);
