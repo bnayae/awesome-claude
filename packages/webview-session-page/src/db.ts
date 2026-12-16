@@ -1,0 +1,197 @@
+// The `db` the claude.ai task page template reads, fed from Herd's page socket instead of claude.ai.
+import type { PageClientMessage, PageServerMessage } from '@herd/model';
+import { answerFor, askDoc, metaDoc, taskDocs, type AskDoc, type MetaDoc, type TaskDoc } from './documents.js';
+
+export type DbErrorCode = 'herd-offline' | 'herd-untracked' | 'no-ask' | 'bad-answer';
+
+/** The template shows `code` in its status lines. */
+export class DbError extends Error {
+  readonly code: DbErrorCode;
+
+  constructor(code: DbErrorCode) {
+    super(code);
+    this.name = 'DbError';
+    this.code = code;
+  }
+}
+
+/** A restarted service listens on a new port, so a reload cannot help. */
+export const OFFLINE_SUBTITLE = 'Herd restarted or stopped. Open the monitor again from Herd.';
+
+export interface DocSnapshot<T> {
+  readonly exists: boolean;
+  data(): T;
+}
+
+export interface QuerySnapshot<T> {
+  readonly docs: readonly { data(): T }[];
+}
+
+export type OnError = (error: DbError) => void;
+export type Unsubscribe = () => void;
+
+export interface DocRef<T> {
+  onSnapshot(next: (snapshot: DocSnapshot<T>) => void, error?: OnError): Unsubscribe;
+}
+
+/** What the template writes when the user answers. `answeredAt` is ignored: the service keeps its own time. */
+export interface AskUpdate {
+  readonly answer?: string;
+  readonly answeredAt?: string;
+}
+
+export interface AskRef extends DocRef<AskDoc> {
+  update(data: AskUpdate): Promise<void>;
+}
+
+export interface Query<T> {
+  onSnapshot(next: (snapshot: QuerySnapshot<T>) => void, error?: OnError): Unsubscribe;
+}
+
+export interface Collection<T> {
+  /** Docs always come in list order, which is the `order` field. */
+  orderBy(field: string): Query<T>;
+}
+
+/** A document or row this db does not hold. */
+export type NoDoc = Readonly<Record<string, never>>;
+
+export interface Db {
+  doc(path: 'asks/current'): AskRef;
+  doc(path: 'meta/page'): DocRef<MetaDoc>;
+  doc(path: string): DocRef<NoDoc>;
+  collection(name: 'tasks'): Collection<TaskDoc>;
+  collection(name: string): Collection<NoDoc>;
+}
+
+export interface Transport {
+  /** False when the message could not go out (the socket is not open). */
+  send(message: PageClientMessage): boolean;
+}
+
+export interface HerdDb {
+  readonly db: Db;
+  /** Takes one page message from the service. */
+  receive(message: PageServerMessage): void;
+  /** The socket has been down too long. */
+  offline(): void;
+}
+
+/** What the page sees as `window.claude`. */
+export interface ClaudeApi {
+  use(name: string): Promise<Db | undefined>;
+}
+
+declare global {
+  interface Window {
+    claude?: ClaudeApi;
+  }
+}
+
+export function claudeApi(db: Db): ClaudeApi {
+  return { use: (name) => Promise.resolve(name === 'db' ? db : undefined) };
+}
+
+interface Listener<S> {
+  readonly next: (snapshot: S) => void;
+  readonly error: OnError | undefined;
+}
+
+/** One document's listeners and its last value. `key` is the value as JSON, to see whether it changed. */
+class Channel<T, S> {
+  private readonly listeners = new Set<Listener<S>>();
+  private last: { readonly key: string; readonly value: T } | undefined;
+
+  constructor(private readonly snapshot: (value: T) => S) {}
+
+  get current(): T | undefined {
+    return this.last?.value;
+  }
+
+  /** Calls the listeners only when `value` differs from the last one. */
+  set(value: T): void {
+    const key = JSON.stringify(value);
+    if (this.last?.key === key) return;
+    this.last = { key, value };
+    for (const l of [...this.listeners]) l.next(this.snapshot(value));
+  }
+
+  /** Forgets the last value, so the next `set` reaches the listeners even when it is the same. */
+  fail(error: DbError): void {
+    this.last = undefined;
+    for (const l of [...this.listeners]) l.error?.(error);
+  }
+
+  add(listener: Listener<S>, failure: DbError | undefined): Unsubscribe {
+    this.listeners.add(listener);
+    if (failure !== undefined) listener.error?.(failure);
+    else if (this.last !== undefined) listener.next(this.snapshot(this.last.value));
+    return () => { this.listeners.delete(listener); };
+  }
+}
+
+const docSnapshot = <T>(value: T): DocSnapshot<T> => ({ exists: true, data: () => value });
+const querySnapshot = <T>(rows: readonly T[]): QuerySnapshot<T> => ({ docs: rows.map((row) => ({ data: () => row })) });
+const noDoc: DocRef<NoDoc> = { onSnapshot: (next) => { next({ exists: false, data: () => ({}) }); return () => undefined; } };
+const noCollection: Collection<NoDoc> = { orderBy: () => ({ onSnapshot: (next) => { next({ docs: [] }); return () => undefined; } }) };
+
+export function createDb(transport: Transport): HerdDb {
+  const tasks = new Channel<readonly TaskDoc[], QuerySnapshot<TaskDoc>>(querySnapshot);
+  const ask = new Channel<AskDoc, DocSnapshot<AskDoc>>(docSnapshot);
+  const meta = new Channel<MetaDoc, DocSnapshot<MetaDoc>>(docSnapshot);
+  let message: PageServerMessage | null = null;
+  /** Why the tasks listeners got an error; cleared by the next message with a session. */
+  let failure: DbError | undefined;
+
+  function fail(code: 'herd-offline' | 'herd-untracked'): void {
+    if (failure?.code === code) return;
+    failure = new DbError(code);
+    tasks.fail(failure);
+  }
+
+  function update(data: AskUpdate): Promise<void> {
+    const open = message?.ask ?? null;
+    if (open === null) return Promise.reject(new DbError('no-ask'));
+    const answer = data.answer === undefined ? null : answerFor(open.spec, data.answer);
+    if (answer === null) return Promise.reject(new DbError('bad-answer'));
+    if (!transport.send({ type: 'ask-answer', askId: open.id, answer })) return Promise.reject(new DbError('herd-offline'));
+    return Promise.resolve();
+  }
+
+  const askRef: AskRef = { onSnapshot: (next, error) => ask.add({ next, error }, undefined), update };
+  const metaRef: DocRef<MetaDoc> = { onSnapshot: (next, error) => meta.add({ next, error }, undefined) };
+  const tasksCollection: Collection<TaskDoc> = { orderBy: () => ({ onSnapshot: (next, error) => tasks.add({ next, error }, failure) }) };
+
+  function doc(path: 'asks/current'): AskRef;
+  function doc(path: 'meta/page'): DocRef<MetaDoc>;
+  function doc(path: string): DocRef<NoDoc>;
+  function doc(path: string): AskRef | DocRef<MetaDoc> | DocRef<NoDoc> {
+    if (path === 'asks/current') return askRef;
+    if (path === 'meta/page') return metaRef;
+    return noDoc;
+  }
+  function collection(name: 'tasks'): Collection<TaskDoc>;
+  function collection(name: string): Collection<NoDoc>;
+  function collection(name: string): Collection<TaskDoc> | Collection<NoDoc> {
+    return name === 'tasks' ? tasksCollection : noCollection;
+  }
+
+  return {
+    db: { doc, collection },
+    receive(next) {
+      message = next;
+      ask.set(askDoc(next));
+      meta.set(metaDoc(next));
+      if (next.session === null) {
+        fail('herd-untracked');
+        return;
+      }
+      failure = undefined;
+      tasks.set(taskDocs(next.session));
+    },
+    offline() {
+      fail('herd-offline');
+      meta.set({ ...(meta.current ?? { title: '' }), subtitle: OFFLINE_SUBTITLE });
+    },
+  };
+}

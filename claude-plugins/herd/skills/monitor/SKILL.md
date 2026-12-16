@@ -57,8 +57,8 @@ The page never changes after publish. All state lives in its `db`:
 | Path | Shape | Writer |
 |---|---|---|
 | `tasks/<id>` | `{id, title, group, status, note, order, updatedAt}` | Claude |
-| `asks/current` | `{open, question, detail, command, options[], answer, answeredAt}` | Claude; the page writes only `answer`, `answeredAt` |
-| `meta/page` | `{subtitle}` (optional) | Claude |
+| `asks/current` | `{open, question, detail, command, options[], answer, answeredAt}`; optional `reply: false` (no reply box), `replyLabel`, `link` (http or https), `answerOn` (`herd` or `chat`: read-only) | Claude; the page writes only `answer`, `answeredAt` |
+| `meta/page` | `{subtitle, title, summary}` (all optional; `title` sets the heading and tab title, `summary` shows under the header) | Claude |
 
 `status` is one of `pending`, `running`, `review`, `fixing`, `blocked`, `done`, `skipped`.
 `group` is the section heading. `order` is the sort key across all groups. `updatedAt` is ISO 8601.

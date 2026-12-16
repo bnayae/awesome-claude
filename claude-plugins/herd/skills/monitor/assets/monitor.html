@@ -30,6 +30,7 @@ body { background: var(--bg); color: var(--fg); font-family: var(--font-ui); fon
 header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
 h1 { margin: 0; font-size: 1.45rem; font-weight: 600; text-wrap: balance; }
 .sub { color: var(--muted); font-size: .9rem; }
+#summary { margin: 0; color: var(--muted); font-size: .92rem; white-space: pre-line; }
 .live { font-family: var(--font-mono); font-size: .78rem; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--wait); }
 .live.on .dot { background: var(--ok); }
@@ -51,7 +52,7 @@ td.note { color: var(--muted); font-size: .88rem; min-width: 0; }
 td.when { font-family: var(--font-mono); font-size: .78rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pill { display: inline-block; font-size: .75rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
 .s-done { color: var(--ok); } .s-running { color: var(--run); } .s-review { color: var(--review); }
-.s-fixing { color: var(--fix); } .s-blocked { color: var(--block); } .s-pending { color: var(--wait); } .s-skipped { color: var(--wait); }
+.s-fixing { color: var(--fix); } .s-blocked { color: var(--block); } .s-failed { color: var(--block); } .s-pending { color: var(--wait); } .s-skipped { color: var(--wait); }
 tr.current td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .summary-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .toggle { font: inherit; font-size: .82rem; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
@@ -69,6 +70,7 @@ tr.done-fold td { padding: 0; }
 @media (prefers-reduced-motion: reduce) { .pulse { animation: none } }
 .ask-q { font-size: 1.05rem; font-weight: 600; text-wrap: balance; }
 .ask-d { color: var(--muted); white-space: pre-wrap; font-size: .92rem; }
+.ask-link a { color: var(--accent); overflow-wrap: anywhere; }
 .ask-cmd { display: block; font-family: var(--font-mono); font-size: .82rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; overflow-x: auto; white-space: pre; }
 .ask-opts { display: flex; flex-wrap: wrap; gap: 8px; }
 .btn { font: inherit; font-size: .9rem; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); cursor: pointer; }
@@ -92,15 +94,17 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
     </div>
     <span class="live" id="live"><span class="dot"></span><span id="liveText">Connecting…</span></span>
   </header>
+  <p id="summary" hidden></p>
 
   <div class="ask" id="ask" hidden aria-live="assertive">
     <div class="ask-head"><span class="pulse"></span><span id="askHead">Waiting for you</span></div>
     <div class="ask-q" id="askQ"></div>
     <div class="ask-d" id="askD"></div>
+    <div class="ask-link" id="askLink" hidden></div>
     <code class="ask-cmd" id="askCmd" hidden></code>
     <div class="ask-opts" id="askOpts"></div>
     <div id="askReply">
-      <label for="askText" class="ask-status">Or write a reply</label>
+      <label for="askText" class="ask-status" id="askReplyLabel">Or write a reply</label>
       <textarea id="askText" placeholder="Your answer…"></textarea>
       <div class="ask-opts"><button class="btn secondary" id="askSend" type="button">Send reply</button></div>
     </div>
@@ -131,13 +135,14 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 <script>
 // Data contract (written by Claude through ArtifactData; this page only reads it, except `answer`):
 //   tasks/<id>   {id, title, group, status, note, order, updatedAt}
-//   asks/current {open, question, detail, command, options[], answerOn?, answer, answeredAt}
-//   answerOn "herd": Claude asked through Herd; the card is read-only and the page never writes `answer`.
-//   meta/page    {subtitle}   (optional; overrides the subtitle baked into the page)
-const ORDER = ["done", "review", "fixing", "running", "blocked", "pending", "skipped"];
-const LABEL = { done: "Done", review: "In review", fixing: "Fixing", running: "Running", blocked: "Blocked", pending: "Pending", skipped: "Skipped" };
-const VAR = { done: "--ok", review: "--review", fixing: "--fix", running: "--run", blocked: "--block", pending: "--wait", skipped: "--wait" };
-const BASE_TITLE = document.title;
+//   asks/current {open, question, detail, command, options[], reply?, replyLabel?, link?, answerOn?, answer, answeredAt}
+//   reply false hides the reply box; replyLabel replaces its label; link (http or https) shows under the detail.
+//   answerOn "herd" or "chat": the question is answered elsewhere; the card is read-only and the page never writes `answer`.
+//   meta/page    {subtitle, title?, summary?}   (optional; subtitle and title override the ones baked into the page)
+const ORDER = ["done", "review", "fixing", "running", "blocked", "failed", "pending", "skipped"];
+const LABEL = { done: "Done", review: "In review", fixing: "Fixing", running: "Running", blocked: "Blocked", failed: "Failed", pending: "Pending", skipped: "Skipped" };
+const VAR = { done: "--ok", review: "--review", fixing: "--fix", running: "--run", blocked: "--block", failed: "--block", pending: "--wait", skipped: "--wait" };
+let BASE_TITLE = document.title;
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function fmtTime(v) {
@@ -263,11 +268,11 @@ function setLive(on, text) {
   const ask = document.getElementById("ask");
   const askRef = db.doc("asks/current");
 
-  // An ask Claude opened through Herd is answered on the Herd page or in the chat; this page only shows it.
-  let onHerd = false;
+  // An ask Claude opened through Herd, or a question waiting in the chat, is answered there; this page only shows it.
+  let readOnly = false;
   async function answer(text) {
     const value = String(text || "").trim();
-    if (!value || onHerd) return;
+    if (!value || readOnly) return;
     document.querySelectorAll("#ask button").forEach(b => b.disabled = true);
     document.getElementById("askStatus").textContent = "Sending…";
     try {
@@ -287,17 +292,28 @@ function setLive(on, text) {
     askOpen = open;
     syncNeeds();
     if (!open) return;
-    onHerd = a.answerOn === "herd";
-    document.getElementById("askReply").hidden = onHerd;
-    const answered = !onHerd && typeof a.answer === "string" && a.answer.length > 0;
+    const onHerd = a.answerOn === "herd";
+    const inChat = a.answerOn === "chat";
+    readOnly = onHerd || inChat;
+    document.getElementById("askReply").hidden = readOnly || a.reply === false;
+    document.getElementById("askReplyLabel").textContent = typeof a.replyLabel === "string" && a.replyLabel ? a.replyLabel : "Or write a reply";
+    const answered = !readOnly && typeof a.answer === "string" && a.answer.length > 0;
     ask.classList.toggle("answered", answered);
     document.getElementById("askHead").textContent = answered ? "Answer sent. Claude picks it up at its next check" : "Waiting for you";
     document.getElementById("askQ").textContent = String(a.question || "");
     document.getElementById("askD").textContent = String(a.detail || "");
+    // Only web links: a javascript: or data: link never becomes an anchor.
+    const linkBox = document.getElementById("askLink"); linkBox.replaceChildren();
+    const link = typeof a.link === "string" && /^https?:\/\//i.test(a.link) ? a.link : "";
+    linkBox.hidden = !link;
+    if (link) {
+      const anchor = el("a", null, link); anchor.href = link; anchor.target = "_blank"; anchor.rel = "noopener noreferrer";
+      linkBox.appendChild(anchor);
+    }
     const cmd = document.getElementById("askCmd");
     cmd.hidden = !a.command; cmd.textContent = String(a.command || "");
     const opts = document.getElementById("askOpts"); opts.replaceChildren();
-    (onHerd ? [] : Array.isArray(a.options) ? a.options : []).forEach(o => {
+    (readOnly ? [] : Array.isArray(a.options) ? a.options : []).forEach(o => {
       const label = String(o && o.label || o);
       const b = el("button", "btn", label); b.type = "button"; b.disabled = answered;
       b.addEventListener("click", () => answer(label));
@@ -308,6 +324,7 @@ function setLive(on, text) {
     document.getElementById("askSend").disabled = answered;
     document.getElementById("askStatus").textContent = onHerd
       ? "Answer it on the Herd page (the band, /herd or VS Code), or in the chat."
+      : inChat ? "Answer it in the Claude chat."
       : answered ? "Your answer: " + a.answer : "";
     document.title = answered ? BASE_TITLE : "● Waiting for you · " + BASE_TITLE;
   }, () => {});
@@ -315,6 +332,16 @@ function setLive(on, text) {
   db.doc("meta/page").onSnapshot(snap => {
     const m = snap.exists ? (snap.data() || {}) : {};
     if (typeof m.subtitle === "string" && m.subtitle) document.getElementById("sub").textContent = m.subtitle;
+    if (typeof m.title === "string" && m.title && m.title !== BASE_TITLE) {
+      document.querySelector("h1").textContent = m.title;
+      // Keep the "● Waiting for you · " or "● Needs you · " mark in front of the old base.
+      const mark = document.title.endsWith(BASE_TITLE) ? document.title.slice(0, document.title.length - BASE_TITLE.length) : "";
+      BASE_TITLE = m.title;
+      document.title = mark + BASE_TITLE;
+    }
+    const summary = document.getElementById("summary");
+    const text = typeof m.summary === "string" ? m.summary.trim() : "";
+    summary.hidden = !text; summary.textContent = text;
   }, () => {});
 
   db.collection("tasks").orderBy("order").onSnapshot(snap => {

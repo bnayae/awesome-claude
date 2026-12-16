@@ -1,0 +1,190 @@
+import type { Ask, PageClientMessage, SessionTask } from '@herd/model';
+import { beforeEach, describe, expect, test } from 'vitest';
+import { createDb, OFFLINE_SUBTITLE, type DbError } from './db.js';
+import type { AskDoc, MetaDoc, TaskDoc } from './documents.js';
+import { agent, NOW, page } from './fixtures.js';
+
+const choiceAsk: Ask = { id: 'k1', spec: { kind: 'choice', question: 'Which DB?', options: ['A', 'B'] }, openedAt: NOW };
+
+function task(id: string, over: Partial<SessionTask> = {}): SessionTask {
+  return { id, state: 'pending', since: NOW, reviewRounds: 0, ...over };
+}
+const twoTasks = [task('1', { subject: 'Setup · Install deps', state: 'running' }), task('2', { subject: 'Setup · Build' })];
+
+let sent: PageClientMessage[];
+let sendOk: boolean;
+let herd: ReturnType<typeof createDb>;
+
+beforeEach(() => {
+  sent = [];
+  sendOk = true;
+  herd = createDb({ send: (m) => { if (sendOk) sent.push(m); return sendOk; } });
+});
+
+/** Collects what the tasks, ask and meta listeners get. */
+function listen() {
+  const tasks: TaskDoc[][] = [];
+  const taskErrors: DbError[] = [];
+  const asks: AskDoc[] = [];
+  const metas: MetaDoc[] = [];
+  herd.db.collection('tasks').orderBy('order').onSnapshot((s) => { tasks.push(s.docs.map((d) => d.data())); }, (e) => { taskErrors.push(e); });
+  herd.db.doc('asks/current').onSnapshot((s) => { asks.push(s.data()); });
+  herd.db.doc('meta/page').onSnapshot((s) => { metas.push(s.data()); });
+  return { tasks, taskErrors, asks, metas };
+}
+
+describe('snapshots', () => {
+  test('receive calls the tasks listener with docs in list order', () => {
+    const got = listen();
+    herd.receive(page({ session: agent({ taskList: twoTasks }) }));
+    expect(got.tasks).toHaveLength(1);
+    expect(got.tasks[0]?.map((t) => t.id)).toEqual(['1', '2']);
+    expect(got.tasks[0]?.[0]).toMatchObject({ title: 'Install deps', group: 'Setup', status: 'running', order: 0 });
+  });
+
+  test('a listener added later gets the current data at once', () => {
+    herd.receive(page({ session: agent({ taskList: twoTasks }), ask: choiceAsk }));
+    const got = listen();
+    expect(got.tasks).toHaveLength(1);
+    expect(got.asks).toEqual([{ open: true, question: 'Which DB?', options: [{ label: 'A' }, { label: 'B' }], reply: false }]);
+    expect(got.metas).toEqual([{ title: 'Fix login', subtitle: 'api · main · Running' }]);
+  });
+
+  test('no listener is called before the first message', () => {
+    const got = listen();
+    expect(got).toEqual({ tasks: [], taskErrors: [], asks: [], metas: [] });
+  });
+
+  test('a doc snapshot exists', () => {
+    herd.receive(page());
+    let exists = false;
+    herd.db.doc('meta/page').onSnapshot((s) => { exists = s.exists; });
+    expect(exists).toBe(true);
+  });
+
+  test('an unknown path never exists', () => {
+    herd.receive(page());
+    const seen: boolean[] = [];
+    herd.db.doc('other/doc').onSnapshot((s) => { seen.push(s.exists); });
+    expect(seen).toEqual([false]);
+  });
+
+  test('the returned function stops the listener', () => {
+    const seen: number[] = [];
+    const stop = herd.db.collection('tasks').orderBy('order').onSnapshot((s) => { seen.push(s.docs.length); });
+    stop();
+    herd.receive(page({ session: agent({ taskList: twoTasks }) }));
+    expect(seen).toEqual([]);
+  });
+});
+
+describe('only changed documents reach their listeners', () => {
+  test('same session data, new nowMs: no listener is called', () => {
+    herd.receive(page({ session: agent({ taskList: twoTasks }), ask: choiceAsk }));
+    const got = listen();
+    herd.receive(page({ session: agent({ taskList: twoTasks }), ask: choiceAsk, nowMs: NOW + 3_000 }));
+    expect(got.tasks).toHaveLength(1);
+    expect(got.asks).toHaveLength(1);
+    expect(got.metas).toHaveLength(1);
+  });
+
+  test('one task changes: only the tasks listener is called', () => {
+    herd.receive(page({ session: agent({ taskList: twoTasks }), ask: choiceAsk }));
+    const got = listen();
+    herd.receive(page({ session: agent({ taskList: [twoTasks[0] ?? task('1'), task('2', { subject: 'Setup · Build', state: 'done' })] }), ask: choiceAsk }));
+    expect(got.tasks).toHaveLength(2);
+    expect(got.tasks[1]?.[1]?.status).toBe('done');
+    expect(got.asks).toHaveLength(1);
+    expect(got.metas).toHaveLength(1);
+  });
+});
+
+describe('update', () => {
+  test('sends the answer for the open ask and resolves', async () => {
+    herd.receive(page({ ask: choiceAsk }));
+    await expect(herd.db.doc('asks/current').update({ answer: 'B' })).resolves.toBeUndefined();
+    expect(sent).toEqual([{ type: 'ask-answer', askId: 'k1', answer: { kind: 'choice', choice: 'B' } }]);
+  });
+
+  test('rejects with herd-offline when the message cannot be sent', async () => {
+    herd.receive(page({ ask: choiceAsk }));
+    sendOk = false;
+    await expect(herd.db.doc('asks/current').update({ answer: 'B' })).rejects.toMatchObject({ code: 'herd-offline' });
+  });
+
+  test('rejects with no-ask when no ask is open', async () => {
+    herd.receive(page());
+    await expect(herd.db.doc('asks/current').update({ answer: 'B' })).rejects.toMatchObject({ code: 'no-ask' });
+    expect(sent).toEqual([]);
+  });
+
+  test('rejects with no-ask for a waiting question with no ask', async () => {
+    herd.receive(page({ session: agent({ question: 'Allow?' }) }));
+    await expect(herd.db.doc('asks/current').update({ answer: 'yes' })).rejects.toMatchObject({ code: 'no-ask' });
+  });
+
+  test('rejects with bad-answer when the text does not answer the ask', async () => {
+    herd.receive(page({ ask: choiceAsk }));
+    await expect(herd.db.doc('asks/current').update({ answer: 'C' })).rejects.toMatchObject({ code: 'bad-answer' });
+    await expect(herd.db.doc('asks/current').update({})).rejects.toMatchObject({ code: 'bad-answer' });
+    expect(sent).toEqual([]);
+  });
+
+  test('the rejection is an Error', async () => {
+    herd.receive(page());
+    await expect(herd.db.doc('asks/current').update({ answer: 'B' })).rejects.toBeInstanceOf(Error);
+  });
+});
+
+describe('offline and untracked', () => {
+  test('offline calls the tasks error callback; a later receive calls next again', () => {
+    herd.receive(page({ session: agent({ taskList: twoTasks }) }));
+    const got = listen();
+    herd.offline();
+    expect(got.taskErrors).toMatchObject([{ code: 'herd-offline' }]);
+    herd.receive(page({ session: agent({ taskList: twoTasks }) }));
+    expect(got.tasks).toHaveLength(2);
+  });
+
+  test('a second offline in a row calls the error callback once', () => {
+    const got = listen();
+    herd.offline();
+    herd.offline();
+    expect(got.taskErrors).toHaveLength(1);
+  });
+
+  test('while offline the subtitle says so; the next receive restores it', () => {
+    herd.receive(page());
+    const got = listen();
+    herd.offline();
+    expect(got.metas.at(-1)?.subtitle).toBe(OFFLINE_SUBTITLE);
+    expect(OFFLINE_SUBTITLE).toBe('Herd restarted or stopped. Open the monitor again from Herd.');
+    herd.receive(page({ nowMs: NOW + 2_000 }));
+    expect(got.metas.at(-1)?.subtitle).toBe('api · main · Running');
+  });
+
+  test('offline does not call the ask listener', () => {
+    herd.receive(page({ ask: choiceAsk }));
+    const got = listen();
+    herd.offline();
+    herd.receive(page({ ask: choiceAsk }));
+    expect(got.asks).toHaveLength(1);
+  });
+
+  test('a listener added while offline gets the error at once', () => {
+    herd.offline();
+    const got = listen();
+    expect(got.taskErrors).toMatchObject([{ code: 'herd-offline' }]);
+  });
+
+  test('a message with no session calls the tasks error callback with herd-untracked', () => {
+    herd.receive(page({ ask: choiceAsk }));
+    const got = listen();
+    herd.receive(page({ session: null }));
+    herd.receive(page({ session: null, nowMs: NOW + 1_000 }));
+    expect(got.taskErrors).toMatchObject([{ code: 'herd-untracked' }]);
+    expect(got.asks.at(-1)).toEqual({ open: false });
+    herd.receive(page());
+    expect(got.tasks).toHaveLength(2);
+  });
+});

@@ -1,44 +1,43 @@
-// Page entry: document styles, the <session-page> element, and the WebSocket bridge to herd-service.
-import { SessionPage } from './page.js';
-import { DOCUMENT_STYLES } from './styles.js';
+// Page entry (classic script, loaded before the template's inline script): `window.claude.use("db")` fed by the Herd page socket.
+import { parsePageServerMessage } from '@herd/model';
+import { claudeApi, createDb } from './db.js';
 
 const RETRY_MS = 1_000;
 const LOST_AFTER_MS = 10_000;
 
-// A constructable stylesheet needs no inline <style>, so the CSP can forbid inline styles.
-const sheet = new CSSStyleSheet();
-sheet.replaceSync(DOCUMENT_STYLES);
-document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-
-const page = new SessionPage();
-document.body.append(page);
-
 let socket: WebSocket | null = null;
 let downSince: number | null = null;
 
-page.post = (message) => {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
-};
+const herd = createDb({
+  send(message) {
+    if (socket?.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify(message));
+    return true;
+  },
+});
+window.claude = claudeApi(herd.db);
+
+function onMessage(event: MessageEvent<unknown>): void {
+  if (typeof event.data !== 'string') return;
+  let json: unknown;
+  try {
+    json = JSON.parse(event.data);
+  } catch {
+    return; // Not JSON: nothing to show.
+  }
+  const message = parsePageServerMessage(json);
+  if (message !== null) herd.receive(message);
+}
 
 function connect(): void {
   const ws = new WebSocket(`ws://${location.host}${location.pathname}/ws`);
   socket = ws;
-  ws.addEventListener('open', () => {
-    downSince = null;
-    page.connection = 'live';
-  });
-  ws.addEventListener('message', (event: MessageEvent<unknown>) => {
-    if (typeof event.data !== 'string') return;
-    try {
-      page.receive(JSON.parse(event.data));
-    } catch {
-      // Not JSON: nothing to show.
-    }
-  });
+  ws.addEventListener('open', () => { downSince = null; });
+  ws.addEventListener('message', onMessage);
   ws.addEventListener('close', () => {
     const now = Date.now();
     downSince ??= now;
-    page.connection = now - downSince >= LOST_AFTER_MS ? 'lost' : 'retrying';
+    if (now - downSince >= LOST_AFTER_MS) herd.offline();
     setTimeout(connect, RETRY_MS);
   });
 }
