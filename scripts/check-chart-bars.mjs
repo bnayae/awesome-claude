@@ -51,6 +51,16 @@ function replaceOnce(text, search, value) {
   return text.replace(search, () => value);
 }
 
+/** `text` with `extra` right after the end of the template's one head `<style>` block; fails unless there is exactly one. */
+function afterHeadStyle(text, extra) {
+  const open = text.indexOf('<style>');
+  if (open === -1 || text.indexOf('<style>', open + 1) !== -1) fail('the template needs exactly one <style> block; the harness cannot be built');
+  const close = text.indexOf('</style>', open);
+  if (close === -1) fail('the template <style> block has no end; the harness cannot be built');
+  const end = close + '</style>'.length;
+  return `${text.slice(0, end)}${extra}${text.slice(end)}`;
+}
+
 /** Every occurrence of `search` replaced; fails when there is none. */
 function replaceEvery(text, search, value) {
   if (!text.includes(search)) fail(`the template has no ${search}; the harness cannot be built`);
@@ -224,7 +234,7 @@ try {
   /** The harness at a page width, with an extra harness-only rule. The served page has neither. */
   const harness = (name, width, extra = '') => {
     const file = path.join(work, `${name}.html`);
-    writeFileSync(file, replaceOnce(page, '</style>', `</style>\n<style>html { width: ${String(width)}px; } ${extra}</style>`));
+    writeFileSync(file, afterHeadStyle(page, `\n<style>html { width: ${String(width)}px; } ${extra}</style>`));
     return file;
   };
   const squeezeFile = harness('squeeze', SQUEEZE_WIDTH, `.meter-row { width: ${String(SQUEEZE_ROW)}px; }`);
@@ -247,6 +257,8 @@ try {
       continue;
     }
     checkRun(result, SQUEEZE_WIDTH, scale, where);
+    // The squeeze rule really narrowed the meter row: otherwise the cut check below proves nothing.
+    if (Math.abs(result.rowWidth - SQUEEZE_ROW) > EPS) problems.push(`${where}: the meter row is ${String(result.rowWidth)}px wide, not ${String(SQUEEZE_ROW)}px`);
     if (result.session !== null && !result.session.cut) problems.push(`${where}: the session chart was not cut, so the squeeze did not happen`);
   }
 } finally {

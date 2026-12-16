@@ -22,6 +22,9 @@ describe('herd-view.d.ts matches herd-view.js', () => {
   });
 
   test('declared literal glyphs are the run-time glyphs', () => {
-    expect(declarations).toContain(`readonly cell: '${runtime.GLYPH.cell}'; readonly waitMark: '${runtime.GLYPH.waitMark}'`);
+    // The GLYPH declaration's body, in any layout: one line or many, any key order.
+    const body = /export declare const GLYPH:\s*\{([^}]*)\}/.exec(declarations)?.[1] ?? '';
+    const declared = Object.fromEntries([...body.matchAll(/readonly\s+(\w+)\s*:\s*'([^']*)'/g)].map((m) => [m[1], m[2]]));
+    expect(declared).toEqual({ ...runtime.GLYPH });
   });
 });

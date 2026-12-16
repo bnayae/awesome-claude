@@ -47,8 +47,15 @@ function snapshotAgents(text: string): readonly Agent[] {
 
 const DETAILS_INDENT = 4
 const STATE_CELLS = 10
-/** Columns a head line keeps for its glyph, badge, name, now text and elapsed time; the chart gets the rest. */
-const HEAD_ROOM = 36
+/** A head line keeps the name up to this many columns, and at least this many for the step, before the chart. */
+const NAME_ROOM = 20
+const STEP_ROOM = 12
+/**
+ * Columns the chart may take on a head line: what is left after the state glyph, the badge, the name, the step's least
+ * room, the elapsed time and the gaps. On a narrow pane the chart gives way first, as in the sidebar.
+ */
+const chartRoom = (columns: number, r: ModRibbon): number =>
+  columns - (2 + 4 + Math.min(r.agent.name.length, NAME_ROOM) + 1 + STEP_ROOM + 1 + 1 + r.elapsed.length)
 
 /** Neighbouring bars of one tone, drawn as one Text. */
 function toneRuns(bars: readonly TerminalBar[]): readonly TerminalBar[] {
@@ -193,7 +200,7 @@ export function registerPane(on: On, options: PluginOptions): void {
      */
     const chart = (r: ModRibbon) => {
       const session = sessionOf(r)
-      const bars = session === undefined ? [] : terminalBars(sessionActivity(session, now), e.props.bodyColumns - HEAD_ROOM)
+      const bars = session === undefined ? [] : terminalBars(sessionActivity(session, now), chartRoom(e.props.bodyColumns, r))
       if (bars.length === 0) return null
       return (
         <Box flexDirection="row" flexShrink={0}>

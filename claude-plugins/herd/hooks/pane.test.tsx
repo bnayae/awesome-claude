@@ -84,6 +84,25 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     await ui.unmount()
   })
 
+  test(`${surface}: on a narrow pane the chart gives way first: the name and the step keep their room`, async ($, on) => {
+    const MIN = 60_000
+    const m0 = Math.floor(Date.now() / MIN) - 40
+    const detail = Array.from({ length: 40 }, (_, i) => ({ minute: m0 + i, kinds: { editing: 1 + (i % 3) }, agents: 0 }))
+    const name = 'Refactor the session card layout'
+    on('state.get', stateFrom({
+      connection: { status: 'ok' },
+      snapshot: snapshot([agent(name, { startedAt: m0 * MIN, timeline: { working: [[m0, m0 + 39]], waiting: [], detail } })]),
+    }))
+    const columns = 60
+    const ui = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: columns } })
+    const bars = (await ui.findAll({ type: 'Text', text: /^[▁▂▃▄▅▆▇█]+$/ })).map((t) => t.text ?? '').join('').length
+    const elapsed = (await ui.findAll({ type: 'Text', text: /^(<1m|\d+m|\d+h \d\dm)$/ })).map((t) => t.text ?? '')[0] ?? ''
+    expect(bars).toBeGreaterThan(0)
+    // Glyph, badge, the name (up to 20 columns), the step (at least 12), the bars and the elapsed time, with their gaps.
+    expect(2 + 4 + 20 + 1 + 12 + 1 + bars + 1 + elapsed.length).toBeLessThanOrEqual(columns)
+    await ui.unmount()
+  })
+
   test(`${surface}: a quiet row shows its step and the chart, not its quiet age`, async ($, on) => {
     const now = Date.now()
     on('state.get', stateFrom({
