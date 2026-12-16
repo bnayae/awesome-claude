@@ -53,6 +53,10 @@ describe('taskActivity', () => {
     for (const level of a?.bars ?? []) expect(Math.round(level * 100) / 100).toBe(level);
   });
 
+  it('a bar with any work is never 0', () => {
+    expect(taskActivity(task(), session([...calls(0, 0, 1), ...calls(1, 1, 300)]), at(1))?.bars).toEqual([0.01, 1]);
+  });
+
   it('one worked minute in a 1-minute span is one full bar', () => {
     expect(taskActivity(task(), session(calls(0, 0, 4)), at(0))?.bars).toEqual([1]);
   });

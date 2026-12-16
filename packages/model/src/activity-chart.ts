@@ -44,7 +44,8 @@ function levels(detail: readonly MinuteDetail[], [first, last]: MinuteRun, maxBa
   const most = Math.max(0, ...calls);
   if (most === 0) return undefined;
   return {
-    bars: calls.map((n) => Math.round((n / most) * 100) / 100),
+    // A bar with any work never reads 0: only a bar with no work is idle.
+    bars: calls.map((n) => (n === 0 ? 0 : Math.max(0.01, Math.round((n / most) * 100) / 100))),
     barMinutes: size,
     fromMs: start * MS_PER_MINUTE,
     ...(toMs === undefined ? {} : { toMs }),

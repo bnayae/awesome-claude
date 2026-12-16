@@ -1507,7 +1507,8 @@ function levels(detail, [first, last], maxBars, toMs) {
   const most = Math.max(0, ...calls);
   if (most === 0) return void 0;
   return {
-    bars: calls.map((n) => Math.round(n / most * 100) / 100),
+    // A bar with any work never reads 0: only a bar with no work is idle.
+    bars: calls.map((n) => n === 0 ? 0 : Math.max(0.01, Math.round(n / most * 100) / 100)),
     barMinutes: size,
     fromMs: start * MS_PER_MINUTE,
     ...toMs === void 0 ? {} : { toMs }
