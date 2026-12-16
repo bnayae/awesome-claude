@@ -80,19 +80,73 @@ describe('activity charts', () => {
     expect(meta.groups?.map((g) => g.name)).toEqual(['Setup', 'Tasks']);
     const names = new Set(taskDocs(charted, message.nowMs).map((t) => t.group));
     for (const g of meta.groups ?? []) expect(names.has(g.name)).toBe(true);
-    expect(meta.groups?.[1]?.activity.from).toBe(new Date(at(5)).toISOString());
+    expect(meta.groups?.[1]?.activity?.from).toBe(new Date(at(5)).toISOString());
   });
 
-  test('a session without a timeline has no activity and no groups keys', () => {
+  test('a session without a timeline has no charts: no activity key, groups carry only times', () => {
     const meta = metaDoc(page({ session: agent({ taskList: [task('1', { state: 'running', startedAt: NOW })] }) }));
     expect(meta).not.toHaveProperty('activity');
-    expect(meta).not.toHaveProperty('groups');
+    expect(meta.groups).toEqual([{ name: 'Tasks', startedAt: new Date(NOW).toISOString() }]);
+    expect(metaDoc(page({ session: agent({ taskList: [task('1')] }) }))).not.toHaveProperty('groups');
   });
 
   test('two messages in the same minute with no new work give equal documents', () => {
     const later = page({ session: charted, nowMs: at(9) + 50_000 });
     expect(metaDoc(later)).toEqual(metaDoc(message));
     expect(taskDocs(charted, later.nowMs)).toEqual(taskDocs(charted, message.nowMs));
+  });
+});
+
+describe('times', () => {
+  const at = (h: number, m: number): number => Date.UTC(2026, 11, 16, h, m);
+  const iso = (ms: number): string => new Date(ms).toISOString();
+  const minuteOf = (ms: number): number => Math.floor(ms / 60_000);
+  const work: MinuteDetail[] = [{ minute: minuteOf(at(11, 28)), kinds: { editing: 2 }, agents: 0 }];
+  const timed = (taskList: SessionTask[], detail: MinuteDetail[] = work) =>
+    agent({ startedAt: at(11, 0), timeline: { working: [], waiting: [], detail }, taskList });
+
+  test('a running task has startedAt and no endedAt; a done task has both; a pending task has neither', () => {
+    const docs = taskDocs(timed([
+      task('1', { state: 'running', startedAt: at(11, 27) }),
+      task('2', { state: 'done', startedAt: at(11, 27), endedAt: at(11, 40) }),
+      task('3'),
+    ]), at(11, 45));
+    expect(docs[0]?.startedAt).toBe(iso(at(11, 27)));
+    expect(docs[0]).not.toHaveProperty('endedAt');
+    expect(docs[1]).toMatchObject({ startedAt: iso(at(11, 27)), endedAt: iso(at(11, 40)) });
+    expect(docs[2]).not.toHaveProperty('startedAt');
+    expect(docs[2]).not.toHaveProperty('endedAt');
+  });
+
+  test('a group runs from its earliest task start to its latest task end', () => {
+    const meta = metaDoc(page({ session: timed([
+      task('1', { subject: 'G · a', state: 'done', startedAt: at(11, 27), endedAt: at(11, 40) }),
+      task('2', { subject: 'G · b', state: 'done', startedAt: at(11, 30), endedAt: at(11, 35) }),
+    ]), nowMs: at(11, 45) }));
+    expect(meta.groups).toEqual([expect.objectContaining({ name: 'G', startedAt: iso(at(11, 27)), endedAt: iso(at(11, 40)) })]);
+  });
+
+  test('a group with an open task has no endedAt', () => {
+    const meta = metaDoc(page({ session: timed([
+      task('1', { subject: 'G · a', state: 'done', startedAt: at(11, 27), endedAt: at(11, 40) }),
+      task('2', { subject: 'G · b', state: 'running', startedAt: at(11, 30) }),
+    ]), nowMs: at(11, 45) }));
+    expect(meta.groups?.[0]?.startedAt).toBe(iso(at(11, 27)));
+    expect(meta.groups?.[0]).not.toHaveProperty('endedAt');
+  });
+
+  test('a group of pending tasks has no entry; a started group without work has times and no chart', () => {
+    const meta = metaDoc(page({ session: timed([
+      task('1', { subject: 'Waiting · a' }),
+      task('2', { subject: 'Quiet · b', state: 'running', startedAt: at(11, 27) }),
+    ], []), nowMs: at(11, 45) }));
+    expect(meta.groups).toEqual([{ name: 'Quiet', startedAt: iso(at(11, 27)) }]);
+  });
+
+  test('two messages in the same minute give equal documents', () => {
+    const session = timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]);
+    expect(metaDoc(page({ session, nowMs: at(11, 45) + 50_000 }))).toEqual(metaDoc(page({ session, nowMs: at(11, 45) + 1_000 })));
+    expect(taskDocs(session, at(11, 45) + 50_000)).toEqual(taskDocs(session, at(11, 45) + 1_000));
   });
 });
 

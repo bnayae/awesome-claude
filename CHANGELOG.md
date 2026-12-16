@@ -6,6 +6,7 @@ New:
 - The Herd page is now the claude.ai task page, served by the local service (`monitor.html`) with embedded fonts. It shows the task list, groups, notes and the open question, and you can answer a question on it. Nothing leaves your machine.
 - Activity charts on the task page: task, group and session charts. Bar height is the number of tool calls.
 - Task page charts have thin bars of one width: 3 px with a 1 px gap. The page's session chart covers the whole session in up to 60 bars. A bar covers up to 30 minutes.
+- Task page times: each started task shows its start and end time (or `now`) under its chart. Each group heading shows its start, its end (or `now`) and its duration at the right.
 - New script `scripts/tasks.mjs`: any session can report tasks (id, title, group, status, note) without a native task tool. Every session learns this at SessionStart. After a service restart the service asks for the list again (the history file never stores typed text).
 - Every session card shows a summary line: the first lines of the newest prompt, then a Haiku summary when the prompt is long (`HERD_SUMMARY=off` skips Haiku).
 - Sidebar chart window: the session chart on a sidebar card shows at most the newest 4 hours (48 bars of 5 minutes). A bar is never longer than 5 minutes. The chart title names the charted time. The task page's session chart covers the whole session (see above).

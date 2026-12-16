@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import type { Ask, MinuteDetail, PageClientMessage, SessionTask } from '@herd/model';
-import { beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
 import { agent, NOW, page } from './fixtures.js';
@@ -237,7 +237,8 @@ describe('activity charts', () => {
     expect(document.querySelectorAll('.meter-row .act')).toHaveLength(1);
     expect(document.querySelector('#groups section h2 .act')).not.toBeNull();
     const cell = document.querySelector('#groups tbody tr')?.children[1];
-    expect(cell?.textContent).toBe('Build');
+    expect(cell?.firstChild?.textContent).toBe('Build');
+    expect(cell?.querySelector('.act-times span:last-child')?.textContent).toBe('now');
     const bars = [...(cell?.querySelectorAll('.act i') ?? [])].filter((i) => i instanceof HTMLElement);
     expect(bars.length).toBeGreaterThan(1);
     expect(new Set(bars.map((i) => i.style.height)).size).toBeGreaterThanOrEqual(2);
@@ -308,6 +309,64 @@ describe('activity charts', () => {
       for (const d of declarations) expect(body, selector).toContain(` ${d};`);
     }
   });
+
+  describe('times', () => {
+    /** ISO of a local time on Dec 16 2026 (or another day): the page shows the viewer's local time. */
+    const local = (h: number, m: number, day = 16): string => new Date(2026, 11, day, h, m).toISOString();
+    const timed = (over: Partial<LooseRow>): LooseRow => ({ ...row('1', [0.5, 1, 0.2]), ...over });
+    const times = (): string[] => [...document.querySelectorAll('#groups .act-times span')].map((e) => e.textContent);
+    const groupTime = (): Element | null => document.querySelector('#groups section h2 .gtime');
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(2026, 11, 16, 12, 32));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    test('a task shows its start at the left and its end at the right under its chart', async () => {
+      await loosePage([timed({ startedAt: local(11, 27), endedAt: local(11, 40) })]);
+      expect(times()).toEqual(['11:27', '11:40']);
+      const box = document.querySelector('#groups td .act-box');
+      expect(box?.firstElementChild?.classList.contains('act')).toBe(true);
+      expect(box?.lastElementChild?.classList.contains('act-times')).toBe(true);
+    });
+
+    test('an open task ends with now; a time from another day shows its date', async () => {
+      await loosePage([timed({ startedAt: local(23, 10, 15) })]);
+      expect(times()).toEqual(['Dec 15, 23:10', 'now']);
+    });
+
+    test('a task without a start shows no times', async () => {
+      await loosePage([timed({}), timed({ id: '2', startedAt: 'not a time' })]);
+      expect(document.querySelectorAll('.act-times')).toHaveLength(0);
+    });
+
+    test('an ended group shows start, end and duration at the right end of its heading', async () => {
+      await loosePage([timed({})], { groups: [{ name: 'Tasks', startedAt: local(11, 27), endedAt: local(11, 40) }] });
+      expect(groupTime()?.textContent).toBe('11:27 – 11:40 · 13m');
+      expect(groupTime()?.children).toHaveLength(0);
+      expect(document.querySelector('#groups section h2')?.lastElementChild).toBe(groupTime());
+      const style = /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+      expect(style.split('\n').find((line) => line.startsWith('section h2 .gtime {'))).toContain(' margin-left: auto;');
+    });
+
+    test('an open group counts to now', async () => {
+      await loosePage([timed({})], { groups: [{ name: 'Tasks', startedAt: local(11, 27) }] });
+      expect(groupTime()?.textContent).toBe('11:27 – now · 1h 05m');
+    });
+
+    test('a group from yesterday shows the date on both ends', async () => {
+      await loosePage([timed({})], { groups: [{ name: 'Tasks', startedAt: local(23, 10, 15), endedAt: local(0, 40) }] });
+      expect(groupTime()?.textContent).toBe('Dec 15, 23:10 – Dec 16, 00:40 · 1h 30m');
+    });
+
+    test('a group without times or with a bad start shows no time text', async () => {
+      await loosePage([timed({}), timed({ id: '2', group: 'Other' })], { groups: [{ name: 'Tasks' }, { name: 'Other', startedAt: 'soon' }] });
+      expect(document.querySelectorAll('.gtime')).toHaveLength(0);
+    });
+  });
 });
 
 interface LooseRow {
@@ -315,11 +374,15 @@ interface LooseRow {
   readonly title: string;
   readonly status: string;
   readonly order: number;
+  readonly group?: string;
   readonly activity: { readonly bars: string | readonly number[]; readonly barMinutes: number; readonly from: string };
+  readonly startedAt?: string;
+  readonly endedAt?: string;
 }
 
 interface LooseMeta {
   readonly activity?: { readonly bars: string | readonly number[]; readonly barMinutes?: number; readonly from?: string };
+  readonly groups?: readonly { readonly name: string; readonly startedAt?: string; readonly endedAt?: string }[];
 }
 
 describe('offline', () => {

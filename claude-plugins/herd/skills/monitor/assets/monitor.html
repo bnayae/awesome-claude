@@ -41,7 +41,7 @@ h1 { margin: 0; font-size: 1.45rem; font-weight: 600; text-wrap: balance; }
 .meter span { display: block; height: 100%; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .82rem; color: var(--muted); }
 .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
-section h2 { margin: 0 0 8px; font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+section h2 { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 8px; font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
 .tablewrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 table { width: 100%; border-collapse: collapse; min-width: 560px; }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -59,6 +59,7 @@ tr.current td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .toggle[aria-pressed="true"] { border-color: var(--ok); color: var(--ok); }
 .toggle:focus-visible, .done-fold button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 section h2 .gcount { font-weight: 500; letter-spacing: 0; text-transform: none; margin-left: 8px; font-variant-numeric: tabular-nums; }
+section h2 .gtime { margin-left: auto; padding-left: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; color: var(--muted); }
 tr.done-fold td { padding: 0; }
 .done-fold button { font: inherit; font-size: .88rem; width: 100%; text-align: left; padding: 10px 12px; border: 0; background: color-mix(in srgb, var(--ok) 7%, transparent); color: var(--ok); cursor: pointer; }
 .done-fold button:hover { background: color-mix(in srgb, var(--ok) 13%, transparent); }
@@ -94,6 +95,12 @@ td .act, h2 .act { margin-left: 10px; }
 .meter-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; }
 .meter-row .meter { flex: 1 1 auto; min-width: 40px; }
 .meter-row .act { flex: 0 1 auto; min-width: 0; max-width: min(240px, 60%); }
+/* A task's chart with its start time under the left end and its end time (or now) under the right end.
+   The times row takes the chart's width; when the chart is too narrow for both, the end time wraps to a second line. */
+.act-box { display: inline-flex; flex-direction: column; align-items: flex-start; max-width: 100%; margin-left: 10px; vertical-align: middle; }
+td .act-box .act { margin-left: 0; }
+.act-times { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 6px; width: min-content; min-width: 100%; font-family: var(--font-mono); font-size: .68rem; line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.act-times span:last-child { margin-left: auto; }
 </style>
 
 <div class="wrap">
@@ -150,7 +157,8 @@ td .act, h2 .act { margin-left: 10px; }
 //   answerOn "herd" or "chat": the question is answered elsewhere; the card is read-only and the page never writes `answer`.
 //   meta/page    {subtitle, title?, summary?}   (optional; subtitle and title override the ones baked into the page)
 //   Charts, all optional (Herd fills them on the local page): tasks/<id>.activity, meta/page.activity (the session),
-//   meta/page.groups [{name, activity}] (name = the tasks' group). activity {bars: 0..1 per bar, oldest first, barMinutes, from, to?}.
+//   meta/page.groups [{name, activity?, startedAt?, endedAt?}] (name = the tasks' group). activity {bars: 0..1 per bar, oldest first, barMinutes, from, to?}.
+//   Times, all optional (ISO): tasks/<id>.startedAt/endedAt show under the task's chart; a group's show at the right of its heading.
 const ORDER = ["done", "review", "fixing", "running", "blocked", "failed", "pending", "skipped"];
 const LABEL = { done: "Done", review: "In review", fixing: "Fixing", running: "Running", blocked: "Blocked", failed: "Failed", pending: "Pending", skipped: "Skipped" };
 const VAR = { done: "--ok", review: "--review", fixing: "--fix", running: "--run", blocked: "--block", failed: "--block", pending: "--wait", skipped: "--wait" };
@@ -174,6 +182,28 @@ function chart(a) {
     box.appendChild(bar);
   });
   return box;
+}
+// Times in the viewer's local time, 24-hour: "11:27", or "Dec 15, 23:10" with the date. Built by hand, so every viewer sees one form.
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const pad2 = n => String(n).padStart(2, "0");
+function toDate(v) { if (typeof v !== "string") return null; const d = new Date(v); return isNaN(d) ? null : d; }
+const isToday = d => d.toDateString() === new Date().toDateString();
+const clock = (d, withDate) => (withDate ? `${MONTHS[d.getMonth()]} ${d.getDate()}, ` : "") + `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+function duration(ms) { const m = Math.max(0, Math.floor(ms / 60000)); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${pad2(m % 60)}m`; }
+// Under a task's chart: the start at the left, the end (or "now") at the right. None without a valid start.
+function taskTimes(t) {
+  const start = toDate(t.startedAt); if (!start) return null;
+  const end = toDate(t.endedAt);
+  const row = el("span", "act-times");
+  row.append(el("span", null, clock(start, !isToday(start))), el("span", null, end ? clock(end, !isToday(end)) : "now"));
+  return row;
+}
+// At the right of a group heading: "11:27 – 11:40 · 13m", or "11:27 – now · 1h 05m" while open. Another day: dates on both ends.
+function groupTime(g) {
+  const start = toDate(g && g.startedAt); if (!start) return null;
+  const end = toDate(g.endedAt);
+  const withDate = !isToday(start) || (end !== null && !isToday(end));
+  return el("span", "gtime", `${clock(start, withDate)} – ${end ? clock(end, withDate) : "now"} · ${duration((end || new Date()) - start)}`);
 }
 function fmtTime(v) {
   if (typeof v !== "string") return "";
@@ -201,7 +231,7 @@ function syncNeeds() {
 }
 const expandedGroups = new Set(); // groups whose done rows the viewer opened while collapse is on
 let lastRows = [];
-let groupCharts = new Map(); // group name -> activity, from meta/page.groups
+let groupInfo = new Map(); // group name -> {activity?, startedAt?, endedAt?}, from meta/page.groups
 let sessionChart = null; // the drawn session chart, at the right end of the meter row
 
 function syncToggle() {
@@ -224,7 +254,7 @@ function render(rows) {
   const tasks = rows.map(r => ({
     id: String(r.id ?? ""), title: String(r.title ?? ""), group: String(r.group ?? r.plan ?? "Tasks"),
     status: ORDER.includes(r.status) ? r.status : "pending", note: String(r.note ?? ""),
-    order: Number(r.order) || 0, updatedAt: r.updatedAt, activity: r.activity
+    order: Number(r.order) || 0, updatedAt: r.updatedAt, activity: r.activity, startedAt: r.startedAt, endedAt: r.endedAt
   })).sort((a, b) => a.order - b.order);
   blocked = tasks.filter(t => t.status === "blocked");
   syncNeeds();
@@ -255,7 +285,9 @@ function render(rows) {
     const doneList = list.filter(t => t.status === "done");
     const h2 = el("h2", null, group);
     h2.appendChild(el("span", "gcount", `${doneList.length} of ${list.length} done`));
-    const gChart = chart(groupCharts.get(group)); if (gChart) h2.appendChild(gChart);
+    const info = groupInfo.get(group);
+    const gChart = chart(info && info.activity); if (gChart) h2.appendChild(gChart);
+    const gTime = groupTime(info); if (gTime) h2.appendChild(gTime);
     const sec = el("section"); sec.appendChild(h2);
     const wrap = el("div", "tablewrap"); const table = el("table");
     const head = el("tr"); ["Task", "What", "Status", "Note", "Updated"].forEach(h => head.appendChild(el("th", null, h)));
@@ -280,7 +312,9 @@ function render(rows) {
       const tr = el("tr"); if (current && t.id === current.id) tr.className = "current";
       tr.appendChild(el("td", "id", t.id));
       const what = el("td", null, t.title);
-      const tChart = chart(t.activity); if (tChart) what.appendChild(tChart);
+      const tChart = chart(t.activity); const tTimes = taskTimes(t);
+      if (tTimes) { const box = el("span", "act-box"); if (tChart) box.appendChild(tChart); box.appendChild(tTimes); what.appendChild(box); }
+      else if (tChart) what.appendChild(tChart);
       tr.appendChild(what);
       const st = el("td"); st.appendChild(el("span", "pill s-" + t.status, LABEL[t.status])); tr.appendChild(st);
       tr.appendChild(el("td", "note", t.note));
@@ -381,7 +415,7 @@ function setLive(on, text) {
     if (sessionChart) sessionChart.remove();
     sessionChart = chart(m.activity);
     if (sessionChart) document.getElementById("meter").after(sessionChart);
-    groupCharts = new Map((Array.isArray(m.groups) ? m.groups : []).filter(g => g && typeof g.name === "string").map(g => [g.name, g.activity]));
+    groupInfo = new Map((Array.isArray(m.groups) ? m.groups : []).filter(g => g && typeof g.name === "string").map(g => [g.name, g]));
     render(lastRows);
   }, () => {});
 

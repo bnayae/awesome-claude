@@ -23,6 +23,21 @@ export interface TaskDoc {
   readonly updatedAt: string;
   /** None for a task that never started or a span without work. */
   readonly activity?: ActivityDoc;
+  /** ISO time the task started. None for a task that never started. */
+  readonly startedAt?: string;
+  /** ISO time a started task ended. None while it is open. */
+  readonly endedAt?: string;
+}
+
+/** One `meta/page.groups[]` entry: a group with a started task. */
+export interface GroupDoc {
+  /** The `group` of the group's task documents. */
+  readonly name: string;
+  readonly activity?: ActivityDoc;
+  /** ISO time of the earliest task start in the group. */
+  readonly startedAt?: string;
+  /** ISO time of the latest task end, only when every started task in the group has ended. */
+  readonly endedAt?: string;
 }
 
 export interface AskOption {
@@ -52,8 +67,8 @@ export interface MetaDoc {
   readonly summary?: string;
   /** The session's chart: the whole session, at most 60 bars. */
   readonly activity?: ActivityDoc;
-  /** One chart per group that has one. `name` is the `group` of the group's task documents. */
-  readonly groups?: readonly { readonly name: string; readonly activity: ActivityDoc }[];
+  /** One entry per group that has a started task or a chart. */
+  readonly groups?: readonly GroupDoc[];
 }
 
 const STATE_LABEL: Readonly<Record<AgentState, string>> = {
@@ -87,17 +102,38 @@ export function taskDocs(session: Agent | null, nowMs: number): TaskDoc[] {
     return {
       id: t.id, title, group: groupOf(t), status: t.state, note: t.note ?? '', order, updatedAt: new Date(t.since).toISOString(),
       ...activityDoc(taskActivity(t, session, nowMs)),
+      ...taskTimes(t),
     };
   });
 }
 
-/** One chart per group, in order of first appearance, for the groups that have one. */
-function groupCharts(session: Agent, nowMs: number): { name: string; activity: ActivityDoc }[] {
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+/** A started task's start, and its end once it ended. Nothing for a task that never started. */
+function taskTimes(t: SessionTask): { startedAt?: string; endedAt?: string } {
+  if (t.startedAt === undefined) return {};
+  return { startedAt: iso(t.startedAt), ...(t.endedAt === undefined ? {} : { endedAt: iso(t.endedAt) }) };
+}
+
+/** The earliest start of the started tasks, and their latest end once every one of them ended. */
+function groupTimes(tasks: readonly SessionTask[]): { startedAt?: string; endedAt?: string } {
+  const started = tasks.flatMap((t) => (t.startedAt === undefined ? [] : [{ start: t.startedAt, end: t.endedAt }]));
+  if (started.length === 0) return {};
+  const ends = started.flatMap(({ end }) => (end === undefined ? [] : [end]));
+  return {
+    startedAt: iso(Math.min(...started.map(({ start }) => start))),
+    ...(ends.length === started.length ? { endedAt: iso(Math.max(...ends)) } : {}),
+  };
+}
+
+/** One entry per group, in order of first appearance, for the groups with a started task or a chart. */
+function groupDocs(session: Agent, nowMs: number): GroupDoc[] {
   const byName = new Map<string, SessionTask[]>();
   for (const t of session.taskList ?? []) byName.set(groupOf(t), [...(byName.get(groupOf(t)) ?? []), t]);
   return [...byName].flatMap(([name, tasks]) => {
     const chart = activityDoc(groupActivity(tasks, session, nowMs));
-    return 'activity' in chart ? [{ name, activity: chart.activity }] : [];
+    const times = groupTimes(tasks);
+    return 'activity' in chart || times.startedAt !== undefined ? [{ name, ...chart, ...times }] : [];
   });
 }
 
@@ -126,7 +162,7 @@ export function metaDoc(message: PageServerMessage): MetaDoc {
   if (session === null) return { title: '', subtitle: 'This session is no longer tracked.' };
   const state = deriveState(session, message.nowMs, undefined, message.live);
   const subtitle = `${session.repo.name} · ${session.place.name} · ${STATE_LABEL[state]}`;
-  const groups = groupCharts(session, message.nowMs);
+  const groups = groupDocs(session, message.nowMs);
   return {
     title: session.name,
     subtitle,
