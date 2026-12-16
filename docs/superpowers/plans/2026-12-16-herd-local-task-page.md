@@ -384,3 +384,23 @@ Added on 2026-12-16 at the owner's request. Spec: section 3b and goal 9.
 - [ ] **Step 6: Implement the documents and the template.** Template: one function builds a chart element (`<span class="act" role="img">` with one `<i>` per bar); heights with `el.style.height` (a level above 0 draws at least 15% high; level 0 gets the class `idle`); `title` and `aria-label` read like `11:00 – now · 1 bar = 2 min`. The `meta/page` listener keeps the session chart and the group charts and draws the rows again. Styles go in the template's one `<style>` block: every bar is 6 px wide with a 1 px gap in all three places (`.act { display: inline-flex; align-items: flex-end; justify-content: flex-end; gap: 1px; overflow: hidden; max-width: 100% }`, `.act i { flex: none; width: 6px }`), so a chart's width follows its bar count and the oldest bars are cut off when space is short. Add the optional fields to the two data contract rows of `SKILL.md` with the words "Herd fills it on the local page".
 - [ ] **Step 7: Run** the tests of step 4 plus `pnpm vitest run claude-plugins/herd-tests packages/herd-service`, then `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm check:mod`. Expected: PASS, and `git status` shows the regenerated bundle only.
 - [ ] **Step 8: Commit** `feat(herd-page): activity charts on the task page`.
+
+### Task 14: Band and pane: task cells of one size
+
+Added on 2026-12-16 at the owner's request. The terminal font draws `▰` and `▱` at different sizes and heights, so the Claude Code band's task cells and the `/herd` pane's progress bar do not form one even line.
+
+**Files:**
+- Modify: `claude-plugins/herd/hooks/monitor-band.tsx` (`bar()`, the cell row), `claude-plugins/herd/hooks/pane.tsx` (the progress row), `packages/model/src/summary.ts` (`stateBarText`), `claude-plugins/herd/README.md` (the band example line), `claude-plugins/herd/hooks/lib/herd-view.d.ts` if the export changes
+- Test: `claude-plugins/herd/hooks/monitor-band.test.tsx`, `claude-plugins/herd/hooks/pane.test.tsx`, `packages/model/src/summary.test.ts`
+
+**Rule:** every cell is the same character, `■` (U+25A0). Only the colour shows the state. No `▰` or `▱` stays in source, tests or the README.
+
+- [ ] **Step 1: Write failing tests.**
+  - Band cells: the row's cell texts are all `■`; the colours stay as today (`done` `#3fb950`, `running` `#e3b341`, `waiting` `#f0883e`, `failed` `#f85149`, `skipped` `#484f58`, `pending` `#8b949e`); the `✋` mark still sits over the first waiting cell.
+  - Band fallback (no task states): 10 cells of `■`, the done share in the current colour (`TEAL` when all done, else `RUN`) and the rest in `#8b949e`.
+  - Pane: the progress row shows `■■■■■■■■■■ 5/10` for 5 of 10 done (filled part green `#3fb950`, rest grey `#8b949e`), followed by the activity text as today.
+  - Model: `stateBarText` is replaced by `stateBarCells(s, cells): { filled: number; empty: number }` (`{5, 5}` for 5 of 10 in 10 cells; `{0, 4}` for 0 of 0 in 4).
+- [ ] **Step 2: Run** `pnpm vitest run packages/model claude-plugins/herd`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Draw the filled and empty parts as sibling `<Text>` elements in one row, each with its colour. Remove `stateBarText` and `bar()` if nothing else uses them.
+- [ ] **Step 4: Run** the tests, `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm check:mod`. Expected: PASS; commit the regenerated `herd-view.js`.
+- [ ] **Step 5: Commit** `fix(herd): band and pane task cells share one size`.
