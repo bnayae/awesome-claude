@@ -146,7 +146,7 @@ for (const [label, agent, pages] of NO_ROW) {
 }
 
 const row = (state: string, i: number) => ({ id: String(i), state, since: 1, reviewRounds: 0 })
-const SIX = ['done', 'done', 'running', 'blocked', 'failed', 'pending']
+const SIX: readonly TaskState[] = ['done', 'done', 'running', 'blocked', 'failed', 'pending']
 
 test('browserCommand: the opener of each platform', () => {
   expect(browserCommand('darwin', 'http://x')).toEqual(['open', 'http://x'])
@@ -186,7 +186,7 @@ test('the opener failing shows a toast with the reason', async ($, on) => {
 const cell = (state: TaskState, waiting = false) => ({ state, waiting })
 
 test('bandCells: one cell per task, each in its own state; nothing waits without an open question or ask', () => {
-  expect(bandCells(SIX.map((state) => ({ state: state as TaskState })), false)).toEqual(SIX.map((state) => cell(state as TaskState)))
+  expect(bandCells(SIX.map((state) => ({ state })), false)).toEqual(SIX.map((state) => cell(state)))
   expect(bandCells([{ state: 'review' }, { state: 'fixing' }, { state: 'skipped' }], false)).toEqual([cell('review'), cell('fixing'), cell('skipped')])
 })
 

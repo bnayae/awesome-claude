@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, PALETTE, TASK_STATE_TONE } from './lib/herd-view.js'
+import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, PALETTE, TASK_STATE_TONE, type TaskState } from './lib/herd-view.js'
 
 const PANE = {
   plugin: 'herd',
@@ -178,7 +178,8 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     }))
     const ui = await $.ui.mount({ ...PANE, surface })
     const cells = await ui.findAll({ type: 'Text', text: GLYPH.cell })
-    expect(cells.map((t) => t.props.color)).toEqual(['done', 'running', 'blocked', 'pending'].map((st) => PALETTE.dark[TASK_STATE_TONE[st as 'done']]))
+    const states: readonly TaskState[] = ['done', 'running', 'blocked', 'pending']
+    expect(cells.map((t) => t.props.color)).toEqual(states.map((st) => PALETTE.dark[TASK_STATE_TONE[st]]))
     expect(cells.map((t) => t.props.mono)).toEqual([true, true, true, true])
     // The terminal draws one hand, over the first waiting task; other surfaces one over each.
     const hands = (await ui.findAll({ type: 'Text', text: GLYPH.waitMark })).filter((t) => t.text === GLYPH.waitMark)
