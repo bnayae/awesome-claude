@@ -1,4 +1,6 @@
 // Entry of the bundled herd service: `node herd-service.cjs [--fake]`.
+import { mkdirSync, realpathSync } from 'node:fs';
+import path from 'node:path';
 import { execFileRunner, type Exec } from '@herd/claude-cli';
 import { gitRunner } from '@herd/git';
 import sessionPageScript from 'session-page-bundle';
@@ -6,6 +8,7 @@ import { herdHome } from './discovery.js';
 import { startFakeSource } from './fake-source.js';
 import { prepareHome } from './legacy-home.js';
 import { startServer } from './server.js';
+import { claudeSummarizer } from './summarizer.js';
 
 function isAlive(pid: number): boolean {
   try {
@@ -27,6 +30,10 @@ async function main(): Promise<void> {
   await prepareHome({ home, alive: isAlive, log });
   const claude = process.env['HERD_CLAUDE'] ?? 'claude';
   const exec: Exec = (_file, args) => execFileRunner(claude, args);
+  // The summary helper runs here, so the service can tell its row and hook events from real sessions.
+  const helperCwd = path.join(home, 'helper');
+  mkdirSync(helperCwd, { recursive: true });
+  const helperReal = realpathSync(helperCwd);
   const fake = process.argv.includes('--fake');
   const server = await startServer({
     home,
@@ -36,6 +43,8 @@ async function main(): Promise<void> {
     // HERD_IDLE_STOP_MS: tests set a few seconds, so services from a test run do not linger.
     idleStopMs: fake ? Number.POSITIVE_INFINITY : Number(process.env['HERD_IDLE_STOP_MS'] ?? '') || 10 * 60_000,
     permissionWaitMs: Number(process.env['HERD_PERMISSION_WAIT_MS'] ?? 120_000),
+    helperCwd: helperReal,
+    ...(process.env['HERD_SUMMARY'] === 'off' ? {} : { summarize: claudeSummarizer(claude, helperReal) }),
     pageAsset: () => sessionPageScript,
     log,
     onIdleStop: () => process.exit(0),

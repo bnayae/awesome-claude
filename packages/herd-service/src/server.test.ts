@@ -5,12 +5,13 @@ import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Exec } from '@herd/claude-cli';
-import { isRecord, parseOpenPageResult, parsePageServerMessage, type HerdState, type OpenPageResult, type PageServerMessage } from '@herd/model';
+import { isRecord, parseOpenPageResult, parsePageServerMessage, type HerdState, type HookEvent, type OpenPageResult, type PageServerMessage } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { parseClientMessage, parseServerMessage, PROTOCOL_VERSION, type ClientRole, type ServerMessage } from './protocol.js';
 import { startServer, type ChromeEnv, type RunningServer } from './server.js';
+import type { Summarize } from './summarizer.js';
 import { loadSettings, saveSettings, SETTINGS_VERSION } from './settings-store.js';
 import { rawText } from './ws-text.js';
 
@@ -1441,5 +1442,140 @@ describe('page request delivery (hook)', () => {
     client.requestPage('ghost');
     await hook(info, { ...prompt, session_id: 'ghost', hook_event_name: 'SessionStart' });
     expect((await hook(info, { ...prompt, session_id: 'ghost' })).status).toBe(204);
+  });
+});
+
+describe('prompt summary', () => {
+  const LONG = 'one\ntwo\nthree\nfour';
+  const hookEvent = (sessionId: string, prompt: string, extra: Partial<HookEvent> = {}): HookEvent => ({ event: 'UserPromptSubmit', sessionId, cwd: '/r/api', prompt, ...extra }) as HookEvent;
+  /** The first snapshot a new view client gets. */
+  async function snapshot(info: ServiceInfo): Promise<HerdState> {
+    const { message } = waitFor(info, 'view', (m) => m.type === 'snapshot');
+    return stateOf(await message);
+  }
+  const taskOf = (s: HerdState, id: string): string | undefined => [...Object.values(s.agents), ...s.history].find((a) => a.id === id)?.task;
+  const later = (ms = 60): Promise<void> => new Promise((done) => setTimeout(done, ms));
+  /** A fake summarize whose calls resolve when the test says so. */
+  function deferred(): { summarize: Summarize; prompts: string[]; settle: (i: number, value: string | Error) => void; fail: (i: number) => void } {
+    const prompts: string[] = [];
+    const waiting: { resolve: (v: string | Error) => void; reject: (e: Error) => void }[] = [];
+    return {
+      prompts,
+      summarize: (prompt) => new Promise((resolve, reject) => {
+        prompts.push(prompt);
+        waiting.push({ resolve, reject });
+      }),
+      settle: (i, value) => { waiting[i]?.resolve(value); },
+      fail: (i) => { waiting[i]?.reject(new Error('boom')); },
+    };
+  }
+
+  test('a cut prompt is summarized once and the summary replaces the excerpt', async () => {
+    const fake = deferred();
+    const info = await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', LONG));
+    expect(fake.prompts).toEqual([LONG]);
+    expect(taskOf(await snapshot(info), 's1')).toBe('one\ntwo\nthree\n...');
+    fake.settle(0, 'Fix login bug');
+    await later();
+    expect(taskOf(await snapshot(info), 's1')).toBe('Fix login bug');
+  });
+
+  test('a short prompt is not summarized', async () => {
+    const fake = deferred();
+    await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', 'fix it'));
+    expect(fake.prompts).toEqual([]);
+  });
+
+  test('a subagent prompt is not summarized', async () => {
+    const fake = deferred();
+    await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', 'go'));
+    server?.emit(hookEvent('s1', LONG, { agentId: 'a1' }));
+    expect(fake.prompts).toEqual([]);
+  });
+
+  test('an older summary never replaces a newer prompt', async () => {
+    const fake = deferred();
+    const info = await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', LONG));
+    server?.emit(hookEvent('s1', 'short second'));
+    fake.settle(0, 'Old summary');
+    await later();
+    expect(taskOf(await snapshot(info), 's1')).toBe('short second');
+  });
+
+  test('an older summary never replaces the newer summary', async () => {
+    const fake = deferred();
+    const info = await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', LONG));
+    server?.emit(hookEvent('s1', `${LONG}\nfive`));
+    fake.settle(1, 'New summary');
+    await later();
+    fake.settle(0, 'Old summary');
+    await later();
+    expect(taskOf(await snapshot(info), 's1')).toBe('New summary');
+  });
+
+  test('a session that ended before the summary came gets it in history', async () => {
+    const fake = deferred();
+    const info = await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', LONG));
+    server?.emit({ event: 'Stop', sessionId: 's1', cwd: '/r/api' });
+    expect(taskOf(await snapshot(info), 's1')).toBe('one\ntwo\nthree\n...');
+    fake.settle(0, 'Fix login bug');
+    await later();
+    const state = await snapshot(info);
+    expect(state.agents['s1']).toBeUndefined();
+    expect(taskOf(state, 's1')).toBe('Fix login bug');
+  });
+
+  test('an Error result keeps the excerpt', async () => {
+    const fake = deferred();
+    const info = await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', LONG));
+    fake.settle(0, new Error('no claude'));
+    await later();
+    expect(taskOf(await snapshot(info), 's1')).toBe('one\ntwo\nthree\n...');
+  });
+
+  test('a rejection keeps the excerpt and the service runs on', async () => {
+    const fake = deferred();
+    const info = await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', LONG));
+    fake.fail(0);
+    await later();
+    expect(taskOf(await snapshot(info), 's1')).toBe('one\ntwo\nthree\n...');
+    server?.emit(hookEvent('s2', 'fix it'));
+    expect(taskOf(await snapshot(info), 's2')).toBe('fix it');
+  });
+
+  test('a synchronous throw keeps the excerpt too', async () => {
+    const info = await start({ summarize: () => { throw new Error('sync'); } });
+    server?.emit(hookEvent('s1', LONG));
+    await later();
+    expect(taskOf(await snapshot(info), 's1')).toBe('one\ntwo\nthree\n...');
+  });
+
+  test('without summarize the excerpt stays', async () => {
+    const info = await start();
+    server?.emit(hookEvent('s1', LONG));
+    await later();
+    expect(taskOf(await snapshot(info), 's1')).toBe('one\ntwo\nthree\n...');
+  });
+
+  test('the helper folder never makes a card: not from a poll, not from a hook', async () => {
+    polled = JSON.stringify([
+      { pid: process.pid, cwd: '/h/helper', kind: 'interactive', startedAt: 1, sessionId: 'helper1', name: 'helper', status: 'busy' },
+      { pid: process.pid, cwd: '/r/web', kind: 'interactive', startedAt: 1, sessionId: 'p1', name: 'web-1', status: 'busy' },
+    ]);
+    const info = await start({ helperCwd: '/h/helper' });
+    await waitFor(info, 'view', hasAgent('p1')).message;
+    server?.emit({ event: 'SessionStart', sessionId: 'helper2', cwd: '/h/helper' });
+    await post(info, '/hook', { session_id: 'helper3', cwd: '/h/helper', hook_event_name: 'SessionStart' });
+    const state = await snapshot(info);
+    expect(Object.keys(state.agents)).toEqual(['p1']);
+    expect(state.history).toEqual([]);
   });
 });

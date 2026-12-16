@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, requestPage, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, applyTaskSummary, promptExcerpt, requestPage, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
@@ -12,6 +12,7 @@ import { freshLinks, loadMonitorLinks, saveMonitorLinks, type MonitorLinks } fro
 import { loadHistory, saveHistory } from './history-store.js';
 import { createPageRequests } from './page-requests.js';
 import { loadStats, saveStats } from './stats-store.js';
+import type { Summarize } from './summarizer.js';
 import { loadUsage, saveUsage } from './usage-store.js';
 import { rawText } from './ws-text.js';
 import { parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, verifiedHealth, type Behavior, type ClientRole, type OpenChoice, type Pages, type ServerMessage } from './protocol.js';
@@ -39,6 +40,13 @@ export interface ServerOptions {
   readonly pageAsset?: () => string;
   /** Where Chrome profiles are read and how Chrome is started (default: this machine). */
   readonly chrome?: ChromeEnv;
+  /** Improves a cut prompt's task text. Absent: the excerpt stays. */
+  readonly summarize?: Summarize;
+  /**
+   * The folder the summary helper runs in. `claude agents` lists the helper while it runs, so rows
+   * and hook events with this `cwd` are dropped: no card, no history entry.
+   */
+  readonly helperCwd?: string;
 }
 
 /** How a held `/ask` ends. */
@@ -312,6 +320,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     setChromeProfile,
   });
   const pageAccess = (): PageAccess => ({ port, pageKey, pageAsset: options.pageAsset ?? (() => '// no page bundle') });
+  const isKnown = (sessionId: string): boolean => state.agents[sessionId] !== undefined || state.history.some((h) => h.id === sessionId);
   const update = (change: HerdState): void => {
     if (change === state) return;
     const next = withStoredLinks(change);
@@ -329,6 +338,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (state.agents[sessionId] === undefined) gitRanAt.delete(sessionId);
     }
     pageRequests.prune(state);
+    for (const sessionId of [...newestPrompt.keys()]) {
+      if (!isKnown(sessionId)) newestPrompt.delete(sessionId);
+    }
     // A session that left (ended, pruned) cannot be answered any more: let its held ask go.
     for (const [sessionId, held] of [...asks]) {
       if (state.agents[sessionId] === undefined) held.finish({ error: 'herd unavailable' });
@@ -350,13 +362,37 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (last !== undefined && now() - last < GIT_EVERY_MS) return;
     runCommits(sessionId);
   };
+  /** The number of each session's newest prompt. A summary applies only while its number is the newest. */
+  const newestPrompt = new Map<string, number>();
+  let promptCount = 0;
+  const summarizePrompt = async (sessionId: string, number: number, prompt: string): Promise<void> => {
+    const summarize = options.summarize;
+    if (summarize === undefined) return;
+    try {
+      const summary = await summarize(prompt);
+      if (summary instanceof Error) {
+        log(`prompt summary failed: ${summary.message}`);
+        return;
+      }
+      if (stopped !== undefined || newestPrompt.get(sessionId) !== number) return;
+      update(applyTaskSummary(state, sessionId, summary));
+    } catch (error) {
+      log(`prompt summary failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   const emit = (event: HookEvent): void => {
+    if (options.helperCwd !== undefined && event.cwd === options.helperCwd) return;
     countUsage(event);
     // The turn's last commits: count them before the session moves to history, past the throttle.
     if (event.event === 'Stop' || event.event === 'StopFailure') runCommits(event.sessionId);
     const stepBefore = state.agents[event.sessionId]?.currentStep;
     update(applyHookEvent(state, event, now(), resolve));
     refreshCommits(event.sessionId, stepBefore);
+    if (event.event === 'UserPromptSubmit' && event.agentId === undefined && event.prompt !== undefined && isKnown(event.sessionId)) {
+      promptCount += 1;
+      newestPrompt.set(event.sessionId, promptCount);
+      if (promptExcerpt(event.prompt).cut) void summarizePrompt(event.sessionId, promptCount, event.prompt);
+    }
   };
 
   const authorized = (req: IncomingMessage): boolean => {
@@ -662,7 +698,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       lastPollError = polled.message;
     } else {
       lastPollError = '';
-      update(applyAgentsPoll(state, polled, now(), resolve));
+      const rows = options.helperCwd === undefined ? polled : polled.filter((row) => row.cwd !== options.helperCwd);
+      update(applyAgentsPoll(state, rows, now(), resolve));
     }
     update(pruneStale(state, now(), isAlive));
     if (polls % SETUP_EVERY_POLLS === 0) await refreshSetup();
