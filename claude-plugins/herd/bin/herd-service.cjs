@@ -3747,6 +3747,19 @@ function bool(record, key) {
   return typeof value === "boolean" ? value : void 0;
 }
 
+// ../model/src/prompt-excerpt.ts
+var PROMPT_MAX = 4e3;
+var EXCERPT_LINES = 3;
+var EXCERPT_LINE_MAX = 120;
+function promptExcerpt(prompt) {
+  const lines = prompt.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+  const kept = lines.slice(0, EXCERPT_LINES).map((line) => line.length > EXCERPT_LINE_MAX ? line.slice(0, EXCERPT_LINE_MAX) : line);
+  const cut = lines.length > EXCERPT_LINES || lines.slice(0, EXCERPT_LINES).some((line) => line.length > EXCERPT_LINE_MAX);
+  const text2 = kept.join("\n");
+  return { text: cut ? `${text2}
+...` : text2, cut };
+}
+
 // ../model/src/hook-event.ts
 function toolInput(raw) {
   const value = raw["tool_input"];
@@ -3815,7 +3828,7 @@ function parseHookEvent(input) {
     case "SessionStart":
       return { event, ...base, ...opt("source", str(input, "source")), ...opt("sessionTitle", str(input, "session_title")) };
     case "UserPromptSubmit":
-      return { event, ...base, ...opt("sessionTitle", str(input, "session_title")) };
+      return { event, ...base, ...opt("sessionTitle", str(input, "session_title")), ...opt("prompt", str(input, "prompt")?.slice(0, PROMPT_MAX)) };
     case "PreToolUse":
     case "PermissionRequest":
       return { event, ...tool() };
@@ -4229,7 +4242,8 @@ function applyHookEvent(input, event, now, resolve) {
       return put(state, { ...agent, lastStepAt: now, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } });
     case "UserPromptSubmit": {
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
-      return put(next, work({ ...settleQuestion(agent, now), lastStepAt: now, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } }, now, void 0, subagentCount(next, event.sessionId)));
+      const excerpt = event.agentId === void 0 && event.prompt !== void 0 ? promptExcerpt(event.prompt).text : "";
+      return put(next, work({ ...settleQuestion(agent, now), lastStepAt: now, ...excerpt === "" ? {} : { task: excerpt }, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } }, now, void 0, subagentCount(next, event.sessionId)));
     }
     case "PreToolUse": {
       const summary = summarizeTool(event.toolName, event.toolInput);
@@ -5439,7 +5453,7 @@ function loadHistory(home, log) {
   return { history, writable };
 }
 function forDisk(agent) {
-  const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, ...kept } = agent;
+  const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, task: _t, ...kept } = agent;
   const taskList = kept.taskList?.map(({ subject: _s, note: _n, blockedReason: _b, ...row }) => row);
   return { ...kept, ...taskList === void 0 ? {} : { taskList }, recentSteps: [], activity: [] };
 }

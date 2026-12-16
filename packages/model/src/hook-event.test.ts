@@ -25,7 +25,11 @@ describe('parseHookEvent', () => {
     });
   });
   test('UserPromptSubmit', () => {
-    expect(parseHookEvent({ ...base, hook_event_name: 'UserPromptSubmit', prompt: 'hi' })).toEqual({ event: 'UserPromptSubmit', sessionId: 's1', cwd: '/r/api' });
+    expect(parseHookEvent({ ...base, hook_event_name: 'UserPromptSubmit', prompt: 'hi' })).toEqual({ event: 'UserPromptSubmit', sessionId: 's1', cwd: '/r/api', prompt: 'hi' });
+  });
+  test('UserPromptSubmit cuts a long prompt at 4000 characters', () => {
+    const event = parseHookEvent({ ...base, hook_event_name: 'UserPromptSubmit', prompt: 'x'.repeat(5000) });
+    expect(event?.event === 'UserPromptSubmit' ? event.prompt?.length : undefined).toBe(4000);
   });
   test('PreToolUse keeps scalar tool input and agent ids', () => {
     expect(

@@ -2,6 +2,7 @@ import type { Agent } from './agent.js';
 import type { Ask } from './ask.js';
 import { isRecord } from './guards.js';
 import { dayKey, type DayStats } from './stats.js';
+import { promptExcerpt, SUMMARY_MAX } from './prompt-excerpt.js';
 import { summarizeTool, type HookEvent } from './hook-event.js';
 import { isUpkeep, toolKind, type ToolKind } from './activity.js';
 import { applyTaskChange, markTaskWork, taskCounts, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
@@ -205,7 +206,9 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
     case 'UserPromptSubmit': {
       // A new prompt means running again: no question (but an open ask still waits), and a pending end of turn is void.
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
-      return put(next, work({ ...settleQuestion(agent, now), lastStepAt: now, ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) }, now, undefined, subagentCount(next, event.sessionId)));
+      // Only the user's own prompt sets the task: a subagent's prompt does not, and an empty one keeps the old text.
+      const excerpt = event.agentId === undefined && event.prompt !== undefined ? promptExcerpt(event.prompt).text : '';
+      return put(next, work({ ...settleQuestion(agent, now), lastStepAt: now, ...(excerpt === '' ? {} : { task: excerpt }), ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) }, now, undefined, subagentCount(next, event.sessionId)));
     }
     case 'PreToolUse': {
       const summary = summarizeTool(event.toolName, event.toolInput);
@@ -313,6 +316,20 @@ export function applyTaskItems(state: HerdState, sessionId: string, items: reado
   return put(state, withTaskChange(agent, { kind: 'items', items }, now));
 }
 
+/**
+ * Sets `task` on a running session, or on its history entry. The text is trimmed, cut to 2 non-empty
+ * lines and `SUMMARY_MAX` characters. An empty text or an unknown session changes nothing.
+ */
+export function applyTaskSummary(state: HerdState, sessionId: string, text: string): HerdState {
+  const task = text.split('\n').map((line) => line.trim()).filter((line) => line !== '').slice(0, 2).join('\n').slice(0, SUMMARY_MAX);
+  if (task === '') return state;
+  const running = state.agents[sessionId];
+  if (running !== undefined) return running.kind === 'session' ? put(state, { ...running, task }) : state;
+  const entry = state.history.find((h) => h.id === sessionId);
+  if (entry === undefined || entry.kind !== 'session') return state;
+  return { ...state, history: state.history.map((h) => (h === entry ? { ...h, task } : h)) };
+}
+
 /** Sets the commit count of a running session. Any other session leaves the state as it was. */
 export function applyCommits(state: HerdState, sessionId: string, commits: number): HerdState {
   const agent = state.agents[sessionId];
@@ -395,6 +412,7 @@ function hasValidOptionalFields(agent: unknown): boolean {
   const ask = agent['ask'];
   const requested = agent['pageRequestedAt'];
   return (
+    (agent['task'] === undefined || typeof agent['task'] === 'string') &&
     (agent['monitorUrl'] === undefined || typeof agent['monitorUrl'] === 'string') &&
     (requested === undefined || (typeof requested === 'number' && Number.isFinite(requested))) &&
     (ask === undefined || (isRecord(ask) && typeof ask['id'] === 'string'))

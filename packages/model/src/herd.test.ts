@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
-import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, EMPTY_HERD, isHerdState, PAGE_REASK_MS, pruneStale, requestPage, claudePageRow, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
+import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, isHerdState, PAGE_REASK_MS, pruneStale, requestPage, claudePageRow, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
 
@@ -250,6 +250,47 @@ describe('monitor link', () => {
     expect(isHerdState({ ...s, agents: { s1: { ...agent, monitorUrl: URL_OK } } })).toBe(true);
     expect(isHerdState({ ...s, agents: { s1: { ...agent, monitorUrl: 5 } } })).toBe(false);
     expect(isHerdState({ ...s, history: [{ ...agent, monitorUrl: {} }] })).toBe(false);
+  });
+});
+
+describe('task text', () => {
+  const prompt = (text: string, extra: Partial<Extract<HookEvent, { event: 'UserPromptSubmit' }>> = {}): HookEvent => ({ event: 'UserPromptSubmit', ...b, prompt: text, ...extra });
+  test('a main-session prompt sets task to its excerpt, and a second one replaces it', () => {
+    const first = run([prompt('fix the bug\n\nplease')]);
+    expect(first.agents['s1']?.task).toBe('fix the bug\nplease');
+    expect(ev(prompt('now the tests'), first, T0 + 5000).agents['s1']?.task).toBe('now the tests');
+  });
+  test('an empty prompt keeps the old task', () => {
+    const first = run([prompt('fix the bug')]);
+    expect(ev(prompt('  \n'), first, T0 + 5000).agents['s1']?.task).toBe('fix the bug');
+    expect(ev({ event: 'UserPromptSubmit', ...b }, first, T0 + 5000).agents['s1']?.task).toBe('fix the bug');
+  });
+  test('a subagent prompt does not change task', () => {
+    const first = run([prompt('fix the bug')]);
+    expect(ev(prompt('sub work', { agentId: 'x' }), first, T0 + 5000).agents['s1']?.task).toBe('fix the bug');
+  });
+  test('applyTaskSummary sets task on a running session and cuts it to 2 lines and 140 characters', () => {
+    const s = run([{ event: 'SessionStart', ...b }]);
+    expect(applyTaskSummary(s, 's1', '  Fix login  ').agents['s1']?.task).toBe('Fix login');
+    expect(applyTaskSummary(s, 's1', 'a\n\nb\nc').agents['s1']?.task).toBe('a\nb');
+    expect(applyTaskSummary(s, 's1', 'y'.repeat(300)).agents['s1']?.task).toHaveLength(140);
+  });
+  test('applyTaskSummary sets task on a session in history', () => {
+    const s = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
+    expect(s.agents['s1']).toBeUndefined();
+    expect(applyTaskSummary(s, 's1', 'Fix login').history[0]?.task).toBe('Fix login');
+  });
+  test('applyTaskSummary changes nothing for empty text or an unknown session', () => {
+    const s = run([{ event: 'SessionStart', ...b }]);
+    expect(applyTaskSummary(s, 's1', ' \n ')).toBe(s);
+    expect(applyTaskSummary(s, 'nope', 'x')).toBe(s);
+  });
+  test('isHerdState rejects a task that is not a string', () => {
+    const s = run([{ event: 'SessionStart', ...b }]);
+    const agent = s.agents['s1'];
+    if (agent === undefined) throw new Error('no agent');
+    expect(isHerdState({ ...s, agents: { s1: { ...agent, task: 'x' } } })).toBe(true);
+    expect(isHerdState({ ...s, agents: { s1: { ...agent, task: 5 } } })).toBe(false);
   });
 });
 

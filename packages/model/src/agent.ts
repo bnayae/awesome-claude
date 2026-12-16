@@ -49,6 +49,8 @@ export interface Agent {
   readonly pageRequestedAt?: number;
   /** Epoch milliseconds of `SessionEnd`: the Claude session closed and takes no more turns. History entries only. */
   readonly closedAt?: number;
+  /** What the session works on: an excerpt or summary of the newest prompt. Sessions only; in memory, never saved. */
+  readonly task?: string;
   /** The ask card Claude opened on the monitor page. Sessions only; in memory, never saved. */
   readonly ask?: Ask;
 }
