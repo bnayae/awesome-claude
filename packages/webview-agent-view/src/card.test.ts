@@ -8,6 +8,27 @@ import { STYLES } from './styles.js';
 const MIN = 60_000;
 const NOW = 1_000 * MIN;
 
+/**
+ * The style rules of a stylesheet text, whatever its formatting: selector (whitespace collapsed) to its declarations
+ * (property to value, whitespace collapsed). Rules inside an at-rule count by their own selector; rules that share a
+ * selector merge. Comments are dropped.
+ */
+function cssRules(css: string): ReadonlyMap<string, ReadonlyMap<string, string>> {
+  const squash = (t: string): string => t.replace(/\s+/g, ' ').trim();
+  const rules = new Map<string, Map<string, string>>();
+  for (const [, selector = '', body = ''] of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+    const decls = rules.get(squash(selector)) ?? new Map<string, string>();
+    for (const d of body.split(';')) {
+      const at = d.indexOf(':');
+      if (at > 0) decls.set(squash(d.slice(0, at)), squash(d.slice(at + 1)));
+    }
+    rules.set(squash(selector), decls);
+  }
+  return rules;
+}
+/** One declaration of one rule in `CARD_STYLES`, or undefined. */
+const cardDecl = (selector: string, property: string): string | undefined => cssRules(CARD_STYLES).get(selector)?.get(property);
+
 let host: HTMLElement;
 beforeEach(() => {
   host = document.createElement('div');
@@ -395,7 +416,8 @@ describe('taskList', () => {
       expect(row.querySelector('.tt')?.textContent).toMatch(new RegExp(`^${TASK_STATE_LABEL[s].toLowerCase()}`));
     }
     expect(q('.trow .dot')).toBeNull();
-    for (const s of TASK_STATE_ORDER) expect(CARD_STYLES).toMatch(new RegExp(`\\.hcard \\.ic\\.s-${s}\\s*\\{\\s*color:var\\(--${TASK_STATE_TONE[s]}\\)`));
+    // Each state's icon rule, read from the parsed stylesheet: the generator's formatting does not matter.
+    for (const s of TASK_STATE_ORDER) expect(cardDecl(`.hcard .ic.s-${s}`, 'color'), s).toBe(`var(--${TASK_STATE_TONE[s]})`);
   });
 
   test('the drill shows the same state icon before its time in state', () => {
@@ -412,9 +434,10 @@ describe('taskList', () => {
   });
 
   test('the icon is the bare glyph with the state-colour halo from the tokens: no ring, disc or tile', () => {
-    expect(CARD_STYLES).toContain(`.hcard .ic > .g { filter:${STATE_ICON.glow}; }`);
-    const rule = /\.hcard \.ic \{([^}]*)\}/.exec(CARD_STYLES)?.[1] ?? '';
-    expect(rule).not.toMatch(/border|background|box-shadow/);
+    expect(cardDecl('.hcard .ic > .g', 'filter')).toBe(STATE_ICON.glow);
+    const icon = cssRules(CARD_STYLES).get('.hcard .ic');
+    expect(icon).toBeDefined();
+    for (const property of icon?.keys() ?? []) expect(property).not.toMatch(/border|background|box-shadow/);
   });
 
   test('while the session waits, a running, review, fixing or blocked task wears the hand on its icon corner and says "waiting for you"', () => {
@@ -429,7 +452,9 @@ describe('taskList', () => {
     // The hand is inside the hidden icon and outside the glowing glyph; the screen-reader text is outside the icon.
     expect(q('.trow[data-task="1"] .ic .g .wm')).toBeNull();
     expect(q('.trow[data-task="1"] .ic .ic-sr')).toBeNull();
-    expect(CARD_STYLES).toMatch(/\.hcard \.ic > \.wm \{ position:absolute; right:-\d+px; top:-\d+px;/);
+    expect(cardDecl('.hcard .ic > .wm', 'position')).toBe('absolute');
+    expect(cardDecl('.hcard .ic > .wm', 'right')).toMatch(/^-\d+px$/);
+    expect(cardDecl('.hcard .ic > .wm', 'top')).toMatch(/^-\d+px$/);
     el('.trow[data-task="1"]').click();
     expect(q('.drill .ic .wm')?.textContent).toBe(GLYPH.waitMark);
   });
@@ -443,9 +468,10 @@ describe('taskList', () => {
   test('stateIcon draws a glyph of any length whole: the icon has no fixed width and does not clip', () => {
     render(stateIcon('review'), host);
     expect(el('.ic > .g').textContent).toBe(TASK_STATE_GLYPH.review);
-    const rule = /\.hcard \.ic \{([^}]*)\}/.exec(CARD_STYLES)?.[1] ?? '';
-    expect(rule).toMatch(/min-width:/);
-    expect(rule).not.toMatch(/(^|[ ;])width:|overflow:hidden/);
+    const icon = cssRules(CARD_STYLES).get('.hcard .ic');
+    expect(icon?.has('min-width')).toBe(true);
+    expect(icon?.has('width')).toBe(false);
+    expect(icon?.get('overflow')).toBeUndefined();
   });
 
   test('blocked shows its reason', () => {
@@ -483,6 +509,14 @@ describe('taskList', () => {
     expect(qa('.drill')).toHaveLength(0);
     expect(document.activeElement).toBe(row);
     expect(reachedHost).toBe(0);
+  });
+});
+
+describe('cssRules (test helper)', () => {
+  test('reads a rule whatever its whitespace, inside an at-rule too, and drops comments', () => {
+    const css = '/* x { color:red } */\n.a  .b{color:var(--ok);font-size : 10px}\n@container (max-width: 9px) {\n  .a .b { color: var(--run) }\n}';
+    expect(cssRules(css).get('.a .b')).toEqual(new Map([['color', 'var(--run)'], ['font-size', '10px']]));
+    expect(cssRules(css).has('x')).toBe(false);
   });
 });
 
