@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { EMPTY_HERD, type Agent, type ChromeInfo, type HerdState, type SessionTask } from '@herd/model';
+import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, EMPTY_HERD, formatClock, type Agent, type ChromeInfo, type HerdState, type MinuteDetail, type SessionTask, type Timeline } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { AgentView, motion } from './app.js';
 import type { HostMessage, ViewMessage } from './messages.js';
@@ -57,6 +57,12 @@ describe('needs-you strip', () => {
     expect(text('.strip')).toContain('Allow Bash: rm -rf dist?');
   });
 
+  test('each ribbon shows its state glyph from the tokens', async () => {
+    await show(stateMsg(herd([waiting, agent('r')])));
+    expect(text('.rib[data-id="w"] .ico .g')).toBe(AGENT_STATE_GLYPH['needs-you']);
+    expect(text('.rib[data-id="r"] .ico .g')).toBe(AGENT_STATE_GLYPH.running);
+  });
+
   test('no Allow/Deny while answering from the view is off', async () => {
     await show(stateMsg(herd([waiting])), { type: 'permission', requestId: 'p1', sessionId: 'w', question: 'Allow Bash: rm -rf dist?', detail: '{"command":"rm -rf dist"}' });
     expect(qa('.strip [data-act=allow]')).toHaveLength(0);
@@ -100,8 +106,8 @@ describe('ribbons', () => {
     expect(qa('.rib[data-id="a"] .det .ch')).toHaveLength(0);
     expect(qa('.rib[data-id="a"] .det .spark')).toHaveLength(0);
     expect(qa('.rib[data-id="a"] .det .tl')).toHaveLength(0);
-    // Only the claude.ai page row follows the note.
-    expect(text('.rib[data-id="a"] .det')).toBe('Nothing reported yet.Create claude.ai page');
+    // Without a claude.ai page, nothing follows the note.
+    expect(text('.rib[data-id="a"] .det')).toBe('Nothing reported yet.');
   });
 
   test('Stop is in the Open ▾ menu where the host actions offer it (background sessions)', async () => {
@@ -240,7 +246,7 @@ describe('review fixes', () => {
     };
     try {
       const start = Math.floor((NOW - 60_000) / 60_000);
-      const c = agent('c', { taskList: [{ id: '1', state: 'done', since: NOW, doneAt: NOW, reviewRounds: 0 }, { id: '2', state: 'running', since: NOW, reviewRounds: 0 }], timeline: { working: [[start, start]], waiting: [] } });
+      const c = agent('c', { taskList: [{ id: '1', state: 'done', since: NOW, doneAt: NOW, reviewRounds: 0 }, { id: '2', state: 'running', since: NOW, reviewRounds: 0 }], timeline: { working: [[start, start]], waiting: [], detail: [{ minute: start, kinds: { editing: 1 }, agents: 0 }] } });
       await show(stateMsg(herd([agent('a', { tasks: { done: 1, total: 4 } }), c], { today: { day: 'd', shipped: 12, failed: 0, agentMs: 0 } })), { type: 'ui', ui: { grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: ['a', 'c'], collapsedRepos: [] } });
     } finally {
       Element.prototype.setAttribute = original;
@@ -253,7 +259,7 @@ describe('review fixes', () => {
     expect(bar instanceof HTMLElement ? bar.style.width : '').toBe('25%');
     const segment = q('.rib[data-id="c"] .sbar > i');
     expect(segment instanceof HTMLElement ? segment.style.width : '').toBe('50%');
-    const activity = q('.rib[data-id="c"] .achart.full .bars > .bs > i[class^="b-"]');
+    const activity = q('.rib[data-id="c"] .achart.full .bars > .bs > i.b:not(.idle)');
     expect(activity instanceof HTMLElement ? activity.style.height : '').toBe('100%');
   });
 
@@ -357,7 +363,7 @@ describe('archive', () => {
     expect(text('.arch-h')).toMatch(/^▸\s*Archived\s*1$/);
     click('.arch-h');
     await view.updateComplete;
-    expect(text('.rib.cl[data-id="s"] .inl')).toBe('archived 1h ago');
+    expect(text('.rib.cl[data-id="s"] .inl')).toBe('archived 1h 00m ago');
     click('.rib.cl[data-id="s"] [data-act=restore]');
     expect(sent.at(-1)).toEqual({ type: 'restore', sessionId: 's' });
   });
@@ -386,7 +392,8 @@ describe('filter row', () => {
     await show(stateMsg(herd([agent('a', { lastStepAt: NOW - 30_000 }), agent('b', { lastStepAt: NOW - 5 * 3_600_000 })]), { quietAfterMs: 25_000 }), { type: 'ui', ui: { ...baseUi, activeWithin: 'all' } });
     expect(q('.rib[data-id="a"] .inl')?.className).not.toMatch(/age-[123]/);
     expect(q('.rib[data-id="b"] .inl')?.className).toMatch(/age-3/);
-    expect(text('.rib[data-id="b"] .inl')).toBe('Edit: a.ts · 5h');
+    // The quiet age (seconds resolution) is gone from the head line; the step stays.
+    expect(text('.rib[data-id="b"] .inl')).toBe('Edit: a.ts');
   });
 });
 
@@ -396,6 +403,34 @@ describe('hover descriptions', () => {
     for (const sel of ['.ico', '.mono, .av', '[data-act=menu]', '[data-act=pin]', '[data-act=archive]']) {
       expect(q(`.rib[data-id="a"] ${sel}`)?.getAttribute('title') ?? '', sel).not.toBe('');
     }
+  });
+
+  test('the state icon says the token label and its explanation', async () => {
+    await show(stateMsg(herd([agent('a'), agent('w', { question: 'Allow?' })])));
+    expect(q('.rib[data-id="a"] .ico')?.getAttribute('title')).toBe(AGENT_STATE_LABEL.running);
+    expect(q('.rib[data-id="w"] .ico')?.getAttribute('title')).toBe(`${AGENT_STATE_LABEL['needs-you']}: ${AGENT_STATE_HINT['needs-you']}`);
+  });
+});
+
+describe('expanded card charts', () => {
+  test('a session card has one activity chart: no sparkline and no done chip next to the state bar', async () => {
+    const start = Math.floor((NOW - 60_000) / 60_000);
+    const c = agent('c', { activity: [0, 2, 1], taskList: [{ id: '1', state: 'done', since: NOW, doneAt: NOW, reviewRounds: 0 }, { id: '2', state: 'running', since: NOW, reviewRounds: 0 }], tasks: { done: 1, total: 2 }, timeline: { working: [[start, start]], waiting: [], detail: [{ minute: start, kinds: { editing: 1 }, agents: 0 }] } });
+    await show(stateMsg(herd([c])), { type: 'ui', ui: { grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: ['c'], collapsedRepos: [] } });
+    expect(qa('.rib[data-id="c"] .achart.full')).toHaveLength(1);
+    expect(qa('.rib[data-id="c"] .spark')).toHaveLength(0);
+    expect(qa('.rib[data-id="c"] .pb')).toHaveLength(0);
+    expect(qa('.rib[data-id="c"] .sbar')).toHaveLength(1);
+  });
+
+  test('a chat session sparkline (no card body) follows the chart tokens: worked bars by level, idle seconds as the idle tick', async () => {
+    await show(stateMsg(herd([agent('s', { activity: [0, 4, 2] })])), { type: 'ui', ui: { grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: ['s'], collapsedRepos: [] } });
+    const bars = qa('.spark i');
+    expect(bars.map((b) => b.className)).toEqual(['idle', '', '']);
+    expect(bars.map((b) => (b instanceof HTMLElement ? b.style.height : ''))).toEqual(['', '100%', '50%']);
+    expect(STYLES).toMatch(/\.spark \{[^}]*gap:var\(--gap\)/);
+    expect(STYLES).toMatch(/\.spark i \{[^}]*width:var\(--bar\)[^}]*min-height:var\(--bar-min\)[^}]*background:var\(--run\)/);
+    expect(STYLES).toMatch(/\.spark i\.idle \{[^}]*height:var\(--bar-idle\)[^}]*background:var\(--idle\)/);
   });
 });
 
@@ -417,32 +452,62 @@ describe('session card', () => {
   const start = T - 203 * MIN;
   /** A session with no task list and no activity. */
   const bare = (over: Partial<Agent> = {}): Agent => agent('c', { startedAt: start, lastStepAt: T - 1_000, ...over });
-  const card = (over: Partial<Agent> = {}): Agent => bare({ taskList: tasks, timeline: { working: [[minute(start), minute(start) + 100]], waiting: [] }, ...over });
+  /** One detail entry per minute from `first` to `last` (epoch minutes), each with `n` tool calls. */
+  const calls = (first: number, last: number, n = 1): MinuteDetail[] => Array.from({ length: last - first + 1 }, (_, i) => ({ minute: first + i, kinds: { editing: n }, agents: 0 }));
+  const worked = (first: number, last: number): Timeline => ({ working: [[first, last]], waiting: [], detail: calls(first, last) });
+  const card = (over: Partial<Agent> = {}): Agent => bare({ taskList: tasks, timeline: worked(minute(start), minute(start) + 100), ...over });
+  /** The shared clock text: `HH:MM`, with the date when not on the day of `nowMs`. */
+  const clock = (ms: number, nowMs = T): string => formatClock(ms, nowMs);
   const at = (state: HerdState, over: Partial<Extract<HostMessage, { type: 'state' }>> = {}): HostMessage => stateMsg(state, { nowMs: T, ...over });
   const expand = (...ids: string[]) => ({ type: 'ui', ui: { ...baseUi, expanded: ids } });
 
-  test('collapsed: sub line with % done, then the state bar, done/total and the mini chart', async () => {
+  test('collapsed: sub line with % done, then the state bar and done/total; the chart is on the head line', async () => {
     await show(at(herd([card()])));
     expect(text('.rib[data-id="c"] .sub')).toBe('api · main · 50% done');
     const bar = q('.rib[data-id="c"] .ol .sbar');
     expect(bar?.getAttribute('role')).toBe('img');
-    expect(bar?.getAttribute('aria-label')).toBe('5 done, 1 running, 1 in review, 1 blocked, 2 pending, of 10 tasks');
+    expect(bar?.getAttribute('aria-label')).toBe('5 done, 1 in review, 1 running, 1 blocked, 2 pending, of 10 tasks');
     expect(qa('.rib[data-id="c"] .sbar > i').length).toBeLessThanOrEqual(7);
     expect(text('.rib[data-id="c"] .ol .dt')).toBe('5/10');
-    expect(qa('.rib[data-id="c"] .ol .achart.mini .bars > .bs > i[class^="b-"]')).toHaveLength(24);
-    expect(q('.rib[data-id="c"] .l1 .achart')).toBeNull();
+    expect(q('.rib[data-id="c"] .ol .achart')).toBeNull();
+    expect(qa('.rib[data-id="c"] .achart')).toHaveLength(1);
+    expect(qa('.rib[data-id="c"] .l1 .achart.mini .bars > .bs')).toHaveLength(24);
     expect(q('.rib[data-id="c"] .kpis')).toBeNull();
   });
 
+  test('a session with an open question puts the hand on its blocked tasks only; once answered the hand goes', async () => {
+    const tasks = [row('1', 'blocked'), row('2', 'pending'), row('3', 'running'), row('4', 'review'), row('5', 'fixing')];
+    await show(at(herd([card({ taskList: tasks, question: 'Which font?' })])), expand('c'));
+    expect(qa('.rib[data-id="c"] .trow .wm').map((w) => w.closest('.trow')?.getAttribute('data-task'))).toEqual(['1']);
+    await show(at(herd([card({ taskList: tasks })])));
+    expect(qa('.rib[data-id="c"] .trow .wm')).toHaveLength(0);
+  });
+
+  test('a task added mid-session (tasks.mjs) grows the count and adds its row with its state icon', async () => {
+    const first = [row('1', 'running')];
+    await show(at(herd([card({ taskList: first })])), expand('c'));
+    expect(text('.rib[data-id="c"] .ol .dt')).toBe('0/1');
+    expect(qa('.rib[data-id="c"] .trow')).toHaveLength(1);
+    await show(at(herd([card({ taskList: [...first, row('2', 'pending')] })])));
+    expect(text('.rib[data-id="c"] .ol .dt')).toBe('0/2');
+    expect(qa('.rib[data-id="c"] .trow').map((r) => r.getAttribute('data-task'))).toEqual(['1', '2']);
+    expect(q('.rib[data-id="c"] .trow[data-task="2"] .ic')?.classList.contains('s-pending')).toBe(true);
+  });
+
   test('no task list: the card stays one line, with the mini chart on the head line', async () => {
-    await show(at(herd([bare({ timeline: { working: [[minute(start), minute(start) + 100]], waiting: [] } })])));
+    await show(at(herd([bare({ timeline: worked(minute(start), minute(start) + 100) })])));
     expect(q('.rib[data-id="c"] .sub')).toBeNull();
     expect(q('.rib[data-id="c"] .ol')).toBeNull();
     expect(q('.rib[data-id="c"] .sbar')).toBeNull();
     const chart = q('.rib[data-id="c"] .l1 .achart.mini');
     expect(chart?.getAttribute('role')).toBe('img');
     expect(chart?.nextElementSibling?.classList.contains('el')).toBe(true);
-    expect(qa('.rib[data-id="c"] .l1 .achart.mini .bars > .bs > i[class^="b-"]')).toHaveLength(24);
+    expect(qa('.rib[data-id="c"] .l1 .achart.mini .bars > .bs')).toHaveLength(24);
+  });
+
+  test('a session stored without per-minute detail has no chart', async () => {
+    await show(at(herd([bare({ timeline: { working: [[minute(start), minute(start) + 100]], waiting: [] } })])));
+    expect(q('.rib[data-id="c"] .achart')).toBeNull();
   });
 
   test('no task list and no activity: drawn as before, one line, no chart', async () => {
@@ -455,7 +520,7 @@ describe('session card', () => {
 
   test('expanded: full chart, KPI grid and task list; no tool calls, no steps', async () => {
     await show(at(herd([card()])), expand('c'));
-    expect(text('.rib[data-id="c"] .achart.full .axis')).toBe('3h 23m ago · 1 bar = 5 min · now');
+    expect(qa('.rib[data-id="c"] .achart.full .times span').map((e) => e.textContent)).toEqual([clock(start), '1 bar = 5 min', 'now']);
     expect(qa('.rib[data-id="c"] .kpis .k').map((k) => k.textContent)).toEqual(['Waited on you', 'Subagents', 'Tokens · cost', 'Commits', 'Last done']);
     expect(qa('.rib[data-id="c"] .kpis .v').map((v) => v.textContent)).toEqual(['0m', '0', '—', '—', '26m ago']);
     expect(text('.rib[data-id="c"]')).not.toContain('⚙');
@@ -481,13 +546,13 @@ describe('session card', () => {
   });
 
   test('bars advance with time: same state, 10 minutes later, 10 more idle bars', async () => {
-    const short = card({ startedAt: T - 10 * MIN, timeline: { working: [[minute(T - 10 * MIN), minute(T)]], waiting: [] } });
+    const short = card({ startedAt: T - 10 * MIN, timeline: worked(minute(T - 10 * MIN), minute(T)) });
     await show(at(herd([short])), expand('c'));
-    const before = qa('.rib[data-id="c"] .achart.full .bars > .bs > i[class^="b-"]').length;
+    const before = qa('.rib[data-id="c"] .achart.full .bars > .bs > i.b').length;
     await show(at(herd([short]), { nowMs: T + 10 * MIN }));
-    const bars = qa('.rib[data-id="c"] .achart.full .bars > .bs > i[class^="b-"]');
+    const bars = qa('.rib[data-id="c"] .achart.full .bars > .bs > i.b');
     expect(bars.length).toBe(before + 10);
-    expect(bars.slice(-10).every((b) => b.className === 'b-idle')).toBe(true);
+    expect(bars.slice(-10).every((b) => b.className === 'b idle')).toBe(true);
   });
 
   test('the needs-you pill shows while there is a question or an ask; the head keeps what it does now', async () => {
@@ -500,6 +565,109 @@ describe('session card', () => {
     expect(text('.rib[data-id="c"] .l1 .inl')).toBe('Edit: a.ts');
   });
 
+  test('the expanded chart covers a 14-hour session in 56 bars of 15 minutes; heights follow the tool calls', async () => {
+    const first = minute(T) - 839;
+    const detail = [{ minute: first + 30, kinds: { editing: 6 }, agents: 0 }, { minute: first + 60, kinds: { editing: 1 }, agents: 0 }];
+    await show(at(herd([bare({ startedAt: first * MIN, timeline: { working: [[first + 30, first + 60]], waiting: [], detail } })])), expand('c'));
+    const bars = qa('.rib[data-id="c"] .achart.full .bars > .bs > i.b').filter((b): b is HTMLElement => b instanceof HTMLElement);
+    expect(bars).toHaveLength(56);
+    expect(bars[2]?.style.height).toBe('100%');
+    expect(bars[4]?.style.height).toBe('17%');
+    expect(qa('.rib[data-id="c"] .achart.full .times span').map((e) => e.textContent)).toEqual([clock(first * MIN), '1 bar = 15 min', 'now']);
+  });
+
+  test('a 3-minute session draws 3 bars; an ended one shows its end time', async () => {
+    const first = minute(T) - 2;
+    await show(at(herd([bare({ startedAt: first * MIN, timeline: worked(first, first + 2) })])), expand('c'));
+    expect(qa('.rib[data-id="c"] .achart.full .bars > .bs')).toHaveLength(3);
+    await show(at(herd([bare({ startedAt: first * MIN, endedAt: (first + 1) * MIN, timeline: worked(first, first + 1) })]), { nowMs: T + 60 * MIN }), expand('c'));
+    expect(qa('.rib[data-id="c"] .achart.full .times span').map((e) => e.textContent)).toEqual([clock(first * MIN, T + 60 * MIN), '1 bar = 1 min', clock((first + 1) * MIN, T + 60 * MIN)]);
+  });
+
+  test('closed card: every session row shows the head-line chart where the quiet age was; the elapsed time is its only duration', async () => {
+    const quiet = { lastStepAt: T - 2 * 3_600_000 - 45 * MIN - 39_000 };
+    const noTasks = agent('n', { startedAt: start, timeline: worked(minute(start), minute(start) + 100), ...quiet });
+    await show(at(herd([card(quiet), noTasks])));
+    for (const id of ['c', 'n']) {
+      const chart = q(`.rib[data-id="${id}"] .l1 .achart.mini`);
+      expect(chart, id).not.toBeNull();
+      expect(chart?.previousElementSibling?.classList.contains('inl'), id).toBe(true);
+      expect(chart?.nextElementSibling?.classList.contains('el'), id).toBe(true);
+      expect(text(`.rib[data-id="${id}"] .l1 .inl`)).toBe('Edit: a.ts');
+      const head = q(`.rib[data-id="${id}"] .l1`)?.cloneNode(true);
+      if (!(head instanceof HTMLElement)) throw new Error('no head line');
+      for (const x of head.querySelectorAll('.el, .racts')) x.remove();
+      expect(head.textContent).not.toMatch(/\d+s\b/);
+      expect(qa(`.rib[data-id="${id}"] .l1 .el`)).toHaveLength(1);
+      // The elapsed time is whole minutes too (owner, 2026-12-16).
+      expect(text(`.rib[data-id="${id}"] .l1 .el`), id).toMatch(/^(<1m|\d+m|\d+h \d\dm)$/);
+    }
+  });
+
+  test('the amber mark and the subagent dots stay on the head-line and the expanded chart', async () => {
+    const first = minute(start);
+    const timeline = { working: [[first, first + 100]] as const, waiting: [[minute(T) - 1, minute(T) - 1]] as const, detail: [...calls(first, first + 100), { minute: minute(T) - 3, kinds: { editing: 1 }, agents: 2 }] };
+    await show(at(herd([card({ timeline })])));
+    expect(q('.rib[data-id="c"] .l1 .achart.mini .ws')).not.toBeNull();
+    expect(qa('.rib[data-id="c"] .l1 .achart.mini .ad')).toHaveLength(2);
+    await show(expand('c'));
+    expect(q('.rib[data-id="c"] .achart.full .ws')).not.toBeNull();
+    expect(qa('.rib[data-id="c"] .achart.full .ad')).toHaveLength(2);
+  });
+
+  test('task rows draw the task chart from its tool calls, with its start and end times', async () => {
+    const first = minute(T) - 20;
+    const t = row('7', 'running', { startedAt: first * MIN });
+    const ended = row('6', 'review', { startedAt: first * MIN, endedAt: (first + 10) * MIN });
+    await show(at(herd([card({ taskList: [t, ended], timeline: worked(first, first + 20) })])), expand('c'));
+    expect(qa('.rib[data-id="c"] .trow[data-task="7"] .achart.task .bars > .bs')).toHaveLength(21);
+    expect(qa('.rib[data-id="c"] .trow[data-task="7"] .achart.task .times span').map((e) => e.textContent)).toEqual([clock(first * MIN), 'now']);
+    expect(qa('.rib[data-id="c"] .trow[data-task="6"] .achart.task .bars > .bs')).toHaveLength(11);
+    expect(qa('.rib[data-id="c"] .trow[data-task="6"] .achart.task .times span').map((e) => e.textContent)).toEqual([clock(first * MIN), clock((first + 10) * MIN)]);
+  });
+
+  test('an open task reads now while its session is idle, and stops at the session end once the process is gone', async () => {
+    const first = minute(T) - 20;
+    const t = row('7', 'running', { startedAt: first * MIN });
+    // The turn ended 2 s ago: an idle card stays; a shipped one still lingers, so both draw their task rows.
+    const endedAt = T - 2_000;
+    const c = card({ taskList: [t], timeline: worked(first, first + 20), endedAt });
+    const times = (): (string | null)[] => qa('.rib[data-id="c"] .trow[data-task="7"] .achart.task .times span').map((e) => e.textContent);
+    await show(at(herd([], { history: [c], pids: { c: 4242 } })), expand('c'));
+    expect(times()).toEqual([clock(first * MIN), 'now']);
+    await show(at(herd([], { history: [c] })), expand('c'));
+    expect(times()).toEqual([clock(first * MIN), clock(endedAt)]);
+  });
+
+  test('the summary line sits right after the head line, above every chart and bar, closed and expanded', async () => {
+    const c = card({ task: 'Fix the login bug' });
+    for (const ui of [expand(), expand('c')]) {
+      await show(at(herd([c])), ui);
+      const summaryLine = q('.rib[data-id="c"] .task');
+      expect(q('.rib[data-id="c"] .l1')?.nextElementSibling).toBe(summaryLine);
+      const below = qa('.rib[data-id="c"] .achart, .rib[data-id="c"] .sbar').filter((x) => x.closest('.l1') === null);
+      expect(below.length).toBeGreaterThan(0);
+      for (const x of below) expect((summaryLine?.compareDocumentPosition(x) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  test('head-line ages are whole minutes: a 65 s wait reads 1m, a 35 s old archive reads <1m; no head line shows seconds', async () => {
+    const waiting = card({ question: 'Allow Bash?', waitingSince: T - 65_000 });
+    const archived = { a: { at: T - 35_000, activityAt: T - 60_000 } };
+    await show(at(herd([waiting, agent('a', { startedAt: start, lastStepAt: T - 60_000 })]), { archived }), { type: 'ui', ui: { ...baseUi, activeWithin: 'all' } });
+    expect(text('.rib[data-id="c"] .l1 .inl')).toBe('Waiting 1m · Allow Bash?');
+    click('.arch-h');
+    await view.updateComplete;
+    expect(text('.rib.cl[data-id="a"] .inl')).toBe('archived <1m ago');
+    for (const head of qa('.rib .l1')) {
+      const copy = head.cloneNode(true);
+      if (!(copy instanceof HTMLElement)) throw new Error('no head line');
+      // `.el` is the elapsed time (spec 7b's one duration); `.racts` holds buttons.
+      for (const x of copy.querySelectorAll('.el, .racts')) x.remove();
+      expect(copy.textContent).not.toMatch(/\d+s\b/);
+    }
+  });
+
   test('Subagents counts the running subagents of the session', async () => {
     const sub = agent('c/x', { kind: 'subagent', sessionId: 'c', startedAt: T - MIN, lastStepAt: T - 1_000 });
     const other = agent('d/x', { kind: 'subagent', sessionId: 'd', startedAt: T - MIN, lastStepAt: T - 1_000 });
@@ -508,54 +676,67 @@ describe('session card', () => {
   });
 });
 
+describe('summary line', () => {
+  test('the .task style is scoped: a task chart (class "achart task") is not styled by it', () => {
+    const rules = [...STYLES.matchAll(/(^|\n)([^{}\n]*\.task\b[^{}\n]*)\{/g)].map((m) => (m[2] ?? '').trim());
+    expect(rules).toContain('.rib > .task');
+    for (const selector of rules) expect(selector).toMatch(/^\.rib > \.task$|\.achart\.task|\.trow|\.hcard/);
+  });
+
+  const T = 100 * 3_600_000;
+  const TEXT = 'Fix the login bug\nand add a test';
+  const withTask = (over: Partial<Agent> = {}): Agent => agent('c', { startedAt: T - 60_000, lastStepAt: T - 1_000, task: TEXT, ...over });
+  const noTask: Agent = agent('c', { startedAt: T - 60_000, lastStepAt: T - 1_000 });
+  const at = (a: Agent[]): HostMessage => stateMsg(herd(a), { nowMs: T });
+  const done: SessionTask = { id: '1', subject: 'One', state: 'done', since: T - 9_000, reviewRounds: 0, doneAt: T - 5_000 };
+
+  test('shows under the head line with the full text as title, card closed', async () => {
+    await show(at([withTask()]));
+    const el = q('.rib[data-id="c"] .task');
+    expect(el?.textContent).toBe(TEXT);
+    expect(el?.getAttribute('title')).toBe(TEXT);
+    expect(q('.rib[data-id="c"] .l1')?.nextElementSibling).toBe(el);
+    expect(q('.rib[data-id="c"] .det')).toBeNull();
+  });
+
+  test.each([
+    ['tasks', { taskList: [done] }],
+    ['subagents', {}],
+    ['neither', {}],
+  ])('shows for a session with %s', async (name, over) => {
+    const sub = agent('c/x', { kind: 'subagent', sessionId: 'c', startedAt: T - 60_000, lastStepAt: T - 1_000 });
+    await show(at(name === 'subagents' ? [withTask(over), sub] : [withTask(over)]));
+    expect(text('.rib[data-id="c"] .task')).toBe('Fix the login bug and add a test');
+  });
+
+  test('is text, never HTML', async () => {
+    await show(at([withTask({ task: '<img src=x onerror=alert(1)>' })]));
+    expect(q('.rib[data-id="c"] .task img')).toBeNull();
+    expect(q('.rib[data-id="c"] .task')?.textContent).toBe('<img src=x onerror=alert(1)>');
+  });
+
+  test('a session without a task has none, and a subagent row never has one', async () => {
+    const sub = agent('c/x', { kind: 'subagent', sessionId: 'c', startedAt: T - 60_000, lastStepAt: T - 1_000, task: 'sub work' });
+    await show(at([noTask, sub]));
+    expect(q('.rib[data-id="c"] .task')).toBeNull();
+    expect(q('.rib[data-id="c/x"] .task')).toBeNull();
+  });
+});
+
 describe('claude.ai page row', () => {
   const URL_OK = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17';
   const expanded = (a: Agent, over: Partial<Extract<HostMessage, { type: 'state' }>> = {}): Promise<void> =>
     show(stateMsg(herd([a]), over), { type: 'ui', ui: { ...baseUi, expanded: [a.id] } });
 
-  test('without a page: a Create claude.ai page button that posts page-request', async () => {
+  test('without a page: no page row, also for an ended or closed session', async () => {
     await expanded(agent('s'));
-    expect(text('.rib[data-id="s"] .pgrow')).toBe('Create claude.ai page');
-    click('.rib[data-id="s"] [data-act=page-request]');
-    expect(sent.at(-1)).toEqual({ type: 'page-request', agentId: 's' });
-  });
-
-  test('the button is off while the service is not connected', async () => {
-    await expanded(agent('s'), { connected: false });
-    const b = q('.rib[data-id="s"] [data-act=page-request]');
-    expect(b instanceof HTMLButtonElement && b.disabled).toBe(true);
-  });
-
-  test('requested: says it is made on the next turn', async () => {
-    await expanded(agent('s', { pageRequestedAt: NOW - 5 }));
-    expect(text('.rib[data-id="s"] .pgrow')).toBe('claude.ai page requested · made on the next turn');
-    expect(q('.rib[data-id="s"] [data-act=page-request]')).toBeNull();
-  });
-
-  test('a request older than two minutes offers Ask again, which posts page-request', async () => {
-    await expanded(agent('s', { pageRequestedAt: NOW - 2 * 60_000 }));
-    expect(text('.rib[data-id="s"] .pgrow')).toBe('claude.ai page requested · made on the next turn Ask again');
-    click('.rib[data-id="s"] [data-act=page-request]');
-    expect(sent.at(-1)).toEqual({ type: 'page-request', agentId: 's' });
-  });
-
-  test('an ended turn offers the button only while its process lives', async () => {
-    await expanded(agent('s', { endedAt: NOW - 5 }));
-    expect(q('.rib[data-id="s"] [data-act=page-request]')).toBeNull();
-    await show(stateMsg(herd([agent('s', { endedAt: NOW - 5 })], { pids: { s: 7 } })), { type: 'ui', ui: { ...baseUi, expanded: ['s'] } });
-    expect(text('.rib[data-id="s"] .pgrow')).toBe('Create claude.ai page');
-  });
-
-  test('an ended session (closed or failed) offers no button', async () => {
+    expect(q('.rib[data-id="s"] .pgrow')).toBeNull();
     await expanded(agent('s', { endedAt: NOW - 5, closedAt: NOW - 1 }));
-    expect(q('.rib[data-id="s"] [data-act=page-request]')).toBeNull();
-    await expanded(agent('s', { endedAt: NOW - 5, failReason: 'boom', pageRequestedAt: NOW - 5 * 60_000 }));
-    expect(text('.rib[data-id="s"] .pgrow')).toBe('claude.ai page requested · made on the next turn');
-    expect(q('.rib[data-id="s"] [data-act=page-request]')).toBeNull();
+    expect(q('.rib[data-id="s"] .pgrow')).toBeNull();
   });
 
-  test('with a page: the link, which wins over a request', async () => {
-    await expanded(agent('s', { monitorUrl: URL_OK, pageRequestedAt: NOW - 5 }));
+  test('with a page: the link', async () => {
+    await expanded(agent('s', { monitorUrl: URL_OK }));
     const link = q('.rib[data-id="s"] .pgrow a');
     expect(link?.textContent.trim()).toBe('Task page on claude.ai ↗');
     expect(link?.getAttribute('href')).toBe(URL_OK);

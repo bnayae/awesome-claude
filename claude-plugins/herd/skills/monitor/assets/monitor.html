@@ -6,21 +6,29 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
 /* Layout: one column. Ask card (only while Claude is blocked), summary strip, then task tables grouped by `group`. */
+/* State colours come from the design tokens (packages/model/src/design-tokens.ts). Run `pnpm gen:tokens` after a token change. */
+/* herd-tokens:css:start */
+:root { --ok: #1f8a4c; --run: #2f6fd6; --review: #8a5a00; --fix: #b4451f; --block: #b3261e; --wait: #7a8594; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --ok: #4cc283; --run: #6ea2ff; --review: #e0b453; --fix: #f08a62; --block: #ff7a70; --wait: #8b97a6; } }
+:root[data-theme="dark"] { --ok: #4cc283; --run: #6ea2ff; --review: #e0b453; --fix: #f08a62; --block: #ff7a70; --wait: #8b97a6; }
+:root { --bar: 3px; --gap: 1px; --bar-idle: 2px; --bar-min: 3px; --session-chart: 240px; }
+:root { --state-glow: drop-shadow(0 0 1.2px color-mix(in srgb, currentColor 85%, transparent)); }
+/* herd-tokens:css:end */
 :root {
   --bg: #f6f7f9; --surface: #ffffff; --fg: #17202b; --muted: #5d6877; --line: #dde2e8;
-  --accent: #2f6fd6;
-  --ok: #1f8a4c; --run: #2f6fd6; --review: #8a5a00; --fix: #b4451f; --block: #b3261e; --wait: #7a8594;
+  --accent: var(--run);
   --font-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #11161d; --surface: #18202a; --fg: #e6ebf1; --muted: #98a3b1; --line: #2a3440;
-  --accent: #6ea2ff; --ok: #4cc283; --run: #6ea2ff; --review: #e0b453; --fix: #f08a62; --block: #ff7a70; --wait: #8b97a6;
   color-scheme: dark; } }
 :root[data-theme="dark"] {
   --bg: #11161d; --surface: #18202a; --fg: #e6ebf1; --muted: #98a3b1; --line: #2a3440;
-  --accent: #6ea2ff; --ok: #4cc283; --run: #6ea2ff; --review: #e0b453; --fix: #f08a62; --block: #ff7a70; --wait: #8b97a6;
   color-scheme: dark; }
+/* The page is the size container: narrow rules follow the page width (a narrow window, or a narrow frame). Size
+   containment stops the body's background from reaching the canvas, so the root carries the page background. */
+html { container-type: inline-size; background: var(--bg); }
 /* `hidden` must win over the display rules below (.ask is a grid, .ask-cmd a block). */
 [hidden] { display: none !important; }
 body { background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 15px; line-height: 1.5; }
@@ -30,6 +38,7 @@ body { background: var(--bg); color: var(--fg); font-family: var(--font-ui); fon
 header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
 h1 { margin: 0; font-size: 1.45rem; font-weight: 600; text-wrap: balance; }
 .sub { color: var(--muted); font-size: .9rem; }
+#summary { margin: 0; color: var(--muted); font-size: .92rem; white-space: pre-line; }
 .live { font-family: var(--font-mono); font-size: .78rem; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--wait); }
 .live.on .dot { background: var(--ok); }
@@ -39,25 +48,40 @@ h1 { margin: 0; font-size: 1.45rem; font-weight: 600; text-wrap: balance; }
 .meter { height: 10px; background: var(--line); border-radius: 999px; overflow: hidden; display: flex; }
 .meter span { display: block; height: 100%; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .82rem; color: var(--muted); }
-.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
-section h2 { margin: 0 0 8px; font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+.legend > span { display: inline-flex; align-items: center; gap: 5px; }
+section h2 { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 8px; font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
 .tablewrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 table { width: 100%; border-collapse: collapse; min-width: 560px; }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
 tr:last-child td { border-bottom: 0; }
 th { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
-td.id { font-family: var(--font-mono); font-size: .85rem; color: var(--muted); white-space: nowrap; width: 3.5rem; }
-td.note { color: var(--muted); font-size: .88rem; min-width: 0; }
-td.when { font-family: var(--font-mono); font-size: .78rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.pill { display: inline-block; font-size: .75rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.tid { font-family: var(--font-mono); font-size: .82em; color: var(--muted); margin-right: 6px; white-space: nowrap; }
+td.what { min-width: 8em; overflow-wrap: anywhere; }
+td.note { color: var(--muted); font-size: .88rem; min-width: 0; overflow-wrap: anywhere; }
+td.st-cell, td.activity { width: 1%; white-space: nowrap; }
+/* A task state: its icon, then its label. Wide pages show both in a pill; narrow pages show the icon, the label stays for screen readers. */
+.st { display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; font-weight: 600; padding: 1px 8px 1px 3px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+/* The icon is the bare glyph (no ring or disc) with a halo in its state tone (--state-glow, from the tokens). Emoji keep
+   their own colours. A task that waits for you carries a small hand on the icon's top-right corner, without the halo. */
+.st-icon { position: relative; display: inline-grid; place-items: center; width: 14px; height: 14px; font-style: normal; font-size: .72rem; line-height: 1; }
+.st-icon .g { filter: var(--state-glow); }
+.st.waits { gap: 8px; }
+.st-icon .wm { position: absolute; right: -7px; top: -7px; font-size: .6rem; line-height: 1; filter: drop-shadow(0 0 1px var(--surface)) drop-shadow(0 0 1px var(--surface)); }
+.legend .st-icon { width: auto; height: auto; font-size: .9rem; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.note-mark, .note-sr { display: none; }
+tr[data-note]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .s-done { color: var(--ok); } .s-running { color: var(--run); } .s-review { color: var(--review); }
-.s-fixing { color: var(--fix); } .s-blocked { color: var(--block); } .s-pending { color: var(--wait); } .s-skipped { color: var(--wait); }
+.s-fixing { color: var(--fix); } .s-blocked { color: var(--block); } .s-failed { color: var(--block); } .s-pending { color: var(--wait); } .s-skipped { color: var(--wait); }
+/* The legend's "Waiting for you" hand: review (amber) means "needs you". */
+.s-wait { color: var(--review); }
 tr.current td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .summary-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .toggle { font: inherit; font-size: .82rem; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
 .toggle[aria-pressed="true"] { border-color: var(--ok); color: var(--ok); }
 .toggle:focus-visible, .done-fold button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 section h2 .gcount { font-weight: 500; letter-spacing: 0; text-transform: none; margin-left: 8px; font-variant-numeric: tabular-nums; }
+section h2 .gtime { margin-left: auto; padding-left: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; color: var(--muted); }
 tr.done-fold td { padding: 0; }
 .done-fold button { font: inherit; font-size: .88rem; width: 100%; text-align: left; padding: 10px 12px; border: 0; background: color-mix(in srgb, var(--ok) 7%, transparent); color: var(--ok); cursor: pointer; }
 .done-fold button:hover { background: color-mix(in srgb, var(--ok) 13%, transparent); }
@@ -69,6 +93,7 @@ tr.done-fold td { padding: 0; }
 @media (prefers-reduced-motion: reduce) { .pulse { animation: none } }
 .ask-q { font-size: 1.05rem; font-weight: 600; text-wrap: balance; }
 .ask-d { color: var(--muted); white-space: pre-wrap; font-size: .92rem; }
+.ask-link a { color: var(--accent); overflow-wrap: anywhere; }
 .ask-cmd { display: block; font-family: var(--font-mono); font-size: .82rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; overflow-x: auto; white-space: pre; }
 .ask-opts { display: flex; flex-wrap: wrap; gap: 8px; }
 .btn { font: inherit; font-size: .9rem; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); cursor: pointer; }
@@ -82,6 +107,35 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 .ask.answered { border-color: var(--ok); }
 .ask.answered .ask-head { color: var(--ok); }
 .ask.answered .pulse { background: var(--ok); animation: none; }
+/* Activity charts: one bar per <i>, every bar --bar wide with a --gap gap, in every layout (chart tokens). A chart is as wide
+   as its bars; when space is short the oldest bars are cut off (overflow + flex-end), never made thinner.
+   A bar with any work is at least --bar-min tall, always above the --bar-idle tick. */
+.act { display: inline-flex; flex-wrap: nowrap; align-items: flex-end; justify-content: flex-end; gap: var(--gap); overflow: hidden; max-width: 100%; height: 16px; vertical-align: middle; }
+.act i { flex: 0 0 var(--bar); width: var(--bar); min-width: var(--bar); max-width: var(--bar); min-height: var(--bar-min); box-sizing: border-box; background: var(--accent); border-radius: 1px 1px 0 0; }
+.act i.idle { height: var(--bar-idle); min-height: 0; background: var(--line); }
+td .act, h2 .act { margin-left: 10px; }
+/* The session chart sits at the right end of the meter row, with room for 60 bars. The meter always keeps 40px. */
+.meter-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; }
+.meter-row .meter { flex: 1 1 auto; min-width: 40px; }
+.meter-row .act { flex: 0 1 auto; min-width: 0; max-width: min(var(--session-chart), 60%); }
+/* A task's chart in the Activity column. Its start and end show in its tooltip only. */
+td.activity .act { margin-left: 0; }
+/* Narrow pages (600 px or less): no Note column; the note shows as a card on hover or keyboard focus of its row, from its
+   data-note attribute (CSS only: the content policy allows no inline style). Screen readers read it from the What cell's
+   visually hidden copy. The tables lose their minimum width, so a 360 px page has no sideways scroll. The state shows as
+   its icon, the label as tooltip and screen-reader text. */
+@container (max-width: 600px) {
+  table { min-width: 0; }
+  .tablewrap { overflow: visible; }
+  td.note, th.note { display: none; }
+  .st { border-color: transparent; padding: 0; }
+  .st .st-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .st .st-icon { width: 18px; height: 18px; font-size: .8rem; }
+  .note-mark { display: inline; margin-left: 4px; color: var(--muted); font-size: .8em; }
+  .note-sr { display: inline; position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  tr[data-note] { position: relative; }
+  tr[data-note]:hover::after, tr[data-note]:focus::after, tr[data-note]:focus-within::after { content: attr(data-note); position: absolute; left: 10px; right: 10px; top: 100%; z-index: 5; background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-size: .82rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+}
 </style>
 
 <div class="wrap">
@@ -92,15 +146,17 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
     </div>
     <span class="live" id="live"><span class="dot"></span><span id="liveText">Connecting…</span></span>
   </header>
+  <p id="summary" hidden></p>
 
   <div class="ask" id="ask" hidden aria-live="assertive">
     <div class="ask-head"><span class="pulse"></span><span id="askHead">Waiting for you</span></div>
     <div class="ask-q" id="askQ"></div>
     <div class="ask-d" id="askD"></div>
+    <div class="ask-link" id="askLink" hidden></div>
     <code class="ask-cmd" id="askCmd" hidden></code>
     <div class="ask-opts" id="askOpts"></div>
     <div id="askReply">
-      <label for="askText" class="ask-status">Or write a reply</label>
+      <label for="askText" class="ask-status" id="askReplyLabel">Or write a reply</label>
       <textarea id="askText" placeholder="Your answer…"></textarea>
       <div class="ask-opts"><button class="btn secondary" id="askSend" type="button">Send reply</button></div>
     </div>
@@ -119,7 +175,7 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
       <div class="count" id="count">Waiting for the task list…</div>
       <button class="toggle" id="collapseDone" type="button" aria-pressed="false" hidden>Collapse done tasks</button>
     </div>
-    <div class="meter" id="meter" role="img" aria-label="Progress by status"></div>
+    <div class="meter-row"><div class="meter" id="meter" role="img" aria-label="Progress by status"></div></div>
     <div class="legend" id="legend"></div>
   </div>
 
@@ -130,20 +186,82 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 
 <script>
 // Data contract (written by Claude through ArtifactData; this page only reads it, except `answer`):
-//   tasks/<id>   {id, title, group, status, note, order, updatedAt}
-//   asks/current {open, question, detail, command, options[], answerOn?, answer, answeredAt}
-//   answerOn "herd": Claude asked through Herd; the card is read-only and the page never writes `answer`.
-//   meta/page    {subtitle}   (optional; overrides the subtitle baked into the page)
-const ORDER = ["done", "review", "fixing", "running", "blocked", "pending", "skipped"];
-const LABEL = { done: "Done", review: "In review", fixing: "Fixing", running: "Running", blocked: "Blocked", pending: "Pending", skipped: "Skipped" };
-const VAR = { done: "--ok", review: "--review", fixing: "--fix", running: "--run", blocked: "--block", pending: "--wait", skipped: "--wait" };
-const BASE_TITLE = document.title;
+//   tasks/<id>   {id, title, group, status, note, order, updatedAt}   (updatedAt is not shown)
+//   asks/current {open, question, detail, command, options[], reply?, replyLabel?, link?, answerOn?, answer, answeredAt}
+//   reply false hides the reply box; replyLabel replaces its label; link (http or https) shows under the detail.
+//   answerOn "herd" or "chat": the question is answered elsewhere; the card is read-only and the page never writes `answer`.
+//   meta/page    {subtitle, title?, summary?}   (optional; subtitle and title override the ones baked into the page)
+//   Charts, all optional (Herd fills them on the local page): tasks/<id>.activity, meta/page.activity (the session),
+//   meta/page.groups [{name, activity?, startedAt?, endedAt?}] (name = the tasks' group). activity {bars: 0..1 per bar, oldest first, barMinutes, from, to?}.
+//   A task row's chart (the Activity column) shows the newest CHART.rowBars bars; its tooltip holds the span those bars cover.
+//   Times, all optional (ISO): a group's show at the right of its heading. tasks/<id>.startedAt/endedAt are not shown.
+//   tasks/<id>.waiting (optional, Herd fills it): true puts the wait mark on the task's state icon.
+// State order, labels, state icons, the note mark, the wait mark and its label, colour variables, chart sizes, chart
+// texts and the clock and duration formatters, from the design tokens (`pnpm gen:tokens`).
+/* herd-tokens:script:start */
+const ORDER = ["done","review","fixing","running","blocked","failed","pending","skipped"];
+const FINISHED = ["done","skipped"];
+const LABEL = {"done":"Done","running":"Running","review":"In review","fixing":"Fixing","blocked":"Blocked","failed":"Failed","pending":"Pending","skipped":"Skipped"};
+const ICON = {"done":"✓","running":"▶","review":"👓","fixing":"🐞","blocked":"⛔","failed":"✕","pending":"○","skipped":"⤳"};
+const NOTE_MARK = "ⓘ";
+const WAIT_MARK = "✋";
+const WAIT_LABEL = "Waiting for you";
+const VAR = {"done":"--ok","running":"--run","review":"--review","fixing":"--fix","blocked":"--block","failed":"--block","pending":"--wait","skipped":"--wait"};
+const CHART = {"taskBars":24,"rowBars":12,"sessionBars":60};
+const CHART_TEXT = {"open":"now","range":" – ","join":" · ","barSize":"1 bar = {n} min"};
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const pad2 = n => String(n).padStart(2, "0");
+const clock = (d, withDate) => (withDate ? `${MONTHS[d.getMonth()]} ${d.getDate()}, ` : "") + `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+function duration(ms) { const m = Math.max(0, Math.floor(ms / 60000)); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${pad2(m % 60)}m`; }
+/* herd-tokens:script:end */
+let BASE_TITLE = document.title;
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-function fmtTime(v) {
-  if (typeof v !== "string") return "";
-  const d = new Date(v); if (isNaN(d)) return "";
-  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+// A chart of tool calls, or null for missing or bad data. Heights go through element.style: the content policy blocks style attributes.
+// `keep`: draw only the newest this many bars; the label then starts at the first bar drawn.
+function chart(a, keep) {
+  const all = a && a.bars;
+  if (!Array.isArray(all) || all.length === 0 || all.length > CHART.sessionBars || !all.every(v => typeof v === "number" && Number.isFinite(v))) return null;
+  if (typeof a.from !== "string" || isNaN(new Date(a.from))) return null;
+  const barMinutes = Number(a.barMinutes) || 1;
+  const bars = keep ? all.slice(-keep) : all;
+  const from = new Date(new Date(a.from).getTime() + (all.length - bars.length) * barMinutes * 60000);
+  const to = typeof a.to === "string" && !isNaN(new Date(a.to)) ? new Date(a.to) : null;
+  const label = clock(from, !isToday(from)) + CHART_TEXT.range + (to ? clock(to, !isToday(to)) : CHART_TEXT.open) + CHART_TEXT.join + CHART_TEXT.barSize.replace("{n}", String(barMinutes));
+  const box = el("span", "act"); box.setAttribute("role", "img"); box.setAttribute("aria-label", label); box.title = label;
+  bars.forEach(v => {
+    const level = Math.min(1, Math.max(0, v));
+    const bar = el("i", level > 0 ? null : "idle");
+    if (level > 0) bar.style.height = Math.round(level * 100) + "%";
+    box.appendChild(bar);
+  });
+  return box;
+}
+// Times in the viewer's local time, 24-hour: `clock` and `duration` come from the token block above, so every viewer sees one form.
+function toDate(v) { if (typeof v !== "string") return null; const d = new Date(v); return isNaN(d) ? null : d; }
+const isToday = d => d.toDateString() === new Date().toDateString();
+// At the right of a group heading: "11:27 – 11:40 · 13m", or "11:27 – now · 1h 05m" while open. Another day: dates on both ends.
+function groupTime(g) {
+  const start = toDate(g && g.startedAt); if (!start) return null;
+  const end = toDate(g.endedAt);
+  const withDate = !isToday(start) || (end !== null && !isToday(end));
+  return el("span", "gtime", clock(start, withDate) + CHART_TEXT.range + (end ? clock(end, withDate) : CHART_TEXT.open) + CHART_TEXT.join + duration((end || new Date()) - start));
+}
+// A state icon, hidden from screen readers: the glyph (with its halo) and, for a task that waits for you, the wait mark.
+function stateIcon(cls, glyph, waiting) {
+  const icon = el("i", "st-icon" + (cls ? " " + cls : "")); icon.setAttribute("aria-hidden", "true");
+  icon.appendChild(el("span", "g", glyph));
+  if (waiting) icon.appendChild(el("span", "wm", WAIT_MARK));
+  return icon;
+}
+// A task state: its icon and its label. CSS shows the label on wide pages only; the title is the tooltip. A waiting task
+// says so to screen readers after its label.
+function stateMark(s, waiting) {
+  const wait = WAIT_LABEL.toLowerCase();
+  const mark = el("span", "st s-" + s + (waiting ? " waits" : "")); mark.title = waiting ? `${LABEL[s]} · ${wait}` : LABEL[s];
+  mark.append(stateIcon(null, ICON[s], waiting), el("span", "st-label", LABEL[s]));
+  if (waiting) mark.appendChild(el("span", "sr", ", " + wait));
+  return mark;
 }
 
 // Collapse state is a per-viewer convenience, so it lives in localStorage, never in the shared db.
@@ -165,7 +283,10 @@ function syncNeeds() {
   if (!askOpen) document.title = show ? "● Needs you · " + BASE_TITLE : BASE_TITLE;
 }
 const expandedGroups = new Set(); // groups whose done rows the viewer opened while collapse is on
+const EMPTY_GROUPS = [...document.getElementById("groups").childNodes].map(n => n.cloneNode(true)); // the placeholder for an empty list
 let lastRows = [];
+let groupInfo = new Map(); // group name -> {activity?, startedAt?, endedAt?}, from meta/page.groups
+let sessionChart = null; // the drawn session chart, at the right end of the meter row
 
 function syncToggle() {
   const b = document.getElementById("collapseDone");
@@ -187,40 +308,65 @@ function render(rows) {
   const tasks = rows.map(r => ({
     id: String(r.id ?? ""), title: String(r.title ?? ""), group: String(r.group ?? r.plan ?? "Tasks"),
     status: ORDER.includes(r.status) ? r.status : "pending", note: String(r.note ?? ""),
-    order: Number(r.order) || 0, updatedAt: r.updatedAt
+    order: Number(r.order) || 0, updatedAt: r.updatedAt, activity: r.activity, waiting: r.waiting === true
   })).sort((a, b) => a.order - b.order);
   blocked = tasks.filter(t => t.status === "blocked");
   syncNeeds();
-  if (!tasks.length) return;
+  const meter = document.getElementById("meter"); meter.replaceChildren();
+  const legend = document.getElementById("legend"); legend.replaceChildren();
+  if (!tasks.length) {
+    // An emptied list leaves no stale rows: the placeholder comes back, the count and meter clear.
+    document.getElementById("count").replaceChildren();
+    document.getElementById("collapseDone").hidden = true;
+    groups.replaceChildren(...EMPTY_GROUPS.map(n => n.cloneNode(true)));
+    return;
+  }
 
   const counts = Object.fromEntries(ORDER.map(s => [s, 0]));
   tasks.forEach(t => counts[t.status]++);
   const total = tasks.length;
-  document.getElementById("count").replaceChildren(el("b", null, String(counts.done)), document.createTextNode(` of ${total} tasks done`));
+  // Done and skipped both count as finished, as on every Herd surface (FINISHED, from the tokens).
+  const finished = tasks.filter(t => FINISHED.includes(t.status)).length;
+  document.getElementById("count").replaceChildren(el("b", null, String(finished)), document.createTextNode(` of ${total} tasks done`));
   document.getElementById("collapseDone").hidden = counts.done === 0;
 
-  const meter = document.getElementById("meter"); meter.replaceChildren();
-  const legend = document.getElementById("legend"); legend.replaceChildren();
   ORDER.forEach(s => {
     if (!counts[s]) return;
     const seg = el("span"); seg.style.width = (counts[s] / total * 100) + "%"; seg.style.background = `var(${VAR[s]})`;
     meter.appendChild(seg);
-    const item = el("span"); const sw = el("i"); sw.style.background = `var(${VAR[s]})`;
-    item.append(sw, document.createTextNode(`${LABEL[s]} ${counts[s]}`)); legend.appendChild(item);
+    const item = el("span");
+    item.append(stateIcon("s-" + s, ICON[s], false), document.createTextNode(`${LABEL[s]} ${counts[s]}`)); legend.appendChild(item);
   });
+  // The wait mark's entry, while a task waits for you.
+  const waitingCount = tasks.filter(t => t.waiting).length;
+  if (waitingCount) {
+    const item = el("span");
+    item.append(stateIcon("s-wait", WAIT_MARK, false), document.createTextNode(`${WAIT_LABEL} ${waitingCount}`)); legend.appendChild(item);
+  }
 
   const byGroup = new Map();
   tasks.forEach(t => { if (!byGroup.has(t.group)) byGroup.set(t.group, []); byGroup.get(t.group).push(t); });
   const current = tasks.find(t => t.status === "running" || t.status === "review" || t.status === "fixing");
 
+  // A keyboard user on a fold button or a task row (its note card open) keeps the focus when the groups are drawn again.
+  const focused = document.activeElement;
+  const focusGroup = focused && groups.contains(focused) && focused.closest(".done-fold") ? focused.closest("section").dataset.group : null;
+  const focusTask = focused && groups.contains(focused) && focused.matches("tr[data-task]") ? focused.dataset.task : null;
+  let refocus = null;
   groups.replaceChildren();
   for (const [group, list] of byGroup) {
     const doneList = list.filter(t => t.status === "done");
     const h2 = el("h2", null, group);
-    h2.appendChild(el("span", "gcount", `${doneList.length} of ${list.length} done`));
-    const sec = el("section"); sec.appendChild(h2);
+    h2.appendChild(el("span", "gcount", `${list.filter(t => FINISHED.includes(t.status)).length} of ${list.length} done`));
+    const info = groupInfo.get(group);
+    const gChart = chart(info && info.activity); if (gChart) h2.appendChild(gChart);
+    const gTime = groupTime(info); if (gTime) h2.appendChild(gTime);
+    const sec = el("section"); sec.dataset.group = group; sec.appendChild(h2);
     const wrap = el("div", "tablewrap"); const table = el("table");
-    const head = el("tr"); ["Task", "What", "Status", "Note", "Updated"].forEach(h => head.appendChild(el("th", null, h)));
+    // The status column has no visible header: its icons say it. Screen readers still hear "Status".
+    const head = el("tr");
+    const stHead = el("th"); stHead.appendChild(el("span", "sr", "Status"));
+    head.append(el("th", null, "What"), stHead, el("th", "note", "Note"), el("th", null, "Activity"));
     const thead = el("thead"); thead.appendChild(head); table.appendChild(thead);
     const tbody = el("tbody");
     // Collapsed: all done rows of this group fold into one row at the top that shows their count.
@@ -228,27 +374,42 @@ function render(rows) {
     const fold = collapseDone && doneList.length > 0 && !expandedGroups.has(group);
     if (collapseDone && doneList.length > 0) {
       const n = doneList.length;
-      const tr = el("tr", "done-fold"); const td = el("td"); td.colSpan = 5;
-      const b = el("button", null, `✓ ${n} done ${n === 1 ? "task" : "tasks"} · ${fold ? "show" : "hide"}`);
+      const tr = el("tr", "done-fold"); const td = el("td"); td.colSpan = 4;
+      const b = el("button", null, `${ICON.done} ${n} done ${n === 1 ? "task" : "tasks"} · ${fold ? "show" : "hide"}`);
       b.type = "button"; b.setAttribute("aria-expanded", String(!fold));
       b.addEventListener("click", () => {
         if (fold) expandedGroups.add(group); else expandedGroups.delete(group);
         render(lastRows);
       });
       td.appendChild(b); tr.appendChild(td); tbody.appendChild(tr);
+      if (focusGroup === group) refocus = b;
     }
     list.forEach(t => {
       if (fold && t.status === "done") return;
       const tr = el("tr"); if (current && t.id === current.id) tr.className = "current";
-      tr.appendChild(el("td", "id", t.id));
-      tr.appendChild(el("td", null, t.title));
-      const st = el("td"); st.appendChild(el("span", "pill s-" + t.status, LABEL[t.status])); tr.appendChild(st);
+      tr.dataset.task = t.id;
+      const what = el("td", "what");
+      what.append(el("span", "tid", "#" + t.id), el("span", "ttl", t.title));
+      // A note: narrow pages hide the Note column and show it as a card on hover or focus of the row (CSS, from data-note).
+      // Screen readers read it from a visually hidden copy in the What cell there (CSS shows it on narrow pages only).
+      if (t.note) {
+        tr.dataset.note = t.note; tr.tabIndex = 0;
+        const mark = el("span", "note-mark", NOTE_MARK); mark.setAttribute("aria-hidden", "true");
+        what.append(mark, el("span", "note-sr", ", note: " + t.note));
+        if (focusTask === t.id) refocus = tr;
+      }
+      tr.appendChild(what);
+      const st = el("td", "st-cell"); st.appendChild(stateMark(t.status, t.waiting)); tr.appendChild(st);
       tr.appendChild(el("td", "note", t.note));
-      tr.appendChild(el("td", "when", fmtTime(t.updatedAt)));
+      // Activity: the newest CHART.rowBars bars. The tooltip holds the span they cover: its start and end (or now).
+      const act = el("td", "activity");
+      const tChart = chart(t.activity, CHART.rowBars); if (tChart) act.appendChild(tChart);
+      tr.appendChild(act);
       tbody.appendChild(tr);
     });
     table.appendChild(tbody); wrap.appendChild(table); sec.appendChild(wrap); groups.appendChild(sec);
   }
+  if (refocus) refocus.focus();
 }
 
 function setLive(on, text) {
@@ -263,11 +424,11 @@ function setLive(on, text) {
   const ask = document.getElementById("ask");
   const askRef = db.doc("asks/current");
 
-  // An ask Claude opened through Herd is answered on the Herd page or in the chat; this page only shows it.
-  let onHerd = false;
+  // An ask Claude opened through Herd, or a question waiting in the chat, is answered there; this page only shows it.
+  let readOnly = false;
   async function answer(text) {
     const value = String(text || "").trim();
-    if (!value || onHerd) return;
+    if (!value || readOnly) return;
     document.querySelectorAll("#ask button").forEach(b => b.disabled = true);
     document.getElementById("askStatus").textContent = "Sending…";
     try {
@@ -287,17 +448,28 @@ function setLive(on, text) {
     askOpen = open;
     syncNeeds();
     if (!open) return;
-    onHerd = a.answerOn === "herd";
-    document.getElementById("askReply").hidden = onHerd;
-    const answered = !onHerd && typeof a.answer === "string" && a.answer.length > 0;
+    const onHerd = a.answerOn === "herd";
+    const inChat = a.answerOn === "chat";
+    readOnly = onHerd || inChat;
+    document.getElementById("askReply").hidden = readOnly || a.reply === false;
+    document.getElementById("askReplyLabel").textContent = typeof a.replyLabel === "string" && a.replyLabel ? a.replyLabel : "Or write a reply";
+    const answered = !readOnly && typeof a.answer === "string" && a.answer.length > 0;
     ask.classList.toggle("answered", answered);
     document.getElementById("askHead").textContent = answered ? "Answer sent. Claude picks it up at its next check" : "Waiting for you";
     document.getElementById("askQ").textContent = String(a.question || "");
     document.getElementById("askD").textContent = String(a.detail || "");
+    // Only web links: a javascript: or data: link never becomes an anchor.
+    const linkBox = document.getElementById("askLink"); linkBox.replaceChildren();
+    const link = typeof a.link === "string" && /^https?:\/\//i.test(a.link) ? a.link : "";
+    linkBox.hidden = !link;
+    if (link) {
+      const anchor = el("a", null, link); anchor.href = link; anchor.target = "_blank"; anchor.rel = "noopener noreferrer";
+      linkBox.appendChild(anchor);
+    }
     const cmd = document.getElementById("askCmd");
     cmd.hidden = !a.command; cmd.textContent = String(a.command || "");
     const opts = document.getElementById("askOpts"); opts.replaceChildren();
-    (onHerd ? [] : Array.isArray(a.options) ? a.options : []).forEach(o => {
+    (readOnly ? [] : Array.isArray(a.options) ? a.options : []).forEach(o => {
       const label = String(o && o.label || o);
       const b = el("button", "btn", label); b.type = "button"; b.disabled = answered;
       b.addEventListener("click", () => answer(label));
@@ -308,6 +480,7 @@ function setLive(on, text) {
     document.getElementById("askSend").disabled = answered;
     document.getElementById("askStatus").textContent = onHerd
       ? "Answer it on the Herd page (the band, /herd or VS Code), or in the chat."
+      : inChat ? "Answer it in the Claude chat."
       : answered ? "Your answer: " + a.answer : "";
     document.title = answered ? BASE_TITLE : "● Waiting for you · " + BASE_TITLE;
   }, () => {});
@@ -315,6 +488,22 @@ function setLive(on, text) {
   db.doc("meta/page").onSnapshot(snap => {
     const m = snap.exists ? (snap.data() || {}) : {};
     if (typeof m.subtitle === "string" && m.subtitle) document.getElementById("sub").textContent = m.subtitle;
+    if (typeof m.title === "string" && m.title && m.title !== BASE_TITLE) {
+      document.querySelector("h1").textContent = m.title;
+      // Keep the "● Waiting for you · " or "● Needs you · " mark in front of the old base.
+      const mark = document.title.endsWith(BASE_TITLE) ? document.title.slice(0, document.title.length - BASE_TITLE.length) : "";
+      BASE_TITLE = m.title;
+      document.title = mark + BASE_TITLE;
+    }
+    const summary = document.getElementById("summary");
+    const text = typeof m.summary === "string" ? m.summary.trim() : "";
+    summary.hidden = !text; summary.textContent = text;
+    // Charts: keep them, then draw again. The fold state (collapseDone, expandedGroups) stays as it is.
+    if (sessionChart) sessionChart.remove();
+    sessionChart = chart(m.activity);
+    if (sessionChart) document.getElementById("meter").after(sessionChart);
+    groupInfo = new Map((Array.isArray(m.groups) ? m.groups : []).filter(g => g && typeof g.name === "string").map(g => [g.name, g]));
+    render(lastRows);
   }, () => {});
 
   db.collection("tasks").orderBy("order").onSnapshot(snap => {

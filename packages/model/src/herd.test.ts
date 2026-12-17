@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
-import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, EMPTY_HERD, isHerdState, PAGE_REASK_MS, pruneStale, requestPage, claudePageRow, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
+import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, isHerdState, pruneStale, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
 
@@ -253,37 +253,71 @@ describe('monitor link', () => {
   });
 });
 
-describe('page request', () => {
-  const URL_OK = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17';
-  test('requestPage sets pageRequestedAt on a running session', () => {
-    const s = ev({ event: 'SessionStart', ...b });
-    expect(requestPage(s, 's1', T0 + 9).agents['s1']?.pageRequestedAt).toBe(T0 + 9);
+describe('task text', () => {
+  const prompt = (text: string, extra: Partial<Extract<HookEvent, { event: 'UserPromptSubmit' }>> = {}): HookEvent => ({ event: 'UserPromptSubmit', ...b, prompt: text, ...extra });
+  test('a main-session prompt sets task to its excerpt, and a second one replaces it', () => {
+    const first = run([prompt('fix the bug\n\nplease')]);
+    expect(first.agents['s1']?.task).toBe('fix the bug\nplease');
+    expect(ev(prompt('now the tests'), first, T0 + 5000).agents['s1']?.task).toBe('now the tests');
   });
-  test('requestPage sets it on an idle session in history, and a revive keeps it', () => {
-    const idle = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
-    expect(idle.agents['s1']).toBeUndefined();
-    const requested = requestPage(idle, 's1', T0 + 9);
-    expect(requested.history[0]?.pageRequestedAt).toBe(T0 + 9);
-    const revived = ev({ event: 'UserPromptSubmit', ...b }, requested, T0 + 20);
-    expect(revived.agents['s1']?.pageRequestedAt).toBe(T0 + 9);
+  test('an empty prompt keeps the old task', () => {
+    const first = run([prompt('fix the bug')]);
+    expect(ev(prompt('  \n'), first, T0 + 5000).agents['s1']?.task).toBe('fix the bug');
+    expect(ev({ event: 'UserPromptSubmit', ...b }, first, T0 + 5000).agents['s1']?.task).toBe('fix the bug');
   });
-  test('requestPage keeps the first request time', () => {
-    const s = requestPage(ev({ event: 'SessionStart', ...b }), 's1', T0 + 9);
-    expect(requestPage(s, 's1', T0 + 50)).toBe(s);
+  test('a subagent prompt does not change task', () => {
+    const first = run([prompt('fix the bug')]);
+    expect(ev(prompt('sub work', { agentId: 'x' }), first, T0 + 5000).agents['s1']?.task).toBe('fix the bug');
   });
-  test('requestPage changes nothing for an unknown id, a subagent, or a session with a page', () => {
-    const s = ev({ event: 'SubagentStart', ...b, agentId: 'x', agentType: 'Explore' }, ev({ event: 'SessionStart', ...b }));
-    expect(requestPage(s, 'nope', T0)).toBe(s);
-    expect(requestPage(s, 's1/x', T0)).toBe(s);
-    const linked = applyMonitorLink(s, 's1', URL_OK);
-    if (linked === null) throw new Error('no link');
-    expect(requestPage(linked, 's1', T0)).toBe(linked);
+  test('applyTaskSummary sets task on a running session and cuts it to 2 lines and 140 characters', () => {
+    const s = run([{ event: 'SessionStart', ...b }]);
+    expect(applyTaskSummary(s, 's1', '  Fix login  ').agents['s1']?.task).toBe('Fix login');
+    expect(applyTaskSummary(s, 's1', 'a\n\nb\nc').agents['s1']?.task).toBe('a\nb');
+    expect(applyTaskSummary(s, 's1', 'y'.repeat(300)).agents['s1']?.task).toHaveLength(140);
   });
-  test('a request older than PAGE_REASK_MS can be asked again and takes the new time', () => {
-    const s = requestPage(ev({ event: 'SessionStart', ...b }), 's1', T0);
-    expect(requestPage(s, 's1', T0 + PAGE_REASK_MS - 1)).toBe(s);
-    expect(requestPage(s, 's1', T0 + PAGE_REASK_MS).agents['s1']?.pageRequestedAt).toBe(T0 + PAGE_REASK_MS);
+  test('a long summary is cut at a word boundary and ends with …, never mid-word or after a space', () => {
+    const s = run([{ event: 'SessionStart', ...b }]);
+    const task = applyTaskSummary(s, 's1', 'refactor '.repeat(30)).agents['s1']?.task ?? '';
+    expect(task.length).toBeLessThanOrEqual(140);
+    expect(task).toMatch(/ refactor…$/);
+    expect(task).not.toMatch(/\s…$/);
+    // Two lines: the newline is a boundary too, and no whitespace is left before the ….
+    const two = applyTaskSummary(s, 's1', `Fix the login flow\n${'and the signup page '.repeat(10)}`).agents['s1']?.task ?? '';
+    expect(two.startsWith('Fix the login flow\nand the signup page')).toBe(true);
+    expect(two.length).toBeLessThanOrEqual(140);
+    expect(two).toMatch(/\S…$/);
+    // One word longer than the room is cut inside it, still with the ….
+    const word = applyTaskSummary(s, 's1', 'y'.repeat(300)).agents['s1']?.task ?? '';
+    expect(word).toBe(`${'y'.repeat(139)}…`);
   });
+  test('a cut never splits a surrogate pair', () => {
+    const s = run([{ event: 'SessionStart', ...b }]);
+    const task = applyTaskSummary(s, 's1', `${'a'.repeat(138)}😀${'b'.repeat(10)}`).agents['s1']?.task ?? '';
+    expect(task).toBe(`${'a'.repeat(138)}…`);
+    expect(task).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u);
+    // A text that fits is kept whole, emoji and all.
+    expect(applyTaskSummary(s, 's1', 'Ship it 😀').agents['s1']?.task).toBe('Ship it 😀');
+  });
+  test('applyTaskSummary sets task on a session in history', () => {
+    const s = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
+    expect(s.agents['s1']).toBeUndefined();
+    expect(applyTaskSummary(s, 's1', 'Fix login').history[0]?.task).toBe('Fix login');
+  });
+  test('applyTaskSummary changes nothing for empty text or an unknown session', () => {
+    const s = run([{ event: 'SessionStart', ...b }]);
+    expect(applyTaskSummary(s, 's1', ' \n ')).toBe(s);
+    expect(applyTaskSummary(s, 'nope', 'x')).toBe(s);
+  });
+  test('isHerdState rejects a task that is not a string', () => {
+    const s = run([{ event: 'SessionStart', ...b }]);
+    const agent = s.agents['s1'];
+    if (agent === undefined) throw new Error('no agent');
+    expect(isHerdState({ ...s, agents: { s1: { ...agent, task: 'x' } } })).toBe(true);
+    expect(isHerdState({ ...s, agents: { s1: { ...agent, task: 5 } } })).toBe(false);
+  });
+});
+
+describe('closed sessions', () => {
   test('SessionEnd marks an idle history session closed; a revive clears it', () => {
     const closed = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }, { event: 'SessionEnd', ...b }]);
     expect(closed.history[0]?.closedAt).toBe(T0 + 2000);
@@ -297,35 +331,12 @@ describe('page request', () => {
     const view = buildView(after, { grouping: 'flat', order: 'needs', filter: '', pinned: new Set() }, T0 + 1_000_000);
     expect(view.groups.flatMap((g) => g.ribbons)).toEqual([]);
   });
-  test('claudePageRow: link, requested (Ask again once old), create, and no button for a closed or failed session or an ended one with no live process', () => {
+  test('isHerdState accepts old saved data that still has pageRequestedAt', () => {
     const s = ev({ event: 'SessionStart', ...b });
-    const a = s.agents['s1'];
-    if (a === undefined) throw new Error('no agent');
-    expect(claudePageRow({ ...a, monitorUrl: URL_OK, pageRequestedAt: T0 }, T0)).toEqual({ kind: 'link', url: URL_OK });
-    expect(claudePageRow({ ...a, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS - 1)).toEqual({ kind: 'requested', askAgain: false });
-    expect(claudePageRow({ ...a, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS)).toEqual({ kind: 'requested', askAgain: true });
-    expect(claudePageRow(a, T0)).toEqual({ kind: 'create' });
-    expect(claudePageRow({ ...a, endedAt: T0 }, T0, true)).toEqual({ kind: 'create' });
-    expect(claudePageRow({ ...a, endedAt: T0 }, T0)).toEqual({ kind: 'none' });
-    expect(claudePageRow({ ...a, endedAt: T0, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS)).toEqual({ kind: 'requested', askAgain: false });
-    expect(claudePageRow({ ...a, endedAt: T0, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS, true)).toEqual({ kind: 'requested', askAgain: true });
-    expect(claudePageRow({ ...a, endedAt: T0, closedAt: T0 }, T0)).toEqual({ kind: 'none' });
-    expect(claudePageRow({ ...a, endedAt: T0, failReason: 'x' }, T0)).toEqual({ kind: 'none' });
-    expect(claudePageRow({ ...a, endedAt: T0, closedAt: T0, pageRequestedAt: T0 }, T0 + PAGE_REASK_MS)).toEqual({ kind: 'requested', askAgain: false });
-  });
-  test('applyMonitorLink clears the request', () => {
-    const s = requestPage(ev({ event: 'SessionStart', ...b }), 's1', T0 + 9);
-    const linked = applyMonitorLink(s, 's1', URL_OK);
-    expect(linked?.agents['s1']?.monitorUrl).toBe(URL_OK);
-    expect(linked?.agents['s1']).not.toHaveProperty('pageRequestedAt');
-  });
-  test('isHerdState rejects a pageRequestedAt that is not a number', () => {
-    const s = requestPage(ev({ event: 'SessionStart', ...b }), 's1', T0);
     const agent = s.agents['s1'];
     if (agent === undefined) throw new Error('no agent');
-    expect(isHerdState(s)).toBe(true);
-    expect(isHerdState({ ...s, agents: { s1: { ...agent, pageRequestedAt: 'soon' } } })).toBe(false);
-    expect(isHerdState({ ...s, history: [{ ...agent, pageRequestedAt: Number.NaN }] })).toBe(false);
+    expect(isHerdState({ ...s, agents: { s1: { ...agent, pageRequestedAt: T0 } } })).toBe(true);
+    expect(isHerdState({ ...s, history: [{ ...agent, pageRequestedAt: 'soon' }] })).toBe(true);
   });
 });
 
@@ -510,6 +521,45 @@ describe('task tools feed the task list', () => {
     expect(applyTaskReport(EMPTY_HERD, 'nope', '1', 'done', undefined, T0)).toBeNull();
     const ended = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
     expect(applyTaskReport(ended, 's1', '1', 'done', undefined, T0)).toBeNull();
+  });
+  describe('applyTaskItems', () => {
+    test('is unknown-session for an unknown or history-only session', () => {
+      expect(applyTaskItems(EMPTY_HERD, 'nope', [{ id: '1', title: 'A' }], T0)).toBe('unknown-session');
+      const ended = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
+      expect(applyTaskItems(ended, 's1', [{ id: '1', title: 'A' }], T0)).toBe('unknown-session');
+    });
+    test('a new id without a title asks for a resend and changes nothing', () => {
+      const s = started();
+      expect(applyTaskItems(s, 's1', [{ id: '1', status: 'running' }], T0)).toBe('resend');
+    });
+    test('a known row without a subject needs a title', () => {
+      const s = started();
+      const session = s.agents['s1'];
+      if (session === undefined) throw new Error('setup');
+      const bare: HerdState = { ...s, agents: { s1: { ...session, taskList: [{ id: '1', state: 'pending', since: T0, reviewRounds: 0 }] } } };
+      expect(applyTaskItems(bare, 's1', [{ id: '1', status: 'running' }], T0)).toBe('resend');
+      const next = applyTaskItems(bare, 's1', [{ id: '1', title: 'A', status: 'running' }], T0);
+      expect(next).not.toBe('resend');
+      expect(next === 'resend' || next === 'unknown-session' ? undefined : next.agents['s1']?.taskList).toMatchObject([{ id: '1', subject: 'A', state: 'running' }]);
+    });
+    test('applies nothing when one item needs a resend', () => {
+      const known = applyTaskItems(started(), 's1', [{ id: '1', title: 'A' }], T0);
+      if (known === 'resend' || known === 'unknown-session') throw new Error('setup');
+      expect(applyTaskItems(known, 's1', [{ id: '1', status: 'done' }, { id: '2', status: 'done' }], T0 + 1)).toBe('resend');
+    });
+    test('a valid call sets the list and the counts', () => {
+      const next = applyTaskItems(started(), 's1', [{ id: '1', title: 'A', status: 'done' }, { id: '2', title: 'B' }], T0 + 1);
+      if (next === 'resend' || next === 'unknown-session') throw new Error('unexpected');
+      expect(next.agents['s1']?.taskList).toMatchObject([{ id: '1', subject: 'A', state: 'done' }, { id: '2', subject: 'B', state: 'pending' }]);
+      expect(next.agents['s1']?.tasks).toEqual({ done: 1, total: 2 });
+    });
+    test('a deleted item needs no title', () => {
+      const known = applyTaskItems(started(), 's1', [{ id: '1', title: 'A' }], T0);
+      if (known === 'resend' || known === 'unknown-session') throw new Error('setup');
+      const next = applyTaskItems(known, 's1', [{ id: '1', status: 'deleted' }, { id: '7', status: 'deleted' }], T0 + 1);
+      if (next === 'resend' || next === 'unknown-session') throw new Error('unexpected');
+      expect(next.agents['s1']?.taskList).toEqual([]);
+    });
   });
   test('applyCommits sets the count on a running session and ignores others', () => {
     expect(applyCommits(started(), 's1', 3).agents['s1']?.commits).toBe(3);

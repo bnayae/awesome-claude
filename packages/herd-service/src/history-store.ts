@@ -20,7 +20,7 @@ export function loadHistory(home: string, log: (line: string) => void): { histor
  * stays in memory only. Task rows keep their state, not their subject, note or blocked reason.
  */
 function forDisk(agent: Agent): Agent {
-  const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, ...kept } = agent;
+  const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, task: _t, ...kept } = agent;
   const taskList = kept.taskList?.map(({ subject: _s, note: _n, blockedReason: _b, ...row }) => row);
   return { ...kept, ...(taskList === undefined ? {} : { taskList }), recentSteps: [], activity: [] };
 }

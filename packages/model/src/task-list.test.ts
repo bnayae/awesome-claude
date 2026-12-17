@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyTaskChange, taskCounts, type SessionTask, type TaskChange } from './task-list.js';
+import { applyTaskChange, parseTaskItems, taskCounts, TASK_STATES, taskWaits, WAITING_TASK_STATES, type SessionTask, type TaskChange, type TaskItem } from './task-list.js';
 
 const native = (id: string, status: 'pending' | 'in_progress' | 'completed' | 'deleted', subject?: string): TaskChange =>
   subject === undefined ? { kind: 'native', id, status } : { kind: 'native', id, status, subject };
@@ -149,5 +149,80 @@ describe('taskCounts', () => {
     const states = ['done', 'done', 'running', 'pending', 'review'] as const;
     const list = states.map((state, i): SessionTask => ({ id: String(i), state, since: 0, reviewRounds: 0 }));
     expect(taskCounts(list)).toEqual({ done: 2, total: 5 });
+  });
+});
+
+const items = (...list: TaskItem[]): TaskChange => ({ kind: 'items', items: list });
+
+describe('applyTaskChange items', () => {
+  it('creates a pending row with a group subject', () => {
+    const list = applyTaskChange([], items({ id: '1', title: 'Install deps', group: 'Setup' }), 10);
+    expect(list).toMatchObject([{ id: '1', subject: 'Setup · Install deps', state: 'pending' }]);
+  });
+  it('a status alone keeps the subject and starts the task', () => {
+    const first = applyTaskChange([], items({ id: '1', title: 'Install deps', group: 'Setup' }), 10);
+    const list = applyTaskChange(first, items({ id: '1', status: 'running' }), 20);
+    expect(list).toMatchObject([{ subject: 'Setup · Install deps', state: 'running', startedAt: 20 }]);
+  });
+  it('a title or a group alone keeps the other part', () => {
+    const first = applyTaskChange([], items({ id: '1', title: 'Install deps', group: 'Setup' }), 10);
+    const retitled = applyTaskChange(first, items({ id: '1', title: 'Install' }), 20);
+    expect(retitled[0]?.subject).toBe('Setup · Install');
+    expect(applyTaskChange(retitled, items({ id: '1', group: 'Build' }), 30)[0]?.subject).toBe('Build · Install');
+  });
+  it('a row without a group has the plain title', () => {
+    expect(applyTaskChange([], items({ id: '2', title: 'Plain' }), 10)[0]?.subject).toBe('Plain');
+  });
+  it('blocked sets the note and the blocked reason', () => {
+    const first = applyTaskChange([], items({ id: '1', title: 'A' }), 10);
+    const list = applyTaskChange(first, items({ id: '1', status: 'blocked', note: 'needs key' }), 20);
+    expect(list[0]).toMatchObject({ state: 'blocked', note: 'needs key', blockedReason: 'needs key' });
+  });
+  it('deleted removes the row; an unknown id changes nothing', () => {
+    const first = applyTaskChange([], items({ id: '1', title: 'A' }), 10);
+    expect(applyTaskChange(first, items({ id: '1', status: 'deleted' }), 20)).toEqual([]);
+    expect(applyTaskChange(first, items({ id: '9', status: 'deleted' }), 20)).toEqual(first);
+  });
+  it('applies several items in order', () => {
+    const list = applyTaskChange([], items({ id: '1', title: 'A' }, { id: '2', title: 'B' }, { id: '1', status: 'done' }), 10);
+    expect(list.map((r) => [r.id, r.state])).toEqual([['1', 'done'], ['2', 'pending']]);
+  });
+});
+
+describe('parseTaskItems', () => {
+  it('accepts the item shapes', () => {
+    expect(parseTaskItems([{ id: '1', title: 'A', group: 'G', status: 'blocked', note: 'n' }, { id: '2' }])).toEqual([
+      { id: '1', title: 'A', group: 'G', status: 'blocked', note: 'n' },
+      { id: '2' },
+    ]);
+    expect(parseTaskItems([{ id: '1', status: 'deleted' }])).toEqual([{ id: '1', status: 'deleted' }]);
+  });
+  it('maps the native words', () => {
+    expect(parseTaskItems([{ id: '1', status: 'in_progress' }])).toEqual([{ id: '1', status: 'running' }]);
+    expect(parseTaskItems([{ id: '1', status: 'completed' }])).toEqual([{ id: '1', status: 'done' }]);
+  });
+  it('rejects bad input', () => {
+    expect(parseTaskItems([])).toBeNull();
+    expect(parseTaskItems(Array.from({ length: 101 }, (_, i) => ({ id: String(i) })))).toBeNull();
+    expect(parseTaskItems([{ id: 'x'.repeat(65) }])).toBeNull();
+    expect(parseTaskItems([{ id: '' }])).toBeNull();
+    expect(parseTaskItems([{ id: '1', status: 'nope' }])).toBeNull();
+    expect(parseTaskItems([{ id: '1', title: 5 }])).toBeNull();
+    for (const status of ['constructor', '__proto__', 'toString']) expect(parseTaskItems([{ id: '1', status }])).toBeNull();
+    expect(parseTaskItems({ id: '1' })).toBeNull();
+  });
+  it('cuts long text at 200', () => {
+    expect(parseTaskItems([{ id: '1', title: 'x'.repeat(300) }])?.[0]?.title).toHaveLength(200);
+  });
+});
+
+describe('taskWaits', () => {
+  it('only a blocked task waits while the session has an open question or ask: running, review and fixing do not', () => {
+    expect(TASK_STATES.filter((s) => taskWaits(s, true))).toEqual(['blocked']);
+    expect(WAITING_TASK_STATES).toEqual(['blocked']);
+  });
+
+  it('nothing waits while the session has nothing open: a blocked task too (Ruling 27)', () => {
+    expect(TASK_STATES.filter((s) => taskWaits(s, false))).toEqual([]);
   });
 });

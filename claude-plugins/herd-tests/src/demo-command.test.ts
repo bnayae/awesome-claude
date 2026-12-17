@@ -38,8 +38,13 @@ const bullet = (task: string): string => {
   return line;
 };
 
-test('reports states with task-state.mjs and the native task id', () => {
-  expect(demo).toMatch(/task-state\.mjs" "\$\{CLAUDE_SESSION_ID\}" "<native task id>" "<state>" "<note>"/);
+test('reports states with tasks.mjs and the native task id', () => {
+  expect(demo).toContain('scripts/tasks.mjs" "${CLAUDE_SESSION_ID}" \'[{"id":"<native task id>","status":"<state>","note":"<note>"}]\'');
+  expect(demo).not.toContain('task-state.mjs');
+});
+
+test('says to use tasks.mjs when TaskCreate is missing', () => {
+  expect(demo).toMatch(/no `TaskCreate`[^\n]*`tasks\.mjs`/);
 });
 
 test('Core logic goes review, fixing twice, then done', () => {

@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
@@ -5,16 +6,40 @@ import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Exec } from '@herd/claude-cli';
-import { isRecord, parseOpenPageResult, parsePageServerMessage, type HerdState, type OpenPageResult, type PageServerMessage } from '@herd/model';
+import { isRecord, parseAgent, parsePageServerMessage, sessionSummary, type Agent, type HerdState, type HookEvent, type PageServerMessage } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { parseClientMessage, parseServerMessage, PROTOCOL_VERSION, type ClientRole, type ServerMessage } from './protocol.js';
+import { buildShell, shellPolicy } from './page-shell.js';
 import { startServer, type ChromeEnv, type RunningServer } from './server.js';
+import type { Summarize } from './summarizer.js';
 import { loadSettings, saveSettings, SETTINGS_VERSION } from './settings-store.js';
 import { rawText } from './ws-text.js';
 
 let home: string;
+
+/** The band test's fixture: what the mod polls from /snapshot after tasks.mjs runs (see the tasks.mjs test). */
+const TASKS_FIXTURE = path.join(import.meta.dirname, '../../../claude-plugins/herd/hooks/tasks-mjs-snapshots.fixture.ts');
+const PAGE_TICKET_URL = 'http://localhost:4821/m/s1?t=' + 'a'.repeat(64);
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * A /snapshot body made stable for a committed fixture: epoch times become 0, state-change minutes 0, days 1970-01-01,
+ * and each page URL a fixed local URL with a fake ticket. The shape and every other value stay as the service sent them.
+ */
+function stableSnapshot(body: unknown, key = ''): unknown {
+  if (Array.isArray(body)) return body.map((v) => stableSnapshot(v, key));
+  if (isRecord(body)) {
+    return Object.fromEntries(Object.entries(body).map(([k, v]) => {
+      if (key === 'pages') return [k, typeof v === 'string' ? PAGE_TICKET_URL.replace('/m/s1', `/m/${k}`) : v];
+      return [DAY.test(k) ? '1970-01-01' : k, stableSnapshot(v, k)];
+    }));
+  }
+  if (typeof body === 'number' && (body >= 1e12 || (key === 'states' && body >= 1e6))) return 0;
+  if (typeof body === 'string' && DAY.test(body)) return '1970-01-01';
+  return body;
+}
 let server: RunningServer | undefined;
 let clients: HerdClient[] = [];
 let polled: string = '[]';
@@ -97,10 +122,10 @@ describe('herd service', () => {
     expect((await fetch(`http://127.0.0.1:${String(info.port)}/health`)).status).toBe(401);
   });
 
-  test('health answers protocol and pid', async () => {
-    const info = await start();
+  test('health answers protocol, pid and version', async () => {
+    const info = await start({ pluginVersion: '1.6.0' });
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-herd-token': info.token } });
-    expect(await res.json()).toEqual({ protocol: 3, pid: process.pid });
+    expect(await res.json()).toEqual({ protocol: 3, pid: process.pid, version: '1.6.0' });
   });
 
   test('a hook event reaches a client snapshot', async () => {
@@ -141,6 +166,25 @@ describe('herd service', () => {
     expect((await post(info, '/task-state', { sessionId: 's1', taskId: '1', state: 'review', note: 'x'.repeat(300) })).status).toBe(204);
     expect(stateOf(await message).agents['s1']?.taskList?.[0]).toMatchObject({ id: '1', state: 'review' });
     expect((await post(info, '/task-state', { sessionId: 's1', taskId: '2', state: 'skipped' })).status).toBe(204);
+  });
+
+  test('POST /tasks: 401, 400 bad body, 404 unknown session, 409 resend keeps the state, 204 puts the row in the next state', async () => {
+    const info = await start();
+    await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
+    const item = { id: '1', title: 'Write it', group: 'Plan', status: 'running' };
+    expect((await post(info, '/tasks', { sessionId: 's1', tasks: [item] }, 'wrong')).status).toBe(401);
+    expect((await post(info, '/tasks', { sessionId: 's1', tasks: [] })).status).toBe(400);
+    expect((await post(info, '/tasks', { tasks: [item] })).status).toBe(400);
+    expect((await post(info, '/tasks', { sessionId: 'ghost', tasks: [item] })).status).toBe(404);
+    const late = await post(info, '/tasks', { sessionId: 's1', tasks: [{ id: '9', status: 'done' }] });
+    expect(late.status).toBe(409);
+    expect(await late.json()).toEqual({ resend: true });
+    const snapshot = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState };
+    expect(snapshot.state.agents['s1']?.taskList).toBeUndefined();
+    const hasRow = (m: ServerMessage): boolean => (m.type === 'state' || m.type === 'snapshot') && stateOf(m).agents['s1']?.taskList?.length === 1;
+    const { message } = waitFor(info, 'view', hasRow);
+    expect((await post(info, '/tasks', { sessionId: 's1', tasks: [item] })).status).toBe(204);
+    expect(stateOf(await message).agents['s1']?.taskList?.[0]).toMatchObject({ id: '1' });
   });
 
   test('unparsable hook input still answers 204', async () => {
@@ -252,11 +296,25 @@ describe('idle stop', () => {
   });
 
   test('a connected client keeps it running', async () => {
+    // The service's clock stands still until the client is in, so a slow connect cannot use up the
+    // idle time. Real time would race: 50 ms from start to the client's hello is not always enough.
+    let clock = 0;
+    let running = false;
     let stopped = false;
-    const info = await start({ idleStopMs: 50, onIdleStop: () => { stopped = true; } });
-    await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
+    let resolveStop: () => void = () => undefined;
+    const stop = new Promise<void>((r) => { resolveStop = r; });
+    // Once running, each read of the clock is 10 s past the last: every idle check finds the idle time passed.
+    const now = (): number => (running ? (clock += 10_000) : clock);
+    const info = await start({ idleStopMs: 50, now, onIdleStop: () => { stopped = true; resolveStop(); } });
+    const { client, message } = waitFor(info, 'view', (m) => m.type === 'snapshot');
+    await message;
+    running = true;
     await new Promise((r) => setTimeout(r, 200));
     expect(stopped).toBe(false);
+    // The client was what kept it running: once it leaves, the service stops at its next idle check.
+    client.close();
+    await stop;
+    expect(stopped).toBe(true);
   });
 });
 
@@ -369,6 +427,9 @@ describe('old clients (chrome profile)', () => {
     expect(parseClientMessage({ type: 'open-page', sessionId: 's1', profile: 1 })).toBeNull();
     expect(parseClientMessage({ type: 'set-chrome-profile', profile: null })).toEqual({ type: 'set-chrome-profile', profile: null });
     expect(parseClientMessage({ type: 'set-chrome-profile' })).toBeNull();
+  });
+  test('client messages: page-request is no longer a message', () => {
+    expect(parseClientMessage({ type: 'page-request', sessionId: 's' })).toBeNull();
   });
 });
 
@@ -1040,7 +1101,7 @@ describe('local session page (session monitor)', () => {
     expect(shell.status).toBe(200);
     expect(shell.headers['content-type']).toBe('text/html; charset=utf-8');
     const port = String(info.port);
-    expect(shell.headers['content-security-policy']).toBe(`default-src 'none'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:${port} ws://localhost:${port} ws://[::1]:${port}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
+    expect(shell.headers['content-security-policy']).toBe(`default-src 'none'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:${port} ws://localhost:${port}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
     expect(shell.headers['referrer-policy']).toBe('no-referrer');
     expect(shell.headers['cache-control']).toBe('no-store');
     expect(shell.body).toContain('<title>Herd monitor</title>');
@@ -1050,6 +1111,72 @@ describe('local session page (session monitor)', () => {
     expect(script.headers['content-type']).toBe('text/javascript; charset=utf-8');
     expect(script.body).toBe('console.log("page")');
     expect((await get(info, '/m/s1/app.css', { cookie: c })).status).toBe(404);
+  });
+
+  describe('with the task page template', () => {
+    const template = readFileSync(path.join(import.meta.dirname, '../../../claude-plugins/herd/skills/monitor/assets/monitor.html'), 'utf8');
+    const fontBytes = Uint8Array.from([0x77, 0x4f, 0x46, 0x32, 1, 2, 3]);
+    const pageFonts = { css: '@font-face { font-family: "IBM Plex Sans"; src: url("fonts/sans-400.woff2") format("woff2"); }', files: { 'sans-400.woff2': fontBytes } };
+    const startPage = async (): Promise<ServiceInfo> => {
+      // git says /r/api is the repo `api` on branch `main`.
+      const git = (args: readonly string[]): string | null => (args[0] === 'branch' ? 'main' : args.includes('--git-common-dir') ? '/r/api/.git' : '/r/api');
+      const info = await start({ pageTemplate: () => template, pageFonts: () => pageFonts, gitRun: git });
+      await hook(info, { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
+      return info;
+    };
+
+    test('the shell is the template, titled with the session, under the template policy', async () => {
+      const info = await startPage();
+      const ticket = await ticketOf(info, 's1');
+      const snap = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState };
+      const agent = snap.state.agents['s1'];
+      if (agent === undefined) throw new Error('no agent s1');
+      const shell = await get(info, '/m/s1', { cookie: cookie(ticket) });
+      expect(shell.status).toBe(200);
+      expect(shell.body).toBe(buildShell(template, 's1', agent.name, 'api · main'));
+      expect(shell.body).toContain('<script src="/m/s1/app.js"></script>');
+      expect(shell.body).not.toContain(ticket);
+      expect(shell.headers['content-security-policy']).toBe(shellPolicy(template, info.port));
+      expect(shell.headers['referrer-policy']).toBe('no-referrer');
+      expect(shell.headers['cache-control']).toBe('no-store');
+    });
+
+    test('an untracked session gets the title Herd monitor', async () => {
+      const info = await startPage();
+      // A cookie stays valid after its session leaves the service: here, pushed out of the history by 50 newer ones.
+      await hook(info, { session_id: 'ghost', cwd: '/r/api', hook_event_name: 'SessionStart' });
+      const ghost = cookie(await ticketOf(info, 'ghost'));
+      for (const id of ['ghost', ...Array.from({ length: 50 }, (_, i) => `n${String(i)}`)]) {
+        await hook(info, { session_id: id, cwd: '/r/api', hook_event_name: 'SessionStart' });
+        await hook(info, { session_id: id, cwd: '/r/api', hook_event_name: 'SessionEnd' });
+      }
+      const snap = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState };
+      expect(snap.state.agents['ghost']).toBeUndefined();
+      expect(snap.state.history.some((h) => h.id === 'ghost')).toBe(false);
+      const shell = await get(info, '/m/ghost', { cookie: ghost });
+      expect(shell.status).toBe(200);
+      expect(shell.body).toBe(buildShell(template, 'ghost', 'Herd monitor', ''));
+    });
+
+    test('fonts.css and the font files need the cookie; an unknown font is 404', async () => {
+      const info = await startPage();
+      const c = cookie(await ticketOf(info, 's1'));
+      const css = await get(info, '/m/s1/fonts.css', { cookie: c });
+      expect(css.status).toBe(200);
+      expect(css.headers['content-type']).toBe('text/css; charset=utf-8');
+      expect(css.headers['cache-control']).toBe('no-store');
+      expect(css.body).toBe(pageFonts.css);
+      const font = await fetch(`http://127.0.0.1:${String(info.port)}/m/s1/fonts/sans-400.woff2`, { headers: { cookie: c } });
+      expect(font.status).toBe(200);
+      expect(font.headers.get('content-type')).toBe('font/woff2');
+      expect(new Uint8Array(await font.arrayBuffer())).toEqual(fontBytes);
+      expect((await get(info, '/m/s1/fonts.css')).status).toBe(403);
+      expect((await get(info, '/m/s1/fonts/sans-400.woff2')).status).toBe(403);
+      expect((await get(info, '/m/s1/fonts/mono-400.woff2', { cookie: c })).status).toBe(404);
+      expect((await get(info, '/m/s1/fonts/Bad.woff2', { cookie: c })).status).toBe(404);
+      expect((await get(info, '/m/s1/fonts/toString', { cookie: c })).status).toBe(404);
+      expect((await get(info, '/m/s1/fonts/constructor.woff2', { cookie: c })).status).toBe(404);
+    });
   });
 
   test('the default page script is a stub', async () => {
@@ -1162,49 +1289,74 @@ describe('local session page (session monitor)', () => {
     server = undefined;
     expect(await (await again).json()).toEqual({ error: 'herd unavailable' });
   });
-  test('a page-request acts only on the page\'s own session, whatever session id it carries', async () => {
-    const info = await sessions('s1', 's2');
-    const page = await pageFor(info, 's1');
-    await page.next(() => true);
-    page.send({ type: 'page-request', sessionId: 's2' });
-    const requested = await page.next((m) => m.session?.pageRequestedAt !== undefined);
-    expect(requested.session?.id).toBe('s1');
-    const snap = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState };
-    expect(snap.state.agents['s1']?.pageRequestedAt).toBeTypeOf('number');
-    expect(snap.state.agents['s2']?.pageRequestedAt).toBeUndefined();
-  });
-  test('an unexpected throw in the opener answers the page ok false', async () => {
-    const local = path.join(home, 'win');
-    writeLocalState(path.join(local, 'Google', 'Chrome', 'User Data', 'Local State'), ['Default', 'Work']);
-    const info = await start({ chrome: { ...fakeChrome(), platform: 'win32', env: { LOCALAPPDATA: local }, exists: () => { throw new Error('boom'); } } });
-    await hook(info, { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'SessionStart' });
-    await post(info, '/monitor', { sessionId: 's1', url: 'https://claude.ai/artifact/one' });
-    const page = await pageFor(info, 's1');
-    await page.next(() => true);
-    page.send({ type: 'open-page' });
-    let result: OpenPageResult | null = null;
-    for (let i = 0; i < 100 && result === null; i += 1) {
-      result = page.texts.map((t) => parseOpenPageResult(JSON.parse(t))).find((r) => r !== null) ?? null;
-      if (result === null) await new Promise((r) => setTimeout(r, 20));
-    }
-    expect(result).toEqual({ type: 'open-page-result', sessionId: 's1', ok: false, message: 'could not open Chrome' });
-  });
-  test('page open acts only on its own session', async () => {
+  test('a page socket cannot ask for a claude.ai page, open Chrome or set the Chrome profile', async () => {
     writeProfiles(['Default', 'Work']);
-    const info = await sessions('s1', 's2');
+    const info = await sessions('s1');
     await post(info, '/monitor', { sessionId: 's1', url: 'https://claude.ai/artifact/one' });
-    await post(info, '/monitor', { sessionId: 's2', url: 'https://claude.ai/artifact/two' });
     const page = await pageFor(info, 's1');
-    const first = await page.next(() => true);
-    expect(first.chrome).toEqual({ profiles: [{ dir: 'Default', name: 'Work', email: 'work@x.io' }] });
-    page.send({ type: 'open-page', sessionId: 's2', url: 'https://evil.example/' });
-    let result: OpenPageResult | null = null;
-    for (let i = 0; i < 100 && result === null; i += 1) {
-      result = page.texts.map((t) => parseOpenPageResult(JSON.parse(t))).find((r) => r !== null) ?? null;
-      if (result === null) await new Promise((r) => setTimeout(r, 20));
-    }
-    expect(result).toEqual({ type: 'open-page-result', sessionId: 's1', ok: true });
-    expect(chromeRuns).toEqual([['google-chrome', '--profile-directory=Default', 'https://claude.ai/artifact/one']]);
+    await page.next(() => true);
+    page.send({ type: 'page-request' });
+    page.send({ type: 'open-page', profile: 'Default' });
+    page.send({ type: 'set-chrome-profile', profile: 'Default' });
+    await hook(info, { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'pwd' } });
+    await page.next((m) => m.session?.currentStep === 'Bash: pwd');
+    expect(page.texts.every((t) => parsePageServerMessage(JSON.parse(t)) !== null)).toBe(true);
+    // The page has no Chrome picker: its messages carry no Chrome profiles.
+    expect(page.texts.filter((t) => t.includes('"chrome"'))).toEqual([]);
+    expect(chromeRuns).toEqual([]);
+    const snap = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState; chrome?: { defaultProfile?: string } };
+    expect(snap.state.agents['s1']).not.toHaveProperty('pageRequestedAt');
+    expect(snap.chrome?.defaultProfile).toBeUndefined();
+  });
+
+  test('a task added mid-session through tasks.mjs grows the band, page and sidebar counts', async () => {
+    // The band is the mod's: this test records the /snapshot bodies it polls, and the mod's own test (monitor-band.test.tsx)
+    // feeds them through the real mod poll loop into the real band. A changed snapshot shape fails here until rerecorded.
+    const info = await sessions('s1');
+    const script = path.join(import.meta.dirname, '../../../claude-plugins/herd/scripts/tasks.mjs');
+    /** Runs the plugin's own tasks.mjs against this service, as Claude does. */
+    const tasksMjs = (tasks: readonly object[]): Promise<{ code: number | null; stdout: string }> => new Promise((done) => {
+      const child = spawn(process.execPath, [script, 's1', JSON.stringify(tasks)], { env: { ...process.env, HERD_HOME: home } });
+      let stdout = '';
+      child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
+      child.on('close', (code) => { done({ code, stdout }); });
+    });
+    const total = (a: Agent | null | undefined): number => (a === null || a === undefined ? 0 : (sessionSummary(a, [], Date.now())?.total ?? 0));
+    /** The band's input: the /snapshot body the mod polls, with times, days and the page ticket made stable. */
+    const bandSnapshot = async (): Promise<string> => JSON.stringify(stableSnapshot(await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()));
+    const recorded: string[] = [];
+    /** The sidebar: the view socket's state, read as the session card reads it. */
+    const sidebarHas = (n: number): Promise<ServerMessage> => waitFor(info, 'view', (m) => (m.type === 'state' || m.type === 'snapshot') && total(stateOf(m).agents['s1']) === n).message;
+    const page = await pageFor(info, 's1');
+    const pageHas = (n: number): Promise<PageServerMessage> => page.next((m) => total(m.session) === n);
+
+    const first = { id: '1', title: 'Write it', group: 'Plan', status: 'running' };
+    expect(await tasksMjs([first])).toEqual({ code: 0, stdout: '' });
+    await sidebarHas(1);
+    await pageHas(1);
+    recorded.push(await bandSnapshot());
+
+    // Mid-session, Claude adds a task: every surface counts it.
+    const seen = page.messages.length;
+    expect(await tasksMjs([first, { id: '2', title: 'Test it', group: 'Plan', status: 'pending' }])).toEqual({ code: 0, stdout: '' });
+    expect(total(stateOf(await sidebarHas(2)).agents['s1'])).toBe(2);
+    expect((await page.next((m) => total(m.session) === 2, seen)).session?.taskList?.map((t) => t.id)).toEqual(['1', '2']);
+    recorded.push(await bandSnapshot());
+    const sessionOf = (text: string): Agent | null => {
+      const body: unknown = JSON.parse(text);
+      const agents = isRecord(body) && isRecord(body['state']) && isRecord(body['state']['agents']) ? body['state']['agents'] : {};
+      return parseAgent(agents['s1']);
+    };
+    expect(recorded.map((b) => total(sessionOf(b)))).toEqual([1, 2]);
+    const fixture = `// Recorded by packages/herd-service/src/server.test.ts ("a task added mid-session through tasks.mjs ...") from a real
+// service after the plugin's tasks.mjs reported one task, then two. Times, days and the page ticket are made stable.
+// Do not edit: rerun that test with HERD_RECORD=1 to write it again.
+export const TASKS_MJS_SNAPSHOTS = [
+${recorded.map((b) => `  ${JSON.stringify(b)},`).join('\n')}
+] as const
+`;
+    if (process.env['HERD_RECORD'] === '1') writeFileSync(TASKS_FIXTURE, fixture);
+    expect(readFileSync(TASKS_FIXTURE, 'utf8'), 'stale fixture: rerun with HERD_RECORD=1').toBe(fixture);
   });
 });
 
@@ -1351,76 +1503,168 @@ describe('branch commits on a step change', () => {
   });
 });
 
-describe('page request delivery (hook)', () => {
-  const ACCEPT = { 'x-herd-accepts': 'page-request' };
-  const hook = (info: ServiceInfo, body: object, headers: Record<string, string> = ACCEPT): Promise<Response> =>
+describe('hook reply', () => {
+  const hook = (info: ServiceInfo, body: object, headers: Record<string, string>): Promise<Response> =>
     fetch(`http://127.0.0.1:${String(info.port)}/hook`, { method: 'POST', headers: { 'x-herd-token': info.token, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
   const prompt = { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit' };
   const tool = { session_id: 's1', cwd: '/r/api', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } };
-  const requested = async (info: ServiceInfo): Promise<void> => {
-    const { client, message } = waitFor(info, 'view', (m) => (m.type === 'state' || m.type === 'snapshot') && [...Object.values(stateOf(m).agents), ...stateOf(m).history].some((a) => a.id === 's1' && a.pageRequestedAt !== undefined));
-    await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
-    client.requestPage('s1');
-    await message;
-  };
 
-  test('nothing requested: 204', async () => {
+  test('/hook answers 204 with and without the x-herd-accepts header', async () => {
     const info = await start();
-    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
-    expect((await hook(info, prompt)).status).toBe(204);
+    for (const headers of [{}, { 'x-herd-accepts': 'page-request' }]) {
+      expect((await hook(info, { ...prompt, hook_event_name: 'SessionStart' }, headers)).status).toBe(204);
+      expect((await hook(info, prompt, headers)).status).toBe(204);
+      expect((await hook(info, tool, headers)).status).toBe(204);
+    }
+  });
+});
+
+describe('prompt summary', () => {
+  const LONG = 'one\ntwo\nthree\nfour';
+  type PromptEvent = Extract<HookEvent, { event: 'UserPromptSubmit' }>;
+  const hookEvent = (sessionId: string, prompt: string, extra: { readonly agentId?: string } = {}): PromptEvent => ({ event: 'UserPromptSubmit', sessionId, cwd: '/r/api', prompt, ...extra });
+  /** The first snapshot a new view client gets. */
+  async function snapshot(info: ServiceInfo): Promise<HerdState> {
+    const { message } = waitFor(info, 'view', (m) => m.type === 'snapshot');
+    return stateOf(await message);
+  }
+  const taskOf = (s: HerdState, id: string): string | undefined => [...Object.values(s.agents), ...s.history].find((a) => a.id === id)?.task;
+  const later = (ms = 60): Promise<void> => new Promise((done) => setTimeout(done, ms));
+  /** A fake summarize whose calls resolve when the test says so. */
+  function deferred(): { summarize: Summarize; prompts: string[]; settle: (i: number, value: string | Error) => void; fail: (i: number) => void } {
+    const prompts: string[] = [];
+    const waiting: { resolve: (v: string | Error) => void; reject: (e: Error) => void }[] = [];
+    return {
+      prompts,
+      summarize: (prompt) => new Promise((resolve, reject) => {
+        prompts.push(prompt);
+        waiting.push({ resolve, reject });
+      }),
+      settle: (i, value) => { waiting[i]?.resolve(value); },
+      fail: (i) => { waiting[i]?.reject(new Error('boom')); },
+    };
+  }
+
+  test('a cut prompt is summarized once and the summary replaces the excerpt', async () => {
+    const fake = deferred();
+    const info = await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', LONG));
+    expect(fake.prompts).toEqual([LONG]);
+    expect(taskOf(await snapshot(info), 's1')).toBe('one\ntwo\nthree\n...');
+    fake.settle(0, 'Fix login bug');
+    await later();
+    expect(taskOf(await snapshot(info), 's1')).toBe('Fix login bug');
   });
 
-  test('an idle session: the next prompt gets the request once, then 204', async () => {
-    const info = await start();
-    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
-    await hook(info, { ...prompt, hook_event_name: 'Stop' });
-    await requested(info);
-    const first = await hook(info, prompt);
-    expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ pageRequest: true });
-    expect((await hook(info, tool)).status).toBe(204);
-    expect((await hook(info, prompt)).status).toBe(204);
+  test('stopping the service aborts every running summary', async () => {
+    const signals: AbortSignal[] = [];
+    await start({ summarize: (_prompt, signal) => {
+      if (signal !== undefined) signals.push(signal);
+      return new Promise(() => undefined);
+    } });
+    server?.emit(hookEvent('s1', LONG));
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+    await server?.stop();
+    server = undefined;
+    expect(signals[0]?.aborted).toBe(true);
   });
 
-  test('a running session gets it on its next main-session tool call; a subagent tool call or another event does not take it', async () => {
-    const info = await start();
-    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
-    await requested(info);
-    expect((await hook(info, { ...tool, agent_id: 'a1', agent_type: 'Explore' })).status).toBe(204);
-    expect((await hook(info, { ...prompt, hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'x' })).status).toBe(204);
-    expect((await hook(info, tool)).status).toBe(200);
+  test('a short prompt is not summarized', async () => {
+    const fake = deferred();
+    await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', 'fix it'));
+    expect(fake.prompts).toEqual([]);
   });
 
-  test('a caller that does not say it accepts the request leaves it for one that does', async () => {
-    const info = await start();
-    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
-    await requested(info);
-    expect((await hook(info, tool, {})).status).toBe(204);
-    expect((await hook(info, tool)).status).toBe(200);
+  test('a subagent prompt is not summarized', async () => {
+    const fake = deferred();
+    await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', 'go'));
+    server?.emit(hookEvent('s1', LONG, { agentId: 'a1' }));
+    expect(fake.prompts).toEqual([]);
   });
 
-  test('Ask again after two minutes: the hook carries it once more', async () => {
-    let clock = Date.now();
-    const info = await start({ now: () => clock });
-    await hook(info, { ...prompt, hook_event_name: 'SessionStart' });
-    await requested(info);
-    expect((await hook(info, tool)).status).toBe(200);
-    expect((await hook(info, tool)).status).toBe(204);
-    clock += 2 * 60_000;
-    const { client, message } = waitFor(info, 'view', (m) => (m.type === 'state' || m.type === 'snapshot') && stateOf(m).agents['s1']?.pageRequestedAt === clock);
-    await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
-    client.requestPage('s1');
-    await message;
-    expect((await hook(info, tool)).status).toBe(200);
-    expect((await hook(info, tool)).status).toBe(204);
+  test('an older summary never replaces a newer prompt', async () => {
+    const fake = deferred();
+    const info = await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', LONG));
+    server?.emit(hookEvent('s1', 'short second'));
+    fake.settle(0, 'Old summary');
+    await later();
+    expect(taskOf(await snapshot(info), 's1')).toBe('short second');
   });
 
-  test('a view client cannot request a page for an unknown session', async () => {
+  test('an older summary never replaces the newer summary', async () => {
+    const fake = deferred();
+    const info = await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', LONG));
+    server?.emit(hookEvent('s1', `${LONG}\nfive`));
+    fake.settle(1, 'New summary');
+    await later();
+    fake.settle(0, 'Old summary');
+    await later();
+    expect(taskOf(await snapshot(info), 's1')).toBe('New summary');
+  });
+
+  test('a session that ended before the summary came gets it in history', async () => {
+    const fake = deferred();
+    const info = await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', LONG));
+    server?.emit({ event: 'Stop', sessionId: 's1', cwd: '/r/api' });
+    expect(taskOf(await snapshot(info), 's1')).toBe('one\ntwo\nthree\n...');
+    fake.settle(0, 'Fix login bug');
+    await later();
+    const state = await snapshot(info);
+    expect(state.agents['s1']).toBeUndefined();
+    expect(taskOf(state, 's1')).toBe('Fix login bug');
+  });
+
+  test('an Error result keeps the excerpt', async () => {
+    const fake = deferred();
+    const info = await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', LONG));
+    fake.settle(0, new Error('no claude'));
+    await later();
+    expect(taskOf(await snapshot(info), 's1')).toBe('one\ntwo\nthree\n...');
+  });
+
+  test('a rejection keeps the excerpt and the service runs on', async () => {
+    const fake = deferred();
+    const info = await start({ summarize: fake.summarize });
+    server?.emit(hookEvent('s1', LONG));
+    fake.fail(0);
+    await later();
+    expect(taskOf(await snapshot(info), 's1')).toBe('one\ntwo\nthree\n...');
+    server?.emit(hookEvent('s2', 'fix it'));
+    expect(taskOf(await snapshot(info), 's2')).toBe('fix it');
+  });
+
+  test('a synchronous throw keeps the excerpt too', async () => {
+    const info = await start({ summarize: () => { throw new Error('sync'); } });
+    server?.emit(hookEvent('s1', LONG));
+    await later();
+    expect(taskOf(await snapshot(info), 's1')).toBe('one\ntwo\nthree\n...');
+  });
+
+  test('without summarize the excerpt stays', async () => {
     const info = await start();
-    const { client } = waitFor(info, 'view', () => false);
-    await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
-    client.requestPage('ghost');
-    await hook(info, { ...prompt, session_id: 'ghost', hook_event_name: 'SessionStart' });
-    expect((await hook(info, { ...prompt, session_id: 'ghost' })).status).toBe(204);
+    server?.emit(hookEvent('s1', LONG));
+    await later();
+    expect(taskOf(await snapshot(info), 's1')).toBe('one\ntwo\nthree\n...');
+  });
+
+  test('the helper folder never makes a card: not from a poll, not from a hook', async () => {
+    polled = JSON.stringify([
+      { pid: process.pid, cwd: '/h/helper', kind: 'interactive', startedAt: 1, sessionId: 'helper1', name: 'helper', status: 'busy' },
+      { pid: process.pid, cwd: '/r/web', kind: 'interactive', startedAt: 1, sessionId: 'p1', name: 'web-1', status: 'busy' },
+    ]);
+    const info = await start({ helperCwd: '/h/helper' });
+    await waitFor(info, 'view', hasAgent('p1')).message;
+    server?.emit({ event: 'SessionStart', sessionId: 'helper2', cwd: '/h/helper' });
+    await post(info, '/hook', { session_id: 'helper3', cwd: '/h/helper', hook_event_name: 'SessionStart' });
+    const state = await snapshot(info);
+    expect(Object.keys(state.agents)).toEqual(['p1']);
+    expect(state.history).toEqual([]);
   });
 });

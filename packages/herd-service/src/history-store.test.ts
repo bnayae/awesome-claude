@@ -28,6 +28,12 @@ test('round trip, newest first, mode 0600', () => {
   expect(loadHistory(home, log)).toEqual({ history: [saved('b'), saved('a')], writable: true });
 });
 
+test('task text is not saved', () => {
+  saveHistory(home, [{ ...ended('a'), task: 'fix the secret bug' }]);
+  expect(readFileSync(file(), 'utf8')).not.toContain('secret');
+  expect(loadHistory(home, log).history[0]?.task).toBeUndefined();
+});
+
 test('at most 50 entries are kept', () => {
   saveHistory(home, Array.from({ length: 60 }, (_, i) => ended(`s${String(i)}`)));
   expect(loadHistory(home, log).history).toHaveLength(50);

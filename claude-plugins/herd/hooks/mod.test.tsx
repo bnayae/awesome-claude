@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
 
 import { proof } from './hmac'
 
@@ -20,6 +21,25 @@ const SNAPSHOT = JSON.stringify({
     kinds: {},
   },
 })
+
+/**
+ * Records every state write in `writes`, and resolves once the poll has written `connection`.
+ *
+ * The service's proof is HMAC-SHA256 over `crypto.subtle`, which runs in real time. The mocked
+ * clock's `advance` settles the event loop, but it does not wait for that work: under load it can
+ * return while the mod still checks the proof. A test that asserts the verdict awaits this first.
+ */
+function connectionWritten(on: On, writes: Record<string, unknown>): Promise<void> {
+  let written: () => void = () => undefined
+  const done = new Promise<void>((resolve) => { written = resolve })
+  on('state.set', async (_, e, next) => {
+    writes[e.key] = e.value
+    const result = await next(e)
+    if (e.key === 'connection') written()
+    return result
+  })
+  return done
+}
 
 test('no service file: the mod starts the bundled service once, detached', async ($, on) => {
   mock.env(on, { HOME })
@@ -51,9 +71,14 @@ test('a service that cannot prove itself is down; no snapshot is asked for', asy
   on('http.fetch', (_, e) => { urls.push(e.url); return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 3, pid: 99, proof: 'forged' }) } } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   const writes: Record<string, unknown> = {}
-  on('state.set', async (_, e, next) => { writes[e.key] = e.value; return next(e) })
+  const connection = connectionWritten(on, writes)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.advance(1)
+  // The verdict is written only once the proof was checked: without this wait the asserts below can run before it.
+  await connection
+  await clock.settle()
+  expect(urls.length).toBeGreaterThan(0)
+  expect(writes['connection']).toEqual({ status: 'down', reason: 'the service could not prove who it is' })
   expect(urls.some((u) => u.endsWith('/snapshot'))).toBe(false)
 })
 
@@ -70,9 +95,11 @@ test('a proven service: the snapshot lands in state, and the status line leaves 
   on('ui.status', (_, e) => { statuses.push(e.text); return { value: undefined } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   const writes: Record<string, unknown> = {}
-  on('state.set', async (_, e, next) => { writes[e.key] = e.value; return next(e) })
+  const connection = connectionWritten(on, writes)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.advance(1)
+  await connection
+  await clock.settle()
   expect(writes['connection']).toEqual({ status: 'ok' })
   // The status line is this session's own tasks; counts across all sessions are not shown there.
   expect(statuses.some((t) => t?.includes('running') === true)).toBe(false)
@@ -139,10 +166,12 @@ test('a newer service is not compatible; a token it refuses is down; neither get
     const challenge = e.init?.headers?.['x-herd-challenge'] ?? ''
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 4, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
   })
-  on('state.set', async (_, e, next) => { writes[e.key] = e.value; return next(e) })
+  const connection = connectionWritten(on, writes)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.advance(1)
+  await connection
+  await clock.settle()
   expect(writes['connection']).toEqual({ status: 'down', reason: 'the running Herd service is newer than this plugin: update the plugin' })
   expect(urls.some((u) => u.endsWith('/snapshot'))).toBe(false)
 })

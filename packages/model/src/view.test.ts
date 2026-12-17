@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Agent } from './agent.js';
 import { EMPTY_HERD, type HerdState } from './herd.js';
-import { activityAt, ageTone, avatarFor, buildView, formatAge, formatElapsed, nowText, ORDERS, WINDOWS, type ViewOptions } from './view.js';
+import { activityAt, ageTone, avatarFor, buildView, formatElapsed, headLineNow, nowText, ORDERS, WINDOWS, type RibbonModel, type ViewOptions } from './view.js';
 
 const NOW = 1_000_000;
 function agent(id: string, over: Partial<Agent> = {}): Agent {
@@ -87,13 +87,15 @@ describe('filter', () => {
 });
 
 describe('nowText', () => {
-  test('needs you', () => {
-    expect(nowText(agent('x', { question: 'Allow Bash: rm?', waitingSince: NOW - 35_000 }), 'needs-you', NOW)).toBe('Waiting 35s · Allow Bash: rm?');
+  test('needs you: the wait in whole minutes, never seconds (owner, 2026-12-16)', () => {
+    expect(nowText(agent('x', { question: 'Allow Bash: rm?', waitingSince: NOW - 65_000 }), 'needs-you', NOW)).toBe('Waiting 1m · Allow Bash: rm?');
+    expect(nowText(agent('x', { question: 'Allow Bash: rm?', waitingSince: NOW - 35_000 }), 'needs-you', NOW)).toBe('Waiting <1m · Allow Bash: rm?');
+    expect(nowText(agent('x', { waitingSince: NOW - 125 * 60_000 - 5_000 }), 'needs-you', NOW)).toBe('Waiting 2h 05m · Claude is waiting for you');
   });
-  test('quiet with and without a step', () => {
-    expect(nowText(agent('x', { currentStep: 'Grep: x', lastStepAt: NOW - 31_000 }), 'quiet', NOW)).toBe('Grep: x · 31s');
-    expect(nowText(agent('x', { lastStepAt: NOW - 31_000 }), 'quiet', NOW)).toBe('31s');
-    expect(nowText(agent('x', { lastStepAt: NOW - (86_400 + 3 * 3600 + 12 * 60 + 5) * 1000 }), 'quiet', NOW)).toBe('1d 3h 12m');
+  test('quiet with and without a step: the age in whole minutes', () => {
+    expect(nowText(agent('x', { currentStep: 'Grep: x', lastStepAt: NOW - 31_000 }), 'quiet', NOW)).toBe('Grep: x · <1m');
+    expect(nowText(agent('x', { lastStepAt: NOW - 4 * 60_000 - 5_000 }), 'quiet', NOW)).toBe('4m');
+    expect(nowText(agent('x', { lastStepAt: NOW - (86_400 + 3 * 3600 + 12 * 60 + 5) * 1000 }), 'quiet', NOW)).toBe('27h 12m');
   });
   test('shipped and failed', () => {
     expect(nowText(agent('x'), 'shipped', NOW)).toBe('✓ shipped');
@@ -102,6 +104,23 @@ describe('nowText', () => {
   test('running with a step, and a poll-only session with none', () => {
     expect(nowText(agent('x', { currentStep: 'Bash: ls' }), 'running', NOW)).toBe('Bash: ls');
     expect(nowText(agent('x'), 'running', NOW)).toBe('busy');
+  });
+});
+
+describe('headLineNow', () => {
+  const ribbon = (id: string): RibbonModel | undefined => buildView(six, opts(), NOW).groups.flatMap((g) => g.ribbons).find((r) => r.agent.id === id);
+  test('a quiet head line keeps its step and drops the age: the chart sits there (owner, 2026-12-16)', () => {
+    const quiet = ribbon('quiet');
+    expect(quiet?.now).toBe('Grep: x · <1m');
+    expect(quiet === undefined ? '' : headLineNow(quiet)).toBe('Grep: x');
+    const bare = buildView(herd([agent('q', { lastStepAt: NOW - 4 * 60_000 })]), opts(), NOW).groups.flatMap((g) => g.ribbons)[0];
+    expect(bare === undefined ? 'x' : headLineNow(bare)).toBe('');
+  });
+  test('every other state shows its now text', () => {
+    for (const id of ['run1', 'near', 'wait']) {
+      const r = ribbon(id);
+      expect(r === undefined ? '' : headLineNow(r)).toBe(r?.now);
+    }
   });
 });
 
@@ -161,7 +180,8 @@ describe('idle sessions', () => {
 });
 
 test('formatElapsed', () => {
-  expect([59_000, 60_000, 312_000, 3_599_000, 3_600_000, 3_780_000].map(formatElapsed)).toEqual(['59s', '1m 00s', '5m 12s', '59m 59s', '1h 00m', '1h 03m']);
+  // Whole minutes, as every head line: `<1m` under a minute, never seconds (owner, 2026-12-16).
+  expect([0, 59_000, 60_000, 312_000, 3_599_000, 3_600_000, 3_780_000, 9_900_000].map(formatElapsed)).toEqual(['<1m', '<1m', '1m', '5m', '59m', '1h 00m', '1h 03m', '2h 45m']);
 });
 
 describe('avatarFor', () => {
@@ -183,21 +203,6 @@ test('counts and success percent', () => {
 
 test('needs-you list for the strip', () => {
   expect(buildView(six, opts(), NOW).needsYou.map((r) => r.agent.id)).toEqual(['wait']);
-});
-
-describe('formatAge', () => {
-  test.each([
-    [0, '0s'],
-    [31_000, '31s'],
-    [(4 * 60 + 5) * 1000, '4m 5s'],
-    [(3 * 3600 + 12 * 60) * 1000, '3h 12m'],
-    [(3 * 3600 + 5) * 1000, '3h 5s'],
-    [(86_400 + 3 * 3600 + 12 * 60 + 5) * 1000, '1d 3h 12m'],
-    [(7 * 86_400 + 5) * 1000, '7d'],
-    [-5_000, '0s'],
-  ])('%i ms is %s (three largest units)', (ms, out) => {
-    expect(formatAge(ms)).toBe(out);
-  });
 });
 
 describe('ageTone', () => {

@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.6.1
+
+- Task state icons on the task page and in the sidebar: done ✓, running ▶, in review 👓, fixing 🐞, blocked ⛔, failed ✕, pending ○, skipped ⤳. Each is the bare glyph with a thin halo in its state colour, readable in the light and dark themes. A blocked task of a session that waits for you (open question or approval) has a small ✋ on its icon's corner. Running, review and fixing tasks get none.
+- A denser task table on the page: the id sits before the title, the status column shows the icon (and the label on a wide window), and an Activity column shows each task's chart (at most 12 bars). Task rows show no times; the chart's tooltip holds the span its bars cover (up to 6 hours; a longer task shows its newest 12 bars). Group times stay.
+- On a narrow page the Note column is hidden; a row with a note shows `ⓘ`, and the note shows when you hover or focus the row. The page does not scroll sideways at 360 px.
+- The sidebar's task rows and task drill-down show the same icons.
+- With the Claude plugin, the `/herd` pane shows the session's summary line, and a task added in the middle of a session reaches the sidebar, the page and the band.
+- With the Claude plugin, the band and the `/herd` pane put the ✋ only on blocked tasks of a waiting session, as the page and the sidebar do. In 1.6.0 they also put it on running, review and fixing tasks.
+- Update the extension together with the plugin.
+
+## 1.6.0
+
+- The Herd page is the claude.ai task page, served locally, with activity charts (bar height is tool calls). The "Create claude.ai page" row is gone from the sidebar; the claude.ai link shows when the session has one.
+- Every session card shows a summary line (the newest prompt). With the Claude plugin, a long prompt is summarized by Anthropic's Haiku model: the service sends that prompt (up to 4000 characters) through `claude -p`. Set `HERD_SUMMARY=off` in the service's environment to stop it.
+- Task page charts have thin bars of one width: 3 px with a 1 px gap. The page's session chart covers the whole session in up to 60 bars. A bar covers up to 30 minutes.
+- Task page times: each started task shows its start and end time (or `now`) under its chart. Each group heading shows its start, its end (or `now`) and its duration at the right.
+- Sidebar charts look like the task page charts: thin bars of one width, height by tool calls. The open card's chart covers the whole session, each task row shows its start and end times, and the closed card's head line shows the newest bars in place of the quiet time. On the page and in the sidebar, a bar with any work is at least 3 px tall, always above the 2 px idle tick.
+- Head lines show ages and the elapsed time in whole minutes, never seconds: `Waiting 1m · …`, `archived 3m ago`, `5m`, `2h 45m` (`<1m` under a minute). Subagent rows, the badge's agent time, the fastest run and `last done` read the same way.
+- Task cells in the band and the `/herd` pane are `■` in each task state's colour, with a small ✋ over a task that waits for you.
+- The sidebar, the band and the `/herd` pane use the task page colours (light and dark themes), labels and time formats. An open card has one activity chart. The copied badge is green.
+- A newer extension or plugin replaces an older running Herd service by itself. The extension replaces an older service when it starts, and the plugin does it at the next session start. This works for any older service, 1.5.0 included.
+- Update the extension together with the plugin.
+
 ## 1.5.0
 
 - With two or more Chrome profiles, `Task page on claude.ai ↗` asks `Open in which Chrome profile?`. `Remember my choice` saves a default; `✎ <profile name>` changes or clears it (`Clear default`). With zero or one profile it works as before.

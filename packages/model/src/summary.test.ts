@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent } from './agent.js';
-import { activityText, barHeight, barTone, formatTokens, isWaiting, kpiLine, sessionSummary, splitSubject, stateBarText, taskBars } from './summary.js';
-import type { Bar, SessionSummary } from './summary.js';
+import { formatTokens, kpiLine, sessionSummary, splitSubject, stateBarCells } from './summary.js';
+import type { SessionSummary } from './summary.js';
 import type { SessionTask } from './task-list.js';
 
 const MIN = 60_000;
@@ -15,45 +15,34 @@ function agent(over: Partial<Agent> = {}): Agent {
     ...over,
   };
 }
-const mkBar = (minute: number, working: number, waiting: number): Bar => ({ minute, working, waiting, kinds: {}, agents: 0, detail: false });
 const task = (id: string, state: SessionTask['state'], doneAt?: number): SessionTask => ({
   id, state, since: 0, reviewRounds: 0, ...(doneAt === undefined ? {} : { doneAt }),
 });
 
 describe('sessionSummary', () => {
-  it('a smaller maxBars gives longer bars (default 48 is unchanged)', () => {
-    const a = agent({ startedAt: T0, timeline: { working: [[1_000, 1_200]], waiting: [] } });
-    const now = T0 + 200 * MIN;
-    expect(sessionSummary(a, [], now)?.barMinutes).toBe(5);
-    const capped = sessionSummary(a, [], now, 34);
-    expect(capped?.barMinutes).toBe(10);
-    expect(capped?.bars.length).toBeLessThanOrEqual(34);
+  describe('a long session keeps its whole time in the KPIs', () => {
+    const HOUR = 60 * MIN;
+    const long = (over: Partial<Agent> = {}): Agent =>
+      agent({ timeline: { working: [[1_000 + 14 * 60 - 10, 1_000 + 14 * 60]], waiting: [[1_000 + 5, 1_000 + 64]] }, ...over });
+    const now = T0 + 14 * HOUR;
+
+    it('the waited KPI keeps the whole session', () => {
+      expect(sessionSummary(long(), [], now)?.kpis.waitedMs).toBe(60 * MIN);
+      expect(sessionSummary(long(), [], now)?.durationMs).toBe(14 * HOUR);
+    });
+
+    it('has no chart of its own: the session chart is `sessionActivity`', () => {
+      const s = sessionSummary(long(), [], now);
+      for (const field of ['bars', 'barMinutes', 'endMinute', 'chartMs']) expect(s).not.toHaveProperty(field);
+    });
   });
 
   it('is null with no taskList and no timeline', () => {
     expect(sessionSummary(agent(), [], T0)).toBeNull();
   });
 
-  it('idle advance: 11 bars, last 10 idle', () => {
-    const s = sessionSummary(agent({ timeline: { working: [[1000, 1000]], waiting: [] } }), [], T0 + 10 * MIN);
-    expect(s?.bars).toHaveLength(11);
-    expect(s?.barMinutes).toBe(1);
-    expect(barTone(s?.bars[0] ?? mkBar(0, 0, 0))).toBe('working');
-    expect(s?.bars.slice(1).map(barTone)).toEqual(Array<string>(10).fill('idle'));
-  });
-
-  it('never more than 48 bars, ends at endedAt', () => {
-    const long = sessionSummary(agent({ timeline: { working: [], waiting: [] } }), [], T0 + 48 * 60 * MIN);
-    expect(long?.bars.length).toBeLessThanOrEqual(48);
-    const ended = sessionSummary(agent({ endedAt: T0 + 5 * MIN, timeline: { working: [], waiting: [] } }), [], T0 + 999 * MIN);
-    expect(ended?.bars).toHaveLength(6);
-    expect(ended?.durationMs).toBe(5 * MIN);
-  });
-
   it('open wait counts up to now and into waitedMs', () => {
     const s = sessionSummary(agent({ waitingSince: T0 + 2 * MIN, timeline: { working: [], waiting: [] } }), [], T0 + 5 * MIN);
-    expect(s?.bars.map(barTone)).toEqual(Array<string>(6).fill('idle'));
-    expect(s?.bars.map(isWaiting)).toEqual([false, false, true, true, true, true]);
     expect(s?.kpis.waitedMs).toBe(4 * MIN);
   });
 
@@ -63,12 +52,6 @@ describe('sessionSummary', () => {
       [], T0 + 5 * MIN,
     );
     expect(s?.kpis.waitedMs).toBe(5 * MIN);
-  });
-
-  it('shares are fractions of a multi-minute bar', () => {
-    const s = sessionSummary(agent({ timeline: { working: [[1000, 1001]], waiting: [] } }), [], T0 + 100 * MIN);
-    expect(s?.barMinutes).toBe(5);
-    expect(s?.bars[0]).toEqual(mkBar(1000, 0.4, 0));
   });
 
   it('tasks: open first, then done; pct and counts', () => {
@@ -100,40 +83,6 @@ describe('sessionSummary', () => {
   });
 });
 
-describe('bar fit', () => {
-  it('shows every minute of a mid-minute session in 48 bars (size 2)', () => {
-    const start = 720 * MIN + 30_000;
-    const s = sessionSummary(agent({ startedAt: start, timeline: { working: [], waiting: [] } }), [], 768 * MIN + 10_000);
-    expect(s?.barMinutes).toBe(2);
-    expect(s?.bars).toHaveLength(25);
-    expect(s?.bars[0]?.minute).toBe(720);
-  });
-  it('48 h session: 48 bars of 30, last contains now', () => {
-    const now = T0 + 48 * 60 * MIN;
-    const s = sessionSummary(agent({ timeline: { working: [], waiting: [] } }), [], now);
-    expect(s?.barMinutes).toBe(30);
-    expect(s?.bars).toHaveLength(48);
-    const last = s?.bars[47];
-    const nowMin = Math.floor(now / MIN);
-    expect(last !== undefined && last.minute <= nowMin && nowMin <= last.minute + 29).toBe(true);
-  });
-});
-
-describe('barTone and barHeight', () => {
-  it('tones', () => {
-    expect(barTone(mkBar(0, 0.2, 0.6))).toBe('working');
-    expect(barTone(mkBar(0, 0.8, 0))).toBe('working');
-    expect(barTone(mkBar(0, 0, 0))).toBe('idle');
-    expect(barTone(mkBar(0, 0, 1))).toBe('idle');
-  });
-  it('heights', () => {
-    expect(barHeight(mkBar(0, 0, 0))).toBe(0.12);
-    expect(barHeight(mkBar(0, 0, 1))).toBe(0.12);
-    expect(barHeight(mkBar(0, 0.1, 0))).toBe(0.25);
-    expect(barHeight(mkBar(0, 0.8, 0.5))).toBe(0.8);
-  });
-});
-
 describe('formatTokens', () => {
   it('formats', () => {
     expect(formatTokens(4_100_000)).toBe('4.1 M');
@@ -145,20 +94,13 @@ describe('formatTokens', () => {
 describe('text form', () => {
   const base = (over: Partial<SessionSummary['kpis']> = {}, extra: Partial<SessionSummary> = {}): SessionSummary => ({
     counts: { done: 5, skipped: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 5 },
-    total: 10, done: 5, pct: 50, tasks: [], groups: [], bars: [], barMinutes: 1, endMinute: 0, durationMs: 0,
+    total: 10, done: 5, pct: 50, tasks: [], groups: [], durationMs: 0,
     kpis: { waitedMs: 20 * MIN, subagents: 1, ...over }, ...extra,
   });
 
-  it('stateBarText fills done/total', () => {
-    expect(stateBarText(base(), 10)).toBe('▰▰▰▰▰▱▱▱▱▱');
-    expect(stateBarText(base({}, { total: 0, done: 0 }), 4)).toBe('▱▱▱▱');
-  });
-
-  it('activityText: one cell per bar, newest last, capped at the cells', () => {
-    const bar = (working: number, waiting: number): Bar => mkBar(0, working, waiting);
-    const s = base({}, { bars: [bar(0, 0), bar(1, 0), bar(0.5, 0), bar(0, 1)] });
-    expect(activityText(s, 10)).toBe('▁█▅▁');
-    expect(activityText(s, 2)).toBe('▅▁');
+  it('stateBarCells splits the cells into done and rest', () => {
+    expect(stateBarCells(base(), 10)).toEqual({ filled: 5, empty: 5 });
+    expect(stateBarCells(base({}, { total: 0, done: 0 }), 4)).toEqual({ filled: 0, empty: 4 });
   });
 
   it('kpiLine joins the known parts and pluralises', () => {
@@ -166,32 +108,10 @@ describe('text form', () => {
     const all = base({ tokens: 4_100_000, commits: 12, lastDoneAt: now - 26 * MIN });
     expect(kpiLine(all, now)).toBe('waited 20m · 1 subagent · 4.1M tok · 12 commits · last done 26m ago');
     expect(kpiLine(base({ subagents: 2, commits: 1 }), now)).toBe('waited 20m · 2 subagents · 1 commit');
-  });
-});
-
-describe('bars show work only', () => {
-  it('waiting-only minutes draw no bar height', () => {
-    const s = sessionSummary(agent({ timeline: { working: [], waiting: [[1000, 1009]] } }), [], T0 + 9 * MIN);
-    expect(s?.bars).toHaveLength(10);
-    expect(s?.bars.map(barTone)).toEqual(Array<string>(10).fill('idle'));
-    expect(s?.bars.map(barHeight)).toEqual(Array<number>(10).fill(0.12));
-    expect(s?.bars.every(isWaiting)).toBe(true);
-  });
-
-  it('bar detail sums kinds and keeps max agents', () => {
-    const detail = [
-      { minute: 1000, kinds: { editing: 2 }, agents: 1 },
-      { minute: 1001, kinds: { commands: 1 }, agents: 3 },
-    ];
-    const s = sessionSummary(agent({ timeline: { working: [[1000, 1001]], waiting: [], detail } }), [], T0 + 100 * MIN);
-    expect(s?.barMinutes).toBe(5);
-    expect(s?.bars[0]).toMatchObject({ kinds: { editing: 2, commands: 1 }, agents: 3, detail: true });
-    expect(s?.bars[1]).toMatchObject({ kinds: {}, agents: 0, detail: false });
-  });
-
-  it('bar without detail', () => {
-    const s = sessionSummary(agent({ timeline: { working: [[1000, 1000]], waiting: [] } }), [], T0 + 2 * MIN);
-    expect(s?.bars[0]).toMatchObject({ detail: false, kinds: {}, agents: 0 });
+    // The shared duration form, as the sidebar: whole minutes, `2h 05m`.
+    expect(kpiLine(base({ waitedMs: 20 * MIN + 5_000, lastDoneAt: now - 125 * MIN }), now)).toBe('waited 20m · 1 subagent · last done 2h 05m ago');
+    // Under a minute it reads `<1m ago`, never `0m ago`.
+    expect(kpiLine(base({ lastDoneAt: now - 30_000 }), now)).toBe('waited 20m · 1 subagent · last done <1m ago');
   });
 });
 
@@ -205,7 +125,7 @@ describe('splitSubject', () => {
   });
 });
 
-describe('groups and task bars', () => {
+describe('groups', () => {
   const named = (id: string, subject: string, state: SessionTask['state'], extra: Partial<SessionTask> = {}): SessionTask => ({
     ...task(id, state, state === 'done' ? 5 : undefined), subject, ...extra,
   });
@@ -221,130 +141,11 @@ describe('groups and task bars', () => {
     if (s === null) throw new Error('setup');
     return s;
   };
-  const first = (tasks: readonly SessionTask[]): SessionTask => {
-    const t = tasks[0];
-    if (t === undefined) throw new Error('setup');
-    return t;
-  };
-
   it('groups keep first-appearance order with counts', () => {
     const s = summaryOf(list, 5);
     expect(s.groups.map((g) => [g.name, g.done, g.total])).toEqual([['Setup', 2, 2], ['Build', 0, 1], [undefined, 0, 1]]);
     expect(s.groups[0]?.tasks.map((t) => t.id)).toEqual(['a', 'c']);
-  });
-
-  it('task bars span start to end', () => {
-    const s = summaryOf(list, 10);
-    const bars = taskBars(first(list), s);
-    expect(bars.map((b) => [b.minute, b.working])).toEqual([[1000, 1], [1001, 0]]);
-    expect(bars.every((b) => b.waiting === 0 && b.agents === 0 && !b.detail)).toBe(true);
-  });
-
-  it('open task spans to now', () => {
-    const s = summaryOf(list, 6);
-    const open = list[1];
-    if (open === undefined) throw new Error('setup');
-    expect(taskBars(open, s).map((b) => [b.minute, b.working])).toEqual([[1003, 1], [1004, 1], [1005, 0], [1006, 0]]);
-  });
-
-  it('pending task has no bars', () => {
-    const s = summaryOf(list, 6);
-    const pending = list[3];
-    if (pending === undefined) throw new Error('setup');
-    expect(taskBars(pending, s)).toEqual([]);
-  });
-
-  it('group bars span first start to last end', () => {
-    const s = summaryOf(list, 6);
-    expect(s.groups[0]?.bars.map((b) => [b.minute, b.working])).toEqual([[1000, 1], [1001, 0], [1002, 1], [1003, 1], [1004, 0]]);
-    expect(s.groups[1]?.bars.map((b) => b.minute)).toEqual([1003, 1004, 1005, 1006]);
-    expect(s.groups[2]?.bars).toEqual([]);
-  });
-
-  it('a group with an open task spans to now', () => {
-    const tasks = [named('a', 'G · a', 'done', { startedAt: at(1000), endedAt: at(1001), work: [[1000, 1000]] }), named('b', 'G · b', 'running', { startedAt: at(1002), work: [[1002, 1002]] })];
-    const s = summaryOf(tasks, 5);
-    expect(s.groups[0]?.bars.map((b) => b.minute)).toEqual([1000, 1001, 1002, 1003, 1004, 1005]);
-  });
-
-  it('at most 24 bars, from the task start', () => {
-    const t = named('a', 'G · a', 'done', { startedAt: at(1000), endedAt: at(1000 + 100), work: [[1000, 1100]] });
-    const s = summaryOf([t], 120);
-    expect(taskBars(t, s).length).toBeLessThanOrEqual(24);
-    expect(taskBars(t, s)[0]?.minute).toBe(1000);
-    expect(s.groups[0]?.bars.length).toBeLessThanOrEqual(24);
-  });
-
-  it('task bar takes its majority state', () => {
-    const t = named('a', 'G · a', 'done', {
-      startedAt: at(1000), endedAt: at(1003), work: [[1000, 1003]],
-      states: [[1000, 'running'], [1001, 'review'], [1002, 'fixing'], [1003, 'done']],
-    });
-    const s = summaryOf([t], 10);
-    expect(taskBars(t, s).map((b) => b.state)).toEqual(['running', 'review', 'fixing', 'done']);
-    const long = named('b', 'G · b', 'done', {
-      startedAt: at(1000), endedAt: at(1099), work: [[1000, 1099]],
-      states: [[1000, 'running'], [1002, 'review']],
-    });
-    const bars = taskBars(long, summaryOf([long], 120));
-    expect(bars[0]?.state).toBe('review');
-  });
-
-  it('a tie goes to the later state', () => {
-    const t = named('a', 'G · a', 'review', {
-      startedAt: at(1000), work: [[1000, 1047]], states: [[1000, 'running'], [1001, 'review']],
-    });
-    const s = summaryOf([t], 47);
-    expect(taskBars(t, s)[0]?.state).toBe('review');
-  });
-
-  it('group bar takes the most urgent active state', () => {
-    const a = named('a', 'G · a', 'review', { startedAt: at(1000), work: [[1000, 1002]], states: [[1000, 'running'], [1001, 'review']] });
-    const b = named('b', 'G · b', 'blocked', { startedAt: at(1001), work: [[1001, 1002]], states: [[1001, 'fixing'], [1002, 'blocked']] });
-    const done = named('c', 'G · c', 'done', { startedAt: at(1000), endedAt: at(1002), work: [[1000, 1002]], states: [[1000, 'running'], [1001, 'done']] });
-    const s = summaryOf([a, b, done], 5);
-    expect(s.groups[0]?.bars.map((x) => x.state)).toEqual(['running', 'fixing', 'blocked', 'blocked', 'blocked', 'blocked']);
-  });
-
-  it('a group of finished tasks has no state where nothing was active', () => {
-    const d = named('c', 'G · c', 'done', { startedAt: at(1000), endedAt: at(1002), work: [[1000, 1002]], states: [[1000, 'running'], [1001, 'done']] });
-    expect(summaryOf([d], 5).groups[0]?.bars.map((x) => x.state)).toEqual(['running', undefined, undefined]);
-  });
-
-  it('old task without states uses its current state', () => {
-    const t = named('a', 'G · a', 'done', { startedAt: at(1000), endedAt: at(1002), work: [[1000, 1002]] });
-    expect(taskBars(t, summaryOf([t], 5)).map((b) => b.state)).toEqual(['done', 'done', 'done']);
-  });
-
-  it('session bars have no state', () => {
-    expect(summaryOf(list, 6).bars.every((b) => b.state === undefined)).toBe(true);
-  });
-
-  it('a task or group that never ran has no bars', () => {
-    const skipped = named('s', 'G · s', 'skipped', { endedAt: at(1002) });
-    const blocked = named('k', 'G · k', 'skipped', { startedAt: at(1000), endedAt: at(1002) });
-    const s = summaryOf([skipped, blocked], 5);
-    expect(taskBars(skipped, s)).toEqual([]);
-    expect(taskBars(blocked, s)).toEqual([]);
-    expect(s.groups[0]?.bars).toEqual([]);
-  });
-
-  it('old task without startedAt uses its work runs', () => {
-    const old = named('o', 'O · o', 'done', { work: [[1002, 1003], [1006, 1006]] });
-    const s = summaryOf([old], 10);
-    expect(taskBars(old, s).map((b) => [b.minute, b.working])).toEqual([[1002, 1], [1003, 1], [1004, 0], [1005, 0], [1006, 1]]);
-    expect(s.groups[0]?.bars).toHaveLength(5);
-    const bare = named('p', 'p', 'done');
-    expect(taskBars(bare, summaryOf([bare], 10))).toEqual([]);
-  });
-
-  it('the last, clipped bar divides by its real span', () => {
-    const t = named('a', 'G · a', 'running', { startedAt: at(1000), work: [[1048, 1048]] });
-    const s = summaryOf([t], 48);
-    expect(s.endMinute).toBe(1048);
-    const bars = taskBars(t, s);
-    expect(bars).toHaveLength(10);
-    expect(bars[0]?.minute).toBe(1000);
-    expect(bars[9]).toMatchObject({ minute: 1045, working: 0.25 });
+    // Group charts come from `groupActivity` now; a group carries no bars of its own.
+    expect(s.groups[0]).not.toHaveProperty('bars');
   });
 });

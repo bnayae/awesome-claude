@@ -42,8 +42,6 @@ export type ClientMessage =
   | { readonly type: 'hello'; readonly protocol: number; readonly role: ClientRole }
   | { readonly type: 'answer'; readonly requestId: string; readonly behavior: Behavior }
   | { readonly type: 'stop'; readonly sessionId: string }
-  /** The user asked for the session's claude.ai page. An older service ignores it. */
-  | { readonly type: 'page-request'; readonly sessionId: string }
   /** Open the session's claude.ai page in Chrome. No URL: the service uses the one it stored. The reply is `open-page-result`. */
   | ({ readonly type: 'open-page'; readonly sessionId: string } & OpenChoice)
   /** Store (or with `null`, clear) the default Chrome profile. No reply; the next state carries it. */
@@ -58,7 +56,7 @@ export function parseClientMessage(json: unknown): ClientMessage | null {
     if (protocol === undefined || (role !== 'view' && role !== 'mod' && role !== 'status')) return null;
     return { type, protocol, role };
   }
-  if (type === 'stop' || type === 'page-request') {
+  if (type === 'stop') {
     const sessionId = str(json, 'sessionId');
     return sessionId === undefined ? null : { type, sessionId };
   }
@@ -165,7 +163,7 @@ export function proveChallenge(answerKey: string, challenge: string): string {
  * Asks the service in `info` for its health with a fresh challenge, and accepts it only when it
  * proves the answer key from the 0600 file. A process that took over a dead service's port cannot.
  */
-export async function verifiedHealth(info: { port: number; token: string; answerKey: string; pid: number }, timeoutMs: number): Promise<{ protocol: number; pid: number } | null> {
+export async function verifiedHealth(info: { port: number; token: string; answerKey: string; pid: number }, timeoutMs: number): Promise<{ protocol: number; pid: number; version?: string } | null> {
   const challenge = randomBytes(16).toString('hex');
   try {
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, {
@@ -179,7 +177,9 @@ export async function verifiedHealth(info: { port: number; token: string; answer
     const proof = Buffer.from(str(body, 'proof') ?? '');
     const expected = Buffer.from(proveChallenge(info.answerKey, challenge));
     if (protocol === undefined || pid !== info.pid || proof.length !== expected.length || !timingSafeEqual(proof, expected)) return null;
-    return { protocol, pid };
+    // An older service sends no version.
+    const version = str(body, 'version');
+    return version === undefined ? { protocol, pid } : { protocol, pid, version };
   } catch {
     return null;
   }

@@ -1,6 +1,7 @@
 import type { Agent } from './agent.js';
 import type { HerdState } from './herd.js';
 import { DEFAULT_STATE_SETTINGS, deriveState, type AgentState, type StateSettings } from './state.js';
+import { formatSince } from './design-tokens.js';
 
 export type Grouping = 'repo' | 'flat';
 export type Order = 'needs' | 'near' | 'started' | 'active';
@@ -46,24 +47,6 @@ export const WINDOWS: readonly { readonly id: string; readonly label: string; re
 /** The agent's latest sign of life: its last step, or the moment it started waiting for you. */
 export function activityAt(agent: Agent): number {
   return agent.waitingSince === undefined ? agent.lastStepAt : Math.max(agent.lastStepAt, agent.waitingSince);
-}
-
-/** An age in its three largest units, zeros left out: `1d 3h 12m`, `3h 5s`, `31s`. */
-export function formatAge(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const parts: readonly (readonly [number, string])[] = [
-    [Math.floor(total / 86_400), 'd'],
-    [Math.floor((total % 86_400) / 3600), 'h'],
-    [Math.floor((total % 3600) / 60), 'm'],
-    [total % 60, 's'],
-  ];
-  const first = parts.findIndex(([n]) => n > 0);
-  if (first === -1) return '0s';
-  return parts
-    .slice(first, first + 3)
-    .filter(([n]) => n > 0)
-    .map(([n, u]) => `${String(n)}${u}`)
-    .join(' ');
 }
 
 const TONE_FROM_MS = 60_000;
@@ -147,23 +130,18 @@ export function avatarFor(agent: Pick<Agent, 'kind' | 'repo' | 'agentType' | 'na
   return { kind: 'emoji', emoji: AVATARS[(agent.agentType ?? agent.name).toLowerCase()] ?? '🤖' };
 }
 
+/** Elapsed time in whole minutes, as every head line: `<1m`, `5m`, `2h 45m` (`formatSince`). Never seconds. */
 export function formatElapsed(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  if (h > 0) return `${String(h)}h ${pad(m)}m`;
-  if (m > 0) return `${String(m)}m ${pad(s)}s`;
-  return `${String(s)}s`;
+  return formatSince(ms);
 }
 
 export function nowText(agent: Agent, state: AgentState, nowMs: number): string {
   switch (state) {
     case 'needs-you':
-      return `Waiting ${formatAge(nowMs - (agent.waitingSince ?? agent.lastStepAt))} · ${agent.question ?? 'Claude is waiting for you'}`;
+      // Whole minutes: no head line shows seconds (owner, 2026-12-16).
+      return `Waiting ${formatSince(nowMs - (agent.waitingSince ?? agent.lastStepAt))} · ${agent.question ?? 'Claude is waiting for you'}`;
     case 'quiet': {
-      const quiet = formatAge(nowMs - agent.lastStepAt);
+      const quiet = formatSince(nowMs - agent.lastStepAt);
       return agent.currentStep === undefined ? quiet : `${agent.currentStep} · ${quiet}`;
     }
     case 'idle':
@@ -176,6 +154,14 @@ export function nowText(agent: Agent, state: AgentState, nowMs: number): string 
     case 'running':
       return agent.currentStep ?? 'busy';
   }
+}
+
+/**
+ * The text a session's head line shows: its now text, except that a quiet session shows only its step. The quiet age
+ * gives its place to the activity chart; the elapsed time is the head line's only duration (owner, 2026-12-16).
+ */
+export function headLineNow(r: Pick<RibbonModel, 'agent' | 'state' | 'now'>): string {
+  return r.state === 'quiet' ? (r.agent.currentStep ?? '') : r.now;
 }
 
 /** "Needs you first" rank (spec 6.3). */

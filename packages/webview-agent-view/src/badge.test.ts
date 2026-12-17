@@ -12,7 +12,7 @@ const a1: Agent = {
 const badge: BadgeStats = { shipped: 12, successPercent: 92, streak: 4, fastestMs: 72_000, agentMs: 5_400_000 };
 const none: Extras = { actions: {}, openers: {}, avatars: {}, stats: [] };
 // Streak and Fastest come from Herd's own badge-stat providers (spec 8), as the host sends them.
-const builtinStats = [{ id: 'herd.streak', label: 'Streak', value: '🔥 4 days' }, { id: 'herd.fastest', label: 'Fastest', value: '⚡ 1m 12s' }];
+const builtinStats = [{ id: 'herd.streak', label: 'Streak', value: '🔥 4 days' }, { id: 'herd.fastest', label: 'Fastest', value: '⚡ 1m' }];
 
 let view: AgentView;
 let sent: ViewMessage[];
@@ -48,8 +48,16 @@ describe('badge card', () => {
     expect(text('.card-stats')).toContain('12');
     expect(text('.card-stats')).toContain('92%');
     expect(text('.card-stats')).toContain('🔥 4 days');
-    expect(text('.card-stats')).toContain('⚡ 1m 12s');
+    expect(text('.card-stats')).toContain('⚡ 1m');
     expect(text('.card-stats')).toContain('1h 30m');
+  });
+
+  test('agent time is whole minutes, never seconds', async () => {
+    await show({ ...badge, agentMs: 312_000 });
+    click('.badge');
+    await view.updateComplete;
+    expect(text('.card-stats')).toContain('5m');
+    expect(text('.card-stats')).not.toMatch(/\d+s\b/);
   });
 
   test('tokens show when known', async () => {
@@ -64,7 +72,7 @@ describe('badge card', () => {
     click('.badge');
     await view.updateComplete;
     click('[data-act=copy-badge]');
-    expect(sent).toContainEqual({ type: 'copy', text: '![agents](https://img.shields.io/badge/agents-12%20shipped%20%C2%B7%2092%25-d97757)' });
+    expect(sent).toContainEqual({ type: 'copy', text: '![agents](https://img.shields.io/badge/agents-12%20shipped%20%C2%B7%2092%25-4cc283)' });
   });
 
   test('add-on stat rows show', async () => {

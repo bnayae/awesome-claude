@@ -7,8 +7,6 @@ export interface HerdClient {
   readonly answer: (requestId: string, behavior: Behavior) => void;
   /** Asks the service to stop a background session (`claude stop`). The reply is a `stopped` message. */
   readonly stop: (sessionId: string) => void;
-  /** Asks the service to have the session make its claude.ai page on its next turn. No reply; the state shows it. */
-  readonly requestPage: (sessionId: string) => void;
   /** Asks the service to open the session's claude.ai page in Chrome. The reply is an `open-page-result` message; an older service sends none. */
   readonly openPage: (sessionId: string, choice: OpenChoice) => void;
   /** Stores the default Chrome profile; `null` clears it. No reply; the next state carries it. */
@@ -51,9 +49,6 @@ export function connect(info: ServiceInfo, role: ClientRole, onMessage: (message
     },
     stop: (sessionId) => {
       sendMessage({ type: 'stop', sessionId });
-    },
-    requestPage: (sessionId) => {
-      sendMessage({ type: 'page-request', sessionId });
     },
     openPage: (sessionId, choice) => {
       sendMessage({ type: 'open-page', sessionId, ...choice });

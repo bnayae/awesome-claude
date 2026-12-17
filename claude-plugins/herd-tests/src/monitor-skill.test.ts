@@ -39,9 +39,19 @@ test('never carries a Herd page URL', () => {
   expect(skill).not.toContain('/m/');
 });
 
-test('the claude.ai section says the Herd button asks for it too', () => {
+test('reports tasks with tasks.mjs, not task-state.mjs', () => {
+  expect(skill).toContain('scripts/tasks.mjs');
+  expect(skill).not.toContain('task-state.mjs');
+});
+
+test('the claude.ai page is only on request in the chat, with no button', () => {
   const rest = skill.slice(skill.indexOf(CLAUDE_AI_HEADING));
-  expect(rest).toContain('"Create claude.ai page"');
+  expect(rest).toContain('only when the user asks for it, in the chat');
+  expect(skill).not.toContain('Create claude.ai page');
+});
+
+test('lists failed among the task states', () => {
+  expect(skill).toContain('`status` is one of `pending`, `running`, `review`, `fixing`, `blocked`, `failed`, `done`, `skipped`.');
 });
 
 test('stays under 150 lines', () => {

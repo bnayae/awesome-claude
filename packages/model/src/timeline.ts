@@ -1,4 +1,5 @@
 import type { ToolKind } from './activity.js';
+import { CHART, type BarMinutes } from './design-tokens.js';
 
 /** Epoch minutes, inclusive: `[first, last]`. */
 export type MinuteRun = readonly [first: number, last: number];
@@ -20,8 +21,7 @@ export interface Timeline {
 
 export const MAX_RUNS = 2000;
 export const MS_PER_MINUTE = 60_000;
-const MAX_BARS = 48;
-const BAR_SIZES = [1, 2, 5, 10, 15, 30] as const;
+const BAR_SIZES = CHART.sizeStepsMin;
 
 export const minuteOf = (ms: number): number => Math.floor(ms / MS_PER_MINUTE);
 
@@ -77,8 +77,8 @@ export function addWaiting(t: Timeline | undefined, from: number, to: number): T
   return { ...base, waiting: capRuns([...base.waiting, [first, lastMinute]]) };
 }
 
-/** Smallest bar size (minutes) that fits the span in `maxBars` bars (default 48, the session chart). */
-export function barMinutesFor(durationMs: number, maxBars: number = MAX_BARS): 1 | 2 | 5 | 10 | 15 | 30 {
+/** Smallest bar size (minutes) that fits the span in `maxBars` bars (`CHART.taskBars` or `CHART.sessionBars`). */
+export function barMinutesFor(durationMs: number, maxBars: number): BarMinutes {
   const minutes = Math.ceil(durationMs / MS_PER_MINUTE);
   return BAR_SIZES.find((size) => Math.ceil(minutes / size) <= maxBars) ?? 30;
 }

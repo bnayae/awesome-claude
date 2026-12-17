@@ -23,126 +23,97 @@ function num(record, key) {
   const value = record[key];
   return typeof value === "number" && Number.isFinite(value) ? value : void 0;
 }
-function bool(record, key) {
-  const value = record[key];
-  return typeof value === "boolean" ? value : void 0;
-}
 
-// ../../packages/model/src/hook-event.ts
-function toolInput(raw) {
-  const value = raw["tool_input"];
-  if (!isRecord(value)) return {};
-  const out = {};
-  for (const [key, field] of Object.entries(value)) {
-    if (typeof field === "string" || typeof field === "number" || typeof field === "boolean" || field === null) out[key] = field;
-  }
-  return out;
+// ../../packages/model/src/design-tokens.ts
+var PALETTE = {
+  dark: { ok: "#4cc283", run: "#6ea2ff", review: "#e0b453", fix: "#f08a62", block: "#ff7a70", wait: "#8b97a6" },
+  light: { ok: "#1f8a4c", run: "#2f6fd6", review: "#8a5a00", fix: "#b4451f", block: "#b3261e", wait: "#7a8594" }
+};
+var TASK_STATE_TONE = {
+  done: "ok",
+  running: "run",
+  review: "review",
+  fixing: "fix",
+  blocked: "block",
+  failed: "block",
+  pending: "wait",
+  skipped: "wait"
+};
+var FINISHED_STATES = ["done", "skipped"];
+var AGENT_STATE_TONE = {
+  running: "run",
+  near: "ok",
+  "needs-you": "review",
+  quiet: "wait",
+  idle: "wait",
+  shipped: "ok",
+  failed: "block"
+};
+var AGENT_STATE_GLYPH = {
+  running: "\u273B",
+  near: "\u273B",
+  "needs-you": "?",
+  quiet: "\u23F8",
+  idle: "\u23F8",
+  shipped: "\u2713",
+  failed: "\u2715"
+};
+var ON_TONE = { dark: "#11161d", light: "#ffffff" };
+var INK = {
+  nowStep: "#7aa7c7",
+  /** The current step in the sidebar's step list. */
+  nowLine: "#9cdcfe",
+  badgeLabel: "#555555",
+  badgeCount: "#3a3a3a",
+  onBadge: "#ffffff"
+};
+var CHART = {
+  barPx: 3,
+  gapPx: 1,
+  /** A bar with no work is a low tick this tall. */
+  idlePx: 2,
+  /** A bar with any work is at least this tall, on every chart height: always taller than the idle tick. */
+  minBarPx: 3,
+  /** Task and group charts keep at most this many bars, the newest. */
+  taskBars: 24,
+  /** A task row's chart (the page's Activity column) has at most this many bars: up to 6 hours of the task fit (bars grow to 30 minutes); a longer task keeps its newest bars. */
+  rowBars: 12,
+  /** A session chart has at most this many bars. */
+  sessionBars: 60,
+  /** Bar sizes in minutes. The smallest that fits the span is used. */
+  sizeStepsMin: [1, 2, 5, 10, 15, 30]
+};
+var TERMINAL_CHART = { blocks: "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588", work: "run", idle: "wait" };
+var GLYPH = { cell: "\u25A0", waitMark: "\u270B" };
+var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+var pad2 = (n) => String(n).padStart(2, "0");
+function formatSpan(ms) {
+  const m = Math.max(0, Math.floor(ms / 6e4));
+  return m < 60 ? `${String(m)}m` : `${String(Math.floor(m / 60))}h ${pad2(m % 60)}m`;
 }
-function opt(key, value) {
-  if (value === void 0) return {};
-  const out = {};
-  out[key] = value;
-  return out;
+function formatSince(ms) {
+  return ms < 6e4 ? "<1m" : formatSpan(ms);
 }
-function nativeStatus(value) {
-  return value === "pending" || value === "in_progress" || value === "completed" ? value : void 0;
+function formatAgo(ms) {
+  return `${formatSince(ms)} ago`;
 }
-function taskChange(toolName, input) {
-  const toolIn = isRecord(input["tool_input"]) ? input["tool_input"] : {};
-  const toolOut = isRecord(input["tool_response"]) ? input["tool_response"] : {};
-  switch (toolName) {
-    case "TaskCreate": {
-      const task = isRecord(toolOut["task"]) ? toolOut["task"] : void 0;
-      const id = task === void 0 ? void 0 : str(task, "id");
-      if (id === void 0) return void 0;
-      const subject = str(task ?? {}, "subject") ?? str(toolIn, "subject");
-      return { kind: "native", id, status: "pending", ...subject === void 0 ? {} : { subject } };
-    }
-    case "TaskUpdate": {
-      const id = str(toolIn, "taskId");
-      const given = str(toolIn, "status");
-      const status = given === "deleted" ? given : nativeStatus(given);
-      if (id === void 0 || status === void 0 || toolOut["success"] === false) return void 0;
-      const subject = str(toolIn, "subject");
-      return { kind: "native", id, status, ...subject === void 0 ? {} : { subject } };
-    }
-    case "TodoWrite": {
-      const list = toolIn["todos"];
-      if (!Array.isArray(list)) return void 0;
-      const todos = list.flatMap((item) => {
-        const content = isRecord(item) ? str(item, "content") : void 0;
-        const status = isRecord(item) ? nativeStatus(str(item, "status")) : void 0;
-        return content === void 0 || status === void 0 ? [] : [{ content, status }];
-      });
-      return { kind: "todos", todos };
-    }
-    default:
-      return void 0;
-  }
-}
-function parseHookEvent(input) {
-  if (!isRecord(input)) return null;
-  const sessionId = str(input, "session_id");
-  const event = str(input, "hook_event_name");
-  if (sessionId === void 0 || event === void 0) return null;
-  const base = {
-    sessionId,
-    cwd: str(input, "cwd") ?? "",
-    ...opt("agentId", str(input, "agent_id")),
-    ...opt("agentType", str(input, "agent_type"))
-  };
-  const tool = () => ({ ...base, toolName: str(input, "tool_name") ?? "", toolInput: toolInput(input) });
-  switch (event) {
-    case "SessionStart":
-      return { event, ...base, ...opt("source", str(input, "source")), ...opt("sessionTitle", str(input, "session_title")) };
-    case "UserPromptSubmit":
-      return { event, ...base, ...opt("sessionTitle", str(input, "session_title")) };
-    case "PreToolUse":
-    case "PermissionRequest":
-      return { event, ...tool() };
-    case "PostToolUse": {
-      const change = taskChange(str(input, "tool_name") ?? "", input);
-      return { event, ...tool(), ...change === void 0 ? {} : { taskChange: change } };
-    }
-    case "PostToolUseFailure":
-      return { event, ...tool(), ...opt("error", str(input, "error")) };
-    case "PermissionDenied":
-      return { event, ...tool(), ...opt("reason", str(input, "reason")) };
-    case "Notification":
-      return { event, ...base, ...opt("message", str(input, "message")), ...opt("notificationType", str(input, "notification_type")) };
-    case "SubagentStart":
-    case "Stop":
-      return { event, ...base };
-    case "SubagentStop":
-      return { event, ...base, ...opt("lastAssistantMessage", str(input, "last_assistant_message")) };
-    case "TaskCreated":
-    case "TaskCompleted":
-      return { event, ...base, ...opt("taskId", str(input, "task_id")) };
-    case "StopFailure":
-      return { event, ...base, ...opt("error", str(input, "error")) };
-    case "SessionEnd":
-      return { event, ...base, ...opt("reason", str(input, "reason")) };
-    default:
-      return null;
-  }
-}
-var MAX_SUMMARY = 60;
-var DETAIL_KEYS = ["command", "file_path", "path", "pattern", "url", "query", "description", "prompt"];
-var PATH_KEYS = /* @__PURE__ */ new Set(["file_path", "path"]);
-function baseName(p) {
-  const parts = p.split(/[\\/]/);
-  return parts.at(-1) ?? p;
-}
-function summarizeTool(toolName, input) {
-  for (const key of DETAIL_KEYS) {
-    const value = input[key];
-    if (typeof value !== "string" || value.trim() === "") continue;
-    const detail = PATH_KEYS.has(key) ? baseName(value) : value.replace(/\s+/g, " ").trim();
-    const cut = detail.length > MAX_SUMMARY ? `${detail.slice(0, MAX_SUMMARY - 1)}\u2026` : detail;
-    return `${toolName}: ${cut}`;
-  }
-  return toolName;
-}
+var PAGE_TIME_SCRIPT = [
+  `const MONTHS = ${JSON.stringify(MONTHS)};`,
+  'const pad2 = n => String(n).padStart(2, "0");',
+  'const clock = (d, withDate) => (withDate ? `${MONTHS[d.getMonth()]} ${d.getDate()}, ` : "") + `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;',
+  "function duration(ms) { const m = Math.max(0, Math.floor(ms / 60000)); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${pad2(m % 60)}m`; }"
+];
+var at = (day, h, m) => new Date(2026, 11, day, h, m).getTime();
+var TIME_FIXTURES = [
+  { kind: "clock", ms: at(16, 11, 27), nowMs: at(16, 12, 32), text: "11:27" },
+  { kind: "clock", ms: at(16, 0, 5), nowMs: at(16, 23, 59), text: "00:05" },
+  { kind: "clock", ms: at(15, 23, 10), nowMs: at(16, 12, 32), text: "Dec 15, 23:10" },
+  { kind: "clock", ms: at(2, 9, 4), nowMs: at(16, 12, 32), text: "Dec 2, 09:04" },
+  { kind: "span", ms: 13 * 6e4, text: "13m" },
+  { kind: "span", ms: 59 * 6e4 + 59e3, text: "59m" },
+  { kind: "span", ms: 125 * 6e4, text: "2h 05m" },
+  { kind: "span", ms: 65 * 6e4, text: "1h 05m" }
+];
 
 // ../../packages/model/src/stats.ts
 function parseDayStats(value) {
@@ -205,437 +176,51 @@ function badgeStats(state, days, nowMs, mode) {
     agentMs: live.agentMs
   };
 }
-function badgeMarkdown(stats) {
-  const label = stats.successPercent === null ? `${String(stats.shipped)} shipped` : `${String(stats.shipped)} shipped \xB7 ${String(stats.successPercent)}%`;
-  return `![agents](https://img.shields.io/badge/agents-${encodeURIComponent(label)}-d97757)`;
-}
 
 // ../../packages/model/src/activity.ts
 var TOOL_KINDS = ["reading", "editing", "commands", "delegating", "web", "other"];
-var KIND_OF = {
-  Read: "reading",
-  Grep: "reading",
-  Glob: "reading",
-  LS: "reading",
-  Edit: "editing",
-  Write: "editing",
-  NotebookEdit: "editing",
-  Bash: "commands",
-  Agent: "delegating",
-  Task: "delegating",
-  WebFetch: "web",
-  WebSearch: "web"
-};
-function toolKind(toolName) {
-  return KIND_OF[toolName] ?? "other";
-}
-var UPKEEP_TOOLS = /* @__PURE__ */ new Set(["ArtifactData", "TaskCreate", "TaskUpdate", "TodoWrite"]);
-var UPKEEP_PREFIX = "mcp__claude-artifacts__db_";
-var UPKEEP_SCRIPT = /\/herd\/\S*\/(?:ask|task-state|monitor-link|report|session-note)\.mjs/;
-function isUpkeep(toolName, toolInput2) {
-  if (UPKEEP_TOOLS.has(toolName) || toolName.startsWith(UPKEEP_PREFIX)) return true;
-  const command = toolInput2["command"];
-  return toolName === "Bash" && typeof command === "string" && UPKEEP_SCRIPT.test(command);
-}
 
 // ../../packages/model/src/timeline.ts
 var MAX_RUNS = 2e3;
 var MS_PER_MINUTE = 6e4;
-var MAX_BARS = 48;
-var BAR_SIZES = [1, 2, 5, 10, 15, 30];
+var BAR_SIZES = CHART.sizeStepsMin;
 var minuteOf = (ms) => Math.floor(ms / MS_PER_MINUTE);
-var EMPTY = { working: [], waiting: [] };
-function capRuns(runs) {
-  return runs.length > MAX_RUNS ? runs.slice(runs.length - MAX_RUNS) : runs;
-}
-function addMinute(runs, minute) {
-  const last = runs[runs.length - 1];
-  if (last === void 0) return [[minute, minute]];
-  if (minute <= last[1]) return runs;
-  if (minute === last[1] + 1) return [...runs.slice(0, -1), [last[0], minute]];
-  return capRuns([...runs, [minute, minute]]);
-}
-function markWorking(t, now) {
-  const base = t ?? EMPTY;
-  const working = addMinute(base.working, minuteOf(now));
-  return working === base.working ? base : { ...base, working };
-}
-function markWork(t, now, work2) {
-  const marked = markWorking(t, now);
-  const minute = minuteOf(now);
-  const detail = marked.detail ?? [];
-  const found = detail.find((d) => d.minute === minute);
-  const before = found ?? { minute, kinds: {}, agents: 0 };
-  const { kind } = work2;
-  const after = {
-    minute,
-    kinds: kind === void 0 ? before.kinds : { ...before.kinds, [kind]: (before.kinds[kind] ?? 0) + 1 },
-    agents: Math.max(before.agents, work2.agents)
-  };
-  const next = found === void 0 ? [...detail, after].sort((a, b) => a.minute - b.minute) : detail.map((d) => d === found ? after : d);
-  return { ...marked, detail: next.length > MAX_RUNS ? next.slice(next.length - MAX_RUNS) : next };
-}
-function addWaiting(t, from, to) {
-  const base = t ?? EMPTY;
-  const first = minuteOf(from);
-  const lastMinute = minuteOf(to);
-  if (lastMinute < first) return base;
-  const last = base.waiting[base.waiting.length - 1];
-  if (last !== void 0 && first <= last[1] + 1) {
-    return { ...base, waiting: [...base.waiting.slice(0, -1), [Math.min(last[0], first), Math.max(last[1], lastMinute)]] };
-  }
-  return { ...base, waiting: capRuns([...base.waiting, [first, lastMinute]]) };
-}
-function barMinutesFor(durationMs, maxBars = MAX_BARS) {
+function barMinutesFor(durationMs, maxBars) {
   const minutes = Math.ceil(durationMs / MS_PER_MINUTE);
   return BAR_SIZES.find((size) => Math.ceil(minutes / size) <= maxBars) ?? 30;
 }
 
 // ../../packages/model/src/task-list.ts
 var TASK_STATES = ["done", "skipped", "running", "review", "fixing", "blocked", "failed", "pending"];
-var NATIVE_STATE = { pending: "pending", in_progress: "running", completed: "done" };
-var isFinished = (state) => state === "done" || state === "skipped";
-var ENDED = ["done", "skipped", "failed"];
-var ACTIVE = ["running", "review", "fixing", "blocked"];
-var TODO_ID = /^todo-\d+$/;
-function moveTo(row, state, now, note) {
-  const { doneAt: _doneAt, endedAt: _endedAt, blockedReason: _blockedReason, ...rest } = row;
-  const changed = row.state !== state;
-  const reopened = isFinished(row.state) && (state === "review" || state === "fixing") || row.state === "review" && state === "fixing";
-  const doneAt = state === "done" ? changed ? now : row.doneAt ?? now : void 0;
-  const endedAt = ENDED.includes(state) ? changed ? now : row.endedAt ?? now : void 0;
-  const startedAt = row.startedAt ?? (ACTIVE.includes(state) ? now : void 0);
-  const blockedReason = state === "blocked" ? note ?? row.blockedReason : void 0;
-  const entry = [minuteOf(now), state];
-  const states = changed ? [...row.states ?? [], entry].slice(-MAX_RUNS) : row.states;
-  return {
-    ...rest,
-    state,
-    since: changed ? now : row.since,
-    reviewRounds: row.reviewRounds + (reopened ? 1 : 0),
-    ...note === void 0 ? {} : { note },
-    ...doneAt === void 0 ? {} : { doneAt },
-    ...startedAt === void 0 ? {} : { startedAt },
-    ...endedAt === void 0 ? {} : { endedAt },
-    ...blockedReason === void 0 ? {} : { blockedReason },
-    ...states === void 0 ? {} : { states }
-  };
+var GROUP_SEPARATOR = " \xB7 ";
+function splitSubject(subject) {
+  const at2 = subject.indexOf(GROUP_SEPARATOR);
+  if (at2 <= 0 || at2 + GROUP_SEPARATOR.length >= subject.length) return { title: subject };
+  return { group: subject.slice(0, at2), title: subject.slice(at2 + GROUP_SEPARATOR.length) };
 }
-function newRow(id, subject, state, now, note) {
-  return moveTo({ id, ...subject === void 0 ? {} : { subject }, state: "pending", since: now, reviewRounds: 0 }, state, now, note);
-}
-function upsert(list, id, update) {
-  const found = list.some((row) => row.id === id);
-  return found ? list.map((row) => row.id === id ? update(row) : row) : [...list, update(void 0)];
-}
-function applyTaskChange(list, change, now) {
-  switch (change.kind) {
-    case "native": {
-      if (change.status === "deleted") return list.filter((row) => row.id !== change.id);
-      const state = NATIVE_STATE[change.status];
-      const { subject } = change;
-      return upsert(
-        list,
-        change.id,
-        (row) => row === void 0 ? newRow(change.id, subject, state, now) : moveTo(subject === void 0 ? row : { ...row, subject }, state, now)
-      );
-    }
-    case "report": {
-      const { state, note } = change;
-      return upsert(
-        list,
-        change.id,
-        (row) => row === void 0 ? newRow(change.id, note ?? `Task ${change.id}`, state, now, note) : moveTo(row, state, now, note)
-      );
-    }
-    case "todos": {
-      const kept = list.filter((row) => !TODO_ID.test(row.id));
-      const todos = change.todos.map((todo, i) => {
-        const id = `todo-${String(i)}`;
-        const state = NATIVE_STATE[todo.status];
-        const before = list.find((row) => row.id === id);
-        return before === void 0 ? newRow(id, todo.content, state, now) : moveTo({ ...before, subject: todo.content }, state, now);
-      });
-      return [...kept, ...todos];
-    }
-  }
-}
+var ITEM_STATUS = new Map([
+  ...TASK_STATES.map((state) => [state, state]),
+  ["deleted", "deleted"],
+  ["in_progress", "running"],
+  ["completed", "done"]
+]);
+var isFinished = (state) => FINISHED_STATES.some((s) => s === state);
+var WAITING_TASK_STATES = ["blocked"];
+var taskWaits = (state, sessionWaiting) => sessionWaiting && WAITING_TASK_STATES.some((s) => s === state);
 function taskCounts(list) {
   return { done: list.filter((row) => isFinished(row.state)).length, total: list.length };
 }
-function markTaskWork(list, minute) {
-  return list.map((row) => row.state === "running" || row.state === "fixing" ? { ...row, work: addMinute(row.work ?? [], minute) } : row);
-}
 
 // ../../packages/model/src/herd.ts
-var EMPTY_HERD = { agents: {}, history: [], today: { day: "", shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
-var HISTORY_LIMIT = 50;
-var RECENT_STEPS = 6;
 var QUIET_WITH_DEAD_PROCESS_MS = 10 * 6e4;
 var QUIET_WITHOUT_PROCESS_MS = 60 * 6e4;
-var QUESTION_TYPES = /* @__PURE__ */ new Set(["permission_prompt", "elicitation_dialog", "agent_needs_input"]);
-var REVIVERS = /* @__PURE__ */ new Set(["SessionStart", "UserPromptSubmit", "PreToolUse"]);
-function baseName2(p) {
-  return p.split(/[\\/]/).filter((part) => part !== "").at(-1) ?? p;
-}
-function newAgent(id, kind, sessionId, name, place, now, cwd) {
-  return { id, kind, sessionId, name, repo: place.repo, place: place.place, ...cwd === void 0 || cwd === "" ? {} : { cwd }, startedAt: now, lastStepAt: now, toolCalls: 0, errors: 0, recentSteps: [], activity: [] };
-}
-function withoutKey(record, key) {
-  return Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
-}
-function rollDay(state, now) {
-  const day = dayKey(now);
-  return state.today.day === day ? state : { ...state, today: { day, shipped: 0, failed: 0, agentMs: 0 } };
-}
-function put(state, agent) {
-  return { ...state, agents: { ...state.agents, [agent.id]: agent } };
-}
-function session(state, event, now, resolve) {
-  const running = state.agents[event.sessionId];
-  if (running !== void 0) {
-    return { state: state.sources[event.sessionId] === "hook" ? state : { ...state, sources: { ...state.sources, [event.sessionId]: "hook" } }, agent: running };
-  }
-  const ended = state.history.find((h) => h.id === event.sessionId);
-  const title = "sessionTitle" in event ? event.sessionTitle : void 0;
-  const agent = ended !== void 0 ? reopen(ended, now) : newAgent(event.sessionId, "session", event.sessionId, title ?? baseName2(event.cwd), resolve(event.cwd), now, event.cwd);
-  const next = {
-    ...state,
-    history: state.history.filter((h) => h.id !== event.sessionId),
-    sources: { ...state.sources, [event.sessionId]: "hook" }
-  };
-  return { state: put(next, agent), agent };
-}
-function reopen(ended, now) {
-  const { endedAt: _ended, failReason: _reason, question: _question, waitingSince: _since, currentStep: _step, closedAt: _closed, ...rest } = ended;
-  return { ...rest, lastStepAt: now, turnStartedAt: now };
-}
-function dropSession(state, sessionId) {
-  const ids = new Set(Object.values(state.agents).filter((a) => a.sessionId === sessionId).map((a) => a.id));
-  return {
-    ...state,
-    agents: Object.fromEntries(Object.entries(state.agents).filter(([id]) => !ids.has(id))),
-    sources: Object.fromEntries(Object.entries(state.sources).filter(([id]) => !ids.has(id))),
-    turnEnded: withoutKey(state.turnEnded, sessionId)
-  };
-}
-function end(state, agent, now, failReason) {
-  const { ask: _ask, ...plain } = closeWait(agent, now);
-  const done = failReason === void 0 ? { ...plain, endedAt: now } : { ...plain, endedAt: now, failReason };
-  const base = agent.kind === "session" ? dropSession(state, agent.id) : state;
-  return {
-    ...base,
-    agents: withoutKey(base.agents, agent.id),
-    sources: withoutKey(base.sources, agent.id),
-    history: [done, ...state.history.filter((h) => h.id !== agent.id)].slice(0, HISTORY_LIMIT),
-    today: countEnd(state.today, now - (agent.turnStartedAt ?? agent.startedAt), failReason === void 0)
-  };
-}
-function countEnd(today, runMs, shipped) {
-  const agentMs = today.agentMs + Math.max(0, runMs);
-  if (!shipped) return { ...today, failed: today.failed + 1, agentMs };
-  const fastestMs = today.fastestMs === void 0 ? runMs : Math.min(today.fastestMs, runMs);
-  return { ...today, shipped: today.shipped + 1, agentMs, fastestMs: Math.max(0, fastestMs) };
-}
-function closeWait(agent, now) {
-  return agent.waitingSince === void 0 ? agent : { ...agent, timeline: addWaiting(agent.timeline, agent.waitingSince, now) };
-}
-function clearQuestion(agent, now) {
-  const { question: _question, waitingSince: _since, ...rest } = closeWait(agent, now);
-  return rest;
-}
-function work(agent, now, kind, agents) {
-  const marked = { ...agent, timeline: markWork(agent.timeline, now, { ...kind === void 0 ? {} : { kind }, agents }) };
-  return agent.taskList === void 0 ? marked : { ...marked, taskList: markTaskWork(agent.taskList, minuteOf(now)) };
-}
-function subagentCount(state, sessionId) {
-  return Object.values(state.agents).filter((a) => a.kind === "subagent" && a.sessionId === sessionId).length;
-}
-function withTaskChange(agent, change, now) {
-  const taskList = applyTaskChange(agent.taskList ?? [], change, now);
-  return { ...agent, taskList, tasks: taskCounts(taskList) };
-}
-function settleQuestion(agent, now) {
-  if (agent.ask === void 0) return clearQuestion(agent, now);
-  return { ...agent, question: agent.ask.spec.question, waitingSince: agent.ask.openedAt };
-}
-function subagentId(sessionId, agentId) {
-  return `${sessionId}/${agentId}`;
-}
-function hasRunningSubagent(state, sessionId) {
-  return Object.values(state.agents).some((a) => a.kind === "subagent" && a.sessionId === sessionId);
-}
-function step(agent, summary, now) {
-  return {
-    ...settleQuestion(agent, now),
-    currentStep: summary,
-    lastStepAt: now,
-    toolCalls: agent.toolCalls + 1,
-    recentSteps: [...agent.recentSteps, summary].slice(-RECENT_STEPS)
-  };
-}
-function applyHookEvent(input, event, now, resolve) {
-  const rolled = rollDay(input, now);
-  if (event.event === "SessionEnd") {
-    const history = rolled.history.map((h) => h.id === event.sessionId && h.closedAt === void 0 ? { ...h, closedAt: now } : h);
-    return { ...dropSession({ ...rolled, history }, event.sessionId), pids: withoutKey(rolled.pids, event.sessionId) };
-  }
-  if (event.event === "Notification" && (event.notificationType === void 0 || !QUESTION_TYPES.has(event.notificationType))) return rolled;
-  if (event.event === "SubagentStop" && (event.agentId === void 0 || rolled.agents[subagentId(event.sessionId, event.agentId)] === void 0)) return rolled;
-  if (event.event === "PostToolUse" && rolled.agents[event.sessionId] === void 0) return rolled;
-  const endedTurn = rolled.agents[event.sessionId] === void 0 && rolled.history.some((h) => h.id === event.sessionId);
-  if (endedTurn && !REVIVERS.has(event.event)) return rolled;
-  const { state, agent } = session(rolled, event, now, resolve);
-  switch (event.event) {
-    case "SessionStart":
-      return put(state, { ...agent, lastStepAt: now, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } });
-    case "UserPromptSubmit": {
-      const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
-      return put(next, work({ ...settleQuestion(agent, now), lastStepAt: now, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } }, now, void 0, subagentCount(next, event.sessionId)));
-    }
-    case "PreToolUse": {
-      const summary = summarizeTool(event.toolName, event.toolInput);
-      const kind = isUpkeep(event.toolName, event.toolInput) ? void 0 : toolKind(event.toolName);
-      const mark = (target, from) => kind === void 0 ? target : work(target, now, kind, subagentCount(from, event.sessionId));
-      if (event.agentId === void 0) return put(state, mark(step(agent, summary, now), state));
-      const id = subagentId(event.sessionId, event.agentId);
-      const sub = state.agents[id] ?? newAgent(id, "subagent", event.sessionId, event.agentType ?? "agent", agent, now);
-      const withSub = put(state, { ...step(sub, summary, now), ...event.agentType === void 0 ? {} : { agentType: event.agentType } });
-      return put(withSub, mark({ ...agent, lastStepAt: now }, withSub));
-    }
-    case "PostToolUse": {
-      return put(state, event.taskChange === void 0 || event.agentId !== void 0 ? agent : withTaskChange(agent, event.taskChange, now));
-    }
-    case "PostToolUseFailure": {
-      const failed = { ...agent, errors: agent.errors + 1 };
-      return put(state, isUpkeep(event.toolName, event.toolInput) ? failed : work(failed, now, void 0, subagentCount(state, event.sessionId)));
-    }
-    case "PermissionRequest":
-      return put(state, { ...agent, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, waitingSince: now });
-    case "Notification":
-      return put(state, { ...agent, question: event.message ?? "Claude is waiting for you", waitingSince: agent.waitingSince ?? now });
-    case "PermissionDenied":
-      return put(state, settleQuestion(agent, now));
-    case "SubagentStart": {
-      if (event.agentId === void 0) return state;
-      const id = subagentId(event.sessionId, event.agentId);
-      const sub = newAgent(id, "subagent", event.sessionId, event.agentType ?? "agent", agent, now);
-      return put(state, event.agentType === void 0 ? sub : { ...sub, agentType: event.agentType });
-    }
-    case "SubagentStop": {
-      const sub = event.agentId === void 0 ? void 0 : state.agents[subagentId(event.sessionId, event.agentId)];
-      if (sub === void 0) return state;
-      const next = end(state, sub, now);
-      const session2 = next.agents[event.sessionId];
-      if (session2 !== void 0 && next.turnEnded[event.sessionId] && !hasRunningSubagent(next, event.sessionId)) return end(next, session2, now);
-      return next;
-    }
-    case "TaskCreated": {
-      if (agent.taskList !== void 0) return state;
-      const tasks = agent.tasks ?? { done: 0, total: 0 };
-      return put(state, { ...agent, tasks: { ...tasks, total: tasks.total + 1 } });
-    }
-    case "TaskCompleted": {
-      if (agent.taskList !== void 0) return state;
-      const tasks = agent.tasks ?? { done: 0, total: 0 };
-      return put(state, { ...agent, tasks: { done: tasks.done + 1, total: Math.max(tasks.total, tasks.done + 1) } });
-    }
-    case "Stop":
-      if (hasRunningSubagent(state, event.sessionId) || agent.ask !== void 0) return { ...state, turnEnded: { ...state.turnEnded, [event.sessionId]: true } };
-      return end(state, agent, now);
-    case "StopFailure":
-      return end(state, agent, now, event.error ?? "failed");
-  }
-}
-function applyMonitorLink(state, sessionId, url) {
-  const agent = state.agents[sessionId];
-  if (agent === void 0 || agent.kind !== "session") return null;
-  const { pageRequestedAt: _requested, ...rest } = agent;
-  return put(state, { ...rest, monitorUrl: url });
-}
-var PAGE_REASK_MS = 2 * 6e4;
-function requestPage(state, sessionId, now) {
-  const running = state.agents[sessionId];
-  const agent = running ?? state.history.find((h) => h.id === sessionId);
-  if (agent === void 0 || agent.kind !== "session" || agent.monitorUrl !== void 0) return state;
-  if (agent.pageRequestedAt !== void 0 && now - agent.pageRequestedAt < PAGE_REASK_MS) return state;
-  const asked = { ...agent, pageRequestedAt: now };
-  return running === void 0 ? { ...state, history: state.history.map((h) => h === agent ? asked : h) } : put(state, asked);
-}
-function applyTaskReport(state, sessionId, taskId, taskState2, note, now) {
-  const agent = state.agents[sessionId];
-  if (agent === void 0 || agent.kind !== "session") return null;
-  const change = { kind: "report", id: taskId, state: taskState2, ...note === void 0 ? {} : { note } };
-  return put(state, withTaskChange(agent, change, now));
-}
-function applyCommits(state, sessionId, commits) {
-  const agent = state.agents[sessionId];
-  if (agent === void 0 || agent.kind !== "session") return state;
-  return put(state, { ...agent, commits });
-}
-function applyAskOpen(state, sessionId, ask, now) {
-  const running = state.agents[sessionId];
-  const ended = running === void 0 ? state.history.find((h) => h.id === sessionId) : void 0;
-  const base = running ?? (ended === void 0 ? void 0 : reopen(ended, now));
-  if (base === void 0 || base.kind !== "session") return null;
-  const next = ended === void 0 ? state : { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: "hook" } };
-  return put(next, { ...base, ask, question: ask.spec.question, waitingSince: now });
-}
-function applyAskClose(state, sessionId, askId, now) {
-  const agent = state.agents[sessionId];
-  if (agent?.ask?.id !== askId) return state;
-  const { ask: _ask, ...withoutAsk } = agent;
-  const rest = clearQuestion(withoutAsk, now);
-  const next = put(state, rest);
-  return next.turnEnded[sessionId] && !hasRunningSubagent(next, sessionId) ? end(next, rest, now) : next;
-}
-function applyAgentsPoll(input, polled, now, resolve) {
-  let state = rollDay(input, now);
-  const seen = new Set(polled.map((p) => p.sessionId));
-  for (const [id, source] of Object.entries(state.sources)) {
-    if (source === "poll" && !seen.has(id)) {
-      state = { ...state, agents: withoutKey(state.agents, id), sources: withoutKey(state.sources, id), pids: withoutKey(state.pids, id), kinds: withoutKey(state.kinds, id) };
-    }
-  }
-  for (const p of polled) {
-    state = { ...state, pids: { ...state.pids, [p.sessionId]: p.pid }, kinds: { ...state.kinds, [p.sessionId]: p.kind } };
-    if (state.sources[p.sessionId] === "hook") continue;
-    if (state.agents[p.sessionId] === void 0 && state.history.some((h) => h.id === p.sessionId)) continue;
-    const known = state.agents[p.sessionId];
-    const base = known ?? { ...newAgent(p.sessionId, "session", p.sessionId, p.name, resolve(p.cwd), p.startedAt, p.cwd), startedAt: p.startedAt };
-    const agent = { ...base, name: p.name, lastStepAt: p.status === "busy" ? now : base.lastStepAt };
-    state = { ...put(state, agent), sources: { ...state.sources, [p.sessionId]: "poll" } };
-  }
-  return state;
-}
-function pruneStale(state, now, alive) {
-  let next = state;
-  for (const agent of Object.values(state.agents)) {
-    if (agent.kind !== "session") continue;
-    const quiet = now - agent.lastStepAt;
-    const pid = state.pids[agent.id];
-    const stale = pid === void 0 ? agent.ask === void 0 && quiet >= QUIET_WITHOUT_PROCESS_MS : quiet >= QUIET_WITH_DEAD_PROCESS_MS && !alive(pid);
-    if (!stale) continue;
-    next = { ...dropSession(next, agent.id), pids: withoutKey(next.pids, agent.id) };
-  }
-  const orphans = Object.values(next.agents).filter((a) => a.kind === "subagent" && next.agents[a.sessionId] === void 0);
-  for (const orphan of orphans) next = { ...next, agents: withoutKey(next.agents, orphan.id), sources: withoutKey(next.sources, orphan.id) };
-  return next;
-}
 function hasValidOptionalFields(agent) {
   if (!isRecord(agent)) return false;
   const ask = agent["ask"];
-  const requested = agent["pageRequestedAt"];
-  return (agent["monitorUrl"] === void 0 || typeof agent["monitorUrl"] === "string") && (requested === void 0 || typeof requested === "number" && Number.isFinite(requested)) && (ask === void 0 || isRecord(ask) && typeof ask["id"] === "string");
+  return (agent["task"] === void 0 || typeof agent["task"] === "string") && (agent["monitorUrl"] === void 0 || typeof agent["monitorUrl"] === "string") && (ask === void 0 || isRecord(ask) && typeof ask["id"] === "string");
 }
 function isHerdState(value) {
   return isRecord(value) && isRecord(value["agents"]) && Object.values(value["agents"]).every(hasValidOptionalFields) && Array.isArray(value["history"]) && value["history"].every(hasValidOptionalFields) && isRecord(value["today"]) && isRecord(value["sources"]) && isRecord(value["pids"]) && isRecord(value["turnEnded"]) && isRecord(value["kinds"]);
-}
-function claudePageRow(agent, nowMs, processAlive = false) {
-  if (agent.monitorUrl !== void 0) return { kind: "link", url: agent.monitorUrl };
-  const more = agent.closedAt === void 0 && agent.failReason === void 0 && (agent.endedAt === void 0 || processAlive);
-  if (agent.pageRequestedAt !== void 0) return { kind: "requested", askAgain: more && nowMs - agent.pageRequestedAt >= PAGE_REASK_MS };
-  return more ? { kind: "create" } : { kind: "none" };
 }
 
 // ../../packages/model/src/view.ts
@@ -657,25 +242,7 @@ var WINDOWS = [
 function activityAt(agent) {
   return agent.waitingSince === void 0 ? agent.lastStepAt : Math.max(agent.lastStepAt, agent.waitingSince);
 }
-function formatAge(ms) {
-  const total = Math.max(0, Math.floor(ms / 1e3));
-  const parts = [
-    [Math.floor(total / 86400), "d"],
-    [Math.floor(total % 86400 / 3600), "h"],
-    [Math.floor(total % 3600 / 60), "m"],
-    [total % 60, "s"]
-  ];
-  const first = parts.findIndex(([n]) => n > 0);
-  if (first === -1) return "0s";
-  return parts.slice(first, first + 3).filter(([n]) => n > 0).map(([n, u]) => `${String(n)}${u}`).join(" ");
-}
-var TONE_FROM_MS = 6e4;
 var TONE_TO_MS = 4 * 36e5;
-function ageTone(ms) {
-  if (ms < TONE_FROM_MS) return 0;
-  const t = Math.log(ms / TONE_FROM_MS) / Math.log(TONE_TO_MS / TONE_FROM_MS);
-  return t >= 1 ? 3 : t < 0.5 ? 1 : 2;
-}
 var SHIPPED_LINGER_MS = 4e3;
 var FAILED_LINGER_MS = 6e4;
 var AVATARS = {
@@ -687,9 +254,9 @@ var AVATARS = {
   "docs-writer": "\u{1F4DD}"
 };
 var REPO_COLOURS = ["#c4a7ff", "#7ee0c8", "#f4d35e", "#8ab4f8", "#f28b82", "#a8dab5", "#fdcfe8", "#fbbc04"];
-function hash(text2) {
+function hash(text) {
   let h = 0;
-  for (const ch of text2) h = h * 31 + (ch.codePointAt(0) ?? 0) >>> 0;
+  for (const ch of text) h = h * 31 + (ch.codePointAt(0) ?? 0) >>> 0;
   return h;
 }
 function avatarFor(agent) {
@@ -700,21 +267,14 @@ function avatarFor(agent) {
   return { kind: "emoji", emoji: AVATARS[(agent.agentType ?? agent.name).toLowerCase()] ?? "\u{1F916}" };
 }
 function formatElapsed(ms) {
-  const total = Math.max(0, Math.floor(ms / 1e3));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor(total % 3600 / 60);
-  const s = total % 60;
-  const pad = (n) => String(n).padStart(2, "0");
-  if (h > 0) return `${String(h)}h ${pad(m)}m`;
-  if (m > 0) return `${String(m)}m ${pad(s)}s`;
-  return `${String(s)}s`;
+  return formatSince(ms);
 }
 function nowText(agent, state, nowMs) {
   switch (state) {
     case "needs-you":
-      return `Waiting ${formatAge(nowMs - (agent.waitingSince ?? agent.lastStepAt))} \xB7 ${agent.question ?? "Claude is waiting for you"}`;
+      return `Waiting ${formatSince(nowMs - (agent.waitingSince ?? agent.lastStepAt))} \xB7 ${agent.question ?? "Claude is waiting for you"}`;
     case "quiet": {
-      const quiet = formatAge(nowMs - agent.lastStepAt);
+      const quiet = formatSince(nowMs - agent.lastStepAt);
       return agent.currentStep === void 0 ? quiet : `${agent.currentStep} \xB7 ${quiet}`;
     }
     case "idle":
@@ -727,6 +287,9 @@ function nowText(agent, state, nowMs) {
     case "running":
       return agent.currentStep ?? "busy";
   }
+}
+function headLineNow(r) {
+  return r.state === "quiet" ? r.agent.currentStep ?? "" : r.now;
 }
 var RANK = { "needs-you": 0, failed: 1, quiet: 2, near: 3, running: 4, idle: 5, shipped: 6 };
 function ratio(agent) {
@@ -864,7 +427,7 @@ function parseTask(value) {
   const endedAt = num(value, "endedAt");
   const note = str(value, "note");
   const blockedReason = str(value, "blockedReason");
-  const work2 = value["work"] === void 0 ? void 0 : parseRuns(value["work"]).slice(-MAX_RUNS);
+  const work = value["work"] === void 0 ? void 0 : parseRuns(value["work"]).slice(-MAX_RUNS);
   const states = value["states"] === void 0 ? void 0 : parseStates(value["states"]);
   return {
     id,
@@ -877,7 +440,7 @@ function parseTask(value) {
     ...endedAt === void 0 ? {} : { endedAt },
     ...note === void 0 ? {} : { note },
     ...blockedReason === void 0 ? {} : { blockedReason },
-    ...work2 === void 0 ? {} : { work: work2 },
+    ...work === void 0 ? {} : { work },
     ...states === void 0 ? {} : { states }
   };
 }
@@ -957,7 +520,6 @@ function parseAgent(value) {
     tokens: num(value, "tokens"),
     model: str(value, "model"),
     failReason: str(value, "failReason"),
-    pageRequestedAt: num(value, "pageRequestedAt"),
     closedAt: num(value, "closedAt"),
     taskList,
     timeline,
@@ -996,209 +558,6 @@ function modView(snapshot, ui, nowMs) {
   return { needsYou: view.needsYou, ribbons: view.groups.flatMap((g) => g.ribbons), groups: view.groups, counts: c, badge, badgeLine };
 }
 
-// ../../packages/model/src/usage.ts
-var USAGE_KEEP_DAYS = 35;
-var MCP_PREFIX = "mcp__";
-function text(input, key) {
-  const value = input[key];
-  return typeof value === "string" && value !== "" ? value : null;
-}
-function usageKeyOf(toolName, input) {
-  if (toolName === "Skill") {
-    const skill = text(input, "skill");
-    return skill === null ? null : `skill:${skill}`;
-  }
-  if (toolName === "Agent" || toolName === "Task") {
-    const type = text(input, "subagent_type");
-    return type === null ? null : `agent:${type}`;
-  }
-  if (toolName.startsWith(MCP_PREFIX)) {
-    const rest = toolName.slice(MCP_PREFIX.length);
-    const end2 = rest.indexOf("__");
-    return end2 > 0 ? `mcp:${rest.slice(0, end2)}` : null;
-  }
-  return null;
-}
-function addUsage(days, day, key) {
-  const today = days[day] ?? {};
-  const merged = { ...days, [day]: { ...today, [key]: (today[key] ?? 0) + 1 } };
-  const keep = new Set(Object.keys(merged).sort().slice(-USAGE_KEEP_DAYS));
-  return Object.fromEntries(Object.entries(merged).filter(([k]) => keep.has(k)));
-}
-function parseUsageDays(value) {
-  const days = {};
-  if (!isRecord(value)) return days;
-  for (const [day, entry] of Object.entries(value)) {
-    if (!isRecord(entry)) continue;
-    const counts = {};
-    for (const [key, count] of Object.entries(entry)) {
-      if (typeof count === "number" && Number.isInteger(count) && count >= 0) counts[key] = count;
-    }
-    days[day] = counts;
-  }
-  return days;
-}
-
-// ../../packages/model/src/monitor-url.ts
-var MAX_LENGTH = 512;
-var PATH = /^\/(artifact|artifacts|public\/artifacts)\/[A-Za-z0-9_-]+\/?$/;
-function isMonitorUrl(url) {
-  if (url.length > MAX_LENGTH) return false;
-  let parsed;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return false;
-  }
-  return parsed.protocol === "https:" && parsed.hostname === "claude.ai" && parsed.username === "" && parsed.password === "" && parsed.port === "" && PATH.test(parsed.pathname);
-}
-
-// ../../packages/model/src/ask.ts
-var QUESTION_MAX = 500;
-var DETAIL_MAX = 2e3;
-var OPTIONS_MIN = 2;
-var OPTIONS_MAX = 6;
-var OPTION_MAX = 80;
-var LINK_MAX = 512;
-var ANSWER_MAX = 4e3;
-function within(value, min, max) {
-  return value.length >= min && value.length <= max;
-}
-function optionalText(record, key, max) {
-  if (record[key] === void 0) return void 0;
-  const value = str(record, key);
-  return value !== void 0 && value.length <= max ? value : null;
-}
-function parseOptions(value) {
-  if (!Array.isArray(value) || value.length < OPTIONS_MIN || value.length > OPTIONS_MAX) return null;
-  const labels = [];
-  for (const item of value) {
-    if (typeof item !== "string" || !within(item, 1, OPTION_MAX)) return null;
-    labels.push(item);
-  }
-  return labels;
-}
-function parseAskSpec(json) {
-  if (!isRecord(json)) return null;
-  const question = str(json, "question");
-  if (question === void 0 || !within(question, 1, QUESTION_MAX)) return null;
-  const detail = optionalText(json, "detail", DETAIL_MAX);
-  if (detail === null) return null;
-  const base = detail === void 0 ? { question } : { question, detail };
-  switch (str(json, "kind")) {
-    case "choice": {
-      const options = parseOptions(json["options"]);
-      return options === null ? null : { kind: "choice", ...base, options };
-    }
-    case "approval": {
-      const link = optionalText(json, "link", LINK_MAX);
-      if (link === null) return null;
-      return { kind: "approval", ...base, ...link === void 0 ? {} : { link } };
-    }
-    case "text":
-      return { kind: "text", ...base };
-    default:
-      return null;
-  }
-}
-function parseAskAnswer(json, spec) {
-  if (!isRecord(json) || str(json, "kind") !== spec.kind) return null;
-  switch (spec.kind) {
-    case "choice": {
-      const choice = str(json, "choice");
-      return choice !== void 0 && spec.options.includes(choice) ? { kind: "choice", choice } : null;
-    }
-    case "approval": {
-      const decision = str(json, "decision");
-      if (decision === "approve") return { kind: "approval", decision };
-      const reason = str(json, "reason");
-      return decision === "reject" && reason !== void 0 && reason.length <= ANSWER_MAX ? { kind: "approval", decision, reason } : null;
-    }
-    case "text": {
-      const text2 = str(json, "text");
-      return text2 !== void 0 && within(text2, 1, ANSWER_MAX) ? { kind: "text", text: text2 } : null;
-    }
-  }
-}
-
-// ../../packages/model/src/chrome-profile.ts
-var CHROME_NOT_FOUND = "Chrome not found";
-function parseChromeProfile(value) {
-  if (!isRecord(value)) return null;
-  const dir = str(value, "dir");
-  const name = str(value, "name");
-  const email = value["email"];
-  if (dir === void 0 || name === void 0 || email !== void 0 && typeof email !== "string") return null;
-  return email === void 0 ? { dir, name } : { dir, name, email };
-}
-function chromeInfo(profiles, defaultProfile) {
-  return defaultProfile !== void 0 && profiles.some((p) => p.dir === defaultProfile) ? { profiles, defaultProfile } : { profiles };
-}
-function parseChromeInfo(value) {
-  if (!isRecord(value)) return void 0;
-  const raw = value["profiles"];
-  if (!Array.isArray(raw)) return void 0;
-  const profiles = [];
-  for (const item of raw) {
-    const profile = parseChromeProfile(item);
-    if (profile === null) return void 0;
-    profiles.push(profile);
-  }
-  return chromeInfo(profiles, str(value, "defaultProfile"));
-}
-function parseOpenPageResult(json) {
-  if (!isRecord(json) || json["type"] !== "open-page-result") return null;
-  const sessionId = str(json, "sessionId");
-  const ok = json["ok"];
-  const message = str(json, "message");
-  if (sessionId === void 0 || typeof ok !== "boolean") return null;
-  return message === void 0 ? { type: "open-page-result", sessionId, ok } : { type: "open-page-result", sessionId, ok, message };
-}
-
-// ../../packages/model/src/page-protocol.ts
-function isAgent(value) {
-  return isRecord(value) && str(value, "id") !== void 0 && str(value, "sessionId") !== void 0 && (value["kind"] === "session" || value["kind"] === "subagent");
-}
-function isAsk(value) {
-  return isRecord(value) && str(value, "id") !== void 0 && isRecord(value["spec"]);
-}
-function parsePageServerMessage(json) {
-  if (!isRecord(json) || json["type"] !== "page") return null;
-  const { session: session2, subagents, ask } = json;
-  const nowMs = num(json, "nowMs");
-  if (nowMs === void 0) return null;
-  if (session2 !== null && !isAgent(session2)) return null;
-  if (!Array.isArray(subagents) || !subagents.every(isAgent)) return null;
-  if (ask !== null && !isAsk(ask)) return null;
-  const chrome = parseChromeInfo(json["chrome"]);
-  return { type: "page", session: session2, subagents, ask, nowMs, live: json["live"] === true, ...chrome === void 0 ? {} : { chrome } };
-}
-function parsePageClientMessage(json) {
-  if (!isRecord(json)) return null;
-  const type = str(json, "type");
-  if (type === "ask-answer") {
-    const askId = str(json, "askId");
-    if (askId === void 0 || !("answer" in json)) return null;
-    return { type, askId, answer: json["answer"] };
-  }
-  if (type === "page-request") return { type };
-  if (type === "open-page") return parseOpenChoice(json);
-  if (type === "set-chrome-profile") {
-    const profile = parseProfileSetting(json);
-    return profile === void 0 ? null : { type, profile };
-  }
-  return null;
-}
-function parseOpenChoice(json) {
-  const { profile, remember } = json;
-  if (profile !== void 0 && typeof profile !== "string" || remember !== void 0 && typeof remember !== "boolean") return null;
-  return { type: "open-page", ...profile === void 0 ? {} : { profile }, ...remember === void 0 ? {} : { remember } };
-}
-function parseProfileSetting(json) {
-  const profile = json["profile"];
-  return profile === null || typeof profile === "string" ? profile : void 0;
-}
-
 // ../../packages/model/src/price.ts
 var blend = (inputPerM, outputPerM) => (3 * inputPerM + outputPerM) / 4 / 1e6;
 var RATES = [
@@ -1220,23 +579,6 @@ function estimateCost(model, tokens) {
 }
 
 // ../../packages/model/src/summary.ts
-var MAX_BARS2 = 48;
-var TASK_MAX_BARS = 24;
-function barTone(b) {
-  return b.working > 0 ? "working" : "idle";
-}
-function isWaiting(b) {
-  return b.waiting > 0;
-}
-function barHeight(b) {
-  return barTone(b) === "idle" ? 0.12 : Math.max(0.25, Math.min(1, b.working));
-}
-var GROUP_SEPARATOR = " \xB7 ";
-function splitSubject(subject) {
-  const at = subject.indexOf(GROUP_SEPARATOR);
-  if (at <= 0 || at + GROUP_SEPARATOR.length >= subject.length) return { title: subject };
-  return { group: subject.slice(0, at), title: subject.slice(at + GROUP_SEPARATOR.length) };
-}
 function formatTokens(n) {
   const trim = (value) => value.toFixed(1).replace(/\.0$/, "");
   if (n >= 1e6) return `${trim(n / 1e6)} M`;
@@ -1252,90 +594,6 @@ function mergeRuns(runs) {
     return [...out, run];
   }, []);
 }
-function overlap(runs, first, last) {
-  return runs.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, last) - Math.max(a, first) + 1), 0);
-}
-function buildBars(working, waiting, detail, startMin, endMin, size, maxBars = MAX_BARS2) {
-  const count = Math.ceil((endMin - startMin + 1) / size);
-  const firstBar = Math.max(0, count - maxBars);
-  return Array.from({ length: count - firstBar }, (_, i) => {
-    const first = startMin + (firstBar + i) * size;
-    const last = Math.min(first + size - 1, endMin);
-    const span = last - first + 1;
-    const inBar = detail.filter((d) => d.minute >= first && d.minute <= last);
-    const kinds = inBar.reduce((sum, d) => {
-      const next = { ...sum };
-      for (const kind of TOOL_KINDS) {
-        const n = d.kinds[kind];
-        if (n !== void 0) next[kind] = (next[kind] ?? 0) + n;
-      }
-      return next;
-    }, {});
-    return {
-      minute: first,
-      working: overlap(working, first, last) / span,
-      waiting: overlap(waiting, first, last) / span,
-      kinds,
-      agents: inBar.reduce((max, d) => Math.max(max, d.agents), 0),
-      detail: inBar.length > 0
-    };
-  });
-}
-function taskSpan(task, endMin) {
-  if (task.startedAt !== void 0) {
-    const first = minuteOf(task.startedAt);
-    return [first, Math.max(first, task.endedAt === void 0 ? endMin : minuteOf(task.endedAt))];
-  }
-  const work2 = mergeRuns(task.work ?? []);
-  const head = work2[0];
-  const tail = work2[work2.length - 1];
-  return head === void 0 || tail === void 0 ? void 0 : [head[0], tail[1]];
-}
-function stateSegments(task) {
-  const history = task.states ?? [];
-  const head = history[0];
-  if (head === void 0) return [[-Infinity, Infinity, task.state]];
-  return [
-    [-Infinity, head[0] - 1, "pending"],
-    ...history.map(([minute, state], i) => {
-      const next = history[i + 1];
-      return [minute, next === void 0 ? Infinity : next[0] - 1, state];
-    })
-  ];
-}
-var URGENCY = ["blocked", "fixing", "review", "running"];
-function majorityState(segments, first, last) {
-  const minutes = /* @__PURE__ */ new Map();
-  for (const [a, b, state] of segments) minutes.set(state, (minutes.get(state) ?? 0) + overlap([[a, b]], first, last));
-  let best;
-  for (const [a, b, state] of segments) {
-    const n = minutes.get(state) ?? 0;
-    if (overlap([[a, b]], first, last) > 0 && (best === void 0 || n >= best.n)) best = { state, n };
-  }
-  return best?.state;
-}
-function urgentState(tasks, first, last) {
-  return URGENCY.find((state) => tasks.some((segments) => segments.some(([a, b, s]) => s === state && overlap([[a, b]], first, last) > 0)));
-}
-function spanBars(span, work2, stateOf) {
-  if (span === void 0 || work2.length === 0) return [];
-  const [first, last] = span;
-  const size = barMinutesFor((last - first + 1) * MS_PER_MINUTE, TASK_MAX_BARS);
-  return buildBars(work2, [], [], first, last, size, TASK_MAX_BARS).map((bar) => {
-    const state = stateOf(bar.minute, Math.min(bar.minute + size - 1, last));
-    return state === void 0 ? bar : { ...bar, state };
-  });
-}
-function taskBars(task, s) {
-  const segments = stateSegments(task);
-  return spanBars(taskSpan(task, s.endMinute), mergeRuns(task.work ?? []), (a, b) => majorityState(segments, a, b));
-}
-function groupBars(tasks, endMin) {
-  const spans = tasks.map((t) => taskSpan(t, endMin)).filter((span2) => span2 !== void 0);
-  const span = spans.length === 0 ? void 0 : [Math.min(...spans.map(([a]) => a)), Math.max(...spans.map(([, b]) => b))];
-  const segments = tasks.map(stateSegments);
-  return spanBars(span, mergeRuns(tasks.flatMap((t) => t.work ?? [])), (a, b) => urgentState(segments, a, b));
-}
 function groupTasks(list) {
   const groups = [];
   for (const t of list) {
@@ -1346,7 +604,7 @@ function groupTasks(list) {
   }
   return groups;
 }
-function sessionSummary(agent, subagents, nowMs, maxBars = MAX_BARS2) {
+function sessionSummary(agent, subagents, nowMs) {
   const { taskList, timeline } = agent;
   if (taskList === void 0 && timeline === void 0) return null;
   const list = taskList ?? [];
@@ -1359,18 +617,14 @@ function sessionSummary(agent, subagents, nowMs, maxBars = MAX_BARS2) {
   const durationMs = Math.max(0, endMs - agent.startedAt);
   const startMin = minuteOf(agent.startedAt);
   const endMin = Math.max(startMin, minuteOf(endMs));
-  const size = barMinutesFor((endMin - startMin + 1) * MS_PER_MINUTE, maxBars);
   const openWait = agent.waitingSince !== void 0 && agent.endedAt === void 0 ? [[minuteOf(agent.waitingSince), endMin]] : [];
-  const working = timeline?.working ?? [];
   const waiting = mergeRuns([...timeline?.waiting ?? [], ...openWait]);
   const waitedMinutes = waiting.reduce((sum, [a, b]) => sum + (b - a + 1), 0);
   const cost = estimateCost(agent.model, agent.tokens);
-  const bars = buildBars(working, waiting, timeline?.detail ?? [], startMin, endMin, size, maxBars);
   const groups = groupTasks(list).map((g) => ({
     ...g.name === void 0 ? {} : { name: g.name },
     tasks: g.tasks,
-    ...taskCounts(g.tasks),
-    bars: groupBars(g.tasks, endMin)
+    ...taskCounts(g.tasks)
   }));
   return {
     counts,
@@ -1379,9 +633,6 @@ function sessionSummary(agent, subagents, nowMs, maxBars = MAX_BARS2) {
     pct: total === 0 ? 0 : Math.round(done / total * 100),
     tasks,
     groups,
-    bars,
-    barMinutes: size,
-    endMinute: endMin,
     durationMs,
     kpis: {
       waitedMs: waitedMinutes * MS_PER_MINUTE,
@@ -1393,103 +644,84 @@ function sessionSummary(agent, subagents, nowMs, maxBars = MAX_BARS2) {
     }
   };
 }
-var LEVELS = "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588";
-function stateBarText(s, cells) {
+function stateBarCells(s, cells) {
   const n = Math.max(0, Math.floor(cells));
   const filled = s.total === 0 ? 0 : Math.round(s.done / s.total * n);
-  return "\u25B0".repeat(filled) + "\u25B1".repeat(n - filled);
-}
-function activityText(s, cells) {
-  const level = (b) => barTone(b) === "idle" ? 0 : Math.min(7, Math.max(1, Math.round(barHeight(b) * 7)));
-  return s.bars.slice(-Math.max(0, Math.floor(cells))).map((b) => LEVELS.charAt(level(b))).join("");
+  return { filled, empty: n - filled };
 }
 var plural = (n, word) => `${String(n)} ${word}${n === 1 ? "" : "s"}`;
 function kpiLine(s, nowMs) {
   const { kpis } = s;
   return [
-    `waited ${formatAge(kpis.waitedMs)}`,
+    `waited ${formatSpan(kpis.waitedMs)}`,
     plural(kpis.subagents, "subagent"),
     ...kpis.tokens === void 0 ? [] : [`${formatTokens(kpis.tokens).replace(" ", "")} tok`],
     ...kpis.commits === void 0 ? [] : [plural(kpis.commits, "commit")],
-    ...kpis.lastDoneAt === void 0 ? [] : [`last done ${formatAge(nowMs - kpis.lastDoneAt)} ago`]
+    ...kpis.lastDoneAt === void 0 ? [] : [`last done ${formatAgo(nowMs - kpis.lastDoneAt)}`]
   ].join(" \xB7 ");
 }
+
+// ../../packages/model/src/activity-chart.ts
+var TASK_MAX_BARS = CHART.taskBars;
+var SESSION_MAX_BARS = CHART.sessionBars;
+function callsIn(d) {
+  return Math.max(1, TOOL_KINDS.reduce((sum, kind) => sum + (d.kinds[kind] ?? 0), 0));
+}
+function levels(detail, [first, last], maxBars, toMs) {
+  const size = barMinutesFor((last - first + 1) * MS_PER_MINUTE, maxBars);
+  const count = Math.ceil((last - first + 1) / size);
+  const firstBar = Math.max(0, count - maxBars);
+  const start = first + firstBar * size;
+  const calls = new Array(count - firstBar).fill(0);
+  for (const d of detail) {
+    if (d.minute < start || d.minute > last) continue;
+    const i = Math.floor((d.minute - start) / size);
+    calls[i] = (calls[i] ?? 0) + callsIn(d);
+  }
+  const most = Math.max(0, ...calls);
+  if (most === 0) return void 0;
+  return {
+    // A bar with any work never reads 0: only a bar with no work is idle.
+    bars: calls.map((n) => n === 0 ? 0 : Math.max(0.01, Math.round(n / most * 100) / 100)),
+    barMinutes: size,
+    fromMs: start * MS_PER_MINUTE,
+    ...toMs === void 0 ? {} : { toMs }
+  };
+}
+var endMinuteOf = (session, nowMs) => minuteOf(session.endedAt ?? nowMs);
+function sessionActivity(session, nowMs) {
+  const detail = session.timeline?.detail;
+  if (detail === void 0) return void 0;
+  const startMin = minuteOf(session.startedAt);
+  const endMin = Math.max(startMin, endMinuteOf(session, nowMs));
+  return levels(detail, [startMin, endMin], SESSION_MAX_BARS, session.endedAt);
+}
+function terminalBars(chart, cells) {
+  const keep = Math.min(CHART.taskBars, Math.max(0, Math.floor(cells)));
+  if (chart === void 0 || keep === 0) return [];
+  const top = TERMINAL_CHART.blocks.length - 1;
+  return chart.bars.slice(-keep).map(
+    (level) => level > 0 ? { glyph: TERMINAL_CHART.blocks.charAt(Math.min(top, Math.max(1, Math.round(level * top)))), tone: TERMINAL_CHART.work } : { glyph: TERMINAL_CHART.blocks.charAt(0), tone: TERMINAL_CHART.idle }
+  );
+}
 export {
-  ANSWER_MAX,
-  CHROME_NOT_FOUND,
-  DEFAULT_STATE_SETTINGS,
-  EMPTY_HERD,
+  AGENT_STATE_GLYPH,
+  AGENT_STATE_TONE,
+  GLYPH,
+  INK,
+  ON_TONE,
   ORDERS,
-  PAGE_REASK_MS,
+  PALETTE,
   TASK_STATES,
-  TOOL_KINDS,
-  USAGE_KEEP_DAYS,
-  WINDOWS,
-  activityAt,
-  activityText,
-  addUsage,
-  addWaiting,
-  ageTone,
-  applyAgentsPoll,
-  applyAskClose,
-  applyAskOpen,
-  applyCommits,
-  applyHookEvent,
-  applyMonitorLink,
-  applyTaskChange,
-  applyTaskReport,
-  avatarFor,
-  badgeMarkdown,
-  badgeStats,
-  barHeight,
-  barMinutesFor,
-  barTone,
-  bool,
-  buildView,
-  chromeInfo,
-  claudePageRow,
-  dayKey,
-  deriveState,
-  estimateCost,
-  formatAge,
-  formatElapsed,
-  formatTokens,
+  TASK_STATE_TONE,
+  headLineNow,
   isFinished,
-  isHerdState,
-  isMonitorUrl,
-  isRecord,
-  isUpkeep,
-  isWaiting,
   kpiLine,
-  markTaskWork,
-  markWork,
-  markWorking,
   modView,
-  nowText,
-  num,
   parseAgent,
-  parseAskAnswer,
-  parseAskSpec,
-  parseChromeInfo,
-  parseDayStats,
-  parseDays,
-  parseHookEvent,
-  parseOpenChoice,
-  parseOpenPageResult,
-  parsePageClientMessage,
-  parsePageServerMessage,
-  parseProfileSetting,
-  parseUsageDays,
-  pruneStale,
-  requestPage,
+  sessionActivity,
   sessionSummary,
-  splitSubject,
-  stateBarText,
-  str,
-  streak,
-  summarizeTool,
-  taskBars,
-  taskCounts,
-  toolKind,
-  usageKeyOf
+  stateBarCells,
+  taskWaits,
+  terminalBars
 };

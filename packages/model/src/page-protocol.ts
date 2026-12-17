@@ -1,6 +1,5 @@
 import type { Agent } from './agent.js';
 import type { Ask } from './ask.js';
-import { parseChromeInfo, type ChromeInfo } from './chrome-profile.js';
 import { isRecord, num, str, type JsonRecord } from './guards.js';
 
 /** What the service pushes to a monitor page. */
@@ -13,19 +12,10 @@ export type PageServerMessage = {
   readonly nowMs: number;
   /** The session's process is alive (the `claude agents` poll sees it). */
   readonly live: boolean;
-  /** Chrome profiles for the "open the claude.ai page" picker. An older service leaves it out. */
-  readonly chrome?: ChromeInfo;
 };
 
-export type PageClientMessage =
-  // The service checks `answer` with `parseAskAnswer` against its own spec.
-  | { readonly type: 'ask-answer'; readonly askId: string; readonly answer: unknown }
-  // No session id: the service uses the session the page socket belongs to.
-  | { readonly type: 'page-request' }
-  // Open the session's claude.ai page in Chrome. No session id and no URL: the service uses its own.
-  | { readonly type: 'open-page'; readonly profile?: string; readonly remember?: boolean }
-  // `null` clears the stored default profile.
-  | { readonly type: 'set-chrome-profile'; readonly profile: string | null };
+/** The service checks `answer` with `parseAskAnswer` against its own spec. */
+export type PageClientMessage = { readonly type: 'ask-answer'; readonly askId: string; readonly answer: unknown };
 
 /** Top-level shape only: agents come from our own service, like `isHerdState`. */
 function isAgent(value: unknown): value is Agent {
@@ -44,8 +34,7 @@ export function parsePageServerMessage(json: unknown): PageServerMessage | null 
   if (session !== null && !isAgent(session)) return null;
   if (!Array.isArray(subagents) || !subagents.every(isAgent)) return null;
   if (ask !== null && !isAsk(ask)) return null;
-  const chrome = parseChromeInfo(json['chrome']);
-  return { type: 'page', session, subagents, ask, nowMs, live: json['live'] === true, ...(chrome === undefined ? {} : { chrome }) };
+  return { type: 'page', session, subagents, ask, nowMs, live: json['live'] === true };
 }
 
 export function parsePageClientMessage(json: unknown): PageClientMessage | null {
@@ -55,12 +44,6 @@ export function parsePageClientMessage(json: unknown): PageClientMessage | null 
     const askId = str(json, 'askId');
     if (askId === undefined || !('answer' in json)) return null;
     return { type, askId, answer: json['answer'] };
-  }
-  if (type === 'page-request') return { type };
-  if (type === 'open-page') return parseOpenChoice(json);
-  if (type === 'set-chrome-profile') {
-    const profile = parseProfileSetting(json);
-    return profile === undefined ? null : { type, profile };
   }
   return null;
 }

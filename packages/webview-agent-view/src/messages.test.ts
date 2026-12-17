@@ -15,9 +15,8 @@ describe('parseHostMessage ui', () => {
 });
 
 describe('parseViewMessage page-request', () => {
-  test('needs an agent id', () => {
-    expect(parseViewMessage({ type: 'page-request', agentId: 's1' })).toEqual({ type: 'page-request', agentId: 's1' });
-    expect(parseViewMessage({ type: 'page-request' })).toBeNull();
+  test('is no longer a message', () => {
+    expect(parseViewMessage({ type: 'page-request', agentId: 's1' })).toBeNull();
   });
 });
 

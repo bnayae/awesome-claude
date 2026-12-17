@@ -2,9 +2,10 @@ import type { Agent } from './agent.js';
 import type { Ask } from './ask.js';
 import { isRecord } from './guards.js';
 import { dayKey, type DayStats } from './stats.js';
+import { promptExcerpt, SUMMARY_MAX } from './prompt-excerpt.js';
 import { summarizeTool, type HookEvent } from './hook-event.js';
 import { isUpkeep, toolKind, type ToolKind } from './activity.js';
-import { applyTaskChange, markTaskWork, taskCounts, type TaskChange, type TaskState } from './task-list.js';
+import { applyTaskChange, markTaskWork, taskCounts, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 import { addWaiting, markWork, minuteOf } from './timeline.js';
 
 /** Where an agent works. Resolved from its `cwd` by the caller (git lookup lives outside the model). */
@@ -205,7 +206,9 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
     case 'UserPromptSubmit': {
       // A new prompt means running again: no question (but an open ask still waits), and a pending end of turn is void.
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
-      return put(next, work({ ...settleQuestion(agent, now), lastStepAt: now, ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) }, now, undefined, subagentCount(next, event.sessionId)));
+      // Only the user's own prompt sets the task: a subagent's prompt does not, and an empty one keeps the old text.
+      const excerpt = event.agentId === undefined && event.prompt !== undefined ? promptExcerpt(event.prompt).text : '';
+      return put(next, work({ ...settleQuestion(agent, now), lastStepAt: now, ...(excerpt === '' ? {} : { task: excerpt }), ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) }, now, undefined, subagentCount(next, event.sessionId)));
     }
     case 'PreToolUse': {
       const summary = summarizeTool(event.toolName, event.toolInput);
@@ -265,30 +268,11 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
   }
 }
 
-/** Sets the monitor page on a session and ends its page request. Null when the session is not running here. The caller checks the URL. */
+/** Sets the monitor page on a session. Null when the session is not running here. The caller checks the URL. */
 export function applyMonitorLink(state: HerdState, sessionId: string, url: string): HerdState | null {
   const agent = state.agents[sessionId];
   if (agent === undefined || agent.kind !== 'session') return null;
-  const { pageRequestedAt: _requested, ...rest } = agent;
-  return put(state, { ...rest, monitorUrl: url });
-}
-
-/** After this long with no page, a request may be asked again (the rows offer "Ask again"). */
-export const PAGE_REASK_MS = 2 * 60_000;
-
-/**
- * Marks that the user asked for the claude.ai page of a session, running or idle in history (an idle
- * session gets it on its next turn). No change for an unknown id, a subagent, or a session that already
- * has its page. A request younger than `PAGE_REASK_MS` stays as it is; an older one takes the new time,
- * so the hook carries it again.
- */
-export function requestPage(state: HerdState, sessionId: string, now: number): HerdState {
-  const running = state.agents[sessionId];
-  const agent = running ?? state.history.find((h) => h.id === sessionId);
-  if (agent === undefined || agent.kind !== 'session' || agent.monitorUrl !== undefined) return state;
-  if (agent.pageRequestedAt !== undefined && now - agent.pageRequestedAt < PAGE_REASK_MS) return state;
-  const asked: Agent = { ...agent, pageRequestedAt: now };
-  return running === undefined ? { ...state, history: state.history.map((h) => (h === agent ? asked : h)) } : put(state, asked);
+  return put(state, { ...agent, monitorUrl: url });
 }
 
 /** Sets a task's state from a report. Null when the session is not running here. */
@@ -297,6 +281,48 @@ export function applyTaskReport(state: HerdState, sessionId: string, taskId: str
   if (agent === undefined || agent.kind !== 'session') return null;
   const change: TaskChange = { kind: 'report', id: taskId, state: taskState, ...(note === undefined ? {} : { note }) };
   return put(state, withTaskChange(agent, change, now));
+}
+
+/**
+ * Applies task items from a script. Gives 'unknown-session' when the session is not
+ * running here; 'resend' (nothing applied) when a live item has no title and the row cannot supply
+ * one, because subjects never reach disk and an idle session comes back without them.
+ */
+export function applyTaskItems(state: HerdState, sessionId: string, items: readonly TaskItem[], now: number): HerdState | 'unknown-session' | 'resend' {
+  const agent = state.agents[sessionId];
+  if (agent === undefined || agent.kind !== 'session') return 'unknown-session';
+  const list = agent.taskList ?? [];
+  const needsTitle = items.some((item) => item.status !== 'deleted' && item.title === undefined && list.find((row) => row.id === item.id)?.subject === undefined);
+  if (needsTitle) return 'resend';
+  return put(state, withTaskChange(agent, { kind: 'items', items }, now));
+}
+
+/**
+ * `text` cut to at most `max` characters: at the last word boundary that leaves room for `…`, or inside a word longer
+ * than the room. Never splits a surrogate pair and leaves no whitespace before the `…`. Text that fits is kept whole.
+ */
+function cutAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let room = text.slice(0, max - 1);
+  // A high surrogate at the end is half of a pair: drop it.
+  if (/[\uD800-\uDBFF]$/.test(room)) room = room.slice(0, -1);
+  const boundary = Math.max(room.lastIndexOf(' '), room.lastIndexOf('\n'));
+  const kept = (boundary > 0 ? room.slice(0, boundary) : room).trimEnd();
+  return `${kept}…`;
+}
+
+/**
+ * Sets `task` on a running session, or on its history entry. The text is trimmed, cut to 2 non-empty
+ * lines and `SUMMARY_MAX` characters (at a word boundary, ending with `…`). An empty text or an unknown session changes nothing.
+ */
+export function applyTaskSummary(state: HerdState, sessionId: string, text: string): HerdState {
+  const task = cutAtWord(text.split('\n').map((line) => line.trim()).filter((line) => line !== '').slice(0, 2).join('\n'), SUMMARY_MAX);
+  if (task === '') return state;
+  const running = state.agents[sessionId];
+  if (running !== undefined) return running.kind === 'session' ? put(state, { ...running, task }) : state;
+  const entry = state.history.find((h) => h.id === sessionId);
+  if (entry === undefined || entry.kind !== 'session') return state;
+  return { ...state, history: state.history.map((h) => (h === entry ? { ...h, task } : h)) };
 }
 
 /** Sets the commit count of a running session. Any other session leaves the state as it was. */
@@ -373,16 +399,15 @@ export function pruneStale(state: HerdState, now: number, alive: (pid: number) =
 }
 
 /**
- * An agent may omit `monitorUrl` (a string when present; the host re-checks the URL itself),
- * `pageRequestedAt` (a finite number when present) and `ask` (an object with a string `id` when present).
+ * An agent may omit `task` (a string when present), `monitorUrl` (a string when present; the host re-checks
+ * the URL itself) and `ask` (an object with a string `id` when present).
  */
 function hasValidOptionalFields(agent: unknown): boolean {
   if (!isRecord(agent)) return false;
   const ask = agent['ask'];
-  const requested = agent['pageRequestedAt'];
   return (
+    (agent['task'] === undefined || typeof agent['task'] === 'string') &&
     (agent['monitorUrl'] === undefined || typeof agent['monitorUrl'] === 'string') &&
-    (requested === undefined || (typeof requested === 'number' && Number.isFinite(requested))) &&
     (ask === undefined || (isRecord(ask) && typeof ask['id'] === 'string'))
   );
 }
@@ -404,23 +429,4 @@ export function isHerdState(value: unknown): value is HerdState {
     isRecord(value['turnEnded']) &&
     isRecord(value['kinds'])
   );
-}
-
-/** What the claude.ai page row of a session shows. */
-export type ClaudePageRow =
-  | { readonly kind: 'link'; readonly url: string }
-  | { readonly kind: 'requested'; readonly askAgain: boolean }
-  | { readonly kind: 'create' }
-  | { readonly kind: 'none' };
-
-/**
- * The page row: the link once there is a page; else the request, with "Ask again" once it is older than
- * `PAGE_REASK_MS`; else a Create button. No button for a session that takes no more turns (closed, failed, or
- * ended with no live process).
- */
-export function claudePageRow(agent: Agent, nowMs: number, processAlive = false): ClaudePageRow {
-  if (agent.monitorUrl !== undefined) return { kind: 'link', url: agent.monitorUrl };
-  const more = agent.closedAt === undefined && agent.failReason === undefined && (agent.endedAt === undefined || processAlive);
-  if (agent.pageRequestedAt !== undefined) return { kind: 'requested', askAgain: more && nowMs - agent.pageRequestedAt >= PAGE_REASK_MS };
-  return more ? { kind: 'create' } : { kind: 'none' };
 }

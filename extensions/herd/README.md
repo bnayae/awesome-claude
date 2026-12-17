@@ -2,7 +2,7 @@
 
 See every running Claude Code agent across your repositories and worktrees, know at once when one needs you, and choose what Claude can use.
 
-> Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. Nothing leaves your machine.
+> Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. With the Claude plugin, herd sends nothing off your machine except the prompt summary: a long prompt goes to Anthropic's Haiku model through `claude -p`. Set `HERD_SUMMARY=off` to stop it.
 
 Herd has two tabs, **Agents** and **Context**, and a link to **Monitor**. Install the Claude plugin too (`claude plugin marketplace add bnayae/awesome-claude`, then `claude plugin install herd@awesome-claude`) for the best experience; the extension works without it. The [install guide](https://github.com/bnayae/awesome-claude/blob/main/docs/install.md) has both steps, sharing with your team, updating and troubleshooting.
 
@@ -67,7 +67,7 @@ The extension works alone: it reads `claude agents --json --all`, so it sees you
 
 ### Badge
 
-The badge card copies a [shields.io](https://shields.io) badge as Markdown, for example `![agents](https://img.shields.io/badge/agents-12%20shipped%20%C2%B7%2092%25-d97757)`. Herd never loads or sends it; it only goes somewhere if you paste it. Daily numbers are kept in `~/.claude-herd/stats.json` so the streak survives restarts.
+The badge card copies a [shields.io](https://shields.io) badge as Markdown, for example `![agents](https://img.shields.io/badge/agents-12%20shipped%20%C2%B7%2092%25-4cc283)`. Herd never loads or sends it; it only goes somewhere if you paste it. Daily numbers are kept in `~/.claude-herd/stats.json` so the streak survives restarts.
 
 ### Add-ons
 

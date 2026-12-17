@@ -2,13 +2,13 @@
 
 Herd shows every running Claude Code agent on your machine in one place, tells you at once when one waits for you, and shows what Claude can use. It has three parts: Agents, Context and Monitor.
 
-Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. Nothing leaves your machine.
+Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. Herd sends nothing off your machine except the prompt summary: a long prompt goes to Anthropic's Haiku model through `claude -p`. Set `HERD_SUMMARY=off` to stop it.
 
 ## What it does
 
 - **Agents**: every session across repositories, worktrees and branches, with who needs you, what each does now, and what finished.
 - **Context**: every plugin, skill, subagent and MCP server Claude can use, with one search, a switch per scope, and cost and usage.
-- **Monitor**: a live progress page for one long job, with an ask card you can answer from a browser. Start it with `/herd:monitor`.
+- **Monitor**: a local task page for every session: title, summary, progress, task groups, activity charts and an ask card you can answer from a browser. Every session is taught to report its tasks. Open it from the Herd band or `/herd:monitor`.
 
 Herd ships as two packages, the VS Code extension and the Claude plugin. Each works alone. Together they give the best experience.
 

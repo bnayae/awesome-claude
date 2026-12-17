@@ -14,6 +14,8 @@ export interface ModAgent {
   readonly cwd?: string
   readonly question?: string
   readonly monitorUrl?: string
+  /** A session's summary of its current work: at most 2 lines. Sessions only. */
+  readonly task?: string
   readonly tasks?: { readonly done: number; readonly total: number }
   readonly toolCalls: number
   readonly errors: number
@@ -48,10 +50,14 @@ export interface Agent {
   readonly id: string
   readonly kind: 'session' | 'subagent'
   readonly sessionId: string
+  /** The session's tasks in their own order (the band and pane draw one cell per task in this order). */
+  readonly taskList?: readonly SessionTask[]
 }
 export type TaskState = 'done' | 'skipped' | 'running' | 'review' | 'fixing' | 'blocked' | 'failed' | 'pending'
 export declare const TASK_STATES: readonly TaskState[]
 export declare function isFinished(state: TaskState): boolean
+/** A task waits for you: its session has an open question or ask and the task is blocked. Running, review and fixing tasks do not. */
+export declare function taskWaits(state: TaskState, sessionWaiting: boolean): boolean
 export interface SessionTask {
   readonly id: string
   readonly subject?: string
@@ -62,19 +68,12 @@ export interface SessionTask {
   readonly note?: string
   readonly blockedReason?: string
 }
-export interface Bar {
-  readonly minute: number
-  readonly working: number
-  readonly waiting: number
-}
 export interface SessionSummary {
   readonly counts: Record<TaskState, number>
   readonly total: number
   readonly done: number
   readonly pct: number
   readonly tasks: readonly SessionTask[]
-  readonly bars: readonly Bar[]
-  readonly barMinutes: number
   readonly durationMs: number
   readonly kpis: {
     readonly waitedMs: number
@@ -87,6 +86,32 @@ export interface SessionSummary {
 }
 export declare function parseAgent(value: unknown): Agent | null
 export declare function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs: number): SessionSummary | null
-export declare function stateBarText(s: SessionSummary, cells: number): string
-export declare function activityText(s: SessionSummary, cells: number): string
+export declare function stateBarCells(s: { readonly done: number; readonly total: number }, cells: number): { readonly filled: number; readonly empty: number }
 export declare function kpiLine(s: SessionSummary, nowMs: number): string
+/** A session's activity chart: one level per bar (0 to 1, tool calls), oldest first. */
+export interface ActivityLevels {
+  readonly bars: readonly number[]
+  readonly barMinutes: number
+  readonly fromMs: number
+  readonly toMs?: number
+}
+export declare function sessionActivity(session: Agent, nowMs: number): ActivityLevels | undefined
+/** One terminal column of a chart: its block glyph and its tone. */
+export interface TerminalBar {
+  readonly glyph: string
+  readonly tone: Tone
+}
+export declare function terminalBars(chart: ActivityLevels | undefined, cells: number): readonly TerminalBar[]
+/** A ribbon's head-line text: its now text, or only its step when quiet (the chart takes the quiet age's place). */
+export declare function headLineNow(r: ModRibbon): string
+// Design tokens (packages/model/src/design-tokens.ts). `AGENT_STATE_TONE` also maps `idle` at run time;
+// this file's `AgentState` leaves it out, as the mod never draws it.
+export type Tone = 'ok' | 'run' | 'review' | 'fix' | 'block' | 'wait'
+export type Palette = Readonly<Record<Tone, string>>
+export declare const PALETTE: { readonly dark: Palette; readonly light: Palette }
+export declare const TASK_STATE_TONE: Readonly<Record<TaskState, Tone>>
+export declare const AGENT_STATE_TONE: Readonly<Record<AgentState, Tone>>
+export declare const GLYPH: { readonly cell: '■'; readonly waitMark: '✋' }
+export declare const AGENT_STATE_GLYPH: Readonly<Record<AgentState, string>>
+export declare const ON_TONE: { readonly dark: string; readonly light: string }
+export declare const INK: { readonly nowStep: string; readonly nowLine: string; readonly badgeLabel: string; readonly badgeCount: string; readonly onBadge: string }

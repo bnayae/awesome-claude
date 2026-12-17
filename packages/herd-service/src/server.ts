@@ -2,16 +2,17 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskReport, requestPage, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, applyTaskSummary, promptExcerpt, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { pageHostFor, pageTicket, pageUrl, SESSION_ID, type PageHost } from './page-access.js';
 import { createPageClients, pageMessage, pageSocketSession, servePage, type PageAccess } from './page-clients.js';
+import { buildShell, fallbackPolicy, fallbackShell, shellPolicy, type PageFonts } from './page-shell.js';
 import { freshLinks, loadMonitorLinks, saveMonitorLinks, type MonitorLinks } from './monitor-links-store.js';
 import { loadHistory, saveHistory } from './history-store.js';
-import { createPageRequests } from './page-requests.js';
 import { loadStats, saveStats } from './stats-store.js';
+import type { Summarize } from './summarizer.js';
 import { loadUsage, saveUsage } from './usage-store.js';
 import { rawText } from './ws-text.js';
 import { parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, verifiedHealth, type Behavior, type ClientRole, type OpenChoice, type Pages, type ServerMessage } from './protocol.js';
@@ -25,7 +26,7 @@ export interface ServerOptions {
   readonly pollMs: number;
   readonly idleStopMs: number;
   readonly permissionWaitMs: number;
-  /** Plugin version the setup check expects. */
+  /** Plugin version the setup check expects, and the version `/health` reports. */
   readonly pluginVersion?: string;
   readonly now?: () => number;
   readonly log?: (line: string) => void;
@@ -37,8 +38,19 @@ export interface ServerOptions {
   readonly source?: (emit: (event: HookEvent) => void) => () => void;
   /** The monitor page script served at `/m/<sessionId>/app.js`. */
   readonly pageAsset?: () => string;
+  /** The task page template the shell at `/m/<sessionId>` is built from. Absent: a bare shell that loads the script. */
+  readonly pageTemplate?: () => string;
+  /** The fonts served at `/m/<sessionId>/fonts.css` and `/m/<sessionId>/fonts/<name>.woff2`. */
+  readonly pageFonts?: () => PageFonts;
   /** Where Chrome profiles are read and how Chrome is started (default: this machine). */
   readonly chrome?: ChromeEnv;
+  /** Improves a cut prompt's task text. Absent: the excerpt stays. */
+  readonly summarize?: Summarize;
+  /**
+   * The folder the summary helper runs in. `claude agents` lists the helper while it runs, so rows
+   * and hook events with this `cwd` are dropped: no card, no history entry.
+   */
+  readonly helperCwd?: string;
 }
 
 /** How a held `/ask` ends. */
@@ -62,8 +74,6 @@ const MAX_BODY = 1024 * 1024;
 const MAX_NOTE = 200;
 /** Least time between two git runs for one session. */
 const GIT_EVERY_MS = 60_000;
-/** A `/hook` caller sends this to say it turns a page request into hook output. Older reporters do not. */
-const ACCEPTS_HEADER = 'x-herd-accepts';
 /** Client messages are small (hello, answer). Larger frames close that client. */
 const MAX_CLIENT_MESSAGE = 64 * 1024;
 
@@ -137,6 +147,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const answerKey = randomBytes(32).toString('hex');
   // Signs page tickets. New per start and never written to disk.
   const pageKey = randomBytes(32).toString('hex');
+  const pageTemplate = options.pageTemplate?.();
+  // Hashes the template's inline blocks now, before the service listens: a template without them stops the start.
+  if (pageTemplate !== undefined) shellPolicy(pageTemplate, 0);
+  const pageFonts: PageFonts = options.pageFonts?.() ?? { css: '', files: {} };
   const places = new Map<string, Place>();
   const resolve = (cwd: string): Place => {
     const known = places.get(cwd);
@@ -166,8 +180,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     history: state.history.map((h) => {
       const link = links[h.id];
       if (link === undefined || h.kind !== 'session' || h.monitorUrl !== undefined) return h;
-      const { pageRequestedAt: _requested, ...rest } = h;
-      return { ...rest, monitorUrl: link.url };
+      return { ...h, monitorUrl: link.url };
     }),
   };
   const rememberLink = (sessionId: string, url: string): void => {
@@ -247,8 +260,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let lastBusyAt = now();
   let polls = 0;
   let lastPollError = '';
-  /** Which page request each session's hook already carried (spike S16). */
-  const pageRequests = createPageRequests();
 
   // Decided once the `::1` bind is known: `localhost` may resolve to `::1`.
   let pageHost: PageHost = '127.0.0.1';
@@ -272,12 +283,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
   /** The last read, read once if nothing has read it yet. Polls (`GET /snapshot`) use this. */
   const cachedChrome = (): ChromeInfo => (chromeRead ? chrome : refreshChrome());
-  /** Sends the new Chrome default to every client and page; `update` would skip it, the herd state did not change. */
+  /** Sends the new Chrome default to every client; `update` would skip it, the herd state did not change. Pages have no picker. */
   const announceChrome = (next: ChromeInfo = chromeOpener.info()): void => {
     chrome = next;
     chromeRead = true;
     broadcast({ type: 'state', state, pages: pagesOf(state), chrome });
-    pages.push();
   };
   /** Never rejects: an unexpected throw is logged and answered with ok false. */
   const openPage = (sessionId: string, choice: OpenChoice): Promise<OpenPageResult> =>
@@ -296,7 +306,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (chromeOpener.setDefault(profile)) announceChrome();
   };
   const pages = createPageClients({
-    message: (sessionId) => pageMessage(state, sessionId, now(), chrome),
+    message: (sessionId) => pageMessage(state, sessionId, now()),
     askAnswer: (sessionId, askId, raw) => {
       const held = asks.get(sessionId);
       const ask = state.agents[sessionId]?.ask;
@@ -305,13 +315,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const answer = parseAskAnswer(raw, ask.spec);
       if (answer !== null) held.finish({ answer });
     },
-    pageRequest: (sessionId) => {
-      update(requestPage(state, sessionId, now()));
-    },
-    openPage,
-    setChromeProfile,
   });
-  const pageAccess = (): PageAccess => ({ port, pageKey, pageAsset: options.pageAsset ?? (() => '// no page bundle') });
+  const pageShell = (sessionId: string): string => {
+    if (pageTemplate === undefined) return fallbackShell(sessionId);
+    const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
+    if (session === undefined) return buildShell(pageTemplate, sessionId, 'Herd monitor', '');
+    const subtitle = [session.repo.name, session.place.name].filter((part) => part !== '').join(' · ');
+    return buildShell(pageTemplate, sessionId, session.name === '' ? 'Herd monitor' : session.name, subtitle);
+  };
+  const pageAccess = (): PageAccess => ({
+    port,
+    pageKey,
+    pageAsset: options.pageAsset ?? (() => '// no page bundle'),
+    shell: pageShell,
+    shellPolicy: pageTemplate === undefined ? fallbackPolicy(port) : shellPolicy(pageTemplate, port),
+    fonts: pageFonts,
+  });
+  const isKnown = (sessionId: string): boolean => state.agents[sessionId] !== undefined || state.history.some((h) => h.id === sessionId);
   const update = (change: HerdState): void => {
     if (change === state) return;
     const next = withStoredLinks(change);
@@ -328,7 +348,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     for (const sessionId of [...gitRanAt.keys()]) {
       if (state.agents[sessionId] === undefined) gitRanAt.delete(sessionId);
     }
-    pageRequests.prune(state);
+    for (const sessionId of [...newestPrompt.keys()]) {
+      if (!isKnown(sessionId)) newestPrompt.delete(sessionId);
+    }
     // A session that left (ended, pruned) cannot be answered any more: let its held ask go.
     for (const [sessionId, held] of [...asks]) {
       if (state.agents[sessionId] === undefined) held.finish({ error: 'herd unavailable' });
@@ -350,13 +372,39 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (last !== undefined && now() - last < GIT_EVERY_MS) return;
     runCommits(sessionId);
   };
+  /** The number of each session's newest prompt. A summary applies only while its number is the newest. */
+  const newestPrompt = new Map<string, number>();
+  let promptCount = 0;
+  /** Aborted on stop: a running summary helper is killed with the service. */
+  const summaries = new AbortController();
+  const summarizePrompt = async (sessionId: string, number: number, prompt: string): Promise<void> => {
+    const summarize = options.summarize;
+    if (summarize === undefined) return;
+    try {
+      const summary = await summarize(prompt, summaries.signal);
+      if (summary instanceof Error) {
+        log(`prompt summary failed: ${summary.message}`);
+        return;
+      }
+      if (stopped !== undefined || newestPrompt.get(sessionId) !== number) return;
+      update(applyTaskSummary(state, sessionId, summary));
+    } catch (error) {
+      log(`prompt summary failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   const emit = (event: HookEvent): void => {
+    if (options.helperCwd !== undefined && event.cwd === options.helperCwd) return;
     countUsage(event);
     // The turn's last commits: count them before the session moves to history, past the throttle.
     if (event.event === 'Stop' || event.event === 'StopFailure') runCommits(event.sessionId);
     const stepBefore = state.agents[event.sessionId]?.currentStep;
     update(applyHookEvent(state, event, now(), resolve));
     refreshCommits(event.sessionId, stepBefore);
+    if (event.event === 'UserPromptSubmit' && event.agentId === undefined && event.prompt !== undefined && isKnown(event.sessionId)) {
+      promptCount += 1;
+      newestPrompt.set(event.sessionId, promptCount);
+      if (promptExcerpt(event.prompt).cut) void summarizePrompt(event.sessionId, promptCount, event.prompt);
+    }
   };
 
   const authorized = (req: IncomingMessage): boolean => {
@@ -442,7 +490,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (req.method === 'GET' && route === '/health') {
         const challenge = req.headers['x-herd-challenge'];
         const proof = typeof challenge === 'string' && challenge !== '' ? { proof: proveChallenge(answerKey, challenge) } : {};
-        send(res, 200, { protocol: PROTOCOL_VERSION, pid: process.pid, ...proof });
+        send(res, 200, { protocol: PROTOCOL_VERSION, pid: process.pid, version: options.pluginVersion ?? HERD_PLUGIN_VERSION, ...proof });
         return;
       }
       if (req.method !== 'POST') {
@@ -453,11 +501,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (route === '/hook') {
         const event = parseHookEvent(parseJson(body));
         if (event !== null) emit(event);
-        // Checked after the event: a prompt brings an idle session back from history first.
-        if (event !== null && req.headers[ACCEPTS_HEADER] === 'page-request' && pageRequests.take(state, event)) {
-          send(res, 200, { pageRequest: true });
-          return;
-        }
         send(res, 204);
         return;
       }
@@ -492,6 +535,27 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const next = applyTaskReport(state, sessionId, taskId, taskState, note?.slice(0, MAX_NOTE), now());
         if (next === null) {
           send(res, 404);
+          return;
+        }
+        update(next);
+        send(res, 204);
+        return;
+      }
+      if (route === '/tasks') {
+        const raw = parseJson(body);
+        const sessionId = isRecord(raw) ? raw['sessionId'] : undefined;
+        const items = isRecord(raw) ? parseTaskItems(raw['tasks']) : null;
+        if (typeof sessionId !== 'string' || sessionId === '' || items === null) {
+          send(res, 400);
+          return;
+        }
+        const next = applyTaskItems(state, sessionId, items, now());
+        if (next === 'unknown-session') {
+          send(res, 404);
+          return;
+        }
+        if (next === 'resend') {
+          send(res, 409, { resend: true });
           return;
         }
         update(next);
@@ -600,8 +664,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           ws.send(JSON.stringify({ type: 'snapshot', protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state), chrome: refreshChrome() } satisfies ServerMessage));
         } else if (message?.type === 'stop') {
           void stopSession(ws, message.sessionId);
-        } else if (message?.type === 'page-request') {
-          update(requestPage(state, message.sessionId, now()));
         } else if (message?.type === 'open-page') {
           // Only to the asking client, like `stopped`.
           void openPage(message.sessionId, message).then((result) => {
@@ -641,7 +703,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       lastPollError = polled.message;
     } else {
       lastPollError = '';
-      update(applyAgentsPoll(state, polled, now(), resolve));
+      const rows = options.helperCwd === undefined ? polled : polled.filter((row) => row.cwd !== options.helperCwd);
+      update(applyAgentsPoll(state, rows, now(), resolve));
     }
     update(pruneStale(state, now(), isAlive));
     if (polls % SETUP_EVERY_POLLS === 0) await refreshSetup();
@@ -741,6 +804,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearInterval(pollTimer);
       clearInterval(idleTimer);
       stopSource?.();
+      summaries.abort();
       for (const { finish } of pending.values()) finish(undefined);
       for (const { finish } of [...asks.values()]) finish({ error: 'herd unavailable' });
       for (const ws of clients.keys()) ws.terminate();

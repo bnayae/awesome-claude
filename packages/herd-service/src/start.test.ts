@@ -1,20 +1,30 @@
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as esbuild from 'esbuild';
-import { afterAll, beforeAll, expect, test } from 'vitest';
-import { readServiceInfo } from './discovery.js';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
+import { readServiceInfo, writeServiceInfo } from './discovery.js';
+import { proveChallenge } from './protocol.js';
+import { startServer, type RunningServer } from './server.js';
 import { ensureService } from './start.js';
 
 let home: string;
 let script: string;
 
-// The page script comes from a separate build (esbuild.mjs); these tests do not serve it.
+// The page script, template and fonts come from esbuild.mjs; these tests do not serve them.
+// The stub template still has the two inline blocks the service hashes at start.
+const PAGE_STUBS: Readonly<Record<string, esbuild.OnLoadResult>> = {
+  'session-page-bundle': { contents: '', loader: 'text' },
+  'monitor-template': { contents: '<style></style><script></script>', loader: 'text' },
+  'page-fonts': { contents: 'export default { css: "", files: {} };', loader: 'js' },
+};
 const pageStub: esbuild.Plugin = {
-  name: 'session-page-stub',
+  name: 'page-stubs',
   setup(build) {
-    build.onResolve({ filter: /^session-page-bundle$/ }, () => ({ path: 'session-page-bundle', namespace: 'page-stub' }));
-    build.onLoad({ filter: /.*/, namespace: 'page-stub' }, () => ({ contents: '', loader: 'text' }));
+    build.onResolve({ filter: /^(session-page-bundle|monitor-template|page-fonts)$/ }, (args) => ({ path: args.path, namespace: 'page-stub' }));
+    build.onLoad({ filter: /.*/, namespace: 'page-stub' }, (args) => PAGE_STUBS[args.path] ?? null);
   },
 };
 
@@ -41,3 +51,77 @@ test('two parallel starts end with one service that both callers use', async () 
   const health = await fetch(`http://127.0.0.1:${String(a.port)}/health`, { headers: { 'x-herd-token': a.token } });
   expect(health.status).toBe(200);
 }, 20_000);
+
+describe('version takeover', () => {
+  let other: string | undefined;
+  let running: RunningServer | undefined;
+  let fake: Server | undefined;
+
+  afterEach(async () => {
+    if (other !== undefined) {
+      const info = readServiceInfo(other);
+      // Only a service this test spawned: the in-process one and the fake are stopped below.
+      if (info !== null && info.pid !== process.pid) await fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-herd-token': info.token } }).catch(() => undefined);
+      rmSync(other, { recursive: true, force: true });
+    }
+    await running?.stop();
+    fake?.closeAllConnections();
+    fake?.close();
+    other = undefined;
+    running = undefined;
+    fake = undefined;
+  });
+
+  const envFor = (dir: string): NodeJS.ProcessEnv => ({ ...process.env, HERD_HOME: dir, HERD_CLAUDE: 'false', HERD_SUMMARY: 'off', HERD_IDLE_STOP_MS: '5000' });
+
+  async function runningAt(pluginVersion: string): Promise<string> {
+    const dir = mkdtempSync(path.join(tmpdir(), 'herd-takeover-'));
+    other = dir;
+    const exec = (): Promise<{ stdout: string }> => Promise.resolve({ stdout: '[]' });
+    running = await startServer({ home: dir, exec, gitRun: () => null, pollMs: 60_000, idleStopMs: 60_000, permissionWaitMs: 1_000, pluginVersion });
+    return dir;
+  }
+
+  test('an older running service is replaced', async () => {
+    const dir = await runningAt('1.5.0');
+    const info = await ensureService(dir, script, envFor(dir), 10_000, '1.6.0');
+    expect(info.pid).not.toBe(process.pid);
+    expect(readServiceInfo(dir)?.pid).toBe(info.pid);
+  }, 20_000);
+
+  test('a newer running service is kept', async () => {
+    const dir = await runningAt('1.7.0');
+    const info = await ensureService(dir, script, envFor(dir), 10_000, '1.6.0');
+    expect(info.pid).toBe(process.pid);
+    expect(readServiceInfo(dir)?.pid).toBe(process.pid);
+  }, 20_000);
+
+  test('a running service whose health has no version is replaced', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'herd-takeover-'));
+    other = dir;
+    const token = randomBytes(32).toString('hex');
+    const answerKey = randomBytes(32).toString('hex');
+    const shutdowns: string[] = [];
+    const server = createServer((req, res) => {
+      if (req.url === '/shutdown') {
+        shutdowns.push(req.headers['x-herd-token'] === token ? 'ok' : 'bad token');
+        res.writeHead(204).end();
+        server.closeAllConnections();
+        server.close();
+        return;
+      }
+      const challenge = req.headers['x-herd-challenge'];
+      // An older service: protocol and pid, but no version.
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ protocol: 3, pid: process.pid, ...(typeof challenge === 'string' ? { proof: proveChallenge(answerKey, challenge) } : {}) }));
+    });
+    fake = server;
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('no port');
+    writeServiceInfo(dir, { port: address.port, token, answerKey, pid: process.pid, protocol: 3 });
+    const info = await ensureService(dir, script, envFor(dir), 10_000, '1.6.0');
+    expect(shutdowns).toEqual(['ok']);
+    expect(info.pid).not.toBe(process.pid);
+    expect(readServiceInfo(dir)?.pid).toBe(info.pid);
+  }, 20_000);
+});

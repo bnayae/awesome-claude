@@ -11,11 +11,13 @@
     "lint": "eslint .",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "check": "pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm test:ext",
+    "check": "pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm test:ext && pnpm check:bars",
     "build": "pnpm -r --filter \"./packages/*\" --filter \"./claude-plugins/*\" --filter \"./extensions/*\" --if-present run build",
     "test:ext": "pnpm -r --filter \"./extensions/*\" run test",
     "package": "node scripts/package.ts",
-    "check:mod": "node scripts/check-mod.ts"
+    "check:mod": "node scripts/check-mod.ts",
+    "check:bars": "node scripts/check-chart-bars.mjs",
+    "gen:tokens": "node scripts/gen-page-tokens.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

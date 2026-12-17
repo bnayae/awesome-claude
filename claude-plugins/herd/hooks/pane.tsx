@@ -8,9 +8,10 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { HerdModUi } from '../types'
-import { activityText, kpiLine, modView, ORDERS, parseAgent, sessionSummary, stateBarText, type Agent, type ModGroup, type ModRibbon } from './lib/herd-view.js'
-import { pageUrlOf } from './monitor-band'
+import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, headLineNow, INK, kpiLine, modView, ON_TONE, ORDERS, PALETTE, parseAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
+import { bandCells, pageUrlOf, taskCells } from './monitor-band'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
+import { splitAtWidth, textWidth } from './text-width'
 import { installExtension, openEditorTab } from './vscode'
 
 const snapshotAtom = atom({ plugin: 'herd', key: 'snapshot' } as const, '')
@@ -21,12 +22,9 @@ const vscodeAtom = atom({ plugin: 'herd', key: 'vscode' } as const, UNCHECKED)
 
 const PANE = 'herd'
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-const GLYPH: Readonly<Record<ModRibbon['state'], string>> = { running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', shipped: '✓', failed: '✕' }
-// The tab's state colours (spec 6.2) and badge colours, so both views read the same.
-const STATE_COLOUR: Readonly<Record<ModRibbon['state'], string>> = { running: '#d97757', near: '#3fb9a0', 'needs-you': '#e2a03f', quiet: '#8a8a8a', shipped: '#3fb950', failed: '#f85149' }
-const AMBER = '#e2a03f'
-const RUN = '#d97757'
-const NOW_COLOUR = '#7aa7c7'
+// State colours come from the design tokens. The terminal has no theme signal, so the pane uses the dark palette.
+const stateColour = (state: ModRibbon['state']): string => PALETTE.dark[AGENT_STATE_TONE[state]]
+const REVIEW = PALETTE.dark.review
 const SEG_ON = '#3c3c3c'
 
 function parse(text: string): unknown {
@@ -38,22 +36,79 @@ function parse(text: string): unknown {
   }
 }
 
-/** The session's agent and its subagents from the snapshot's state, as the model reads them. */
-function sessionAgents(text: string, sessionId: string): { readonly session: Agent; readonly subagents: readonly Agent[] } | null {
+/** Every agent in the snapshot's state, as the model reads them. */
+function snapshotAgents(text: string): readonly Agent[] {
   const json = parse(text)
-  if (!isRecord(json) || !isRecord(json['state']) || !isRecord(json['state']['agents'])) return null
-  const all = Object.values(json['state']['agents']).flatMap((v) => {
+  if (!isRecord(json) || !isRecord(json['state']) || !isRecord(json['state']['agents'])) return []
+  return Object.values(json['state']['agents']).flatMap((v) => {
     const a = parseAgent(v)
     return a === null ? [] : [a]
   })
-  const session = all.find((a) => a.id === sessionId && a.kind === 'session')
-  if (session === undefined) return null
-  return { session, subagents: all.filter((a) => a.kind === 'subagent' && a.sessionId === sessionId) }
 }
 
 const DETAILS_INDENT = 4
+/** The summary line sits under the head line, at most this many lines, as the sidebar card clamps it. */
+const SUMMARY_LINES = 2
 const STATE_CELLS = 10
-const ACTIVITY_MAX = 24
+/** A head line keeps the name up to this many columns, and at least this many for the step, before the chart. */
+const NAME_ROOM = 20
+const STEP_ROOM = 12
+/**
+ * Columns the chart may take on a head line: what is left after the state glyph, the badge, the name, the step's least
+ * room, the elapsed time and the gaps. On a narrow pane the chart gives way first, as in the sidebar.
+ */
+const chartRoom = (columns: number, r: ModRibbon): number =>
+  columns - (2 + 4 + Math.min(r.agent.name.length, NAME_ROOM) + 1 + STEP_ROOM + 1 + 1 + r.elapsed.length)
+
+/** Neighbouring bars of one tone, drawn as one Text. */
+function toneRuns(bars: readonly TerminalBar[]): readonly TerminalBar[] {
+  return bars.reduce<TerminalBar[]>((runs, b) => {
+    const last = runs.at(-1)
+    if (last !== undefined && last.tone === b.tone) return [...runs.slice(0, -1), { glyph: `${last.glyph}${b.glyph}`, tone: b.tone }]
+    return [...runs, b]
+  }, [])
+}
+
+/**
+ * One logical line wrapped at spaces to rows of at most `width` terminal columns (`textWidth`: an emoji or a wide
+ * character takes two); a word longer than a row is split between characters, never inside one.
+ */
+function wrapWords(line: string, width: number): string[] {
+  const rows: string[] = []
+  let row = ''
+  for (const word of line.split(' ').filter((w) => w !== '')) {
+    const next = row === '' ? word : `${row} ${word}`
+    if (textWidth(next) <= width) {
+      row = next
+      continue
+    }
+    if (row !== '') rows.push(row)
+    let rest = word
+    while (textWidth(rest) > width) {
+      const { head, rest: tail } = splitAtWidth(rest, width)
+      // A row narrower than one wide character still takes it, so the loop always moves on.
+      const taken = head === '' ? splitAtWidth(rest, 2) : { head, rest: tail }
+      rows.push(taken.head)
+      rest = taken.rest
+    }
+    row = rest
+  }
+  if (row !== '') rows.push(row)
+  return rows
+}
+
+/**
+ * The summary as at most `SUMMARY_LINES` rows of at most `width` terminal columns: each line of the text wrapped at
+ * words, as the sidebar wraps it. When text is left over, the last row ends with `…`.
+ */
+export function summaryRows(text: string, width: number): readonly string[] {
+  const room = Math.max(2, width)
+  const all = text.split('\n').map((l) => l.trim()).filter((l) => l !== '').flatMap((l) => wrapWords(l, room))
+  if (all.length <= SUMMARY_LINES) return all
+  const shown = all.slice(0, SUMMARY_LINES)
+  const last = shown[SUMMARY_LINES - 1] ?? ''
+  return [...shown.slice(0, -1), `${textWidth(last) < room ? last : splitAtWidth(last, room - 1).head.trimEnd()}…`]
+}
 
 type Ui = HerdModUi
 const cur = (u: Ui | undefined): Ui => u ?? DEFAULT_UI
@@ -155,19 +210,27 @@ export function registerPane(on: On, options: PluginOptions): void {
       return <Text backgroundColor={a?.kind === 'letter' ? a.colour : '#aaaaaa'} color="#111111" bold>{` ${letter} `}</Text>
     }
 
+    // The snapshot's agents, read once per render: the details and the chart take the session from here.
+    const agents = snapshotAgents(snapshot)
+    const sessionOf = (r: ModRibbon): Agent | undefined => (r.agent.kind === 'session' ? agents.find((a) => a.id === r.agent.sessionId && a.kind === 'session') : undefined)
+
     const details = (r: ModRibbon) => {
-      const found = r.agent.kind === 'session' ? sessionAgents(snapshot, r.agent.sessionId) : null
-      const summary = found === null ? null : sessionSummary(found.session, found.subagents, now)
+      const session = sessionOf(r)
+      const subagents = session === undefined ? [] : agents.filter((a) => a.kind === 'subagent' && a.sessionId === session.sessionId)
+      const summary = session === undefined ? null : sessionSummary(session, subagents, now)
       const room = Math.max(0, e.props.bodyColumns - DETAILS_INDENT)
-      const stateCells = summary === null || summary.total === 0 ? 0 : Math.min(STATE_CELLS, room)
-      const doneText = summary === null ? '' : ` ${String(summary.done)}/${String(summary.total)}`
-      const activityCells = Math.min(ACTIVITY_MAX, Math.max(0, room - stateCells - doneText.length - 2))
-      const row = summary === null ? '' : `${summary.total > 0 ? `${stateBarText(summary, stateCells)}${doneText}  ` : ''}${activityText(summary, activityCells)}`
+      // The band's cells: one per task in its state tone, with the ✋ over each task that waits for you.
+      const cells = summary === null || summary.total === 0 ? null : bandCells(session?.taskList ?? summary.tasks, r.state === 'needs-you', Math.min(STATE_CELLS, room))
       const page = r.agent.kind === 'session' ? pageUrlOf(snapshot, r.agent.sessionId) : null
       return (
         <Box flexDirection="column" marginLeft={DETAILS_INDENT}>
           <Text dimColor>{`Where     ${r.agent.repo.name} ${r.agent.place.kind === 'worktree' ? '⎇ worktree' : '⑂ branch'} ${r.agent.place.name}`}</Text>
-          {summary !== null && <Text color={STATE_COLOUR[r.state]}>{row}</Text>}
+          {summary !== null && cells !== null && (
+            <Box flexDirection="row" alignItems="flex-end">
+              {taskCells({ Box, Text }, cells, e.surface)}
+              <Text>{` ${String(summary.done)}/${String(summary.total)}`}</Text>
+            </Box>
+          )}
           {summary !== null && <Text dimColor>{kpiLine(summary, now)}</Text>}
           {page !== null && <Text dimColor>{`Monitor: ${page}`}</Text>}
           {r.agent.monitorUrl !== undefined && <Text dimColor>{`Task page: ${r.agent.monitorUrl}`}</Text>}
@@ -175,13 +238,44 @@ export function registerPane(on: On, options: PluginOptions): void {
       )
     }
 
-    /** One ribbon line: state glyph, badge, name (press to expand), what it does now, elapsed on the right. */
+    /**
+     * A session's activity chart from its tool calls (`sessionActivity`), the newest bars that fit, as the sidebar's head
+     * line. One block glyph per bar, one column each: the terminal has one text size. Tones come from the tokens.
+     */
+    const chart = (r: ModRibbon) => {
+      const session = sessionOf(r)
+      const bars = session === undefined ? [] : terminalBars(sessionActivity(session, now), chartRoom(e.props.bodyColumns, r))
+      if (bars.length === 0) return null
+      return (
+        <Box flexDirection="row" flexShrink={0}>
+          {toneRuns(bars).map((b, i) => <Text key={String(i)} color={PALETTE.dark[b.tone]}>{b.glyph}</Text>)}
+        </Box>
+      )
+    }
+
+    /**
+     * A session's summary of its current work (`Agent.task`), the same text the sidebar shows under its head line.
+     * Wrapped at words to the pane's width, at most 2 rows as the sidebar clamps it; cut text ends with `…`.
+     * Nothing for a subagent or without one.
+     */
+    const summaryLine = (r: ModRibbon) => {
+      if (r.agent.kind !== 'session' || r.agent.task === undefined) return null
+      const rows = summaryRows(r.agent.task, e.props.bodyColumns - DETAILS_INDENT)
+      if (rows.length === 0) return null
+      return (
+        <Box flexDirection="column" marginLeft={DETAILS_INDENT}>
+          {rows.map((l, i) => <Text key={String(i)} dimColor wrap="truncate-end">{l}</Text>)}
+        </Box>
+      )
+    }
+
+    /** One ribbon line: state glyph, badge, name (press to expand), what it does now, its chart, elapsed on the right. */
     const ribbon = (r: ModRibbon) => {
       const open = ui.expanded.includes(r.agent.id)
       return (
         <Box flexDirection="column">
           <Box flexDirection="row" gap={1}>
-            <Text color={STATE_COLOUR[r.state]}>{GLYPH[r.state]}</Text>
+            <Text color={stateColour(r.state)}>{AGENT_STATE_GLYPH[r.state]}</Text>
             {badge(r, r.agent.repo.name)}
             <Box flexShrink={1} minWidth={0}>
               <Button key={`rib:${r.agent.id}`} plain onPress={() => update($, uiAtom, (u) => ({ ...cur(u), expanded: toggle(cur(u).expanded, r.agent.id) }))}>
@@ -189,16 +283,18 @@ export function registerPane(on: On, options: PluginOptions): void {
               </Button>
             </Box>
             <Box flexGrow={1} flexShrink={1} minWidth={0}>
-              <Text color={NOW_COLOUR} mono wrap="truncate-end">{r.now}</Text>
+              <Text color={INK.nowStep} mono wrap="truncate-end">{headLineNow(r)}</Text>
             </Box>
+            {chart(r)}
             <Text dimColor tabular>{r.elapsed}</Text>
           </Box>
+          {summaryLine(r)}
           {r.subagents.map((s) => (
             <Box flexDirection="row" gap={1} marginLeft={4}>
-              <Text color={STATE_COLOUR[s.state]}>{`↳ ${GLYPH[s.state]}`}</Text>
+              <Text color={stateColour(s.state)}>{`↳ ${AGENT_STATE_GLYPH[s.state]}`}</Text>
               <Text wrap="truncate-end">{s.agent.name}</Text>
               <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                <Text color={NOW_COLOUR} mono wrap="truncate-end">{s.now}</Text>
+                <Text color={INK.nowStep} mono wrap="truncate-end">{s.now}</Text>
               </Box>
               <Text dimColor tabular>{s.elapsed}</Text>
             </Box>
@@ -218,8 +314,8 @@ export function registerPane(on: On, options: PluginOptions): void {
             <Text dimColor>{shut ? '▸ ' : '▾ '}</Text>
             {badge(g.ribbons[0], g.repo, true)}
             <Text bold>{` ${g.repo} `}</Text>
-            <Text color={RUN}>{`✻ ${String(g.running)}`}</Text>
-            {g.needsYou > 0 && <Text color={AMBER}>{` ? ${String(g.needsYou)}`}</Text>}
+            <Text color={stateColour('running')}>{`${AGENT_STATE_GLYPH.running} ${String(g.running)}`}</Text>
+            {g.needsYou > 0 && <Text color={stateColour('needs-you')}>{` ${AGENT_STATE_GLYPH['needs-you']} ${String(g.needsYou)}`}</Text>}
           </Button>
           {!shut && g.ribbons.map(ribbon)}
         </Box>
@@ -231,19 +327,19 @@ export function registerPane(on: On, options: PluginOptions): void {
       <Box flexDirection="column">
         {header}
         {view.needsYou.length > 0 && (
-          <Box flexDirection="column" borderStyle="round" borderColor="#6b4f1f" paddingX={1} marginTop={1}>
+          <Box flexDirection="column" borderStyle="round" borderColor={REVIEW} paddingX={1} marginTop={1}>
             {view.needsYou.map((r) => (
-              <Text color={AMBER}>{`? ${r.agent.name} · ${r.agent.repo.name}: ${r.agent.question ?? 'Claude is waiting for you'}`}</Text>
+              <Text color={REVIEW}>{`${AGENT_STATE_GLYPH['needs-you']} ${r.agent.name} · ${r.agent.repo.name}: ${r.agent.question ?? 'Claude is waiting for you'}`}</Text>
             ))}
           </Box>
         )}
         {view.ribbons.length === 0 && <Text dimColor>No agents running.</Text>}
         {view.groups.map(group)}
         <Box flexDirection="row" marginTop={1}>
-          <Text backgroundColor="#555555" color="#ffffff">{' agents '}</Text>
-          <Text backgroundColor="#3a3a3a" color="#ffffff">{` ${String(c.running)} running `}</Text>
-          <Text backgroundColor={RUN} color="#ffffff">{` ${String(c.shipped)} shipped `}</Text>
-          {c.failed > 0 && <Text backgroundColor="#b62324" color="#ffffff">{` ${String(c.failed)} ✕ `}</Text>}
+          <Text backgroundColor={INK.badgeLabel} color={INK.onBadge}>{' agents '}</Text>
+          <Text backgroundColor={INK.badgeCount} color={INK.onBadge}>{` ${String(c.running)} running `}</Text>
+          <Text backgroundColor={stateColour('shipped')} color={ON_TONE.dark}>{` ${String(c.shipped)} shipped `}</Text>
+          {c.failed > 0 && <Text backgroundColor={stateColour('failed')} color={ON_TONE.dark}>{` ${String(c.failed)} ${AGENT_STATE_GLYPH.failed} `}</Text>}
         </Box>
       </Box>
     )

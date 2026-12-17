@@ -1,0 +1,295 @@
+import { ANSWER_MAX, CHART, type AskSpec, type MinuteDetail, type SessionTask } from '@herd/model';
+import { describe, expect, test } from 'vitest';
+import { answerFor, askDoc, metaDoc, taskDocs } from './documents.js';
+import { agent, NOW, page } from './fixtures.js';
+
+const SINCE = Date.UTC(2026, 11, 16, 9, 30);
+
+function task(id: string, over: Partial<SessionTask> = {}): SessionTask {
+  return { id, state: 'pending', since: SINCE, reviewRounds: 0, ...over };
+}
+
+const choice: AskSpec = { kind: 'choice', question: 'Which DB?', detail: 'Pick one', options: ['A', 'B'] };
+const approval: AskSpec = { kind: 'approval', question: 'Ship it?', link: 'https://example.com/pr/1' };
+const text: AskSpec = { kind: 'text', question: 'Name?' };
+const ask = (spec: AskSpec) => ({ id: 'k1', spec, openedAt: NOW });
+
+describe('taskDocs', () => {
+  test('maps each task in list order', () => {
+    const session = agent({
+      taskList: [
+        task('1', { subject: 'Setup · Install deps', state: 'running', note: 'npm ci' }),
+        task('2', { state: 'failed' }),
+      ],
+    });
+    expect(taskDocs(session, NOW, false, false)).toEqual([
+      { id: '1', title: 'Install deps', group: 'Setup', status: 'running', note: 'npm ci', order: 0, updatedAt: '2026-12-16T09:30:00.000Z' },
+      { id: '2', title: 'Task 2', group: 'Tasks', status: 'failed', note: '', order: 1, updatedAt: '2026-12-16T09:30:00.000Z' },
+    ]);
+  });
+
+  test('a subject with no group goes under Tasks', () => {
+    expect(taskDocs(agent({ taskList: [task('3', { subject: 'Write docs' })] }), NOW, false, false)[0]).toMatchObject({ title: 'Write docs', group: 'Tasks' });
+  });
+
+  test('keeps markup in a title as plain text', () => {
+    const title = '<img src=x onerror=alert(1)>';
+    expect(taskDocs(agent({ taskList: [task('1', { subject: title })] }), NOW, false, false)[0]?.title).toBe(title);
+  });
+
+  test('no session or no task list gives no tasks', () => {
+    expect(taskDocs(null, NOW, false, false)).toEqual([]);
+    expect(taskDocs(agent(), NOW, false, false)).toEqual([]);
+  });
+
+  test('while the session waits, only a blocked task waits for you: running, review and fixing do not', () => {
+    const states = ['done', 'skipped', 'running', 'review', 'fixing', 'blocked', 'failed', 'pending'] as const;
+    const session = agent({ taskList: states.map((state, i) => task(String(i + 1), { state })) });
+    expect(taskDocs(session, NOW, false, true).map((d) => d.waiting)).toEqual([undefined, undefined, undefined, undefined, undefined, true, undefined, undefined]);
+  });
+
+  test('a session with nothing open has no waiting task: a blocked task waits for no one (Ruling 27)', () => {
+    const docs = taskDocs(agent({ taskList: (['blocked', 'running', 'review', 'fixing'] as const).map((state, i) => task(String(i + 1), { state })) }), NOW, false, false);
+    for (const doc of docs) expect(doc).not.toHaveProperty('waiting');
+  });
+});
+
+describe('activity charts', () => {
+  const MIN = 60_000;
+  /** Epoch minute 0 of the charts, and an hour of session before it. */
+  const M0 = 29_000_000;
+  const at = (minute: number): number => (M0 + minute) * MIN;
+  const detail: MinuteDetail[] = Array.from({ length: 10 }, (_, i) => ({ minute: M0 + i, kinds: { editing: i + 1 }, agents: 0 }));
+  const charted = agent({
+    startedAt: at(-60),
+    timeline: { working: [[M0, M0 + 9]], waiting: [], detail },
+    taskList: [
+      task('1', { subject: 'Setup · Install deps', state: 'running', startedAt: at(0) }),
+      task('2', { subject: 'Write docs', state: 'review', startedAt: at(5) }),
+      task('3', { subject: 'Setup · Lint', state: 'pending' }),
+    ],
+  });
+  const message = page({ session: charted, nowMs: at(9) + 10_000 });
+
+  test('a started task with detail gets a chart with an ISO from and no to; a pending task has none', () => {
+    const [first, second, third] = taskDocs(charted, message.nowMs, false, false);
+    expect(first?.activity).toEqual({ bars: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1], barMinutes: 1, from: new Date(at(0)).toISOString() });
+    expect(second?.activity?.from).toBe(new Date(at(5)).toISOString());
+    expect(second?.activity).not.toHaveProperty('to');
+    expect(third).not.toHaveProperty('activity');
+  });
+
+  test('an ended task chart has a to', () => {
+    const ended = agent({ ...charted, taskList: [task('1', { state: 'done', startedAt: at(0), endedAt: at(4) })] });
+    expect(taskDocs(ended, message.nowMs, false, false)[0]?.activity?.to).toBe(new Date(at(4)).toISOString());
+  });
+
+  test('meta carries the session chart and one group chart per charted group, named like the task documents', () => {
+    const meta = metaDoc(message);
+    expect(meta.activity?.barMinutes).toBe(2);
+    expect(meta.activity?.bars.at(-1)).toBe(1);
+    expect(meta.groups?.map((g) => g.name)).toEqual(['Setup', 'Tasks']);
+    const names = new Set(taskDocs(charted, message.nowMs, false, false).map((t) => t.group));
+    for (const g of meta.groups ?? []) expect(names.has(g.name)).toBe(true);
+    expect(meta.groups?.[1]?.activity?.from).toBe(new Date(at(5)).toISOString());
+  });
+
+  test('a session without a timeline has no charts: no activity key, groups carry only times', () => {
+    const meta = metaDoc(page({ session: agent({ taskList: [task('1', { state: 'running', startedAt: NOW })] }) }));
+    expect(meta).not.toHaveProperty('activity');
+    expect(meta.groups).toEqual([{ name: 'Tasks', startedAt: new Date(NOW).toISOString() }]);
+    expect(metaDoc(page({ session: agent({ taskList: [task('1')] }) }))).not.toHaveProperty('groups');
+  });
+
+  test('a task row chart over 6 hours keeps its newest CHART.rowBars bars; its from (the tooltip start) is the first bar kept', () => {
+    const ends: MinuteDetail[] = [{ minute: M0, kinds: { editing: 9 }, agents: 0 }, { minute: M0 + 479, kinds: { editing: 2 }, agents: 0 }];
+    const s = agent({ startedAt: at(-60), timeline: { working: [[M0, M0 + 479]], waiting: [], detail: ends }, taskList: [task('1', { state: 'running', startedAt: at(0) })] });
+    const doc = taskDocs(s, at(479) + 10_000, false, false)[0];
+    expect(doc?.activity?.bars).toHaveLength(CHART.rowBars);
+    expect(doc?.activity?.barMinutes).toBe(30);
+    expect(doc?.activity?.from).toBe(new Date(at(480 - CHART.rowBars * 30)).toISOString());
+    expect(doc?.startedAt).toBe(new Date(at(0)).toISOString());
+  });
+
+  test('a task row chart up to 6 hours fits the whole task span in CHART.rowBars bars; its group chart keeps CHART.taskBars', () => {
+    const long: MinuteDetail[] = Array.from({ length: 30 }, (_, i) => ({ minute: M0 + i, kinds: { editing: 2 }, agents: 0 }));
+    const s = agent({ startedAt: at(-60), timeline: { working: [[M0, M0 + 29]], waiting: [], detail: long }, taskList: [task('1', { state: 'running', startedAt: at(0) })] });
+    const nowMs = at(29) + 10_000;
+    const doc = taskDocs(s, nowMs, false, false)[0]?.activity;
+    expect(doc?.bars.length).toBeLessThanOrEqual(CHART.rowBars);
+    expect(doc?.barMinutes).toBe(5);
+    expect(doc?.from).toBe(new Date(at(0)).toISOString());
+    expect(metaDoc(page({ session: s, nowMs })).groups?.[0]?.activity?.barMinutes).toBe(2);
+  });
+
+  test('two messages in the same minute with no new work give equal documents', () => {
+    const later = page({ session: charted, nowMs: at(9) + 50_000 });
+    expect(metaDoc(later)).toEqual(metaDoc(message));
+    expect(taskDocs(charted, later.nowMs, false, false)).toEqual(taskDocs(charted, message.nowMs, false, false));
+  });
+});
+
+describe('times', () => {
+  const at = (h: number, m: number): number => Date.UTC(2026, 11, 16, h, m);
+  const iso = (ms: number): string => new Date(ms).toISOString();
+  const minuteOf = (ms: number): number => Math.floor(ms / 60_000);
+  const work: MinuteDetail[] = [{ minute: minuteOf(at(11, 28)), kinds: { editing: 2 }, agents: 0 }];
+  const timed = (taskList: SessionTask[], detail: MinuteDetail[] = work) =>
+    agent({ startedAt: at(11, 0), timeline: { working: [], waiting: [], detail }, taskList });
+
+  test('a running task has startedAt and no endedAt; a done task has both; a pending task has neither', () => {
+    const docs = taskDocs(timed([
+      task('1', { state: 'running', startedAt: at(11, 27) }),
+      task('2', { state: 'done', startedAt: at(11, 27), endedAt: at(11, 40) }),
+      task('3'),
+    ]), at(11, 45), false, false);
+    expect(docs[0]?.startedAt).toBe(iso(at(11, 27)));
+    expect(docs[0]).not.toHaveProperty('endedAt');
+    expect(docs[1]).toMatchObject({ startedAt: iso(at(11, 27)), endedAt: iso(at(11, 40)) });
+    expect(docs[2]).not.toHaveProperty('startedAt');
+    expect(docs[2]).not.toHaveProperty('endedAt');
+  });
+
+  test('a group runs from its earliest task start to its latest task end', () => {
+    const meta = metaDoc(page({ session: timed([
+      task('1', { subject: 'G · a', state: 'done', startedAt: at(11, 27), endedAt: at(11, 40) }),
+      task('2', { subject: 'G · b', state: 'done', startedAt: at(11, 30), endedAt: at(11, 35) }),
+    ]), nowMs: at(11, 45) }));
+    expect(meta.groups).toEqual([expect.objectContaining({ name: 'G', startedAt: iso(at(11, 27)), endedAt: iso(at(11, 40)) })]);
+  });
+
+  test('a group with an open task has no endedAt', () => {
+    const meta = metaDoc(page({ session: timed([
+      task('1', { subject: 'G · a', state: 'done', startedAt: at(11, 27), endedAt: at(11, 40) }),
+      task('2', { subject: 'G · b', state: 'running', startedAt: at(11, 30) }),
+    ]), nowMs: at(11, 45) }));
+    expect(meta.groups?.[0]?.startedAt).toBe(iso(at(11, 27)));
+    expect(meta.groups?.[0]).not.toHaveProperty('endedAt');
+  });
+
+  test('an open task in an ended session (process gone) ends at the session end: the task, its chart and its group', () => {
+    const session = { ...timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]), endedAt: at(11, 40) };
+    const [doc] = taskDocs(session, at(12, 30), false, false);
+    expect(doc?.endedAt).toBe(iso(at(11, 40)));
+    expect(doc?.activity?.to).toBe(iso(at(11, 40)));
+    const meta = metaDoc(page({ session, nowMs: at(12, 30), live: false }));
+    expect(meta.groups?.[0]).toMatchObject({ startedAt: iso(at(11, 27)), endedAt: iso(at(11, 40)) });
+  });
+
+  test('an open task in an idle session (turn ended, process alive) has no end: the task, its chart and its group read now', () => {
+    const session = { ...timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]), endedAt: at(11, 40) };
+    const [doc] = taskDocs(session, at(12, 30), true, false);
+    expect(doc?.endedAt).toBeUndefined();
+    expect(doc?.activity?.to).toBeUndefined();
+    const meta = metaDoc(page({ session, nowMs: at(12, 30), live: true }));
+    expect(meta.groups?.[0]).toEqual(expect.objectContaining({ startedAt: iso(at(11, 27)) }));
+    expect(meta.groups?.[0]?.endedAt).toBeUndefined();
+  });
+
+  test('a closed session (SessionEnd) ends its open tasks even while its process lives', () => {
+    const session = { ...timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]), endedAt: at(11, 40), closedAt: at(11, 41) };
+    expect(taskDocs(session, at(12, 30), true, false)[0]?.endedAt).toBe(iso(at(11, 40)));
+  });
+
+  test('a group of pending tasks has no entry; a started group without work has times and no chart', () => {
+    const meta = metaDoc(page({ session: timed([
+      task('1', { subject: 'Waiting · a' }),
+      task('2', { subject: 'Quiet · b', state: 'running', startedAt: at(11, 27) }),
+    ], []), nowMs: at(11, 45) }));
+    expect(meta.groups).toEqual([{ name: 'Quiet', startedAt: iso(at(11, 27)) }]);
+  });
+
+  test('two messages in the same minute give equal documents', () => {
+    const session = timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]);
+    expect(metaDoc(page({ session, nowMs: at(11, 45) + 50_000 }))).toEqual(metaDoc(page({ session, nowMs: at(11, 45) + 1_000 })));
+    expect(taskDocs(session, at(11, 45) + 50_000, false, false)).toEqual(taskDocs(session, at(11, 45) + 1_000, false, false));
+  });
+});
+
+describe('askDoc', () => {
+  test('no ask and no question: closed', () => {
+    expect(askDoc(page())).toEqual({ open: false });
+    expect(askDoc(page({ session: null }))).toEqual({ open: false });
+  });
+
+  test('a choice ask: options, no reply box', () => {
+    expect(askDoc(page({ ask: ask(choice) }))).toEqual({ open: true, question: 'Which DB?', detail: 'Pick one', options: [{ label: 'A' }, { label: 'B' }], reply: false });
+  });
+
+  test('an approval ask: Approve and Reject, a reason box, the link', () => {
+    expect(askDoc(page({ ask: ask(approval) }))).toEqual({
+      open: true, question: 'Ship it?', options: [{ label: 'Approve' }, { label: 'Reject' }], replyLabel: 'Or reject with a reason', link: 'https://example.com/pr/1',
+    });
+  });
+
+  test('an approval ask with no link has none', () => {
+    expect(askDoc(page({ ask: ask({ kind: 'approval', question: 'Ship it?' }) }))).not.toHaveProperty('link');
+  });
+
+  test('a text ask: no options', () => {
+    expect(askDoc(page({ ask: ask(text) }))).toEqual({ open: true, question: 'Name?' });
+  });
+
+  test('a waiting question with no ask: read-only, answered in the chat', () => {
+    expect(askDoc(page({ session: agent({ question: 'Allow Bash?' }) }))).toEqual({ open: true, question: 'Allow Bash?', answerOn: 'chat' });
+  });
+
+  test('an open ask wins over the waiting question', () => {
+    expect(askDoc(page({ session: agent({ question: 'Allow Bash?' }), ask: ask(text) }))).toEqual({ open: true, question: 'Name?' });
+  });
+});
+
+describe('metaDoc', () => {
+  test('title is the session name; subtitle is repo, place and state', () => {
+    expect(metaDoc(page())).toEqual({ title: 'Fix login', subtitle: 'api · main · Running' });
+  });
+
+  test('the state label follows deriveState', () => {
+    expect(metaDoc(page({ session: agent({ question: 'Allow?' }) })).subtitle).toBe('api · main · Needs you');
+    expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: true })).subtitle).toBe('api · main · Idle · waiting for your prompt');
+    expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: false })).subtitle).toBe('api · main · Shipped');
+  });
+
+  test('summary is the session task; none when empty', () => {
+    expect(metaDoc(page({ session: agent({ task: 'Fix the login flow.' }) }))).toEqual({ title: 'Fix login', subtitle: 'api · main · Running', summary: 'Fix the login flow.' });
+    expect(metaDoc(page({ session: agent({ task: '' }) }))).not.toHaveProperty('summary');
+  });
+
+  test('no session: no title, a subtitle that says so', () => {
+    expect(metaDoc(page({ session: null }))).toEqual({ title: '', subtitle: 'This session is no longer tracked.' });
+  });
+
+  test('the same session at a later nowMs gives the same document', () => {
+    expect(metaDoc(page({ nowMs: NOW + 5_000 }))).toEqual(metaDoc(page()));
+  });
+});
+
+describe('answerFor', () => {
+  test('choice: one of the options', () => {
+    expect(answerFor(choice, 'B')).toEqual({ kind: 'choice', choice: 'B' });
+    expect(answerFor(choice, 'C')).toBeNull();
+  });
+
+  test('choice: a trimmed label still finds its option', () => {
+    expect(answerFor({ kind: 'choice', question: 'Q', options: [' A ', 'B'] }, 'A')).toEqual({ kind: 'choice', choice: ' A ' });
+  });
+
+  test('approval: Approve, Reject, or a reason', () => {
+    expect(answerFor(approval, 'Approve')).toEqual({ kind: 'approval', decision: 'approve' });
+    expect(answerFor(approval, 'Reject')).toEqual({ kind: 'approval', decision: 'reject', reason: '' });
+    expect(answerFor(approval, 'too risky')).toEqual({ kind: 'approval', decision: 'reject', reason: 'too risky' });
+  });
+
+  test('text: the text', () => {
+    expect(answerFor(text, 'Ada')).toEqual({ kind: 'text', text: 'Ada' });
+  });
+
+  test('empty or too long text gives null', () => {
+    for (const spec of [choice, approval, text]) {
+      expect(answerFor(spec, '')).toBeNull();
+      expect(answerFor(spec, '   ')).toBeNull();
+      expect(answerFor(spec, 'x'.repeat(ANSWER_MAX + 1))).toBeNull();
+    }
+    expect(answerFor(text, 'x'.repeat(ANSWER_MAX))).toEqual({ kind: 'text', text: 'x'.repeat(ANSWER_MAX) });
+  });
+});

@@ -1,4 +1,5 @@
 import { isRecord, str, type JsonRecord } from './guards.js';
+import { PROMPT_MAX } from './prompt-excerpt.js';
 import type { TaskChange } from './task-list.js';
 
 /** Scalar fields of a tool's input. Nested values are dropped: only short summaries are kept. */
@@ -20,7 +21,7 @@ interface ToolBase extends Base {
 /** Claude Code hook input, typed. Field names follow https://code.claude.com/docs/en/hooks.md. */
 export type HookEvent =
   | (Base & { readonly event: 'SessionStart'; readonly source?: string; readonly sessionTitle?: string })
-  | (Base & { readonly event: 'UserPromptSubmit'; readonly sessionTitle?: string })
+  | (Base & { readonly event: 'UserPromptSubmit'; readonly sessionTitle?: string; readonly prompt?: string })
   | (ToolBase & { readonly event: 'PreToolUse' })
   | (ToolBase & { readonly event: 'PostToolUse'; readonly taskChange?: TaskChange })
   | (ToolBase & { readonly event: 'PostToolUseFailure'; readonly error?: string })
@@ -113,7 +114,7 @@ export function parseHookEvent(input: unknown): HookEvent | null {
     case 'SessionStart':
       return ({ event, ...base, ...opt('source', str(input, 'source')), ...opt('sessionTitle', str(input, 'session_title')) });
     case 'UserPromptSubmit':
-      return ({ event, ...base, ...opt('sessionTitle', str(input, 'session_title')) });
+      return ({ event, ...base, ...opt('sessionTitle', str(input, 'session_title')), ...opt('prompt', str(input, 'prompt')?.slice(0, PROMPT_MAX)) });
     case 'PreToolUse':
     case 'PermissionRequest':
       return { event, ...tool() };

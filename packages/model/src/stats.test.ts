@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { EMPTY_HERD, type HerdState } from './herd.js';
+import { PALETTE } from './design-tokens.js';
 import { badgeMarkdown, badgeStats, dayKey, streak, type DayStats } from './stats.js';
 
 const day = (shipped: number, failed = 0): DayStats => ({ shipped, failed, agentMs: 0 });
@@ -83,9 +84,9 @@ describe('herd today', () => {
 
 describe('badgeMarkdown', () => {
   test('with a success rate', () => {
-    expect(badgeMarkdown({ shipped: 12, successPercent: 92, streak: 4, agentMs: 0 })).toBe('![agents](https://img.shields.io/badge/agents-12%20shipped%20%C2%B7%2092%25-d97757)');
+    expect(badgeMarkdown({ shipped: 12, successPercent: 92, streak: 4, agentMs: 0 })).toBe(`![agents](https://img.shields.io/badge/agents-12%20shipped%20%C2%B7%2092%25-${PALETTE.dark.ok.slice(1)})`);
   });
   test('without one', () => {
-    expect(badgeMarkdown({ shipped: 0, successPercent: null, streak: 0, agentMs: 0 })).toBe('![agents](https://img.shields.io/badge/agents-0%20shipped-d97757)');
+    expect(badgeMarkdown({ shipped: 0, successPercent: null, streak: 0, agentMs: 0 })).toBe(`![agents](https://img.shields.io/badge/agents-0%20shipped-${PALETTE.dark.ok.slice(1)})`);
   });
 });

@@ -25,7 +25,7 @@ export function toolKind(toolName: string): ToolKind {
 
 const UPKEEP_TOOLS: ReadonlySet<string> = new Set(['ArtifactData', 'TaskCreate', 'TaskUpdate', 'TodoWrite']);
 const UPKEEP_PREFIX = 'mcp__claude-artifacts__db_';
-const UPKEEP_SCRIPT = /\/herd\/\S*\/(?:ask|task-state|monitor-link|report|session-note)\.mjs/;
+const UPKEEP_SCRIPT = /\/herd\/\S*\/(?:ask|task-state|monitor-link|report|session-note|tasks)\.mjs/;
 
 /** Monitor upkeep: calls that keep the Herd page current. They are not work and never mark a minute. */
 export function isUpkeep(toolName: string, toolInput: ToolInput): boolean {

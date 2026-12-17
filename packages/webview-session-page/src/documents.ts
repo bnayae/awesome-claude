@@ -1,0 +1,191 @@
+// Pure mapping from a Herd page message to the documents the claude.ai task page template reads.
+import {
+  AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, CHART, deriveState, groupActivity, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd, taskWaits,
+  type ActivityLevels, type Agent, type AskAnswer, type AskSpec, type PageServerMessage, type SessionTask, type TaskState,
+} from '@herd/model';
+
+/** A bar chart of tool calls: one level (0 to 1) per bar, oldest first, over the span `from` to `to` (ISO). No `to`: the span ends now. */
+export interface ActivityDoc {
+  readonly bars: readonly number[];
+  readonly barMinutes: number;
+  readonly from: string;
+  readonly to?: string;
+}
+
+/** One row of `tasks/<id>`. */
+export interface TaskDoc {
+  readonly id: string;
+  readonly title: string;
+  readonly group: string;
+  readonly status: TaskState;
+  readonly note: string;
+  readonly order: number;
+  readonly updatedAt: string;
+  /** At most `CHART.rowBars` bars. None for a task that never started or a span without work. */
+  readonly activity?: ActivityDoc;
+  /** ISO time the task started. None for a task that never started. */
+  readonly startedAt?: string;
+  /** ISO time a started task ended. None while it is open. */
+  readonly endedAt?: string;
+  /** The task waits for you (`taskWaits`): the page puts `GLYPH.waitMark` on its state icon. None when it does not wait. */
+  readonly waiting?: true;
+}
+
+/** One `meta/page.groups[]` entry: a group with a started task. */
+export interface GroupDoc {
+  /** The `group` of the group's task documents. */
+  readonly name: string;
+  readonly activity?: ActivityDoc;
+  /** ISO time of the earliest task start in the group. */
+  readonly startedAt?: string;
+  /** ISO time of the latest task end, only when every started task in the group has ended. */
+  readonly endedAt?: string;
+}
+
+export interface AskOption {
+  readonly label: string;
+}
+
+/** `asks/current`. The optional fields are the ones the template reads; an absent field keeps the template's default. */
+export type AskDoc =
+  | { readonly open: false }
+  | {
+      readonly open: true;
+      readonly question: string;
+      readonly detail?: string;
+      readonly options?: readonly AskOption[];
+      /** `false` hides the reply box. */
+      readonly reply?: false;
+      readonly replyLabel?: string;
+      readonly link?: string;
+      /** `chat`: the card is read-only; the question is answered in the Claude chat. */
+      readonly answerOn?: 'chat';
+    };
+
+/** `meta/page`. */
+export interface MetaDoc {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly summary?: string;
+  /** The session's chart: the whole session, at most 60 bars. */
+  readonly activity?: ActivityDoc;
+  /** One entry per group that has a started task or a chart. */
+  readonly groups?: readonly GroupDoc[];
+}
+
+
+const DEFAULT_GROUP = 'Tasks';
+const APPROVE = 'Approve';
+const REJECT = 'Reject';
+const REJECT_LABEL = 'Or reject with a reason';
+
+function activityDoc(levels: ActivityLevels | undefined): { activity: ActivityDoc } | Record<string, never> {
+  if (levels === undefined) return {};
+  const { bars, barMinutes, fromMs, toMs } = levels;
+  return { activity: { bars, barMinutes, from: new Date(fromMs).toISOString(), ...(toMs === undefined ? {} : { to: new Date(toMs).toISOString() }) } };
+}
+
+const groupOf = (t: SessionTask): string => splitSubject(t.subject ?? `Task ${t.id}`).group ?? DEFAULT_GROUP;
+
+/**
+ * The task rows. Charts change at most once a minute: they depend on `nowMs` only through its minute. `live` is the
+ * page message's: an open task of an idle session (turn ended, process alive) has no end. A row's chart has at most
+ * `CHART.rowBars` bars, for the page's Activity column: up to 6 hours of the task fit, a longer task keeps its newest bars. `sessionWaiting`: the session has an open question
+ * or ask (the page's ask card is open, `askDoc(message).open`); a task then waits as `taskWaits` says.
+ */
+export function taskDocs(session: Agent | null, nowMs: number, live: boolean, sessionWaiting: boolean): TaskDoc[] {
+  if (session === null) return [];
+  return (session.taskList ?? []).map((t, order) => {
+    const { title } = splitSubject(t.subject ?? `Task ${t.id}`);
+    return {
+      id: t.id, title, group: groupOf(t), status: t.state, note: t.note ?? '', order, updatedAt: new Date(t.since).toISOString(),
+      ...activityDoc(taskActivity(t, session, nowMs, live, CHART.rowBars)),
+      ...taskTimes(t, sessionEnd(session, live)),
+      ...(taskWaits(t.state, sessionWaiting) ? { waiting: true as const } : {}),
+    };
+  });
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+/** A started task's start, and its end once it ended (or the session really ended). Nothing for a task that never started. */
+function taskTimes(t: SessionTask, sessionEndedAt: number | undefined): { startedAt?: string; endedAt?: string } {
+  if (t.startedAt === undefined) return {};
+  const end = taskEnd(t, sessionEndedAt);
+  return { startedAt: iso(t.startedAt), ...(end === undefined ? {} : { endedAt: iso(end) }) };
+}
+
+/** The earliest start of the started tasks, and their latest end once every one of them ended (or the session really ended). */
+function groupTimes(tasks: readonly SessionTask[], sessionEndedAt: number | undefined): { startedAt?: string; endedAt?: string } {
+  const started = tasks.flatMap((t) => (t.startedAt === undefined ? [] : [{ start: t.startedAt, end: taskEnd(t, sessionEndedAt) }]));
+  if (started.length === 0) return {};
+  const ends = started.flatMap(({ end }) => (end === undefined ? [] : [end]));
+  return {
+    startedAt: iso(Math.min(...started.map(({ start }) => start))),
+    ...(ends.length === started.length ? { endedAt: iso(Math.max(...ends)) } : {}),
+  };
+}
+
+/** One entry per group, in order of first appearance, for the groups with a started task or a chart. */
+function groupDocs(session: Agent, nowMs: number, live: boolean): GroupDoc[] {
+  const byName = new Map<string, SessionTask[]>();
+  for (const t of session.taskList ?? []) byName.set(groupOf(t), [...(byName.get(groupOf(t)) ?? []), t]);
+  return [...byName].flatMap(([name, tasks]) => {
+    const chart = activityDoc(groupActivity(tasks, session, nowMs, live));
+    const times = groupTimes(tasks, sessionEnd(session, live));
+    return 'activity' in chart || times.startedAt !== undefined ? [{ name, ...chart, ...times }] : [];
+  });
+}
+
+/** The open Herd ask, else the session's waiting question (read-only), else closed. */
+export function askDoc(message: PageServerMessage): AskDoc {
+  const ask = message.ask;
+  if (ask === null) {
+    const question = message.session?.question;
+    return question === undefined ? { open: false } : { open: true, question, answerOn: 'chat' };
+  }
+  const spec = ask.spec;
+  const base = { open: true as const, question: spec.question, ...(spec.detail === undefined ? {} : { detail: spec.detail }) };
+  switch (spec.kind) {
+    case 'choice':
+      return { ...base, options: spec.options.map((label) => ({ label })), reply: false };
+    case 'approval':
+      return { ...base, options: [{ label: APPROVE }, { label: REJECT }], replyLabel: REJECT_LABEL, ...(spec.link === undefined ? {} : { link: spec.link }) };
+    case 'text':
+      return base;
+  }
+}
+
+/** Title, `repo · place · state`, the summary of the current work, and the charts. Depends on `nowMs` only through the state label and its minute. */
+export function metaDoc(message: PageServerMessage): MetaDoc {
+  const session = message.session;
+  if (session === null) return { title: '', subtitle: 'This session is no longer tracked.' };
+  const state = deriveState(session, message.nowMs, undefined, message.live);
+  const note = state === 'idle' ? ` · ${AGENT_STATE_PAGE_NOTE.idle}` : '';
+  const subtitle = `${session.repo.name} · ${session.place.name} · ${AGENT_STATE_LABEL[state]}${note}`;
+  const groups = groupDocs(session, message.nowMs, message.live);
+  return {
+    title: session.name,
+    subtitle,
+    ...(session.task === undefined || session.task === '' ? {} : { summary: session.task }),
+    ...activityDoc(sessionActivity(session, message.nowMs)),
+    ...(groups.length === 0 ? {} : { groups }),
+  };
+}
+
+/** The answer a text from the page gives to `spec`, or null when it does not answer it. */
+export function answerFor(spec: AskSpec, text: string): AskAnswer | null {
+  if (text.trim() === '' || text.length > ANSWER_MAX) return null;
+  switch (spec.kind) {
+    case 'choice': {
+      // The template trims a label before it sends it.
+      const choice = spec.options.find((o) => o === text || o.trim() === text.trim());
+      return choice === undefined ? null : { kind: 'choice', choice };
+    }
+    case 'approval':
+      if (text === APPROVE) return { kind: 'approval', decision: 'approve' };
+      return { kind: 'approval', decision: 'reject', reason: text === REJECT ? '' : text };
+    case 'text':
+      return { kind: 'text', text };
+  }
+}

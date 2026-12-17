@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { deriveState, type Agent } from './index.js';
+import { deriveState, sessionEnd, sessionWaits, type Agent } from './index.js';
 
 function agent(overrides: Partial<Agent>): Agent {
   return {
@@ -77,5 +77,29 @@ describe('deriveState', () => {
     expect(
       deriveState(agent({ lastStepAt: now - 5_000 }), now, { quietAfterMs: 5_000, nearDoneRatio: 0.75 }),
     ).toBe('quiet');
+  });
+});
+
+describe('sessionEnd', () => {
+  test('a running session has no end', () => {
+    expect(sessionEnd(agent({}), true)).toBeUndefined();
+  });
+
+  test('an idle session (turn ended, process alive, not closed) has no end: it waits for the next prompt', () => {
+    expect(sessionEnd(agent({ endedAt: 500 }), true)).toBeUndefined();
+  });
+
+  test('a session ends at its end once its process is gone, it is closed (SessionEnd), or it failed', () => {
+    expect(sessionEnd(agent({ endedAt: 500 }), false)).toBe(500);
+    expect(sessionEnd(agent({ endedAt: 500, closedAt: 600 }), true)).toBe(500);
+    expect(sessionEnd(agent({ endedAt: 500, failReason: 'tsc' }), true)).toBe(500);
+  });
+});
+
+describe('sessionWaits', () => {
+  test('an open question or a Herd ask makes the session wait for you; neither does not', () => {
+    expect(sessionWaits(agent({ question: 'Which font?' }))).toBe(true);
+    expect(sessionWaits(agent({ ask: { id: 'k1', spec: { kind: 'text', question: 'Name?' }, openedAt: 0 } }))).toBe(true);
+    expect(sessionWaits(agent({}))).toBe(false);
   });
 });

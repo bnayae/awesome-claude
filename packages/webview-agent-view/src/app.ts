@@ -1,9 +1,15 @@
-import { type Agent, ageTone, avatarFor, claudePageRow, badgeMarkdown, buildView, DEFAULT_STATE_SETTINGS, formatAge, formatElapsed, isMonitorUrl, sessionSummary, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, headLineNow, isMonitorUrl, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
 import { chipLabel, readyCount, setupCard, setupVisible } from './setup-card.js';
 import { DEFAULT_UI, NO_EXTRAS, parseHostMessage, type Extras, type KeyAction, type SetupState, type UiState, type ViewMessage } from './messages.js';
+
+/** A session's activity chart and its marks (amber wait mark, subagent dots), one per bar. */
+interface SessionChart {
+  readonly chart: ActivityLevels;
+  readonly marks: readonly BarMarks[];
+}
 
 interface Permission {
   readonly requestId: string;
@@ -12,16 +18,11 @@ interface Permission {
   readonly detail: string;
 }
 
-const STATE_TITLE: Readonly<Record<RibbonModel['state'], string>> = {
-  running: 'Running',
-  near: 'Near done: 75%+ of its tasks',
-  'needs-you': 'Needs you: Claude waits for your answer',
-  quiet: 'Quiet: no step for a while',
-  idle: 'Idle: turn ended, waiting for your prompt',
-  shipped: 'Shipped: finished successfully',
-  failed: 'Failed: error, or stopped by you',
-};
-const STATE_GLYPH: Readonly<Record<RibbonModel['state'], string>> = { running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', idle: '⏸', shipped: '✓', failed: '✕' };
+/** The state icon's tooltip: the token label, then what it means (`Idle: turn ended, waiting for your prompt`). */
+function stateTitle(state: RibbonModel['state']): string {
+  const hint: string | undefined = state === 'running' ? undefined : AGENT_STATE_HINT[state];
+  return hint === undefined ? AGENT_STATE_LABEL[state] : `${AGENT_STATE_LABEL[state]}: ${hint}`;
+}
 
 /** Actions the row draws itself (📌, Open ▾): the menu lists the other actions (Stop, add-ons) after a separator. */
 const ROW_ACTIONS: ReadonlySet<string> = new Set(['herd.pin', 'herd.openChat']);
@@ -432,7 +433,7 @@ export class AgentView extends LitElement {
   /** An archived row keeps the state it was in (dimmed), so the list still says how each one ended. */
   private archivedRow(r: RibbonModel): TemplateResult {
     const entry = this.archived[r.agent.sessionId];
-    const when = entry === undefined ? '' : `${ARCHIVE.past} ${formatAge(this.nowMs - entry.at)} ago`;
+    const when = entry === undefined ? '' : `${ARCHIVE.past} ${formatAgo(this.nowMs - entry.at)}`;
     return html`<div class="rib cl" data-id=${r.agent.id}>
       <div class="l1">
         ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
@@ -482,7 +483,7 @@ export class AgentView extends LitElement {
       t !== undefined && t.total > 0 && (r.state === 'running' || r.state === 'near' || r.state === 'quiet')
         ? svg`<svg class="ring" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" class="rt"/><circle cx="10" cy="10" r="8" class="rf" stroke-dasharray="${((t.done / t.total) * 50.3).toFixed(1)} 50.3"/></svg>`
         : nothing;
-    return html`<span class="ico st-${r.state}" title=${STATE_TITLE[r.state]}>${ring}<span class="g">${STATE_GLYPH[r.state]}</span></span>`;
+    return html`<span class="ico st-${r.state}" title=${stateTitle(r.state)}>${ring}<span class="g">${AGENT_STATE_GLYPH[r.state]}</span></span>`;
   }
 
   /** Every icon says what it is on hover: the repository for a letter, the agent type for an emoji. */
@@ -495,18 +496,24 @@ export class AgentView extends LitElement {
     const open = this.ui.expanded.includes(id) || r.pinned;
     const summary = this.summaryOf(r);
     const needsYou = (r.agent.question !== undefined || r.agent.ask !== undefined);
-    // A session with no tasks stays one line (spec anti-goal): its mini chart moves onto the head line.
+    // The summary line is the owner's exception to the one-line card (2026-12-16). A session with no tasks has no sub line.
     const hasTasks = summary !== null && summary.total > 0;
+    // One chart of the whole session (as on the task page): the head line shows its newest bars, the open card all of them.
+    const chart = sessionActivity(r.agent, this.nowMs);
+    const session: SessionChart | undefined = chart === undefined ? undefined : { chart, marks: sessionMarks(r.agent, chart, this.nowMs) };
+    // The head line has one duration, the elapsed time: the quiet age (seconds resolution) gives its place to the chart (owner, 2026-12-16).
+    const now = headLineNow(r);
     return html`<div class="rib s-${r.state} hcard ${this.focusId === id ? 'focus' : ''}" data-id=${id}>
       <div class="l1" @click=${() => { this.focusId = id; this.setUi({ ...this.ui, expanded: this.toggle(this.ui.expanded, id) }); }}>
         ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
         ${r.pinned ? html`<span class="pinm" title="Pinned: stays open">📌</span>` : nothing}
-        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${r.now}>${r.now}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}${summary !== null && !hasTasks ? activityChart(summary, 'mini') : nothing}<span class="el">${r.elapsed}</span>
+        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${now}>${now}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}${session === undefined ? nothing : activityChart(session.chart, 'mini', { nowMs: this.nowMs, marks: session.marks })}<span class="el">${r.elapsed}</span>
         ${this.rowActions(r)}
       </div>
+      ${r.agent.kind === 'session' && r.agent.task !== undefined ? html`<div class="task" title=${r.agent.task}>${r.agent.task}</div>` : nothing}
       ${hasTasks ? html`${this.subLine(r, summary)}${this.oneLine(summary)}` : nothing}
       ${this.menuId === id ? this.menu(r) : nothing}
-      ${r.state === 'needs-you' && !open ? html`<div class="acts">${this.answerButtons(r)}</div>` : nothing} ${open ? this.details(r, summary) : nothing}
+      ${r.state === 'needs-you' && !open ? html`<div class="acts">${this.answerButtons(r)}</div>` : nothing} ${open ? this.details(r, summary, session) : nothing}
     </div>`;
   }
 
@@ -524,9 +531,9 @@ export class AgentView extends LitElement {
     </div>`;
   }
 
-  /** State bar, `done/total` and the mini activity chart. Only for a session with tasks. */
+  /** State bar and `done/total`. Only for a session with tasks. The activity chart is on the head line. */
   private oneLine(s: SessionSummary): TemplateResult {
-    return html`<div class="ol">${stateBar(s.counts, s.total)}<span class="dt">${s.done}/${s.total}</span>${activityChart(s, 'mini')}</div>`;
+    return html`<div class="ol">${stateBar(s.counts, s.total)}<span class="dt">${s.done}/${s.total}</span></div>`;
   }
 
   /** Open ▾, 📌 and Archive: shown on hover and keyboard focus, over the end of the line. */
@@ -572,7 +579,7 @@ export class AgentView extends LitElement {
    * then the last steps and subagents. Actions live on the line (Open ▾). A session shows no tool calls
    * and no steps; its card body (activity, KPIs, tasks) follows the chips instead.
    */
-  private details(r: RibbonModel, summary: SessionSummary | null): TemplateResult {
+  private details(r: RibbonModel, summary: SessionSummary | null, session: SessionChart | undefined): TemplateResult {
     const a = r.agent;
     const t = a.tasks;
     const activity = a.activity.slice(-30);
@@ -580,42 +587,38 @@ export class AgentView extends LitElement {
       a.place.name === '' && this.ui.grouping !== 'flat'
         ? nothing
         : html`<span class="ch" title=${`${a.place.kind === 'worktree' ? 'Worktree' : 'Branch'} ${a.place.name}`}>${this.ui.grouping === 'flat' ? html`<b>${a.repo.name}</b> ` : nothing}${a.place.kind === 'worktree' ? '⎇' : '⑂'} ${a.place.name}</span>`,
-      t === undefined || t.total === 0
+      // A session whose card body shows the state bar needs no second progress look.
+      t === undefined || t.total === 0 || (summary !== null && summary.total > 0)
         ? nothing
         : html`<span class="ch" title=${`Tasks: ${String(t.done)} of ${String(t.total)} done`}><span class="pb"><i ${cssom({ width: `${String(Math.round((t.done / t.total) * 100))}%` })}></i></span>${t.done}/${t.total}</span>`,
       a.errors === 0 ? nothing : html`<span class="ch err" title="Errors">⚠ ${a.errors}</span>`,
       a.tokens === undefined ? nothing : html`<span class="ch" title=${`Tokens${a.model === undefined ? '' : ` · ${a.model}`}`}>◔ ${a.tokens.toLocaleString()}</span>`,
-      activity.some((v) => v > 0)
-        ? html`<span class="spark" title="tool calls per second, last 30 s">${activity.map((v) => html`<i ${cssom({ height: `${String(v > 0 ? 3 + v * 3 : 1)}px` })}></i>`)}</span>`
-        : nothing,
+      // A session's card body has its own activity chart; the per-second sparkline is for the rest.
+      summary === null && activity.some((v) => v > 0) ? this.spark(activity) : nothing,
     ].filter((c) => c !== nothing);
     const subagents = r.subagents;
     if (chips.length === 0 && subagents.length === 0 && summary === null) return html`<div class="det"><span class="dim">Nothing reported yet.</span>${this.claudePage(a)}</div>`;
     return html`<div class="det">
       ${chips.length === 0 ? nothing : html`<div class="chips">${chips}</div>`}
-      ${summary === null ? nothing : this.cardBody(a.sessionId, summary)}
+      ${summary === null ? nothing : this.cardBody(a, summary, session)}
       ${this.claudePage(a)}
       ${subagents.length === 0 ? nothing : html`<div class="subs">${subagents.map((sub) => html`<div class="subr">${this.icon(sub)}${this.avatar(sub.avatar, this.avatarTitle(sub.agent))}<span class="sn">${sub.agent.name}</span><span class="ss">${sub.now}</span><span class="el">${sub.elapsed}</span></div>`)}</div>`}
     </div>`;
   }
 
   /**
-   * The claude.ai page row: the link (checked again here, the host opens it), or that it was asked for
-   * (with Ask again once old), or a button that asks the session to make it on its next turn.
+   * Tool calls per second over the last 30 s, drawn by the chart rules: bars `--bar` wide with a `--gap` gap, a level is
+   * the second's calls over the most in any second, a worked bar is at least `--bar-min` tall, an idle second the idle tick.
    */
+  private spark(activity: readonly number[]): TemplateResult {
+    const most = Math.max(...activity);
+    return html`<span class="spark" title="tool calls per second, last 30 s">${activity.map((v) =>
+      v > 0 ? html`<i ${cssom({ height: `${String(Math.round((v / most) * 100))}%` })}></i>` : html`<i class="idle"></i>`)}</span>`;
+  }
+
+  /** The claude.ai page row: the link once the session has a page (checked again here, the host opens it); else nothing. */
   private claudePage(a: Agent): TemplateResult | typeof nothing {
-    const row = claudePageRow(a, this.nowMs, this.herd?.pids[a.id] !== undefined);
-    const ask = (label: string): TemplateResult => html`<button class="btn" data-act="page-request" ?disabled=${!this.connected} @click=${() => { this.post({ type: 'page-request', agentId: a.id }); }}>${label}</button>`;
-    switch (row.kind) {
-      case 'link':
-        return isMonitorUrl(row.url) ? this.pageLink(a.id, row.url) : nothing;
-      case 'requested':
-        return html`<div class="pgrow"><span class="dim">claude.ai page requested · made on the next turn</span>${row.askAgain ? html` ${ask('Ask again')}` : nothing}</div>`;
-      case 'create':
-        return html`<div class="pgrow">${ask('Create claude.ai page')}</div>`;
-      case 'none':
-        return nothing;
-    }
+    return a.monitorUrl !== undefined && isMonitorUrl(a.monitorUrl) ? this.pageLink(a.id, a.monitorUrl) : nothing;
   }
 
   /**
@@ -674,10 +677,13 @@ export class AgentView extends LitElement {
     this.requestUpdate();
   }
 
-  /** Expanded session card: full activity chart, KPIs, task list. */
-  private cardBody(sessionId: string, s: SessionSummary): TemplateResult {
+  /** Expanded session card: the whole-session activity chart, KPIs, task list. */
+  private cardBody(a: Agent, s: SessionSummary, session: SessionChart | undefined): TemplateResult {
+    const { sessionId } = a;
     const redraw = (): void => { this.requestUpdate(); };
-    return html`${activityChart(s, 'full')}${kpiGrid(s.kpis, this.nowMs)}${s.tasks.length === 0
+    // An idle session (turn ended, process alive) has no end yet: its open tasks run to now.
+    const alive = this.herd?.pids[a.id] !== undefined;
+    return html`${session === undefined ? nothing : activityChart(session.chart, 'full', { nowMs: this.nowMs, marks: session.marks })}${kpiGrid(s.kpis, this.nowMs)}${s.tasks.length === 0
       ? nothing
       : taskList(s, this.nowMs, {
           openTaskId: this.drill?.sessionId === sessionId ? this.drill.taskId : undefined,
@@ -690,7 +696,7 @@ export class AgentView extends LitElement {
             if (!this.doneOpen.delete(sessionId)) this.doneOpen.add(sessionId);
             redraw();
           },
-        })}`;
+        }, (t) => taskActivity(t, a, this.nowMs, alive), sessionEnd(a, alive), sessionWaits(a))}`;
   }
 
   private roll(n: number): TemplateResult {
