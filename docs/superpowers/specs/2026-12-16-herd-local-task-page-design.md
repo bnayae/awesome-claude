@@ -115,13 +115,13 @@ The calls come from the session's `timeline.detail`. It already counts, per minu
 
 | Chart | Where in the documents | Span | Bars |
 |---|---|---|---|
-| task | `tasks/<id>.activity` | the task's start to its end, or to now while it is open | at most 24, the newest; none for a task that never started or a span without work |
+| task | `tasks/<id>.activity` | the task's start to its end, or to now while it is open | at most 12 (`CHART.rowBars`, 1.6.1; it was 24); the bar size grows so the whole span fits; none for a task that never started or a span without work |
 | group | `meta/page.groups[]` = `{name, activity?, startedAt?, endedAt?}` | the earliest task start to the latest task end in the group | at most 24, the newest |
 | session | `meta/page.activity` | the whole session, ending now or at the session's end | at most 60; the bar size grows (1, 2, 5, 10, 15, 30 minutes) so the whole session fits; a session longer than 30 hours keeps its newest 60 bars (*owner's request, 2026-12-16*) |
 
 **Group times** (*owner's request, 2026-12-16*). Each `meta/page.groups[]` entry is `{name, activity?, startedAt?, endedAt?}`. `startedAt` is the ISO time of the earliest task start in the group. `endedAt` is the latest task end, set only when every started task in the group has ended. A group with no started task has no entry. At the right end of the group heading the template shows `HH:MM – HH:MM · <duration>`, or `HH:MM – now · <duration>` while the group is open, with the duration counted to now in whole minutes (`45m`, `1h 05m`). A group that ended on another day than today shows the date too (`Dec 15, 23:10 – Dec 16, 00:40 · 1h 30m`).
 
-**Task times** (*owner's request, 2026-12-16*, as on the old page; *1.6.1: rows no longer show them, the row chart tooltip does*). A started task's document gains `startedAt` and, once it ended, `endedAt` (ISO). Under the task's chart, in small muted tabular numbers, the template shows the start time at the left and the end time at the right, or `now` while the task is open (`11:27` … `11:40`). A time from another day than today shows its date. A task with no start shows no times.
+**Task times** (*owner's request, 2026-12-16*; *changed in 1.6.1, owner decision 2026-12-17*). A started task's document gains `startedAt` and, once it ended, `endedAt` (ISO). The task row shows no start or end time. The row chart's tooltip holds them: the start time, and the end time or `now` while the task is open (`11:27 – 11:40`). A time from another day than today shows its date. A task with no start has no chart and no times. (Until 1.6.1 the times showed under the task's chart.)
 
 Every field is optional. A page without them (every claude.ai page today) shows no chart. A chart changes at most once a minute.
 
