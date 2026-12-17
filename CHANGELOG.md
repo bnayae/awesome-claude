@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Herd 1.7.0 (extension) and Claude plugin 1.7.0
 
 Fixed:
 - The band above the prompt and the `/herd` pane put the ✋ over the right cell in Claude Desktop and VS Code. Each cell is now its own column with its hand right above it. Before, a line of spaces placed the hand, and a space there is narrower than a `■`, so the hand sat several cells to the left (for example over a done cell, when the blocked task was the last one). The terminal is unchanged.
@@ -13,7 +13,9 @@ New:
 - Sidebar: the row's Open ▾ menu starts with **Monitor in browser**, then **Monitor in integrated browser** (the VS Code integrated browser, `workbench.action.browser.open`), then Open chat and the other openers. A VS Code without the integrated browser shows a warning and opens the page in the external browser.
 - Update the extension together with the plugin.
 
-Breaking: none.
+- `PROTOCOL_VERSION` stays 3.
+
+Breaking: none. Additive: `@herd/model` `Agent.taskGuide`, `applyTaskGuide`; the service route `POST /task-guide`; `meta/page.notice`; the view message `open-monitor` takes an optional `where: 'integrated'`.
 
 ## Herd 1.6.1 (extension) and Claude plugin 1.6.1
 
