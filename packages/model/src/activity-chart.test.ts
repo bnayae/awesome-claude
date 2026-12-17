@@ -100,6 +100,23 @@ describe('taskActivity', () => {
     expect(a?.bars[a.bars.length - 1]).toBe(1);
     expect(a?.fromMs).toBe(at(1200 - 24 * 30));
   });
+
+  it('a row chart fits the whole span in CHART.rowBars bars, from the task start', () => {
+    const s = session(calls(0, 29, 2));
+    const row = taskActivity(task(), s, at(29), false, CHART.rowBars);
+    expect(row?.barMinutes).toBe(5);
+    expect(row?.bars).toHaveLength(6);
+    expect(row?.fromMs).toBe(at(0));
+    const long = taskActivity(task(), session(calls(0, 99, 1)), at(99), false, CHART.rowBars);
+    expect(long?.bars.length).toBeLessThanOrEqual(CHART.rowBars);
+    expect(long?.fromMs).toBe(at(0));
+  });
+
+  it('without a bar count a task chart keeps CHART.taskBars, as the sidebar draws it', () => {
+    const s = session(calls(0, 29, 2));
+    expect(taskActivity(task(), s, at(29), false)).toEqual(taskActivity(task(), s, at(29), false, CHART.taskBars));
+    expect(taskActivity(task(), s, at(29), false)?.barMinutes).toBe(2);
+  });
 });
 
 describe('groupActivity', () => {

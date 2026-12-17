@@ -1,4 +1,4 @@
-import { ANSWER_MAX, type AskSpec, type MinuteDetail, type SessionTask } from '@herd/model';
+import { ANSWER_MAX, CHART, type AskSpec, type MinuteDetail, type SessionTask } from '@herd/model';
 import { describe, expect, test } from 'vitest';
 import { answerFor, askDoc, metaDoc, taskDocs } from './documents.js';
 import { agent, NOW, page } from './fixtures.js';
@@ -88,6 +88,17 @@ describe('activity charts', () => {
     expect(meta).not.toHaveProperty('activity');
     expect(meta.groups).toEqual([{ name: 'Tasks', startedAt: new Date(NOW).toISOString() }]);
     expect(metaDoc(page({ session: agent({ taskList: [task('1')] }) }))).not.toHaveProperty('groups');
+  });
+
+  test('a task row chart fits the whole task span in CHART.rowBars bars; its group chart keeps CHART.taskBars', () => {
+    const long: MinuteDetail[] = Array.from({ length: 30 }, (_, i) => ({ minute: M0 + i, kinds: { editing: 2 }, agents: 0 }));
+    const s = agent({ startedAt: at(-60), timeline: { working: [[M0, M0 + 29]], waiting: [], detail: long }, taskList: [task('1', { state: 'running', startedAt: at(0) })] });
+    const nowMs = at(29) + 10_000;
+    const doc = taskDocs(s, nowMs, false)[0]?.activity;
+    expect(doc?.bars.length).toBeLessThanOrEqual(CHART.rowBars);
+    expect(doc?.barMinutes).toBe(5);
+    expect(doc?.from).toBe(new Date(at(0)).toISOString());
+    expect(metaDoc(page({ session: s, nowMs })).groups?.[0]?.activity?.barMinutes).toBe(2);
   });
 
   test('two messages in the same minute with no new work give equal documents', () => {

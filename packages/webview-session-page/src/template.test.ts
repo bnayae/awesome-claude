@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { CHART, CHART_TEXT, chartCssVars, chartLabel, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_TONE, TIME_FIXTURES, type Ask, type MinuteDetail, type PageClientMessage, type SessionTask } from '@herd/model';
+import { CHART, CHART_TEXT, chartCssVars, chartLabel, NOTE_MARK, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, type Ask, type MinuteDetail, type PageClientMessage, type SessionTask } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
@@ -125,12 +125,20 @@ describe('design tokens', () => {
 });
 
 describe('tasks', () => {
-  test('a row shows id, title, pill and group heading; the count reads', () => {
+  test('a row shows #id before the title, the state icon and the group heading; the count reads', () => {
     herd.receive(page({ session: agent({ taskList: [task('1', { subject: 'Setup · Install deps', state: 'running' })] }) }));
     const row = document.querySelector('#groups tbody tr');
-    expect(row?.querySelector('td.id')?.textContent).toBe('1');
-    expect(row?.children[1]?.textContent).toBe('Install deps');
-    expect(row?.querySelector('.pill')?.textContent).toBe('Running');
+    expect(row?.querySelector('td.id')).toBeNull();
+    const what = row?.children[0];
+    expect(what?.querySelector('.tid')?.textContent).toBe('#1');
+    expect(what?.querySelector('.tid')?.nextElementSibling?.classList.contains('ttl')).toBe(true);
+    expect(what?.querySelector('.ttl')?.textContent).toBe('Install deps');
+    const st = row?.querySelector('.st');
+    expect(st?.classList.contains('s-running')).toBe(true);
+    expect(st?.querySelector('.st-icon')?.textContent).toBe(TASK_STATE_GLYPH.running);
+    expect(st?.querySelector('.st-icon')?.getAttribute('aria-hidden')).toBe('true');
+    expect(st?.querySelector('.st-label')?.textContent).toBe('Running');
+    expect(st?.getAttribute('title')).toBe('Running');
     expect(document.querySelector('#groups section h2')?.firstChild?.textContent).toBe('Setup');
     expect(byId('count').textContent).toBe('0 of 1 tasks done');
     expect(byId('liveText').textContent).toBe('Live');
@@ -168,17 +176,106 @@ describe('tasks', () => {
     expect(document.activeElement).toBe(fold());
   });
 
-  test('a failed task shows a Failed pill', () => {
-    herd.receive(page({ session: agent({ taskList: [task('1', { state: 'failed' })] }) }));
-    const pill = document.querySelector('#groups .pill');
-    expect(pill?.textContent).toBe('Failed');
-    expect(pill?.classList.contains('s-failed')).toBe(true);
+  test('each state shows its icon and label from the tokens, in its tone class', () => {
+    herd.receive(page({ session: agent({ taskList: TASK_STATE_ORDER.map((state, i) => task(String(i + 1), { state })) }) }));
+    const cells = [...document.querySelectorAll('#groups tbody .st')];
+    expect(cells.map((c) => c.querySelector('.st-icon')?.textContent)).toEqual(TASK_STATE_ORDER.map((s) => TASK_STATE_GLYPH[s]));
+    expect(cells.map((c) => c.querySelector('.st-label')?.textContent)).toEqual(TASK_STATE_ORDER.map((s) => TASK_STATE_LABEL[s]));
+    expect(cells.map((c) => c.getAttribute('title'))).toEqual(TASK_STATE_ORDER.map((s) => TASK_STATE_LABEL[s]));
+    expect(cells.map((c) => [...c.classList].find((k) => k.startsWith('s-')))).toEqual(TASK_STATE_ORDER.map((s) => `s-${s}`));
+  });
+
+  test('the table heads read What, Note and Activity; the status column has no visible header', () => {
+    herd.receive(page({ session: agent({ taskList: [task('1', { state: 'running' })] }) }));
+    const heads = [...document.querySelectorAll('#groups thead th')];
+    expect(heads).toHaveLength(4);
+    expect(heads[0]?.textContent).toBe('What');
+    expect(heads[1]?.children).toHaveLength(1);
+    expect(heads[1]?.firstElementChild?.classList.contains('sr')).toBe(true);
+    expect(heads[2]?.textContent).toBe('Note');
+    expect(heads[3]?.textContent).toBe('Activity');
+    expect(heads.map((h) => h.textContent)).not.toContain('Task');
+    expect(heads.map((h) => h.textContent)).not.toContain('Updated');
+    expect(document.querySelectorAll('#groups td.when')).toHaveLength(0);
+  });
+
+  test('the legend shows each present state with its icon, its label and its count', () => {
+    herd.receive(page({ session: agent({ taskList: [task('1', { state: 'done' }), task('2', { state: 'done' }), task('3', { state: 'blocked' })] }) }));
+    const items = [...byId('legend').children];
+    expect(items.map((i) => i.querySelector('.st-icon')?.textContent)).toEqual([TASK_STATE_GLYPH.done, TASK_STATE_GLYPH.blocked]);
+    expect(items[0]?.querySelector('.st-icon')?.classList.contains('s-done')).toBe(true);
+    expect(items.map((i) => i.textContent)).toEqual([`${TASK_STATE_GLYPH.done}Done 2`, `${TASK_STATE_GLYPH.blocked}Blocked 1`]);
+  });
+
+  test('a row with a note carries it for the narrow card, is focusable and marks its title; a row without one does not', () => {
+    herd.receive(page({ session: agent({ taskList: [task('1', { state: 'blocked', note: 'Waiting on <b>fonts</b>' }), task('2', { state: 'running' })] }) }));
+    const [withNote, without] = [...document.querySelectorAll('#groups tbody tr')];
+    expect(withNote?.getAttribute('data-note')).toBe('Waiting on <b>fonts</b>');
+    expect(withNote?.getAttribute('tabindex')).toBe('0');
+    expect(withNote?.querySelector('td.note')?.textContent).toBe('Waiting on <b>fonts</b>');
+    expect(withNote?.querySelectorAll('b')).toHaveLength(0);
+    const mark = withNote?.querySelector('.note-mark');
+    expect(mark?.textContent).toBe(NOTE_MARK);
+    expect(mark?.previousElementSibling?.classList.contains('ttl')).toBe(true);
+    expect(without?.hasAttribute('data-note')).toBe(false);
+    expect(without?.hasAttribute('tabindex')).toBe(false);
+    expect(without?.querySelector('.note-mark')).toBeNull();
+  });
+
+  test('a focused row keeps the focus when the page draws again, so its note card stays open', () => {
+    const session = agent({ taskList: [task('1', { state: 'blocked', note: 'Why' }), task('2', { state: 'running' })] });
+    herd.receive(page({ session }));
+    const row = (): HTMLElement | null => document.querySelector('#groups tbody tr[data-note]');
+    row()?.focus();
+    expect(document.activeElement).toBe(row());
+    herd.receive(page({ session: { ...session, task: 'Now this' } }));
+    expect(byId('summary').textContent).toBe('Now this');
+    expect(document.activeElement).toBe(row());
   });
 
   test('a title with markup adds no element', () => {
     herd.receive(page({ session: agent({ taskList: [task('1', { subject: '<img src=x onerror=alert(1)>' })] }) }));
     expect(document.querySelectorAll('img')).toHaveLength(0);
-    expect(document.querySelector('#groups tbody tr')?.children[1]?.textContent).toBe('<img src=x onerror=alert(1)>');
+    expect(document.querySelector('#groups tbody tr .ttl')?.textContent).toBe('<img src=x onerror=alert(1)>');
+  });
+});
+
+describe('narrow windows (600 px or less)', () => {
+  const style = (): string => /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+  /** The body of the one container query for narrow pages. The harness sets the page width, not the window: a media query would not see it. */
+  const narrow = (): string => {
+    const css = style();
+    const from = css.indexOf('@container (max-width: 600px) {');
+    expect(from, 'one narrow container query').toBeGreaterThanOrEqual(0);
+    expect(css.indexOf('@container (max-width: 600px) {', from + 1)).toBe(-1);
+    const end = css.indexOf('\n}\n', from);
+    return css.slice(from, end);
+  };
+  const rule = (body: string, selector: string): string => body.split('\n').find((line) => line.trim().startsWith(`${selector} {`)) ?? '';
+
+  test('the page root is the size container', () => {
+    expect(style().split('\n').find((line) => line.startsWith('html {'))).toContain('container-type: inline-size;');
+  });
+
+  test('the Note column hides and the tables drop their minimum width', () => {
+    expect(style().split('\n').find((line) => line.startsWith('table {'))).toContain('min-width: 560px;');
+    expect(rule(narrow(), 'td.note, th.note')).toContain('display: none;');
+    expect(rule(narrow(), 'table')).toContain('min-width: 0;');
+  });
+
+  test('the state label hides visually but stays for screen readers; wide windows show it', () => {
+    expect(rule(narrow(), '.st .st-label')).toMatch(/position: absolute;.*clip: rect\(0 0 0 0\);/);
+    expect(narrow()).not.toMatch(/\.st-label[^{]*\{[^}]*display: none/);
+    expect(style().split('\n').find((line) => line.startsWith('.st {'))).toContain('border: 1px solid currentColor;');
+  });
+
+  test('the note shows as a card on hover and on focus, from the data attribute; the title gets its mark', () => {
+    const card = rule(narrow(), 'tr[data-note]:hover::after, tr[data-note]:focus::after, tr[data-note]:focus-within::after');
+    expect(card).toContain('content: attr(data-note);');
+    expect(card).toContain('position: absolute;');
+    expect(style().split('\n').find((line) => line.startsWith('.note-mark {'))).toContain('display: none;');
+    expect(rule(narrow(), '.note-mark')).toContain('display: inline;');
+    expect(rule(narrow(), '.tablewrap')).toContain('overflow: visible;');
   });
 });
 
@@ -318,8 +415,11 @@ describe('activity charts', () => {
     herd.receive(charted(9));
     expect(document.querySelectorAll('.meter-row .act')).toHaveLength(1);
     expect(document.querySelector('#groups section h2 .act')).not.toBeNull();
-    const cell = document.querySelector('#groups tbody tr')?.children[1];
-    expect(cell?.firstChild?.textContent).toBe('Build');
+    const row = document.querySelector('#groups tbody tr');
+    expect(row?.querySelector('.ttl')?.textContent).toBe('Build');
+    expect(row?.children[0]?.querySelector('.act')).toBeNull();
+    const cell = row?.lastElementChild;
+    expect(cell?.classList.contains('activity')).toBe(true);
     expect(cell?.querySelector('.act-times span:last-child')?.textContent).toBe('now');
     const bars = [...(cell?.querySelectorAll('.act i') ?? [])].filter((i) => i instanceof HTMLElement);
     expect(bars.length).toBeGreaterThan(1);
@@ -377,10 +477,23 @@ describe('activity charts', () => {
   });
 
   test('every bar is its own fixed-width element: one i per bar, 3px wide with a 1px gap, never stretched', async () => {
-    await loosePage([row('1', [0, 0.5, 1]), row('2', Array.from({ length: 15 }, (_, i) => i / 14))]);
+    await loosePage([row('1', [0, 0.5, 1]), row('2', Array.from({ length: 11 }, (_, i) => i / 10))]);
     const charts = [...document.querySelectorAll('#groups .act')];
-    expect(charts.map((c) => c.querySelectorAll('i').length)).toEqual([3, 15]);
+    expect(charts.map((c) => c.querySelectorAll('i').length)).toEqual([3, 11]);
     expect(template).not.toContain('style="');
+  });
+
+  test('a task row chart shows at most CHART.rowBars bars, the newest at the right, and its label starts at the first bar shown', async () => {
+    const bars = Array.from({ length: 24 }, (_, i) => Math.round(((i + 1) / 24) * 100) / 100);
+    await loosePage([row('1', bars)]);
+    const chartEl = document.querySelector('#groups td.activity .act');
+    const drawn = [...(chartEl?.querySelectorAll('i') ?? [])].flatMap((i) => (i instanceof HTMLElement ? [i.style.height] : []));
+    expect(drawn).toHaveLength(CHART.rowBars);
+    expect(drawn).toEqual(bars.slice(-CHART.rowBars).map((v) => `${String(Math.round(v * 100))}%`));
+    // 12 bars of 2 minutes cut from the start: the label starts 24 minutes after the data's from.
+    const shown = new Date(new Date('2026-12-16T09:00:00.000Z').getTime() + (24 - CHART.rowBars) * 2 * 60_000);
+    const hhmm = `${String(shown.getHours()).padStart(2, '0')}:${String(shown.getMinutes()).padStart(2, '0')}`;
+    expect(chartEl?.getAttribute('title')?.endsWith(`${hhmm}${CHART_TEXT.range}${CHART_TEXT.open}${CHART_TEXT.join}1 bar = 2 min`)).toBe(true);
   });
 
   test('the chart CSS holds bars at one width in every layout, and the meter keeps room', () => {
@@ -459,8 +572,7 @@ describe('activity charts', () => {
           const iso = new Date(f.ms).toISOString();
           await loosePage([{ ...timed({ startedAt: iso, updatedAt: iso }), activity: { bars: [1], barMinutes: 2, from: iso } }]);
           expect(times()[0], f.text).toBe(f.text);
-          // The updated column and the chart tooltip use the same clock: no locale form.
-          expect(document.querySelector('#groups td.when')?.textContent, f.text).toBe(f.text);
+          // The chart tooltip uses the same clock: no locale form.
           expect(document.querySelector('#groups td .act')?.getAttribute('title'), f.text).toBe(chartLabel(f.text, CHART_TEXT.open, 2));
         } else {
           const start = new Date(2026, 11, 16, 9, 0).getTime();

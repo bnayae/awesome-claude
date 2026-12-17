@@ -25,6 +25,8 @@
 :root[data-theme="dark"] {
   --bg: #11161d; --surface: #18202a; --fg: #e6ebf1; --muted: #98a3b1; --line: #2a3440;
   color-scheme: dark; }
+/* The page is the size container: narrow rules follow the page width (a narrow window, or a narrow frame). */
+html { container-type: inline-size; }
 /* `hidden` must win over the display rules below (.ask is a grid, .ask-cmd a block). */
 [hidden] { display: none !important; }
 body { background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 15px; line-height: 1.5; }
@@ -44,17 +46,24 @@ h1 { margin: 0; font-size: 1.45rem; font-weight: 600; text-wrap: balance; }
 .meter { height: 10px; background: var(--line); border-radius: 999px; overflow: hidden; display: flex; }
 .meter span { display: block; height: 100%; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .82rem; color: var(--muted); }
-.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.legend > span { display: inline-flex; align-items: center; gap: 5px; }
 section h2 { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 8px; font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
 .tablewrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 table { width: 100%; border-collapse: collapse; min-width: 560px; }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
 tr:last-child td { border-bottom: 0; }
 th { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
-td.id { font-family: var(--font-mono); font-size: .85rem; color: var(--muted); white-space: nowrap; width: 3.5rem; }
+.tid { font-family: var(--font-mono); font-size: .82em; color: var(--muted); margin-right: 6px; white-space: nowrap; }
+td.what { min-width: 8em; }
 td.note { color: var(--muted); font-size: .88rem; min-width: 0; }
-td.when { font-family: var(--font-mono); font-size: .78rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.pill { display: inline-block; font-size: .75rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+td.st-cell, td.activity { width: 1%; white-space: nowrap; }
+/* A task state: its icon, then its label. Wide pages show both in a pill; narrow pages show the icon, the label stays for screen readers. */
+.st { display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; font-weight: 600; padding: 1px 8px 1px 3px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.st-icon { display: inline-grid; place-items: center; width: 14px; height: 14px; font-style: normal; font-size: .72rem; line-height: 1; }
+.legend .st-icon { width: auto; height: auto; font-size: .9rem; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.note-mark { display: none; }
+tr[data-note]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .s-done { color: var(--ok); } .s-running { color: var(--run); } .s-review { color: var(--review); }
 .s-fixing { color: var(--fix); } .s-blocked { color: var(--block); } .s-failed { color: var(--block); } .s-pending { color: var(--wait); } .s-skipped { color: var(--wait); }
 tr.current td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
@@ -104,8 +113,23 @@ td .act, h2 .act { margin-left: 10px; }
    The times row takes the chart's width; when the chart is too narrow for both, the end time wraps to a second line. */
 .act-box { display: inline-flex; flex-direction: column; align-items: flex-start; max-width: 100%; margin-left: 10px; vertical-align: middle; }
 td .act-box .act { margin-left: 0; }
+td.activity .act, td.activity .act-box { margin-left: 0; }
 .act-times { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 6px; width: min-content; min-width: 100%; font-family: var(--font-mono); font-size: .68rem; line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .act-times span:last-child { margin-left: auto; }
+/* Narrow pages (600 px or less): no Note column; the note shows as a card on hover or keyboard focus of its row, from its
+   data-note attribute (CSS only: the content policy allows no inline style). The tables lose their minimum width, so a
+   360 px page has no sideways scroll. The state shows as its icon, the label as tooltip and screen-reader text. */
+@container (max-width: 600px) {
+  table { min-width: 0; }
+  .tablewrap { overflow: visible; }
+  td.note, th.note { display: none; }
+  .st { border-color: transparent; padding: 0; }
+  .st .st-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .st .st-icon { width: 18px; height: 18px; border: 1.5px solid currentColor; border-radius: 50%; font-size: .7rem; }
+  .note-mark { display: inline; margin-left: 4px; color: var(--muted); font-size: .8em; }
+  tr[data-note] { position: relative; }
+  tr[data-note]:hover::after, tr[data-note]:focus::after, tr[data-note]:focus-within::after { content: attr(data-note); position: absolute; left: 10px; right: 10px; top: 100%; z-index: 5; background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-size: .82rem; white-space: pre-wrap; }
+}
 </style>
 
 <div class="wrap">
@@ -156,21 +180,25 @@ td .act-box .act { margin-left: 0; }
 
 <script>
 // Data contract (written by Claude through ArtifactData; this page only reads it, except `answer`):
-//   tasks/<id>   {id, title, group, status, note, order, updatedAt}
+//   tasks/<id>   {id, title, group, status, note, order, updatedAt}   (updatedAt is not shown)
 //   asks/current {open, question, detail, command, options[], reply?, replyLabel?, link?, answerOn?, answer, answeredAt}
 //   reply false hides the reply box; replyLabel replaces its label; link (http or https) shows under the detail.
 //   answerOn "herd" or "chat": the question is answered elsewhere; the card is read-only and the page never writes `answer`.
 //   meta/page    {subtitle, title?, summary?}   (optional; subtitle and title override the ones baked into the page)
 //   Charts, all optional (Herd fills them on the local page): tasks/<id>.activity, meta/page.activity (the session),
 //   meta/page.groups [{name, activity?, startedAt?, endedAt?}] (name = the tasks' group). activity {bars: 0..1 per bar, oldest first, barMinutes, from, to?}.
+//   A task row's chart (the Activity column) shows the newest CHART.rowBars bars.
 //   Times, all optional (ISO): tasks/<id>.startedAt/endedAt show under the task's chart; a group's show at the right of its heading.
-// State order, labels, colour variables, chart sizes, chart texts and the clock and duration formatters, from the design tokens (`pnpm gen:tokens`).
+// State order, labels, state icons, the note mark, colour variables, chart sizes, chart texts and the clock and duration
+// formatters, from the design tokens (`pnpm gen:tokens`).
 /* herd-tokens:script:start */
 const ORDER = ["done","review","fixing","running","blocked","failed","pending","skipped"];
 const FINISHED = ["done","skipped"];
 const LABEL = {"done":"Done","running":"Running","review":"In review","fixing":"Fixing","blocked":"Blocked","failed":"Failed","pending":"Pending","skipped":"Skipped"};
+const ICON = {"done":"✓","running":"▶","review":"◉","fixing":"↻","blocked":"‖","failed":"✕","pending":"○","skipped":"⤼"};
+const NOTE_MARK = "ⓘ";
 const VAR = {"done":"--ok","running":"--run","review":"--review","fixing":"--fix","blocked":"--block","failed":"--block","pending":"--wait","skipped":"--wait"};
-const CHART = {"taskBars":24,"sessionBars":60};
+const CHART = {"taskBars":24,"rowBars":12,"sessionBars":60};
 const CHART_TEXT = {"open":"now","range":" – ","join":" · ","barSize":"1 bar = {n} min"};
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const pad2 = n => String(n).padStart(2, "0");
@@ -181,13 +209,16 @@ let BASE_TITLE = document.title;
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 // A chart of tool calls, or null for missing or bad data. Heights go through element.style: the content policy blocks style attributes.
-function chart(a) {
-  const bars = a && a.bars;
-  if (!Array.isArray(bars) || bars.length === 0 || bars.length > CHART.sessionBars || !bars.every(v => typeof v === "number" && Number.isFinite(v))) return null;
-  const from = new Date(a.from);
-  if (typeof a.from !== "string" || isNaN(from)) return null;
+// `keep`: draw only the newest this many bars; the label then starts at the first bar drawn.
+function chart(a, keep) {
+  const all = a && a.bars;
+  if (!Array.isArray(all) || all.length === 0 || all.length > CHART.sessionBars || !all.every(v => typeof v === "number" && Number.isFinite(v))) return null;
+  if (typeof a.from !== "string" || isNaN(new Date(a.from))) return null;
+  const barMinutes = Number(a.barMinutes) || 1;
+  const bars = keep ? all.slice(-keep) : all;
+  const from = new Date(new Date(a.from).getTime() + (all.length - bars.length) * barMinutes * 60000);
   const to = typeof a.to === "string" && !isNaN(new Date(a.to)) ? new Date(a.to) : null;
-  const label = clock(from, !isToday(from)) + CHART_TEXT.range + (to ? clock(to, !isToday(to)) : CHART_TEXT.open) + CHART_TEXT.join + CHART_TEXT.barSize.replace("{n}", String(Number(a.barMinutes) || 1));
+  const label = clock(from, !isToday(from)) + CHART_TEXT.range + (to ? clock(to, !isToday(to)) : CHART_TEXT.open) + CHART_TEXT.join + CHART_TEXT.barSize.replace("{n}", String(barMinutes));
   const box = el("span", "act"); box.setAttribute("role", "img"); box.setAttribute("aria-label", label); box.title = label;
   bars.forEach(v => {
     const level = Math.min(1, Math.max(0, v));
@@ -215,7 +246,13 @@ function groupTime(g) {
   const withDate = !isToday(start) || (end !== null && !isToday(end));
   return el("span", "gtime", clock(start, withDate) + CHART_TEXT.range + (end ? clock(end, withDate) : CHART_TEXT.open) + CHART_TEXT.join + duration((end || new Date()) - start));
 }
-function fmtTime(v) { const d = toDate(v); return d ? clock(d, !isToday(d)) : ""; }
+// A task state: its icon (hidden from screen readers) and its label. CSS shows the label on wide pages only; the title is the tooltip.
+function stateMark(s) {
+  const mark = el("span", "st s-" + s); mark.title = LABEL[s];
+  const icon = el("i", "st-icon", ICON[s]); icon.setAttribute("aria-hidden", "true");
+  mark.append(icon, el("span", "st-label", LABEL[s]));
+  return mark;
+}
 
 // Collapse state is a per-viewer convenience, so it lives in localStorage, never in the shared db.
 const COLLAPSE_KEY = "task-monitor:collapse-done";
@@ -287,17 +324,18 @@ function render(rows) {
     if (!counts[s]) return;
     const seg = el("span"); seg.style.width = (counts[s] / total * 100) + "%"; seg.style.background = `var(${VAR[s]})`;
     meter.appendChild(seg);
-    const item = el("span"); const sw = el("i"); sw.style.background = `var(${VAR[s]})`;
-    item.append(sw, document.createTextNode(`${LABEL[s]} ${counts[s]}`)); legend.appendChild(item);
+    const item = el("span"); const icon = el("i", "st-icon s-" + s, ICON[s]); icon.setAttribute("aria-hidden", "true");
+    item.append(icon, document.createTextNode(`${LABEL[s]} ${counts[s]}`)); legend.appendChild(item);
   });
 
   const byGroup = new Map();
   tasks.forEach(t => { if (!byGroup.has(t.group)) byGroup.set(t.group, []); byGroup.get(t.group).push(t); });
   const current = tasks.find(t => t.status === "running" || t.status === "review" || t.status === "fixing");
 
-  // A keyboard user on a fold button keeps the focus when the groups are drawn again.
+  // A keyboard user on a fold button or a task row (its note card open) keeps the focus when the groups are drawn again.
   const focused = document.activeElement;
   const focusGroup = focused && groups.contains(focused) && focused.closest(".done-fold") ? focused.closest("section").dataset.group : null;
+  const focusTask = focused && groups.contains(focused) && focused.matches("tr[data-task]") ? focused.dataset.task : null;
   let refocus = null;
   groups.replaceChildren();
   for (const [group, list] of byGroup) {
@@ -309,7 +347,10 @@ function render(rows) {
     const gTime = groupTime(info); if (gTime) h2.appendChild(gTime);
     const sec = el("section"); sec.dataset.group = group; sec.appendChild(h2);
     const wrap = el("div", "tablewrap"); const table = el("table");
-    const head = el("tr"); ["Task", "What", "Status", "Note", "Updated"].forEach(h => head.appendChild(el("th", null, h)));
+    // The status column has no visible header: its icons say it. Screen readers still hear "Status".
+    const head = el("tr");
+    const stHead = el("th"); stHead.appendChild(el("span", "sr", "Status"));
+    head.append(el("th", null, "What"), stHead, el("th", "note", "Note"), el("th", null, "Activity"));
     const thead = el("thead"); thead.appendChild(head); table.appendChild(thead);
     const tbody = el("tbody");
     // Collapsed: all done rows of this group fold into one row at the top that shows their count.
@@ -317,8 +358,8 @@ function render(rows) {
     const fold = collapseDone && doneList.length > 0 && !expandedGroups.has(group);
     if (collapseDone && doneList.length > 0) {
       const n = doneList.length;
-      const tr = el("tr", "done-fold"); const td = el("td"); td.colSpan = 5;
-      const b = el("button", null, `✓ ${n} done ${n === 1 ? "task" : "tasks"} · ${fold ? "show" : "hide"}`);
+      const tr = el("tr", "done-fold"); const td = el("td"); td.colSpan = 4;
+      const b = el("button", null, `${ICON.done} ${n} done ${n === 1 ? "task" : "tasks"} · ${fold ? "show" : "hide"}`);
       b.type = "button"; b.setAttribute("aria-expanded", String(!fold));
       b.addEventListener("click", () => {
         if (fold) expandedGroups.add(group); else expandedGroups.delete(group);
@@ -330,15 +371,24 @@ function render(rows) {
     list.forEach(t => {
       if (fold && t.status === "done") return;
       const tr = el("tr"); if (current && t.id === current.id) tr.className = "current";
-      tr.appendChild(el("td", "id", t.id));
-      const what = el("td", null, t.title);
-      const tChart = chart(t.activity); const tTimes = taskTimes(t);
-      if (tTimes) { const box = el("span", "act-box"); if (tChart) box.appendChild(tChart); box.appendChild(tTimes); what.appendChild(box); }
-      else if (tChart) what.appendChild(tChart);
+      tr.dataset.task = t.id;
+      const what = el("td", "what");
+      what.append(el("span", "tid", "#" + t.id), el("span", "ttl", t.title));
+      // A note: narrow pages hide the Note column and show it as a card on hover or focus of the row (CSS, from data-note).
+      if (t.note) {
+        tr.dataset.note = t.note; tr.tabIndex = 0;
+        const mark = el("span", "note-mark", NOTE_MARK); mark.setAttribute("aria-hidden", "true"); what.appendChild(mark);
+        if (focusTask === t.id) refocus = tr;
+      }
       tr.appendChild(what);
-      const st = el("td"); st.appendChild(el("span", "pill s-" + t.status, LABEL[t.status])); tr.appendChild(st);
+      const st = el("td", "st-cell"); st.appendChild(stateMark(t.status)); tr.appendChild(st);
       tr.appendChild(el("td", "note", t.note));
-      tr.appendChild(el("td", "when", fmtTime(t.updatedAt)));
+      // Activity: the newest CHART.rowBars bars, with the task's start and end (or now) under them.
+      const act = el("td", "activity");
+      const tChart = chart(t.activity, CHART.rowBars); const tTimes = taskTimes(t);
+      if (tTimes) { const box = el("span", "act-box"); if (tChart) box.appendChild(tChart); box.appendChild(tTimes); act.appendChild(box); }
+      else if (tChart) act.appendChild(tChart);
+      tr.appendChild(act);
       tbody.appendChild(tr);
     });
     table.appendChild(tbody); wrap.appendChild(table); sec.appendChild(wrap); groups.appendChild(sec);

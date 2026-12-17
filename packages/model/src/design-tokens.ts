@@ -42,6 +42,18 @@ export const TASK_STATE_LABEL = {
   skipped: 'Skipped',
 } as const satisfies Readonly<Record<TaskState, string>>;
 
+/** One icon per task state (spec section 11), drawn in the state's tone. The label goes with it as tooltip or text. */
+export const TASK_STATE_GLYPH = {
+  done: '✓',
+  running: '▶',
+  review: '◉',
+  fixing: '↻',
+  blocked: '‖',
+  failed: '✕',
+  pending: '○',
+  skipped: '⤼',
+} as const satisfies Readonly<Record<TaskState, string>>;
+
 /** `done` and `skipped` end a task for good: every surface counts them as finished (`N of M done`). */
 export const FINISHED_STATES = ['done', 'skipped'] as const satisfies readonly TaskState[];
 
@@ -119,6 +131,8 @@ export const CHART = {
   minBarPx: 3,
   /** Task and group charts keep at most this many bars, the newest. */
   taskBars: 24,
+  /** A task row's chart (the page's Activity column) fits the task's whole span in at most this many bars. */
+  rowBars: 12,
   /** A session chart has at most this many bars. */
   sessionBars: 60,
   /** Bar sizes in minutes. The smallest that fits the span is used. */
@@ -151,6 +165,9 @@ export function chartLabel(from: string, to: string, barMinutes: number): string
  * A bar with no work is the lowest block in the idle tone; a bar with any work stands above it in the work tone (the page's accent).
  */
 export const TERMINAL_CHART = { blocks: '▁▂▃▄▅▆▇█', work: 'run', idle: 'wait' } as const satisfies { readonly blocks: string; readonly work: Tone; readonly idle: Tone };
+
+/** On a narrow page the Note column hides: this mark after a task's title says the row has a note to show. */
+export const NOTE_MARK = 'ⓘ';
 
 /** `waitMark` sits over each task that waits for you, at the surface's caption size where it has one. */
 export const GLYPH = { cell: '■', waitMark: '✋' } as const;
@@ -231,15 +248,20 @@ export function pageTokenCss(): string {
   ].join('\n');
 }
 
-/** The page's generated script block: state order, finished states, labels, colour variables, chart sizes, chart texts and the time formatters. */
+/**
+ * The page's generated script block: state order, finished states, labels, state icons, the note mark, colour variables,
+ * chart sizes, chart texts and the time formatters.
+ */
 export function pageTokenScript(): string {
   const vars = Object.fromEntries(Object.entries(TASK_STATE_TONE).map(([state, tone]) => [state, `--${tone}`]));
   return [
     `const ORDER = ${JSON.stringify(TASK_STATE_ORDER)};`,
     `const FINISHED = ${JSON.stringify(FINISHED_STATES)};`,
     `const LABEL = ${JSON.stringify(TASK_STATE_LABEL)};`,
+    `const ICON = ${JSON.stringify(TASK_STATE_GLYPH)};`,
+    `const NOTE_MARK = ${JSON.stringify(NOTE_MARK)};`,
     `const VAR = ${JSON.stringify(vars)};`,
-    `const CHART = ${JSON.stringify({ taskBars: CHART.taskBars, sessionBars: CHART.sessionBars })};`,
+    `const CHART = ${JSON.stringify({ taskBars: CHART.taskBars, rowBars: CHART.rowBars, sessionBars: CHART.sessionBars })};`,
     `const CHART_TEXT = ${JSON.stringify(CHART_TEXT)};`,
     ...PAGE_TIME_SCRIPT,
     '',

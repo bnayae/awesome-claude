@@ -1,6 +1,6 @@
 // Pure mapping from a Herd page message to the documents the claude.ai task page template reads.
 import {
-  AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, deriveState, groupActivity, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd,
+  AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, CHART, deriveState, groupActivity, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd,
   type ActivityLevels, type Agent, type AskAnswer, type AskSpec, type PageServerMessage, type SessionTask, type TaskState,
 } from '@herd/model';
 
@@ -21,7 +21,7 @@ export interface TaskDoc {
   readonly note: string;
   readonly order: number;
   readonly updatedAt: string;
-  /** None for a task that never started or a span without work. */
+  /** At most `CHART.rowBars` bars. None for a task that never started or a span without work. */
   readonly activity?: ActivityDoc;
   /** ISO time the task started. None for a task that never started. */
   readonly startedAt?: string;
@@ -87,7 +87,8 @@ const groupOf = (t: SessionTask): string => splitSubject(t.subject ?? `Task ${t.
 
 /**
  * The task rows. Charts change at most once a minute: they depend on `nowMs` only through its minute. `live` is the
- * page message's: an open task of an idle session (turn ended, process alive) has no end.
+ * page message's: an open task of an idle session (turn ended, process alive) has no end. A row's chart fits the task's
+ * whole span in `CHART.rowBars` bars, for the page's Activity column.
  */
 export function taskDocs(session: Agent | null, nowMs: number, live: boolean): TaskDoc[] {
   if (session === null) return [];
@@ -95,7 +96,7 @@ export function taskDocs(session: Agent | null, nowMs: number, live: boolean): T
     const { title } = splitSubject(t.subject ?? `Task ${t.id}`);
     return {
       id: t.id, title, group: groupOf(t), status: t.state, note: t.note ?? '', order, updatedAt: new Date(t.since).toISOString(),
-      ...activityDoc(taskActivity(t, session, nowMs, live)),
+      ...activityDoc(taskActivity(t, session, nowMs, live, CHART.rowBars)),
       ...taskTimes(t, sessionEnd(session, live)),
     };
   });

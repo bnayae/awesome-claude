@@ -5,6 +5,8 @@
 // sets the page width with a harness-only `html { width }` rule: the layout sees that width whatever the window is.
 // Each run records the viewport and device pixel ratio Chrome really used, and fails when they differ from the request.
 // A squeeze run makes the meter row so narrow that the session chart must cut its oldest bars.
+// Task rows: each Activity column chart keeps at most CHART.rowBars bars. At 600px or less the Note column hides; at every
+// width (360px included) nothing on the page reaches past its right edge and no table scrolls sideways.
 // Node built-ins only. It never starts, stops or contacts a Herd service: the page gets a fixed fake db.
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -73,7 +75,7 @@ const WIDTHS = [1400, 980, 700, 480, 360];
 const SCALES = [1, 2];
 /**
  * Squeeze runs: the meter row is this narrow, so the 60-bar session chart (239px) cannot fit and must cut its oldest bars.
- * The row itself is narrowed: a narrow page column does not do it, because the task tables' 560px minimum widens the column.
+ * The row itself is narrowed, so the squeeze does not depend on the page width.
  */
 const SQUEEZE_ROW = 200;
 const SQUEEZE_WIDTH = 700;
@@ -87,6 +89,9 @@ const GAP = CHART.gapPx;
 const IDLE = CHART.idlePx;
 const MIN_BAR = CHART.minBarPx;
 const MIN_METER = 40;
+const ROW_BARS = CHART.rowBars;
+/** At this page width or less the Note column hides (the template's container query). */
+const NARROW = 600;
 const EPS = 0.01;
 
 const template = readFileSync(new URL('../claude-plugins/herd/skills/monitor/assets/monitor.html', import.meta.url), 'utf8');
@@ -106,7 +111,8 @@ function local(h, m, daysAgo = 0) {
   return d.toISOString();
 }
 
-// Every task has times, so each one draws a chart with its times row under it. The dated time sits under a 24-bar chart.
+// Every task has times, so each one draws a chart with its times row under it. The dated time sits under a 24-bar chart,
+// which the Activity column cuts to its newest CHART.rowBars bars.
 const tasks = [
   { id: '1', title: 'Install deps', group: 'Setup', status: 'done', note: '', order: 0, updatedAt: '2026-12-16T09:00:00.000Z', activity: chart(1), startedAt: local(0, 5), endedAt: local(0, 9) },
   { id: '2', title: 'Write the parser', group: 'Build', status: 'running', note: 'Parsing input', order: 1, updatedAt: '2026-12-16T09:10:00.000Z', activity: chart(3), startedAt: local(0, 10) },
@@ -151,6 +157,18 @@ setTimeout(() => {
     times: b.querySelector('.act-times') ? b.querySelector('.act-times').getBoundingClientRect().width : -1,
   }));
   const groupTimes = document.querySelectorAll('section h2 .gtime').length;
+  const rowBars = [...document.querySelectorAll('td.activity .act')].map((c) => c.querySelectorAll('i').length);
+  const noteHead = document.querySelector('th.note');
+  const noteShown = noteHead !== null && getComputedStyle(noteHead).display !== 'none';
+  const labelShown = [...document.querySelectorAll('td .st-label')].some((l) => l.getBoundingClientRect().width > 1);
+  // Sideways scroll: any element whose box reaches past the page's right edge (bars cut inside a chart and the result
+  // line are left out), and any table wrap whose content is wider than the wrap.
+  const pageRight = document.documentElement.getBoundingClientRect().right;
+  const past = [...document.body.querySelectorAll('*')]
+    .filter((e) => !e.closest('#result') && !e.closest('.act'))
+    .filter((e) => e.getBoundingClientRect().right > pageRight + 0.5)
+    .map((e) => e.tagName.toLowerCase() + (e.className ? '.' + String(e.className).split(' ').join('.') : ''));
+  const wideTables = [...document.querySelectorAll('.tablewrap')].filter((w) => w.scrollWidth > w.clientWidth + 0.5).length;
   const row = meter ? meter.parentElement : null;
   const session = row ? row.querySelector('.act') : null;
   document.getElementById('result').textContent = JSON.stringify({
@@ -158,6 +176,7 @@ setTimeout(() => {
     charts: charts.length, bars: charts.map((c) => c.length), widths, gaps, heights, meterWidth: meter ? meter.getBoundingClientRect().width : 0, boxes, groupTimes,
     rowWidth: row ? row.getBoundingClientRect().width : 0,
     pageWidth: document.documentElement.getBoundingClientRect().width,
+    rowBars, noteShown, labelShown, past: past.slice(0, 5), pastCount: past.length, wideTables,
     // Cut: the oldest bar starts left of the chart's box (overflow toward the start is clipped, and scrollWidth does not count it).
     session: session ? { width: session.getBoundingClientRect().width, cut: session.querySelector('i') !== null && session.querySelector('i').getBoundingClientRect().left < session.getBoundingClientRect().left - 0.5 } : null,
   });
@@ -197,6 +216,13 @@ function checkRun(result, width, scale, where) {
   if (Math.abs(result.pageWidth - width) > EPS) problems.push(`${where}: the page is ${String(result.pageWidth)}px wide, not ${String(width)}px`);
   if (result.ratio !== scale) problems.push(`${where}: Chrome rendered at device pixel ratio ${String(result.ratio)}, not ${String(scale)}`);
   if (result.charts !== 7) problems.push(`${where}: ${String(result.charts)} charts, expected 7`);
+  const wantRows = tasks.map((t) => Math.min(ROW_BARS, t.activity.bars.length));
+  if (JSON.stringify(result.rowBars) !== JSON.stringify(wantRows)) problems.push(`${where}: Activity charts draw ${JSON.stringify(result.rowBars)} bars, expected ${JSON.stringify(wantRows)} (at most ${String(ROW_BARS)})`);
+  const narrow = width <= NARROW;
+  if (result.noteShown === narrow) problems.push(`${where}: the Note column is ${result.noteShown ? 'shown' : 'hidden'} at ${String(width)}px; it hides at ${String(NARROW)}px or less`);
+  if (result.labelShown === narrow) problems.push(`${where}: the state labels are ${result.labelShown ? 'shown' : 'hidden'} at ${String(width)}px; narrow pages show the icon only`);
+  if (result.pastCount > 0) problems.push(`${where}: ${String(result.pastCount)} elements reach past the page's right edge (sideways scroll), e.g. ${result.past.join(', ')}`);
+  if (result.wideTables > 0) problems.push(`${where}: ${String(result.wideTables)} task tables scroll sideways`);
   result.widths.forEach((w, i) => { if (Math.abs(w - BAR) > EPS) problems.push(`${where}: bar ${String(i)} is ${String(w)}px wide, expected ${String(BAR)}`); });
   result.heights.forEach((b, i) => {
     if (b.idle && Math.abs(b.h - IDLE) > EPS) problems.push(`${where}: idle bar ${String(i)} is ${String(b.h)}px tall, expected ${String(IDLE)}`);
@@ -356,4 +382,4 @@ if (problems.length > 0) {
   for (const p of problems) console.log(p);
   process.exit(1);
 }
-console.log(`check:bars passed: ${String(runs)} runs (page widths ${WIDTHS.join(', ')} in a ${String(WINDOW)}px window, a ${String(SQUEEZE_ROW)}px meter row squeeze, and the VS Code sidebar at ${SIDEBAR_WIDTHS.join(', ')}px; scales ${SCALES.join(', ')}; viewport and pixel ratio confirmed), session chart at most ${String(MAX_CHART_SHARE * 100)}% of its row, every bar ${String(BAR)}px, every gap ${String(GAP)}px, every idle bar ${String(IDLE)}px and every worked bar at least ${String(MIN_BAR)}px tall, meter at least ${String(MIN_METER)}px, every times row within ${String(TIMES_SLACK)}px of its chart`);
+console.log(`check:bars passed: ${String(runs)} runs (page widths ${WIDTHS.join(', ')} in a ${String(WINDOW)}px window, a ${String(SQUEEZE_ROW)}px meter row squeeze, and the VS Code sidebar at ${SIDEBAR_WIDTHS.join(', ')}px; scales ${SCALES.join(', ')}; viewport and pixel ratio confirmed), session chart at most ${String(MAX_CHART_SHARE * 100)}% of its row, every bar ${String(BAR)}px, every gap ${String(GAP)}px, every idle bar ${String(IDLE)}px and every worked bar at least ${String(MIN_BAR)}px tall, meter at least ${String(MIN_METER)}px, every times row within ${String(TIMES_SLACK)}px of its chart, Activity charts at most ${String(ROW_BARS)} bars, Note column hidden at ${String(NARROW)}px or less, no sideways scroll at any width`);

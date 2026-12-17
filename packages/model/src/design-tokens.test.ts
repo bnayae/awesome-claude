@@ -17,11 +17,13 @@ import {
   formatSpan,
   GLYPH,
   INK,
+  NOTE_MARK,
   ON_TONE,
   PAGE_TOKEN_MARKERS,
   pageTokenCss,
   pageTokenScript,
   PALETTE,
+  TASK_STATE_GLYPH,
   TASK_STATE_LABEL,
   TASK_STATE_ORDER,
   FINISHED_STATES,
@@ -72,8 +74,16 @@ describe('design tokens hold the spec section 10 values', () => {
   });
 
   test('chart sizes and glyphs', () => {
-    expect(CHART).toEqual({ barPx: 3, gapPx: 1, idlePx: 2, minBarPx: 3, taskBars: 24, sessionBars: 60, sizeStepsMin: [1, 2, 5, 10, 15, 30] });
+    expect(CHART).toEqual({ barPx: 3, gapPx: 1, idlePx: 2, minBarPx: 3, taskBars: 24, rowBars: 12, sessionBars: 60, sizeStepsMin: [1, 2, 5, 10, 15, 30] });
     expect(GLYPH).toEqual({ cell: '■', waitMark: '✋' });
+  });
+
+  test('task state icons (spec section 11) and the note mark reach the page script block', () => {
+    expect(TASK_STATE_GLYPH).toEqual({ done: '✓', running: '▶', review: '◉', fixing: '↻', blocked: '‖', failed: '✕', pending: '○', skipped: '⤼' });
+    expect(NOTE_MARK).toBe('ⓘ');
+    expect(pageTokenScript()).toContain(`const ICON = ${JSON.stringify(TASK_STATE_GLYPH)};`);
+    expect(pageTokenScript()).toContain(`const NOTE_MARK = ${JSON.stringify(NOTE_MARK)};`);
+    expect(pageTokenScript()).toContain(`const CHART = ${JSON.stringify({ taskBars: 24, rowBars: 12, sessionBars: 60 })};`);
   });
 
   test('a bar with any work is always taller than the idle tick', () => {
