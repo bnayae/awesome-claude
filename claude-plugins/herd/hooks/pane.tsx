@@ -68,6 +68,41 @@ function toneRuns(bars: readonly TerminalBar[]): readonly TerminalBar[] {
   }, [])
 }
 
+/** One logical line wrapped at spaces to rows of at most `width` columns; a word longer than a row is split. */
+function wrapWords(line: string, width: number): string[] {
+  const rows: string[] = []
+  let row = ''
+  for (const word of line.split(' ').filter((w) => w !== '')) {
+    const next = row === '' ? word : `${row} ${word}`
+    if (next.length <= width) {
+      row = next
+      continue
+    }
+    if (row !== '') rows.push(row)
+    let rest = word
+    while (rest.length > width) {
+      rows.push(rest.slice(0, width))
+      rest = rest.slice(width)
+    }
+    row = rest
+  }
+  if (row !== '') rows.push(row)
+  return rows
+}
+
+/**
+ * The summary as at most `SUMMARY_LINES` rows of at most `width` columns: each line of the text wrapped at words,
+ * as the sidebar wraps it. When text is left over, the last row ends with `…`.
+ */
+export function summaryRows(text: string, width: number): readonly string[] {
+  const room = Math.max(2, width)
+  const all = text.split('\n').map((l) => l.trim()).filter((l) => l !== '').flatMap((l) => wrapWords(l, room))
+  if (all.length <= SUMMARY_LINES) return all
+  const shown = all.slice(0, SUMMARY_LINES)
+  const last = shown[SUMMARY_LINES - 1] ?? ''
+  return [...shown.slice(0, -1), `${last.length < room ? last : last.slice(0, room - 1).trimEnd()}…`]
+}
+
 type Ui = HerdModUi
 const cur = (u: Ui | undefined): Ui => u ?? DEFAULT_UI
 const toggle = (list: readonly string[] | undefined, id: string): string[] => ((list ?? []).includes(id) ? (list ?? []).filter((x) => x !== id) : [...(list ?? []), id])
@@ -213,16 +248,16 @@ export function registerPane(on: On, options: PluginOptions): void {
 
     /**
      * A session's summary of its current work (`Agent.task`), the same text the sidebar shows under its head line.
-     * At most 2 lines, each cut at the pane's edge; a longer text ends with `…`. Nothing for a subagent or without one.
+     * Wrapped at words to the pane's width, at most 2 rows as the sidebar clamps it; cut text ends with `…`.
+     * Nothing for a subagent or without one.
      */
     const summaryLine = (r: ModRibbon) => {
       if (r.agent.kind !== 'session' || r.agent.task === undefined) return null
-      const lines = r.agent.task.split('\n').filter((l) => l.trim() !== '')
-      if (lines.length === 0) return null
-      const shown = lines.slice(0, SUMMARY_LINES).map((l, i) => (i === SUMMARY_LINES - 1 && lines.length > SUMMARY_LINES ? `${l}…` : l))
+      const rows = summaryRows(r.agent.task, e.props.bodyColumns - DETAILS_INDENT)
+      if (rows.length === 0) return null
       return (
         <Box flexDirection="column" marginLeft={DETAILS_INDENT}>
-          {shown.map((l, i) => <Text key={String(i)} dimColor wrap="truncate-end">{l}</Text>)}
+          {rows.map((l, i) => <Text key={String(i)} dimColor wrap="truncate-end">{l}</Text>)}
         </Box>
       )
     }

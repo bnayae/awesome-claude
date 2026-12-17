@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, PALETTE, TASK_STATE_TONE, type TaskState } from './lib/herd-view.js'
+import { summaryRows } from './pane'
 
 const PANE = {
   plugin: 'herd',
@@ -22,6 +23,15 @@ const snapshot = (agents: ReturnType<typeof agent>[], failed = 0) => JSON.string
 function stateFrom(values: Record<string, unknown>) {
   return (_: unknown, e: { key: string }) => ({ value: { value: values[e.key], version: e.key in values ? 1 : 0 } })
 }
+
+test('summaryRows: wraps at words to the width, keeps at most 2 rows, and ends cut text with …', () => {
+  expect(summaryRows('Fix the login bug', 56)).toEqual(['Fix the login bug'])
+  expect(summaryRows('one two three four', 9)).toEqual(['one two', 'three…'])
+  expect(summaryRows('one two\nthree', 20)).toEqual(['one two', 'three'])
+  expect(summaryRows('aaaaaaaaaaaa', 5)).toEqual(['aaaaa', 'aaaa…'])
+  expect(summaryRows('  \n ', 20)).toEqual([])
+  for (const row of summaryRows('word '.repeat(40), 30)) expect(row.length).toBeLessThanOrEqual(30)
+})
 
 for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
   test(`${surface}: the strip shows the waiting agent and the badge line`, async ($, on) => {
@@ -214,6 +224,20 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     expect(await line('Two…')).toEqual([true])
     expect(await ui.find({ type: 'Text', text: 'Three' })).toBeFalsy()
     expect(await ui.find({ type: 'Text', text: 'Not a summary' })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: a one-line summary longer than the pane wraps to a second row, as the sidebar wraps it`, async ($, on) => {
+    const words = Array.from({ length: 28 }, (_, i) => `word${String(i)}`).join(' ')
+    on('state.get', stateFrom({ connection: { status: 'ok' }, snapshot: snapshot([agent('Long', { task: words })]) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const rows = (await ui.findAll({ type: 'Text', text: /^word0 / })).map((t) => t.text ?? '')
+    expect(rows).toHaveLength(1)
+    const second = (await ui.findAll({ type: 'Text', text: /…$/ })).map((t) => t.text ?? '')
+    expect(second).toHaveLength(1)
+    // 60 columns less the indent of 4.
+    for (const row of [...rows, ...second]) expect(row.length).toBeLessThanOrEqual(56)
+    expect(`${rows[0] ?? ''} ${second[0] ?? ''}`.startsWith(words.slice(0, 80).replace(/ \S*$/, ''))).toBe(true)
     await ui.unmount()
   })
 
