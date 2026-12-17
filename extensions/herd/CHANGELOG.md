@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- With the Claude plugin, the band above the prompt in VS Code puts the ✋ over the blocked task's cell, not several cells to its left.
 - The row's Open ▾ menu starts with Monitor in browser, then Monitor in integrated browser (the VS Code integrated browser), then Open chat and the other openers. A VS Code without the integrated browser warns and opens the page in your browser.
 - Task rows no longer draw start and end times under their chart. Hover the row's state and duration text for `start – end · duration`, as on a narrow page.
 - Task page: more room between task groups, larger group headings, group times right after the group chart, and task times right after the task chart on wide pages.

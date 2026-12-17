@@ -218,9 +218,16 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     // Only the blocked task waits, so every surface draws one hand, over the blocked cell; the running task gets none.
     const hands = (await ui.findAll({ type: 'Text', text: GLYPH.waitMark })).filter((t) => t.text === GLYPH.waitMark)
     expect(hands).toHaveLength(1)
-    const handLine = new RegExp(`^[ ${GLYPH.waitMark}]*${GLYPH.waitMark}[ ${GLYPH.waitMark}]*$`, 'u')
-    const line = (await ui.findAll({ type: 'Text', text: handLine })).filter((t) => t.props.size !== 'caption').map((t) => t.text)
-    expect(line).toEqual([`  ${GLYPH.waitMark}`])
+    if (surface === 'terminal') {
+      // The terminal's marker line: a space and a ■ are one column each, so the hand sits over cell 2.
+      const handLine = new RegExp(`^[ ${GLYPH.waitMark}]*${GLYPH.waitMark}[ ${GLYPH.waitMark}]*$`, 'u')
+      const line = (await ui.findAll({ type: 'Text', text: handLine })).filter((t) => t.props.size !== 'caption').map((t) => t.text)
+      expect(line).toEqual([`  ${GLYPH.waitMark}`])
+    } else {
+      // Elsewhere each cell is its own `cell-<i>` column; the hand is in the blocked task's column.
+      const columns = (await ui.findAll({ type: 'Box' })).filter((c) => c.key?.startsWith('cell-') === true)
+      expect(columns.flatMap((c, i) => (c.text.includes(GLYPH.waitMark) ? [i] : []))).toEqual([2])
+    }
     // The done count is plain text, as on the band and the sidebar.
     expect((await ui.findAll({ type: 'Text', text: ' 1/4' })).map((t) => [t.props.color, t.props.dimColor])).toEqual([[undefined, undefined]])
     // The needs-you strip starts with the session state glyph.

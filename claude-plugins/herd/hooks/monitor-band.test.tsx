@@ -8,6 +8,10 @@ const HAND = new RegExp(GLYPH.waitMark, 'u')
 const HAND_LINE = new RegExp(`^[ ${GLYPH.waitMark}]*${GLYPH.waitMark}[ ${GLYPH.waitMark}]*$`, 'u')
 /** The columns the hands sit at, counting each space or hand as one cell. */
 const columnsOf = (line: string) => [...line].flatMap((ch, i) => (ch === GLYPH.waitMark ? [i] : []))
+/** Outside the terminal each cell is a `cell-<i>` column: the indexes of the columns that hold a hand. */
+type Found = { readonly key: string | undefined; readonly text: string }
+const handColumns = async (ui: { findAll: (q: { type: string }) => Promise<Found[]> }): Promise<number[]> =>
+  (await ui.findAll({ type: 'Box' })).filter((c) => c.key?.startsWith('cell-') === true).flatMap((c, i) => (HAND.test(c.text) ? [i] : []))
 import { bandCells } from './monitor-band'
 import { proof } from './hmac'
 import { TASKS_MJS_SNAPSHOTS } from './tasks-mjs-snapshots.fixture'
@@ -333,8 +337,7 @@ test('an open question puts the ✋ over the blocked cell only, not over running
   const taskList = ['running', 'review', 'fixing', 'blocked'].map(row)
   on('state.get', stateFrom({ snapshot: snapshot({ taskList, question: 'Ship it?' }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  const line = (await ui.findAll({ type: 'Text', text: HAND_LINE })).filter((t) => t.props.size !== 'caption')
-  expect(columnsOf(line[0]?.text ?? '')).toEqual([3])
+  expect(await handColumns(ui)).toEqual([3])
   await ui.unmount()
 })
 
@@ -352,8 +355,7 @@ test('an open ask puts the ✋ over a blocked cell', async ($, on) => {
   const taskList = ['running', 'blocked'].map(row)
   on('state.get', stateFrom({ snapshot: snapshot({ taskList, ask: { id: 'a' } }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  const line = (await ui.findAll({ type: 'Text', text: HAND_LINE })).filter((t) => t.props.size !== 'caption')
-  expect(columnsOf(line[0]?.text ?? '')).toEqual([1])
+  expect(await handColumns(ui)).toEqual([1])
   await ui.unmount()
 })
 
@@ -371,14 +373,10 @@ test('vscode: a small ✋ sits over every waiting cell, in the cell\'s own colum
   const taskList = ['done', 'blocked', 'pending', 'blocked'].map(row)
   on('state.get', stateFrom({ snapshot: snapshot({ taskList, question: 'Ship it?' }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  // Each hand is its own caption-size Text inside the marker line.
+  // Each hand is its own caption-size Text in the amber tone, stacked in its cell's column.
   const hands = (await ui.findAll({ type: 'Text', text: GLYPH.waitMark })).filter((t) => t.text === GLYPH.waitMark)
-  expect(hands.map((t) => t.props.size)).toEqual(['caption', 'caption'])
-  // The marker line: body-size spaces keep the cell width, so hand i sits over cell i.
-  const line = (await ui.findAll({ type: 'Text', text: HAND_LINE })).filter((t) => t.props.size !== 'caption')
-  expect(line.map((t) => t.text)).toEqual([` ${GLYPH.waitMark} ${GLYPH.waitMark}`])
-  expect(line.map((t) => t.props.color)).toEqual([PALETTE.dark.review])
-  expect(columnsOf(line[0]?.text ?? '')).toEqual([1, 3])
+  expect(hands.map((t) => [t.props.size, t.props.color])).toEqual([['caption', PALETTE.dark.review], ['caption', PALETTE.dark.review]])
+  expect(await handColumns(ui)).toEqual([1, 3])
   await ui.unmount()
 })
 
@@ -394,12 +392,14 @@ test('terminal: one ✋ only, over the first waiting cell', async ($, on) => {
   await ui.unmount()
 })
 
-test('the marker line and the cells are monospace, so a space and a ■ are one width', async ($, on) => {
+test('the cells are monospace; the terminal marker line is too, so a space and a ■ are one column there', async ($, on) => {
   on('session.id', () => ({ value: 'me' }))
   on('state.get', stateFrom({ snapshot: snapshot({ taskList: ['done', 'blocked'].map(row), question: 'Ship it?' }, { me: PAGE }) }))
-  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  const line = (await ui.findAll({ type: 'Text', text: HAND_LINE })).filter((t) => t.props.size !== 'caption')
+  const term = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const line = (await term.findAll({ type: 'Text', text: HAND_LINE })).filter((t) => t.props.size !== 'caption')
   expect(line.map((t) => t.props.mono)).toEqual([true])
+  await term.unmount()
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
   const cells = await ui.findAll({ type: 'Text', text: GLYPH.cell })
   expect(cells.map((t) => t.props.mono)).toEqual([true, true])
   await ui.unmount()
@@ -412,13 +412,13 @@ test('a hand goes away once its task stops waiting; the last one takes the line 
   on('state.get', (...args: Parameters<ReturnType<typeof stateFrom>>) => stateFrom({ snapshot: snapshot({ taskList: states.map(row), ...(question === undefined ? {} : { question }) }, { me: PAGE }) })(...args))
   const render = async () => {
     const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
-    const line = ((await ui.findAll({ type: 'Text', text: HAND_LINE })).filter((t) => t.props.size !== 'caption')).map((t) => t.text)
+    const columns = await handColumns(ui)
     await ui.unmount()
-    return line
+    return columns
   }
-  expect(await render()).toEqual([`${GLYPH.waitMark} ${GLYPH.waitMark}`])
+  expect(await render()).toEqual([0, 2])
   states = ['done', 'pending', 'blocked']
-  expect(await render()).toEqual([`  ${GLYPH.waitMark}`])
+  expect(await render()).toEqual([2])
   states = ['done', 'pending', 'done']
   expect(await render()).toEqual([])
   // The question closes: a blocked task stays red, its hand goes.
@@ -450,3 +450,19 @@ test('webHref gives the canonical href of a web link', () => {
   expect(webHref('HTTP://LOCALHOST:4821/m/me?t=1&x=2')).toBe('http://localhost:4821/m/me?t=1&x=2')
   expect(webHref('https://claude.ai/artifact/x')).toBe('https://claude.ai/artifact/x')
 })
+
+for (const surface of ['desktop', 'vscode'] as const) {
+  test(`${surface}: the ✋ sits in its own cell's column, not after spaces whose width differs from a ■ (15 tasks fold to 10 cells, the last blocked)`, async ($, on) => {
+    on('session.id', () => ({ value: 'me' }))
+    const taskList = [...Array.from({ length: 14 }, () => 'done'), 'blocked'].map(row)
+    on('state.get', stateFrom({ snapshot: snapshot({ taskList, question: 'Merge or PR?' }, { me: PAGE }) }))
+    const ui = await $.ui.mount({ ...BAND, surface })
+    const cells = (await ui.findAll({ type: 'Box' })).filter((c) => c.key?.startsWith('cell-') === true)
+    expect(cells.map((c) => c.key)).toEqual(Array.from({ length: 10 }, (_, i) => `cell-${String(i)}`))
+    expect(cells.map((c) => HAND.test(c.text))).toEqual([...Array.from({ length: 9 }, () => false), true])
+    for (const c of cells) expect(c.text).toContain(GLYPH.cell)
+    // No space-padded marker line outside the terminal.
+    expect(await ui.findAll({ type: 'Text', text: new RegExp(` +${GLYPH.waitMark}`, 'u') })).toHaveLength(0)
+    await ui.unmount()
+  })
+}
