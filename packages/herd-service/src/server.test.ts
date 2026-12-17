@@ -18,6 +18,28 @@ import { loadSettings, saveSettings, SETTINGS_VERSION } from './settings-store.j
 import { rawText } from './ws-text.js';
 
 let home: string;
+
+/** The band test's fixture: what the mod polls from /snapshot after tasks.mjs runs (see the tasks.mjs test). */
+const TASKS_FIXTURE = path.join(import.meta.dirname, '../../../claude-plugins/herd/hooks/tasks-mjs-snapshots.fixture.ts');
+const PAGE_TICKET_URL = 'http://localhost:4821/m/s1?t=' + 'a'.repeat(64);
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * A /snapshot body made stable for a committed fixture: epoch times become 0, state-change minutes 0, days 1970-01-01,
+ * and each page URL a fixed local URL with a fake ticket. The shape and every other value stay as the service sent them.
+ */
+function stableSnapshot(body: unknown, key = ''): unknown {
+  if (Array.isArray(body)) return body.map((v) => stableSnapshot(v, key));
+  if (isRecord(body)) {
+    return Object.fromEntries(Object.entries(body).map(([k, v]) => {
+      if (key === 'pages') return [k, typeof v === 'string' ? PAGE_TICKET_URL.replace('/m/s1', `/m/${k}`) : v];
+      return [DAY.test(k) ? '1970-01-01' : k, stableSnapshot(v, k)];
+    }));
+  }
+  if (typeof body === 'number' && (body >= 1e12 || (key === 'states' && body >= 1e6))) return 0;
+  if (typeof body === 'string' && DAY.test(body)) return '1970-01-01';
+  return body;
+}
 let server: RunningServer | undefined;
 let clients: HerdClient[] = [];
 let polled: string = '[]';
@@ -1288,6 +1310,8 @@ describe('local session page (session monitor)', () => {
   });
 
   test('a task added mid-session through tasks.mjs grows the band, page and sidebar counts', async () => {
+    // The band is the mod's: this test records the /snapshot bodies it polls, and the mod's own test (monitor-band.test.tsx)
+    // feeds them through the real mod poll loop into the real band. A changed snapshot shape fails here until rerecorded.
     const info = await sessions('s1');
     const script = path.join(import.meta.dirname, '../../../claude-plugins/herd/scripts/tasks.mjs');
     /** Runs the plugin's own tasks.mjs against this service, as Claude does. */
@@ -1298,12 +1322,9 @@ describe('local session page (session monitor)', () => {
       child.on('close', (code) => { done({ code, stdout }); });
     });
     const total = (a: Agent | null | undefined): number => (a === null || a === undefined ? 0 : (sessionSummary(a, [], Date.now())?.total ?? 0));
-    /** The band: the mod polls /snapshot and counts the session's task list. */
-    const bandTotal = async (): Promise<number> => {
-      const body: unknown = await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json();
-      const agents = isRecord(body) && isRecord(body['state']) && isRecord(body['state']['agents']) ? body['state']['agents'] : {};
-      return total(parseAgent(agents['s1']));
-    };
+    /** The band's input: the /snapshot body the mod polls, with times, days and the page ticket made stable. */
+    const bandSnapshot = async (): Promise<string> => JSON.stringify(stableSnapshot(await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()));
+    const recorded: string[] = [];
     /** The sidebar: the view socket's state, read as the session card reads it. */
     const sidebarHas = (n: number): Promise<ServerMessage> => waitFor(info, 'view', (m) => (m.type === 'state' || m.type === 'snapshot') && total(stateOf(m).agents['s1']) === n).message;
     const page = await pageFor(info, 's1');
@@ -1313,14 +1334,29 @@ describe('local session page (session monitor)', () => {
     expect(await tasksMjs([first])).toEqual({ code: 0, stdout: '' });
     await sidebarHas(1);
     await pageHas(1);
-    expect(await bandTotal()).toBe(1);
+    recorded.push(await bandSnapshot());
 
     // Mid-session, Claude adds a task: every surface counts it.
     const seen = page.messages.length;
     expect(await tasksMjs([first, { id: '2', title: 'Test it', group: 'Plan', status: 'pending' }])).toEqual({ code: 0, stdout: '' });
     expect(total(stateOf(await sidebarHas(2)).agents['s1'])).toBe(2);
     expect((await page.next((m) => total(m.session) === 2, seen)).session?.taskList?.map((t) => t.id)).toEqual(['1', '2']);
-    expect(await bandTotal()).toBe(2);
+    recorded.push(await bandSnapshot());
+    const sessionOf = (text: string): Agent | null => {
+      const body: unknown = JSON.parse(text);
+      const agents = isRecord(body) && isRecord(body['state']) && isRecord(body['state']['agents']) ? body['state']['agents'] : {};
+      return parseAgent(agents['s1']);
+    };
+    expect(recorded.map((b) => total(sessionOf(b)))).toEqual([1, 2]);
+    const fixture = `// Recorded by packages/herd-service/src/server.test.ts ("a task added mid-session through tasks.mjs ...") from a real
+// service after the plugin's tasks.mjs reported one task, then two. Times, days and the page ticket are made stable.
+// Do not edit: rerun that test with HERD_RECORD=1 to write it again.
+export const TASKS_MJS_SNAPSHOTS = [
+${recorded.map((b) => `  ${JSON.stringify(b)},`).join('\n')}
+] as const
+`;
+    if (process.env['HERD_RECORD'] === '1') writeFileSync(TASKS_FIXTURE, fixture);
+    expect(readFileSync(TASKS_FIXTURE, 'utf8'), 'stale fixture: rerun with HERD_RECORD=1').toBe(fixture);
   });
 });
 

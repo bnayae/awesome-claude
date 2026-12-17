@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 import { browserCommand, webHref } from './browser'
 import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, PALETTE, TASK_STATE_TONE, TASK_STATES, type TaskState } from './lib/herd-view.js'
@@ -9,6 +9,8 @@ const HAND_LINE = new RegExp(`^[ ${GLYPH.waitMark}]*${GLYPH.waitMark}[ ${GLYPH.w
 /** The columns the hands sit at, counting each space or hand as one cell. */
 const columnsOf = (line: string) => [...line].flatMap((ch, i) => (ch === GLYPH.waitMark ? [i] : []))
 import { bandCells } from './monitor-band'
+import { proof } from './hmac'
+import { TASKS_MJS_SNAPSHOTS } from './tasks-mjs-snapshots.fixture'
 
 const BAND = {
   plugin: 'herd',
@@ -27,6 +29,8 @@ function stateFrom(values: Record<string, unknown>) {
   return (_: unknown, e: { key: string }) => ({ value: { value: values[e.key], version: e.key in values ? 1 : 0 } })
 }
 
+/** The service file of the recorded service (its token and key are the test's own). */
+const SERVICE = { port: 4711, token: 't0k', answerKey: 'k3y', pid: 99 }
 const OKRUN = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
 type Mounted = {
   findAll(q: { type: string; text?: string | RegExp }): Promise<readonly { text: string; props: { color?: unknown } }[]>
@@ -278,18 +282,48 @@ test('the done count is plain text, as the pane and the sidebar draw it', async 
   await ui.unmount()
 })
 
-test('a task added mid-session (tasks.mjs) grows the count and adds a cell', async ($, on) => {
-  on('session.id', () => ({ value: 'me' }))
-  let states = ['running']
-  on('state.get', (...args: Parameters<ReturnType<typeof stateFrom>>) => stateFrom({ snapshot: snapshot({ taskList: states.map(row) }, { me: PAGE }) })(...args))
+test('a task added mid-session (tasks.mjs) grows the real band: snapshots recorded from a real service, polled by the mod', async ($, on) => {
+  // TASKS_MJS_SNAPSHOTS are the /snapshot bodies of a real Herd service after the plugin's own tasks.mjs reported one
+  // task, then two (recorded by herd-service's server.test.ts, which fails when they go stale). Here the mod's own poll
+  // loop fetches them and the band draws what it stored. Only the HTTP transport and the clock are simulated.
+  const [one, two] = TASKS_MJS_SNAPSHOTS
+  let body: string = one
+  mock.env(on, { HOME: '/home/test' })
+  const clock = mock.clock(on, { now: 1_000 })
+  on('fs.read', () => ({ value: JSON.stringify(SERVICE) }))
+  on('http.fetch', async (_, e) => {
+    if (e.url.endsWith('/snapshot')) return { value: { status: 200, ok: true, headers: {}, text: body } }
+    const challenge = e.init?.headers?.['x-herd-challenge'] ?? ''
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 3, pid: SERVICE.pid, proof: await proof(SERVICE.answerKey, challenge) }) } }
+  })
+  on('process.run', () => ({ value: OKRUN }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 's1' }))
+  on('ui.status', () => ({ value: undefined }))
+  // Resolves the waiter once the poll stores a snapshot it has not stored before.
+  let stored = ''
+  let landed: () => void = () => undefined
+  on('state.set', async (_, e, next) => {
+    const result = await next(e)
+    if (e.key === 'snapshot' && typeof e.value === 'string' && e.value !== stored) { stored = e.value; landed() }
+    return result
+  })
+  const polled = (): Promise<void> => new Promise((resolve) => { landed = resolve })
   const render = async () => {
     const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
     const seen = { one: Boolean(await ui.find({ type: 'Text', text: '0/1 tasks' })), two: Boolean(await ui.find({ type: 'Text', text: '0/2 tasks' })), cells: await colorsOf(ui, GLYPH.cell) }
     await ui.unmount()
     return seen
   }
+  const first = polled()
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await clock.advance(1)
+  await first
   expect(await render()).toEqual({ one: true, two: false, cells: [tone('running')] })
-  states = ['running', 'pending']
+  body = two
+  const second = polled()
+  await clock.advance(10_000)
+  await second
   expect(await render()).toEqual({ one: false, two: true, cells: [tone('running'), tone('pending')] })
 })
 
