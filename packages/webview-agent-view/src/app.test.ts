@@ -475,8 +475,8 @@ describe('session card', () => {
     expect(q('.rib[data-id="c"] .kpis')).toBeNull();
   });
 
-  test('a session with an open question puts the hand on its waiting tasks only; once answered the hand goes', async () => {
-    const tasks = [row('1', 'blocked'), row('2', 'pending')];
+  test('a session with an open question puts the hand on its blocked tasks only; once answered the hand goes', async () => {
+    const tasks = [row('1', 'blocked'), row('2', 'pending'), row('3', 'running'), row('4', 'review'), row('5', 'fixing')];
     await show(at(herd([card({ taskList: tasks, question: 'Which font?' })])), expand('c'));
     expect(qa('.rib[data-id="c"] .trow .wm').map((w) => w.closest('.trow')?.getAttribute('data-task'))).toEqual(['1']);
     await show(at(herd([card({ taskList: tasks })])));

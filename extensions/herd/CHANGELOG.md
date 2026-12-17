@@ -2,11 +2,12 @@
 
 ## 1.6.1
 
-- Task state icons on the task page and in the sidebar: done ✓, running ▶, in review 👓, fixing 🐞, blocked ⛔, failed ✕, pending ○, skipped ⤳. Each is the bare glyph with a thin halo in its state colour, readable in the light and dark themes. A task that waits for you has a small ✋ on its icon's corner.
+- Task state icons on the task page and in the sidebar: done ✓, running ▶, in review 👓, fixing 🐞, blocked ⛔, failed ✕, pending ○, skipped ⤳. Each is the bare glyph with a thin halo in its state colour, readable in the light and dark themes. A blocked task of a session that waits for you (open question or approval) has a small ✋ on its icon's corner. Running, review and fixing tasks get none.
 - A denser task table on the page: the id sits before the title, the status column shows the icon (and the label on a wide window), and an Activity column shows each task's chart (at most 12 bars). Task rows show no times; the chart's tooltip holds the span its bars cover (up to 6 hours; a longer task shows its newest 12 bars). Group times stay.
 - On a narrow page the Note column is hidden; a row with a note shows `ⓘ`, and the note shows when you hover or focus the row. The page does not scroll sideways at 360 px.
 - The sidebar's task rows and task drill-down show the same icons.
 - With the Claude plugin, the `/herd` pane shows the session's summary line, and a task added in the middle of a session reaches the sidebar, the page and the band.
+- With the Claude plugin, the band and the `/herd` pane put the ✋ only on blocked tasks of a waiting session, as the page and the sidebar do. In 1.6.0 they also put it on running, review and fixing tasks.
 - Update the extension together with the plugin.
 
 ## 1.6.0

@@ -121,15 +121,16 @@ function local(h, m, daysAgo = 0) {
 }
 
 // Every task has times; a row shows none (they are in the chart tooltip). Two 24-bar charts are cut by the Activity column
-// to their newest CHART.rowBars bars. Task 2 waits for you. Its title and note hold long unbroken words (an env name, a class
-// name): they must wrap, not push the page sideways. Its row has keyboard focus, so on a narrow page its note card shows.
+// to their newest CHART.rowBars bars. The blocked task (5) waits for you. Task 2's title and note hold long unbroken words (an env
+// name, a class name): they must wrap, not push the page sideways. Its row has keyboard focus, so on a narrow page its note card shows.
 const tasks = [
   { id: '1', title: 'Install deps', group: 'Setup', status: 'done', note: '', order: 0, updatedAt: '2026-12-16T09:00:00.000Z', activity: chart(1), startedAt: local(0, 5), endedAt: local(0, 9) },
-  { id: '2', title: 'Bump HERD_PLUGIN_VERSION', group: 'Build', status: 'running', note: 'Waiting on AbstractSingletonProxyFactoryBeanImplementationHelper', order: 1, updatedAt: '2026-12-16T09:10:00.000Z', activity: chart(3), startedAt: local(0, 10), waiting: true },
+  { id: '2', title: 'Bump HERD_PLUGIN_VERSION', group: 'Build', status: 'running', note: 'Waiting on AbstractSingletonProxyFactoryBeanImplementationHelper', order: 1, updatedAt: '2026-12-16T09:10:00.000Z', activity: chart(3), startedAt: local(0, 10) },
   { id: '3', title: 'Long title '.repeat(19).slice(0, 200), group: 'Review', status: 'review', note: '', order: 2, updatedAt: '2026-12-16T09:20:00.000Z', activity: chart(24), startedAt: local(23, 10, 1) },
   { id: '4', title: 'Ship it', group: 'Release', status: 'fixing', note: 'Long note '.repeat(30).slice(0, 300), order: 3, updatedAt: '2026-12-16T09:30:00.000Z', activity: chart(24), startedAt: local(0, 20), endedAt: local(0, 40) },
   // The other states, with no chart, so every state icon is measured.
-  ...['blocked', 'failed', 'pending', 'skipped'].map((status, i) => ({ id: String(5 + i), title: `A ${status} task`, group: 'Release', status, note: '', order: 4 + i, updatedAt: '2026-12-16T09:40:00.000Z' })),
+  // Only a blocked task waits for you (`taskWaits`), so the blocked one carries the wait mark.
+  ...['blocked', 'failed', 'pending', 'skipped'].map((status, i) => ({ id: String(5 + i), title: `A ${status} task`, group: 'Release', status, note: '', order: 4 + i, updatedAt: '2026-12-16T09:40:00.000Z', ...(status === 'blocked' ? { waiting: true } : {}) })),
 ];
 const meta = {
   title: 'Chart bars', subtitle: 'repo · main · Running',
@@ -352,10 +353,10 @@ function sidebarHarness() {
   const session = {
     id: 's1', kind: 'session', sessionId: 's1', name: 'Chart bars', repo: { name: 'repo', root: '/r' }, place: { kind: 'branch', name: 'main', path: '/r' },
     startedAt: m0 * MIN, lastStepAt: now - 5_000, toolCalls: 3, errors: 0, recentSteps: ['Edit: a.ts'], activity: [], currentStep: 'Edit: a.ts',
-    // An open question: the running task waits for you, so its icon wears the wait mark.
+    // An open question: the blocked task waits for you, so its icon wears the wait mark (a running task would not).
     question: 'Which font?',
     taskList: [
-      { id: '1', subject: 'Write the parser', state: 'running', since: now - 40 * MIN, reviewRounds: 0, startedAt: now - 40 * MIN },
+      { id: '1', subject: 'Write the parser', state: 'blocked', since: now - 40 * MIN, reviewRounds: 0, startedAt: now - 40 * MIN },
       { id: '2', subject: 'Install deps', state: 'done', since: now - 45 * MIN, reviewRounds: 0, startedAt: (m0 + 1) * MIN, endedAt: now - 45 * MIN, doneAt: now - 45 * MIN },
     ],
     timeline: { working: [[m0, m0 + 49]], waiting: [], detail },
@@ -404,7 +405,7 @@ setTimeout(() => {
 
 /** The checks of every sidebar run. `theme`: the VS Code theme kind the run sets (dark when none). */
 function checkSidebar(result, width, scale, where, theme = 'dark') {
-  // The open card shows the running task (it waits: the session has a question); the done task folds away.
+  // The open card shows the blocked task (it waits: the session has a question); the done task folds away.
   if (result.icons.length !== 1) problems.push(`${where}: ${String(result.icons.length)} sidebar task rows, expected 1`);
   for (const icon of result.icons) {
     const want = rgb(PALETTE[theme][TASK_STATE_TONE[icon.state]]);

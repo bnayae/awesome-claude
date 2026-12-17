@@ -203,7 +203,7 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     await ui.unmount()
   })
 
-  test(`${surface}: an expanded waiting session draws the band's cells: state tones, mono, and the ✋ over waiting tasks`, async ($, on) => {
+  test(`${surface}: an expanded waiting session draws the band's cells: state tones, mono, and the ✋ over the blocked task only`, async ($, on) => {
     const taskList = ['done', 'running', 'blocked', 'pending'].map((state, i) => ({ id: String(i), state, since: 1, reviewRounds: 0 }))
     on('state.get', stateFrom({
       ui: { shape: 'ui-1', value: { order: 'needs', expanded: ['Wait'] } },
@@ -215,9 +215,12 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     const states: readonly TaskState[] = ['done', 'running', 'blocked', 'pending']
     expect(cells.map((t) => t.props.color)).toEqual(states.map((st) => PALETTE.dark[TASK_STATE_TONE[st]]))
     expect(cells.map((t) => t.props.mono)).toEqual([true, true, true, true])
-    // The terminal draws one hand, over the first waiting task; other surfaces one over each.
+    // Only the blocked task waits, so every surface draws one hand, over the blocked cell; the running task gets none.
     const hands = (await ui.findAll({ type: 'Text', text: GLYPH.waitMark })).filter((t) => t.text === GLYPH.waitMark)
-    expect(hands).toHaveLength(surface === 'terminal' ? 1 : 2)
+    expect(hands).toHaveLength(1)
+    const handLine = new RegExp(`^[ ${GLYPH.waitMark}]*${GLYPH.waitMark}[ ${GLYPH.waitMark}]*$`, 'u')
+    const line = (await ui.findAll({ type: 'Text', text: handLine })).filter((t) => t.props.size !== 'caption').map((t) => t.text)
+    expect(line).toEqual([`  ${GLYPH.waitMark}`])
     // The done count is plain text, as on the band and the sidebar.
     expect((await ui.findAll({ type: 'Text', text: ' 1/4' })).map((t) => [t.props.color, t.props.dimColor])).toEqual([[undefined, undefined]])
     // The needs-you strip starts with the session state glyph.

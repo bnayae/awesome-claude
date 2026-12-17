@@ -205,7 +205,7 @@ var ITEM_STATUS = new Map([
   ["completed", "done"]
 ]);
 var isFinished = (state) => FINISHED_STATES.some((s) => s === state);
-var WAITING_TASK_STATES = ["running", "review", "fixing", "blocked"];
+var WAITING_TASK_STATES = ["blocked"];
 var taskWaits = (state, sessionWaiting) => sessionWaiting && WAITING_TASK_STATES.some((s) => s === state);
 function taskCounts(list) {
   return { done: list.filter((row) => isFinished(row.state)).length, total: list.length };

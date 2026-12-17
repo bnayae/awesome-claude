@@ -42,14 +42,14 @@ describe('taskDocs', () => {
     expect(taskDocs(agent(), NOW, false, false)).toEqual([]);
   });
 
-  test('while the session waits, a running, review, fixing or blocked task waits for you; no other does', () => {
+  test('while the session waits, only a blocked task waits for you: running, review and fixing do not', () => {
     const states = ['done', 'skipped', 'running', 'review', 'fixing', 'blocked', 'failed', 'pending'] as const;
     const session = agent({ taskList: states.map((state, i) => task(String(i + 1), { state })) });
-    expect(taskDocs(session, NOW, false, true).map((d) => d.waiting)).toEqual([undefined, undefined, true, true, true, true, undefined, undefined]);
+    expect(taskDocs(session, NOW, false, true).map((d) => d.waiting)).toEqual([undefined, undefined, undefined, undefined, undefined, true, undefined, undefined]);
   });
 
   test('a session with nothing open has no waiting task: a blocked task waits for no one (Ruling 27)', () => {
-    const docs = taskDocs(agent({ taskList: [task('1', { state: 'blocked' }), task('2', { state: 'running' })] }), NOW, false, false);
+    const docs = taskDocs(agent({ taskList: (['blocked', 'running', 'review', 'fixing'] as const).map((state, i) => task(String(i + 1), { state })) }), NOW, false, false);
     for (const doc of docs) expect(doc).not.toHaveProperty('waiting');
   });
 });

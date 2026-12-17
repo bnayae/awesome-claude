@@ -440,12 +440,13 @@ describe('taskList', () => {
     for (const property of icon?.keys() ?? []) expect(property).not.toMatch(/border|background|box-shadow/);
   });
 
-  test('while the session waits, a running, review, fixing or blocked task wears the hand on its icon corner and says "waiting for you"', () => {
-    tasks = [task('1', 'blocked'), task('2', 'running'), task('3', 'pending'), task('4', 'review')];
+  test('while the session waits, only a blocked task wears the hand on its icon corner and says "waiting for you"', () => {
+    tasks = [task('1', 'blocked'), task('2', 'running'), task('3', 'pending'), task('4', 'review'), task('5', 'fixing')];
     sessionWaiting = true;
     draw();
     const hand = (id: string): string | null => q(`.trow[data-task="${id}"] .ic .wm`)?.textContent ?? null;
-    expect(['1', '2', '3', '4'].map(hand)).toEqual([GLYPH.waitMark, GLYPH.waitMark, null, GLYPH.waitMark]);
+    expect(['1', '2', '3', '4', '5'].map(hand)).toEqual([GLYPH.waitMark, null, null, null, null]);
+    expect(q('.trow[data-task="2"] .ic-sr')).toBeNull();
     expect(text('.trow[data-task="1"] .ic-sr')).toBe('waiting for you');
     expect(q('.trow[data-task="3"] .ic-sr')).toBeNull();
     expect(el('.trow[data-task="1"] .ic').getAttribute('title')).toBe(`${TASK_STATE_LABEL.blocked} · waiting for you`);
@@ -460,7 +461,7 @@ describe('taskList', () => {
   });
 
   test('a session with nothing open marks no task: a blocked task waits for no one (Ruling 27)', () => {
-    tasks = [task('1', 'blocked'), task('2', 'running')];
+    tasks = [task('1', 'blocked'), task('2', 'running'), task('3', 'review'), task('4', 'fixing')];
     draw();
     expect(qa('.wm, .ic-sr')).toHaveLength(0);
   });

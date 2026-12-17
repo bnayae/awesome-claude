@@ -194,10 +194,10 @@ test('bandCells: one cell per task, each in its own state; nothing waits without
   expect(bandCells([{ state: 'review' }, { state: 'fixing' }, { state: 'skipped' }], false)).toEqual([cell('review'), cell('fixing'), cell('skipped')])
 })
 
-test('bandCells: an open question or ask makes every running, review, fixing and blocked task wait; the cell keeps its state', () => {
+test('bandCells: an open question or ask makes only a blocked task wait; running, review and fixing do not; the cell keeps its state', () => {
   const states: TaskState[] = ['done', 'running', 'review', 'fixing', 'blocked', 'failed', 'pending', 'skipped']
   expect(bandCells(states.map((state) => ({ state })), true)).toEqual([
-    cell('done'), cell('running', true), cell('review', true), cell('fixing', true), cell('blocked', true), cell('failed'), cell('pending'), cell('skipped'),
+    cell('done'), cell('running'), cell('review'), cell('fixing'), cell('blocked', true), cell('failed'), cell('pending'), cell('skipped'),
   ])
 })
 
@@ -215,7 +215,8 @@ test('bandCells: 20 tasks fold to 10 cells, worst state wins', () => {
 
 test('bandCells: a folded cell waits when any of its tasks waits', () => {
   expect(bandCells([{ state: 'blocked' }, { state: 'running' }], true, 1)).toEqual([cell('blocked', true)])
-  expect(bandCells([{ state: 'failed' }, { state: 'review' }], true, 1)).toEqual([cell('failed', true)])
+  expect(bandCells([{ state: 'failed' }, { state: 'blocked' }], true, 1)).toEqual([cell('blocked', true)])
+  expect(bandCells([{ state: 'failed' }, { state: 'review' }], true, 1)).toEqual([cell('failed')])
 })
 
 test('bandCells: a folded cell of done and skipped is done', () => {
@@ -327,21 +328,41 @@ test('a task added mid-session (tasks.mjs) grows the real band: snapshots record
   expect(await render()).toEqual({ one: false, two: true, cells: [tone('running'), tone('pending')] })
 })
 
-test('an open question turns the running cell to waiting', async ($, on) => {
+test('an open question puts the ✋ over the blocked cell only, not over running, review or fixing', async ($, on) => {
   on('session.id', () => ({ value: 'me' }))
-  const taskList = ['done', 'running'].map(row)
+  const taskList = ['running', 'review', 'fixing', 'blocked'].map(row)
   on('state.get', stateFrom({ snapshot: snapshot({ taskList, question: 'Ship it?' }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await ui.find({ type: 'Text', text: HAND })).toBeTruthy()
+  const line = (await ui.findAll({ type: 'Text', text: HAND_LINE })).filter((t) => t.props.size !== 'caption')
+  expect(columnsOf(line[0]?.text ?? '')).toEqual([3])
   await ui.unmount()
 })
 
-test('an open ask turns the running cell to waiting', async ($, on) => {
+test('an open ask puts no ✋ over a running cell', async ($, on) => {
   on('session.id', () => ({ value: 'me' }))
   const taskList = ['running'].map(row)
   on('state.get', stateFrom({ snapshot: snapshot({ taskList, ask: { id: 'a' } }, { me: PAGE }) }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await ui.find({ type: 'Text', text: HAND })).toBeTruthy()
+  expect(await ui.findAll({ type: 'Text', text: HAND })).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('an open ask puts the ✋ over a blocked cell', async ($, on) => {
+  on('session.id', () => ({ value: 'me' }))
+  const taskList = ['running', 'blocked'].map(row)
+  on('state.get', stateFrom({ snapshot: snapshot({ taskList, ask: { id: 'a' } }, { me: PAGE }) }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const line = (await ui.findAll({ type: 'Text', text: HAND_LINE })).filter((t) => t.props.size !== 'caption')
+  expect(columnsOf(line[0]?.text ?? '')).toEqual([1])
+  await ui.unmount()
+})
+
+test('a session with nothing open puts no ✋ over running, review, fixing or blocked cells', async ($, on) => {
+  on('session.id', () => ({ value: 'me' }))
+  const taskList = ['running', 'review', 'fixing', 'blocked'].map(row)
+  on('state.get', stateFrom({ snapshot: snapshot({ taskList }, { me: PAGE }) }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await ui.findAll({ type: 'Text', text: HAND })).toHaveLength(0)
   await ui.unmount()
 })
 

@@ -253,11 +253,13 @@ describe('tasks', () => {
     expect(icons.every((i) => i.getAttribute('aria-hidden') === 'true')).toBe(true);
   });
 
-  test('a waiting task wears the wait mark on its icon and says so to screen readers; the legend names it', () => {
-    herd.receive(page({ session: agent({ taskList: [task('1', { state: 'blocked' }), task('2', { state: 'running' }), task('3', { state: 'pending' })] }), ask: choiceAsk }));
+  test('a waiting session puts the wait mark on its blocked tasks only, says so to screen readers; the legend counts them', () => {
+    const states = ['blocked', 'running', 'pending', 'review', 'fixing', 'blocked'] as const;
+    herd.receive(page({ session: agent({ taskList: states.map((state, i) => task(String(i + 1), { state })) }), ask: choiceAsk }));
     const marks = [...document.querySelectorAll('#groups tbody .st')];
-    expect(marks.map((m) => m.querySelector('.st-icon .wm')?.textContent ?? null)).toEqual([GLYPH.waitMark, GLYPH.waitMark, null]);
-    expect(marks.map((m) => m.querySelector('.sr')?.textContent ?? null)).toEqual([', waiting for you', ', waiting for you', null]);
+    expect(marks.map((m) => m.querySelector('.st-icon .wm')?.textContent ?? null)).toEqual([GLYPH.waitMark, null, null, null, null, GLYPH.waitMark]);
+    expect(marks.map((m) => m.querySelector('.sr')?.textContent ?? null)).toEqual([', waiting for you', null, null, null, null, ', waiting for you']);
+    expect(marks[1]?.getAttribute('title')).toBe(TASK_STATE_LABEL.running);
     expect(marks[0]?.getAttribute('title')).toBe(`${TASK_STATE_LABEL.blocked} · waiting for you`);
     expect(marks[2]?.getAttribute('title')).toBe(TASK_STATE_LABEL.pending);
     // The hand sits inside the icon, so it hides from screen readers with it, and has no halo of the state.
@@ -274,6 +276,12 @@ describe('tasks', () => {
     herd.receive(page({ session: agent({ taskList: [task('1', { state: 'blocked' })] }) }));
     expect(document.querySelectorAll('#groups .wm, #groups .st .sr')).toHaveLength(0);
     expect([...byId('legend').children].map((i) => i.textContent)).toEqual([`${TASK_STATE_GLYPH.blocked}Blocked 1`]);
+  });
+
+  test('a waiting session with no blocked task has no wait mark, and the legend no waiting entry', () => {
+    herd.receive(page({ session: agent({ taskList: (['running', 'review', 'fixing'] as const).map((state, i) => task(String(i + 1), { state })) }), ask: choiceAsk }));
+    expect(document.querySelectorAll('#groups .wm, #groups .st .sr')).toHaveLength(0);
+    expect([...byId('legend').children].map((i) => i.textContent).filter((x) => x.includes(WAIT_LABEL))).toEqual([]);
   });
 
   test('a title with markup adds no element', () => {

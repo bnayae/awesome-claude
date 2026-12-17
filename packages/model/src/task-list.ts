@@ -108,13 +108,13 @@ const NATIVE_STATE: Readonly<Record<NativeStatus, TaskState>> = { pending: 'pend
 /** `done` and `skipped` end a task for good: they count as finished (`FINISHED_STATES`, the rule of every surface). */
 export const isFinished = (state: TaskState): boolean => FINISHED_STATES.some((s) => s === state);
 
-/** The task states that wait for you while the session has an open question or ask. */
-export const WAITING_TASK_STATES = ['running', 'review', 'fixing', 'blocked'] as const satisfies readonly TaskState[];
+/** The task states that wait for you while the session has an open question or ask: blocked only. */
+export const WAITING_TASK_STATES = ['blocked'] as const satisfies readonly TaskState[];
 
 /**
- * A task waits for you when its session has an open question or ask (`sessionWaiting`) and the task is running, in review,
- * fixing or blocked. A blocked task of a session with nothing open does not (Ruling 27). One rule for every surface:
- * the band, the pane, the page and the sidebar mark such a task with `GLYPH.waitMark`.
+ * A task waits for you when its session has an open question or ask (`sessionWaiting`) and the task is blocked.
+ * A running, review or fixing task does not, and a blocked task of a session with nothing open does not (Ruling 27).
+ * One rule for every surface: the band, the pane, the page and the sidebar mark such a task with `GLYPH.waitMark`.
  */
 export const taskWaits = (state: TaskState, sessionWaiting: boolean): boolean => sessionWaiting && WAITING_TASK_STATES.some((s) => s === state);
 const ENDED: readonly TaskState[] = ['done', 'skipped', 'failed'];
