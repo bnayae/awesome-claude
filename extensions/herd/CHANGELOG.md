@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0
 
 - With the Claude plugin, the band above the prompt in VS Code puts the ✋ over the blocked task's cell, not several cells to its left.
 - The row's Open ▾ menu starts with Monitor in browser, then Monitor in integrated browser (the VS Code integrated browser), then Open chat and the other openers. A VS Code without the integrated browser warns and opens the page in your browser.
