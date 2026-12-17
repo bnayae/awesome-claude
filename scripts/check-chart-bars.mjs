@@ -120,10 +120,11 @@ function local(h, m, daysAgo = 0) {
 }
 
 // Every task has times; a row shows none (they are in the chart tooltip). Two 24-bar charts are cut by the Activity column
-// to their newest CHART.rowBars bars. Task 2 waits for you.
+// to their newest CHART.rowBars bars. Task 2 waits for you. Its title and note hold long unbroken words (an env name, a class
+// name): they must wrap, not push the page sideways. Its row has keyboard focus, so on a narrow page its note card shows.
 const tasks = [
   { id: '1', title: 'Install deps', group: 'Setup', status: 'done', note: '', order: 0, updatedAt: '2026-12-16T09:00:00.000Z', activity: chart(1), startedAt: local(0, 5), endedAt: local(0, 9) },
-  { id: '2', title: 'Write the parser', group: 'Build', status: 'running', note: 'Parsing input', order: 1, updatedAt: '2026-12-16T09:10:00.000Z', activity: chart(3), startedAt: local(0, 10), waiting: true },
+  { id: '2', title: 'Bump HERD_PLUGIN_VERSION', group: 'Build', status: 'running', note: 'Waiting on AbstractSingletonProxyFactoryBeanImplementationHelper', order: 1, updatedAt: '2026-12-16T09:10:00.000Z', activity: chart(3), startedAt: local(0, 10), waiting: true },
   { id: '3', title: 'Long title '.repeat(19).slice(0, 200), group: 'Review', status: 'review', note: '', order: 2, updatedAt: '2026-12-16T09:20:00.000Z', activity: chart(24), startedAt: local(23, 10, 1) },
   { id: '4', title: 'Ship it', group: 'Release', status: 'fixing', note: 'Long note '.repeat(30).slice(0, 300), order: 3, updatedAt: '2026-12-16T09:30:00.000Z', activity: chart(24), startedAt: local(0, 20), endedAt: local(0, 40) },
   // The other states, with no chart, so every state icon is measured.
@@ -155,6 +156,9 @@ const measure = `<pre id="result"></pre>
 // The page draws from promise callbacks; a timer runs after them. A failure is written out, never swallowed.
 setTimeout(() => {
   try {
+  // The first row with a note gets keyboard focus: on a narrow page its note card shows, and is measured with the rest.
+  const noted = document.querySelector('#groups tr[data-note]');
+  if (noted) noted.focus();
   const charts = [...document.querySelectorAll('.act')].map((c) => [...c.querySelectorAll('i')].map((i) => i.getBoundingClientRect()));
   const widths = charts.flat().map((r) => r.width);
   const heights = [...document.querySelectorAll('.act i')].map((i) => ({ idle: i.classList.contains('idle'), h: i.getBoundingClientRect().height }));
