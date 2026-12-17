@@ -69,7 +69,8 @@ export function taskEnd(task: SessionTask, sessionEndedAt: number | undefined): 
 /**
  * The task's calls from its start to its end, or to now while it is open. Undefined for a task that never started or a
  * span without work. `processAlive` as in `deriveState`: an open task of an idle session has no end. `maxBars`: the most
- * bars, `CHART.taskBars` unless given; the page's task rows pass `CHART.rowBars`, so the whole span fits in fewer bars.
+ * bars, `CHART.taskBars` unless given; the page's task rows pass `CHART.rowBars`. A span longer than `maxBars` bars of
+ * 30 minutes keeps its newest bars, and `fromMs` is then the first bar kept, not the task start.
  */
 export function taskActivity(task: SessionTask, session: Agent, nowMs: number, processAlive: boolean, maxBars: number = TASK_MAX_BARS): ActivityLevels | undefined {
   const span = taskSpan(task, endMinuteOf(session, nowMs));

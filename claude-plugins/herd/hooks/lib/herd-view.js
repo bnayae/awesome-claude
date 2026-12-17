@@ -76,7 +76,7 @@ var CHART = {
   minBarPx: 3,
   /** Task and group charts keep at most this many bars, the newest. */
   taskBars: 24,
-  /** A task row's chart (the page's Activity column) fits the task's whole span in at most this many bars. */
+  /** A task row's chart (the page's Activity column) has at most this many bars: up to 6 hours of the task fit (bars grow to 30 minutes); a longer task keeps its newest bars. */
   rowBars: 12,
   /** A session chart has at most this many bars. */
   sessionBars: 60,

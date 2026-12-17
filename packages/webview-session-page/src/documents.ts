@@ -89,8 +89,8 @@ const groupOf = (t: SessionTask): string => splitSubject(t.subject ?? `Task ${t.
 
 /**
  * The task rows. Charts change at most once a minute: they depend on `nowMs` only through its minute. `live` is the
- * page message's: an open task of an idle session (turn ended, process alive) has no end. A row's chart fits the task's
- * whole span in `CHART.rowBars` bars, for the page's Activity column. `sessionWaiting`: the session has an open question
+ * page message's: an open task of an idle session (turn ended, process alive) has no end. A row's chart has at most
+ * `CHART.rowBars` bars, for the page's Activity column: up to 6 hours of the task fit, a longer task keeps its newest bars. `sessionWaiting`: the session has an open question
  * or ask (the page's ask card is open, `askDoc(message).open`); a task then waits as `taskWaits` says.
  */
 export function taskDocs(session: Agent | null, nowMs: number, live: boolean, sessionWaiting: boolean): TaskDoc[] {

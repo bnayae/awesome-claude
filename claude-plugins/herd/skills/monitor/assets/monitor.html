@@ -193,7 +193,7 @@ td.activity .act { margin-left: 0; }
 //   meta/page    {subtitle, title?, summary?}   (optional; subtitle and title override the ones baked into the page)
 //   Charts, all optional (Herd fills them on the local page): tasks/<id>.activity, meta/page.activity (the session),
 //   meta/page.groups [{name, activity?, startedAt?, endedAt?}] (name = the tasks' group). activity {bars: 0..1 per bar, oldest first, barMinutes, from, to?}.
-//   A task row's chart (the Activity column) shows the newest CHART.rowBars bars; its start and end are in its tooltip.
+//   A task row's chart (the Activity column) shows the newest CHART.rowBars bars; its tooltip holds the span those bars cover.
 //   Times, all optional (ISO): a group's show at the right of its heading. tasks/<id>.startedAt/endedAt are not shown.
 //   tasks/<id>.waiting (optional, Herd fills it): true puts the wait mark on the task's state icon.
 // State order, labels, state icons, the note mark, the wait mark and its label, colour variables, chart sizes, chart
@@ -401,7 +401,7 @@ function render(rows) {
       tr.appendChild(what);
       const st = el("td", "st-cell"); st.appendChild(stateMark(t.status, t.waiting)); tr.appendChild(st);
       tr.appendChild(el("td", "note", t.note));
-      // Activity: the newest CHART.rowBars bars. The tooltip holds its start and end (or now).
+      // Activity: the newest CHART.rowBars bars. The tooltip holds the span they cover: its start and end (or now).
       const act = el("td", "activity");
       const tChart = chart(t.activity, CHART.rowBars); if (tChart) act.appendChild(tChart);
       tr.appendChild(act);
