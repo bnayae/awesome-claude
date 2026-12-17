@@ -1,9 +1,10 @@
-// SessionStart hook: tells the session how to ask a blocking question and how to report its task list on its Herd page.
+// SessionStart hook: tells the session how to ask a blocking question and how to report its task list on its Herd page,
+// and tells the service it did (`/task-guide`).
 // The note never holds the page URL: that URL carries a ticket that can answer Allow/Deny, so it
 // stays out of the model's context. People reach the page from the band, the /herd pane and the extension.
 // Prints nothing when the service does not answer in time. Always exits 0.
 import path from 'node:path';
-import { readServiceInfo, readStdin, startServiceIfDown } from './lib.mjs';
+import { post, readServiceInfo, readStdin, startServiceIfDown } from './lib.mjs';
 
 // One deadline from the hook's start bounds every wait: an old service's stop (up to about 2 s),
 // the new one's start and the last request. The hook's timeout is 5 s.
@@ -72,6 +73,9 @@ try {
       if (!healthy) await new Promise((resolve) => setTimeout(resolve, Math.min(POLL_MS, Math.max(0, deadline - Date.now()))));
     }
     if (healthy) {
+      // The page advises /herd:monitor to a session with no task list that never got this note. Best effort: an
+      // older service answers 404, and the note still goes out.
+      await post('/task-guide', JSON.stringify({ sessionId }), Math.min(400, Math.max(1, deadline - Date.now())));
       process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: noteFor(sessionId) } })}\n`);
     }
   }

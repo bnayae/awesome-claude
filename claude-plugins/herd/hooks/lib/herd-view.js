@@ -214,10 +214,12 @@ function taskCounts(list) {
 // ../../packages/model/src/herd.ts
 var QUIET_WITH_DEAD_PROCESS_MS = 10 * 6e4;
 var QUIET_WITHOUT_PROCESS_MS = 60 * 6e4;
+var MONITOR_SKILL = "herd:monitor";
+var MONITOR_COMMAND = new RegExp(`^\\s*/${MONITOR_SKILL}(\\s|$)|<command-name>/${MONITOR_SKILL}</command-name>`);
 function hasValidOptionalFields(agent) {
   if (!isRecord(agent)) return false;
   const ask = agent["ask"];
-  return (agent["task"] === void 0 || typeof agent["task"] === "string") && (agent["monitorUrl"] === void 0 || typeof agent["monitorUrl"] === "string") && (ask === void 0 || isRecord(ask) && typeof ask["id"] === "string");
+  return (agent["task"] === void 0 || typeof agent["task"] === "string") && (agent["monitorUrl"] === void 0 || typeof agent["monitorUrl"] === "string") && (agent["taskGuide"] === void 0 || agent["taskGuide"] === true) && (ask === void 0 || isRecord(ask) && typeof ask["id"] === "string");
 }
 function isHerdState(value) {
   return isRecord(value) && isRecord(value["agents"]) && Object.values(value["agents"]).every(hasValidOptionalFields) && Array.isArray(value["history"]) && value["history"].every(hasValidOptionalFields) && isRecord(value["today"]) && isRecord(value["sources"]) && isRecord(value["pids"]) && isRecord(value["turnEnded"]) && isRecord(value["kinds"]);

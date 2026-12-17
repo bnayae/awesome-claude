@@ -124,11 +124,12 @@ describe('activityChart', () => {
     expect(el('.achart').getAttribute('aria-label')).toBe(chartLabel('09:00', CHART_TEXT.open, 2));
   });
 
-  test('a started task without a chart still shows its start and end times', () => {
-    render(activityChart(undefined, 'task', { nowMs: NOW_MS, times: { startedAt: day(9, 5) } }), host);
-    expect(q('.achart.task .bars')).toBeNull();
-    expect(q('.achart.task')?.getAttribute('role')).toBeNull();
-    expect(qa('.achart.task .times span').map((e) => e.textContent)).toEqual(['09:05', 'now']);
+  test('a task chart draws no times: the row time tooltip holds them', () => {
+    render(activityChart(levels([1, 0.5], { barMinutes: 2 }), 'task', { nowMs: NOW_MS }), host);
+    expect(q('.achart.task .bars')).not.toBeNull();
+    expect(q('.times')).toBeNull();
+    render(activityChart(undefined, 'task', { nowMs: NOW_MS }), host);
+    expect(q('.achart')).toBeNull();
   });
 
   test('the head-line chart draws the newest 24 bars, newest last', () => {
@@ -178,17 +179,6 @@ describe('activityChart', () => {
     }
   });
 
-  test('a task chart shows its start and end times, or now while it is open', () => {
-    const lv = levels([1, 0.5], { barMinutes: 2 });
-    render(activityChart(lv, 'task', { nowMs: NOW_MS, times: { startedAt: day(9, 5), endedAt: day(14, 30) } }), host);
-    expect(qa('.achart.task .times span').map((e) => e.textContent)).toEqual(['09:05', '14:30']);
-    render(activityChart(lv, 'task', { nowMs: NOW_MS, times: { startedAt: day(9, 5) } }), host);
-    expect(qa('.achart.task .times span').map((e) => e.textContent)).toEqual(['09:05', 'now']);
-    render(activityChart(lv, 'task', { nowMs: NOW_MS, times: { startedAt: new Date(2026, 0, 1, 23, 10).getTime() } }), host);
-    expect(qa('.achart.task .times span').map((e) => e.textContent)).toEqual(['Jan 1, 23:10', 'now']);
-    render(activityChart(lv, 'task', { nowMs: NOW_MS }), host);
-    expect(q('.times')).toBeNull();
-  });
 });
 
 describe('chart styles', () => {
@@ -327,7 +317,7 @@ describe('taskList', () => {
     expect(qa('.trow')).toHaveLength(3);
   });
 
-  test('a started row has its task chart right after the title, with its start and end times; a pending row has none', () => {
+  test('a started row has its task chart right after the title; its start, end and duration are only in the time tooltip; a pending row has none', () => {
     tasks = [task('1', 'running', { startedAt: NOW - 30 * MIN }), task('2', 'pending'), task('3', 'review', { startedAt: NOW - 30 * MIN, endedAt: NOW - 10 * MIN })];
     draw();
     expect(qa('.trow .achart.task .bars')).toHaveLength(2);
@@ -336,24 +326,25 @@ describe('taskList', () => {
     expect(qa('.trow[data-task="1"] .achart.task .bars > .bs > i.b').map((x) => x.className)).toEqual(['b', 'b idle']);
     // One accent colour, as on the page: a task bar takes no state colour.
     expect(q('.trow .achart [class*="b-st-"]')).toBeNull();
+    expect(q('.trow .times')).toBeNull();
     const clock = (ms: number): string => `${String(new Date(ms).getHours()).padStart(2, '0')}:${String(new Date(ms).getMinutes()).padStart(2, '0')}`;
-    expect(qa('.trow[data-task="1"] .times span').map((e) => e.textContent)).toEqual([clock(NOW - 30 * MIN), 'now']);
-    expect(qa('.trow[data-task="3"] .times span').map((e) => e.textContent)).toEqual([clock(NOW - 30 * MIN), clock(NOW - 10 * MIN)]);
+    expect(el('.trow[data-task="1"] .tt').getAttribute('title')).toBe(`${clock(NOW - 30 * MIN)} – now · 30m`);
+    expect(el('.trow[data-task="3"] .tt').getAttribute('title')).toBe(`${clock(NOW - 30 * MIN)} – ${clock(NOW - 10 * MIN)} · 20m`);
+    expect(el('.trow[data-task="2"] .tt').hasAttribute('title')).toBe(false);
   });
 
-  test('a started task with no work yet shows its times without a chart, as on the page', () => {
+  test('a started task with no work yet has no chart and keeps its times in the time tooltip', () => {
     tasks = [task('1', 'running', { startedAt: NOW - 30 * MIN })];
     render(taskList(summary({ tasks }), NOW, ui(), () => undefined, undefined, false), host);
-    expect(q('.trow .bars')).toBeNull();
-    expect(qa('.trow .achart.task .times span').map((e) => e.textContent)).toHaveLength(2);
-    expect(qa('.trow .achart.task .times span')[1]?.textContent).toBe('now');
+    expect(q('.trow .achart')).toBeNull();
+    expect(el('.trow .tt').getAttribute('title')).toMatch(/ – now · 30m$/);
   });
 
   test('an open task in an ended session ends at the session end, not now', () => {
     tasks = [task('1', 'running', { startedAt: NOW - 30 * MIN })];
     render(taskList(summary({ tasks }), NOW, ui(), () => undefined, NOW - 5 * MIN, false), host);
     const clock = (ms: number): string => `${String(new Date(ms).getHours()).padStart(2, '0')}:${String(new Date(ms).getMinutes()).padStart(2, '0')}`;
-    expect(qa('.trow .achart.task .times span').map((e) => e.textContent)).toEqual([clock(NOW - 30 * MIN), clock(NOW - 5 * MIN)]);
+    expect(el('.trow .tt').getAttribute('title')).toBe(`${clock(NOW - 30 * MIN)} – ${clock(NOW - 5 * MIN)} · 25m`);
   });
 
   test('a skipped task reads Skipped, with its own icon and bar segment', () => {

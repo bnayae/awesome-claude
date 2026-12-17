@@ -53,6 +53,17 @@ const QUIET_WITHOUT_PROCESS_MS = 60 * 60_000;
 const QUESTION_TYPES: ReadonlySet<string> = new Set(['permission_prompt', 'elicitation_dialog', 'agent_needs_input']);
 /** Events that start new work, so they may bring an ended turn back (spec 5.2). Others leave history alone. */
 const REVIVERS: ReadonlySet<HookEvent['event']> = new Set(['SessionStart', 'UserPromptSubmit', 'PreToolUse']);
+/** The monitor skill, as the user types it and as the Skill tool names it. */
+const MONITOR_SKILL = 'herd:monitor';
+/** The command as typed (`/herd:monitor args`), or in the `<command-name>` form Claude Code stores for a typed command. */
+const MONITOR_COMMAND = new RegExp(`^\\s*/${MONITOR_SKILL}(\\s|$)|<command-name>/${MONITOR_SKILL}</command-name>`);
+
+/** The session's own event loads the monitor skill: the user typed `/herd:monitor`, or Claude called the Skill tool with it. */
+function opensMonitor(event: HookEvent): boolean {
+  if (event.agentId !== undefined) return false;
+  if (event.event === 'UserPromptSubmit') return event.prompt !== undefined && MONITOR_COMMAND.test(event.prompt);
+  return event.event === 'PreToolUse' && event.toolName === 'Skill' && event.toolInput['skill'] === MONITOR_SKILL;
+}
 
 
 function baseName(p: string): string {
@@ -199,7 +210,8 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
   if (event.event === 'PostToolUse' && rolled.agents[event.sessionId] === undefined) return rolled;
   const endedTurn = rolled.agents[event.sessionId] === undefined && rolled.history.some((h) => h.id === event.sessionId);
   if (endedTurn && !REVIVERS.has(event.event)) return rolled;
-  const { state, agent } = session(rolled, event, now, resolve);
+  const { state, agent: found } = session(rolled, event, now, resolve);
+  const agent: Agent = opensMonitor(event) && found.taskGuide === undefined ? { ...found, taskGuide: true } : found;
   switch (event.event) {
     case 'SessionStart':
       return put(state, { ...agent, lastStepAt: now, ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) });
@@ -273,6 +285,15 @@ export function applyMonitorLink(state: HerdState, sessionId: string, url: strin
   const agent = state.agents[sessionId];
   if (agent === undefined || agent.kind !== 'session') return null;
   return put(state, { ...agent, monitorUrl: url });
+}
+
+/** Marks a session, running or idle in history, as guided (`Agent.taskGuide`). Any other id gives the same state. */
+export function applyTaskGuide(state: HerdState, sessionId: string): HerdState {
+  const running = state.agents[sessionId];
+  if (running !== undefined) return running.kind === 'session' && running.taskGuide === undefined ? put(state, { ...running, taskGuide: true }) : state;
+  const entry = state.history.find((h) => h.id === sessionId);
+  if (entry === undefined || entry.kind !== 'session' || entry.taskGuide !== undefined) return state;
+  return { ...state, history: state.history.map((h) => (h === entry ? { ...h, taskGuide: true as const } : h)) };
 }
 
 /** Sets a task's state from a report. Null when the session is not running here. */
@@ -408,6 +429,7 @@ function hasValidOptionalFields(agent: unknown): boolean {
   return (
     (agent['task'] === undefined || typeof agent['task'] === 'string') &&
     (agent['monitorUrl'] === undefined || typeof agent['monitorUrl'] === 'string') &&
+    (agent['taskGuide'] === undefined || agent['taskGuide'] === true) &&
     (ask === undefined || (isRecord(ask) && typeof ask['id'] === 'string'))
   );
 }

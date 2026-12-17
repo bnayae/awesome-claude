@@ -71,6 +71,28 @@ export interface MetaDoc {
   readonly activity?: ActivityDoc;
   /** One entry per group that has a started task or a chart. */
   readonly groups?: readonly GroupDoc[];
+  /** An orange advice box under the header: its text, then a command to type in the session. Herd fills it. */
+  readonly notice?: NoticeDoc;
+}
+
+export interface NoticeDoc {
+  readonly text: string;
+  readonly command: string;
+}
+
+/**
+ * The advice for a session that shows no steps because it never learned to report them: it started before Herd's start
+ * note had the task list part (or before Herd was installed), and `/herd:monitor` never ran in it.
+ */
+const MONITOR_NOTICE: NoticeDoc = {
+  text: 'This session shows no steps yet. For the full monitor, with its task list, type this in the session:',
+  command: '/herd:monitor',
+};
+
+/** The session needs the advice: no task list, no guide (`Agent.taskGuide`), and it can still take a prompt (not closed, not shipped). */
+function needsMonitorNotice(session: Agent, live: boolean): boolean {
+  const shipped = session.endedAt !== undefined && !live;
+  return session.taskGuide === undefined && (session.taskList ?? []).length === 0 && session.closedAt === undefined && !shipped;
 }
 
 
@@ -170,6 +192,7 @@ export function metaDoc(message: PageServerMessage): MetaDoc {
     ...(session.task === undefined || session.task === '' ? {} : { summary: session.task }),
     ...activityDoc(sessionActivity(session, message.nowMs)),
     ...(groups.length === 0 ? {} : { groups }),
+    ...(needsMonitorNotice(session, message.live) ? { notice: MONITOR_NOTICE } : {}),
   };
 }
 

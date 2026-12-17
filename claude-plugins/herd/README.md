@@ -53,7 +53,8 @@ The Herd page is the task page:
 - **Title and summary.** The title names the session. Under it, a summary of the current work: the first lines of your prompt at once, then a one or two line summary from Haiku when the prompt is long. Set `HERD_SUMMARY=off` in the service's environment to skip the Haiku call. The first lines stay.
 - **Progress.** Counts per state and a progress bar, with one section per group.
 - **Activity charts.** Bar height is the number of tool calls, for the session, each group and each task.
-- **Task groups.** Every task as a row with its state and a one-line note such as a commit or a failing test.
+- **Task groups.** Every task as a row with its state, a one-line note such as a commit or a failing test, its activity chart, and its start, end and duration (the times show on wide pages; on a narrow page they are in the tooltip). A group heading shows its chart, then its own times.
+- **The `/herd:monitor` box.** A session with no task list that never got the start note's task part (it started before the plugin, or with an older plugin) and never ran `/herd:monitor` shows an orange box: type `/herd:monitor` in the session for the full monitor.
 - **The ask card.** Claude opens a blocking question, a choice or an approval with `scripts/ask.mjs`. You answer on the page or in the chat. Stopping the script closes the ask. While the card is open the session shows as Needs you on every Herd surface.
 
 Pick the view that fits:
@@ -107,6 +108,7 @@ One exception to "exits at once": the `PermissionRequest` hook waits up to 120 s
 
 - **A newer plugin replaces an older service.** The service reports its version in `/health`. When the plugin is newer, it stops the old service and starts its own. A newer service is never replaced by an older plugin.
 - **The summary sends your prompt to Anthropic.** It is on by default. When a main-session prompt is longer than its first lines show (more than 3 lines, or a line over 120 characters), the service runs `claude -p --model haiku` on this machine, in its own helper folder, with no tools, and sends that prompt (up to 4000 characters) to Anthropic's Haiku model, as any Claude Code request is sent. Subagent prompts and short prompts are never sent. The prompt text stays in memory and never goes to disk. Set `HERD_SUMMARY=off` in the service's environment to stop it; the first lines of the prompt then stay as the summary.
+- **`scripts/session-note.mjs`** also tells the service it sent the note (`/task-guide`). The service keeps the session ids that got it, or ran `/herd:monitor`, in `~/.claude-herd/task-guides.json` for 30 days, so the orange box stays away after a restart.
 - **`scripts/task-state.mjs`** posts one task state to the service on `127.0.0.1` and exits 0, also on failure.
 
 Apart from the summary, nothing leaves your machine. Herd collects no analytics.

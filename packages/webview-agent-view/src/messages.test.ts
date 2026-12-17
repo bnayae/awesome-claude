@@ -45,3 +45,12 @@ describe('Chrome profiles', () => {
     expect(parseViewMessage({ type: 'set-chrome-profile' })).toBeNull();
   });
 });
+
+describe('parseViewMessage open-monitor', () => {
+  test('no where: the external browser; where integrated: the VS Code integrated browser; any other where is refused', () => {
+    expect(parseViewMessage({ type: 'open-monitor', agentId: 's1' })).toEqual({ type: 'open-monitor', agentId: 's1' });
+    expect(parseViewMessage({ type: 'open-monitor', agentId: 's1', where: 'integrated' })).toEqual({ type: 'open-monitor', agentId: 's1', where: 'integrated' });
+    expect(parseViewMessage({ type: 'open-monitor', agentId: 's1', where: 'elsewhere' })).toBeNull();
+    expect(parseViewMessage({ type: 'open-monitor' })).toBeNull();
+  });
+});

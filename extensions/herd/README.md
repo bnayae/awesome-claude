@@ -155,7 +155,7 @@ Hooks are listed inside their plugin and never switched.
 
 ## Monitor
 
-Every session, running or ended, has a live Herd page on this machine. Pick **Monitor in browser** in the row's **Open ▾** menu. It shows the session's steps, tasks and subagents, and any question Claude opened there. A pending permission prompt shows read-only: answer it in the terminal or VS Code. If the Herd service is not running, the click starts it and waits up to 5 seconds; if it still does not connect, a warning says "Herd service is not running."
+Every session, running or ended, has a live Herd page on this machine. Pick **Monitor in browser** (your browser) or **Monitor in integrated browser** (a VS Code editor tab) at the top of the row's **Open ▾** menu. A VS Code without the integrated browser warns and opens your browser. It shows the session's steps, tasks and subagents, and any question Claude opened there. A pending permission prompt shows read-only: answer it in the terminal or VS Code. If the Herd service is not running, the click starts it and waits up to 5 seconds; if it still does not connect, a warning says "Herd service is not running."
 
 To follow one long job task by task, run `/herd:monitor` in Claude (or ask for a task monitor). Claude publishes a private claude.ai page with every task, a progress meter and an ask card you can answer from a browser or your phone. The Herd page links to it. See the [plugin README](https://github.com/bnayae/awesome-claude/tree/main/claude-plugins/herd).
 

@@ -289,14 +289,20 @@ describe('review fixes', () => {
   });
 describe('Open ▾ menu', () => {
   const extras = (id: string) => ({ actions: { [id]: [{ id: 'herd.pin', label: 'Pin', danger: false }, { id: 'herd.openChat', label: 'Open chat', danger: false }] }, openers: { [id]: [{ id: 'herd.terminal', label: 'terminal' }] }, avatars: {}, stats: [] });
-  test('lists chat, the other openers and the monitor; a press posts and closes the menu', async () => {
+  test('lists the monitor in browser, in the integrated browser, then chat and the other openers; a press posts and closes the menu', async () => {
     await show(stateMsg(herd([agent('m', { monitorUrl: 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17' })]), { extras: extras('m') }));
     click('.rib[data-id="m"] [data-act=menu]');
     await view.updateComplete;
-    expect(qa('.menu .mi').map((b) => b.textContent.trim())).toEqual(['Open chat', 'Open in terminal', 'Monitor in browser']);
+    expect(qa('.menu .mi').map((b) => b.textContent.trim())).toEqual(['Monitor in browser', 'Monitor in integrated browser', 'Open chat', 'Open in terminal']);
     click('.menu [data-mi=monitor]');
     await view.updateComplete;
     expect(sent.at(-1)).toEqual({ type: 'open-monitor', agentId: 'm' });
+    expect(q('.menu')).toBeNull();
+    click('.rib[data-id="m"] [data-act=menu]');
+    await view.updateComplete;
+    click('.menu [data-mi=monitor-integrated]');
+    await view.updateComplete;
+    expect(sent.at(-1)).toEqual({ type: 'open-monitor', agentId: 'm', where: 'integrated' });
     expect(q('.menu')).toBeNull();
     click('.rib[data-id="m"] [data-act=menu]');
     await view.updateComplete;
@@ -615,15 +621,16 @@ describe('session card', () => {
     expect(qa('.rib[data-id="c"] .achart.full .ad')).toHaveLength(2);
   });
 
-  test('task rows draw the task chart from its tool calls, with its start and end times', async () => {
+  test('task rows draw the task chart from its tool calls; the start and end are in the time tooltip, not drawn', async () => {
     const first = minute(T) - 20;
     const t = row('7', 'running', { startedAt: first * MIN });
     const ended = row('6', 'review', { startedAt: first * MIN, endedAt: (first + 10) * MIN });
     await show(at(herd([card({ taskList: [t, ended], timeline: worked(first, first + 20) })])), expand('c'));
     expect(qa('.rib[data-id="c"] .trow[data-task="7"] .achart.task .bars > .bs')).toHaveLength(21);
-    expect(qa('.rib[data-id="c"] .trow[data-task="7"] .achart.task .times span').map((e) => e.textContent)).toEqual([clock(first * MIN), 'now']);
+    expect(q('.rib[data-id="c"] .trow .times')).toBeNull();
+    expect(q('.rib[data-id="c"] .trow[data-task="7"] .tt')?.getAttribute('title')).toBe(`${clock(first * MIN)} – now · 20m`);
     expect(qa('.rib[data-id="c"] .trow[data-task="6"] .achart.task .bars > .bs')).toHaveLength(11);
-    expect(qa('.rib[data-id="c"] .trow[data-task="6"] .achart.task .times span').map((e) => e.textContent)).toEqual([clock(first * MIN), clock((first + 10) * MIN)]);
+    expect(q('.rib[data-id="c"] .trow[data-task="6"] .tt')?.getAttribute('title')).toBe(`${clock(first * MIN)} – ${clock((first + 10) * MIN)} · 10m`);
   });
 
   test('an open task reads now while its session is idle, and stops at the session end once the process is gone', async () => {
@@ -632,7 +639,8 @@ describe('session card', () => {
     // The turn ended 2 s ago: an idle card stays; a shipped one still lingers, so both draw their task rows.
     const endedAt = T - 2_000;
     const c = card({ taskList: [t], timeline: worked(first, first + 20), endedAt });
-    const times = (): (string | null)[] => qa('.rib[data-id="c"] .trow[data-task="7"] .achart.task .times span').map((e) => e.textContent);
+    // The span in the time tooltip: `start – end · duration`; only the end matters here.
+    const times = (): string[] => (q('.rib[data-id="c"] .trow[data-task="7"] .tt')?.getAttribute('title') ?? '').split(' · ')[0]?.split(' – ') ?? [];
     await show(at(herd([], { history: [c], pids: { c: 4242 } })), expand('c'));
     expect(times()).toEqual([clock(first * MIN), 'now']);
     await show(at(herd([], { history: [c] })), expand('c'));
