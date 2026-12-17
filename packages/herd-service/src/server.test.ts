@@ -1360,6 +1360,51 @@ ${recorded.map((b) => `  ${JSON.stringify(b)},`).join('\n')}
   });
 });
 
+describe('task guide (the /herd:monitor advice)', () => {
+  const guideOf = async (info: ServiceInfo, id: string): Promise<true | undefined> => {
+    const { message } = waitFor(info, 'view', hasAgent(id));
+    return stateOf(await message).agents[id]?.taskGuide;
+  };
+  const begin = (info: ServiceInfo, id: string) => post(info, '/hook', { session_id: id, cwd: '/r/api', hook_event_name: 'SessionStart' });
+  test('POST /task-guide: 401 without token, 400 without a session id, 204 otherwise', async () => {
+    const info = await start();
+    expect((await post(info, '/task-guide', { sessionId: 's1' }, 'wrong')).status).toBe(401);
+    expect((await post(info, '/task-guide', {})).status).toBe(400);
+    expect((await post(info, '/task-guide', { sessionId: '' })).status).toBe(400);
+    expect((await post(info, '/task-guide', { sessionId: 's1' })).status).toBe(204);
+  });
+  test('the note can arrive before SessionStart: the session gets the guide when it shows up', async () => {
+    const info = await start();
+    await post(info, '/task-guide', { sessionId: 's1' });
+    await begin(info, 's1');
+    await begin(info, 's2');
+    expect(await guideOf(info, 's1')).toBe(true);
+    expect(await guideOf(info, 's2')).toBeUndefined();
+  });
+  test('a guide from the note survives a restart', async () => {
+    const first = await start();
+    await begin(first, 's1');
+    await post(first, '/task-guide', { sessionId: 's1' });
+    await server?.stop();
+    server = undefined;
+    const second = await start();
+    await post(second, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit', prompt: 'go on' });
+    await begin(second, 's2');
+    expect(await guideOf(second, 's1')).toBe(true);
+    expect(await guideOf(second, 's2')).toBeUndefined();
+  });
+  test('a guide from typing /herd:monitor survives a restart', async () => {
+    const first = await start();
+    await post(first, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit', prompt: '/herd:monitor' });
+    expect(await guideOf(first, 's1')).toBe(true);
+    await server?.stop();
+    server = undefined;
+    const second = await start();
+    await post(second, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } });
+    expect(await guideOf(second, 's1')).toBe(true);
+  });
+});
+
 describe('claude.ai links across a restart', () => {
   const URL_ONE = 'https://claude.ai/artifact/one';
   const monitorOf = async (info: ServiceInfo, id: string): Promise<string | undefined> => {

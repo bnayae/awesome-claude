@@ -356,6 +356,22 @@ describe('meta', () => {
     expect(byId('summary').textContent).toBe('Fix the login flow.');
   });
 
+  test('a notice shows its text and command in the orange notice box, and hides when it goes away', () => {
+    herd.receive(page());
+    expect(byId('notice').hidden).toBe(false);
+    expect(byId('noticeText').textContent).toContain('no steps');
+    expect(byId('noticeCmd').textContent).toBe('/herd:monitor');
+    expect(byId('notice').classList.contains('notice')).toBe(true);
+    herd.receive(page({ session: agent({ taskGuide: true }) }));
+    expect(byId('notice').hidden).toBe(true);
+  });
+
+  test('the notice box is orange: its border and heading use the orange tone', () => {
+    const style = /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+    const rule = (selector: string): string => style.split('\n').find((line) => line.startsWith(`${selector} {`)) ?? '';
+    expect(rule('.notice')).toContain('var(--fix)');
+  });
+
   test('without a summary the paragraph is hidden', () => {
     herd.receive(page());
     expect(byId('summary').hidden).toBe(true);
@@ -580,6 +596,17 @@ describe('activity charts', () => {
     }
   });
 
+  test('task groups have room between them, and a group heading reads larger than a table heading', () => {
+    const style = /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+    const rule = (selector: string): string => style.split('\n').find((line) => line.startsWith(`${selector} {`)) ?? '';
+    // A grid gap keeps the next heading (and its chart) clear of the table above it.
+    expect(rule('#groups')).toContain(' display: grid;');
+    expect(rule('#groups')).toMatch(/ gap: (2[4-9]|3\d)px;/);
+    const size = (selector: string): number => Number(/font-size: ([\d.]+)rem;/.exec(rule(selector))?.[1] ?? 0);
+    expect(size('section h2')).toBeGreaterThanOrEqual(0.9);
+    expect(size('section h2')).toBeGreaterThan(size('th, td') || 0.75);
+  });
+
   describe('times', () => {
     /** ISO of a local time on Dec 16 2026 (or another day): the page shows the viewer's local time. */
     const local = (h: number, m: number, day = 16): string => new Date(2026, 11, day, h, m).toISOString();
@@ -594,21 +621,36 @@ describe('activity charts', () => {
       vi.useRealTimers();
     });
 
-    test('a task row shows no times: its chart is alone in the Activity cell, its start and end are in the chart tooltip', async () => {
+    test('a task row shows its start, end and duration right after its chart; narrow pages keep it in the tooltip only', async () => {
       await loosePage([{ ...timed({ startedAt: local(11, 27), endedAt: local(11, 40) }), activity: { bars: [0.5, 1], barMinutes: 2, from: local(11, 27) } }]);
-      expect(document.querySelectorAll('.act-times, .act-box')).toHaveLength(0);
       const cell = document.querySelector('#groups td.activity');
-      expect(cell?.children).toHaveLength(1);
-      expect(cell?.firstElementChild?.getAttribute('title')).toBe(chartLabel('11:27', CHART_TEXT.open, 2));
+      // The chart's own tooltip wins on hover: it leads with the task span, then the bars' label.
+      expect(cell?.firstElementChild?.getAttribute('title')).toBe(`11:27 – 11:40 · 13m\n${chartLabel('11:27', CHART_TEXT.open, 2)}`);
+      expect(cell?.firstElementChild?.getAttribute('aria-label')).toBe(chartLabel('11:27', CHART_TEXT.open, 2));
+      const time = cell?.querySelector('.ttime');
+      expect(cell?.lastElementChild).toBe(time);
+      expect(time?.textContent).toBe('11:27 – 11:40 · 13m');
+      expect(cell?.getAttribute('title')).toBe('11:27 – 11:40 · 13m');
+      const style = /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+      const narrowBlock = style.slice(style.indexOf('@container (max-width: 600px)'));
+      expect(narrowBlock).toMatch(/\.ttime \{[^}]*display: none;/);
     });
 
-    test('an ended group shows start, end and duration at the right end of its heading', async () => {
+    test('an open task shows "now"; a task that never started shows no time', async () => {
+      await loosePage([timed({ startedAt: local(12, 10) }), { ...row('2', [0.5]) }]);
+      const [first, second] = [...document.querySelectorAll('#groups td.activity')];
+      expect(first?.querySelector('.ttime')?.textContent).toBe('12:10 – now · 22m');
+      expect(second?.querySelector('.ttime')).toBeNull();
+    });
+
+    test('an ended group shows start, end and duration right after its chart, on every page width', async () => {
       await loosePage([timed({})], { groups: [{ name: 'Tasks', startedAt: local(11, 27), endedAt: local(11, 40) }] });
       expect(groupTime()?.textContent).toBe('11:27 – 11:40 · 13m');
       expect(groupTime()?.children).toHaveLength(0);
       expect(document.querySelector('#groups section h2')?.lastElementChild).toBe(groupTime());
       const style = /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
-      expect(style.split('\n').find((line) => line.startsWith('section h2 .gtime {'))).toContain(' margin-left: auto;');
+      expect(style.split('\n').find((line) => line.startsWith('section h2 .gtime {'))).not.toContain('margin-left: auto');
+      expect(style.slice(style.indexOf('@container (max-width: 600px)'))).not.toContain('.gtime');
     });
 
     test('an open group counts to now', async () => {
@@ -627,8 +669,9 @@ describe('activity charts', () => {
           vi.setSystemTime(f.nowMs);
           const iso = new Date(f.ms).toISOString();
           await loosePage([{ ...timed({ startedAt: iso, updatedAt: iso }), activity: { bars: [1], barMinutes: 2, from: iso } }]);
-          // The chart tooltip uses the page clock: no locale form.
-          expect(document.querySelector('#groups td .act')?.getAttribute('title'), f.text).toBe(chartLabel(f.text, CHART_TEXT.open, 2));
+          // The chart label uses the page clock: no locale form. (The tooltip leads with the task span, then this label.)
+          expect(document.querySelector('#groups td .act')?.getAttribute('aria-label'), f.text).toBe(chartLabel(f.text, CHART_TEXT.open, 2));
+          expect(document.querySelector('#groups td .act')?.getAttribute('title')?.endsWith(chartLabel(f.text, CHART_TEXT.open, 2)), f.text).toBe(true);
         } else {
           const start = new Date(2026, 11, 16, 9, 0).getTime();
           vi.setSystemTime(start + f.ms);

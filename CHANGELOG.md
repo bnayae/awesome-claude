@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+New:
+- The Herd page shows an orange "Limited view" box for a session that shows no steps because it never learned to report them: it has no task list, it started before the plugin's start note taught task tracking (or before the plugin was installed), and `/herd:monitor` never ran in it. The box says to type `/herd:monitor` in the session. It goes away once the session has tasks, gets the note, or runs `/herd:monitor`.
+- `scripts/session-note.mjs` tells the service when it sent a session its note (`POST /task-guide`, with the service token). The service keeps that in `~/.claude-herd/task-guides.json` for 30 days, together with sessions where `/herd:monitor` ran, so the box stays away after a service restart. An older service answers 404 and the note still goes out.
+- Page layout: more room between task groups (28 px) and larger group headings. A group's start, end and duration sit right after its chart, on every page width. A started task shows its own start, end and duration right after its chart on pages wider than 600 px; narrow pages keep it in the cell's tooltip. This replaces 1.6.1's "task rows show no times".
+- Sidebar task rows no longer draw start and end times under the task chart. Hover the row's state and duration text for `start – end · duration`, as on a narrow page.
+- Sidebar: the row's Open ▾ menu starts with **Monitor in browser**, then **Monitor in integrated browser** (the VS Code integrated browser, `workbench.action.browser.open`), then Open chat and the other openers. A VS Code without the integrated browser shows a warning and opens the page in the external browser.
+- Update the extension together with the plugin.
+
+Breaking: none.
+
 ## Herd 1.6.1 (extension) and Claude plugin 1.6.1
 
 New:

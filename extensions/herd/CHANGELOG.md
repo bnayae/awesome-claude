@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The row's Open ▾ menu starts with Monitor in browser, then Monitor in integrated browser (the VS Code integrated browser), then Open chat and the other openers. A VS Code without the integrated browser warns and opens the page in your browser.
+- Task rows no longer draw start and end times under their chart. Hover the row's state and duration text for `start – end · duration`, as on a narrow page.
+- Task page: more room between task groups, larger group headings, group times right after the group chart, and task times right after the task chart on wide pages.
+- With the Claude plugin, the page shows an orange box that says to type `/herd:monitor` when a session shows no steps because it started before Herd could set up its task list.
+- Update the extension together with the plugin.
+
 ## 1.6.1
 
 - Task state icons on the task page and in the sidebar: done ✓, running ▶, in review 👓, fixing 🐞, blocked ⛔, failed ✕, pending ○, skipped ⤳. Each is the bare glyph with a thin halo in its state colour, readable in the light and dark themes. A blocked task of a session that waits for you (open question or approval) has a small ✋ on its icon's corner. Running, review and fixing tasks get none.

@@ -77,12 +77,10 @@ export interface ChartOptions {
   readonly nowMs: number;
   /** Session charts: one mark per bar (`sessionMarks`), for the amber mark and the subagent dots. */
   readonly marks?: readonly BarMarks[];
-  /** Task charts: the start and end (or `now`) under the chart. */
-  readonly times?: ChartTimes;
 }
 
-/** When the charted work started and ended (ms). No `endedAt` means it is still open: the end reads `now`. */
-export interface ChartTimes {
+/** When a task's work started and ended (ms). No `endedAt` means it is still open: the end reads `now`. */
+export interface TaskTimes {
   readonly startedAt: number;
   readonly endedAt?: number;
 }
@@ -100,15 +98,11 @@ function barSlot(minute: number, barMinutes: number, level: number, mark: BarMar
  * An activity chart: one thin bar per level (`taskActivity`, `sessionActivity`), as on the task page. Every bar has the
  * same width; a chart never stretches its bars, and where space is short the oldest bars are cut off.
  * `mini`: the newest 24 bars, for the head line. `full`: every bar, with the start, the bar size and the end under it.
- * `task`: a task's chart, with its start and end under it when `opts.times` is set. Nothing without levels.
+ * `task`: a task's chart, bars only: the row's time tooltip holds the task's start and end, as on a narrow page. Nothing without levels.
  */
 export function activityChart(chart: ActivityLevels | undefined, variant: 'mini' | 'full' | 'task', opts: ChartOptions): TemplateResult | typeof nothing {
   const { nowMs, marks } = opts;
-  const taskTimes = variant === 'task' && opts.times !== undefined
-    ? html`<div class="times"><span>${formatClock(opts.times.startedAt, nowMs)}</span><span>${opts.times.endedAt === undefined ? CHART_TEXT.open : formatClock(opts.times.endedAt, nowMs)}</span></div>`
-    : nothing;
-  // A started task with no work yet still shows its times, as on the page.
-  if (chart === undefined || chart.bars.length === 0) return taskTimes === nothing ? nothing : html`<div class="achart task">${taskTimes}</div>`;
+  if (chart === undefined || chart.bars.length === 0) return nothing;
   const keep = variant === 'mini' ? Math.min(chart.bars.length, CHART.taskBars) : chart.bars.length;
   const skip = chart.bars.length - keep;
   const startMin = Math.floor(chart.fromMs / MIN) + skip * chart.barMinutes;
@@ -119,7 +113,7 @@ export function activityChart(chart: ActivityLevels | undefined, variant: 'mini'
   const start = formatClock(chart.fromMs, nowMs);
   const end = chart.toMs === undefined ? CHART_TEXT.open : formatClock(chart.toMs, nowMs);
   const label = chartLabel(start, end, chart.barMinutes);
-  const times = variant === 'full' ? html`<div class="times"><span>${start}</span><span>${barSizeText(chart.barMinutes)}</span><span>${end}</span></div>` : taskTimes;
+  const times = variant === 'full' ? html`<div class="times"><span>${start}</span><span>${barSizeText(chart.barMinutes)}</span><span>${end}</span></div>` : nothing;
   return html`<div class="achart ${variant}${dots ? ' dots' : ''}" role="img" aria-label=${label} title=${label}>
     <div class="bars">${levels.map((level, i) => barSlot(startMin + i * chart.barMinutes, chart.barMinutes, level, shownMarks?.[i], nowMs))}</div>
     ${times}
@@ -168,11 +162,17 @@ export function taskDrill(t: SessionTask, nowMs: number, waiting = false): Templ
 /** A task's chart levels (`taskActivity`), or undefined for a task without one. */
 export type TaskChartOf = (t: SessionTask) => ActivityLevels | undefined;
 
-/** The task's start and end (or the session's end while it is open in an ended session), for the times under its chart. None for a task that never started. */
-function timesOf(t: SessionTask, sessionEndedAt: number | undefined): ChartTimes | undefined {
+/** The task's start and end (or the session's end while it is open in an ended session). None for a task that never started. */
+function timesOf(t: SessionTask, sessionEndedAt: number | undefined): TaskTimes | undefined {
   if (t.startedAt === undefined) return undefined;
   const end = taskEnd(t, sessionEndedAt);
   return { startedAt: t.startedAt, ...(end === undefined ? {} : { endedAt: end }) };
+}
+
+/** `09:05 – 14:30 · 5h 25m`, or `09:05 – now · 30m` while open: the page's span text, for the row's time tooltip. */
+function spanText(times: TaskTimes, nowMs: number): string {
+  const end = times.endedAt === undefined ? CHART_TEXT.open : formatClock(times.endedAt, nowMs);
+  return `${formatClock(times.startedAt, nowMs)}${CHART_TEXT.range}${end}${CHART_TEXT.join}${formatSpan((times.endedAt ?? nowMs) - times.startedAt)}`;
 }
 
 function taskRow(t: SessionTask, chartOf: TaskChartOf, nowMs: number, ui: TaskListUi, sessionEndedAt: number | undefined, sessionWaiting: boolean): TemplateResult {
@@ -193,7 +193,7 @@ function taskRow(t: SessionTask, chartOf: TaskChartOf, nowMs: number, ui: TaskLi
   const title = titleOf(t);
   const time = t.state === 'pending' ? stateLabel('pending') : `${stateLabel(t.state)} · ${formatSpan(nowMs - t.since)}`;
   return html`<div class="trow ${open ? 'sel' : ''}" data-task=${t.id} role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} title=${title} @click=${() => { ui.onToggleTask(t.id); }} @keydown=${onKey}>
-      ${stateIcon(t.state, waiting)}<span class="tn" title=${title}>${title}</span>${activityChart(chartOf(t), 'task', { nowMs, ...(times === undefined ? {} : { times }) })}<span class="tt">${time}</span>
+      ${stateIcon(t.state, waiting)}<span class="tn" title=${title}>${title}</span>${activityChart(chartOf(t), 'task', { nowMs })}<span class="tt" title=${times === undefined ? nothing : spanText(times, nowMs)}>${time}</span>
     </div>
     ${open ? taskDrill(t, nowMs, waiting) : nothing}`;
 }

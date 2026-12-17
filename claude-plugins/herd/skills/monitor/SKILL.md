@@ -58,7 +58,7 @@ The page never changes after publish. All state lives in its `db`:
 |---|---|---|
 | `tasks/<id>` | `{id, title, group, status, note, order, updatedAt}`; optional `activity` (a chart of tool calls: `{bars, barMinutes, from, to}`), `startedAt`, `endedAt` (ISO), `waiting` (`true` puts ✋ on the task's state icon; Herd fills these on the local page) | Claude |
 | `asks/current` | `{open, question, detail, command, options[], answer, answeredAt}`; optional `reply: false` (no reply box), `replyLabel`, `link` (http or https), `answerOn` (`herd` or `chat`: read-only) | Claude; the page writes only `answer`, `answeredAt` |
-| `meta/page` | `{subtitle, title, summary, activity, groups}` (all optional; `title` sets the heading and tab title, `summary` shows under the header; `activity` is the session chart and `groups` is `[{name, activity, startedAt, endedAt}]`, one entry per started group; Herd fills it on the local page) | Claude |
+| `meta/page` | `{subtitle, title, summary, activity, groups, notice}` (all optional; `title` sets the heading and tab title, `summary` shows under the header; `notice` `{text, command}` is an orange advice box that Herd fills on the local page; `activity` is the session chart and `groups` is `[{name, activity, startedAt, endedAt}]`, one entry per started group; Herd fills it on the local page) | Claude |
 
 `status` is one of `pending`, `running`, `review`, `fixing`, `blocked`, `failed`, `done`, `skipped`.
 `group` is the section heading. `order` is the sort key across all groups. `updatedAt` is ISO 8601.

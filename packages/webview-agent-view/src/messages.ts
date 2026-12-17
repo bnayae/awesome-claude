@@ -89,7 +89,8 @@ export type ViewMessage =
   | { readonly type: 'copy'; readonly text: string }
   | { readonly type: 'action'; readonly agentId: string; readonly actionId: string }
   | { readonly type: 'open-with'; readonly agentId: string; readonly openerId: string }
-  | { readonly type: 'open-monitor'; readonly agentId: string }
+  /** Open the session's Herd page. No `where`: the external browser. `integrated`: the VS Code integrated browser. */
+  | { readonly type: 'open-monitor'; readonly agentId: string; readonly where?: 'integrated' }
   /** Open the claude.ai page in Chrome. No profile: the service uses the default. `remember` stores `profile` as the default. */
   | { readonly type: 'open-page'; readonly agentId: string; readonly profile?: string; readonly remember?: boolean }
   /** `null` clears the default Chrome profile. */
@@ -297,7 +298,9 @@ export function parseViewMessage(json: unknown): ViewMessage | null {
     }
     case 'open-monitor': {
       const agentId = str(json, 'agentId');
-      return agentId === undefined ? null : { type: 'open-monitor', agentId };
+      const where = json['where'];
+      if (agentId === undefined || (where !== undefined && where !== 'integrated')) return null;
+      return where === undefined ? { type: 'open-monitor', agentId } : { type: 'open-monitor', agentId, where };
     }
     case 'open-page': {
       const agentId = str(json, 'agentId');

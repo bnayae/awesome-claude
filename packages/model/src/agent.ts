@@ -45,6 +45,11 @@ export interface Agent {
   readonly failReason?: string;
   /** The claude.ai page that shows this session's task monitor. Sessions only; checked with `isMonitorUrl`. */
   readonly monitorUrl?: string;
+  /**
+   * The session knows how to report its tasks to Herd: it got Herd's start note, or `/herd:monitor` ran in it.
+   * Sessions only. Without it, and with no task list, the Herd page advises `/herd:monitor`.
+   */
+  readonly taskGuide?: true;
   /** Epoch milliseconds of `SessionEnd`: the Claude session closed and takes no more turns. History entries only. */
   readonly closedAt?: number;
   /** What the session works on: an excerpt or summary of the newest prompt. Sessions only; in memory, never saved. */

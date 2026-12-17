@@ -241,7 +241,7 @@ describe('askDoc', () => {
 
 describe('metaDoc', () => {
   test('title is the session name; subtitle is repo, place and state', () => {
-    expect(metaDoc(page())).toEqual({ title: 'Fix login', subtitle: 'api · main · Running' });
+    expect(metaDoc(page({ session: agent({ taskGuide: true }) }))).toEqual({ title: 'Fix login', subtitle: 'api · main · Running' });
   });
 
   test('the state label follows deriveState', () => {
@@ -251,7 +251,7 @@ describe('metaDoc', () => {
   });
 
   test('summary is the session task; none when empty', () => {
-    expect(metaDoc(page({ session: agent({ task: 'Fix the login flow.' }) }))).toEqual({ title: 'Fix login', subtitle: 'api · main · Running', summary: 'Fix the login flow.' });
+    expect(metaDoc(page({ session: agent({ task: 'Fix the login flow.', taskGuide: true }) }))).toEqual({ title: 'Fix login', subtitle: 'api · main · Running', summary: 'Fix the login flow.' });
     expect(metaDoc(page({ session: agent({ task: '' }) }))).not.toHaveProperty('summary');
   });
 
@@ -291,5 +291,22 @@ describe('answerFor', () => {
       expect(answerFor(spec, 'x'.repeat(ANSWER_MAX + 1))).toBeNull();
     }
     expect(answerFor(text, 'x'.repeat(ANSWER_MAX))).toEqual({ kind: 'text', text: 'x'.repeat(ANSWER_MAX) });
+  });
+});
+
+describe('the /herd:monitor notice', () => {
+  const noticeOf = (over: Parameters<typeof agent>[0]) => metaDoc(page({ session: agent(over) })).notice;
+  test('a session with no task list that never got the guide is told to run /herd:monitor', () => {
+    expect(noticeOf({})).toEqual({ text: expect.stringContaining('no steps') as string, command: '/herd:monitor' });
+    expect(noticeOf({ taskList: [] })?.command).toBe('/herd:monitor');
+  });
+  test('no notice once the session is guided, has tasks, or is closed; none for an untracked session', () => {
+    expect(noticeOf({ taskGuide: true })).toBeUndefined();
+    expect(noticeOf({ taskList: [task('1')] })).toBeUndefined();
+    expect(noticeOf({ closedAt: NOW })).toBeUndefined();
+    // Shipped: the turn ended and the process is gone. Idle (process alive) still gets it.
+    expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: false })).notice).toBeUndefined();
+    expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: true })).notice?.command).toBe('/herd:monitor');
+    expect(metaDoc(page({ session: null }))).not.toHaveProperty('notice');
   });
 });

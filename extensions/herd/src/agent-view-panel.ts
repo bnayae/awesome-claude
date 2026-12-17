@@ -5,7 +5,7 @@ import { parseArchived, parseViewMessage, type HostMessage, type KeyAction } fro
 import { archive, restore, type Archived } from './archive-store.js';
 import * as vscode from 'vscode';
 import { HostQueue } from './host-queue.js';
-import { openMonitor } from './monitor-open.js';
+import { INTEGRATED_BROWSER_OPEN, integratedBrowserArgs, openMonitor } from './monitor-open.js';
 import { openClaudePage } from './page-open.js';
 import type { HerdCore } from './core.js';
 import { installCommandLines, readSetup, runInstall, runLegacyRemove } from './setup.js';
@@ -251,14 +251,22 @@ export class AgentView implements vscode.Disposable {
    * The page URL comes from this window's own service connection, never from the webview message, and
    * is checked again. A service that is down is started first, as the window does at activation.
    */
-  private openMonitor(agentId: string): void {
+  private openMonitor(agentId: string, where: 'integrated' | undefined): void {
     const connection = this.deps.core.connection;
+    const external = (url: string): void => { void vscode.env.openExternal(vscode.Uri.parse(url)); };
+    // An older VS Code has no integrated browser: say so, and open the page in the external browser instead.
+    const integrated = (url: string): void => {
+      vscode.commands.executeCommand(INTEGRATED_BROWSER_OPEN, integratedBrowserArgs(url)).then(undefined, () => {
+        void vscode.window.showWarningMessage('This VS Code has no integrated browser. The monitor opens in your browser.');
+        external(url);
+      });
+    };
     void openMonitor(
       {
         connect: (ms) => connection.whenConnected(ms),
         state: () => this.deps.core.viewState(),
         pages: () => connection.pages,
-        open: (url) => { void vscode.env.openExternal(vscode.Uri.parse(url)); },
+        open: where === 'integrated' ? integrated : external,
         warn: (text) => { void vscode.window.showWarningMessage(text); },
       },
       agentId,
@@ -311,7 +319,7 @@ export class AgentView implements vscode.Disposable {
         void this.deps.core.openWith(message.agentId, message.openerId);
         break;
       case 'open-monitor':
-        this.openMonitor(message.agentId);
+        this.openMonitor(message.agentId, message.where);
         break;
       case 'open-page':
         this.openClaudePage(message.agentId, {

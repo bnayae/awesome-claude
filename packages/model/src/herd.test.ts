@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
-import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, isHerdState, pruneStale, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
+import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, isHerdState, pruneStale, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
 
@@ -250,6 +250,58 @@ describe('monitor link', () => {
     expect(isHerdState({ ...s, agents: { s1: { ...agent, monitorUrl: URL_OK } } })).toBe(true);
     expect(isHerdState({ ...s, agents: { s1: { ...agent, monitorUrl: 5 } } })).toBe(false);
     expect(isHerdState({ ...s, history: [{ ...agent, monitorUrl: {} }] })).toBe(false);
+  });
+});
+
+describe('task guide', () => {
+  const prompt = (text: string, extra: Partial<Extract<HookEvent, { event: 'UserPromptSubmit' }>> = {}): HookEvent => ({ event: 'UserPromptSubmit', ...b, prompt: text, ...extra });
+  const skill = (name: string, extra: { agentId?: string } = {}): HookEvent => ({ event: 'PreToolUse', ...b, ...extra, toolName: 'Skill', toolInput: { skill: name } });
+  test('a session starts without the guide', () => {
+    expect(ev({ event: 'SessionStart', ...b }).agents['s1']?.taskGuide).toBeUndefined();
+  });
+  test('applyTaskGuide sets it on a running session, not on its subagent, and leaves an unknown session alone', () => {
+    const s = ev({ event: 'SubagentStart', ...b, agentId: 'x', agentType: 'Explore' }, ev({ event: 'SessionStart', ...b }));
+    const guided = applyTaskGuide(s, 's1');
+    expect(guided.agents['s1']?.taskGuide).toBe(true);
+    expect(guided.agents['s1/x']?.taskGuide).toBeUndefined();
+    expect(applyTaskGuide(s, 'nope')).toBe(s);
+    expect(applyTaskGuide(guided, 's1')).toBe(guided);
+  });
+  test('applyTaskGuide sets it on an idle session in history', () => {
+    const idle = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
+    expect(idle.agents['s1']).toBeUndefined();
+    expect(applyTaskGuide(idle, 's1').history.find((h) => h.id === 's1')?.taskGuide).toBe(true);
+  });
+  test('the guide moves to history with the session', () => {
+    const idle = ev({ event: 'Stop', ...b }, applyTaskGuide(ev({ event: 'SessionStart', ...b }), 's1'), T0 + 1000);
+    expect(idle.history.find((h) => h.id === 's1')?.taskGuide).toBe(true);
+  });
+  test('the user typing /herd:monitor sets it', () => {
+    expect(ev(prompt('/herd:monitor')).agents['s1']?.taskGuide).toBe(true);
+    expect(ev(prompt('  /herd:monitor track the plan')).agents['s1']?.taskGuide).toBe(true);
+  });
+  test('the expanded form Claude Code writes for a typed command sets it too', () => {
+    // As the transcript stores a typed `/herd:monitor`.
+    expect(ev(prompt('<command-message>herd:monitor</command-message>\n<command-name>/herd:monitor</command-name>')).agents['s1']?.taskGuide).toBe(true);
+    expect(ev(prompt('<command-name>/herd:monitors</command-name>')).agents['s1']?.taskGuide).toBeUndefined();
+  });
+  test('other prompts, and a subagent prompt, do not set it', () => {
+    for (const text of ['please run /herd:monitor', '/herd:monitors', '/herd', '/monitor']) expect(ev(prompt(text)).agents['s1']?.taskGuide, text).toBeUndefined();
+    const s = ev({ event: 'SessionStart', ...b });
+    expect(ev(prompt('/herd:monitor', { agentId: 'x' }), s).agents['s1']?.taskGuide).toBeUndefined();
+  });
+  test('the session loading the herd:monitor skill sets it; another skill or a subagent does not', () => {
+    expect(ev(skill('herd:monitor')).agents['s1']?.taskGuide).toBe(true);
+    expect(ev(skill('superpowers:brainstorming')).agents['s1']?.taskGuide).toBeUndefined();
+    expect(ev(skill('herd:monitor', { agentId: 'x' })).agents['s1']?.taskGuide).toBeUndefined();
+  });
+  test('isHerdState rejects a taskGuide that is not true', () => {
+    const agent = ev({ event: 'SessionStart', ...b }).agents['s1'];
+    if (agent === undefined) throw new Error('no agent');
+    const s = ev({ event: 'SessionStart', ...b });
+    expect(isHerdState({ ...s, agents: { s1: { ...agent, taskGuide: true } } })).toBe(true);
+    expect(isHerdState({ ...s, agents: { s1: { ...agent, taskGuide: 'yes' } } })).toBe(false);
+    expect(isHerdState({ ...s, history: [{ ...agent, taskGuide: false }] })).toBe(false);
   });
 });
 

@@ -545,7 +545,7 @@ export class AgentView extends LitElement {
       act();
     };
     return html`<span class="racts ${this.menuId === id ? 'held' : ''}">
-      <button class="obtn" data-act="menu" title="Open: chat, terminal, task monitor" aria-haspopup="menu" aria-expanded=${this.menuId === id ? 'true' : 'false'} @click=${stop(() => { this.menuId = this.menuId === id ? undefined : id; this.requestUpdate(); })}>Open ▾</button>
+      <button class="obtn" data-act="menu" title="Open: task monitor, chat, terminal" aria-haspopup="menu" aria-expanded=${this.menuId === id ? 'true' : 'false'} @click=${stop(() => { this.menuId = this.menuId === id ? undefined : id; this.requestUpdate(); })}>Open ▾</button>
       <button class="ib ${r.pinned ? 'on' : ''}" data-act="pin" title=${r.pinned ? 'Unpin (p)' : 'Pin: keep it open (p)'} @click=${stop(() => { this.setUi({ ...this.ui, pinned: this.toggle(this.ui.pinned, id) }); })}>📌</button>
       ${r.agent.kind === 'session' ? html`<button class="ib" data-act="archive" title=${ARCHIVE.title} @click=${stop(() => { this.archiveSession(r); })}>${ARCHIVE.icon}</button>` : nothing}
     </span>`;
@@ -560,10 +560,12 @@ export class AgentView extends LitElement {
     const others = menuActions(actions);
     const item = (key: string, icon: TemplateResult, label: string, run: () => void, disabled = false, title = label): TemplateResult =>
       html`<button role="menuitem" class="mi" data-mi=${key} ?disabled=${disabled} title=${title} @click=${(e: Event) => { e.stopPropagation(); this.menuId = undefined; run(); this.requestUpdate(); }}>${icon}<span>${label}</span></button>`;
+    // The monitor comes first: in the external browser, then in the VS Code integrated browser.
     return html`<div class="menu" role="menu">
+      ${item('monitor', MENU_ICONS.monitor, 'Monitor in browser', () => { this.post({ type: 'open-monitor', agentId: a.id }); })}
+      ${item('monitor-integrated', MENU_ICONS.monitor, 'Monitor in integrated browser', () => { this.post({ type: 'open-monitor', agentId: a.id, where: 'integrated' }); }, false, 'Monitor in the VS Code integrated browser')}
       ${item('chat', MENU_ICONS.chat, 'Open chat', () => { this.post({ type: 'open-chat', sessionId: a.sessionId }); }, !canChat, canChat ? 'Open chat: the Claude Code chat for this session' : 'This session cannot be opened from here')}
       ${openers.map((o) => item(`opener:${o.id}`, o.id === 'herd.terminal' ? MENU_ICONS.terminal : MENU_ICONS.open, `Open in ${o.label}`, () => { this.post({ type: 'open-with', agentId: a.id, openerId: o.id }); }))}
-      ${item('monitor', MENU_ICONS.monitor, 'Monitor in browser', () => { this.post({ type: 'open-monitor', agentId: a.id }); })}
       ${others.length === 0 ? nothing : html`<hr />${others.map((x) => html`<button role="menuitem" class="mi ${x.danger ? 'dng' : ''}" data-action=${x.id} @click=${(e: Event) => { e.stopPropagation(); this.menuId = undefined; this.post({ type: 'action', agentId: a.id, actionId: x.id }); this.requestUpdate(); }}>${x.label}</button>`)}`}
     </div>`;
   }

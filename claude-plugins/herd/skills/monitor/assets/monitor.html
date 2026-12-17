@@ -49,7 +49,9 @@ h1 { margin: 0; font-size: 1.45rem; font-weight: 600; text-wrap: balance; }
 .meter span { display: block; height: 100%; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .82rem; color: var(--muted); }
 .legend > span { display: inline-flex; align-items: center; gap: 5px; }
-section h2 { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 8px; font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+/* Room between groups, so a heading (and its chart) never sits on the table above it. */
+#groups { display: grid; gap: 28px; }
+section h2 { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 10px; font-size: .9rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
 .tablewrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 table { width: 100%; border-collapse: collapse; min-width: 560px; }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -81,11 +83,15 @@ tr.current td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .toggle[aria-pressed="true"] { border-color: var(--ok); color: var(--ok); }
 .toggle:focus-visible, .done-fold button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 section h2 .gcount { font-weight: 500; letter-spacing: 0; text-transform: none; margin-left: 8px; font-variant-numeric: tabular-nums; }
-section h2 .gtime { margin-left: auto; padding-left: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; color: var(--muted); }
+section h2 .gtime { margin-left: 10px; font-weight: 500; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; color: var(--muted); }
 tr.done-fold td { padding: 0; }
 .done-fold button { font: inherit; font-size: .88rem; width: 100%; text-align: left; padding: 10px 12px; border: 0; background: color-mix(in srgb, var(--ok) 7%, transparent); color: var(--ok); cursor: pointer; }
 .done-fold button:hover { background: color-mix(in srgb, var(--ok) 13%, transparent); }
 .empty { background: var(--surface); border: 1px dashed var(--line); border-radius: 10px; padding: 20px; color: var(--muted); }
+/* Advice from Herd (meta/page.notice), such as "type /herd:monitor". Orange: the --fix tone. */
+.notice { background: color-mix(in srgb, var(--fix) 8%, var(--surface)); border: 2px solid var(--fix); border-radius: 10px; padding: 12px 16px; display: grid; gap: 6px; }
+.notice-head { font-weight: 600; color: var(--fix); text-transform: uppercase; letter-spacing: .08em; font-size: .78rem; }
+.notice code { justify-self: start; font-family: var(--font-mono); font-size: .9rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; user-select: all; }
 .ask { background: var(--surface); border: 2px solid var(--review); border-radius: 10px; padding: 16px; display: grid; gap: 10px; }
 .ask-head { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--review); text-transform: uppercase; letter-spacing: .08em; font-size: .78rem; }
 .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--review); animation: pulse 1.4s ease-in-out infinite; }
@@ -120,6 +126,7 @@ td .act, h2 .act { margin-left: 10px; }
 .meter-row .act { flex: 0 1 auto; min-width: 0; max-width: min(var(--session-chart), 60%); }
 /* A task's chart in the Activity column. Its start and end show in its tooltip only. */
 td.activity .act { margin-left: 0; }
+.ttime { margin-left: 10px; color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; vertical-align: middle; }
 /* Narrow pages (600 px or less): no Note column; the note shows as a card on hover or keyboard focus of its row, from its
    data-note attribute (CSS only: the content policy allows no inline style). Screen readers read it from the What cell's
    visually hidden copy. The tables lose their minimum width, so a 360 px page has no sideways scroll. The state shows as
@@ -128,6 +135,7 @@ td.activity .act { margin-left: 0; }
   table { min-width: 0; }
   .tablewrap { overflow: visible; }
   td.note, th.note { display: none; }
+  .ttime { display: none; }
   .st { border-color: transparent; padding: 0; }
   .st .st-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .st .st-icon { width: 18px; height: 18px; font-size: .8rem; }
@@ -147,6 +155,12 @@ td.activity .act { margin-left: 0; }
     <span class="live" id="live"><span class="dot"></span><span id="liveText">Connecting…</span></span>
   </header>
   <p id="summary" hidden></p>
+
+  <div class="notice" id="notice" hidden role="note">
+    <div class="notice-head">Limited view</div>
+    <div id="noticeText"></div>
+    <code id="noticeCmd"></code>
+  </div>
 
   <div class="ask" id="ask" hidden aria-live="assertive">
     <div class="ask-head"><span class="pulse"></span><span id="askHead">Waiting for you</span></div>
@@ -190,11 +204,13 @@ td.activity .act { margin-left: 0; }
 //   asks/current {open, question, detail, command, options[], reply?, replyLabel?, link?, answerOn?, answer, answeredAt}
 //   reply false hides the reply box; replyLabel replaces its label; link (http or https) shows under the detail.
 //   answerOn "herd" or "chat": the question is answered elsewhere; the card is read-only and the page never writes `answer`.
-//   meta/page    {subtitle, title?, summary?}   (optional; subtitle and title override the ones baked into the page)
+//   meta/page    {subtitle, title?, summary?, notice?}   (optional; subtitle and title override the ones baked into the page)
+//   meta/page.notice {text, command?} (optional, Herd fills it): an orange advice box under the header.
 //   Charts, all optional (Herd fills them on the local page): tasks/<id>.activity, meta/page.activity (the session),
 //   meta/page.groups [{name, activity?, startedAt?, endedAt?}] (name = the tasks' group). activity {bars: 0..1 per bar, oldest first, barMinutes, from, to?}.
 //   A task row's chart (the Activity column) shows the newest CHART.rowBars bars; its tooltip holds the span those bars cover.
-//   Times, all optional (ISO): a group's show at the right of its heading. tasks/<id>.startedAt/endedAt are not shown.
+//   Times, all optional (ISO): a group's show right after its heading's chart; tasks/<id>.startedAt/endedAt show right after
+//   the task's chart on wide pages, and in the Activity cell's tooltip on narrow ones.
 //   tasks/<id>.waiting (optional, Herd fills it): true puts the wait mark on the task's state icon.
 // State order, labels, state icons, the note mark, the wait mark and its label, colour variables, chart sizes, chart
 // texts and the clock and duration formatters, from the design tokens (`pnpm gen:tokens`).
@@ -240,13 +256,15 @@ function chart(a, keep) {
 // Times in the viewer's local time, 24-hour: `clock` and `duration` come from the token block above, so every viewer sees one form.
 function toDate(v) { if (typeof v !== "string") return null; const d = new Date(v); return isNaN(d) ? null : d; }
 const isToday = d => d.toDateString() === new Date().toDateString();
-// At the right of a group heading: "11:27 – 11:40 · 13m", or "11:27 – now · 1h 05m" while open. Another day: dates on both ends.
-function groupTime(g) {
-  const start = toDate(g && g.startedAt); if (!start) return null;
-  const end = toDate(g.endedAt);
+// A span: "11:27 – 11:40 · 13m", or "11:27 – now · 1h 05m" while open. Another day: dates on both ends. Null without a start.
+function spanText(x) {
+  const start = toDate(x && x.startedAt); if (!start) return null;
+  const end = toDate(x.endedAt);
   const withDate = !isToday(start) || (end !== null && !isToday(end));
-  return el("span", "gtime", clock(start, withDate) + CHART_TEXT.range + (end ? clock(end, withDate) : CHART_TEXT.open) + CHART_TEXT.join + duration((end || new Date()) - start));
+  return clock(start, withDate) + CHART_TEXT.range + (end ? clock(end, withDate) : CHART_TEXT.open) + CHART_TEXT.join + duration((end || new Date()) - start);
 }
+// Right after a group heading's chart, on every page width.
+function groupTime(g) { const text = spanText(g); return text ? el("span", "gtime", text) : null; }
 // A state icon, hidden from screen readers: the glyph (with its halo) and, for a task that waits for you, the wait mark.
 function stateIcon(cls, glyph, waiting) {
   const icon = el("i", "st-icon" + (cls ? " " + cls : "")); icon.setAttribute("aria-hidden", "true");
@@ -308,7 +326,8 @@ function render(rows) {
   const tasks = rows.map(r => ({
     id: String(r.id ?? ""), title: String(r.title ?? ""), group: String(r.group ?? r.plan ?? "Tasks"),
     status: ORDER.includes(r.status) ? r.status : "pending", note: String(r.note ?? ""),
-    order: Number(r.order) || 0, updatedAt: r.updatedAt, activity: r.activity, waiting: r.waiting === true
+    order: Number(r.order) || 0, updatedAt: r.updatedAt, activity: r.activity, waiting: r.waiting === true,
+    startedAt: r.startedAt, endedAt: r.endedAt
   })).sort((a, b) => a.order - b.order);
   blocked = tasks.filter(t => t.status === "blocked");
   syncNeeds();
@@ -401,9 +420,12 @@ function render(rows) {
       tr.appendChild(what);
       const st = el("td", "st-cell"); st.appendChild(stateMark(t.status, t.waiting)); tr.appendChild(st);
       tr.appendChild(el("td", "note", t.note));
-      // Activity: the newest CHART.rowBars bars. The tooltip holds the span they cover: its start and end (or now).
+      // Activity: the newest CHART.rowBars bars (their tooltip holds the span they cover), then the task's own span.
+      // Narrow pages hide the span text; the cell's tooltip keeps it.
       const act = el("td", "activity");
       const tChart = chart(t.activity, CHART.rowBars); if (tChart) act.appendChild(tChart);
+      // The chart's tooltip wins over the cell's on hover, so it leads with the span too.
+      const tSpan = spanText(t); if (tSpan) { act.appendChild(el("span", "ttime", tSpan)); act.title = tSpan; if (tChart) tChart.title = tSpan + "\n" + tChart.title; }
       tr.appendChild(act);
       tbody.appendChild(tr);
     });
@@ -498,6 +520,12 @@ function setLive(on, text) {
     const summary = document.getElementById("summary");
     const text = typeof m.summary === "string" ? m.summary.trim() : "";
     summary.hidden = !text; summary.textContent = text;
+    const n = m.notice && typeof m.notice === "object" ? m.notice : null;
+    const noticeText = n && typeof n.text === "string" ? n.text.trim() : "";
+    document.getElementById("notice").hidden = !noticeText;
+    document.getElementById("noticeText").textContent = noticeText;
+    document.getElementById("noticeCmd").textContent = n && typeof n.command === "string" ? n.command : "";
+    document.getElementById("noticeCmd").hidden = !(n && typeof n.command === "string" && n.command);
     // Charts: keep them, then draw again. The fold state (collapseDone, expandedGroups) stays as it is.
     if (sessionChart) sessionChart.remove();
     sessionChart = chart(m.activity);

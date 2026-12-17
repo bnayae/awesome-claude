@@ -21,6 +21,18 @@ export function pageUrlToOpen(state: HerdState | undefined, pages: Readonly<Reco
   return ok ? url.href : null;
 }
 
+/** The VS Code command that opens a URL in the integrated browser (a browser tab, not an iframe). */
+export const INTEGRATED_BROWSER_OPEN = 'workbench.action.browser.open';
+
+/**
+ * Arguments of `INTEGRATED_BROWSER_OPEN` for a checked page URL: open it, or bring back a tab already on that session's
+ * page. The filter is the URL without its ticket query, so a tab opened before (now without the ticket) still matches.
+ */
+export function integratedBrowserArgs(url: string): { readonly url: string; readonly reuseUrlFilter: string } {
+  const parsed = new URL(url);
+  return { url, reuseUrlFilter: `${parsed.origin}${parsed.pathname}` };
+}
+
 export interface MonitorDeps {
   /** Starts the service when it is down; true once connected, false after `timeoutMs`. */
   readonly connect: (timeoutMs: number) => Promise<boolean>;

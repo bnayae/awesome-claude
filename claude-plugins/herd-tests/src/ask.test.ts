@@ -167,6 +167,27 @@ describe('session-note.mjs', () => {
     expect(Date.now() - started).toBeLessThan(4_500);
   }, 10_000);
 
+  test('tells the service it sent the note, with the token, so the page knows the session can report tasks', async () => {
+    const guides: { token: string | string[] | undefined; body: string }[] = [];
+    await startFake((req, res, body) => {
+      if (req.url === '/task-guide' && req.method === 'POST') {
+        guides.push({ token: req.headers['x-herd-token'], body });
+        res.writeHead(204).end();
+      } else healthyService({})(req, res, body);
+    });
+    const r = await run('session-note.mjs', [], input);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('additionalContext');
+    expect(guides).toEqual([{ token, body: JSON.stringify({ sessionId: 's1' }) }]);
+  });
+
+  test('an old service without /task-guide still gets the note printed', async () => {
+    await startFake(healthyService({}));
+    const r = await run('session-note.mjs', [], input);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('additionalContext');
+  });
+
   test('bad stdin prints nothing and exits 0', async () => {
     await startFake(healthyService({ s1: pageUrl }));
     expect(await run('session-note.mjs', [], 'not json')).toEqual({ code: 0, stdout: '', stderr: '' });

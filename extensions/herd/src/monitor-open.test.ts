@@ -1,6 +1,6 @@
 import { EMPTY_HERD, type Agent, type HerdState } from '@herd/model';
 import { expect, test } from 'vitest';
-import { openMonitor, pageUrlToOpen, type MonitorDeps } from './monitor-open.js';
+import { integratedBrowserArgs, openMonitor, pageUrlToOpen, type MonitorDeps } from './monitor-open.js';
 
 const TOKEN = 'a'.repeat(64);
 const base = { repo: { name: 'api', root: '/r' }, place: { kind: 'branch', name: 'main', path: '/r' }, startedAt: 0, lastStepAt: 0, toolCalls: 0, errors: 0, recentSteps: [], activity: [] } as const;
@@ -100,4 +100,8 @@ test('connected but the service has no page for the session (older service): a w
   await openMonitor(d, 's1');
   expect(d.opened).toEqual([]);
   expect(d.warned).toEqual(['No Herd page for this session. Update the Herd Claude plugin, then try again.']);
+});
+
+test('the integrated browser gets the page URL and reuses a tab already on that session page', () => {
+  expect(integratedBrowserArgs('http://localhost:4242/m/s1?t=abc')).toEqual({ url: 'http://localhost:4242/m/s1?t=abc', reuseUrlFilter: 'http://localhost:4242/m/s1' });
 });

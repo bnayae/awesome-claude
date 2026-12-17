@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskItems, applyTaskReport, applyTaskSummary, promptExcerpt, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, promptExcerpt, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
@@ -10,6 +10,7 @@ import { pageHostFor, pageTicket, pageUrl, SESSION_ID, type PageHost } from './p
 import { createPageClients, pageMessage, pageSocketSession, servePage, type PageAccess } from './page-clients.js';
 import { buildShell, fallbackPolicy, fallbackShell, shellPolicy, type PageFonts } from './page-shell.js';
 import { freshLinks, loadMonitorLinks, saveMonitorLinks, type MonitorLinks } from './monitor-links-store.js';
+import { freshGuides, loadTaskGuides, saveTaskGuides, type TaskGuides } from './task-guides-store.js';
 import { loadHistory, saveHistory } from './history-store.js';
 import { loadStats, saveStats } from './stats-store.js';
 import type { Summarize } from './summarizer.js';
@@ -70,6 +71,8 @@ const RACE_CHECK_MS = 300;
 const KEEP_DAYS = 400;
 const SETUP_PARTS: readonly (keyof SetupState)[] = ['extension', 'reporter', 'mod', 'legacy'];
 const MAX_BODY = 1024 * 1024;
+/** Session ids are UUIDs; the cap keeps the guides file small whatever a caller sends. */
+const MAX_GUIDE_ID = 128;
 /** A task note is a short line; longer text is cut. */
 const MAX_NOTE = 200;
 /** Least time between two git runs for one session. */
@@ -202,6 +205,42 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     return out;
   };
+  // Sessions that know how to report tasks (`Agent.taskGuide`) survive a restart too, 30 days. The note may also come
+  // before the session's first event, so a guide is kept for an id Herd does not track yet.
+  const storedGuides = loadTaskGuides(options.home, now(), log);
+  let guides: TaskGuides = storedGuides.guides;
+  const saveGuides = (): void => {
+    if (!storedGuides.writable) return;
+    try {
+      saveTaskGuides(options.home, guides);
+    } catch (error) {
+      log(`could not write the task guides file: ${String(error)}`);
+    }
+  };
+  const rememberGuide = (sessionId: string): void => {
+    guides = freshGuides({ ...guides, [sessionId]: now() }, now());
+    saveGuides();
+  };
+  /** Stored guides go onto the sessions that lack them; a guide the state gained (`/herd:monitor` typed) is stored. */
+  const withStoredGuides = (next: HerdState): HerdState => {
+    let out = next;
+    let learned = false;
+    for (const agent of [...Object.values(next.agents), ...next.history]) {
+      if (agent.kind !== 'session') continue;
+      if (guides[agent.id] !== undefined) {
+        if (agent.taskGuide === undefined) out = applyTaskGuide(out, agent.id);
+      } else if (agent.taskGuide === true) {
+        guides = { ...guides, [agent.id]: now() };
+        learned = true;
+      }
+    }
+    if (learned) {
+      guides = freshGuides(guides, now());
+      saveGuides();
+    }
+    return out;
+  };
+  state = withStoredGuides(state);
   let historyTimer: ReturnType<typeof setTimeout> | undefined;
   const writeHistory = (): void => {
     historyTimer = undefined;
@@ -334,7 +373,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const isKnown = (sessionId: string): boolean => state.agents[sessionId] !== undefined || state.history.some((h) => h.id === sessionId);
   const update = (change: HerdState): void => {
     if (change === state) return;
-    const next = withStoredLinks(change);
+    const next = withStoredGuides(withStoredLinks(change));
     const todayChanged = next.today !== state.today;
     const historyChanged = next.history !== state.history;
     state = next;
@@ -519,6 +558,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         }
         update(next);
         rememberLink(sessionId, url);
+        send(res, 204);
+        return;
+      }
+      if (route === '/task-guide') {
+        // session-note.mjs sent this session its start note. It may run before the session's first event: 204 either way.
+        const raw = parseJson(body);
+        const sessionId = isRecord(raw) ? raw['sessionId'] : undefined;
+        if (typeof sessionId !== 'string' || sessionId === '' || sessionId.length > MAX_GUIDE_ID) {
+          send(res, 400);
+          return;
+        }
+        rememberGuide(sessionId);
+        update(applyTaskGuide(state, sessionId));
         send(res, 204);
         return;
       }
