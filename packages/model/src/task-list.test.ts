@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyTaskChange, parseTaskItems, taskCounts, type SessionTask, type TaskChange, type TaskItem } from './task-list.js';
+import { applyTaskChange, parseTaskItems, taskCounts, TASK_STATES, taskWaits, type SessionTask, type TaskChange, type TaskItem } from './task-list.js';
 
 const native = (id: string, status: 'pending' | 'in_progress' | 'completed' | 'deleted', subject?: string): TaskChange =>
   subject === undefined ? { kind: 'native', id, status } : { kind: 'native', id, status, subject };
@@ -213,5 +213,15 @@ describe('parseTaskItems', () => {
   });
   it('cuts long text at 200', () => {
     expect(parseTaskItems([{ id: '1', title: 'x'.repeat(300) }])?.[0]?.title).toHaveLength(200);
+  });
+});
+
+describe('taskWaits', () => {
+  it('a running, review, fixing or blocked task waits while the session has an open question or ask', () => {
+    expect(TASK_STATES.filter((s) => taskWaits(s, true))).toEqual(['running', 'review', 'fixing', 'blocked']);
+  });
+
+  it('nothing waits while the session has nothing open: a blocked task too (Ruling 27)', () => {
+    expect(TASK_STATES.filter((s) => taskWaits(s, false))).toEqual([]);
   });
 });

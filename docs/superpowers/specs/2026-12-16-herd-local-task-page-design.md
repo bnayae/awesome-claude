@@ -121,7 +121,7 @@ The calls come from the session's `timeline.detail`. It already counts, per minu
 
 **Group times** (*owner's request, 2026-12-16*). Each `meta/page.groups[]` entry is `{name, activity?, startedAt?, endedAt?}`. `startedAt` is the ISO time of the earliest task start in the group. `endedAt` is the latest task end, set only when every started task in the group has ended. A group with no started task has no entry. At the right end of the group heading the template shows `HH:MM – HH:MM · <duration>`, or `HH:MM – now · <duration>` while the group is open, with the duration counted to now in whole minutes (`45m`, `1h 05m`). A group that ended on another day than today shows the date too (`Dec 15, 23:10 – Dec 16, 00:40 · 1h 30m`).
 
-**Task times** (*owner's request, 2026-12-16*, as on the old page). A started task's document gains `startedAt` and, once it ended, `endedAt` (ISO). Under the task's chart, in small muted tabular numbers, the template shows the start time at the left and the end time at the right, or `now` while the task is open (`11:27` … `11:40`). A time from another day than today shows its date. A task with no start shows no times.
+**Task times** (*owner's request, 2026-12-16*, as on the old page; *1.6.1: rows no longer show them, the row chart tooltip does*). A started task's document gains `startedAt` and, once it ended, `endedAt` (ISO). Under the task's chart, in small muted tabular numbers, the template shows the start time at the left and the end time at the right, or `now` while the task is open (`11:27` … `11:40`). A time from another day than today shows its date. A task with no start shows no times.
 
 Every field is optional. A page without them (every claude.ai page today) shows no chart. A chart changes at most once a minute.
 
@@ -225,11 +225,14 @@ Approved in the playground `herd-table-final.html`.
 
 - **Task table on the page:**
   - No Task id column. The id is a muted mono `#1` before the title.
-  - One icon per task state, a new token `TASK_STATE_GLYPH`: done `✓`, running `▶`, review `◉`, fixing `↻`, blocked `‖`, failed `✕`, pending `○`, skipped `⤼`. Colour from `TASK_STATE_TONE`.
+  - One icon per task state, a new token `TASK_STATE_GLYPH`: done `✓`, running `▶`, review `👓`, fixing `🐞`, blocked `⛔`, failed `✕`, pending `○`, skipped `⤳` (*owner, 2026-12-17*). Colour from `TASK_STATE_TONE`: text glyphs are drawn in the state tone, emoji keep their own colours.
+  - Icon theme "Glow, state colour" (`STATE_ICON`, *owner, 2026-12-17*): the bare glyph with a 1.2 px halo in the state tone, on the page and in the sidebar. No ring, disc or tile; pending is a bare `○`.
+  - A task that waits for you (`taskWaits`: the session has an open question or ask and the task is running, in review, fixing or blocked) carries a small `✋` (`GLYPH.waitMark`) on its icon's top-right corner, in the narrow and the wide form, on the page and in the sidebar. Screen readers hear "waiting for you". The page legend shows `✋ Waiting for you N` while a task waits.
+  - Task rows show no start and end times; the row chart's tooltip holds them. Group times stay.
   - The status column has no header. Narrow windows show the icon only, with the label as tooltip and screen-reader text. Wide windows show icon + label in the pill, so users learn the icons.
   - The state legend under the meter shows the icons.
   - The Updated column is replaced by an Activity column: a per-task chart of at most 12 bars (`CHART.rowBars`), newest at the right, same bar rules as every chart (3 px, 1 px gap, 2 px idle tick, at least 3 px with work), levels from `taskActivity`.
-  - Narrow windows (600 px or less): the Note column is hidden; the note shows on hover and on keyboard focus of its row, as a styled card from a data attribute and CSS only (content policy unchanged); a row with a note shows a muted `ⓘ` after its title.
+  - Narrow windows (600 px or less): the Note column is hidden; the note shows on hover and on keyboard focus of its row, as a styled card from a data attribute and CSS only (content policy unchanged); a row with a note shows a muted `ⓘ` after its title. Screen readers read the note from a visually hidden copy in the title cell.
   - The tables drop their 560 px minimum width on narrow windows, so the page has no sideways scroll at 360 px.
 - **Same icons elsewhere:** the sidebar uses `TASK_STATE_GLYPH` wherever it shows a task's state (task rows, task drill). The band and pane keep one `■` cell per task (owner's equal-cells rule, Ruling 5): their cells show state by colour.
 - **Pane summary line:** the pane shows the session's 2-line summary (`Agent.task`) under its head line, as the sidebar does.

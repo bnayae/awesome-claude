@@ -23,12 +23,14 @@ import {
   pageTokenCss,
   pageTokenScript,
   PALETTE,
+  STATE_ICON,
   TASK_STATE_GLYPH,
   TASK_STATE_LABEL,
   TASK_STATE_ORDER,
   FINISHED_STATES,
   TASK_STATE_TONE,
   TIME_FIXTURES,
+  WAIT_LABEL,
 } from './design-tokens.js';
 import { isFinished, TASK_STATES } from './task-list.js';
 import { barMinutesFor } from './timeline.js';
@@ -78,12 +80,20 @@ describe('design tokens hold the spec section 10 values', () => {
     expect(GLYPH).toEqual({ cell: '■', waitMark: '✋' });
   });
 
-  test('task state icons (spec section 11) and the note mark reach the page script block', () => {
-    expect(TASK_STATE_GLYPH).toEqual({ done: '✓', running: '▶', review: '◉', fixing: '↻', blocked: '‖', failed: '✕', pending: '○', skipped: '⤼' });
+  test('task state icons (spec section 11), the note mark and the wait mark reach the page script block', () => {
+    expect(TASK_STATE_GLYPH).toEqual({ done: '✓', running: '▶', review: '👓', fixing: '🐞', blocked: '⛔', failed: '✕', pending: '○', skipped: '⤳' });
     expect(NOTE_MARK).toBe('ⓘ');
+    expect(WAIT_LABEL).toBe('Waiting for you');
     expect(pageTokenScript()).toContain(`const ICON = ${JSON.stringify(TASK_STATE_GLYPH)};`);
     expect(pageTokenScript()).toContain(`const NOTE_MARK = ${JSON.stringify(NOTE_MARK)};`);
+    expect(pageTokenScript()).toContain(`const WAIT_MARK = ${JSON.stringify(GLYPH.waitMark)};`);
+    expect(pageTokenScript()).toContain(`const WAIT_LABEL = ${JSON.stringify(WAIT_LABEL)};`);
     expect(pageTokenScript()).toContain(`const CHART = ${JSON.stringify({ taskBars: 24, rowBars: 12, sessionBars: 60 })};`);
+  });
+
+  test('the state icon halo: 1.2 px in the state tone (currentColor) at 85%, in the page style block', () => {
+    expect(STATE_ICON).toEqual({ glow: 'drop-shadow(0 0 1.2px color-mix(in srgb, currentColor 85%, transparent))' });
+    expect(pageTokenCss()).toContain(`:root { --state-glow: ${STATE_ICON.glow}; }`);
   });
 
   test('a bar with any work is always taller than the idle tick', () => {

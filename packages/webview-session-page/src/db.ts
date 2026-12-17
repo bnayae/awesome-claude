@@ -180,14 +180,15 @@ export function createDb(transport: Transport): HerdDb {
     db: { doc, collection },
     receive(next) {
       message = next;
-      ask.set(askDoc(next));
+      const askNow = askDoc(next);
+      ask.set(askNow);
       meta.set(metaDoc(next));
       if (next.session === null) {
         fail('herd-untracked');
         return;
       }
       failure = undefined;
-      tasks.set(taskDocs(next.session, next.nowMs, next.live));
+      tasks.set(taskDocs(next.session, next.nowMs, next.live, askNow.open));
     },
     offline() {
       fail('herd-offline');

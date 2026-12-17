@@ -42,6 +42,16 @@ describe('snapshots', () => {
     expect(got.tasks[0]?.[0]).toMatchObject({ title: 'Install deps', group: 'Setup', status: 'running', order: 0 });
   });
 
+  test('a task waits for you while the ask card is open: a Herd ask or the session question', () => {
+    const got = listen();
+    const tasks = [task('1', { state: 'blocked' }), task('2', { state: 'pending' })];
+    herd.receive(page({ session: agent({ taskList: tasks }) }));
+    herd.receive(page({ session: agent({ taskList: tasks }), ask: choiceAsk }));
+    herd.receive(page({ session: agent({ taskList: tasks }) }));
+    herd.receive(page({ session: agent({ taskList: tasks, question: 'Allow Bash?' }) }));
+    expect(got.tasks.map((docs) => docs.map((d) => d.waiting))).toEqual([[undefined, undefined], [true, undefined], [undefined, undefined], [true, undefined]]);
+  });
+
   test('a listener added later gets the current data at once', () => {
     herd.receive(page({ session: agent({ taskList: twoTasks }), ask: choiceAsk }));
     const got = listen();

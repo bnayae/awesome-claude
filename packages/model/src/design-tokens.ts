@@ -42,16 +42,19 @@ export const TASK_STATE_LABEL = {
   skipped: 'Skipped',
 } as const satisfies Readonly<Record<TaskState, string>>;
 
-/** One icon per task state (spec section 11), drawn in the state's tone. The label goes with it as tooltip or text. */
+/**
+ * One icon per task state (spec section 11). Text glyphs (✓ ▶ ✕ ○ ⤳) are drawn in the state's tone; emoji keep their own
+ * colours. The label goes with it as tooltip or text. Owner's set, 2026-12-17.
+ */
 export const TASK_STATE_GLYPH = {
   done: '✓',
   running: '▶',
-  review: '◉',
-  fixing: '↻',
-  blocked: '‖',
+  review: '👓',
+  fixing: '🐞',
+  blocked: '⛔',
   failed: '✕',
   pending: '○',
-  skipped: '⤼',
+  skipped: '⤳',
 } as const satisfies Readonly<Record<TaskState, string>>;
 
 /** `done` and `skipped` end a task for good: every surface counts them as finished (`N of M done`). */
@@ -172,6 +175,16 @@ export const NOTE_MARK = 'ⓘ';
 /** `waitMark` sits over each task that waits for you, at the surface's caption size where it has one. */
 export const GLYPH = { cell: '■', waitMark: '✋' } as const;
 
+/** What `GLYPH.waitMark` means: the page legend entry, and the screen-reader text of a waiting task's icon (lower case there). */
+export const WAIT_LABEL = 'Waiting for you';
+
+/**
+ * How a task state icon looks on the page and the sidebar (owner, 2026-12-17: "Glow, state colour"): the bare glyph, with
+ * no ring, disc or tile, and a 1.2 px halo in the state's tone. `currentColor` is that tone: the icon's state class sets it.
+ * A waiting task's icon carries `GLYPH.waitMark` on its top-right corner.
+ */
+export const STATE_ICON = { glow: 'drop-shadow(0 0 1.2px color-mix(in srgb, currentColor 85%, transparent))' } as const;
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 const pad2 = (n: number): string => String(n).padStart(2, '0');
 
@@ -234,7 +247,7 @@ const cssVars = (p: Palette): string => TONES.map((t) => `--${t}: ${p[t]};`).joi
 
 /**
  * The page's generated style block: the palette as `:root` variables (light, then dark by system setting or
- * `data-theme`), then the chart size variables. `scripts/gen-page-tokens.mjs` writes it between the css marker comments.
+ * `data-theme`), then the chart size variables and the state icon halo. `scripts/gen-page-tokens.mjs` writes it between the css marker comments.
  */
 export function pageTokenCss(): string {
   const dark = cssVars(PALETTE.dark);
@@ -244,13 +257,15 @@ export function pageTokenCss(): string {
     `:root[data-theme="dark"] { ${dark} }`,
     // The session chart has room for its 60 bars.
     `:root { ${chartCssVars()} --session-chart: ${String(CHART.sessionBars * (CHART.barPx + CHART.gapPx))}px; }`,
+    // The task state icon's halo (STATE_ICON).
+    `:root { --state-glow: ${STATE_ICON.glow}; }`,
     '',
   ].join('\n');
 }
 
 /**
- * The page's generated script block: state order, finished states, labels, state icons, the note mark, colour variables,
- * chart sizes, chart texts and the time formatters.
+ * The page's generated script block: state order, finished states, labels, state icons, the note mark, the wait mark and
+ * its label, colour variables, chart sizes, chart texts and the time formatters.
  */
 export function pageTokenScript(): string {
   const vars = Object.fromEntries(Object.entries(TASK_STATE_TONE).map(([state, tone]) => [state, `--${tone}`]));
@@ -260,6 +275,8 @@ export function pageTokenScript(): string {
     `const LABEL = ${JSON.stringify(TASK_STATE_LABEL)};`,
     `const ICON = ${JSON.stringify(TASK_STATE_GLYPH)};`,
     `const NOTE_MARK = ${JSON.stringify(NOTE_MARK)};`,
+    `const WAIT_MARK = ${JSON.stringify(GLYPH.waitMark)};`,
+    `const WAIT_LABEL = ${JSON.stringify(WAIT_LABEL)};`,
     `const VAR = ${JSON.stringify(vars)};`,
     `const CHART = ${JSON.stringify({ taskBars: CHART.taskBars, rowBars: CHART.rowBars, sessionBars: CHART.sessionBars })};`,
     `const CHART_TEXT = ${JSON.stringify(CHART_TEXT)};`,

@@ -23,6 +23,11 @@ export function deriveState(agent: Agent, now: number, settings: StateSettings =
   return 'running';
 }
 
+/** The session has an open question or a Herd ask: it waits for the user. A history entry has neither (`forDisk` drops them). */
+export function sessionWaits(agent: Pick<Agent, 'question' | 'ask'>): boolean {
+  return agent.question !== undefined || agent.ask !== undefined;
+}
+
 /**
  * When the session really ended: its `endedAt` once it failed, was closed (SessionEnd) or its process is gone.
  * Undefined while it runs, and while it is idle (turn ended, process alive): `endedAt` is set at every turn end

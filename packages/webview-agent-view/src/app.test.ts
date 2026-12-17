@@ -475,6 +475,14 @@ describe('session card', () => {
     expect(q('.rib[data-id="c"] .kpis')).toBeNull();
   });
 
+  test('a session with an open question puts the hand on its waiting tasks only; once answered the hand goes', async () => {
+    const tasks = [row('1', 'blocked'), row('2', 'pending')];
+    await show(at(herd([card({ taskList: tasks, question: 'Which font?' })])), expand('c'));
+    expect(qa('.rib[data-id="c"] .trow .wm').map((w) => w.closest('.trow')?.getAttribute('data-task'))).toEqual(['1']);
+    await show(at(herd([card({ taskList: tasks })])));
+    expect(qa('.rib[data-id="c"] .trow .wm')).toHaveLength(0);
+  });
+
   test('a task added mid-session (tasks.mjs) grows the count and adds its row with its state icon', async () => {
     const first = [row('1', 'running')];
     await show(at(herd([card({ taskList: first })])), expand('c'));

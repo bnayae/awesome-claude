@@ -1,4 +1,4 @@
-import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, headLineNow, isMonitorUrl, sessionActivity, sessionEnd, sessionMarks, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, headLineNow, isMonitorUrl, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
@@ -696,7 +696,7 @@ export class AgentView extends LitElement {
             if (!this.doneOpen.delete(sessionId)) this.doneOpen.add(sessionId);
             redraw();
           },
-        }, (t) => taskActivity(t, a, this.nowMs, alive), sessionEnd(a, alive))}`;
+        }, (t) => taskActivity(t, a, this.nowMs, alive), sessionEnd(a, alive), sessionWaits(a))}`;
   }
 
   private roll(n: number): TemplateResult {

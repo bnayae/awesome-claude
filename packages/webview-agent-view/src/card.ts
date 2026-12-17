@@ -3,7 +3,7 @@
  * Plain data and callbacks in, Lit templates out, so the Herd page can use them too.
  * Widths and heights go through CSSOM, never a `style` attribute (the CSP forbids inline styles).
  */
-import { AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, formatAgo, formatClock, formatSpan, formatTokens, INK, isFinished, ON_TONE, PALETTE, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, taskEnd, TONES, type ActivityLevels, type BarMarks, type Palette, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, formatAgo, formatClock, formatSpan, formatTokens, GLYPH, INK, isFinished, ON_TONE, PALETTE, STATE_ICON, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, taskEnd, taskWaits, TONES, WAIT_LABEL, type ActivityLevels, type BarMarks, type Palette, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { html, nothing, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
@@ -27,13 +27,18 @@ const DASH = '—';
 /** How a state reads in counts and task rows: the token label, lower case. */
 const stateLabel = (s: TaskState): string => TASK_STATE_LABEL[s].toLowerCase();
 
+/** What a waiting task's icon says to screen readers. */
+const WAIT_TEXT = WAIT_LABEL.toLowerCase();
+
 /**
- * A task state's icon: the token glyph in the state's tone, the label as tooltip and as screen-reader text.
+ * A task state's icon: the token glyph in the state's tone with its halo (`STATE_ICON`), the label as tooltip. A task that
+ * waits for you (`taskWaits`) carries `GLYPH.waitMark` on the icon's top-right corner, and screen readers hear "waiting for
+ * you". The icon itself is hidden from screen readers: every place that shows it also shows the state as text.
  * Every task state icon in the sidebar comes from here and is styled by `.ic.s-<state>` alone, so a new glyph or
  * icon style changes one place. A glyph may be any text (an emoji too): the icon does not assume one narrow character.
  */
-export function stateIcon(s: TaskState): TemplateResult {
-  return html`<span class="ic s-${s}" title=${TASK_STATE_LABEL[s]}><i aria-hidden="true">${TASK_STATE_GLYPH[s]}</i><span class="ic-label">${TASK_STATE_LABEL[s]}</span></span>`;
+export function stateIcon(s: TaskState, waiting = false): TemplateResult {
+  return html`<span class="ic s-${s}" aria-hidden="true" title=${waiting ? `${TASK_STATE_LABEL[s]} · ${WAIT_TEXT}` : TASK_STATE_LABEL[s]}><i class="g">${TASK_STATE_GLYPH[s]}</i>${waiting ? html`<i class="wm">${GLYPH.waitMark}</i>` : nothing}</span>${waiting ? html`<span class="ic-sr">${WAIT_TEXT}</span>` : nothing}`;
 }
 
 /** The drill-down flow: pending → running → review → done. */
@@ -148,12 +153,12 @@ export interface TaskListUi {
 
 const titleOf = (t: SessionTask): string => t.subject ?? `Task ${t.id}`;
 
-/** A task's drill-down: state flow, time in state, review rounds, blocked reason. */
-export function taskDrill(t: SessionTask, nowMs: number): TemplateResult {
+/** A task's drill-down: state flow, time in state, review rounds, blocked reason. `waiting`: the task waits for you. */
+export function taskDrill(t: SessionTask, nowMs: number, waiting = false): TemplateResult {
   const step = FLOW_STEP[t.state];
   return html`<div class="drill">
     <div class="flow">${FLOW.map((s, i) => html`<span class=${i > step ? '' : `on st-${i === step ? t.state : s}`} title=${s}></span>`)}</div>
-    <div>${stateIcon(t.state)} ${stateLabel(t.state)} for ${formatSpan(nowMs - t.since)}</div>
+    <div>${stateIcon(t.state, waiting)} ${stateLabel(t.state)} for ${formatSpan(nowMs - t.since)}</div>
     <div>Review rounds: ${t.reviewRounds}</div>
     ${t.state === 'blocked' ? html`<div>Blocked: ${t.blockedReason ?? DASH}</div>` : nothing}
     <div>Commits: ${DASH}</div>
@@ -170,8 +175,9 @@ function timesOf(t: SessionTask, sessionEndedAt: number | undefined): ChartTimes
   return { startedAt: t.startedAt, ...(end === undefined ? {} : { endedAt: end }) };
 }
 
-function taskRow(t: SessionTask, chartOf: TaskChartOf, nowMs: number, ui: TaskListUi, sessionEndedAt: number | undefined): TemplateResult {
+function taskRow(t: SessionTask, chartOf: TaskChartOf, nowMs: number, ui: TaskListUi, sessionEndedAt: number | undefined, sessionWaiting: boolean): TemplateResult {
   const times = timesOf(t, sessionEndedAt);
+  const waiting = taskWaits(t.state, sessionWaiting);
   const open = ui.openTaskId === t.id;
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -187,20 +193,23 @@ function taskRow(t: SessionTask, chartOf: TaskChartOf, nowMs: number, ui: TaskLi
   const title = titleOf(t);
   const time = t.state === 'pending' ? stateLabel('pending') : `${stateLabel(t.state)} · ${formatSpan(nowMs - t.since)}`;
   return html`<div class="trow ${open ? 'sel' : ''}" data-task=${t.id} role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} title=${title} @click=${() => { ui.onToggleTask(t.id); }} @keydown=${onKey}>
-      ${stateIcon(t.state)}<span class="tn" title=${title}>${title}</span>${activityChart(chartOf(t), 'task', { nowMs, ...(times === undefined ? {} : { times }) })}<span class="tt">${time}</span>
+      ${stateIcon(t.state, waiting)}<span class="tn" title=${title}>${title}</span>${activityChart(chartOf(t), 'task', { nowMs, ...(times === undefined ? {} : { times }) })}<span class="tt">${time}</span>
     </div>
-    ${open ? taskDrill(t, nowMs) : nothing}`;
+    ${open ? taskDrill(t, nowMs, waiting) : nothing}`;
 }
 
-/** Open tasks first (at most 20, then `+ N more`); done tasks fold into one line. `sessionEndedAt`: an open task of an ended session ends there. */
-export function taskList(s: SessionSummary, nowMs: number, ui: TaskListUi, chartOf: TaskChartOf, sessionEndedAt: number | undefined): TemplateResult {
+/**
+ * Open tasks first (at most 20, then `+ N more`); done tasks fold into one line. `sessionEndedAt`: an open task of an ended
+ * session ends there. `sessionWaiting`: the session has an open question or ask (`sessionWaits`), so its tasks may wait for you.
+ */
+export function taskList(s: SessionSummary, nowMs: number, ui: TaskListUi, chartOf: TaskChartOf, sessionEndedAt: number | undefined, sessionWaiting: boolean): TemplateResult {
   const open = s.tasks.filter((t) => !isFinished(t.state));
   const done = s.tasks.filter((t) => isFinished(t.state));
   const more = open.length - OPEN_ROWS;
   return html`<div class="tasks">
-    ${open.slice(0, OPEN_ROWS).map((t) => taskRow(t, chartOf, nowMs, ui, sessionEndedAt))}
+    ${open.slice(0, OPEN_ROWS).map((t) => taskRow(t, chartOf, nowMs, ui, sessionEndedAt, sessionWaiting))}
     ${more > 0 ? html`<div class="more">+ ${more} more</div>` : nothing}
-    ${ui.doneOpen ? done.map((t) => taskRow(t, chartOf, nowMs, ui, sessionEndedAt)) : nothing}
+    ${ui.doneOpen ? done.map((t) => taskRow(t, chartOf, nowMs, ui, sessionEndedAt, sessionWaiting)) : nothing}
     ${done.length === 0 ? nothing : html`<button class="fold" @click=${() => { ui.onToggleDone(); }}>${ui.doneOpen ? 'Hide done tasks' : `${TASK_STATE_GLYPH.done} ${plural(done.length, 'done task')}`}</button>`}
   </div>`;
 }
@@ -224,10 +233,13 @@ export const CARD_STYLES = `
   --now-step:${INK.nowStep}; --now-line:${INK.nowLine}; --badge-label:${INK.badgeLabel}; --badge-count:${INK.badgeCount}; --on-badge:${INK.onBadge}; --bs-dark:0%; --bf-dark:0%; }
 body.vscode-light { ${toneVars(PALETTE.light)} --on-tone:${ON_TONE.light}; --bs-dark:10%; --bf-dark:0%; }
 ${TASK_STATE_ORDER.map((s) => `.hcard .st-${s} { color:var(--${TASK_STATE_TONE[s]}); }`).join('\n')}
-/* A task state icon (stateIcon): sized by its glyph, never clipped; the label is for screen readers only. */
+/* A task state icon (stateIcon): sized by its glyph, never clipped; the bare glyph (no ring or disc) with a halo in its
+   state tone. A waiting task's hand sits on the icon's top-right corner, without the halo; "waiting for you" is for screen readers only. */
 .hcard .ic { position:relative; flex:none; display:inline-flex; align-items:center; justify-content:center; min-width:12px; font-size:10px; line-height:1; }
 .hcard .ic > i { font-style:normal; }
-.hcard .ic > .ic-label { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+.hcard .ic > .g { filter:${STATE_ICON.glow}; }
+.hcard .ic > .wm { position:absolute; right:-6px; top:-5px; font-size:7px; line-height:1; filter:drop-shadow(0 0 1px var(--rib)) drop-shadow(0 0 1px var(--rib)); }
+.hcard .ic-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 ${TASK_STATE_ORDER.map((s) => `.hcard .ic.s-${s} { color:var(--${TASK_STATE_TONE[s]}); }`).join('\n')}
 .hcard .ol { display:flex; align-items:center; gap:6px; min-width:0; margin-top:3px; }
 .hcard .sbar { display:flex; flex:1; min-width:80px; height:8px; border-radius:4px; overflow:hidden; background:color-mix(in srgb, var(--dim) 60%, transparent); }

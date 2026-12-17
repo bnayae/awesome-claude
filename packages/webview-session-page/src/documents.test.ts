@@ -22,24 +22,35 @@ describe('taskDocs', () => {
         task('2', { state: 'failed' }),
       ],
     });
-    expect(taskDocs(session, NOW, false)).toEqual([
+    expect(taskDocs(session, NOW, false, false)).toEqual([
       { id: '1', title: 'Install deps', group: 'Setup', status: 'running', note: 'npm ci', order: 0, updatedAt: '2026-12-16T09:30:00.000Z' },
       { id: '2', title: 'Task 2', group: 'Tasks', status: 'failed', note: '', order: 1, updatedAt: '2026-12-16T09:30:00.000Z' },
     ]);
   });
 
   test('a subject with no group goes under Tasks', () => {
-    expect(taskDocs(agent({ taskList: [task('3', { subject: 'Write docs' })] }), NOW, false)[0]).toMatchObject({ title: 'Write docs', group: 'Tasks' });
+    expect(taskDocs(agent({ taskList: [task('3', { subject: 'Write docs' })] }), NOW, false, false)[0]).toMatchObject({ title: 'Write docs', group: 'Tasks' });
   });
 
   test('keeps markup in a title as plain text', () => {
     const title = '<img src=x onerror=alert(1)>';
-    expect(taskDocs(agent({ taskList: [task('1', { subject: title })] }), NOW, false)[0]?.title).toBe(title);
+    expect(taskDocs(agent({ taskList: [task('1', { subject: title })] }), NOW, false, false)[0]?.title).toBe(title);
   });
 
   test('no session or no task list gives no tasks', () => {
-    expect(taskDocs(null, NOW, false)).toEqual([]);
-    expect(taskDocs(agent(), NOW, false)).toEqual([]);
+    expect(taskDocs(null, NOW, false, false)).toEqual([]);
+    expect(taskDocs(agent(), NOW, false, false)).toEqual([]);
+  });
+
+  test('while the session waits, a running, review, fixing or blocked task waits for you; no other does', () => {
+    const states = ['done', 'skipped', 'running', 'review', 'fixing', 'blocked', 'failed', 'pending'] as const;
+    const session = agent({ taskList: states.map((state, i) => task(String(i + 1), { state })) });
+    expect(taskDocs(session, NOW, false, true).map((d) => d.waiting)).toEqual([undefined, undefined, true, true, true, true, undefined, undefined]);
+  });
+
+  test('a session with nothing open has no waiting task: a blocked task waits for no one (Ruling 27)', () => {
+    const docs = taskDocs(agent({ taskList: [task('1', { state: 'blocked' }), task('2', { state: 'running' })] }), NOW, false, false);
+    for (const doc of docs) expect(doc).not.toHaveProperty('waiting');
   });
 });
 
@@ -61,7 +72,7 @@ describe('activity charts', () => {
   const message = page({ session: charted, nowMs: at(9) + 10_000 });
 
   test('a started task with detail gets a chart with an ISO from and no to; a pending task has none', () => {
-    const [first, second, third] = taskDocs(charted, message.nowMs, false);
+    const [first, second, third] = taskDocs(charted, message.nowMs, false, false);
     expect(first?.activity).toEqual({ bars: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1], barMinutes: 1, from: new Date(at(0)).toISOString() });
     expect(second?.activity?.from).toBe(new Date(at(5)).toISOString());
     expect(second?.activity).not.toHaveProperty('to');
@@ -70,7 +81,7 @@ describe('activity charts', () => {
 
   test('an ended task chart has a to', () => {
     const ended = agent({ ...charted, taskList: [task('1', { state: 'done', startedAt: at(0), endedAt: at(4) })] });
-    expect(taskDocs(ended, message.nowMs, false)[0]?.activity?.to).toBe(new Date(at(4)).toISOString());
+    expect(taskDocs(ended, message.nowMs, false, false)[0]?.activity?.to).toBe(new Date(at(4)).toISOString());
   });
 
   test('meta carries the session chart and one group chart per charted group, named like the task documents', () => {
@@ -78,7 +89,7 @@ describe('activity charts', () => {
     expect(meta.activity?.barMinutes).toBe(2);
     expect(meta.activity?.bars.at(-1)).toBe(1);
     expect(meta.groups?.map((g) => g.name)).toEqual(['Setup', 'Tasks']);
-    const names = new Set(taskDocs(charted, message.nowMs, false).map((t) => t.group));
+    const names = new Set(taskDocs(charted, message.nowMs, false, false).map((t) => t.group));
     for (const g of meta.groups ?? []) expect(names.has(g.name)).toBe(true);
     expect(meta.groups?.[1]?.activity?.from).toBe(new Date(at(5)).toISOString());
   });
@@ -94,7 +105,7 @@ describe('activity charts', () => {
     const long: MinuteDetail[] = Array.from({ length: 30 }, (_, i) => ({ minute: M0 + i, kinds: { editing: 2 }, agents: 0 }));
     const s = agent({ startedAt: at(-60), timeline: { working: [[M0, M0 + 29]], waiting: [], detail: long }, taskList: [task('1', { state: 'running', startedAt: at(0) })] });
     const nowMs = at(29) + 10_000;
-    const doc = taskDocs(s, nowMs, false)[0]?.activity;
+    const doc = taskDocs(s, nowMs, false, false)[0]?.activity;
     expect(doc?.bars.length).toBeLessThanOrEqual(CHART.rowBars);
     expect(doc?.barMinutes).toBe(5);
     expect(doc?.from).toBe(new Date(at(0)).toISOString());
@@ -104,7 +115,7 @@ describe('activity charts', () => {
   test('two messages in the same minute with no new work give equal documents', () => {
     const later = page({ session: charted, nowMs: at(9) + 50_000 });
     expect(metaDoc(later)).toEqual(metaDoc(message));
-    expect(taskDocs(charted, later.nowMs, false)).toEqual(taskDocs(charted, message.nowMs, false));
+    expect(taskDocs(charted, later.nowMs, false, false)).toEqual(taskDocs(charted, message.nowMs, false, false));
   });
 });
 
@@ -121,7 +132,7 @@ describe('times', () => {
       task('1', { state: 'running', startedAt: at(11, 27) }),
       task('2', { state: 'done', startedAt: at(11, 27), endedAt: at(11, 40) }),
       task('3'),
-    ]), at(11, 45), false);
+    ]), at(11, 45), false, false);
     expect(docs[0]?.startedAt).toBe(iso(at(11, 27)));
     expect(docs[0]).not.toHaveProperty('endedAt');
     expect(docs[1]).toMatchObject({ startedAt: iso(at(11, 27)), endedAt: iso(at(11, 40)) });
@@ -148,7 +159,7 @@ describe('times', () => {
 
   test('an open task in an ended session (process gone) ends at the session end: the task, its chart and its group', () => {
     const session = { ...timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]), endedAt: at(11, 40) };
-    const [doc] = taskDocs(session, at(12, 30), false);
+    const [doc] = taskDocs(session, at(12, 30), false, false);
     expect(doc?.endedAt).toBe(iso(at(11, 40)));
     expect(doc?.activity?.to).toBe(iso(at(11, 40)));
     const meta = metaDoc(page({ session, nowMs: at(12, 30), live: false }));
@@ -157,7 +168,7 @@ describe('times', () => {
 
   test('an open task in an idle session (turn ended, process alive) has no end: the task, its chart and its group read now', () => {
     const session = { ...timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]), endedAt: at(11, 40) };
-    const [doc] = taskDocs(session, at(12, 30), true);
+    const [doc] = taskDocs(session, at(12, 30), true, false);
     expect(doc?.endedAt).toBeUndefined();
     expect(doc?.activity?.to).toBeUndefined();
     const meta = metaDoc(page({ session, nowMs: at(12, 30), live: true }));
@@ -167,7 +178,7 @@ describe('times', () => {
 
   test('a closed session (SessionEnd) ends its open tasks even while its process lives', () => {
     const session = { ...timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]), endedAt: at(11, 40), closedAt: at(11, 41) };
-    expect(taskDocs(session, at(12, 30), true)[0]?.endedAt).toBe(iso(at(11, 40)));
+    expect(taskDocs(session, at(12, 30), true, false)[0]?.endedAt).toBe(iso(at(11, 40)));
   });
 
   test('a group of pending tasks has no entry; a started group without work has times and no chart', () => {
@@ -181,7 +192,7 @@ describe('times', () => {
   test('two messages in the same minute give equal documents', () => {
     const session = timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]);
     expect(metaDoc(page({ session, nowMs: at(11, 45) + 50_000 }))).toEqual(metaDoc(page({ session, nowMs: at(11, 45) + 1_000 })));
-    expect(taskDocs(session, at(11, 45) + 50_000, false)).toEqual(taskDocs(session, at(11, 45) + 1_000, false));
+    expect(taskDocs(session, at(11, 45) + 50_000, false, false)).toEqual(taskDocs(session, at(11, 45) + 1_000, false, false));
   });
 });
 

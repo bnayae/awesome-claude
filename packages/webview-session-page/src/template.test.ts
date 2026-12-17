@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { CHART, CHART_TEXT, chartCssVars, chartLabel, NOTE_MARK, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, type Ask, type MinuteDetail, type PageClientMessage, type SessionTask } from '@herd/model';
+import { CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, NOTE_MARK, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, type Ask, type MinuteDetail, type PageClientMessage, type SessionTask } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
@@ -242,6 +242,40 @@ describe('tasks', () => {
     expect(document.activeElement).toBe(row());
   });
 
+  test('a state icon is the bare glyph with the state-colour halo from the tokens; no icon has a ring, disc or tile', () => {
+    const style = /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+    const rule = (selector: string): string => style.split('\n').find((line) => line.startsWith(`${selector} {`)) ?? '';
+    expect(rule('.st-icon .g')).toBe('.st-icon .g { filter: var(--state-glow); }');
+    for (const line of style.split('\n').filter((l) => /\.st-icon[^{]*\{/.test(l))) expect(line).not.toMatch(/border|background|box-shadow/);
+    herd.receive(page({ session: agent({ taskList: TASK_STATE_ORDER.map((state, i) => task(String(i + 1), { state })) }) }));
+    const icons = [...document.querySelectorAll('#groups tbody .st-icon')];
+    expect(icons.map((i) => i.querySelector('.g')?.textContent)).toEqual(TASK_STATE_ORDER.map((s) => TASK_STATE_GLYPH[s]));
+    expect(icons.every((i) => i.getAttribute('aria-hidden') === 'true')).toBe(true);
+  });
+
+  test('a waiting task wears the wait mark on its icon and says so to screen readers; the legend names it', () => {
+    herd.receive(page({ session: agent({ taskList: [task('1', { state: 'blocked' }), task('2', { state: 'running' }), task('3', { state: 'pending' })] }), ask: choiceAsk }));
+    const marks = [...document.querySelectorAll('#groups tbody .st')];
+    expect(marks.map((m) => m.querySelector('.st-icon .wm')?.textContent ?? null)).toEqual([GLYPH.waitMark, GLYPH.waitMark, null]);
+    expect(marks.map((m) => m.querySelector('.sr')?.textContent ?? null)).toEqual([', waiting for you', ', waiting for you', null]);
+    expect(marks[0]?.getAttribute('title')).toBe(`${TASK_STATE_LABEL.blocked} · waiting for you`);
+    expect(marks[2]?.getAttribute('title')).toBe(TASK_STATE_LABEL.pending);
+    // The hand sits inside the icon, so it hides from screen readers with it, and has no halo of the state.
+    expect(marks[0]?.querySelector('.wm')?.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(marks[0]?.querySelector('.g .wm')).toBeNull();
+    const legend = [...byId('legend').children].at(-1);
+    expect(legend?.textContent).toBe(`${GLYPH.waitMark}${WAIT_LABEL} 2`);
+    expect(legend?.querySelector('.st-icon')?.classList.contains('s-wait')).toBe(true);
+    const style = /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+    expect(style.split('\n').find((line) => line.startsWith('.st-icon .wm {'))).toMatch(/position: absolute; right: -\d+px; top: -\d+px;/);
+  });
+
+  test('a blocked task with no open question or ask has no wait mark, and the legend no waiting entry (Ruling 27)', () => {
+    herd.receive(page({ session: agent({ taskList: [task('1', { state: 'blocked' })] }) }));
+    expect(document.querySelectorAll('#groups .wm, #groups .st .sr')).toHaveLength(0);
+    expect([...byId('legend').children].map((i) => i.textContent)).toEqual([`${TASK_STATE_GLYPH.blocked}Blocked 1`]);
+  });
+
   test('a title with markup adds no element', () => {
     herd.receive(page({ session: agent({ taskList: [task('1', { subject: '<img src=x onerror=alert(1)>' })] }) }));
     expect(document.querySelectorAll('img')).toHaveLength(0);
@@ -282,9 +316,25 @@ describe('narrow windows (600 px or less)', () => {
     const card = rule(narrow(), 'tr[data-note]:hover::after, tr[data-note]:focus::after, tr[data-note]:focus-within::after');
     expect(card).toContain('content: attr(data-note);');
     expect(card).toContain('position: absolute;');
-    expect(style().split('\n').find((line) => line.startsWith('.note-mark {'))).toContain('display: none;');
+    expect(style().split('\n').find((line) => line.startsWith('.note-mark, .note-sr {'))).toContain('display: none;');
     expect(rule(narrow(), '.note-mark')).toContain('display: inline;');
     expect(rule(narrow(), '.tablewrap')).toContain('overflow: visible;');
+  });
+
+  test('screen readers still reach the note: a visually hidden copy in the What cell, not display: none (wide pages hide it, the Note cell reads)', () => {
+    expect(rule(narrow(), '.note-sr')).toMatch(/display: inline; position: absolute;.*clip: rect\(0 0 0 0\);/);
+    expect(narrow()).not.toMatch(/\.note-sr[^{]*\{[^}]*display: none/);
+    herd.receive(page({ session: agent({ taskList: [task('1', { state: 'blocked', note: 'Waiting on <b>fonts</b>' }), task('2', { state: 'running' })] }) }));
+    const [withNote, without] = [...document.querySelectorAll('#groups tbody tr')];
+    const copy = withNote?.querySelector('td.what .note-sr');
+    expect(copy?.textContent).toBe(', note: Waiting on <b>fonts</b>');
+    expect(copy?.hasAttribute('aria-hidden')).toBe(false);
+    expect(withNote?.querySelectorAll('b')).toHaveLength(0);
+    expect(without?.querySelector('.note-sr')).toBeNull();
+  });
+
+  test('the narrow icon has no ring or disc: the bare glyph, as on wide pages', () => {
+    expect(rule(narrow(), '.st .st-icon')).not.toMatch(/border|border-radius|background/);
   });
 });
 
@@ -429,7 +479,7 @@ describe('activity charts', () => {
     expect(row?.children[0]?.querySelector('.act')).toBeNull();
     const cell = row?.lastElementChild;
     expect(cell?.classList.contains('activity')).toBe(true);
-    expect(cell?.querySelector('.act-times span:last-child')?.textContent).toBe('now');
+    expect(cell?.querySelector('.act-times')).toBeNull();
     const bars = [...(cell?.querySelectorAll('.act i') ?? [])].filter((i) => i instanceof HTMLElement);
     expect(bars.length).toBeGreaterThan(1);
     expect(new Set(bars.map((i) => i.style.height)).size).toBeGreaterThanOrEqual(2);
@@ -526,7 +576,6 @@ describe('activity charts', () => {
     /** ISO of a local time on Dec 16 2026 (or another day): the page shows the viewer's local time. */
     const local = (h: number, m: number, day = 16): string => new Date(2026, 11, day, h, m).toISOString();
     const timed = (over: Partial<LooseRow>): LooseRow => ({ ...row('1', [0.5, 1, 0.2]), ...over });
-    const times = (): string[] => [...document.querySelectorAll('#groups .act-times span')].map((e) => e.textContent);
     const groupTime = (): Element | null => document.querySelector('#groups section h2 .gtime');
 
     beforeEach(() => {
@@ -537,22 +586,12 @@ describe('activity charts', () => {
       vi.useRealTimers();
     });
 
-    test('a task shows its start at the left and its end at the right under its chart', async () => {
-      await loosePage([timed({ startedAt: local(11, 27), endedAt: local(11, 40) })]);
-      expect(times()).toEqual(['11:27', '11:40']);
-      const box = document.querySelector('#groups td .act-box');
-      expect(box?.firstElementChild?.classList.contains('act')).toBe(true);
-      expect(box?.lastElementChild?.classList.contains('act-times')).toBe(true);
-    });
-
-    test('an open task ends with now; a time from another day shows its date', async () => {
-      await loosePage([timed({ startedAt: local(23, 10, 15) })]);
-      expect(times()).toEqual(['Dec 15, 23:10', 'now']);
-    });
-
-    test('a task without a start shows no times', async () => {
-      await loosePage([timed({}), timed({ id: '2', startedAt: 'not a time' })]);
-      expect(document.querySelectorAll('.act-times')).toHaveLength(0);
+    test('a task row shows no times: its chart is alone in the Activity cell, its start and end are in the chart tooltip', async () => {
+      await loosePage([{ ...timed({ startedAt: local(11, 27), endedAt: local(11, 40) }), activity: { bars: [0.5, 1], barMinutes: 2, from: local(11, 27) } }]);
+      expect(document.querySelectorAll('.act-times, .act-box')).toHaveLength(0);
+      const cell = document.querySelector('#groups td.activity');
+      expect(cell?.children).toHaveLength(1);
+      expect(cell?.firstElementChild?.getAttribute('title')).toBe(chartLabel('11:27', CHART_TEXT.open, 2));
     });
 
     test('an ended group shows start, end and duration at the right end of its heading', async () => {
@@ -580,8 +619,7 @@ describe('activity charts', () => {
           vi.setSystemTime(f.nowMs);
           const iso = new Date(f.ms).toISOString();
           await loosePage([{ ...timed({ startedAt: iso, updatedAt: iso }), activity: { bars: [1], barMinutes: 2, from: iso } }]);
-          expect(times()[0], f.text).toBe(f.text);
-          // The chart tooltip uses the same clock: no locale form.
+          // The chart tooltip uses the page clock: no locale form.
           expect(document.querySelector('#groups td .act')?.getAttribute('title'), f.text).toBe(chartLabel(f.text, CHART_TEXT.open, 2));
         } else {
           const start = new Date(2026, 11, 16, 9, 0).getTime();

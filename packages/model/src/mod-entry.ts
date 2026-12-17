@@ -18,5 +18,6 @@ export {
   stateBarCells,
   TASK_STATE_TONE,
   TASK_STATES,
+  taskWaits,
   terminalBars,
 } from './index.js';

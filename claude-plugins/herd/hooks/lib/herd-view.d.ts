@@ -56,6 +56,8 @@ export interface Agent {
 export type TaskState = 'done' | 'skipped' | 'running' | 'review' | 'fixing' | 'blocked' | 'failed' | 'pending'
 export declare const TASK_STATES: readonly TaskState[]
 export declare function isFinished(state: TaskState): boolean
+/** A task waits for you: its session has an open question or ask and the task is running, in review, fixing or blocked. */
+export declare function taskWaits(state: TaskState, sessionWaiting: boolean): boolean
 export interface SessionTask {
   readonly id: string
   readonly subject?: string

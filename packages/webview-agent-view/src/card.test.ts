@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { AGENT_STATE_TONE, CHART, CHART_TEXT, chartCssVars, chartLabel, INK, ON_TONE, PALETTE, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, type ActivityLevels, type BarMarks, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { AGENT_STATE_TONE, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, INK, ON_TONE, PALETTE, STATE_ICON, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, type ActivityLevels, type BarMarks, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { render } from 'lit';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { activityChart, barTitle, CARD_STYLES, kpiGrid, stateBar, stateIcon, taskList, type TaskListUi } from './card.js';
@@ -283,12 +283,14 @@ describe('taskList', () => {
     onToggleDone: () => { doneOpen = !doneOpen; draw(); },
   });
   let tasks: SessionTask[] = [];
+  let sessionWaiting = false;
   /** A started task has a 2-bar chart (a worked bar, then an idle one); a task that never started has none. */
   const chartOf = (t: SessionTask): ActivityLevels | undefined => (t.startedAt === undefined ? undefined : { bars: [1, 0], barMinutes: 1, fromMs: t.startedAt, ...(t.endedAt === undefined ? {} : { toMs: t.endedAt }) });
-  const draw = (): void => { render(taskList(summary({ tasks }), NOW, ui(), chartOf, undefined), host); };
+  const draw = (): void => { render(taskList(summary({ tasks }), NOW, ui(), chartOf, undefined, sessionWaiting), host); };
   beforeEach(() => {
     openId = undefined;
     doneOpen = false;
+    sessionWaiting = false;
   });
 
   test('open rows first, then the done fold; the fold toggles', () => {
@@ -320,7 +322,7 @@ describe('taskList', () => {
 
   test('a started task with no work yet shows its times without a chart, as on the page', () => {
     tasks = [task('1', 'running', { startedAt: NOW - 30 * MIN })];
-    render(taskList(summary({ tasks }), NOW, ui(), () => undefined, undefined), host);
+    render(taskList(summary({ tasks }), NOW, ui(), () => undefined, undefined, false), host);
     expect(q('.trow .bars')).toBeNull();
     expect(qa('.trow .achart.task .times span').map((e) => e.textContent)).toHaveLength(2);
     expect(qa('.trow .achart.task .times span')[1]?.textContent).toBe('now');
@@ -328,7 +330,7 @@ describe('taskList', () => {
 
   test('an open task in an ended session ends at the session end, not now', () => {
     tasks = [task('1', 'running', { startedAt: NOW - 30 * MIN })];
-    render(taskList(summary({ tasks }), NOW, ui(), () => undefined, NOW - 5 * MIN), host);
+    render(taskList(summary({ tasks }), NOW, ui(), () => undefined, NOW - 5 * MIN, false), host);
     const clock = (ms: number): string => `${String(new Date(ms).getHours()).padStart(2, '0')}:${String(new Date(ms).getMinutes()).padStart(2, '0')}`;
     expect(qa('.trow .achart.task .times span').map((e) => e.textContent)).toEqual([clock(NOW - 30 * MIN), clock(NOW - 5 * MIN)]);
   });
@@ -377,17 +379,20 @@ describe('taskList', () => {
     expect(qa('.drill')).toHaveLength(0);
   });
 
-  test('each task row shows its state icon from the tokens: glyph in the tone class, label as tooltip and screen-reader text', () => {
+  test('each task row shows its state icon from the tokens: glyph in the tone class, label as tooltip; screen readers hear the state once, from the row text', () => {
     tasks = TASK_STATE_ORDER.map((s, i) => task(String(i + 1), s));
     doneOpen = true;
     draw();
     for (const [i, s] of TASK_STATE_ORDER.entries()) {
+      const row = el(`.trow[data-task="${String(i + 1)}"]`);
       const icon = el(`.trow[data-task="${String(i + 1)}"] .ic`);
       expect(icon.classList.contains(`s-${s}`)).toBe(true);
       expect(icon.getAttribute('title')).toBe(TASK_STATE_LABEL[s]);
-      expect(icon.querySelector('i')?.textContent).toBe(TASK_STATE_GLYPH[s]);
-      expect(icon.querySelector('i')?.getAttribute('aria-hidden')).toBe('true');
-      expect(icon.querySelector('.ic-label')?.textContent).toBe(TASK_STATE_LABEL[s]);
+      expect(icon.querySelector('.g')?.textContent).toBe(TASK_STATE_GLYPH[s]);
+      // The whole icon is hidden from screen readers (its title too); the row's own text says the state.
+      expect(icon.getAttribute('aria-hidden')).toBe('true');
+      expect(row.querySelector('.ic-label, .ic-sr')).toBeNull();
+      expect(row.querySelector('.tt')?.textContent).toMatch(new RegExp(`^${TASK_STATE_LABEL[s].toLowerCase()}`));
     }
     expect(q('.trow .dot')).toBeNull();
     for (const s of TASK_STATE_ORDER) expect(CARD_STYLES).toMatch(new RegExp(`\\.hcard \\.ic\\.s-${s}\\s*\\{\\s*color:var\\(--${TASK_STATE_TONE[s]}\\)`));
@@ -399,13 +404,45 @@ describe('taskList', () => {
     el('.trow').click();
     const icon = el('.drill .ic');
     expect(icon.classList.contains('s-fixing')).toBe(true);
-    expect(icon.querySelector('i')?.textContent).toBe(TASK_STATE_GLYPH.fixing);
+    expect(icon.querySelector('.g')?.textContent).toBe(TASK_STATE_GLYPH.fixing);
     expect(icon.getAttribute('title')).toBe(TASK_STATE_LABEL.fixing);
+    // The drill says the state in text: the icon adds nothing for screen readers.
+    expect(icon.getAttribute('aria-hidden')).toBe('true');
+    expect(text('.drill')).toContain('fixing for');
+  });
+
+  test('the icon is the bare glyph with the state-colour halo from the tokens: no ring, disc or tile', () => {
+    expect(CARD_STYLES).toContain(`.hcard .ic > .g { filter:${STATE_ICON.glow}; }`);
+    const rule = /\.hcard \.ic \{([^}]*)\}/.exec(CARD_STYLES)?.[1] ?? '';
+    expect(rule).not.toMatch(/border|background|box-shadow/);
+  });
+
+  test('while the session waits, a running, review, fixing or blocked task wears the hand on its icon corner and says "waiting for you"', () => {
+    tasks = [task('1', 'blocked'), task('2', 'running'), task('3', 'pending'), task('4', 'review')];
+    sessionWaiting = true;
+    draw();
+    const hand = (id: string): string | null => q(`.trow[data-task="${id}"] .ic .wm`)?.textContent ?? null;
+    expect(['1', '2', '3', '4'].map(hand)).toEqual([GLYPH.waitMark, GLYPH.waitMark, null, GLYPH.waitMark]);
+    expect(text('.trow[data-task="1"] .ic-sr')).toBe('waiting for you');
+    expect(q('.trow[data-task="3"] .ic-sr')).toBeNull();
+    expect(el('.trow[data-task="1"] .ic').getAttribute('title')).toBe(`${TASK_STATE_LABEL.blocked} · waiting for you`);
+    // The hand is inside the hidden icon and outside the glowing glyph; the screen-reader text is outside the icon.
+    expect(q('.trow[data-task="1"] .ic .g .wm')).toBeNull();
+    expect(q('.trow[data-task="1"] .ic .ic-sr')).toBeNull();
+    expect(CARD_STYLES).toMatch(/\.hcard \.ic > \.wm \{ position:absolute; right:-\d+px; top:-\d+px;/);
+    el('.trow[data-task="1"]').click();
+    expect(q('.drill .ic .wm')?.textContent).toBe(GLYPH.waitMark);
+  });
+
+  test('a session with nothing open marks no task: a blocked task waits for no one (Ruling 27)', () => {
+    tasks = [task('1', 'blocked'), task('2', 'running')];
+    draw();
+    expect(qa('.wm, .ic-sr')).toHaveLength(0);
   });
 
   test('stateIcon draws a glyph of any length whole: the icon has no fixed width and does not clip', () => {
     render(stateIcon('review'), host);
-    expect(el('.ic > i').textContent).toBe(TASK_STATE_GLYPH.review);
+    expect(el('.ic > .g').textContent).toBe(TASK_STATE_GLYPH.review);
     const rule = /\.hcard \.ic \{([^}]*)\}/.exec(CARD_STYLES)?.[1] ?? '';
     expect(rule).toMatch(/min-width:/);
     expect(rule).not.toMatch(/(^|[ ;])width:|overflow:hidden/);

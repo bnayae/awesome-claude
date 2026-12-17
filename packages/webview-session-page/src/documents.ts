@@ -1,6 +1,6 @@
 // Pure mapping from a Herd page message to the documents the claude.ai task page template reads.
 import {
-  AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, CHART, deriveState, groupActivity, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd,
+  AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, CHART, deriveState, groupActivity, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd, taskWaits,
   type ActivityLevels, type Agent, type AskAnswer, type AskSpec, type PageServerMessage, type SessionTask, type TaskState,
 } from '@herd/model';
 
@@ -27,6 +27,8 @@ export interface TaskDoc {
   readonly startedAt?: string;
   /** ISO time a started task ended. None while it is open. */
   readonly endedAt?: string;
+  /** The task waits for you (`taskWaits`): the page puts `GLYPH.waitMark` on its state icon. None when it does not wait. */
+  readonly waiting?: true;
 }
 
 /** One `meta/page.groups[]` entry: a group with a started task. */
@@ -88,9 +90,10 @@ const groupOf = (t: SessionTask): string => splitSubject(t.subject ?? `Task ${t.
 /**
  * The task rows. Charts change at most once a minute: they depend on `nowMs` only through its minute. `live` is the
  * page message's: an open task of an idle session (turn ended, process alive) has no end. A row's chart fits the task's
- * whole span in `CHART.rowBars` bars, for the page's Activity column.
+ * whole span in `CHART.rowBars` bars, for the page's Activity column. `sessionWaiting`: the session has an open question
+ * or ask (the page's ask card is open, `askDoc(message).open`); a task then waits as `taskWaits` says.
  */
-export function taskDocs(session: Agent | null, nowMs: number, live: boolean): TaskDoc[] {
+export function taskDocs(session: Agent | null, nowMs: number, live: boolean, sessionWaiting: boolean): TaskDoc[] {
   if (session === null) return [];
   return (session.taskList ?? []).map((t, order) => {
     const { title } = splitSubject(t.subject ?? `Task ${t.id}`);
@@ -98,6 +101,7 @@ export function taskDocs(session: Agent | null, nowMs: number, live: boolean): T
       id: t.id, title, group: groupOf(t), status: t.state, note: t.note ?? '', order, updatedAt: new Date(t.since).toISOString(),
       ...activityDoc(taskActivity(t, session, nowMs, live, CHART.rowBars)),
       ...taskTimes(t, sessionEnd(session, live)),
+      ...(taskWaits(t.state, sessionWaiting) ? { waiting: true as const } : {}),
     };
   });
 }

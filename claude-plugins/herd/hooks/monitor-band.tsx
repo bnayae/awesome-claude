@@ -8,7 +8,7 @@ import { atom, read } from 'claude-code'
 import type { BoxProps, ElementConstructor, On, RenderElement, RenderSurface, TextProps } from 'claude-code'
 
 import { openInBrowser } from './browser'
-import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, isFinished, PALETTE, stateBarCells, TASK_STATE_TONE, TASK_STATES, type TaskState } from './lib/herd-view.js'
+import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, isFinished, PALETTE, stateBarCells, TASK_STATE_TONE, TASK_STATES, taskWaits, type TaskState } from './lib/herd-view.js'
 
 const snapshotAtom = atom({ plugin: 'herd', key: 'snapshot' } as const, '')
 
@@ -118,18 +118,13 @@ export const cellColor = (state: TaskState): string => PALETTE.dark[TASK_STATE_T
 /** Which state a cell shows when tasks share it: the higher rank wins. */
 const CELL_RANK: Readonly<Record<TaskState, number>> = { blocked: 8, failed: 7, fixing: 6, review: 5, running: 4, done: 3, skipped: 2, pending: 1 }
 
-/** The task states that wait for you while the session has an open question or ask. */
-const WAITS: readonly TaskState[] = ['running', 'review', 'fixing', 'blocked']
-/** A task waits for you when the session has an open question or ask and the task is running, in review, fixing or blocked. */
-const waitsForYou = (state: TaskState, sessionWaiting: boolean): boolean => sessionWaiting && WAITS.includes(state)
-
 /**
  * One cell per task, at most `max`: more tasks share cells in order, the worst state wins (blocked, failed, fixing,
  * review, running, done, skipped, pending), and a shared cell waits when any of its tasks waits.
  * `sessionWaiting`: the session has an open question or ask.
  */
 export function bandCells(tasks: readonly { state: TaskState }[], sessionWaiting: boolean, max = BAND_CELLS): readonly BandCell[] {
-  const cells = tasks.map((t): BandCell => ({ state: t.state, waiting: waitsForYou(t.state, sessionWaiting) }))
+  const cells = tasks.map((t): BandCell => ({ state: t.state, waiting: taskWaits(t.state, sessionWaiting) }))
   if (cells.length <= max) return cells
   return Array.from({ length: max }, (_, i) => {
     const group = cells.slice(Math.floor((i * cells.length) / max), Math.floor(((i + 1) * cells.length) / max))
