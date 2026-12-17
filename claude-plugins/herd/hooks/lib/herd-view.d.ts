@@ -14,6 +14,8 @@ export interface ModAgent {
   readonly cwd?: string
   readonly question?: string
   readonly monitorUrl?: string
+  /** A session's summary of its current work: at most 2 lines. Sessions only. */
+  readonly task?: string
   readonly tasks?: { readonly done: number; readonly total: number }
   readonly toolCalls: number
   readonly errors: number

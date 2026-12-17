@@ -191,6 +191,32 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     await ui.unmount()
   })
 
+  test(`${surface}: a session row shows its 2-line summary under the head line, closed or open; a subagent row has none`, async ($, on) => {
+    on('state.get', stateFrom({
+      ui: { shape: 'ui-1', value: { order: 'needs', expanded: ['Open'] } },
+      connection: { status: 'ok' },
+      snapshot: snapshot([
+        agent('Fix', { task: 'Fix the login bug\nand add a test' }),
+        agent('Open', { task: 'Write the docs' }),
+        agent('Long', { task: 'One\nTwo\nThree' }),
+        agent('Plain'),
+        agent('Fix-sub', { kind: 'subagent', sessionId: 'Fix', task: 'Not a summary' }),
+      ]),
+    }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const line = async (text: string) => (await ui.findAll({ type: 'Text', text })).map((t) => t.props.dimColor)
+    // The closed row shows both lines; the open row shows its line too, above its details.
+    expect(await line('Fix the login bug')).toEqual([true])
+    expect(await line('and add a test')).toEqual([true])
+    expect(await line('Write the docs')).toEqual([true])
+    // At most 2 lines; a longer text ends with an ellipsis.
+    expect(await line('One')).toEqual([true])
+    expect(await line('Two…')).toEqual([true])
+    expect(await ui.find({ type: 'Text', text: 'Three' })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: 'Not a summary' })).toBeFalsy()
+    await ui.unmount()
+  })
+
   test(`${surface}: not connected shows the reason`, async ($, on) => {
     on('state.get', stateFrom({ connection: { status: 'down', reason: 'no service answers' } }))
     const ui = await $.ui.mount({ ...PANE, surface })

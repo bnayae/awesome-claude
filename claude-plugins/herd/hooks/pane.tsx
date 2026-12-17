@@ -46,6 +46,8 @@ function snapshotAgents(text: string): readonly Agent[] {
 }
 
 const DETAILS_INDENT = 4
+/** The summary line sits under the head line, at most this many lines, as the sidebar card clamps it. */
+const SUMMARY_LINES = 2
 const STATE_CELLS = 10
 /** A head line keeps the name up to this many columns, and at least this many for the step, before the chart. */
 const NAME_ROOM = 20
@@ -209,6 +211,22 @@ export function registerPane(on: On, options: PluginOptions): void {
       )
     }
 
+    /**
+     * A session's summary of its current work (`Agent.task`), the same text the sidebar shows under its head line.
+     * At most 2 lines, each cut at the pane's edge; a longer text ends with `…`. Nothing for a subagent or without one.
+     */
+    const summaryLine = (r: ModRibbon) => {
+      if (r.agent.kind !== 'session' || r.agent.task === undefined) return null
+      const lines = r.agent.task.split('\n').filter((l) => l.trim() !== '')
+      if (lines.length === 0) return null
+      const shown = lines.slice(0, SUMMARY_LINES).map((l, i) => (i === SUMMARY_LINES - 1 && lines.length > SUMMARY_LINES ? `${l}…` : l))
+      return (
+        <Box flexDirection="column" marginLeft={DETAILS_INDENT}>
+          {shown.map((l, i) => <Text key={String(i)} dimColor wrap="truncate-end">{l}</Text>)}
+        </Box>
+      )
+    }
+
     /** One ribbon line: state glyph, badge, name (press to expand), what it does now, its chart, elapsed on the right. */
     const ribbon = (r: ModRibbon) => {
       const open = ui.expanded.includes(r.agent.id)
@@ -228,6 +246,7 @@ export function registerPane(on: On, options: PluginOptions): void {
             {chart(r)}
             <Text dimColor tabular>{r.elapsed}</Text>
           </Box>
+          {summaryLine(r)}
           {r.subagents.map((s) => (
             <Box flexDirection="row" gap={1} marginLeft={4}>
               <Text color={stateColour(s.state)}>{`↳ ${AGENT_STATE_GLYPH[s.state]}`}</Text>

@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { AGENT_STATE_TONE, CHART, CHART_TEXT, chartCssVars, chartLabel, INK, ON_TONE, PALETTE, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, type ActivityLevels, type BarMarks, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { AGENT_STATE_TONE, CHART, CHART_TEXT, chartCssVars, chartLabel, INK, ON_TONE, PALETTE, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, type ActivityLevels, type BarMarks, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { render } from 'lit';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { activityChart, barTitle, CARD_STYLES, kpiGrid, stateBar, taskList, type TaskListUi } from './card.js';
+import { activityChart, barTitle, CARD_STYLES, kpiGrid, stateBar, stateIcon, taskList, type TaskListUi } from './card.js';
 import { STYLES } from './styles.js';
 
 const MIN = 60_000;
@@ -296,7 +296,7 @@ describe('taskList', () => {
     draw();
     expect(qa('.trow').map((r) => r.getAttribute('data-task'))).toEqual(['6', '7', '9']);
     expect(qa('.trow .tt').map((t) => t.textContent)).toEqual(['in review · 9m', 'running · 4m', 'pending']);
-    expect(text('.fold')).toBe('✓ 3 done tasks');
+    expect(text('.fold')).toBe(`${TASK_STATE_GLYPH.done} 3 done tasks`);
     el('.fold').click();
     expect(qa('.trow').map((r) => r.getAttribute('data-task'))).toEqual(['6', '7', '9', '1', '2', '3']);
     expect(text('.fold')).toBe('Hide done tasks');
@@ -333,12 +333,12 @@ describe('taskList', () => {
     expect(qa('.trow .achart.task .times span').map((e) => e.textContent)).toEqual([clock(NOW - 30 * MIN), clock(NOW - 5 * MIN)]);
   });
 
-  test('a skipped task reads Skipped, with its own dot and bar segment', () => {
+  test('a skipped task reads Skipped, with its own icon and bar segment', () => {
     tasks = [task('1', 'skipped', { startedAt: 0 }), task('2', 'running')];
     doneOpen = true;
     draw();
     expect(text('.trow[data-task="1"] .tt')).toMatch(/^skipped · /);
-    expect(el('.trow[data-task="1"] .dot').classList.contains('st-skipped')).toBe(true);
+    expect(el('.trow[data-task="1"] .ic').classList.contains('s-skipped')).toBe(true);
     render(stateBar(counts({ skipped: 1, done: 1 }), 2), host);
     expect(qa('.sbar > i').map((i) => i.className)).toEqual(['st-done', 'st-skipped']);
     expect(el('.sbar').getAttribute('aria-label')).toBe('1 done, 1 skipped, of 2 tasks');
@@ -375,6 +375,40 @@ describe('taskList', () => {
     expect(text('.drill')).toContain('running for 9m');
     el('.trow[data-task="7"]').click();
     expect(qa('.drill')).toHaveLength(0);
+  });
+
+  test('each task row shows its state icon from the tokens: glyph in the tone class, label as tooltip and screen-reader text', () => {
+    tasks = TASK_STATE_ORDER.map((s, i) => task(String(i + 1), s));
+    doneOpen = true;
+    draw();
+    for (const [i, s] of TASK_STATE_ORDER.entries()) {
+      const icon = el(`.trow[data-task="${String(i + 1)}"] .ic`);
+      expect(icon.classList.contains(`s-${s}`)).toBe(true);
+      expect(icon.getAttribute('title')).toBe(TASK_STATE_LABEL[s]);
+      expect(icon.querySelector('i')?.textContent).toBe(TASK_STATE_GLYPH[s]);
+      expect(icon.querySelector('i')?.getAttribute('aria-hidden')).toBe('true');
+      expect(icon.querySelector('.ic-label')?.textContent).toBe(TASK_STATE_LABEL[s]);
+    }
+    expect(q('.trow .dot')).toBeNull();
+    for (const s of TASK_STATE_ORDER) expect(CARD_STYLES).toMatch(new RegExp(`\\.hcard \\.ic\\.s-${s}\\s*\\{\\s*color:var\\(--${TASK_STATE_TONE[s]}\\)`));
+  });
+
+  test('the drill shows the same state icon before its time in state', () => {
+    tasks = [task('6', 'fixing')];
+    draw();
+    el('.trow').click();
+    const icon = el('.drill .ic');
+    expect(icon.classList.contains('s-fixing')).toBe(true);
+    expect(icon.querySelector('i')?.textContent).toBe(TASK_STATE_GLYPH.fixing);
+    expect(icon.getAttribute('title')).toBe(TASK_STATE_LABEL.fixing);
+  });
+
+  test('stateIcon draws a glyph of any length whole: the icon has no fixed width and does not clip', () => {
+    render(stateIcon('review'), host);
+    expect(el('.ic > i').textContent).toBe(TASK_STATE_GLYPH.review);
+    const rule = /\.hcard \.ic \{([^}]*)\}/.exec(CARD_STYLES)?.[1] ?? '';
+    expect(rule).toMatch(/min-width:/);
+    expect(rule).not.toMatch(/(^|[ ;])width:|overflow:hidden/);
   });
 
   test('blocked shows its reason', () => {

@@ -278,6 +278,21 @@ test('the done count is plain text, as the pane and the sidebar draw it', async 
   await ui.unmount()
 })
 
+test('a task added mid-session (tasks.mjs) grows the count and adds a cell', async ($, on) => {
+  on('session.id', () => ({ value: 'me' }))
+  let states = ['running']
+  on('state.get', (...args: Parameters<ReturnType<typeof stateFrom>>) => stateFrom({ snapshot: snapshot({ taskList: states.map(row) }, { me: PAGE }) })(...args))
+  const render = async () => {
+    const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+    const seen = { one: Boolean(await ui.find({ type: 'Text', text: '0/1 tasks' })), two: Boolean(await ui.find({ type: 'Text', text: '0/2 tasks' })), cells: await colorsOf(ui, GLYPH.cell) }
+    await ui.unmount()
+    return seen
+  }
+  expect(await render()).toEqual({ one: true, two: false, cells: [tone('running')] })
+  states = ['running', 'pending']
+  expect(await render()).toEqual({ one: false, two: true, cells: [tone('running'), tone('pending')] })
+})
+
 test('an open question turns the running cell to waiting', async ($, on) => {
   on('session.id', () => ({ value: 'me' }))
   const taskList = ['done', 'running'].map(row)

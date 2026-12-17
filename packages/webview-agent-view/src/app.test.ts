@@ -475,6 +475,17 @@ describe('session card', () => {
     expect(q('.rib[data-id="c"] .kpis')).toBeNull();
   });
 
+  test('a task added mid-session (tasks.mjs) grows the count and adds its row with its state icon', async () => {
+    const first = [row('1', 'running')];
+    await show(at(herd([card({ taskList: first })])), expand('c'));
+    expect(text('.rib[data-id="c"] .ol .dt')).toBe('0/1');
+    expect(qa('.rib[data-id="c"] .trow')).toHaveLength(1);
+    await show(at(herd([card({ taskList: [...first, row('2', 'pending')] })])));
+    expect(text('.rib[data-id="c"] .ol .dt')).toBe('0/2');
+    expect(qa('.rib[data-id="c"] .trow').map((r) => r.getAttribute('data-task'))).toEqual(['1', '2']);
+    expect(q('.rib[data-id="c"] .trow[data-task="2"] .ic')?.classList.contains('s-pending')).toBe(true);
+  });
+
   test('no task list: the card stays one line, with the mini chart on the head line', async () => {
     await show(at(herd([bare({ timeline: worked(minute(start), minute(start) + 100) })])));
     expect(q('.rib[data-id="c"] .sub')).toBeNull();

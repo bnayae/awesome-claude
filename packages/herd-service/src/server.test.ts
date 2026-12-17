@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
@@ -5,7 +6,7 @@ import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Exec } from '@herd/claude-cli';
-import { isRecord, parsePageServerMessage, type HerdState, type HookEvent, type PageServerMessage } from '@herd/model';
+import { isRecord, parseAgent, parsePageServerMessage, sessionSummary, type Agent, type HerdState, type HookEvent, type PageServerMessage } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
@@ -1284,6 +1285,42 @@ describe('local session page (session monitor)', () => {
     const snap = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState; chrome?: { defaultProfile?: string } };
     expect(snap.state.agents['s1']).not.toHaveProperty('pageRequestedAt');
     expect(snap.chrome?.defaultProfile).toBeUndefined();
+  });
+
+  test('a task added mid-session through tasks.mjs grows the band, page and sidebar counts', async () => {
+    const info = await sessions('s1');
+    const script = path.join(import.meta.dirname, '../../../claude-plugins/herd/scripts/tasks.mjs');
+    /** Runs the plugin's own tasks.mjs against this service, as Claude does. */
+    const tasksMjs = (tasks: readonly object[]): Promise<{ code: number | null; stdout: string }> => new Promise((done) => {
+      const child = spawn(process.execPath, [script, 's1', JSON.stringify(tasks)], { env: { ...process.env, HERD_HOME: home } });
+      let stdout = '';
+      child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
+      child.on('close', (code) => { done({ code, stdout }); });
+    });
+    const total = (a: Agent | null | undefined): number => (a === null || a === undefined ? 0 : (sessionSummary(a, [], Date.now())?.total ?? 0));
+    /** The band: the mod polls /snapshot and counts the session's task list. */
+    const bandTotal = async (): Promise<number> => {
+      const body: unknown = await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json();
+      const agents = isRecord(body) && isRecord(body['state']) && isRecord(body['state']['agents']) ? body['state']['agents'] : {};
+      return total(parseAgent(agents['s1']));
+    };
+    /** The sidebar: the view socket's state, read as the session card reads it. */
+    const sidebarHas = (n: number): Promise<ServerMessage> => waitFor(info, 'view', (m) => (m.type === 'state' || m.type === 'snapshot') && total(stateOf(m).agents['s1']) === n).message;
+    const page = await pageFor(info, 's1');
+    const pageHas = (n: number): Promise<PageServerMessage> => page.next((m) => total(m.session) === n);
+
+    const first = { id: '1', title: 'Write it', group: 'Plan', status: 'running' };
+    expect(await tasksMjs([first])).toEqual({ code: 0, stdout: '' });
+    await sidebarHas(1);
+    await pageHas(1);
+    expect(await bandTotal()).toBe(1);
+
+    // Mid-session, Claude adds a task: every surface counts it.
+    const seen = page.messages.length;
+    expect(await tasksMjs([first, { id: '2', title: 'Test it', group: 'Plan', status: 'pending' }])).toEqual({ code: 0, stdout: '' });
+    expect(total(stateOf(await sidebarHas(2)).agents['s1'])).toBe(2);
+    expect((await page.next((m) => total(m.session) === 2, seen)).session?.taskList?.map((t) => t.id)).toEqual(['1', '2']);
+    expect(await bandTotal()).toBe(2);
   });
 });
 

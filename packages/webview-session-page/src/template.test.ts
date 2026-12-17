@@ -152,6 +152,15 @@ describe('tasks', () => {
     expect(document.querySelector('#groups section h2 .gcount')?.textContent).toBe('2 of 3 done');
   });
 
+  test('a task added mid-session (tasks.mjs) grows the count and adds its row', () => {
+    const first = task('1', { subject: 'G · a', state: 'running' });
+    herd.receive(page({ session: agent({ taskList: [first] }) }));
+    expect(byId('count').textContent).toBe('0 of 1 tasks done');
+    herd.receive(page({ session: agent({ taskList: [first, task('2', { subject: 'G · b' })] }) }));
+    expect(byId('count').textContent).toBe('0 of 2 tasks done');
+    expect([...document.querySelectorAll('#groups tbody tr .ttl')].map((t) => t.textContent)).toEqual(['a', 'b']);
+  });
+
   test('an empty task list clears the rows, the count and the meter', () => {
     herd.receive(page({ session: agent({ taskList: [task('1', { state: 'running' })] }) }));
     expect(document.querySelectorAll('#groups tbody tr')).toHaveLength(1);
