@@ -26,8 +26,9 @@
 :root[data-theme="dark"] {
   --bg: #11161d; --surface: #18202a; --fg: #e6ebf1; --muted: #98a3b1; --line: #2a3440;
   color-scheme: dark; }
-/* The page is the size container: narrow rules follow the page width (a narrow window, or a narrow frame). */
-html { container-type: inline-size; }
+/* The page is the size container: narrow rules follow the page width (a narrow window, or a narrow frame). Size
+   containment stops the body's background from reaching the canvas, so the root carries the page background. */
+html { container-type: inline-size; background: var(--bg); }
 /* `hidden` must win over the display rules below (.ask is a grid, .ask-cmd a block). */
 [hidden] { display: none !important; }
 body { background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 15px; line-height: 1.5; }

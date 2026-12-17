@@ -11,6 +11,7 @@
 // State icons (page and sidebar): the bare glyph with the STATE_ICON halo in its state tone, no ring or disc, and the wait
 // mark on the top-right corner of a waiting task's icon. Theme runs draw the page in the light and the dark palette: each
 // icon takes its palette tone, which reads at 3:1 or more on the table surface.
+// The root element carries the page background, so the whole canvas (the page edge, under a short page) is that colour.
 // Node built-ins only. It never starts, stops or contacts a Herd service: the page gets a fixed fake db.
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -182,6 +183,10 @@ setTimeout(() => {
     };
   });
   const surface = getComputedStyle(document.querySelector('.tablewrap')).backgroundColor;
+  // The page background: the root's own colour paints the whole canvas (size containment on the root stops the body's
+  // colour from reaching it).
+  const rootBg = getComputedStyle(document.documentElement).backgroundColor;
+  const bodyBg = getComputedStyle(document.body).backgroundColor;
   const legend = [...document.querySelectorAll('#legend > span')].map((e) => e.textContent);
   const groupTimes = document.querySelectorAll('section h2 .gtime').length;
   const rowBars = [...document.querySelectorAll('td.activity .act')].map((c) => c.querySelectorAll('i').length);
@@ -201,7 +206,7 @@ setTimeout(() => {
   document.getElementById('result').textContent = JSON.stringify({
     viewport: window.innerWidth, ratio: window.devicePixelRatio,
     charts: charts.length, bars: charts.map((c) => c.length), widths, gaps, heights, meterWidth: meter ? meter.getBoundingClientRect().width : 0, taskTimes, groupTimes,
-    noteSr, icons, surface, legend,
+    noteSr, icons, surface, legend, rootBg, bodyBg,
     rowWidth: row ? row.getBoundingClientRect().width : 0,
     pageWidth: document.documentElement.getBoundingClientRect().width,
     rowBars, noteShown, labelShown, past: past.slice(0, 5), pastCount: past.length, wideTables,
@@ -312,6 +317,9 @@ function checkRun(result, width, scale, where, theme) {
   });
   if (!result.heights.some((b) => b.idle) || !result.heights.some((b) => !b.idle)) problems.push(`${where}: the charts need idle and worked bars`);
   result.gaps.forEach((g, i) => { if (Math.abs(g - GAP) > EPS) problems.push(`${where}: gap ${String(i)} is ${String(g)}px, expected ${String(GAP)}`); });
+  if (result.rootBg !== result.bodyBg || result.rootBg === 'rgba(0, 0, 0, 0)') {
+    problems.push(`${where}: the root background is ${result.rootBg}, not the page background ${result.bodyBg}: the canvas shows a frame around the page`);
+  }
   if (result.taskTimes !== 0) problems.push(`${where}: ${String(result.taskTimes)} task rows show times; a row's times are in its chart tooltip only`);
   if (result.noteSr.length !== 2) problems.push(`${where}: ${String(result.noteSr.length)} note copies for screen readers, expected 2`);
   if (result.noteSr.some((d) => (d === 'none') === narrow)) problems.push(`${where}: the note copy for screen readers is display ${result.noteSr.join(', ')}; narrow pages keep it (visually hidden), wide pages read the Note cell`);
