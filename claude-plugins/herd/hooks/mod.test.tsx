@@ -71,9 +71,14 @@ test('a service that cannot prove itself is down; no snapshot is asked for', asy
   on('http.fetch', (_, e) => { urls.push(e.url); return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 3, pid: 99, proof: 'forged' }) } } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   const writes: Record<string, unknown> = {}
-  on('state.set', async (_, e, next) => { writes[e.key] = e.value; return next(e) })
+  const connection = connectionWritten(on, writes)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.advance(1)
+  // The verdict is written only once the proof was checked: without this wait the asserts below can run before it.
+  await connection
+  await clock.settle()
+  expect(urls.length).toBeGreaterThan(0)
+  expect(writes['connection']).toEqual({ status: 'down', reason: 'the service could not prove who it is' })
   expect(urls.some((u) => u.endsWith('/snapshot'))).toBe(false)
 })
 
