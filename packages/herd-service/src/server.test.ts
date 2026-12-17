@@ -1101,7 +1101,7 @@ describe('local session page (session monitor)', () => {
     expect(shell.status).toBe(200);
     expect(shell.headers['content-type']).toBe('text/html; charset=utf-8');
     const port = String(info.port);
-    expect(shell.headers['content-security-policy']).toBe(`default-src 'none'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:${port} ws://localhost:${port} ws://[::1]:${port}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
+    expect(shell.headers['content-security-policy']).toBe(`default-src 'none'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:${port} ws://localhost:${port}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
     expect(shell.headers['referrer-policy']).toBe('no-referrer');
     expect(shell.headers['cache-control']).toBe('no-store');
     expect(shell.body).toContain('<title>Herd monitor</title>');

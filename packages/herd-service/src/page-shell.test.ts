@@ -59,7 +59,10 @@ describe('shellPolicy', () => {
     expect(policy).toContain(`script-src 'self' 'sha256-${hash(script)}'`);
     expect(policy).toContain(`style-src 'self' 'sha256-${hash(style)}'`);
     expect(policy).toContain("font-src 'self'");
-    expect(policy).toContain('connect-src ws://127.0.0.1:5000 ws://localhost:5000 ws://[::1]:5000;');
+    // The page's socket goes to its own host, which page URLs make `localhost` or `127.0.0.1`. A CSP host cannot be an
+    // IPv6 literal: Chrome logs an error for `ws://[::1]:<port>` on every load and ignores it, so it is not listed.
+    expect(policy).toContain('connect-src ws://127.0.0.1:5000 ws://localhost:5000;');
+    expect(policy).not.toContain('[::1]');
     expect(policy).toContain("default-src 'none'");
     expect(policy).not.toContain('unsafe-inline');
     expect(policy).not.toContain('https:');

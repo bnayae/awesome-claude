@@ -65,9 +65,13 @@ function inlineHashes(template: string): InlineHashes {
 
 const PAGE_POLICY_TAIL = "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+/**
+ * The page's socket goes to its own host (`location.host`), and page URLs use `localhost` or `127.0.0.1`. A CSP host
+ * cannot be an IPv6 literal: Chrome rejects `ws://[::1]:<port>` with a console error on every load, so it is not listed.
+ */
 function connectSrc(port: number): string {
   const p = String(port);
-  return `connect-src ws://127.0.0.1:${p} ws://localhost:${p} ws://[::1]:${p}`;
+  return `connect-src ws://127.0.0.1:${p} ws://localhost:${p}`;
 }
 
 /** The content policy of the template page: the two inline blocks by hash, everything else from the service only. */

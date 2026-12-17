@@ -12,6 +12,7 @@ New:
 - The `/herd` pane shows the session's summary line under its head line, as the sidebar does: at most 2 rows, wrapped at words by terminal display width.
 - A task Claude adds in the middle of a session (through `scripts/tasks.mjs`) reaches the band, the page and the sidebar. A test proves the count grows.
 - Sturdier tests: the service idle stop test holds the service clock while the client connects; the mod tests wait for the connection verdict, not only the fake clock; the band's mid-session growth test drives the real mod and band; the sidebar icon style tests read parsed CSS rules, not formatting.
+- The page's content policy no longer lists `ws://[::1]:<port>`: Chrome rejected that source with a console error on every load. Page URLs use `localhost` or `127.0.0.1`, and both stay allowed.
 - Update the extension together with the plugin.
 - `PROTOCOL_VERSION` stays 3.
 

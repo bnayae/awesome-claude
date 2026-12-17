@@ -5507,7 +5507,7 @@ function inlineHashes(template) {
 var PAGE_POLICY_TAIL = "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 function connectSrc(port) {
   const p = String(port);
-  return `connect-src ws://127.0.0.1:${p} ws://localhost:${p} ws://[::1]:${p}`;
+  return `connect-src ws://127.0.0.1:${p} ws://localhost:${p}`;
 }
 function shellPolicy(template, port) {
   const { style, script } = inlineHashes(template);
