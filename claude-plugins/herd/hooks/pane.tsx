@@ -11,6 +11,7 @@ import type { HerdModUi } from '../types'
 import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, headLineNow, INK, kpiLine, modView, ON_TONE, ORDERS, PALETTE, parseAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
 import { bandCells, pageUrlOf, taskCells } from './monitor-band'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
+import { splitAtWidth, textWidth } from './text-width'
 import { installExtension, openEditorTab } from './vscode'
 
 const snapshotAtom = atom({ plugin: 'herd', key: 'snapshot' } as const, '')
@@ -68,21 +69,27 @@ function toneRuns(bars: readonly TerminalBar[]): readonly TerminalBar[] {
   }, [])
 }
 
-/** One logical line wrapped at spaces to rows of at most `width` columns; a word longer than a row is split. */
+/**
+ * One logical line wrapped at spaces to rows of at most `width` terminal columns (`textWidth`: an emoji or a wide
+ * character takes two); a word longer than a row is split between characters, never inside one.
+ */
 function wrapWords(line: string, width: number): string[] {
   const rows: string[] = []
   let row = ''
   for (const word of line.split(' ').filter((w) => w !== '')) {
     const next = row === '' ? word : `${row} ${word}`
-    if (next.length <= width) {
+    if (textWidth(next) <= width) {
       row = next
       continue
     }
     if (row !== '') rows.push(row)
     let rest = word
-    while (rest.length > width) {
-      rows.push(rest.slice(0, width))
-      rest = rest.slice(width)
+    while (textWidth(rest) > width) {
+      const { head, rest: tail } = splitAtWidth(rest, width)
+      // A row narrower than one wide character still takes it, so the loop always moves on.
+      const taken = head === '' ? splitAtWidth(rest, 2) : { head, rest: tail }
+      rows.push(taken.head)
+      rest = taken.rest
     }
     row = rest
   }
@@ -91,8 +98,8 @@ function wrapWords(line: string, width: number): string[] {
 }
 
 /**
- * The summary as at most `SUMMARY_LINES` rows of at most `width` columns: each line of the text wrapped at words,
- * as the sidebar wraps it. When text is left over, the last row ends with `…`.
+ * The summary as at most `SUMMARY_LINES` rows of at most `width` terminal columns: each line of the text wrapped at
+ * words, as the sidebar wraps it. When text is left over, the last row ends with `…`.
  */
 export function summaryRows(text: string, width: number): readonly string[] {
   const room = Math.max(2, width)
@@ -100,7 +107,7 @@ export function summaryRows(text: string, width: number): readonly string[] {
   if (all.length <= SUMMARY_LINES) return all
   const shown = all.slice(0, SUMMARY_LINES)
   const last = shown[SUMMARY_LINES - 1] ?? ''
-  return [...shown.slice(0, -1), `${last.length < room ? last : last.slice(0, room - 1).trimEnd()}…`]
+  return [...shown.slice(0, -1), `${textWidth(last) < room ? last : splitAtWidth(last, room - 1).head.trimEnd()}…`]
 }
 
 type Ui = HerdModUi

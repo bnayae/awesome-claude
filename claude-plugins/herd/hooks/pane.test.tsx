@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, PALETTE, TASK_STATE_TONE, type TaskState } from './lib/herd-view.js'
 import { summaryRows } from './pane'
+import { textWidth } from './text-width'
 
 const PANE = {
   plugin: 'herd',
@@ -31,6 +32,29 @@ test('summaryRows: wraps at words to the width, keeps at most 2 rows, and ends c
   expect(summaryRows('aaaaaaaaaaaa', 5)).toEqual(['aaaaa', 'aaaa…'])
   expect(summaryRows('  \n ', 20)).toEqual([])
   for (const row of summaryRows('word '.repeat(40), 30)) expect(row.length).toBeLessThanOrEqual(30)
+})
+
+test('textWidth: terminal columns: emoji and East Asian wide glyphs take 2, marks and variation selectors 0', () => {
+  expect(textWidth('abc')).toBe(3)
+  expect(textWidth('🐞')).toBe(2)
+  expect(textWidth('✋🏽')).toBe(2)
+  expect(textWidth('⛔')).toBe(2)
+  expect(textWidth('👩‍💻')).toBe(2)
+  expect(textWidth('漢字')).toBe(4)
+  expect(textWidth('é')).toBe(1)
+  expect(textWidth('✓ ▶ ○')).toBe(5)
+  expect(textWidth('')).toBe(0)
+})
+
+test('summaryRows: an emoji summary wraps by display width, never one column over, and never splits an emoji', () => {
+  // ⛔ is one UTF-16 unit but two terminal columns: counted by length, `stop ⛔⛔⛔` (8) fits 9 columns but draws 11.
+  expect(summaryRows('stop ⛔⛔⛔ now', 9)).toEqual(['stop', '⛔⛔⛔…'])
+  expect(summaryRows('⛔⛔⛔⛔⛔', 5)).toEqual(['⛔⛔', '⛔⛔…'])
+  // A full last row is cut by columns to make room for the …
+  expect(summaryRows('⛔⛔ ⛔⛔ x', 4)).toEqual(['⛔⛔', '⛔…'])
+  for (const text of ['Fix 🐞 the 🐞 login 🐞 bug 🐞 now', '漢字漢字漢字 漢字 漢字', '✋🏽✋🏽✋🏽 wait']) {
+    for (const row of summaryRows(text, 7)) expect(textWidth(row)).toBeLessThanOrEqual(7)
+  }
 })
 
 for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
