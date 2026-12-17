@@ -101,7 +101,17 @@ describe('activity charts', () => {
     expect(metaDoc(page({ session: agent({ taskList: [task('1')] }) }))).not.toHaveProperty('groups');
   });
 
-  test('a task row chart fits the whole task span in CHART.rowBars bars; its group chart keeps CHART.taskBars', () => {
+  test('a task row chart over 6 hours keeps its newest CHART.rowBars bars; its from (the tooltip start) is the first bar kept', () => {
+    const ends: MinuteDetail[] = [{ minute: M0, kinds: { editing: 9 }, agents: 0 }, { minute: M0 + 479, kinds: { editing: 2 }, agents: 0 }];
+    const s = agent({ startedAt: at(-60), timeline: { working: [[M0, M0 + 479]], waiting: [], detail: ends }, taskList: [task('1', { state: 'running', startedAt: at(0) })] });
+    const doc = taskDocs(s, at(479) + 10_000, false, false)[0];
+    expect(doc?.activity?.bars).toHaveLength(CHART.rowBars);
+    expect(doc?.activity?.barMinutes).toBe(30);
+    expect(doc?.activity?.from).toBe(new Date(at(480 - CHART.rowBars * 30)).toISOString());
+    expect(doc?.startedAt).toBe(new Date(at(0)).toISOString());
+  });
+
+  test('a task row chart up to 6 hours fits the whole task span in CHART.rowBars bars; its group chart keeps CHART.taskBars', () => {
     const long: MinuteDetail[] = Array.from({ length: 30 }, (_, i) => ({ minute: M0 + i, kinds: { editing: 2 }, agents: 0 }));
     const s = agent({ startedAt: at(-60), timeline: { working: [[M0, M0 + 29]], waiting: [], detail: long }, taskList: [task('1', { state: 'running', startedAt: at(0) })] });
     const nowMs = at(29) + 10_000;

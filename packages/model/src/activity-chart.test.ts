@@ -101,7 +101,17 @@ describe('taskActivity', () => {
     expect(a?.fromMs).toBe(at(1200 - 24 * 30));
   });
 
-  it('a row chart fits the whole span in CHART.rowBars bars, from the task start', () => {
+  it('a row chart of a task over 6 hours keeps its newest CHART.rowBars bars of 30 minutes, from the first bar kept', () => {
+    // 8 hours: 16 bars of 30 minutes. The row keeps the newest 12, so its span (the tooltip's start) begins 2 hours in.
+    const s = session([...calls(0, 0, 9), ...calls(479, 479, 2)]);
+    const row = taskActivity(task(), s, at(479), false, CHART.rowBars);
+    expect(row?.barMinutes).toBe(30);
+    expect(row?.bars).toHaveLength(CHART.rowBars);
+    expect(row?.fromMs).toBe(at(480 - CHART.rowBars * 30));
+    expect(row?.fromMs).not.toBe(task().startedAt);
+  });
+
+  it('a row chart of a task up to 6 hours fits its whole span in CHART.rowBars bars, from the task start', () => {
     const s = session(calls(0, 29, 2));
     const row = taskActivity(task(), s, at(29), false, CHART.rowBars);
     expect(row?.barMinutes).toBe(5);
