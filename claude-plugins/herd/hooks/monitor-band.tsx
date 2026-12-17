@@ -137,21 +137,34 @@ export function bandCells(tasks: readonly { state: TaskState }[], sessionWaiting
 export type CellElements = { readonly Box: ElementConstructor<BoxProps>; readonly Text: ElementConstructor<TextProps> }
 
 /**
- * The task cells of the band and the pane: one ■ per cell in its state tone, and over it a marker line with a ✋ over each
- * waiting cell, at caption size. The terminal has one text size and draws ✋ two columns wide, so it shows one hand, over
- * the first waiting cell (spec 10, terminal limits). The marker line is built from the cells on every render, so a hand
- * goes away once its task stops waiting.
+ * The task cells of the band and the pane: one ■ per cell in its state tone, with a ✋ over each waiting cell, at
+ * caption size. The marker is built from the cells on every render, so a hand goes away once its task stops waiting.
+ *
+ * Terminal: a marker line above the cell row. Its column i is cell i, since a space and a ■ are each one column. The
+ * terminal draws ✋ two columns wide, so it shows one hand, over the first waiting cell (spec 10, terminal limits).
+ * Other surfaces: a space and a ■ are not as wide there (the ■ comes from a wider font), so a padded line drifts left.
+ * Each cell is its own column instead (`cell-<i>`), its hand stacked right above its ■, bottom-aligned with the rest.
  */
 export function taskCells({ Box, Text }: CellElements, cells: readonly BandCell[], surface: RenderSurface): RenderElement {
-  const waitingAt = cells.flatMap((c, i) => (c.waiting ? [i] : []))
-  const hands = surface === 'terminal' ? waitingAt.slice(0, 1) : waitingAt
-  const lastHand = hands.at(-1)
+  if (surface !== 'terminal') {
+    return (
+      <Box flexDirection="row" alignItems="flex-end">
+        {cells.map((c, i) => (
+          <Box key={`cell-${String(i)}`} flexDirection="column" alignItems="center">
+            {c.waiting ? <Text color={PALETTE.dark.review} size="caption">{GLYPH.waitMark}</Text> : null}
+            <Text color={cellColor(c.state)} mono>{GLYPH.cell}</Text>
+          </Box>
+        ))}
+      </Box>
+    )
+  }
+  const hand = cells.findIndex((c) => c.waiting)
   return (
     <Box flexDirection="column">
-      {lastHand !== undefined ? (
-        // Column i of this line is cell i: the spaces stay at body size and `mono` makes a space as wide as a ■.
+      {hand >= 0 ? (
+        // Column i of this line is cell i: a space and a ■ are one terminal column each.
         <Text color={PALETTE.dark.review} mono>
-          {Array.from({ length: lastHand + 1 }, (_, i) => (hands.includes(i) ? <Text key={String(i)} size="caption">{GLYPH.waitMark}</Text> : ' '))}
+          {Array.from({ length: hand + 1 }, (_, i) => (i === hand ? <Text key={String(i)} size="caption">{GLYPH.waitMark}</Text> : ' '))}
         </Text>
       ) : null}
       <Box flexDirection="row">

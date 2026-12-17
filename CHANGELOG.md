@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Fixed:
+- The band above the prompt and the `/herd` pane put the ✋ over the right cell in Claude Desktop and VS Code. Each cell is now its own column with its hand right above it. Before, a line of spaces placed the hand, and a space there is narrower than a `■`, so the hand sat several cells to the left (for example over a done cell, when the blocked task was the last one). The terminal is unchanged.
+
 New:
 - The Herd page shows an orange "Limited view" box for a session that shows no steps because it never learned to report them: it has no task list, it started before the plugin's start note taught task tracking (or before the plugin was installed), and `/herd:monitor` never ran in it. The box says to type `/herd:monitor` in the session. It goes away once the session has tasks, gets the note, or runs `/herd:monitor`.
 - `scripts/session-note.mjs` tells the service when it sent a session its note (`POST /task-guide`, with the service token). The service keeps that in `~/.claude-herd/task-guides.json` for 30 days, together with sessions where `/herd:monitor` ran, so the box stays away after a service restart. An older service answers 404 and the note still goes out.
