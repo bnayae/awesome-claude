@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Context: each scope is a button with a letter and an icon (`✓` on, `✕` off, none for not set) and a menu with On, Off and Not set. Every item has an `ⓘ` that says what it does, and why it cannot be picked.
+- Context: Herd writes the settings files itself and no longer runs `claude plugin enable` or `disable`. Not set removes the entry and does not uninstall.
+- Context: a row shows "saving…", then the result, for example "Project: off". Errors show on the row and as a toast. The Output channel "Herd Context" logs each pick.
+- Context: "Undo row" restores every scope of a row to its state when the panel opened, after a confirm.
+- Context: block one plugin skill per scope with a `Skill(<plugin>:<skill>)` deny rule. It works at Project and Local scope. User scope is not verified and stays greyed out.
+- Removed: Move and Clear from other places.
+- Removed: the success toast and its Undo.
+- Part ids now hold the marketplace. A favorite on a plugin part moves to the new id when exactly one part matches.
+- Breaking for callers: none. Messages and ids go only to the webview and to stored favorites.
+
 ## 1.7.0
 
 - With the Claude plugin, the band above the prompt in VS Code puts the ✋ over the blocked task's cell, not several cells to its left.

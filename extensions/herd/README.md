@@ -75,7 +75,7 @@ Other extensions can add session openers, agent actions, avatars, badge stats, a
 
 ## Context
 
-See every plugin, skill, subagent and MCP server Claude Code can use. Find them with one search, and switch them on or off where you choose. It reads local files and runs `claude plugin` commands.
+See every plugin, skill, subagent and MCP server Claude Code can use. Find them with one search, and switch them on or off where you choose. It reads local files. Herd writes your settings files itself. "+ Add" runs `claude plugin install`.
 
 ### What you get
 
@@ -89,33 +89,44 @@ Empty search sorts A-Z and hides "Not installed". With search text, it sorts by 
 
 ### Scopes and the toggle
 
-Each switchable unit shows three segments:
+Each switchable unit shows three scope buttons:
 
-| Segment | Scope | File |
+| Button | Scope | File |
 |---|---|---|
 | **U** | User, everywhere | `~/.claude/settings.json` |
-| **P** | Project, this repository, shared | `<repo>/.claude/settings.json` |
-| **L** | Local, this repository, only you | `<repo>/.claude/settings.local.json` |
+| **P** | Project, this repository, for everyone | `<repo>/.claude/settings.json` |
+| **L** | Local, this repository, just for you | `<repo>/.claude/settings.local.json` |
 
-A segment is blue when on, red when off, grey when not set. A click flips that one scope at once. A toast names the scope and the repository, and has **Undo**. Claude Code's precedence decides the effective state: local over project over user.
+A button shows the letter, an icon and a `▾`: `✓` is on, `✕` is off. Not set has no icon. A click opens a menu with **On**, **Off** and **Not set**. The current value has a small "current" tag. Each item has an `ⓘ`. Point at it to see what the item does. An item that cannot be picked is greyed, and its `ⓘ` says why.
+
+A pick shows "saving…" on the row, then the result, for example "Project: off". An error shows on the row and as a toast. The expanded row shows the same controls as three lines, User, Project and Local, with the settings file next to each.
+
+Claude Code's precedence decides the effective state: local over project over user. An installed plugin with no entry in any scope is off.
+
+Herd writes the settings files itself (`enabledPlugins`, `skillOverrides` and `permissions.deny`). It does not run `claude plugin enable` or `claude plugin disable`. **Not set** removes the entry. It does not uninstall the plugin.
 
 "This repository" is the folder of the active editor, or the one you pick in the header. With no folder open, only U works.
 
-### Add, Move, Clear
+### Undo a row
+
+A row you changed shows an **Undo row** link, with a curved arrow, after the scope buttons. A click opens a confirm. It says that Undo row reverts every change to the row since you opened the panel, not only the last one. It lists each scope with its file. Confirm, and Herd writes the first values back. A scope that cannot be written now is listed as "Cannot restore", with the reason.
+
+### Add
 
 - **+ Add** (not installed): pick a scope. A confirm shows the exact `claude plugin install <id> --scope ...` command.
-- **Move** (plugins): installs at the new scope, then uninstalls at the old one, in one confirmed step.
-- **Clear from other places** (plugins): lists every scope and repository where the plugin is installed or enabled. Tick what to remove. One confirm, then one command per place, run in that repository.
 
-Nothing installs, uninstalls or moves without a confirm that shows the command. A failed command shows its message and leaves the list as it was.
+Nothing installs without a confirm that shows the command. A failed command shows its message and leaves the list as it was.
+
+To uninstall a plugin, run `claude plugin uninstall <id>` yourself. Herd does not uninstall.
 
 ### Read-only items, and why
 
 | Item | Why |
 |---|---|
 | MCP servers | Their on/off lives in `~/.claude.json`, which has no documented writer. The state is shown, not changed. |
-| Skills, hooks and subagents of a plugin | Claude Code switches them only with their plugin. The row says so and offers the plugin. |
-| Managed and synced plugins | Set by your organization or by sync. The segments show, with the reason. |
+| Agents, MCP servers and hooks of a plugin | Claude Code switches them only with their plugin. The row says "only with its plugin". |
+| Skills of a plugin | They have the same scope buttons. The second item is **Blocked** (`⊘`), not Off. It writes `Skill(<plugin>:<skill>)` to `permissions.deny`. Claude cannot run a blocked skill. It stays listed and still costs context. A block covers every installed copy of that plugin name. Herd checked it with Claude Code 2.1.351 at Project and Local scope. It has not checked User scope, so Blocked is greyed out there. A skill or plugin name with `*`, a space or a bracket gets no block control. |
+| Managed and synced plugins | Set by your organization or by sync. The buttons show, with the reason. |
 | A scope that holds `name-only` or `user-invocable-only` for a skill | Herd writes only `on` or `off`, and never overwrites these values. |
 
 Hooks are listed inside their plugin and never switched.
@@ -131,10 +142,15 @@ Hooks are listed inside their plugin and never switched.
 - Project and local writes refuse a symlink that leaves the repository.
 - The host trusts only places it computed itself, never a path from the webview.
 
+### Troubleshooting
+
+The Output channel **Herd Context** logs each pick: what you chose, the file and the result.
+
 ### Known limits
 
 - MCP on/off is read-only.
-- Plugin subagents switch only with their plugin.
+- Plugin agents and MCP servers switch only with their plugin.
+- Blocking a plugin skill at User scope is not available.
 - Not-installed plugins are listed at plugin level only, matched on name and description.
 - Cost shows only for installed plugins.
 - MCP server names that Claude Code rewrites in tool names (for example dots) may not match usage counts.
