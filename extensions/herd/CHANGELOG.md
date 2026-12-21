@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.0
 
 - Context: each scope is a button with a letter and an icon (`✓` on, `✕` off, none for not set) and a menu with On, Off and Not set. Every item has an `ⓘ` that says what it does, and why it cannot be picked.
 - Context: Herd writes the settings files itself and no longer runs `claude plugin enable` or `disable`. Not set removes the entry and does not uninstall.

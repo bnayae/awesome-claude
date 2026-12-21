@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## Herd 1.8.0 (extension) and Claude plugin 1.8.0
 
+New:
 - Context: each scope is a button with a letter and an icon (`✓` on, `✕` off, none for not set) and a menu with On, Off and Not set. Every item has an `ⓘ` that says what it does, and why it cannot be picked.
 - Context: Herd writes the settings files itself and no longer runs `claude plugin enable` or `disable`. Not set removes the entry and does not uninstall.
 - Context: a row shows "saving…", then the result, for example "Project: off". Errors show on the row and as a toast. The Output channel "Herd Context" logs each pick.
@@ -9,12 +10,20 @@
 - Context: block one plugin skill per scope with a `Skill(<plugin>:<skill>)` deny rule. It works at User, Project and Local scope.
 - Context: Herd honours `CLAUDE_CONFIG_DIR` for User scope. It reads and writes `<folder>/settings.json`, and reads `<folder>/.claude.json` and `<folder>/projects`.
 - Context: a plugin skill blocked by a wider `Skill` rule shows as Blocked, read-only, with the rule named.
-- Removed: Move and Clear from other places.
-- Removed: the success toast and its Undo.
 - Part ids now hold the marketplace. A favorite on a plugin part moves to the new id when exactly one part matches.
-- Breaking for callers: none. Messages and ids go only to the webview and to stored favorites.
+- Sidebar: each row of the needs-you strip has a Monitor ↗ button before Open chat. It opens the session monitor in your browser. In a narrow sidebar the strip's buttons move to the next line; none is cut off.
+- Sidebar: a session that waits for you has a small ✋ on the corner of its row's state icon, and on its icon in the needs-you strip.
+
+Fixed:
 - A closed ask sets the session's `blocked` tasks back to `running`. This holds for an answer on the Herd page and for an ask its caller stops (`TaskStop` after an answer in the chat). Before, a task stayed `blocked` until Claude reset it, so the page could show "Needs you" with no question open. An ask is not linked to a task, so every blocked task of the session goes back to running; the task's note stays. A task marked `blocked` with no ask stays blocked and keeps its "Needs you" card.
-- Breaking for `@herd/model` callers: none. `applyAskClose` keeps its signature; the state it returns has the blocked rows as `running`.
+
+Removed:
+- Move and Clear from other places.
+- The success toast and its Undo.
+
+- `PROTOCOL_VERSION` stays 3.
+
+Breaking: none. Context messages and part ids go only to the webview and to stored favorites. `@herd/model` `applyAskClose` keeps its signature; the state it returns has the blocked rows as `running`.
 
 ## Herd 1.7.0 (extension) and Claude plugin 1.7.0
 
