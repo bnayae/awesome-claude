@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- With the Claude plugin, a closed ask sets the session's blocked tasks back to running. Before, a task stayed blocked until Claude reset it, so the page could show "Needs you" with no question open.
+
 ## 1.7.0
 
 - With the Claude plugin, the band above the prompt in VS Code puts the ✋ over the blocked task's cell, not several cells to its left.

@@ -4406,11 +4406,15 @@ function applyAskOpen(state, sessionId, ask, now) {
   const next = ended === void 0 ? state : { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: "hook" } };
   return put(next, { ...base, ask, question: ask.spec.question, waitingSince: now });
 }
+function unblockTasks(agent, now) {
+  const items = (agent.taskList ?? []).filter((row) => row.state === "blocked").map((row) => ({ id: row.id, status: "running" }));
+  return items.length === 0 ? agent : withTaskChange(agent, { kind: "items", items }, now);
+}
 function applyAskClose(state, sessionId, askId, now) {
   const agent = state.agents[sessionId];
   if (agent?.ask?.id !== askId) return state;
   const { ask: _ask, ...withoutAsk } = agent;
-  const rest = clearQuestion(withoutAsk, now);
+  const rest = unblockTasks(clearQuestion(withoutAsk, now), now);
   const next = put(state, rest);
   return next.turnEnded[sessionId] && !hasRunningSubagent(next, sessionId) ? end(next, rest, now) : next;
 }

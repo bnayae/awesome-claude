@@ -451,6 +451,49 @@ describe('asks', () => {
     expect(applyAskClose(s, 's1', 'old', T0 + 10)).toBe(s);
     expect(applyAskClose(s, 'nope', 'a1', T0 + 10)).toBe(s);
   });
+  describe('blocked tasks', () => {
+    /** A running session with task 1 blocked (with a reason), task 2 in review and task 3 pending. */
+    const withTasks = (): HerdState => {
+      const items = [
+        { id: '1', title: 'Pick a name', status: 'blocked', note: 'Waiting for your choice' },
+        { id: '2', title: 'Review', status: 'review' },
+        { id: '3', title: 'Ship' },
+      ] as const;
+      const next = applyTaskItems(running(), 's1', items, T0 + 1);
+      if (typeof next === 'string') throw new Error(`tasks did not apply: ${next}`);
+      return next;
+    };
+    const states = (state: HerdState): (string | undefined)[] => (state.agents['s1'] ?? state.history[0])?.taskList?.map((row) => row.state) ?? [];
+
+    test('applyAskClose moves a blocked task back to running and drops its blocked reason', () => {
+      const closed = applyAskClose(open(withTasks()), 's1', 'a1', T0 + 10);
+      const row = closed.agents['s1']?.taskList?.[0];
+      expect(row).toMatchObject({ id: '1', state: 'running', since: T0 + 10 });
+      expect(row?.blockedReason).toBeUndefined();
+    });
+    test('applyAskClose leaves tasks that are not blocked as they were', () => {
+      const opened = open(withTasks());
+      const closed = applyAskClose(opened, 's1', 'a1', T0 + 10);
+      expect(states(closed)).toEqual(['running', 'review', 'pending']);
+      expect(closed.agents['s1']?.taskList?.slice(1)).toEqual(opened.agents['s1']?.taskList?.slice(1));
+    });
+    test('applyAskClose unblocks the tasks of a session that ends on the close', () => {
+      const stopped = ev({ event: 'Stop', ...b }, open(withTasks()));
+      const closed = applyAskClose(stopped, 's1', 'a1', T0 + 10);
+      expect(closed.agents['s1']).toBeUndefined();
+      expect(states(closed)).toEqual(['running', 'review', 'pending']);
+    });
+    test('an ask replaced by a newer one keeps the task blocked when the old one closes', () => {
+      const replaced = applyAskOpen(open(withTasks()), 's1', { ...ask, id: 'a2' }, T0 + 6);
+      if (replaced === null) throw new Error('ask did not open');
+      expect(states(applyAskClose(replaced, 's1', 'a1', T0 + 10))).toEqual(['blocked', 'review', 'pending']);
+    });
+    test('applyAskClose gives no task list to a session that has none', () => {
+      const closed = applyAskClose(open(running()), 's1', 'a1', T0 + 10);
+      expect(closed.agents['s1']?.taskList).toBeUndefined();
+      expect(closed.agents['s1']?.tasks).toBeUndefined();
+    });
+  });
   test('a tool step while an ask is open keeps the ask question and wait start', () => {
     const a = ev({ event: 'PreToolUse', ...b, toolName: 'Bash', toolInput: { command: 'ls' } }, open(running()), T0 + 20).agents['s1'];
     expect(a?.currentStep).toBe('Bash: ls');

@@ -947,6 +947,20 @@ describe('ask and page URLs (session monitor)', () => {
     await until(async () => !(await askOpen(info)));
   });
 
+  test('an ask its caller takes back (answered in the chat) sets the blocked task back to running', async () => {
+    const info = await start1();
+    const taskState = async (): Promise<string | undefined> => (await snapshot(info)).state.agents['s1']?.taskList?.[0]?.state;
+    expect((await post(info, '/tasks', { sessionId: 's1', tasks: [{ id: '1', title: 'Pick a name', status: 'blocked', note: 'Waiting for you' }] })).status).toBe(204);
+    const abort = new AbortController();
+    const held = fetch(`http://127.0.0.1:${String(info.port)}/ask`, { method: 'POST', headers: { 'x-herd-token': info.token }, body: JSON.stringify({ sessionId: 's1', spec }), signal: abort.signal });
+    held.catch(() => undefined);
+    await until(() => askOpen(info));
+    expect(await taskState()).toBe('blocked');
+    abort.abort();
+    await until(async () => !(await askOpen(info)));
+    expect(await taskState()).toBe('running');
+  });
+
   test('a second ask for the same session replaces the first', async () => {
     const info = await start1();
     const first = post(info, '/ask', { sessionId: 's1', spec });

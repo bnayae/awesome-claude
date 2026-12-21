@@ -369,12 +369,25 @@ export function applyAskOpen(state: HerdState, sessionId: string, ask: Ask, now:
   return put(next, { ...base, ask, question: ask.spec.question, waitingSince: now });
 }
 
-/** Closes an ask card. A stale id changes nothing. If the turn ended while it was open, the session ends now. */
+/**
+ * Moves every blocked task back to running. An ask has no link to a task, so all blocked tasks of the session count as
+ * blocked on it. A session with no blocked task comes back as it was: it gets no task list from this.
+ */
+function unblockTasks(agent: Agent, now: number): Agent {
+  const items = (agent.taskList ?? []).filter((row) => row.state === 'blocked').map((row): TaskItem => ({ id: row.id, status: 'running' }));
+  return items.length === 0 ? agent : withTaskChange(agent, { kind: 'items', items }, now);
+}
+
+/**
+ * Closes an ask card. A stale id changes nothing. If the turn ended while it was open, the session ends now.
+ * A closed ask no longer blocks: the session's blocked tasks go back to running, so no task waits with nothing open.
+ * A service stop closes its asks unanswered through here too; that state dies with the process, so it needs no other rule.
+ */
 export function applyAskClose(state: HerdState, sessionId: string, askId: string, now: number): HerdState {
   const agent = state.agents[sessionId];
   if (agent?.ask?.id !== askId) return state;
   const { ask: _ask, ...withoutAsk } = agent;
-  const rest = clearQuestion(withoutAsk, now);
+  const rest = unblockTasks(clearQuestion(withoutAsk, now), now);
   const next = put(state, rest);
   return next.turnEnded[sessionId] && !hasRunningSubagent(next, sessionId) ? end(next, rest, now) : next;
 }
