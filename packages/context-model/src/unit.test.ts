@@ -106,28 +106,28 @@ describe('buildUnits', () => {
     const id = 'superpowers@claude-plugins-official';
     const units = buildUnits(sources({ installed: [row()], details: { [id]: DETAILS }, scopes: { user: { ...EMPTY, enabledPlugins: { [id]: true } }, project: EMPTY, local: EMPTY } }), 'per-entry');
     expect(find(units, 'plugin:' + id).cost).toBe(235);
-    expect(find(units, 'skill:superpowers/writing-plans')).toMatchObject({ switchable: 'plugin-only', plugin: 'superpowers', cost: 30, usageKey: 'skill:superpowers:writing-plans', effective: true, installed: true });
-    expect(find(units, 'agent:superpowers/code-reviewer')).toMatchObject({ switchable: 'plugin-only', cost: 110, usageKey: 'agent:superpowers:code-reviewer' });
+    expect(find(units, 'skill:superpowers@claude-plugins-official/writing-plans')).toMatchObject({ switchable: 'plugin-only', plugin: 'superpowers', cost: 30, usageKey: 'skill:superpowers:writing-plans', effective: true, installed: true });
+    expect(find(units, 'agent:superpowers@claude-plugins-official/code-reviewer')).toMatchObject({ switchable: 'plugin-only', cost: 110, usageKey: 'agent:superpowers:code-reviewer' });
   });
 
   it('plugin MCP servers are read-only, and follow disabledMcp for the repo', () => {
     const rows = [row({ id: 'postman@m', mcpServers: ['postman', 'other'] })];
     const scopes = { user: { ...EMPTY, enabledPlugins: { 'postman@m': true } }, project: EMPTY, local: EMPTY };
     const units = buildUnits(sources({ installed: rows, scopes, disabledMcp: ['plugin:postman:postman'] }), 'per-entry');
-    expect(find(units, 'mcp:postman/postman')).toMatchObject({ switchable: 'read-only', readOnlyReason: 'switch it in Claude Code with /mcp (M5)', plugin: 'postman', usageKey: 'mcp:plugin_postman_postman', segments: { project: 'off' }, effective: false });
-    expect(find(units, 'mcp:postman/other')).toMatchObject({ segments: { project: 'on' }, effective: true });
+    expect(find(units, 'mcp:postman@m/postman')).toMatchObject({ switchable: 'read-only', readOnlyReason: 'switch it in Claude Code with /mcp (M5)', plugin: 'postman', usageKey: 'mcp:plugin_postman_postman', segments: { project: 'off' }, effective: false });
+    expect(find(units, 'mcp:postman@m/other')).toMatchObject({ segments: { project: 'on' }, effective: true });
   });
 
   it('a plugin that is off makes its MCP servers off', () => {
     const scopes = { user: { ...EMPTY, enabledPlugins: { 'postman@m': false } }, project: EMPTY, local: EMPTY };
     const units = buildUnits(sources({ installed: [row({ id: 'postman@m', mcpServers: ['postman'] })], scopes }), 'per-entry');
-    expect(find(units, 'mcp:postman/postman')).toMatchObject({ segments: { project: 'on' }, effective: false });
+    expect(find(units, 'mcp:postman@m/postman')).toMatchObject({ segments: { project: 'on' }, effective: false });
   });
 
   it('plugin MCP servers have no segment without a repo and follow the plugin', () => {
     const scopes = { user: { ...EMPTY, enabledPlugins: { 'postman@m': true } }, project: null, local: null };
     const units = buildUnits(sources({ installed: [row({ id: 'postman@m', mcpServers: ['postman'] })], scopes }), 'per-entry');
-    expect(find(units, 'mcp:postman/postman')).toMatchObject({ segments: {}, effective: true, switchable: 'read-only' });
+    expect(find(units, 'mcp:postman@m/postman')).toMatchObject({ segments: {}, effective: true, switchable: 'read-only' });
   });
 
   it('not-installed plugin has no parts', () => {
@@ -222,5 +222,15 @@ describe('buildUnits', () => {
       'per-entry',
     );
     expect(find(units, 'agent:own/user/helper')).toMatchObject({ segments: { user: 'unset', project: 'unset', local: 'off' }, effective: false, switchable: 'yes', usageKey: 'agent:helper', favorite: true });
+  });
+
+  it('parts of two marketplaces with one plugin name get different ids', () => {
+    const installed = [row({ id: 'mp@official' }), row({ id: 'mp@other' })];
+    const details = { 'mp@official': { ...DETAILS, name: 'mp', skills: ['wizard'] }, 'mp@other': { ...DETAILS, name: 'mp', skills: ['wizard'] } };
+    const units = buildUnits(sources({ installed, details }), 'per-entry');
+    const ids = units.map((u) => u.id);
+    expect(ids).toContain('skill:mp@official/wizard');
+    expect(ids).toContain('skill:mp@other/wizard');
+    expect(new Set(ids).size).toBe(ids.length);
   });
 });

@@ -9,7 +9,7 @@ function unit(over: Partial<Unit> & Pick<Unit, 'id' | 'kind' | 'name'>): Unit {
   return { description: '', installed: true, segments: { user: 'on', project: 'unset', local: 'unset' }, effective: true, switchable: 'yes', usageKey: `${over.kind}:${over.name}`, favorite: false, ...over };
 }
 const caveman = unit({ id: 'plugin:caveman@mk', kind: 'plugin', name: 'caveman', marketplace: 'mk', description: 'Short answers', cost: 1200, installCount: 900, addedAt: '2026-11-01T00:00:00Z' });
-const review = unit({ id: 'skill:caveman/caveman-review', kind: 'skill', name: 'caveman-review', plugin: 'caveman', marketplace: 'mk', switchable: 'plugin-only', cost: 60, usageKey: 'skill:caveman:caveman-review' });
+const review = unit({ id: 'skill:caveman@mk/caveman-review', kind: 'skill', name: 'caveman-review', plugin: 'caveman', marketplace: 'mk', switchable: 'plugin-only', cost: 60, usageKey: 'skill:caveman:caveman-review' });
 const own = unit({ id: 'skill:own/user/pr', kind: 'skill', name: 'pr', description: 'Write a PR body', segments: { user: 'off', project: 'on', local: 'unset' }, effective: true });
 const github = unit({ id: 'mcp:own/project/github', kind: 'mcp', name: 'github', segments: { project: 'on' }, switchable: 'read-only', readOnlyReason: 'switch it in Claude Code with /mcp (M5)' });
 const managed = unit({ id: 'plugin:corp@mk', kind: 'plugin', name: 'corp', marketplace: 'mk', switchable: 'read-only', readOnlyReason: 'managed by your organization' });
@@ -263,7 +263,7 @@ describe('catalog view', () => {
 
   test('a click on the plugin-only switch expands the parent plugin', async () => {
     await show(dataMsg());
-    await click('.row[data-id="skill:caveman/caveman-review"] .only');
+    await click('.row[data-id="skill:caveman@mk/caveman-review"] .only');
     expect(lastUi()?.ui.expanded).toBe('plugin:caveman@mk');
     expect(q('.row[data-id="plugin:caveman@mk"] .detail')).not.toBeNull();
   });
@@ -621,5 +621,30 @@ describe('catalog view', () => {
     await show(dataMsg());
     expect(q('.clearing')).toBeNull();
   });
-});
 
+  describe('one plugin name in two marketplaces', () => {
+    const plugins = [
+      unit({ id: 'plugin:mp@official', kind: 'plugin', name: 'mp', marketplace: 'official' }),
+      unit({ id: 'plugin:mp@other', kind: 'plugin', name: 'mp', marketplace: 'other' }),
+    ];
+    const partsOf = (marketplace: string): Unit[] =>
+      ['a', 'b', 'c', 'd', 'e', 'f'].map((n) => unit({ id: `skill:mp@${marketplace}/${n}`, kind: 'skill', name: n, plugin: 'mp', marketplace, switchable: 'plugin-only' }));
+
+    test('draws every row when two marketplaces ship one plugin name', async () => {
+      await show(dataMsg({ units: plugins }));
+      expect(qa('.row').length).toBe(2);
+      const first = [...plugins, ...partsOf('official')];
+      await show(dataMsg({ units: first }));
+      expect(qa('.row').length).toBe(first.length);
+      const both = [...plugins, ...partsOf('official'), ...partsOf('other')];
+      await show(dataMsg({ units: both }));
+      expect(qa('.row').length).toBe(both.length);
+    });
+
+    test('a plugin detail lists only its own marketplace parts', async () => {
+      await show(dataMsg({ units: [...plugins, ...partsOf('official'), ...partsOf('other')] }));
+      await click('.row[data-id="plugin:mp@official"] .l1');
+      expect(qa('.detail .parts li').length).toBe(6);
+    });
+  });
+});

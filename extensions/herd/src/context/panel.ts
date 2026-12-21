@@ -136,6 +136,7 @@ export class CatalogPanel implements vscode.Disposable {
         forceRefresh: force,
         onProgress: publish,
       });
+      store.migrateFavorites(result.units.map((u) => u.id));
       publish(result);
     } catch (error) {
       publish({ units: this.latest?.units ?? [], notes: [`Catalog: ${error instanceof Error ? error.message : String(error)}`], refreshedAt: now() });

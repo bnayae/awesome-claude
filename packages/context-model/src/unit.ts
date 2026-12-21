@@ -187,7 +187,7 @@ function pluginUnits(sources: Sources, merge: Merge): Unit[] {
       out.push(
         unit(
           {
-            id: `${kind}:${name}/${partName}`,
+            id: `${kind}:${id}/${partName}`,
             kind,
             name: partName,
             plugin: name,

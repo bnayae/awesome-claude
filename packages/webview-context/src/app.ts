@@ -470,7 +470,7 @@ export class CatalogView extends LitElement {
   }
 
   private renderDetail(u: Unit): TemplateResult {
-    const parts = u.kind === 'plugin' && u.installed ? this.units.filter((p) => p.plugin === u.name) : [];
+    const parts = u.kind === 'plugin' && u.installed ? this.units.filter((p) => p.plugin === u.name && p.marketplace === u.marketplace) : [];
     const hooks = u.kind === 'plugin' && u.installed ? (u.hooks ?? []) : [];
     const setScopes = SCOPES.filter((s) => {
       const seg = u.segments[s];

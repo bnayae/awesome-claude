@@ -88,6 +88,29 @@ export class CatalogStore {
     return next;
   }
 
+  /**
+   * Moves an old part favorite (`skill:plugin/part`) to the new id form (`skill:plugin@marketplace/part`).
+   * It moves only when exactly one unit matches. Returns the stored list.
+   */
+  migrateFavorites(unitIds: readonly string[]): string[] {
+    const known = new Set(unitIds);
+    const current = this.favorites();
+    const next = current.map((id) => {
+      if (known.has(id)) return id;
+      const old = /^(skill|agent|mcp):([^@/]+)\/(.+)$/.exec(id);
+      if (old === null) return id;
+      const [, kind, plugin, part] = old;
+      if (kind === undefined || plugin === undefined || part === undefined) return id;
+      const prefix = `${kind}:${plugin}@`;
+      const suffix = `/${part}`;
+      const candidates = unitIds.filter((u) => u.startsWith(prefix) && u.endsWith(suffix) && u.length >= prefix.length + suffix.length + 1);
+      const [only] = candidates;
+      return candidates.length === 1 && only !== undefined ? only : id;
+    });
+    if (next.some((id, i) => id !== current[i])) void this.memento.update(K.favorites, next);
+    return next;
+  }
+
   ui(): CatalogUi {
     const parsed = parseFromWebview({ type: 'ui', ui: this.memento.get(K.ui) });
     return parsed?.type === 'ui' ? parsed.ui : DEFAULT_UI;
