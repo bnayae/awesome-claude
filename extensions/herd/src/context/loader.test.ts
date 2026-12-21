@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AvailablePlugin, Exec, ExecOptions, InstalledPlugin, PluginDetails } from '@herd/claude-cli';
+import { userPlaces, type AvailablePlugin, type Exec, type ExecOptions, type InstalledPlugin, type PluginDetails } from '@herd/claude-cli';
 import type { Unit } from '@herd/context-model';
 import { applyCliEnabled, load, type AvailableCache, type DetailsCache, type LoadDeps, type LoadResult } from './loader.js';
 
@@ -79,7 +79,7 @@ afterEach(() => {
 });
 
 function deps(exec: Exec, over: Partial<LoadDeps> = {}): LoadDeps {
-  return { exec, home, repo, cache: new MapCache(), now: () => 1_000, favorites: [], ...over };
+  return { exec, user: userPlaces(home, undefined), repo, cache: new MapCache(), now: () => 1_000, favorites: [], ...over };
 }
 
 function unitIds(result: LoadResult): string[] {
@@ -104,12 +104,12 @@ describe('load', () => {
     const cache = new MapCache();
     const first = await load(deps(fakeExec(calls), { cache }));
     expect(cache.get(`${ID}@1.0.1`)?.skills).toEqual(['new-sdk-app']);
-    expect(unitIds(first)).toContain('skill:agent-sdk-dev/new-sdk-app');
+    expect(unitIds(first)).toContain(`skill:${ID}/new-sdk-app`);
     const detailCalls = (): number => calls.filter((c) => c.args[1] === 'details').length;
     expect(detailCalls()).toBe(1);
     const second = await load(deps(fakeExec(calls), { cache }));
     expect(detailCalls()).toBe(1);
-    expect(unitIds(second)).toContain('skill:agent-sdk-dev/new-sdk-app');
+    expect(unitIds(second)).toContain(`skill:${ID}/new-sdk-app`);
   });
 
   it('failed details are kept in memory per id@version until Refresh', async () => {
@@ -136,8 +136,8 @@ describe('load', () => {
     const seen: string[][] = [];
     const final = await load(deps(fakeExec([]), { onProgress: (r) => seen.push(unitIds(r)) }));
     expect(seen.length).toBeGreaterThanOrEqual(2);
-    expect(seen[0]).not.toContain('skill:agent-sdk-dev/new-sdk-app');
-    expect(seen.at(-1)).toContain('skill:agent-sdk-dev/new-sdk-app');
+    expect(seen[0]).not.toContain(`skill:${ID}/new-sdk-app`);
+    expect(seen.at(-1)).toContain(`skill:${ID}/new-sdk-app`);
     expect(unitIds(final)).toEqual(seen.at(-1));
   });
 
@@ -215,15 +215,15 @@ describe('effective state from Claude Code', () => {
     const exec = fakeExec([], { rows: [{ ...ROW, enabled: false, mcpServers: { srv: {} } }] });
     const { units } = await load(deps(exec));
     expect(effectiveOf(units, `plugin:${ID}`)).toBe(false);
-    expect(effectiveOf(units, 'skill:agent-sdk-dev/new-sdk-app')).toBe(false);
-    expect(effectiveOf(units, 'mcp:agent-sdk-dev/srv')).toBe(false);
+    expect(effectiveOf(units, `skill:${ID}/new-sdk-app`)).toBe(false);
+    expect(effectiveOf(units, `mcp:${ID}/srv`)).toBe(false);
   });
 
   it('CLI on beats a computed off', async () => {
     put(join(home, '.claude/settings.json'), JSON.stringify({ enabledPlugins: { [ID]: false } }));
     const { units } = await load(deps(fakeExec([])));
     expect(effectiveOf(units, `plugin:${ID}`)).toBe(true);
-    expect(effectiveOf(units, 'skill:agent-sdk-dev/new-sdk-app')).toBe(true);
+    expect(effectiveOf(units, `skill:${ID}/new-sdk-app`)).toBe(true);
   });
 
   it('plugin MCP also follows its project segment', async () => {
@@ -231,7 +231,23 @@ describe('effective state from Claude Code', () => {
     const exec = fakeExec([], { rows: [{ ...ROW, mcpServers: { srv: {} } }] });
     const { units } = await load(deps(exec));
     expect(effectiveOf(units, `plugin:${ID}`)).toBe(true);
-    expect(effectiveOf(units, 'mcp:agent-sdk-dev/srv')).toBe(false);
+    expect(effectiveOf(units, `mcp:${ID}/srv`)).toBe(false);
+  });
+});
+
+describe('CLAUDE_CONFIG_DIR', () => {
+  it('reads user settings and .claude.json from the config folder, own skills from <home>/.claude', async () => {
+    const cfg = join(root, 'cfg');
+    put(join(home, '.claude/settings.json'), '{ nope');
+    put(join(cfg, 'settings.json'), JSON.stringify({ enabledPlugins: { [ID]: true } }));
+    put(join(home, '.claude.json'), JSON.stringify({ mcpServers: { wrong: {} } }));
+    put(join(cfg, '.claude.json'), JSON.stringify({ mcpServers: { right: {} } }));
+    put(join(home, '.claude/skills/pr/SKILL.md'), '---\nname: pr\n---\n');
+    const result = await load(deps(fakeExec([]), { user: userPlaces(home, cfg) }));
+    expect(result.notes.filter((n) => n.startsWith('User settings'))).toEqual([]);
+    expect(result.units.find((u) => u.id === `plugin:${ID}`)?.segments.user).toBe('on');
+    expect(result.units.map((u) => u.name)).toEqual(expect.arrayContaining(['pr', 'right']));
+    expect(result.units.map((u) => u.name)).not.toContain('wrong');
   });
 });
 

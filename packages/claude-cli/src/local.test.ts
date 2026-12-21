@@ -1,12 +1,17 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { disabledMcp, listOwnAgents, listOwnMcp, listOwnSkills, readScopeSettings, settingsPath } from './local.js';
+import { disabledMcp, listOwnAgents, listOwnMcp, listOwnSkills, readScopeSettings, settingsPath, userPlaces, type UserPlaces } from './local.js';
 
 let root = '';
 let home = '';
 let repo = '';
+
+/** The default places: no CLAUDE_CONFIG_DIR. */
+function user(): UserPlaces {
+  return userPlaces(home, undefined);
+}
 
 function put(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -29,20 +34,35 @@ describe('readScopeSettings', () => {
     put(join(home, '.claude/settings.json'), JSON.stringify({ enabledPlugins: { 'a@m': true }, other: 1 }));
     put(join(repo, '.claude/settings.json'), JSON.stringify({ skillOverrides: { pr: 'off', x: 3 } }));
     put(join(repo, '.claude/settings.local.json'), JSON.stringify({ enabledPlugins: { 'a@m': false, 'b@m': 'yes' }, permissions: { deny: ['Agent(reviewer)', 'Bash(rm)', 7] } }));
-    const s = readScopeSettings(home, repo);
-    expect(s.user).toEqual({ enabledPlugins: { 'a@m': true }, skillOverrides: {}, deniedAgents: [] });
-    expect(s.project).toEqual({ enabledPlugins: {}, skillOverrides: { pr: 'off' }, deniedAgents: [] });
-    expect(s.local).toEqual({ enabledPlugins: { 'a@m': false }, skillOverrides: {}, deniedAgents: ['reviewer'] });
+    const s = readScopeSettings(user(), repo);
+    expect(s.user).toEqual({ enabledPlugins: { 'a@m': true }, skillOverrides: {}, deniedAgents: [], deniedSkills: [], widerSkillRules: [] });
+    expect(s.project).toEqual({ enabledPlugins: {}, skillOverrides: { pr: 'off' }, deniedAgents: [], deniedSkills: [], widerSkillRules: [] });
+    expect(s.local).toEqual({ enabledPlugins: { 'a@m': false }, skillOverrides: {}, deniedAgents: ['reviewer'], deniedSkills: [], widerSkillRules: [] });
+  });
+
+  it('reads only exact Skill deny rules into deniedSkills', () => {
+    put(join(repo, '.claude/settings.json'), JSON.stringify({ permissions: { deny: ['Skill(mp:wizard)', 'Skill(wizard *)', 'Skill(a)b)', 'Agent(x)'] } }));
+    const s = readScopeSettings(user(), repo);
+    expect(s.project?.deniedSkills).toEqual(['mp:wizard']);
+    expect(s.project?.deniedAgents).toEqual(['x']);
+  });
+
+  it('reads the wider Skill deny rules as written, and no partial glob', () => {
+    const deny = ['Skill(mp:*)', 'Skill(wizard)', 'Skill(*)', 'Skill', 'Skill(mp:wiz*)', 'Skill(wiz*)', 'Skill(mp:wizard)', 'Skill(*:*)', 'Skill()', 'Agent(x)'];
+    put(join(repo, '.claude/settings.local.json'), JSON.stringify({ permissions: { deny } }));
+    const s = readScopeSettings(user(), repo);
+    expect(s.local?.widerSkillRules).toEqual(['Skill(mp:*)', 'Skill(wizard)', 'Skill(*)', 'Skill']);
+    expect(s.local?.deniedSkills).toEqual(['wizard', 'mp:wizard']);
   });
 
   it('gives empty settings for a missing file', () => {
-    expect(readScopeSettings(home, repo).user).toEqual({ enabledPlugins: {}, skillOverrides: {}, deniedAgents: [] });
+    expect(readScopeSettings(user(), repo).user).toEqual({ enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [], widerSkillRules: [] });
   });
 
   it('bad JSON gives error and keeps other scopes', () => {
     put(join(home, '.claude/settings.json'), '{ nope');
     put(join(repo, '.claude/settings.json'), JSON.stringify({ enabledPlugins: { 'a@m': true } }));
-    const s = readScopeSettings(home, repo);
+    const s = readScopeSettings(user(), repo);
     expect(s.user?.error).toBeTypeOf('string');
     expect(s.user?.enabledPlugins).toEqual({});
     expect(s.project?.enabledPlugins).toEqual({ 'a@m': true });
@@ -51,20 +71,20 @@ describe('readScopeSettings', () => {
 
   it('a non-object file gives error', () => {
     put(join(home, '.claude/settings.json'), '[]');
-    expect(readScopeSettings(home, repo).user?.error).toBeTypeOf('string');
+    expect(readScopeSettings(user(), repo).user?.error).toBeTypeOf('string');
   });
 
   it('no repo gives null project and local', () => {
-    const s = readScopeSettings(home, null);
+    const s = readScopeSettings(user(), null);
     expect(s.project).toBeNull();
     expect(s.local).toBeNull();
     expect(s.user).not.toBeNull();
   });
 
   it('settingsPath names the three files', () => {
-    expect(settingsPath(home, repo, 'user')).toBe(join(home, '.claude/settings.json'));
-    expect(settingsPath(home, repo, 'project')).toBe(join(repo, '.claude/settings.json'));
-    expect(settingsPath(home, repo, 'local')).toBe(join(repo, '.claude/settings.local.json'));
+    expect(settingsPath(user(), repo, 'user')).toBe(join(home, '.claude/settings.json'));
+    expect(settingsPath(user(), repo, 'project')).toBe(join(repo, '.claude/settings.json'));
+    expect(settingsPath(user(), repo, 'local')).toBe(join(repo, '.claude/settings.local.json'));
   });
 });
 
@@ -126,8 +146,8 @@ describe('unreadable ~/.claude.json', () => {
     put(file, JSON.stringify({ mcpServers: { u1: {} }, projects: { [repo]: { disabledMcpServers: ['x'] } } }));
     chmodSync(file, 0o000);
     try {
-      expect(listOwnMcp(home, repo)).toEqual([]);
-      expect(disabledMcp(home, repo)).toEqual([]);
+      expect(listOwnMcp(user(), repo)).toEqual([]);
+      expect(disabledMcp(user(), repo)).toEqual([]);
     } finally {
       chmodSync(file, 0o600);
     }
@@ -140,7 +160,7 @@ describe('unreadable settings', () => {
     put(file, '{}');
     chmodSync(file, 0o000);
     try {
-      expect(readScopeSettings(home, null).user?.error).toBeTypeOf('string');
+      expect(readScopeSettings(user(), null).user?.error).toBeTypeOf('string');
     } finally {
       chmodSync(file, 0o600);
     }
@@ -160,20 +180,84 @@ describe('own MCP', () => {
       }),
     );
     put(join(repo, '.mcp.json'), JSON.stringify({ mcpServers: { p1: {}, p2: {} } }));
-    expect(listOwnMcp(home, repo)).toEqual([
+    expect(listOwnMcp(user(), repo)).toEqual([
       { name: 'u1', scope: 'user', disabled: false },
       { name: 'l1', scope: 'local', disabled: false },
       { name: 'p1', scope: 'project', disabled: true },
       { name: 'p2', scope: 'project', disabled: false },
     ]);
-    expect(disabledMcp(home, repo)).toEqual(['p1', 'plugin:x:y']);
+    expect(disabledMcp(user(), repo)).toEqual(['p1', 'plugin:x:y']);
   });
 
   it('never throws on broken files', () => {
     put(join(home, '.claude.json'), '{ nope');
     put(join(repo, '.mcp.json'), '[]');
-    expect(listOwnMcp(home, repo)).toEqual([]);
-    expect(disabledMcp(home, repo)).toEqual([]);
-    expect(listOwnMcp(home, null)).toEqual([]);
+    expect(listOwnMcp(user(), repo)).toEqual([]);
+    expect(disabledMcp(user(), repo)).toEqual([]);
+    expect(listOwnMcp(user(), null)).toEqual([]);
+  });
+});
+
+describe('userPlaces', () => {
+  it('unset or empty: settings in <home>/.claude, .claude.json in home', () => {
+    const expected = { home, configDir: join(home, '.claude'), claudeJson: join(home, '.claude.json') };
+    expect(userPlaces(home, undefined)).toEqual(expected);
+    expect(userPlaces(home, '')).toEqual(expected);
+  });
+
+  it('another folder holds settings and .claude.json, home stays', () => {
+    const dir = join(root, 'cfg');
+    expect(userPlaces(home, dir)).toEqual({ home, configDir: dir, claudeJson: join(dir, '.claude.json') });
+  });
+
+  it('<home>/.claude itself moves .claude.json into it', () => {
+    const dir = join(home, '.claude');
+    expect(userPlaces(home, dir)).toEqual({ home, configDir: dir, claudeJson: join(home, '.claude', '.claude.json') });
+    expect(userPlaces(home, `${dir}/`).claudeJson).toBe(join(home, '.claude', '.claude.json'));
+  });
+
+  it('a relative or trailing-separator home is resolved in both branches', () => {
+    const rel = userPlaces('rel/home', undefined);
+    expect(rel).toEqual({ home: resolve('rel/home'), configDir: join(resolve('rel/home'), '.claude'), claudeJson: join(resolve('rel/home'), '.claude.json') });
+    expect(userPlaces(`${home}/`, undefined).home).toBe(home);
+    expect(userPlaces(`${home}/`, join(root, 'cfg')).home).toBe(home);
+  });
+
+  it('a relative folder is resolved', () => {
+    expect(userPlaces(home, 'rel/cfg')).toEqual({ home, configDir: resolve('rel/cfg'), claudeJson: join(resolve('rel/cfg'), '.claude.json') });
+  });
+});
+
+describe('CLAUDE_CONFIG_DIR set to another folder', () => {
+  let dir = '';
+  let moved: UserPlaces = userPlaces('', undefined);
+  beforeEach(() => {
+    dir = join(root, 'cfg');
+    moved = userPlaces(home, dir);
+  });
+
+  it('settingsPath and readScopeSettings use <configDir>/settings.json', () => {
+    expect(settingsPath(moved, repo, 'user')).toBe(join(dir, 'settings.json'));
+    expect(settingsPath(moved, repo, 'project')).toBe(join(repo, '.claude/settings.json'));
+    put(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'a@m': true } }));
+    put(join(home, '.claude/settings.json'), '{ nope');
+    const s = readScopeSettings(moved, repo);
+    expect(s.user).toEqual({ enabledPlugins: { 'a@m': true }, skillOverrides: {}, deniedAgents: [], deniedSkills: [], widerSkillRules: [] });
+  });
+
+  it('listOwnMcp and disabledMcp read <configDir>/.claude.json, not <home>/.claude.json', () => {
+    put(join(home, '.claude.json'), JSON.stringify({ mcpServers: { wrong: {} }, projects: { [repo]: { disabledMcpServers: ['wrong'] } } }));
+    put(join(dir, '.claude.json'), JSON.stringify({ mcpServers: { u1: {} }, projects: { [repo]: { disabledMcpServers: ['u1'] } } }));
+    expect(listOwnMcp(moved, repo)).toEqual([{ name: 'u1', scope: 'user', disabled: true }]);
+    expect(disabledMcp(moved, repo)).toEqual(['u1']);
+  });
+
+  it('listOwnSkills and listOwnAgents still read <home>/.claude', () => {
+    put(join(home, '.claude/skills/pr/SKILL.md'), '---\nname: pr\n---\n');
+    put(join(dir, 'skills/moved/SKILL.md'), '---\nname: moved\n---\n');
+    put(join(home, '.claude/agents/helper.md'), 'text');
+    put(join(dir, 'agents/moved.md'), 'text');
+    expect(listOwnSkills(home, null).map((i) => i.name)).toEqual(['pr']);
+    expect(listOwnAgents(home, null).map((i) => i.name)).toEqual(['helper']);
   });
 });

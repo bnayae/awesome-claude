@@ -58,4 +58,29 @@ describe('CatalogStore', () => {
     expect(store.ui()).toEqual(DEFAULT_UI);
     expect(store.detailsCache().get('a@m@1')).toBeUndefined();
   });
+
+  it('moves an old part favorite when exactly one unit matches', () => {
+    const m = memento();
+    m.data.set('context.favorites', ['skill:mp/wizard', 'plugin:mp@official', 'skill:own/user/pr']);
+    const store = new CatalogStore(m);
+    const moved = ['skill:mp@official/wizard', 'plugin:mp@official', 'skill:own/user/pr'];
+    expect(store.migrateFavorites(['plugin:mp@official', 'skill:mp@official/wizard'])).toEqual(moved);
+    expect(store.favorites()).toEqual(moved);
+  });
+
+  it('keeps an old part favorite when two units match, or none', () => {
+    const m = memento();
+    m.data.set('context.favorites', ['skill:mp/wizard']);
+    const store = new CatalogStore(m);
+    expect(store.migrateFavorites(['skill:mp@official/wizard', 'skill:mp@other/wizard'])).toEqual(['skill:mp/wizard']);
+    expect(store.migrateFavorites([])).toEqual(['skill:mp/wizard']);
+    expect(store.favorites()).toEqual(['skill:mp/wizard']);
+  });
+
+  it('matches the part name exactly, also when it holds a slash', () => {
+    const m = memento();
+    m.data.set('context.favorites', ['skill:mp/a/b']);
+    const store = new CatalogStore(m);
+    expect(store.migrateFavorites(['skill:mp@official/x/a/b', 'skill:mp@official/a/b'])).toEqual(['skill:mp@official/a/b']);
+  });
 });

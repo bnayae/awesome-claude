@@ -2,10 +2,19 @@
 
 ## Unreleased
 
-Fixed:
+- Context: each scope is a button with a letter and an icon (`✓` on, `✕` off, none for not set) and a menu with On, Off and Not set. Every item has an `ⓘ` that says what it does, and why it cannot be picked.
+- Context: Herd writes the settings files itself and no longer runs `claude plugin enable` or `disable`. Not set removes the entry and does not uninstall.
+- Context: a row shows "saving…", then the result, for example "Project: off". Errors show on the row and as a toast. The Output channel "Herd Context" logs each pick.
+- Context: "Undo row" restores every scope of a row to its state when the panel opened, after a confirm.
+- Context: block one plugin skill per scope with a `Skill(<plugin>:<skill>)` deny rule. It works at User, Project and Local scope.
+- Context: Herd honours `CLAUDE_CONFIG_DIR` for User scope. It reads and writes `<folder>/settings.json`, and reads `<folder>/.claude.json` and `<folder>/projects`.
+- Context: a plugin skill blocked by a wider `Skill` rule shows as Blocked, read-only, with the rule named.
+- Removed: Move and Clear from other places.
+- Removed: the success toast and its Undo.
+- Part ids now hold the marketplace. A favorite on a plugin part moves to the new id when exactly one part matches.
+- Breaking for callers: none. Messages and ids go only to the webview and to stored favorites.
 - A closed ask sets the session's `blocked` tasks back to `running`. This holds for an answer on the Herd page and for an ask its caller stops (`TaskStop` after an answer in the chat). Before, a task stayed `blocked` until Claude reset it, so the page could show "Needs you" with no question open. An ask is not linked to a task, so every blocked task of the session goes back to running; the task's note stays. A task marked `blocked` with no ask stays blocked and keeps its "Needs you" card.
-
-Breaking: none. `@herd/model` `applyAskClose` keeps its signature; the state it returns has the blocked rows as `running`.
+- Breaking for `@herd/model` callers: none. `applyAskClose` keeps its signature; the state it returns has the blocked rows as `running`.
 
 ## Herd 1.7.0 (extension) and Claude plugin 1.7.0
 

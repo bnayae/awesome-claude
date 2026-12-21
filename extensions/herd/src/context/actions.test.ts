@@ -1,11 +1,10 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Exec, ExecOptions } from '@herd/claude-cli';
+import { userPlaces, type Exec, type ExecOptions, type UserPlaces } from '@herd/claude-cli';
 import type { Unit } from '@herd/context-model';
-import type { Place } from '@herd/webview-context';
-import { addPlugin, chosenPlaces, clearAction, ClearablePlaces, clearPlaces, movePlugin, places, sameDialogRepo, toggle, WriteTracker, type ToggleDeps, type Toggled } from './actions.js';
+import { addPlugin, sameDialogRepo, scopeErrors, setSegment, WriteTracker, type WriteDeps } from './actions.js';
 
 interface Call {
   readonly args: readonly string[];
@@ -22,8 +21,13 @@ const exec: Exec = (_file, args, options) => {
   return Promise.resolve({ stdout: '' });
 };
 
-function deps(over: Partial<ToggleDeps> = {}): ToggleDeps {
-  return { exec, home, repo, ...over };
+/** The default places: no CLAUDE_CONFIG_DIR. */
+function places(): UserPlaces {
+  return userPlaces(home, undefined);
+}
+
+function deps(over: Partial<WriteDeps> = {}): WriteDeps {
+  return { exec, user: places(), repo, ...over };
 }
 
 function put(path: string, value: unknown): void {
@@ -53,11 +57,6 @@ const plugin = (over: Partial<Unit> = {}): Unit => unitOf({ id: 'plugin:p@m', ki
 const skill = (over: Partial<Unit> = {}): Unit => unitOf({ id: 'skill:own/user/pr', kind: 'skill', name: 'pr', ...over });
 const agent = (over: Partial<Unit> = {}): Unit => unitOf({ id: 'agent:own/user/reviewer', kind: 'agent', name: 'reviewer', ...over });
 
-function done(result: Awaited<ReturnType<typeof toggle>>): Toggled {
-  if (result instanceof Error) throw result;
-  return result;
-}
-
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'ctx-actions-'));
   home = join(root, 'home');
@@ -70,185 +69,178 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-describe('toggle: plugins', () => {
-  it('refuses when the scope settings file does not parse, and runs nothing', async () => {
-    mkdirSync(join(repo, '.claude'), { recursive: true });
-    writeFileSync(localFile(), '{ nope');
-    const result = await toggle(plugin({ segments: { user: 'unset', project: 'unset', local: 'on' }, effective: true }), 'local', deps());
-    expect(result).toBeInstanceOf(Error);
-    expect(result instanceof Error ? result.message : '').toContain('local settings');
+describe('setSegment', () => {
+  it('after a hand edit writes the recorded value; with a broken file it returns the file error and leaves the file', () => {
+    put(userFile(), { skillOverrides: { pr: 'off' } });
+    expect(setSegment(skill({ segments: { user: 'off' } }), 'user', 'unset', deps())).toBeUndefined();
+    expect(read(userFile())).toEqual({ skillOverrides: {} });
+    writeFileSync(userFile(), '{ not json');
+    const error = setSegment(skill({ segments: { user: 'unset' } }), 'user', 'on', deps());
+    expect(error).toBeInstanceOf(Error);
+    expect(readFileSync(userFile(), 'utf8')).toBe('{ not json');
+  });
+
+  it('writes a plugin entry itself for on, off and unset, with no CLI call', () => {
+    expect(setSegment(plugin(), 'project', 'off', deps())).toBeUndefined();
+    expect(read(projectFile())).toEqual({ enabledPlugins: { 'p@m': false } });
+    expect(setSegment(plugin({ segments: { user: 'on', project: 'off', local: 'unset' } }), 'project', 'on', deps())).toBeUndefined();
+    expect(read(projectFile())).toEqual({ enabledPlugins: { 'p@m': true } });
+    expect(setSegment(plugin({ segments: { user: 'on', project: 'on', local: 'unset' } }), 'project', 'unset', deps())).toBeUndefined();
+    expect(read(projectFile())).toEqual({ enabledPlugins: {} });
+    expect(calls).toEqual([]);
+  });
+  it('writes a project entry while local already decides', () => {
+    expect(setSegment(plugin({ segments: { user: 'on', project: 'unset', local: 'off' } }), 'project', 'on', deps())).toBeUndefined();
+    expect(read(projectFile())).toEqual({ enabledPlugins: { 'p@m': true } });
+  });
+  it('writes a user entry outside the repository', () => {
+    expect(setSegment(plugin(), 'user', 'on', deps({ repo: null }))).toBeUndefined();
+    expect(read(userFile())).toEqual({ enabledPlugins: { 'p@m': true } });
+  });
+  it('sets and removes a skill override and an agent deny rule', () => {
+    expect(setSegment(skill(), 'user', 'off', deps())).toBeUndefined();
+    expect(read(userFile())).toEqual({ skillOverrides: { pr: 'off' } });
+    expect(setSegment(skill({ segments: { user: 'off', project: 'unset', local: 'unset' } }), 'user', 'on', deps())).toBeUndefined();
+    expect(read(userFile())).toEqual({ skillOverrides: { pr: 'on' } });
+    expect(setSegment(skill({ segments: { user: 'on', project: 'unset', local: 'unset' } }), 'user', 'unset', deps())).toBeUndefined();
+    expect(read(userFile())).toEqual({ skillOverrides: {} });
+    expect(setSegment(agent(), 'local', 'off', deps())).toBeUndefined();
+    expect(read(localFile())).toEqual({ permissions: { deny: ['Agent(reviewer)'] } });
+    expect(setSegment(agent({ segments: { user: 'unset', project: 'unset', local: 'off' } }), 'local', 'unset', deps())).toBeUndefined();
+    expect(read(localFile())).toEqual({ permissions: { deny: [] } });
+    expect(calls).toEqual([]);
+  });
+  it('blocks and unblocks a plugin skill with a Skill deny rule, and refuses On', () => {
+    const part = (project: 'off' | 'unset'): Unit => unitOf({ id: 'skill:mp@m/wizard', kind: 'skill', name: 'wizard', plugin: 'mp', marketplace: 'm', switchable: 'plugin-only', block: { user: 'unset', project, local: 'unset' } });
+    expect(setSegment(part('unset'), 'project', 'off', deps())).toBeUndefined();
+    expect(read(projectFile())).toEqual({ permissions: { deny: ['Skill(mp:wizard)'] } });
+    expect(setSegment(part('off'), 'project', 'unset', deps())).toBeUndefined();
+    expect(read(projectFile())).toEqual({ permissions: { deny: [] } });
+    expect(setSegment(part('unset'), 'project', 'on', deps())?.message).toBe('A plugin skill turns on with its plugin. Here it can only be blocked.');
+    expect(setSegment(part('unset'), 'user', 'off', deps())).toBeUndefined();
+    expect(read(userFile())).toEqual({ permissions: { deny: ['Skill(mp:wizard)'] } });
+    expect(existsSync(join(repo, '.claude', 'skillOverrides'))).toBe(false);
+    expect(calls).toEqual([]);
+  });
+  it('refuses every value at a scope a wider Skill rule blocks, and writes nothing', () => {
+    put(localFile(), { permissions: { deny: ['Skill(mp:*)'] } });
+    const part = unitOf({ id: 'skill:mp@m/wizard', kind: 'skill', name: 'wizard', plugin: 'mp', marketplace: 'm', switchable: 'plugin-only', block: { user: 'unset', project: 'unset', local: 'off' }, blockedBy: { local: 'Skill(mp:*)' } });
+    const why = 'Blocked by the rule Skill(mp:*) in .claude/settings.local.json. Herd does not change that rule.';
+    for (const target of ['on', 'off', 'unset'] as const) expect(setSegment(part, 'local', target, deps())?.message).toBe(why);
+    expect(read(localFile())).toEqual({ permissions: { deny: ['Skill(mp:*)'] } });
+    const atUser = unitOf({ ...part, block: { user: 'off' }, blockedBy: { user: 'Skill' } });
+    const moved = deps({ user: userPlaces(home, join(root, 'cfg')) });
+    expect(setSegment(atUser, 'user', 'unset', moved)?.message).toBe(`Blocked by the rule Skill in ${join(root, 'cfg', 'settings.json')}. Herd does not change that rule.`);
+    expect(existsSync(join(root, 'cfg', 'settings.json'))).toBe(false);
     expect(calls).toEqual([]);
   });
 
-  it.skipIf(process.getuid?.() === 0)('refuses a settings file that is not writable, and runs nothing', async () => {
+  it('a value the scope holds already writes nothing', () => {
+    expect(setSegment(plugin({ segments: { user: 'unset', project: 'on', local: 'unset' } }), 'project', 'on', deps())).toBeUndefined();
+    expect(existsSync(projectFile())).toBe(false);
+  });
+  it('refuses agent On, no repository, a locked value and a file that does not parse, and writes nothing', () => {
+    const agentOn = setSegment(agent(), 'user', 'on', deps());
+    expect(agentOn?.message).toBe('Claude Code has no setting that forces an agent on. "Not set" removes the block.');
+    expect(setSegment(plugin(), 'project', 'on', deps({ repo: null }))?.message).toBe('Choose a repository first.');
+    const locked = setSegment(skill({ segments: { user: 'locked', project: 'unset', local: 'unset' } }), 'user', 'off', deps());
+    expect(locked?.message).toBe('The file holds a value Herd does not change.');
+    mkdirSync(join(repo, '.claude'), { recursive: true });
+    writeFileSync(localFile(), '{ nope');
+    const broken = setSegment(plugin(), 'local', 'on', deps());
+    expect(broken?.message).toContain('local settings');
+    expect(readFileSync(localFile(), 'utf8')).toBe('{ nope');
+    expect(existsSync(userFile())).toBe(false);
+    expect(existsSync(projectFile())).toBe(false);
+    expect(calls).toEqual([]);
+  });
+  it.skipIf(process.getuid?.() === 0)('refuses a settings file that is not writable, and writes nothing', () => {
     put(localFile(), {});
     chmodSync(localFile(), 0o444);
     try {
-      const result = await toggle(plugin({ segments: { user: 'unset', project: 'unset', local: 'on' }, effective: true }), 'local', deps());
-      expect(result).toBeInstanceOf(Error);
-      expect(result instanceof Error ? result.message : '').toContain('not writable');
-      expect(calls).toEqual([]);
+      expect(setSegment(plugin(), 'local', 'on', deps())?.message).toContain('not writable');
+      expect(read(localFile())).toEqual({});
     } finally {
       chmodSync(localFile(), 0o644);
     }
   });
-
-  it('a click on on disables in that scope, in the repo', async () => {
-    const t = done(await toggle(plugin({ segments: { user: 'unset', project: 'on', local: 'unset' }, effective: true }), 'project', deps()));
-    expect(t.on).toBe(false);
-    expect(calls).toEqual([{ args: ['plugin', 'disable', 'p@m', '--scope', 'project'], options: { cwd: repo, timeoutMs: 60_000 } }]);
-    expect(await t.undo()).toBeUndefined();
-    expect(calls[1]?.args).toEqual(['plugin', 'enable', 'p@m', '--scope', 'project']);
-  });
-
-  it('user scope runs in the home folder', async () => {
-    done(await toggle(plugin({ segments: { user: 'off', project: 'unset', local: 'unset' }, effective: false }), 'user', deps()));
-    expect(calls[0]?.args).toEqual(['plugin', 'enable', 'p@m', '--scope', 'user']);
-    expect(calls[0]?.options?.cwd).toBe(home);
-  });
-
-  it('toggle on unset writes opposite of effective', async () => {
-    const on = done(await toggle(plugin({ effective: true }), 'local', deps()));
-    expect(on.on).toBe(false);
-    expect(calls[0]?.args).toEqual(['plugin', 'disable', 'p@m', '--scope', 'local']);
-    const off = done(await toggle(plugin({ effective: false }), 'local', deps()));
-    expect(off.on).toBe(true);
-    expect(calls[1]?.args).toEqual(['plugin', 'enable', 'p@m', '--scope', 'local']);
-    // No state anywhere counts as on, so the click turns it off.
-    const none = done(await toggle(plugin({ effective: null }), 'local', deps()));
-    expect(none.on).toBe(false);
-  });
-
-  it('undo of a write from unset removes the key', async () => {
-    const t = done(await toggle(plugin({ effective: true }), 'local', deps()));
-    // What the CLI would have written.
-    put(localFile(), { enabledPlugins: { 'p@m': false, 'q@m': true }, model: 'x' });
-    expect(await t.undo()).toBeUndefined();
-    expect(read(localFile())).toEqual({ enabledPlugins: { 'q@m': true }, model: 'x' });
-    expect(calls).toHaveLength(1);
-  });
-
-  it('toggle refuses managed plugin', async () => {
-    const result = await toggle(plugin({ switchable: 'read-only', readOnlyReason: 'managed by your organization', segments: { user: 'on' } }), 'user', deps());
-    expect(result).toBeInstanceOf(Error);
-    expect(result instanceof Error ? result.message : '').toContain('managed by your organization');
-    expect(calls).toEqual([]);
-  });
-
-  it('refuses a plugin that is not installed', async () => {
-    expect(await toggle(plugin({ installed: false, segments: {} }), 'user', deps())).toBeInstanceOf(Error);
-    expect(calls).toEqual([]);
-  });
-
-  it('refuses a plugin part', async () => {
-    const part = unitOf({ id: 'skill:p/s', kind: 'skill', name: 's', plugin: 'p', switchable: 'plugin-only' });
-    expect(await toggle(part, 'user', deps())).toBeInstanceOf(Error);
-    expect(calls).toEqual([]);
-  });
-
-  it('returns the CLI error', async () => {
-    const failing: Exec = () => Promise.reject(new Error('plugin not found'));
-    const result = await toggle(plugin({ segments: { user: 'on' } }), 'user', deps({ exec: failing }));
-    expect(result instanceof Error ? result.message : '').toContain('plugin not found');
-  });
-});
-
-describe('toggle: own skills', () => {
-  it('a click on off writes on, undo writes off back', async () => {
-    put(projectFile(), { skillOverrides: { pr: 'off' }, other: true });
-    const t = done(await toggle(skill({ segments: { user: 'unset', project: 'off', local: 'unset' }, effective: false }), 'project', deps()));
-    expect(t.on).toBe(true);
-    expect(read(projectFile())).toEqual({ skillOverrides: { pr: 'on' }, other: true });
-    expect(await t.undo()).toBeUndefined();
-    expect(read(projectFile())).toEqual({ skillOverrides: { pr: 'off' }, other: true });
-  });
-
-  it('a write from unset is undone by removing the key', async () => {
-    const t = done(await toggle(skill({ effective: null }), 'user', deps()));
-    expect(read(userFile())).toEqual({ skillOverrides: { pr: 'off' } });
-    expect(await t.undo()).toBeUndefined();
-    expect(read(userFile())).toEqual({ skillOverrides: {} });
-  });
-
-  it('toggle refuses locked name-only skill', async () => {
-    put(userFile(), { skillOverrides: { pr: 'name-only' } });
-    const result = await toggle(skill({ segments: { user: 'locked', project: 'unset', local: 'unset' }, effective: true }), 'user', deps());
-    expect(result).toBeInstanceOf(Error);
-    expect(read(userFile())).toEqual({ skillOverrides: { pr: 'name-only' } });
-  });
-
-  it('refuses when the file now holds a locked value the cache did not see', async () => {
-    put(userFile(), { skillOverrides: { pr: 'name-only' } });
-    const result = await toggle(skill({ segments: { user: 'on', project: 'unset', local: 'unset' }, effective: true }), 'user', deps());
-    expect(result).toBeInstanceOf(Error);
-    expect(read(userFile())).toEqual({ skillOverrides: { pr: 'name-only' } });
-  });
-
-  it('refuses project and local scope with no repo', async () => {
-    const result = await toggle(skill({ segments: { user: 'unset' } }), 'local', deps({ repo: null }));
-    expect(result).toBeInstanceOf(Error);
-  });
-
-  it('returns an Error for a settings file that does not parse', async () => {
-    mkdirSync(join(repo, '.claude'), { recursive: true });
-    writeFileSync(localFile(), '{ nope');
-    expect(await toggle(skill(), 'local', deps())).toBeInstanceOf(Error);
-    expect(readFileSync(localFile(), 'utf8')).toBe('{ nope');
-  });
-});
-
-describe('toggle: own agents', () => {
-  it('names no empty scope when the deny comes from outside the catalog', async () => {
-    const result = await toggle(agent({ effective: false }), 'local', deps());
-    const text = result instanceof Error ? result.message : '';
-    expect(text).toContain('turned off by settings outside the catalog');
-    expect(text).not.toContain('in  settings');
-  });
-
-  it('refuses a local settings file that links outside the repository', async () => {
+  it('refuses a local settings file that links outside the repository', () => {
     const outside = join(root, 'outside.json');
     writeFileSync(outside, '{}');
     mkdirSync(join(repo, '.claude'), { recursive: true });
     symlinkSync(outside, localFile());
-    expect(await toggle(agent(), 'local', deps())).toBeInstanceOf(Error);
+    expect(setSegment(agent(), 'local', 'off', deps())).toBeInstanceOf(Error);
     expect(readFileSync(outside, 'utf8')).toBe('{}');
   });
+  it('refuses a read-only unit and a plugin part', () => {
+    const mcp = unitOf({ id: 'mcp:own/user/x', kind: 'mcp', name: 'x', switchable: 'read-only', readOnlyReason: 'managed' });
+    expect(setSegment(mcp, 'user', 'off', deps())?.message).toBe('managed');
+    expect(setSegment(skill({ switchable: 'plugin-only', plugin: 'p' }), 'user', 'off', deps())?.message).toBe('It turns on and off with its plugin.');
+  });
+});
 
-  it('a click on unset adds the deny, undo removes it', async () => {
-    put(localFile(), { permissions: { deny: ['Bash(rm:*)'], allow: ['Read'] } });
-    const t = done(await toggle(agent(), 'local', deps()));
-    expect(t.on).toBe(false);
-    expect(read(localFile())).toEqual({ permissions: { deny: ['Bash(rm:*)', 'Agent(reviewer)'], allow: ['Read'] } });
-    expect(await t.undo()).toBeUndefined();
-    expect(read(localFile())).toEqual({ permissions: { deny: ['Bash(rm:*)'], allow: ['Read'] } });
+describe('scopeErrors', () => {
+  it('names a file that does not parse and a file that is not writable', () => {
+    expect(scopeErrors(places(), repo)).toEqual({});
+    mkdirSync(join(repo, '.claude'), { recursive: true });
+    writeFileSync(projectFile(), '{ nope');
+    put(localFile(), {});
+    chmodSync(localFile(), 0o444);
+    const errors = scopeErrors(places(), repo);
+    expect(errors.user).toBeUndefined();
+    expect(errors.project).toContain('project settings');
+    if (process.getuid?.() !== 0) expect(errors.local).toContain('is not writable');
+  });
+  it('covers the user scope only without a repository', () => {
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(userFile(), '{ nope');
+    expect(Object.keys(scopeErrors(places(), null))).toEqual(['user']);
+  });
+});
+
+describe('CLAUDE_CONFIG_DIR', () => {
+  const configDir = (): string => join(root, 'cfg');
+  const moved = (): WriteDeps => deps({ user: userPlaces(home, configDir()) });
+
+  it('User scope writes <configDir>/settings.json and leaves <home>/.claude alone', () => {
+    expect(setSegment(plugin(), 'user', 'on', moved())).toBeUndefined();
+    expect(read(join(configDir(), 'settings.json'))).toEqual({ enabledPlugins: { 'p@m': true } });
+    expect(existsSync(userFile())).toBe(false);
   });
 
-  it('a click on off removes the deny, undo adds it back', async () => {
-    put(userFile(), { permissions: { deny: ['Agent(reviewer)'] } });
-    const t = done(await toggle(agent({ segments: { user: 'off', project: 'unset', local: 'unset' }, effective: false }), 'user', deps()));
-    expect(t.on).toBe(true);
-    expect(read(userFile())).toEqual({ permissions: { deny: [] } });
-    expect(await t.undo()).toBeUndefined();
-    expect(read(userFile())).toEqual({ permissions: { deny: ['Agent(reviewer)'] } });
+  it('a broken <configDir>/settings.json is the User scope error, a broken <home>/.claude/settings.json is none', () => {
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(userFile(), '{ nope');
+    expect(scopeErrors(moved().user, repo)).toEqual({});
+    mkdirSync(configDir(), { recursive: true });
+    writeFileSync(join(configDir(), 'settings.json'), '{ nope');
+    expect(Object.keys(scopeErrors(moved().user, repo))).toEqual(['user']);
+    expect(scopeErrors(moved().user, repo).user).toContain('user settings');
+    expect(setSegment(plugin(), 'user', 'on', moved())?.message).toContain('user settings');
   });
 
-  it('refuses to turn on in a scope with no deny when another scope denies it', async () => {
-    const result = await toggle(agent({ segments: { user: 'off', project: 'unset', local: 'unset' }, effective: false }), 'local', deps());
-    expect(result).toBeInstanceOf(Error);
-    expect(result instanceof Error ? result.message : '').toContain('user');
+  it('leaves Project and Local alone', () => {
+    expect(setSegment(plugin(), 'project', 'on', moved())).toBeUndefined();
+    expect(setSegment(plugin(), 'local', 'off', moved())).toBeUndefined();
+    expect(read(projectFile())).toEqual({ enabledPlugins: { 'p@m': true } });
+    expect(read(localFile())).toEqual({ enabledPlugins: { 'p@m': false } });
+    expect(existsSync(join(configDir(), 'settings.json'))).toBe(false);
+  });
+
+  it('Add for User scope still runs in the real home folder', async () => {
+    expect(await addPlugin('p@m', 'user', moved())).toBeUndefined();
+    expect(calls[0]?.options?.cwd).toBe(home);
   });
 });
 
 describe('WriteTracker', () => {
-  it('knows the busy unit and the newest write', () => {
+  it('knows the busy unit', () => {
     const t = new WriteTracker();
     const first = t.begin('u');
     expect(t.isBusy('u')).toBe(true);
     expect(t.end('u', first)).toBe(true);
     expect(t.isBusy('u')).toBe(false);
-    expect(t.isLatest('u', first)).toBe(true);
     const second = t.begin('u');
-    expect(t.isLatest('u', first)).toBe(false);
     expect(t.end('u', second)).toBe(true);
   });
 
@@ -263,23 +255,6 @@ describe('WriteTracker', () => {
   });
 });
 
-/** A fake CLI: `plugin list` answers per cwd, install and uninstall fail for the listed `verb scope` pairs. */
-function cli(lists: Readonly<Record<string, unknown[] | Error>>, failing: Readonly<Record<string, string>> = {}): Exec {
-  return (_file, args, options) => {
-    calls.push({ args, options });
-    const cwd = options?.cwd ?? '';
-    if (args[1] === 'list') {
-      const answer = lists[cwd] ?? [];
-      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve({ stdout: JSON.stringify(answer) });
-    }
-    const fail = failing[`${args[1] ?? ''} ${args[4] ?? ''}`];
-    return fail === undefined ? Promise.resolve({ stdout: '' }) : Promise.reject(new Error(fail));
-  };
-}
-
-const row = (scope: string, projectPath?: string): Record<string, unknown> => ({ id: 'p@m', version: '1', scope, enabled: true, ...(projectPath === undefined ? {} : { projectPath }) });
-const pluginArgs = (): string[][] => calls.filter((c) => c.args[1] !== 'list').map((c) => [...c.args]);
-
 describe('addPlugin', () => {
   it('installs at the scope in the repository', async () => {
     expect(await addPlugin('p@m', 'project', deps())).toBeUndefined();
@@ -292,146 +267,6 @@ describe('addPlugin', () => {
   });
 });
 
-describe('movePlugin', () => {
-  it('installs at the target, then uninstalls at the source', async () => {
-    expect(await movePlugin('p@m', 'user', 'project', deps({ exec: cli({ [home]: [row('user')] }) }))).toBeUndefined();
-    expect(calls).toEqual([
-      { args: ['plugin', 'list', '--json'], options: { cwd: home } },
-      { args: ['plugin', 'install', 'p@m', '--scope', 'project'], options: { cwd: repo, timeoutMs: 60_000 } },
-      { args: ['plugin', 'uninstall', 'p@m', '--scope', 'user'], options: { cwd: home, timeoutMs: 60_000 } },
-    ]);
-  });
-
-  it('move stops when install fails', async () => {
-    const result = await movePlugin('p@m', 'user', 'local', deps({ exec: cli({ [home]: [row('user')] }, { 'install local': 'no network' }) }));
-    expect(result instanceof Error ? result.message : '').toContain('no network');
-    expect(pluginArgs()).toEqual([['plugin', 'install', 'p@m', '--scope', 'local']]);
-  });
-
-  it('move refuses a scope where the plugin is not installed', async () => {
-    // Installed at project, but only in another repository.
-    const result = await movePlugin('p@m', 'project', 'user', deps({ exec: cli({ [repo]: [row('user'), row('project', join(root, 'other'))] }) }));
-    expect(result instanceof Error ? result.message : '').toBe('Not installed at project; nothing changed');
-    expect(pluginArgs()).toEqual([]);
-  });
-
-  it('move from a project install of this repository goes ahead', async () => {
-    expect(await movePlugin('p@m', 'project', 'local', deps({ exec: cli({ [repo]: [row('project', repo)] }) }))).toBeUndefined();
-    expect(pluginArgs().map((a) => a[1])).toEqual(['install', 'uninstall']);
-  });
-
-  it('move refuses when the list fails', async () => {
-    const result = await movePlugin('p@m', 'user', 'local', deps({ exec: cli({ [home]: new Error('boom') }) }));
-    expect(result instanceof Error ? result.message : '').toContain('boom');
-    expect(pluginArgs()).toEqual([]);
-  });
-
-  it('says where it is installed when the uninstall fails', async () => {
-    const result = await movePlugin('p@m', 'user', 'local', deps({ exec: cli({ [home]: [row('user')] }, { 'uninstall user': 'busy' }) }));
-    expect(result instanceof Error ? result.message : '').toBe('installed at local, but could not remove from user: busy');
-  });
-
-  it('refuses the same scope', async () => {
-    expect(await movePlugin('p@m', 'user', 'user', deps())).toBeInstanceOf(Error);
-    expect(calls).toEqual([]);
-  });
-});
-
-describe('places', () => {
-  it('lists user, project and local places where installed or enabled', async () => {
-    const other = join(root, 'other');
-    mkdirSync(other);
-    put(join(other, '.claude', 'settings.local.json'), { enabledPlugins: { 'p@m': false, 'q@m': true } });
-    const exec = cli({ [home]: [row('user')], [repo]: [row('user'), row('project', repo), row('local', join(root, 'elsewhere'))], [other]: [row('user')] });
-    const found = await places('p@m', { exec, home, repos: [repo, other, repo] });
-    expect(found.notes).toEqual([]);
-    expect(found.places).toEqual([
-      { scope: 'user', repo: null, installed: true, enabled: null },
-      { scope: 'project', repo, installed: true, enabled: null },
-      { scope: 'local', repo: other, installed: false, enabled: false },
-    ]);
-  });
-
-  it('a repository that fails to list becomes a note', async () => {
-    put(userFile(), { enabledPlugins: { 'p@m': true } });
-    const exec = cli({ [home]: [], [repo]: new Error('boom') });
-    const found = await places('p@m', { exec, home, repos: [repo] });
-    expect(found.places).toEqual([{ scope: 'user', repo: null, installed: false, enabled: true }]);
-    expect(found.notes).toEqual([`${repo}: boom`]);
-  });
-
-  it('skips managed and synced rows', async () => {
-    const exec = cli({ [home]: [row('managed'), row('synced')] });
-    expect((await places('p@m', { exec, home, repos: [] })).places).toEqual([]);
-  });
-});
-
-describe('clearPlaces', () => {
-  it('clear runs each place in its repository and reports each result', async () => {
-    const other = join(root, 'other');
-    mkdirSync(other);
-    const exec = cli({}, { 'uninstall project': 'locked file' });
-    const results = await clearPlaces(
-      'p@m',
-      [
-        { scope: 'user', repo: null, installed: true, enabled: true },
-        { scope: 'project', repo, installed: true, enabled: null },
-        { scope: 'local', repo: other, installed: true, enabled: false },
-      ],
-      { exec, home },
-    );
-    expect(calls.map((c) => [c.args[1], c.args[4], c.options?.cwd])).toEqual([
-      ['uninstall', 'user', home],
-      ['uninstall', 'project', repo],
-      ['uninstall', 'local', other],
-    ]);
-    expect(results.map((r) => r.error?.message)).toEqual([undefined, 'locked file', undefined]);
-    expect(results.map((r) => r.place.repo)).toEqual([null, repo, other]);
-  });
-
-  it('clear removes enabled-only entries without uninstall', async () => {
-    put(localFile(), { enabledPlugins: { 'p@m': false, 'q@m': true }, model: 'x' });
-    put(userFile(), { enabledPlugins: { 'p@m': true } });
-    const results = await clearPlaces(
-      'p@m',
-      [
-        { scope: 'local', repo, installed: false, enabled: false },
-        { scope: 'user', repo: null, installed: false, enabled: true },
-      ],
-      { exec, home },
-    );
-    expect(calls).toEqual([]);
-    expect(results.map((r) => r.error)).toEqual([undefined, undefined]);
-    expect(read(localFile())).toEqual({ enabledPlugins: { 'q@m': true }, model: 'x' });
-    expect(read(userFile())).toEqual({ enabledPlugins: {} });
-  });
-
-  it('an enabled-only entry in a settings file that links outside the repository is refused', async () => {
-    const outside = join(root, 'outside.json');
-    writeFileSync(outside, '{"enabledPlugins":{"p@m":true}}');
-    mkdirSync(join(repo, '.claude'), { recursive: true });
-    symlinkSync(outside, localFile());
-    const [result] = await clearPlaces('p@m', [{ scope: 'local', repo, installed: false, enabled: true }], { exec, home });
-    expect(result?.error).toBeInstanceOf(Error);
-    expect(readFileSync(outside, 'utf8')).toBe('{"enabledPlugins":{"p@m":true}}');
-  });
-});
-
-describe('chosenPlaces', () => {
-  it('keeps only places the host computed, with the host flags', () => {
-    const computed = [
-      { scope: 'user', repo: null, installed: true, enabled: null },
-      { scope: 'local', repo, installed: false, enabled: true },
-    ] as const;
-    const chosen = chosenPlaces(computed, [
-      { scope: 'local', repo },
-      { scope: 'project', repo: '/somewhere/else' },
-      { scope: 'user', repo: '/invented' },
-    ]);
-    expect(chosen).toEqual([{ scope: 'local', repo, installed: false, enabled: true }]);
-  });
-});
-
 describe('dialog repository', () => {
   it('refuses a dialog opened for another repository', () => {
     expect(sameDialogRepo('/a', '/a')).toBeUndefined();
@@ -440,57 +275,3 @@ describe('dialog repository', () => {
     expect(sameDialogRepo(null, '/b')).toBeInstanceOf(Error);
   });
 });
-
-describe('ClearablePlaces', () => {
-  const user = { scope: 'user', repo: null, installed: true, enabled: null } as const;
-
-  it('gives the checked places the host computed', () => {
-    const store = new ClearablePlaces();
-    store.set('u', [user]);
-    expect(store.take('u', [{ scope: 'user', repo: null }])).toEqual([user]);
-    // Taken once: a second clear needs a new list.
-    expect(store.take('u', [{ scope: 'user', repo: null }])).toBeInstanceOf(Error);
-  });
-
-  it('after a reload, a clear posted from the old list is refused', () => {
-    const store = new ClearablePlaces();
-    store.set('u', [user]);
-    store.reset();
-    const result = store.take('u', [{ scope: 'user', repo: null }]);
-    expect(result instanceof Error ? result.message : '').toBe('The list of places is out of date; open Clear again');
-  });
-
-  it('refuses when no checked place is one the host computed, and keeps the list', () => {
-    const store = new ClearablePlaces();
-    store.set('u', [user]);
-    const refused = store.take('u', [{ scope: 'local', repo: '/invented' }]);
-    expect(refused instanceof Error ? refused.message : '').toBe('Choose at least one place');
-    expect(store.take('u', [{ scope: 'user', repo: null }])).toEqual([user]);
-  });
-
-  it('a list fetched before a reset is dropped', async () => {
-    const store = new ClearablePlaces();
-    let finish: (found: { places: Place[]; notes: string[] }) => void = () => undefined;
-    const pending = store.fetch('u', () => new Promise((done) => { finish = done; }));
-    store.reset();
-    finish({ places: [user], notes: [] });
-    expect(await pending).toBeUndefined();
-    expect(store.take('u', [{ scope: 'user', repo: null }])).toBeInstanceOf(Error);
-  });
-
-  it('a list fetched with no reset is stored and returned', async () => {
-    const store = new ClearablePlaces();
-    const found = { places: [user], notes: ['n'] };
-    expect(await store.fetch('u', () => Promise.resolve(found))).toEqual(found);
-    expect(store.take('u', [{ scope: 'user', repo: null }])).toEqual([user]);
-  });
-});
-
-describe('clearAction', () => {
-  it('names the command and its folder, or the settings file', () => {
-    expect(clearAction('p@m', { scope: 'user', repo: null, installed: true, enabled: null }, home)).toBe(`claude plugin uninstall p@m --scope user (in ${home})`);
-    expect(clearAction('p@m', { scope: 'project', repo, installed: true, enabled: null }, home)).toBe(`claude plugin uninstall p@m --scope project (in ${repo})`);
-    expect(clearAction('p@m', { scope: 'local', repo, installed: false, enabled: true }, home)).toBe(`remove enabledPlugins.p@m from ${localFile()}`);
-  });
-});
-

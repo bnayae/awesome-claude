@@ -1,14 +1,39 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { isRecord, type JsonRecord } from '@herd/model';
+import { isExactRuleName } from './rule-name.js';
 import type { McpEntry, OwnItem, ScopeName, ScopeSettings } from './types.js';
 
-const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [] };
+const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [], widerSkillRules: [] };
 const AGENT_DENY = /^Agent\((.+)\)$/;
+const SKILL_DENY = /^Skill\((.+)\)$/;
+/** `Skill(<plugin>:*)`: a name with no colon, then `:*`. */
+const PLUGIN_WILDCARD = /^([^:]+):\*$/;
 const CLAUDE_AI_CONNECTOR = 'claude.ai ';
 
-export function settingsPath(home: string, repo: string, scope: ScopeName): string {
-  if (scope === 'user') return join(home, '.claude', 'settings.json');
+/** Where Claude Code keeps user-level files. `CLAUDE_CONFIG_DIR`, when set and not empty, moves the settings folder and `.claude.json`. */
+export interface UserPlaces {
+  /** The real home folder. Own skills and agents are read from `<home>/.claude`. */
+  readonly home: string;
+  /** The folder of `settings.json` and `projects/`. */
+  readonly configDir: string;
+  /** The `.claude.json` file. */
+  readonly claudeJson: string;
+}
+
+/**
+ * The user places for a home folder and the value of `CLAUDE_CONFIG_DIR`. An empty value counts as not set. All paths are resolved.
+ * When set, `.claude.json` moves into that folder, also when the folder is `<home>/.claude` itself.
+ */
+export function userPlaces(home: string, configDir: string | undefined): UserPlaces {
+  const root = resolve(home);
+  if (configDir === undefined || configDir === '') return { home: root, configDir: join(root, '.claude'), claudeJson: join(root, '.claude.json') };
+  const dir = resolve(configDir);
+  return { home: root, configDir: dir, claudeJson: join(dir, '.claude.json') };
+}
+
+export function settingsPath(user: UserPlaces, repo: string, scope: ScopeName): string {
+  if (scope === 'user') return join(user.configDir, 'settings.json');
   return join(repo, '.claude', scope === 'project' ? 'settings.json' : 'settings.local.json');
 }
 
@@ -44,6 +69,19 @@ function pick<T>(source: unknown, keep: (value: unknown) => value is T): Record<
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 const isString = (v: unknown): v is string => typeof v === 'string';
 
+/**
+ * True for a deny rule that blocks plugin skills beyond one exact name: `Skill`, `Skill(*)`, `Skill(<plugin>:*)` and
+ * `Skill(<skill>)` (a name with no colon). Claude Code (checked 2026-12-21) does not block a plugin skill with any other glob.
+ */
+function isWiderSkillRule(entry: string): boolean {
+  if (entry === 'Skill' || entry === 'Skill(*)') return true;
+  const inner = SKILL_DENY.exec(entry)?.[1];
+  if (inner === undefined) return false;
+  const plugin = PLUGIN_WILDCARD.exec(inner)?.[1];
+  if (plugin !== undefined) return isExactRuleName(plugin);
+  return !inner.includes(':') && isExactRuleName(inner);
+}
+
 function readOne(path: string): ScopeSettings {
   const json = readJsonObject(path);
   if (json === undefined) return EMPTY;
@@ -51,19 +89,25 @@ function readOne(path: string): ScopeSettings {
   const permissions = json['permissions'];
   const deny = isRecord(permissions) && Array.isArray(permissions['deny']) ? permissions['deny'] : [];
   const deniedAgents: string[] = [];
+  const deniedSkills: string[] = [];
+  const widerSkillRules: string[] = [];
   for (const entry of deny) {
-    const name = typeof entry === 'string' ? AGENT_DENY.exec(entry)?.[1] : undefined;
-    if (name !== undefined) deniedAgents.push(name);
+    if (typeof entry !== 'string') continue;
+    const agent = AGENT_DENY.exec(entry)?.[1];
+    if (agent !== undefined) deniedAgents.push(agent);
+    const skill = SKILL_DENY.exec(entry)?.[1];
+    if (skill !== undefined && isExactRuleName(skill)) deniedSkills.push(skill);
+    if (isWiderSkillRule(entry)) widerSkillRules.push(entry);
   }
-  return { enabledPlugins: pick(json['enabledPlugins'], isBool), skillOverrides: pick(json['skillOverrides'], isString), deniedAgents };
+  return { enabledPlugins: pick(json['enabledPlugins'], isBool), skillOverrides: pick(json['skillOverrides'], isString), deniedAgents, deniedSkills, widerSkillRules };
 }
 
 /** Reads the three settings files. Never throws. No repo gives null for project and local. */
-export function readScopeSettings(home: string, repo: string | null): Record<ScopeName, ScopeSettings | null> {
+export function readScopeSettings(user: UserPlaces, repo: string | null): Record<ScopeName, ScopeSettings | null> {
   return {
-    user: readOne(settingsPath(home, '', 'user')),
-    project: repo === null ? null : readOne(settingsPath(home, repo, 'project')),
-    local: repo === null ? null : readOne(settingsPath(home, repo, 'local')),
+    user: readOne(settingsPath(user, '', 'user')),
+    project: repo === null ? null : readOne(settingsPath(user, repo, 'project')),
+    local: repo === null ? null : readOne(settingsPath(user, repo, 'local')),
   };
 }
 
@@ -125,6 +169,7 @@ function roots(home: string, repo: string | null): [OwnItem['scope'], string][] 
   return repo === null ? [['user', join(home, '.claude')]] : [['user', join(home, '.claude')], ['project', join(repo, '.claude')]];
 }
 
+/** Own skills from `<home>/.claude/skills` and `<repo>/.claude/skills`. `CLAUDE_CONFIG_DIR` does not move them. */
 export function listOwnSkills(home: string, repo: string | null): OwnItem[] {
   const out: OwnItem[] = [];
   for (const [scope, base] of roots(home, repo)) {
@@ -136,6 +181,7 @@ export function listOwnSkills(home: string, repo: string | null): OwnItem[] {
   return out;
 }
 
+/** Own agents from `<home>/.claude/agents` and `<repo>/.claude/agents`. `CLAUDE_CONFIG_DIR` does not move them. */
 export function listOwnAgents(home: string, repo: string | null): OwnItem[] {
   const out: OwnItem[] = [];
   for (const [scope, base] of roots(home, repo)) {
@@ -152,8 +198,8 @@ function serverNames(source: unknown): string[] {
   return isRecord(source) ? Object.keys(source) : [];
 }
 
-function claudeJsonProject(home: string, repo: string | null): { user: JsonRecord | undefined; project: JsonRecord | undefined } {
-  const json = readJsonObject(join(home, '.claude.json'));
+function claudeJsonProject(places: UserPlaces, repo: string | null): { user: JsonRecord | undefined; project: JsonRecord | undefined } {
+  const json = readJsonObject(places.claudeJson);
   if (json === undefined || json instanceof Error) return { user: undefined, project: undefined };
   const projects = json['projects'];
   const entry = repo !== null && isRecord(projects) && Object.hasOwn(projects, repo) ? projects[repo] : undefined;
@@ -161,16 +207,16 @@ function claudeJsonProject(home: string, repo: string | null): { user: JsonRecor
 }
 
 /** Server names turned off for this repository: own names as written, plugin servers as `plugin:<plugin>:<server>`. */
-export function disabledMcp(home: string, repo: string | null): readonly string[] {
-  const list = claudeJsonProject(home, repo).project?.['disabledMcpServers'];
+export function disabledMcp(user: UserPlaces, repo: string | null): readonly string[] {
+  const list = claudeJsonProject(user, repo).project?.['disabledMcpServers'];
   if (!Array.isArray(list)) return [];
   return list.filter(isString).filter((n) => !n.startsWith(CLAUDE_AI_CONNECTOR));
 }
 
-/** Own MCP servers: user and local from ~/.claude.json, project from <repo>/.mcp.json. */
-export function listOwnMcp(home: string, repo: string | null): McpEntry[] {
-  const { user, project } = claudeJsonProject(home, repo);
-  const off = new Set(disabledMcp(home, repo));
+/** Own MCP servers: user and local from `.claude.json` (see `UserPlaces`), project from <repo>/.mcp.json. */
+export function listOwnMcp(places: UserPlaces, repo: string | null): McpEntry[] {
+  const { user, project } = claudeJsonProject(places, repo);
+  const off = new Set(disabledMcp(places, repo));
   const out: McpEntry[] = serverNames(user?.['mcpServers']).map((name) => ({ name, scope: 'user', disabled: off.has(name) }));
   for (const name of serverNames(project?.['mcpServers'])) out.push({ name, scope: 'local', disabled: off.has(name) });
   if (repo !== null) {

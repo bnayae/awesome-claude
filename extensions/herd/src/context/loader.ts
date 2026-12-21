@@ -13,6 +13,7 @@ import {
   type InstalledPlugin,
   type PluginDetails,
   type ScopeName,
+  type UserPlaces,
 } from '@herd/claude-cli';
 import { buildUnits, type Merge, type Sources, type Unit } from '@herd/context-model';
 
@@ -44,7 +45,8 @@ export interface LoadResult {
 
 export interface LoadDeps {
   readonly exec: Exec;
-  readonly home: string;
+  /** The real home folder and where Claude Code keeps user settings and `.claude.json` (`CLAUDE_CONFIG_DIR`). */
+  readonly user: UserPlaces;
   readonly repo: string | null;
   readonly cache: DetailsCache;
   readonly now: () => number;
@@ -143,11 +145,11 @@ export function applyCliEnabled(units: readonly Unit[], installed: readonly Inst
  */
 export async function load(deps: LoadDeps): Promise<LoadResult> {
   const notes: string[] = [];
-  const cwd = deps.repo ?? deps.home;
+  const cwd = deps.repo ?? deps.user.home;
   const [installedOrError, avail] = await Promise.all([listPlugins(deps.exec, cwd), available(deps, notes)]);
   const installed = installedOrError instanceof Error ? [] : installedOrError.filter((row) => rowAppliesTo(row, deps.repo));
   if (installedOrError instanceof Error) notes.push(`Installed plugins: ${message(installedOrError)}`);
-  const scopes = readScopeSettings(deps.home, deps.repo);
+  const scopes = readScopeSettings(deps.user, deps.repo);
   for (const scope of ['user', 'project', 'local'] as const) {
     const error = scopes[scope]?.error;
     if (error !== undefined) notes.push(`${SCOPE_LABEL[scope]}: ${error}`);
@@ -167,10 +169,10 @@ export async function load(deps: LoadDeps): Promise<LoadResult> {
     available: avail.list,
     details,
     scopes,
-    ownSkills: listOwnSkills(deps.home, deps.repo),
-    ownAgents: listOwnAgents(deps.home, deps.repo),
-    ownMcp: listOwnMcp(deps.home, deps.repo),
-    disabledMcp: disabledMcp(deps.home, deps.repo),
+    ownSkills: listOwnSkills(deps.user.home, deps.repo),
+    ownAgents: listOwnAgents(deps.user.home, deps.repo),
+    ownMcp: listOwnMcp(deps.user, deps.repo),
+    disabledMcp: disabledMcp(deps.user, deps.repo),
     favorites: deps.favorites,
   };
   const result = (): LoadResult => ({ units: applyCliEnabled(buildUnits({ ...base, details }, MERGE), installed), notes: [...notes], refreshedAt: avail.at });

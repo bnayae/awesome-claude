@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { accessSync, closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { isRecord, type JsonRecord } from '@herd/model';
+import { isExactRuleName } from './rule-name.js';
 
 const toError = (e: unknown): Error => (e instanceof Error ? e : new Error(String(e)));
 const isMissing = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'ENOENT';
@@ -171,9 +172,8 @@ export function setSkillOverride(file: string, name: string, value: 'on' | 'off'
   });
 }
 
-/** Adds or removes `Agent(<name>)` in `permissions.deny`. Keeps the other entries and the other `permissions` keys. */
-export function setDeniedAgent(file: string, name: string, denied: boolean, root: string | null): Error | undefined {
-  const entry = `Agent(${name})`;
+/** Adds or removes one exact rule in `permissions.deny`. Keeps the other entries and the other `permissions` keys. */
+function setDenyRule(file: string, entry: string, denied: boolean, root: string | null): Error | undefined {
   return edit(file, root, (json) => {
     const permissions = own(json, 'permissions');
     if (permissions !== undefined && !isRecord(permissions)) return new Error('permissions is not an object');
@@ -184,4 +184,15 @@ export function setDeniedAgent(file: string, name: string, denied: boolean, root
     const next = denied ? [...list, entry] : list.filter((e) => e !== entry);
     return withKey(json, 'permissions', withKey(permissions ?? {}, 'deny', next));
   });
+}
+
+/** Adds or removes `Agent(<name>)` in `permissions.deny`. */
+export function setDeniedAgent(file: string, name: string, denied: boolean, root: string | null): Error | undefined {
+  return setDenyRule(file, `Agent(${name})`, denied, root);
+}
+
+/** Adds or removes `Skill(<name>)` in `permissions.deny`. `name` is `<plugin>:<skill>` for a plugin skill. */
+export function setDeniedSkill(file: string, name: string, denied: boolean, root: string | null): Error | undefined {
+  if (!isExactRuleName(name)) return new Error(`Cannot write a rule for "${name}": the name holds a character a rule cannot hold.`);
+  return setDenyRule(file, `Skill(${name})`, denied, root);
 }

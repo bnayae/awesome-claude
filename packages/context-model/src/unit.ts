@@ -1,3 +1,4 @@
+import { isExactRuleName } from '@herd/claude-cli/rule-name';
 import type { AvailablePlugin, InstalledPlugin, McpEntry, OwnItem, PluginDetails, ScopeName, ScopeSettings } from '@herd/claude-cli';
 
 export type Kind = 'plugin' | 'skill' | 'mcp' | 'agent';
@@ -16,6 +17,16 @@ export interface Unit {
   readonly effective: boolean | null;
   readonly switchable: 'yes' | 'plugin-only' | 'read-only';
   readonly readOnlyReason?: string;
+  /**
+   * Set only on a skill part of a plugin: one key per scope whose settings are in view. `off` means the scope
+   * holds a `Skill(<plugin>:<skill>)` deny rule. It does not change `segments`, `effective` or `switchable`.
+   */
+  readonly block?: Partial<Record<ScopeName, 'off' | 'unset'>>;
+  /**
+   * Set only on a skill part of a plugin that a wider deny rule blocks (see `widerRuleFor`): the rule text per scope.
+   * `block` is `off` at each of these scopes. Herd never writes or removes such a rule.
+   */
+  readonly blockedBy?: Partial<Record<ScopeName, string>>;
   readonly cost?: number;
   /** A plugin whose `claude plugin details` failed: its cost and parts are unknown. */
   readonly detailsError?: boolean;
@@ -78,6 +89,8 @@ interface Draft {
   readonly segments: Partial<Record<ScopeName, Seg>>;
   readonly switchable: Unit['switchable'];
   readonly readOnlyReason?: string;
+  readonly block?: Partial<Record<ScopeName, 'off' | 'unset'>>;
+  readonly blockedBy?: Partial<Record<ScopeName, string>>;
   readonly cost?: number;
   readonly detailsError?: boolean;
   readonly hooks?: readonly string[];
@@ -105,6 +118,34 @@ function segmentsFrom(scopes: Sources['scopes'], pick: (settings: ScopeSettings)
     if (settings !== null) out[scope] = pick(settings);
   }
   return out;
+}
+
+/**
+ * The first of `rules` that blocks the plugin skill `<plugin>:<skill>`: `Skill`, `Skill(*)`, `Skill(<plugin>:*)` or
+ * `Skill(<skill>)`. Checked with Claude Code: `Skill(<plugin>)` and a partial glob such as `Skill(<plugin>:wiz*)` do not block it.
+ */
+export function widerRuleFor(rules: readonly string[], plugin: string, skill: string): string | undefined {
+  const hits = new Set(['Skill', 'Skill(*)', `Skill(${plugin}:*)`, `Skill(${skill})`]);
+  return rules.find((rule) => hits.has(rule));
+}
+
+interface SkillBlock {
+  readonly block: Partial<Record<ScopeName, 'off' | 'unset'>>;
+  readonly blockedBy?: Partial<Record<ScopeName, string>>;
+}
+
+/** Per scope in view: `off` when the exact rule or a wider rule blocks the skill. A wider rule is named in `blockedBy`. */
+function blockFrom(scopes: Sources['scopes'], plugin: string, skill: string): SkillBlock {
+  const block: Partial<Record<ScopeName, 'off' | 'unset'>> = {};
+  const blockedBy: Partial<Record<ScopeName, string>> = {};
+  for (const scope of SCOPES) {
+    const settings = scopes[scope];
+    if (settings === null) continue;
+    const wider = widerRuleFor(settings.widerSkillRules, plugin, skill);
+    if (wider !== undefined) blockedBy[scope] = wider;
+    block[scope] = wider !== undefined || settings.deniedSkills.includes(`${plugin}:${skill}`) ? 'off' : 'unset';
+  }
+  return Object.keys(blockedBy).length === 0 ? { block } : { block, blockedBy };
 }
 
 function pluginSeg(settings: ScopeSettings, id: string): Seg {
@@ -187,7 +228,7 @@ function pluginUnits(sources: Sources, merge: Merge): Unit[] {
       out.push(
         unit(
           {
-            id: `${kind}:${name}/${partName}`,
+            id: `${kind}:${id}/${partName}`,
             kind,
             name: partName,
             plugin: name,
@@ -196,6 +237,7 @@ function pluginUnits(sources: Sources, merge: Merge): Unit[] {
             segments: mcp ? mcpSegments : segments,
             switchable: mcp ? 'read-only' : 'plugin-only',
             ...(mcp ? { readOnlyReason: MCP_REASON } : {}),
+            ...(kind === 'skill' && isExactRuleName(`${name}:${partName}`) ? blockFrom(sources.scopes, name, partName) : {}),
             ...(partCostValue === undefined ? {} : { cost: partCostValue }),
             ...(mcp ? { effective: mcpEffective(effectiveState(segments, merge), mcpSegments.project) } : {}),
           },

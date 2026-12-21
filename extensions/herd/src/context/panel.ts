@@ -1,13 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { basename, join } from 'node:path';
-import type { Exec, ScopeName } from '@herd/claude-cli';
-import type { Usage } from '@herd/context-model';
-import { parseFromWebview, type FromWebview, type PlaceRef, type ToWebview } from '@herd/webview-context';
+import { userPlaces, type Exec, type ScopeName, type UserPlaces } from '@herd/claude-cli';
+import { type Target, type Usage } from '@herd/context-model';
+import { parseFromWebview, type FromWebview, type ToWebview } from '@herd/webview-context';
 import * as vscode from 'vscode';
-import { addPlugin, clearAction, ClearablePlaces, clearPlaces, movePlugin, places, pluginTarget, resultLines, sameDialogRepo, toggle, WriteTracker } from './actions.js';
+import { addPlugin, pluginTarget, sameDialogRepo, scopeErrors, setSegment, WriteTracker } from './actions.js';
+import { dataMessage, noteText, projectsFolderText, userFileText, type DataMessage } from './data-message.js';
 import { load } from './loader.js';
 import { chooseRepo, herdRepos } from './repos.js';
 import type { CatalogStore } from './store.js';
+import { applyUndo, RowRecords, undoMapFor, undoPlan } from './undo.js';
 import { importSince, importTranscripts, readUsage } from './usage.js';
 
 export const CATALOG_VIEW_TYPE = 'herd.context';
@@ -19,9 +21,11 @@ export interface PanelDeps {
   readonly home: string;
   readonly env: NodeJS.ProcessEnv;
   readonly now: () => number;
+  /** One line to the "Herd Context" output channel. */
+  readonly log: (line: string) => void;
 }
 
-export type DataMessage = Extract<ToWebview, { type: 'data' }>;
+export type { DataMessage };
 
 /** The workspace folder of the active editor, or null when there is none. */
 function editorFolder(): string | null {
@@ -63,12 +67,12 @@ export class CatalogPanel implements vscode.Disposable {
   private latest: DataMessage | undefined;
   private lastRepo: string | null = null;
   private disposed = false;
-  /** Writes in flight and the newest write per unit. A second click on a busy unit is ignored. */
+  /** Writes in flight. A second change to a busy unit is ignored. */
   private readonly writes = new WriteTracker();
-  /** The places this host computed per unit for the open Clear lists. A clear may only pick from these. */
-  private readonly clearable = new ClearablePlaces();
   /** Failed plugin details for this session, by `id@version`. Refresh clears it. */
   private readonly failedDetails = new Map<string, Error>();
+  /** Each row's scope values before its first change in this panel, for Undo. Refresh and a change of repository keep it. */
+  private readonly records = new RowRecords();
 
   /** The newest data message, for tests. */
   get lastData(): DataMessage | undefined {
@@ -90,7 +94,7 @@ export class CatalogPanel implements vscode.Disposable {
       }),
       this.panel.webview.onDidReceiveMessage((json: unknown) => {
         const message = parseFromWebview(json);
-        if (message !== null) void this.onMessage(message);
+        if (message !== null) void this.handle(message);
       }),
       vscode.window.onDidChangeActiveTextEditor((editor) => {
         // No editor (a webview or the output got focus): keep the last repository.
@@ -108,25 +112,23 @@ export class CatalogPanel implements vscode.Disposable {
   /** Reads everything again. `force` also re-reads the available-plugin list. */
   async reload(force: boolean): Promise<void> {
     const generation = ++this.generation;
-    // A Clear list from before this reload is out of date.
-    this.clearable.reset();
     const repo = this.repoNow();
     this.lastRepo = repo;
     const { store, now } = this.deps;
     const current = (): boolean => generation === this.generation;
-    const publish = (result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }): void => {
-      if (current()) this.sendData(result, repo);
+    const publish = (result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }, keepUndo?: DataMessage['undo']): void => {
+      if (current()) this.sendData(result, repo, keepUndo);
     };
     void herdRepos(this.deps.env).then((roots) => {
       if (!current()) return;
       this.herd = roots;
-      if (this.latest !== undefined) this.sendData(this.latest, repo);
+      if (this.latest !== undefined) this.sendData(this.latest, repo, this.latest.undo);
     });
     void this.refreshUsage(current, repo);
     try {
       const result = await load({
         exec: this.deps.exec,
-        home: this.deps.home,
+        user: this.user(),
         repo,
         cache: store.detailsCache(),
         failedDetails: this.failedDetails,
@@ -134,11 +136,14 @@ export class CatalogPanel implements vscode.Disposable {
         now,
         favorites: store.favorites(),
         forceRefresh: force,
-        onProgress: publish,
+        onProgress: (progress) => { publish(progress); },
       });
+      // The memento holds the new value at once, and sendData re-reads store.favorites() on every send,
+      // so this publish already shows the moved favorites.
+      store.migrateFavorites(result.units.map((u) => u.id));
       publish(result);
     } catch (error) {
-      publish({ units: this.latest?.units ?? [], notes: [`Catalog: ${error instanceof Error ? error.message : String(error)}`], refreshedAt: now() });
+      publish({ units: this.latest?.units ?? [], notes: [`Catalog: ${error instanceof Error ? error.message : String(error)}`], refreshedAt: now() }, this.latest?.undo ?? {});
     }
   }
 
@@ -147,7 +152,7 @@ export class CatalogPanel implements vscode.Disposable {
     const usage = await readUsage(this.deps.env, this.deps.store, this.deps.now());
     if (!current() || this.disposed) return;
     this.usage = usage;
-    if (this.latest !== undefined) this.sendData(this.latest, repo);
+    if (this.latest !== undefined) this.sendData(this.latest, repo, this.latest.undo);
   }
 
   /** Asks first. Then reads the session files once, stores the counts and shows them. */
@@ -155,14 +160,15 @@ export class CatalogPanel implements vscode.Disposable {
     if (this.importing) return;
     this.importing = true;
     try {
+      const user = this.user();
       const picked = await vscode.window.showWarningMessage(
-        'Read your Claude session files under ~/.claude/projects once to count past skill, agent and MCP use? The files stay on this machine.',
+        `Read your Claude session files under ${projectsFolderText(user)} once to count past skill, agent and MCP use? The files stay on this machine.`,
         { modal: true },
         'Import',
       );
       if (picked !== 'Import') return;
       const now = this.deps.now();
-      const counts = await importTranscripts(join(this.deps.home, '.claude', 'projects'), importSince(now));
+      const counts = await importTranscripts(join(user.configDir, 'projects'), importSince(now));
       this.deps.store.setUsageImport({ counts, importedAt: now });
       if (this.disposed) return;
       await this.reload(false);
@@ -176,14 +182,18 @@ export class CatalogPanel implements vscode.Disposable {
     return [...new Set([...folders, ...this.deps.store.repos(), ...this.herd, ...(repo === null ? [] : [repo])])];
   }
 
-  /** Favorites are read from the store on every send, so one toggled while details load is kept. */
-  private sendData(result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }, repo: string | null): void {
-    const favorites = this.deps.store.favorites();
-    const units = result.units.map((u) => (u.favorite === favorites.includes(u.id) ? u : { ...u, favorite: favorites.includes(u.id) }));
-    const imported = this.usage?.partial === true ? this.deps.store.usageImport() : undefined;
-    const kept = result.notes.filter((n) => !n.startsWith('Usage: partial'));
-    const notes = imported === undefined ? kept : [...kept, `Usage: partial, imported ${new Date(imported.importedAt).toLocaleDateString()}`];
-    this.send({ type: 'data', units, usage: this.usage, repos: this.repoList(repo), repo, notes, refreshedAt: result.refreshedAt });
+  /** `keepUndo`: pass the previous undo map for any data that is not freshly loaded (see `undoMapFor`). Favorites are read from the store on every send, so one toggled while details load is kept. */
+  private sendData(result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }, repo: string | null, keepUndo?: DataMessage['undo']): void {
+    const importedAt = this.usage?.partial === true ? this.deps.store.usageImport()?.importedAt : undefined;
+    const user = this.user();
+    const errors = scopeErrors(user, repo);
+    const userFile = userFileText(user);
+    this.send(dataMessage({ ...result, favorites: this.deps.store.favorites(), usage: this.usage, repos: this.repoList(repo), repo, importedAt, scopeErrors: errors, undo: undoMapFor(this.records, result.units, repo, errors, keepUndo, userFile), userFile }));
+  }
+
+  /** Where Claude Code keeps user files: the home folder, and `CLAUDE_CONFIG_DIR` from the environment the panel was given. */
+  private user(): UserPlaces {
+    return userPlaces(this.deps.home, this.deps.env['CLAUDE_CONFIG_DIR']);
   }
 
   private send(message: ToWebview): void {
@@ -191,7 +201,8 @@ export class CatalogPanel implements vscode.Disposable {
     if (this.ready || message.type === 'ui') void this.panel.webview.postMessage(message);
   }
 
-  private async onMessage(message: FromWebview): Promise<void> {
+  /** Handles one message from the webview. Public so tests can send one. */
+  async handle(message: FromWebview): Promise<void> {
     const { store } = this.deps;
     switch (message.type) {
       case 'ready':
@@ -228,23 +239,20 @@ export class CatalogPanel implements vscode.Disposable {
       case 'refresh':
         await this.reload(true);
         return;
-      case 'toggle':
-        await this.toggle(message.unitId, message.scope);
+      case 'set':
+        await this.set(message.unitId, message.scope, message.target, message.repo);
+        return;
+      case 'undo':
+        await this.undo(message.unitId, message.repo);
         return;
       case 'add':
         await this.add(message.unitId, message.scope, message.repo);
         return;
-      case 'move':
-        await this.move(message.unitId, message.from, message.to, message.repo);
-        return;
-      case 'places':
-        await this.findPlaces(message.unitId);
-        return;
-      case 'clear':
-        await this.clear(message.unitId, message.places);
-        return;
       case 'import-usage':
         await this.importUsage();
+        return;
+      case 'dropped':
+        this.deps.log(`webview dropped a ${message.messageType} message`);
         return;
     }
   }
@@ -252,7 +260,6 @@ export class CatalogPanel implements vscode.Disposable {
   /** Posts busy for the unit while `work` runs. Returns the write number with the result. */
   private async whileBusy<T>(unitId: string, work: () => Promise<T>): Promise<{ result: T; write: number }> {
     const write = this.writes.begin(unitId);
-    this.clearable.reset();
     this.send({ type: 'busy', unitId, busy: true });
     try {
       return { result: await work(), write };
@@ -261,42 +268,102 @@ export class CatalogPanel implements vscode.Disposable {
     }
   }
 
-  /** Flips one scope, reloads, and shows a toast with Undo. A failure shows the error and reloads. */
-  private async toggle(unitId: string, scope: ScopeName): Promise<void> {
+  /** Shows the result of a click on the row itself. */
+  private note(unitId: string, kind: 'ok' | 'error', text: string): void {
+    this.send({ type: 'note', unitId, kind, text });
+  }
+
+  /** Sets one scope to a value and reloads, both while the row shows "saving…". The result shows on the row. */
+  private async set(unitId: string, scope: ScopeName, target: Target, pickRepo: string | null): Promise<void> {
+    const tag = `set ${unitId} ${scope} ${target}:`;
+    this.deps.log(`${tag} received`);
     const data = this.latest;
     const unit = data?.units.find((u) => u.id === unitId);
-    if (data === undefined || unit === undefined || this.writes.isBusy(unitId)) return;
+    if (data === undefined || unit === undefined) {
+      this.deps.log(`${tag} refused: no data or no such row`);
+      this.note(unitId, 'error', 'This row is out of date. Refresh and try again.');
+      return;
+    }
+    const stale = sameDialogRepo(pickRepo, data.repo);
+    if (stale !== undefined) {
+      this.deps.log(`${tag} refused: ${stale.message}`);
+      this.note(unitId, 'error', stale.message);
+      return;
+    }
+    if (this.writes.isBusy(unitId)) {
+      this.deps.log(`${tag} refused: row is busy`);
+      this.note(unitId, 'error', 'Wait for the current change to finish');
+      return;
+    }
     const repo = data.repo;
-    const { result, write } = await this.whileBusy(unitId, () => toggle(unit, scope, { exec: this.deps.exec, home: this.deps.home, repo }));
-    if (!this.disposed) await this.reload(false);
+    const { result } = await this.whileBusy(unitId, async () => {
+      const written = setSegment(unit, scope, target, { exec: this.deps.exec, user: this.user(), repo });
+      if (!(written instanceof Error)) this.records.remember(unit, scope, repo);
+      this.deps.log(written instanceof Error ? `${tag} refused: ${written.message.split('\n')[0] ?? ''}` : `${tag} wrote`);
+      if (!this.disposed) await this.reload(false);
+      return written;
+    });
+    const after = this.latest?.units.find((u) => u.id === unitId);
+    this.deps.log(`${tag} reloaded: before ${JSON.stringify(unit.segments)} after ${JSON.stringify(after?.segments)}`);
     if (result instanceof Error) {
+      this.note(unitId, 'error', result.message);
       void vscode.window.showErrorMessage(result.message);
       return;
     }
-    const where = scope === 'user' || repo === null ? 'all repositories' : basename(repo);
-    // Not awaited: the toast resolves only when it closes.
-    void vscode.window.showInformationMessage(`Turned ${result.on ? 'on' : 'off'} in ${scope} · ${where}`, 'Undo').then(async (picked) => {
-      if (picked !== 'Undo') return;
-      if (this.writes.isBusy(unitId)) {
-        void vscode.window.showInformationMessage('Wait for the current change to finish');
-        return;
-      }
-      if (!this.writes.isLatest(unitId, write)) {
-        void vscode.window.showInformationMessage('This change was replaced by a newer one');
-        return;
-      }
-      const { result: undone } = await this.whileBusy(unitId, result.undo);
-      if (undone instanceof Error) void vscode.window.showErrorMessage(undone.message);
-      if (!this.disposed) await this.reload(false);
-    });
+    this.note(unitId, 'ok', noteText(unit, scope, target));
   }
 
-  /** The unit and its plugin id, when Add, Move or Clear may change it now. Shows the refusal otherwise. */
-  private target(unitId: string, needsInstalled: boolean, dialogRepo?: string | null): { unit: DataMessage['units'][number]; id: string; repo: string | null } | undefined {
+  /** Puts every changed scope of a row back to its value before the first change, then reloads, all while the row shows "saving…". */
+  private async undo(unitId: string, dialogRepo: string | null): Promise<void> {
+    const tag = `undo ${unitId}:`;
+    this.deps.log(`${tag} received`);
+    const data = this.latest;
+    const unit = data?.units.find((u) => u.id === unitId);
+    if (data === undefined || unit === undefined) {
+      this.deps.log(`${tag} refused: no data or no such row`);
+      this.note(unitId, 'error', 'This row is out of date. Refresh and try again.');
+      return;
+    }
+    const stale = sameDialogRepo(dialogRepo, data.repo);
+    if (stale !== undefined) {
+      this.deps.log(`${tag} refused: ${stale.message}`);
+      this.note(unitId, 'error', stale.message);
+      return;
+    }
+    if (this.writes.isBusy(unitId)) {
+      this.deps.log(`${tag} refused: row is busy`);
+      this.note(unitId, 'error', 'Wait for the current change to finish');
+      return;
+    }
+    const repo = data.repo;
+    // The plan comes from the host's own record and the same snapshot setSegment gets, never from the message.
+    // Planning drops no record: only a fresh load does (see undoMapFor), so old data here cannot lose one.
+    const plan = undoPlan(this.records, unit, repo, data.scopeErrors, data.userFile);
+    if (plan.length === 0) {
+      this.deps.log(`${tag} nothing to restore`);
+      this.note(unitId, 'error', 'Nothing to restore for this row.');
+      return;
+    }
+    const { result } = await this.whileBusy(unitId, async () => {
+      const applied = applyUndo(plan, (scope, target) => {
+        const written = setSegment(unit, scope, target, { exec: this.deps.exec, user: this.user(), repo });
+        this.deps.log(written instanceof Error ? `${tag} ${scope} refused: ${written.message.split('\n')[0] ?? ''}` : `${tag} wrote ${scope} ${target}`);
+        return written;
+      });
+      if (!this.disposed) await this.reload(false);
+      return applied;
+    });
+    for (const f of result.failed) this.deps.log(`${tag} not restored ${f.scope}: ${f.message.split('\n')[0] ?? ''}`);
+    this.note(unitId, result.note.kind, result.note.text);
+    if (result.note.kind === 'error') void vscode.window.showErrorMessage(result.note.text);
+  }
+
+  /** The unit and its plugin id, when Add may change it now. Shows the refusal otherwise. */
+  private target(unitId: string, dialogRepo: string | null): { unit: DataMessage['units'][number]; id: string; repo: string | null } | undefined {
     const data = this.latest;
     const unit = data?.units.find((u) => u.id === unitId);
     if (data === undefined || unit === undefined || this.writes.isBusy(unitId)) return undefined;
-    const id = dialogRepo === undefined ? pluginTarget(unit, needsInstalled) : (sameDialogRepo(dialogRepo, data.repo) ?? pluginTarget(unit, needsInstalled));
+    const id = sameDialogRepo(dialogRepo, data.repo) ?? pluginTarget(unit);
     if (id instanceof Error) {
       void vscode.window.showErrorMessage(id.message);
       return undefined;
@@ -310,56 +377,18 @@ export class CatalogPanel implements vscode.Disposable {
 
   /** Installs a plugin that is not installed yet, at the scope the confirm showed. */
   private async add(unitId: string, scope: ScopeName, dialogRepo: string | null): Promise<void> {
-    const t = this.target(unitId, false, dialogRepo);
+    const t = this.target(unitId, dialogRepo);
     if (t === undefined) return;
     if (t.unit.installed) {
-      void vscode.window.showErrorMessage(`${t.unit.name} is already installed. Use Move to change its scope.`);
+      void vscode.window.showErrorMessage(`${t.unit.name} is already installed.`);
       return;
     }
-    const { result } = await this.whileBusy(unitId, () => addPlugin(t.id, scope, { exec: this.deps.exec, home: this.deps.home, repo: t.repo }));
+    const { result } = await this.whileBusy(unitId, () => addPlugin(t.id, scope, { exec: this.deps.exec, user: this.user(), repo: t.repo }));
+    // Only an install that worked changes where the plugin lives. Forget before the reload, so it shows no Undo.
+    if (!(result instanceof Error)) this.records.forget(t.unit);
     if (!this.disposed) await this.reload(false);
     if (result instanceof Error) void vscode.window.showErrorMessage(`Could not install ${t.unit.name}: ${result.message}`);
     else void vscode.window.showInformationMessage(`Installed ${t.unit.name} in ${scope} · ${this.where(scope, t.repo)}`);
-  }
-
-  /** Installs at `to`, then uninstalls at `from`, in the chosen repository. */
-  private async move(unitId: string, from: ScopeName, to: ScopeName, dialogRepo: string | null): Promise<void> {
-    const t = this.target(unitId, true, dialogRepo);
-    if (t === undefined) return;
-    const { result } = await this.whileBusy(unitId, () => movePlugin(t.id, from, to, { exec: this.deps.exec, home: this.deps.home, repo: t.repo }));
-    if (!this.disposed) await this.reload(false);
-    if (result instanceof Error) void vscode.window.showErrorMessage(`Move ${t.unit.name}: ${result.message}`);
-    else void vscode.window.showInformationMessage(`Moved ${t.unit.name} from ${from} to ${to} · ${this.where(to, t.repo)}`);
-  }
-
-  /** Answers the webview with every place the plugin is in, across known repositories, with what Clear runs there. */
-  private async findPlaces(unitId: string): Promise<void> {
-    const t = this.target(unitId, true);
-    if (t === undefined) {
-      this.send({ type: 'places', unitId, places: [], notes: ['Clear is not available for this item now'] });
-      return;
-    }
-    const found = await this.clearable.fetch(unitId, () => places(t.id, { exec: this.deps.exec, home: this.deps.home, repos: this.repoList(this.lastRepo) }));
-    // Dropped after a reset: the data message that came with it closes the list in the webview.
-    if (found === undefined || this.disposed) return;
-    this.send({ type: 'places', unitId, places: found.places.map((p) => ({ ...p, action: clearAction(t.id, p, this.deps.home) })), notes: found.notes });
-  }
-
-  /** Clears the checked places. Only places this host computed count; anything else the webview sends is dropped. */
-  private async clear(unitId: string, picked: readonly PlaceRef[]): Promise<void> {
-    const t = this.target(unitId, true);
-    if (t === undefined) return;
-    const chosen = this.clearable.take(unitId, picked);
-    if (chosen instanceof Error) {
-      void vscode.window.showErrorMessage(chosen.message);
-      return;
-    }
-    const { result } = await this.whileBusy(unitId, () => clearPlaces(t.id, chosen, { exec: this.deps.exec, home: this.deps.home }));
-    if (!this.disposed) await this.reload(false);
-    const lines = resultLines(result);
-    // On failure a modal keeps one line per place; a toast would join them.
-    if (result.some((r) => r.error !== undefined)) void vscode.window.showErrorMessage(`Clear ${t.unit.name}: some places failed`, { modal: true, detail: lines.join('\n') });
-    else void vscode.window.showInformationMessage(`Cleared ${t.unit.name}: ${lines.join(' · ')}`);
   }
 
   private html(root: vscode.Uri): string {

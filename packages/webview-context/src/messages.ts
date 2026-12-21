@@ -1,4 +1,4 @@
-import type { Kind, ScopeName, Seg, SortId, Unit, Usage } from '@herd/context-model';
+import type { Kind, ScopeName, Seg, SortId, Target, Unit, Usage } from '@herd/context-model';
 import { bool, isRecord, num, str } from '@herd/model';
 
 /** The host stores these choices (per machine) and sends them back on open. */
@@ -11,24 +11,13 @@ export interface CatalogUi {
 
 export const DEFAULT_UI: CatalogUi = { line: '', sort: null, favoritesOpen: true, expanded: null };
 
-/** Where a plugin is installed or named in `enabledPlugins`: one scope, in one repository (null for user scope). */
-export interface Place {
+/** One scope that Undo will put back. `from` is the value now, `to` the recorded value. */
+export interface UndoChange {
   readonly scope: ScopeName;
-  readonly repo: string | null;
-  readonly installed: boolean;
-  /** The `enabledPlugins` value in that scope's settings file; null when the file does not name the plugin. */
-  readonly enabled: boolean | null;
-}
-
-/** A place in the Clear list, with the exact command or settings edit the host will run there. */
-export interface ClearPlace extends Place {
-  readonly action: string;
-}
-
-/** The webview names a place by scope and repository only. The host looks it up in the places it computed. */
-export interface PlaceRef {
-  readonly scope: ScopeName;
-  readonly repo: string | null;
+  readonly from: Target;
+  readonly to: Target;
+  /** Set when the scope cannot be written now. Undo skips it. */
+  readonly cannot?: string;
 }
 
 export type ToWebview =
@@ -40,30 +29,41 @@ export type ToWebview =
       readonly repo: string | null;
       readonly notes: readonly string[];
       readonly refreshedAt: number;
+      /** Why a scope's settings file cannot be changed. Only scopes in view with a problem appear. */
+      readonly scopeErrors: Partial<Record<ScopeName, string>>;
+      /** Unit id to the scopes Undo would restore. Rows with no change are absent. */
+      readonly undo: Readonly<Record<string, readonly UndoChange[]>>;
+      /** The user settings file as text to show: `~/.claude/settings.json`, or the real file when `CLAUDE_CONFIG_DIR` moves it. */
+      readonly userFile: string;
     }
   | { readonly type: 'ui'; readonly ui: CatalogUi }
   | { readonly type: 'busy'; readonly unitId: string; readonly busy: boolean }
-  | { readonly type: 'places'; readonly unitId: string; readonly places: readonly ClearPlace[]; readonly notes: readonly string[] };
+  /** The result of a click, shown on the row. */
+  | { readonly type: 'note'; readonly unitId: string; readonly kind: 'ok' | 'error'; readonly text: string };
 
 export type FromWebview =
   | { readonly type: 'ready' }
   | { readonly type: 'ui'; readonly ui: CatalogUi }
-  | { readonly type: 'toggle'; readonly unitId: string; readonly scope: ScopeName }
+  /** `repo`: the repository shown when the pick was made. The host refuses it when that is no longer the current one. */
+  | { readonly type: 'set'; readonly unitId: string; readonly scope: ScopeName; readonly target: Target; readonly repo: string | null }
   | { readonly type: 'favorite'; readonly unitId: string }
   /** `repo`: the repository the confirm was opened for. The host refuses it when that is no longer the current one. */
   | { readonly type: 'add'; readonly unitId: string; readonly scope: ScopeName; readonly repo: string | null }
-  | { readonly type: 'move'; readonly unitId: string; readonly from: ScopeName; readonly to: ScopeName; readonly repo: string | null }
-  | { readonly type: 'places'; readonly unitId: string }
-  | { readonly type: 'clear'; readonly unitId: string; readonly places: readonly PlaceRef[] }
   | { readonly type: 'repo'; readonly repo: string | null }
   | { readonly type: 'add-repo' }
   | { readonly type: 'refresh' }
-  | { readonly type: 'import-usage' };
+  | { readonly type: 'import-usage' }
+  /** `repo`: the repository the confirm was opened for. The host refuses it when that is no longer the current one. */
+  | { readonly type: 'undo'; readonly unitId: string; readonly repo: string | null }
+  /** The webview could not parse a message of this type. The host logs it. */
+  | { readonly type: 'dropped'; readonly messageType: string };
 
 const KINDS: readonly Kind[] = ['plugin', 'skill', 'mcp', 'agent'];
 const SEGS: readonly Seg[] = ['on', 'off', 'unset', 'locked'];
 const SCOPES: readonly ScopeName[] = ['user', 'project', 'local'];
+const TARGETS: readonly Target[] = ['on', 'off', 'unset'];
 const SORTS: readonly SortId[] = ['best', 'az', 'popularity', 'most-used', 'cost', 'least-used', 'recent'];
+const NOTE_KINDS: readonly ('ok' | 'error')[] = ['ok', 'error'];
 const SWITCHABLE: readonly Unit['switchable'][] = ['yes', 'plugin-only', 'read-only'];
 
 function pick<T extends string>(all: readonly T[], value: string | undefined): T | undefined {
@@ -86,6 +86,29 @@ function parseSegments(value: unknown): Partial<Record<ScopeName, Seg>> | null {
   return out;
 }
 
+function parseBlock(value: unknown): Partial<Record<ScopeName, 'off' | 'unset'>> | null {
+  if (!isRecord(value)) return null;
+  const out: Partial<Record<ScopeName, 'off' | 'unset'>> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    const scope = pick(SCOPES, key);
+    if (scope === undefined || (raw !== 'off' && raw !== 'unset')) return null;
+    out[scope] = raw;
+  }
+  return out;
+}
+
+/** One text per scope, such as `blockedBy` or `scopeErrors`. */
+function parseScopeTexts(value: unknown): Partial<Record<ScopeName, string>> | null {
+  if (!isRecord(value)) return null;
+  const out: Partial<Record<ScopeName, string>> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    const scope = pick(SCOPES, key);
+    if (scope === undefined || typeof raw !== 'string') return null;
+    out[scope] = raw;
+  }
+  return out;
+}
+
 function parseUnit(value: unknown): Unit | null {
   if (!isRecord(value)) return null;
   const id = str(value, 'id');
@@ -104,6 +127,10 @@ function parseUnit(value: unknown): Unit | null {
   const plugin = str(value, 'plugin');
   const marketplace = str(value, 'marketplace');
   const readOnlyReason = str(value, 'readOnlyReason');
+  const block = value['block'] === undefined ? undefined : parseBlock(value['block']);
+  if (block === null) return null;
+  const blockedBy = value['blockedBy'] === undefined ? undefined : parseScopeTexts(value['blockedBy']);
+  if (blockedBy === null) return null;
   const cost = num(value, 'cost');
   const detailsError = bool(value, 'detailsError');
   const hooks = value['hooks'] === undefined ? undefined : strings(value['hooks']);
@@ -124,12 +151,46 @@ function parseUnit(value: unknown): Unit | null {
     ...(plugin === undefined ? {} : { plugin }),
     ...(marketplace === undefined ? {} : { marketplace }),
     ...(readOnlyReason === undefined ? {} : { readOnlyReason }),
+    ...(block === undefined ? {} : { block }),
+    ...(blockedBy === undefined ? {} : { blockedBy }),
     ...(cost === undefined ? {} : { cost }),
     ...(detailsError === undefined ? {} : { detailsError }),
     ...(hooks === undefined ? {} : { hooks }),
     ...(installCount === undefined ? {} : { installCount }),
     ...(addedAt === undefined ? {} : { addedAt }),
   };
+}
+
+function parseScopeErrors(value: unknown): Partial<Record<ScopeName, string>> | null {
+  return value === undefined ? {} : parseScopeTexts(value);
+}
+
+function parseUndoChange(value: unknown): UndoChange | null {
+  if (!isRecord(value)) return null;
+  const scope = pick(SCOPES, str(value, 'scope'));
+  const from = pick(TARGETS, str(value, 'from'));
+  const to = pick(TARGETS, str(value, 'to'));
+  const cannot = value['cannot'];
+  if (scope === undefined || from === undefined || to === undefined) return null;
+  if (cannot !== undefined && typeof cannot !== 'string') return null;
+  return { scope, from, to, ...(cannot === undefined ? {} : { cannot }) };
+}
+
+function parseUndo(value: unknown): Record<string, readonly UndoChange[]> | null {
+  if (value === undefined) return {};
+  if (!isRecord(value)) return null;
+  const out: Record<string, readonly UndoChange[]> = {};
+  for (const [unitId, raw] of Object.entries(value)) {
+    if (!Array.isArray(raw)) return null;
+    const changes: UndoChange[] = [];
+    for (const item of raw) {
+      const change = parseUndoChange(item);
+      if (change === null) return null;
+      changes.push(change);
+    }
+    out[unitId] = changes;
+  }
+  return out;
 }
 
 function parseUsage(value: unknown): Usage | null | undefined {
@@ -159,35 +220,6 @@ function parseUi(value: unknown): CatalogUi | null {
   return { line, sort, favoritesOpen, expanded: rawExpanded };
 }
 
-function parsePlaceRef(value: unknown): PlaceRef | null {
-  if (!isRecord(value)) return null;
-  const scope = pick(SCOPES, str(value, 'scope'));
-  const repo = repoOf(value);
-  return scope === undefined || repo === undefined ? null : { scope, repo };
-}
-
-function parseClearPlace(value: unknown): ClearPlace | null {
-  const ref = parsePlaceRef(value);
-  if (ref === null || !isRecord(value)) return null;
-  const installed = bool(value, 'installed');
-  const action = str(value, 'action');
-  const enabled = value['enabled'];
-  if (installed === undefined || action === undefined || (enabled !== null && typeof enabled !== 'boolean')) return null;
-  return { ...ref, installed, enabled, action };
-}
-
-/** Every item parsed, or null when any item is malformed. */
-function every<T>(value: unknown, parse: (item: unknown) => T | null): T[] | null {
-  if (!Array.isArray(value)) return null;
-  const out: T[] = [];
-  for (const item of value) {
-    const parsed = parse(item);
-    if (parsed === null) return null;
-    out.push(parsed);
-  }
-  return out;
-}
-
 function repoOf(json: Record<string, unknown>): string | null | undefined {
   const repo = json['repo'];
   if (repo === null) return null;
@@ -205,14 +237,17 @@ export function parseToWebview(json: unknown): ToWebview | null {
       const notes = strings(json['notes']);
       const repo = repoOf(json);
       const refreshedAt = num(json, 'refreshedAt');
-      if (!Array.isArray(rawUnits) || usage === undefined || repos === null || notes === null || repo === undefined || refreshedAt === undefined) return null;
+      const scopeErrors = parseScopeErrors(json['scopeErrors']);
+      const undo = parseUndo(json['undo']);
+      const userFile = str(json, 'userFile');
+      if (userFile === undefined || scopeErrors === null || undo === null || !Array.isArray(rawUnits) || usage === undefined || repos === null || notes === null || repo === undefined || refreshedAt === undefined) return null;
       const units: Unit[] = [];
       for (const raw of rawUnits) {
         const unit = parseUnit(raw);
         if (unit === null) return null;
         units.push(unit);
       }
-      return { type: 'data', units, usage, repos, repo, notes, refreshedAt };
+      return { type: 'data', units, usage, repos, repo, notes, refreshedAt, scopeErrors, undo, userFile };
     }
     case 'ui': {
       const ui = parseUi(json['ui']);
@@ -223,11 +258,11 @@ export function parseToWebview(json: unknown): ToWebview | null {
       const busy = bool(json, 'busy');
       return unitId === undefined || busy === undefined ? null : { type: 'busy', unitId, busy };
     }
-    case 'places': {
+    case 'note': {
       const unitId = str(json, 'unitId');
-      const places = every(json['places'], parseClearPlace);
-      const notes = strings(json['notes']);
-      return unitId === undefined || places === null || notes === null ? null : { type: 'places', unitId, places, notes };
+      const kind = pick(NOTE_KINDS, str(json, 'kind'));
+      const text = str(json, 'text');
+      return unitId === undefined || kind === undefined || text === undefined ? null : { type: 'note', unitId, kind, text };
     }
     default:
       return null;
@@ -247,33 +282,31 @@ export function parseFromWebview(json: unknown): FromWebview | null {
       return { type: 'refresh' };
     case 'import-usage':
       return { type: 'import-usage' };
+    case 'dropped': {
+      const messageType = str(json, 'messageType');
+      return messageType === undefined ? null : { type: 'dropped', messageType };
+    }
     case 'ui': {
       const ui = parseUi(json['ui']);
       return ui === null ? null : { type: 'ui', ui };
     }
-    case 'toggle': {
+    case 'set': {
       const scope = pick(SCOPES, str(json, 'scope'));
-      return unitId === undefined || scope === undefined ? null : { type: 'toggle', unitId, scope };
+      const target = pick(TARGETS, str(json, 'target'));
+      const repo = repoOf(json);
+      return unitId === undefined || scope === undefined || target === undefined || repo === undefined ? null : { type: 'set', unitId, scope, target, repo };
     }
     case 'add': {
       const scope = pick(SCOPES, str(json, 'scope'));
       const repo = repoOf(json);
       return unitId === undefined || scope === undefined || repo === undefined ? null : { type: 'add', unitId, scope, repo };
     }
-    case 'move': {
-      const from = pick(SCOPES, str(json, 'from'));
-      const to = pick(SCOPES, str(json, 'to'));
+    case 'undo': {
       const repo = repoOf(json);
-      return unitId === undefined || from === undefined || to === undefined || repo === undefined ? null : { type: 'move', unitId, from, to, repo };
+      return unitId === undefined || repo === undefined ? null : { type: 'undo', unitId, repo };
     }
     case 'favorite':
       return unitId === undefined ? null : { type: 'favorite', unitId };
-    case 'places':
-      return unitId === undefined ? null : { type: 'places', unitId };
-    case 'clear': {
-      const places = every(json['places'], parsePlaceRef);
-      return unitId === undefined || places === null ? null : { type: 'clear', unitId, places };
-    }
     case 'repo': {
       const repo = repoOf(json);
       return repo === undefined ? null : { type: 'repo', repo };

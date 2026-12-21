@@ -18,5 +18,6 @@ export default defineConfig({
   files: 'out/test/**/*.test.js',
   version: '1.148.0',
   launchArgs: ['--disable-extensions', `--user-data-dir=${userDataDir}`],
-  env: { HERD_HOME: herdHome, HERD_CLAUDE: 'false', HERD_IDLE_STOP_MS: '5000', HERD_CONTEXT_HOME: contextHome },
+  // CLAUDE_CONFIG_DIR points at the test home, so a value set on this machine cannot move User scope out of it.
+  env: { HERD_HOME: herdHome, HERD_CLAUDE: 'false', HERD_IDLE_STOP_MS: '5000', HERD_CONTEXT_HOME: contextHome, CLAUDE_CONFIG_DIR: join(contextHome, '.claude') },
 });

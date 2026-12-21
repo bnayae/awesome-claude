@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, EMPTY_HERD, formatClock, type Agent, type ChromeInfo, type HerdState, type MinuteDetail, type SessionTask, type Timeline } from '@herd/model';
+import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, EMPTY_HERD, formatClock, GLYPH, type Agent, type ChromeInfo, type HerdState, type MinuteDetail, type SessionTask, type Timeline } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { AgentView, motion } from './app.js';
 import type { HostMessage, ViewMessage } from './messages.js';
@@ -76,6 +76,33 @@ describe('needs-you strip', () => {
     expect(sent).toContainEqual({ type: 'answer', requestId: 'p1', behavior: 'allow' });
     await show({ type: 'permission-cancel', requestId: 'p1' });
     expect(qa('.strip [data-act=allow]')).toHaveLength(0);
+  });
+
+  test('Monitor opens the session monitor in the external browser; Open chat stays', async () => {
+    await show(stateMsg(herd([agent('a1', { sessionId: 's1', question: 'Which font?', waitingSince: NOW - 35_000 })])));
+    expect(text('.strip [data-act=open-monitor]')).toBe('Monitor ↗');
+    expect(q('.strip [data-act=open-monitor]')?.getAttribute('title')).toBe('Monitor in browser');
+    click('.strip [data-act=open-monitor]');
+    expect(sent.filter((m) => m.type === 'open-monitor')).toStrictEqual([{ type: 'open-monitor', agentId: 'a1' }]);
+    expect(qa('.strip [data-act=open-chat]')).toHaveLength(1);
+  });
+
+  test('a waiting session row carries the hand on its state icon; a row that does not wait has none', async () => {
+    await show(stateMsg(herd([waiting, agent('r')])));
+    expect(text('.rib[data-id="w"] .ico .wm')).toBe(GLYPH.waitMark);
+    expect(text('.rib[data-id="w"] .ico .g')).toBe(AGENT_STATE_GLYPH['needs-you']);
+    // The tooltip is as before: it already says the session waits ('the state icon says the token label and its explanation').
+    expect(q('.rib[data-id="w"] .ico')?.getAttribute('title')).toBe(`${AGENT_STATE_LABEL['needs-you']}: ${AGENT_STATE_HINT['needs-you']}`);
+    expect(qa('.rib[data-id="r"] .ico .wm')).toHaveLength(0);
+    expect(qa('.strip .ico .wm')).toHaveLength(1);
+    expect(STYLES).toContain('.ico > .wm');
+  });
+
+  test('an ended session that still holds its question carries no hand', async () => {
+    // Ending a session keeps `question` in memory (the model's `end`); the row then shows as idle, shipped or failed.
+    await show(stateMsg(herd([], { history: [agent('e', { endedAt: NOW - 5_000, question: 'Allow?' })], pids: { e: 4242 } })));
+    expect(qa('.rib[data-id="e"] .ico')).toHaveLength(1);
+    expect(qa('.rib[data-id="e"] .ico .wm')).toHaveLength(0);
   });
 });
 

@@ -44,13 +44,43 @@ button:disabled { cursor:default; }
 .sp { flex:1; }
 .metric { color:#e2b86f; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; min-width:92px; text-align:right; }
 .cost { color:var(--dim); font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; min-width:60px; text-align:right; }
-.st { display:inline-flex; border:1px solid var(--line); border-radius:4px; overflow:hidden; flex:none; font-size:10px; }
-.st button { background:none; border:none; border-left:1px solid var(--line); padding:0 6px; color:var(--dim); }
-.st button:first-child { border-left:0; }
-.st button.on { background:var(--blue); color:#fff; }
-.st button.off { background:var(--redbg); color:var(--red); }
-.st button.locked { opacity:.5; }
-.st button:disabled { opacity:.45; }
+.rownote { font-size:11px; white-space:nowrap; color:var(--dim); }
+.rownote.error { color:var(--red); white-space:normal; }
+.saving { font-size:11px; white-space:nowrap; color:var(--dim); }
+.st { display:inline-flex; border:1px solid var(--line); border-radius:4px; flex:none; font-size:10px; }
+/* 14px here plus the 8px gap of .l1 makes the owner's 22px between the scope buttons and Undo. */
+.undo { display:inline-flex; align-items:center; gap:4px; flex:none; margin-left:14px; padding:0; border:none; background:none; color:var(--dim); font-size:11px; white-space:nowrap; }
+.undo svg { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.undo:hover, .undo:focus-visible { color:var(--amber); text-decoration:underline; }
+.undo:focus-visible { outline:1px solid var(--focus); outline-offset:2px; }
+.seg { position:relative; display:inline-flex; }
+.seg > button { background:none; border:none; padding:0 7px; color:var(--dim); font:inherit; }
+.st .seg + .seg > button { border-left:1px solid var(--line); }
+.st .seg:first-child > button { border-radius:3px 0 0 3px; }
+.st .seg:last-child > button { border-radius:0 3px 3px 0; }
+.st .seg:only-child > button { border-radius:3px; }
+.seg > button.on { background:var(--blue); color:#fff; }
+.seg > button.off { background:var(--redbg); color:var(--red); }
+.seg > button.locked { opacity:.5; }
+.seg > button.dis { opacity:.45; }
+.smenu { position:absolute; right:0; top:100%; margin-top:2px; min-width:150px; background: var(--vscode-editorWidget-background, #252526); border:1px solid var(--line); border-radius:6px; box-shadow:0 8px 24px #000a; z-index:5; font-size:12px; padding:2px 0; }
+.detail .smenu { right:auto; left:0; }
+.mi { display:flex; gap:8px; align-items:center; padding:4px 10px; cursor:pointer; white-space:nowrap; }
+.mi:hover, .mi:focus { background: var(--vscode-list-activeSelectionBackground, #04395e); }
+.mi[aria-disabled="true"] { opacity:.5; cursor:default; }
+.mi .ic { width:12px; text-align:center; }
+.mi .lb { flex:1; }
+.mi .tag { font-size:9.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); border:1px solid var(--line); border-radius:8px; padding:0 5px; }
+.info { position:relative; color:var(--dim); cursor:help; }
+.info:hover, .info:focus { color:var(--hi); }
+.info:hover::after, .info:focus::after { content:attr(data-tip); position:absolute; right:calc(100% + 8px); top:50%; transform:translateY(-50%); width:max-content; max-width:260px; white-space:normal; text-align:left; background: var(--vscode-editorHoverWidget-background, #1f1f1f); color: var(--vscode-editorHoverWidget-foreground, #ddd); border:1px solid var(--line); border-radius:4px; padding:5px 8px; font-size:11px; line-height:1.4; box-shadow:0 4px 12px #000a; z-index:20; pointer-events:none; }
+.detail .info:hover::after, .detail .info:focus::after { right:auto; left:calc(100% + 8px); }
+.sline { display:flex; gap:10px; align-items:center; margin:3px 0; }
+.sline .seg > button { border:1px solid var(--line); border-radius:4px; padding:1px 8px; font-size:11px; }
+.sline .file { color:var(--dim); font-family:var(--mono); font-size:11px; }
+.tag-blocked { margin-left:6px; font-size:9.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--red); background:var(--redbg); border-radius:8px; padding:0 5px; white-space:nowrap; }
+.plink { color:var(--dim); font-size:10.5px; white-space:nowrap; cursor:pointer; text-decoration:underline; margin-right:8px; }
+.plink:hover, .plink:focus { color:var(--hi); }
 .only { display:inline-flex; gap:6px; align-items:center; color:var(--dim); font-size:10.5px; white-space:nowrap; }
 .sw { width:26px; height:14px; border-radius:7px; background:#444; position:relative; flex:none; display:inline-block; }
 .sw::after { content:""; position:absolute; top:2px; left:2px; width:10px; height:10px; border-radius:50%; background:#bbb; }
@@ -63,8 +93,6 @@ button:disabled { cursor:default; }
 .detail { padding:6px 10px 10px 36px; font-size:12px; border-top:1px dashed var(--line); background:var(--panel); }
 .detail h5 { margin:8px 0 2px; font-size:10.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); font-weight:500; }
 .detail .desc { color:var(--hi); }
-.scopes { border-collapse:collapse; font-size:11px; }
-.scopes td { padding:1px 12px 1px 0; color:var(--dim); }
 .parts { margin:0; padding:0; list-style:none; font-size:11px; }
 .parts li { display:flex; gap:8px; }
 .parts .pc { margin-left:auto; color:var(--dim); }
@@ -74,8 +102,7 @@ button:disabled { cursor:default; }
 .confirm .choices button { text-align:left; background:none; border:1px solid transparent; border-radius:4px; padding:2px 6px; }
 .confirm .choices button.sel { border-color:var(--focus); }
 .confirm .choices button:disabled { opacity:.45; }
-.confirm .places { display:flex; flex-direction:column; gap:2px; margin:6px 0; }
-.confirm .place { display:flex; gap:6px; align-items:center; }
+.confirm .change { margin:3px 0; font-family:var(--mono); font-size:11px; }
 .cmd { font-family:var(--mono); font-size:11px; background: var(--vscode-textCodeBlock-background, #1b1b1b); border-radius:4px; padding:4px 6px; word-break:break-all; margin:4px 0; }
 .head { display:flex; gap:8px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line); font-size:11px; color:var(--dim); flex-wrap:wrap; }
 .head select { background:var(--input); color:var(--hi); border:1px solid var(--line); border-radius:4px; font:inherit; font-size:11px; }
