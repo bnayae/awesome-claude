@@ -204,7 +204,8 @@ The two buttons, their confirm dialogs, their messages and their host code are r
 - The row's state: off when its plugin is off, as today. "Blocked" when the plugin is on and any scope blocks the skill. On otherwise. A blocked skill still counts in the context cost. My call.
 - The item is named "Blocked", never "Off". Its tooltip: "Claude cannot run this skill. It stays listed and still costs context."
 - The rule holds no marketplace. Two installed copies of one plugin name share it, so a block on one row shows on both.
-- Tested at project scope only. The builder checks Local in a scratch repository and User in a scratch config folder before shipping them. A scope that fails the check is shown disabled with that reason.
+- Checked at User, Project and Local scope (see Evidence). All three scopes offer "Blocked".
+- When `CLAUDE_CONFIG_DIR` points to a folder other than `~/.claude`, Herd refuses User scope with the reason. Herd reads and writes `~/.claude/settings.json` only. Added after the final review.
 
 ### 10. Unique ids (built)
 
