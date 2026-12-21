@@ -205,7 +205,16 @@ The two buttons, their confirm dialogs, their messages and their host code are r
 - The item is named "Blocked", never "Off". Its tooltip: "Claude cannot run this skill. It stays listed and still costs context."
 - The rule holds no marketplace. Two installed copies of one plugin name share it, so a block on one row shows on both.
 - Checked at User, Project and Local scope (see Evidence). All three scopes offer "Blocked".
-- When `CLAUDE_CONFIG_DIR` points to a folder other than `~/.claude`, Herd refuses User scope with the reason. Herd reads and writes `~/.claude/settings.json` only. Added after the final review.
+
+### 11. `CLAUDE_CONFIG_DIR`
+
+Added after the final review. The owner chose full support on 2026-12-21.
+
+- When `CLAUDE_CONFIG_DIR` is set and not empty, Herd's User scope reads and writes `<that folder>/settings.json`. An empty value counts as not set.
+- Herd then reads user MCP servers and per-repository state from `<that folder>/.claude.json`, and transcripts from `<that folder>/projects`. Checked with Claude Code 2.1.353 in scratch folders: the file moves also when the variable names `~/.claude` itself.
+- Own skills and agents are still read from `~/.claude`. The Claude Code docs do not say that they move. My call.
+- The panel shows the real user settings file wherever it names it: the expanded row, the tooltips, the Add choice and the Undo confirm.
+- The variable is read once, where the extension builds the panel. Tests pass it in.
 
 ### 10. Unique ids (built)
 
