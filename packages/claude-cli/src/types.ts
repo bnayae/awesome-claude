@@ -46,6 +46,12 @@ export interface ScopeSettings {
   readonly deniedAgents: readonly string[];
   /** Names from `Skill(<name>)` deny rules with no wildcard, such as `mattpocock-skills:wizard`. */
   readonly deniedSkills: readonly string[];
+  /**
+   * Deny rules that block plugin skills beyond one exact name, as written: `Skill`, `Skill(*)`, `Skill(<plugin>:*)` and
+   * `Skill(<skill>)`. `Skill(<skill>)` is also in `deniedSkills`; that list only matches a plugin skill by its full
+   * `<plugin>:<skill>` name, so the rule never counts twice.
+   */
+  readonly widerSkillRules: readonly string[];
   readonly error?: string;
 }
 

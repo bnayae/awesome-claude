@@ -5,7 +5,7 @@ import { parseToWebview } from '@herd/webview-context';
 import { describe, expect, test } from 'vitest';
 import { dataMessage, noteText, projectsFolderText, userFileText, type DataInput } from './data-message.js';
 
-const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [] };
+const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [], widerSkillRules: [] };
 const DETAILS: PluginDetails = {
   name: 'superpowers',
   version: '1.0.0',

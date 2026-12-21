@@ -35,9 +35,9 @@ describe('readScopeSettings', () => {
     put(join(repo, '.claude/settings.json'), JSON.stringify({ skillOverrides: { pr: 'off', x: 3 } }));
     put(join(repo, '.claude/settings.local.json'), JSON.stringify({ enabledPlugins: { 'a@m': false, 'b@m': 'yes' }, permissions: { deny: ['Agent(reviewer)', 'Bash(rm)', 7] } }));
     const s = readScopeSettings(user(), repo);
-    expect(s.user).toEqual({ enabledPlugins: { 'a@m': true }, skillOverrides: {}, deniedAgents: [], deniedSkills: [] });
-    expect(s.project).toEqual({ enabledPlugins: {}, skillOverrides: { pr: 'off' }, deniedAgents: [], deniedSkills: [] });
-    expect(s.local).toEqual({ enabledPlugins: { 'a@m': false }, skillOverrides: {}, deniedAgents: ['reviewer'], deniedSkills: [] });
+    expect(s.user).toEqual({ enabledPlugins: { 'a@m': true }, skillOverrides: {}, deniedAgents: [], deniedSkills: [], widerSkillRules: [] });
+    expect(s.project).toEqual({ enabledPlugins: {}, skillOverrides: { pr: 'off' }, deniedAgents: [], deniedSkills: [], widerSkillRules: [] });
+    expect(s.local).toEqual({ enabledPlugins: { 'a@m': false }, skillOverrides: {}, deniedAgents: ['reviewer'], deniedSkills: [], widerSkillRules: [] });
   });
 
   it('reads only exact Skill deny rules into deniedSkills', () => {
@@ -47,8 +47,16 @@ describe('readScopeSettings', () => {
     expect(s.project?.deniedAgents).toEqual(['x']);
   });
 
+  it('reads the wider Skill deny rules as written, and no partial glob', () => {
+    const deny = ['Skill(mp:*)', 'Skill(wizard)', 'Skill(*)', 'Skill', 'Skill(mp:wiz*)', 'Skill(wiz*)', 'Skill(mp:wizard)', 'Skill(*:*)', 'Skill()', 'Agent(x)'];
+    put(join(repo, '.claude/settings.local.json'), JSON.stringify({ permissions: { deny } }));
+    const s = readScopeSettings(user(), repo);
+    expect(s.local?.widerSkillRules).toEqual(['Skill(mp:*)', 'Skill(wizard)', 'Skill(*)', 'Skill']);
+    expect(s.local?.deniedSkills).toEqual(['wizard', 'mp:wizard']);
+  });
+
   it('gives empty settings for a missing file', () => {
-    expect(readScopeSettings(user(), repo).user).toEqual({ enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [] });
+    expect(readScopeSettings(user(), repo).user).toEqual({ enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [], widerSkillRules: [] });
   });
 
   it('bad JSON gives error and keeps other scopes', () => {
@@ -234,7 +242,7 @@ describe('CLAUDE_CONFIG_DIR set to another folder', () => {
     put(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'a@m': true } }));
     put(join(home, '.claude/settings.json'), '{ nope');
     const s = readScopeSettings(moved, repo);
-    expect(s.user).toEqual({ enabledPlugins: { 'a@m': true }, skillOverrides: {}, deniedAgents: [], deniedSkills: [] });
+    expect(s.user).toEqual({ enabledPlugins: { 'a@m': true }, skillOverrides: {}, deniedAgents: [], deniedSkills: [], widerSkillRules: [] });
   });
 
   it('listOwnMcp and disabledMcp read <configDir>/.claude.json, not <home>/.claude.json', () => {

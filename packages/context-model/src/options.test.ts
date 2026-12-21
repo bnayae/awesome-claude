@@ -122,6 +122,19 @@ describe('a plugin skill with block', () => {
     expect(describeOption(u, 'project', unset, ctx).does).toBe('Removes the block from .claude/settings.json.');
     expect(describeOption(u, 'project', on, ctx)).toEqual({ does: 'Would force wizard on for this repository, for everyone.', why: 'A plugin skill turns on with its plugin. Here it can only be blocked.' });
   });
+  it('a scope blocked by a wider rule refuses every item with the rule and the file', () => {
+    const u = unitOf({ id: 'skill:mp@m/wizard', kind: 'skill', name: 'wizard', plugin: 'mp', marketplace: 'm', switchable: 'plugin-only', block: { user: 'off', project: 'unset', local: 'off' }, blockedBy: { user: 'Skill', local: 'Skill(mp:*)' } });
+    expect(items(u, 'local')).toEqual([['on', false, 'wider-rule'], ['off', true, 'wider-rule'], ['unset', false, 'wider-rule']]);
+    for (const option of scopeOptions(u, 'local', ctx)) {
+      expect(describeOption(u, 'local', option, ctx).why).toBe('Blocked by the rule Skill(mp:*) in .claude/settings.local.json. Herd does not change that rule.');
+    }
+    const moved: OptionContext = { ...ctx, userFile: '~/cfg/settings.json' };
+    const [, off] = scopeOptions(u, 'user', moved);
+    expect(describeOption(u, 'user', off, moved).why).toBe('Blocked by the rule Skill in ~/cfg/settings.json. Herd does not change that rule.');
+    expect(describeOption(u, 'user', off, ctx).why).toBe('Blocked by the rule Skill in ~/.claude/settings.json. Herd does not change that rule.');
+    expect(refusals(u, 'project')).toEqual(['skill-on', undefined, undefined]);
+    expect(refusals(u, 'local', { ...ctx, busy: true })).toEqual(['saving', 'saving', 'saving']);
+  });
   it('offers Blocked at User scope for a plugin skill, with no refusal from a scope guard', () => {
     const u = part({ user: 'unset', project: 'unset' });
     expect(refusals(u, 'user')).toEqual(['skill-on', undefined, undefined]);

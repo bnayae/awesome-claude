@@ -8,6 +8,7 @@
 - Context: "Undo row" restores every scope of a row to its state when the panel opened, after a confirm.
 - Context: block one plugin skill per scope with a `Skill(<plugin>:<skill>)` deny rule. It works at User, Project and Local scope.
 - Context: Herd honours `CLAUDE_CONFIG_DIR` for User scope. It reads and writes `<folder>/settings.json`, and reads `<folder>/.claude.json` and `<folder>/projects`.
+- Context: a plugin skill blocked by a wider `Skill` rule shows as Blocked, read-only, with the rule named.
 - Removed: Move and Clear from other places.
 - Removed: the success toast and its Undo.
 - Part ids now hold the marketplace. A favorite on a plugin part moves to the new id when exactly one part matches.

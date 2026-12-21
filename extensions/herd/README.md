@@ -125,7 +125,7 @@ To uninstall a plugin, run `claude plugin uninstall <id>` yourself. Herd does no
 |---|---|
 | MCP servers | Their on/off lives in `~/.claude.json`, which has no documented writer. The state is shown, not changed. |
 | Agents, MCP servers and hooks of a plugin | Claude Code switches them only with their plugin. The row says "only with its plugin". |
-| Skills of a plugin | They have the same scope buttons. The second item is **Blocked** (`⊘`), not Off. It writes `Skill(<plugin>:<skill>)` to `permissions.deny`. Claude cannot run a blocked skill. It stays listed and still costs context. A block covers every installed copy of that plugin name. Herd checked it with Claude Code 2.1.351 at User, Project and Local scope. A skill or plugin name with `*`, a space or a parenthesis gets no block control. |
+| Skills of a plugin | They have the same scope buttons. The second item is **Blocked** (`⊘`), not Off. It writes `Skill(<plugin>:<skill>)` to `permissions.deny`. Claude cannot run a blocked skill. It stays listed and still costs context. A block covers every installed copy of that plugin name. Herd checked it with Claude Code 2.1.351 at User, Project and Local scope. A skill or plugin name with `*`, a space or a parenthesis gets no block control. A wider rule such as `Skill(<plugin>:*)`, `Skill(<skill>)`, `Skill(*)` or `Skill` also shows as Blocked, read-only. |
 | Managed and synced plugins | Set by your organization or by sync. The buttons show, with the reason. |
 | A scope that holds `name-only` or `user-invocable-only` for a skill | Herd writes only `on` or `off`, and never overwrites these values. |
 

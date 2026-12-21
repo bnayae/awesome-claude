@@ -4,9 +4,11 @@ import { isRecord, type JsonRecord } from '@herd/model';
 import { isExactRuleName } from './rule-name.js';
 import type { McpEntry, OwnItem, ScopeName, ScopeSettings } from './types.js';
 
-const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [] };
+const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [], widerSkillRules: [] };
 const AGENT_DENY = /^Agent\((.+)\)$/;
 const SKILL_DENY = /^Skill\((.+)\)$/;
+/** `Skill(<plugin>:*)`: a name with no colon, then `:*`. */
+const PLUGIN_WILDCARD = /^([^:]+):\*$/;
 const CLAUDE_AI_CONNECTOR = 'claude.ai ';
 
 /** Where Claude Code keeps user-level files. `CLAUDE_CONFIG_DIR`, when set and not empty, moves the settings folder and `.claude.json`. */
@@ -67,6 +69,19 @@ function pick<T>(source: unknown, keep: (value: unknown) => value is T): Record<
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 const isString = (v: unknown): v is string => typeof v === 'string';
 
+/**
+ * True for a deny rule that blocks plugin skills beyond one exact name: `Skill`, `Skill(*)`, `Skill(<plugin>:*)` and
+ * `Skill(<skill>)` (a name with no colon). Claude Code (checked 2026-12-21) does not block a plugin skill with any other glob.
+ */
+function isWiderSkillRule(entry: string): boolean {
+  if (entry === 'Skill' || entry === 'Skill(*)') return true;
+  const inner = SKILL_DENY.exec(entry)?.[1];
+  if (inner === undefined) return false;
+  const plugin = PLUGIN_WILDCARD.exec(inner)?.[1];
+  if (plugin !== undefined) return isExactRuleName(plugin);
+  return !inner.includes(':') && isExactRuleName(inner);
+}
+
 function readOne(path: string): ScopeSettings {
   const json = readJsonObject(path);
   if (json === undefined) return EMPTY;
@@ -75,14 +90,16 @@ function readOne(path: string): ScopeSettings {
   const deny = isRecord(permissions) && Array.isArray(permissions['deny']) ? permissions['deny'] : [];
   const deniedAgents: string[] = [];
   const deniedSkills: string[] = [];
+  const widerSkillRules: string[] = [];
   for (const entry of deny) {
     if (typeof entry !== 'string') continue;
     const agent = AGENT_DENY.exec(entry)?.[1];
     if (agent !== undefined) deniedAgents.push(agent);
     const skill = SKILL_DENY.exec(entry)?.[1];
     if (skill !== undefined && isExactRuleName(skill)) deniedSkills.push(skill);
+    if (isWiderSkillRule(entry)) widerSkillRules.push(entry);
   }
-  return { enabledPlugins: pick(json['enabledPlugins'], isBool), skillOverrides: pick(json['skillOverrides'], isString), deniedAgents, deniedSkills };
+  return { enabledPlugins: pick(json['enabledPlugins'], isBool), skillOverrides: pick(json['skillOverrides'], isString), deniedAgents, deniedSkills, widerSkillRules };
 }
 
 /** Reads the three settings files. Never throws. No repo gives null for project and local. */

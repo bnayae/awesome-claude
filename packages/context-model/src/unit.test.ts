@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AvailablePlugin, InstalledPlugin, PluginDetails, ScopeName, ScopeSettings } from '@herd/claude-cli';
 import { buildUnits, effectiveState, usageKeyFor, type Seg, type Sources, type Unit } from './unit.js';
 
-const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [] };
+const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [], widerSkillRules: [] };
 
 function row(over: Partial<InstalledPlugin> = {}): InstalledPlugin {
   return { id: 'superpowers@claude-plugins-official', version: '1.0.0', scope: 'user', enabled: true, installedAt: '2026-01-01T00:00:00Z', lastUpdated: '2026-01-02T00:00:00Z', mcpServers: [], ...over };
@@ -128,6 +128,34 @@ describe('buildUnits', () => {
     const units = buildUnits(sources({ installed: [row()], details: { [id]: DETAILS }, ownSkills: [{ name: 'pr', description: '', scope: 'user', path: '/p' }], scopes: { user: EMPTY, project: null, local: null } }), 'per-entry');
     expect(find(units, 'skill:superpowers@claude-plugins-official/writing-plans').block).toEqual({ user: 'unset' });
     expect(find(units, 'skill:own/user/pr').block).toBeUndefined();
+  });
+
+  it('a wider Skill rule blocks the plugin skill at its scope and names the rule', () => {
+    const id = 'mp@m';
+    const details: PluginDetails = { ...DETAILS, name: 'mp', skills: ['wizard'], agents: [], parts: {} };
+    const skillId = 'skill:mp@m/wizard';
+    const at = (rule: string): Unit =>
+      find(buildUnits(sources({ installed: [row({ id })], details: { [id]: details }, scopes: { user: { ...EMPTY, enabledPlugins: { [id]: true } }, project: EMPTY, local: { ...EMPTY, widerSkillRules: [rule] } } }), 'per-entry'), skillId);
+    for (const rule of ['Skill(mp:*)', 'Skill(wizard)', 'Skill(*)', 'Skill']) {
+      const u = at(rule);
+      expect(u.blockedBy, rule).toEqual({ local: rule });
+      expect(u.block, rule).toEqual({ user: 'unset', project: 'unset', local: 'off' });
+      expect(u.effective, rule).toBe(true);
+    }
+    for (const rule of ['Skill(mp)', 'Skill(mp:wiz*)', 'Skill(other:*)', 'Skill(other)']) {
+      const u = at(rule);
+      expect(u.blockedBy, rule).toBeUndefined();
+      expect(u.block, rule).toEqual({ user: 'unset', project: 'unset', local: 'unset' });
+    }
+  });
+
+  it('a wider rule and the exact rule at one scope give one block, named by the wider rule', () => {
+    const id = 'mp@m';
+    const details: PluginDetails = { ...DETAILS, name: 'mp', skills: ['wizard'], agents: [], parts: {} };
+    const both: ScopeSettings = { ...EMPTY, deniedSkills: ['wizard', 'mp:wizard'], widerSkillRules: ['Skill(wizard)'] };
+    const u = find(buildUnits(sources({ installed: [row({ id })], details: { [id]: details }, scopes: { user: both, project: null, local: null } }), 'per-entry'), 'skill:mp@m/wizard');
+    expect(u.block).toEqual({ user: 'off' });
+    expect(u.blockedBy).toEqual({ user: 'Skill(wizard)' });
   });
 
   it('a plugin skill whose name a rule cannot hold gets no block', () => {

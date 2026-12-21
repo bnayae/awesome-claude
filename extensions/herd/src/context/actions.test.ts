@@ -122,6 +122,19 @@ describe('setSegment', () => {
     expect(existsSync(join(repo, '.claude', 'skillOverrides'))).toBe(false);
     expect(calls).toEqual([]);
   });
+  it('refuses every value at a scope a wider Skill rule blocks, and writes nothing', () => {
+    put(localFile(), { permissions: { deny: ['Skill(mp:*)'] } });
+    const part = unitOf({ id: 'skill:mp@m/wizard', kind: 'skill', name: 'wizard', plugin: 'mp', marketplace: 'm', switchable: 'plugin-only', block: { user: 'unset', project: 'unset', local: 'off' }, blockedBy: { local: 'Skill(mp:*)' } });
+    const why = 'Blocked by the rule Skill(mp:*) in .claude/settings.local.json. Herd does not change that rule.';
+    for (const target of ['on', 'off', 'unset'] as const) expect(setSegment(part, 'local', target, deps())?.message).toBe(why);
+    expect(read(localFile())).toEqual({ permissions: { deny: ['Skill(mp:*)'] } });
+    const atUser = unitOf({ ...part, block: { user: 'off' }, blockedBy: { user: 'Skill' } });
+    const moved = deps({ user: userPlaces(home, join(root, 'cfg')) });
+    expect(setSegment(atUser, 'user', 'unset', moved)?.message).toBe(`Blocked by the rule Skill in ${join(root, 'cfg', 'settings.json')}. Herd does not change that rule.`);
+    expect(existsSync(join(root, 'cfg', 'settings.json'))).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
   it('a value the scope holds already writes nothing', () => {
     expect(setSegment(plugin({ segments: { user: 'unset', project: 'on', local: 'unset' } }), 'project', 'on', deps())).toBeUndefined();
     expect(existsSync(projectFile())).toBe(false);

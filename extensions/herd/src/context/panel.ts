@@ -187,7 +187,8 @@ export class CatalogPanel implements vscode.Disposable {
     const importedAt = this.usage?.partial === true ? this.deps.store.usageImport()?.importedAt : undefined;
     const user = this.user();
     const errors = scopeErrors(user, repo);
-    this.send(dataMessage({ ...result, favorites: this.deps.store.favorites(), usage: this.usage, repos: this.repoList(repo), repo, importedAt, scopeErrors: errors, undo: undoMapFor(this.records, result.units, repo, errors, keepUndo), userFile: userFileText(user) }));
+    const userFile = userFileText(user);
+    this.send(dataMessage({ ...result, favorites: this.deps.store.favorites(), usage: this.usage, repos: this.repoList(repo), repo, importedAt, scopeErrors: errors, undo: undoMapFor(this.records, result.units, repo, errors, keepUndo, userFile), userFile }));
   }
 
   /** Where Claude Code keeps user files: the home folder, and `CLAUDE_CONFIG_DIR` from the environment the panel was given. */
@@ -337,7 +338,7 @@ export class CatalogPanel implements vscode.Disposable {
     const repo = data.repo;
     // The plan comes from the host's own record and the same snapshot setSegment gets, never from the message.
     // Planning drops no record: only a fresh load does (see undoMapFor), so old data here cannot lose one.
-    const plan = undoPlan(this.records, unit, repo, data.scopeErrors);
+    const plan = undoPlan(this.records, unit, repo, data.scopeErrors, data.userFile);
     if (plan.length === 0) {
       this.deps.log(`${tag} nothing to restore`);
       this.note(unitId, 'error', 'Nothing to restore for this row.');

@@ -24,6 +24,13 @@ describe('parseToWebview', () => {
     expect(parseToWebview(data)).toEqual(data);
   });
 
+  test('accepts a unit with blockedBy, and rejects a bad one', () => {
+    const data = { type: 'data', units: [{ ...unit, block: { user: 'off' }, blockedBy: { user: 'Skill(*)' } }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0, scopeErrors: {}, undo: {}, userFile: '~/.claude/settings.json' };
+    expect(parseToWebview(data)).toEqual(data);
+    expect(parseToWebview({ ...data, units: [{ ...unit, blockedBy: { user: 3 } }] })).toBeNull();
+    expect(parseToWebview({ ...data, units: [{ ...unit, blockedBy: { nowhere: 'Skill' } }] })).toBeNull();
+  });
+
   test('accepts data, ui and busy', () => {
     const data = { type: 'data', units: [unit], usage: { counts: { a: 1 }, partial: false }, repos: ['/r'], repo: '/r', notes: ['n'], refreshedAt: 5, scopeErrors: { project: 'bad json' }, undo: {}, userFile: '~/.claude/settings.json' };
     expect(parseToWebview(data)).toEqual(data);

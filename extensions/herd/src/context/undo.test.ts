@@ -144,6 +144,20 @@ describe('undoPlan', () => {
     expect(r.changes(plugin({ segments: { user: 'on', project: 'off', local: 'unset' } }), '/r')).toHaveLength(1);
   });
 
+  it('a scope a wider Skill rule blocks cannot be restored, with the rule and the file', () => {
+    const r = new RowRecords();
+    const before = skillOf('skill:mp@a/wizard', { user: 'unset', project: 'unset', local: 'unset' });
+    r.remember(before, 'user', '/r');
+    r.remember(before, 'local', '/r');
+    const now: Unit = { ...skillOf('skill:mp@a/wizard', { user: 'off', project: 'unset', local: 'off' }), blockedBy: { user: 'Skill(*)', local: 'Skill(mp:*)' } };
+    expect(undoPlan(r, now, '/r', {}, '~/cfg/settings.json')).toEqual([
+      { scope: 'user', from: 'off', to: 'unset', cannot: 'Blocked by the rule Skill(*) in ~/cfg/settings.json. Herd does not change that rule.' },
+      { scope: 'local', from: 'off', to: 'unset', cannot: 'Blocked by the rule Skill(mp:*) in .claude/settings.local.json. Herd does not change that rule.' },
+    ]);
+    expect(undoMapFor(r, [now], '/r', {}, undefined, '~/cfg/settings.json')[now.id]?.[0]?.cannot).toBe('Blocked by the rule Skill(*) in ~/cfg/settings.json. Herd does not change that rule.');
+    expect(undoPlan(r, now, '/r', {})[0]?.cannot).toBe('Blocked by the rule Skill(*) in ~/.claude/settings.json. Herd does not change that rule.');
+  });
+
   it('a scope file error is a reason', () => {
     const r = new RowRecords();
     r.remember(plugin(), 'project', '/r');

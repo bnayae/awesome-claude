@@ -1,6 +1,7 @@
 import { accessSync, constants, existsSync } from 'node:fs';
 import { pluginCommand, readScopeSettings, setDeniedAgent, setDeniedSkill, setEntry, setSkillOverride, settingsPath, type Exec, type ScopeName, type UserPlaces } from '@herd/claude-cli';
 import { describeOption, scopeOptions, type Target, type Unit } from '@herd/context-model';
+import { userFileText } from './data-message.js';
 
 export interface WriteDeps {
   readonly exec: Exec;
@@ -41,7 +42,7 @@ export function scopeErrors(user: UserPlaces, repo: string | null): Partial<Reco
  */
 export function setSegment(unit: Unit, scope: ScopeName, target: Target, deps: WriteDeps): Error | undefined {
   const fileError = scopeErrors(deps.user, deps.repo)[scope];
-  const ctx = { hasRepo: deps.repo !== null, busy: false, ...(fileError === undefined ? {} : { fileError }) };
+  const ctx = { hasRepo: deps.repo !== null, busy: false, userFile: userFileText(deps.user), ...(fileError === undefined ? {} : { fileError }) };
   const option = scopeOptions(unit, scope, ctx).find((o) => o.target === target);
   if (option === undefined) return new Error(`Unknown value: ${target}`);
   if (option.refusal !== undefined) return new Error(describeOption(unit, scope, option, ctx).why ?? `${unit.name} cannot be changed here`);

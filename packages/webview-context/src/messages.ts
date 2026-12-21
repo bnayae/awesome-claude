@@ -97,6 +97,18 @@ function parseBlock(value: unknown): Partial<Record<ScopeName, 'off' | 'unset'>>
   return out;
 }
 
+/** One text per scope, such as `blockedBy` or `scopeErrors`. */
+function parseScopeTexts(value: unknown): Partial<Record<ScopeName, string>> | null {
+  if (!isRecord(value)) return null;
+  const out: Partial<Record<ScopeName, string>> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    const scope = pick(SCOPES, key);
+    if (scope === undefined || typeof raw !== 'string') return null;
+    out[scope] = raw;
+  }
+  return out;
+}
+
 function parseUnit(value: unknown): Unit | null {
   if (!isRecord(value)) return null;
   const id = str(value, 'id');
@@ -117,6 +129,8 @@ function parseUnit(value: unknown): Unit | null {
   const readOnlyReason = str(value, 'readOnlyReason');
   const block = value['block'] === undefined ? undefined : parseBlock(value['block']);
   if (block === null) return null;
+  const blockedBy = value['blockedBy'] === undefined ? undefined : parseScopeTexts(value['blockedBy']);
+  if (blockedBy === null) return null;
   const cost = num(value, 'cost');
   const detailsError = bool(value, 'detailsError');
   const hooks = value['hooks'] === undefined ? undefined : strings(value['hooks']);
@@ -138,6 +152,7 @@ function parseUnit(value: unknown): Unit | null {
     ...(marketplace === undefined ? {} : { marketplace }),
     ...(readOnlyReason === undefined ? {} : { readOnlyReason }),
     ...(block === undefined ? {} : { block }),
+    ...(blockedBy === undefined ? {} : { blockedBy }),
     ...(cost === undefined ? {} : { cost }),
     ...(detailsError === undefined ? {} : { detailsError }),
     ...(hooks === undefined ? {} : { hooks }),
@@ -147,15 +162,7 @@ function parseUnit(value: unknown): Unit | null {
 }
 
 function parseScopeErrors(value: unknown): Partial<Record<ScopeName, string>> | null {
-  if (value === undefined) return {};
-  if (!isRecord(value)) return null;
-  const out: Partial<Record<ScopeName, string>> = {};
-  for (const [key, raw] of Object.entries(value)) {
-    const scope = pick(SCOPES, key);
-    if (scope === undefined || typeof raw !== 'string') return null;
-    out[scope] = raw;
-  }
-  return out;
+  return value === undefined ? {} : parseScopeTexts(value);
 }
 
 function parseUndoChange(value: unknown): UndoChange | null {

@@ -3,7 +3,7 @@ import type { Seg, Unit } from './unit.js';
 
 export type Target = 'on' | 'off' | 'unset';
 /** Why an item cannot be picked. */
-export type Refusal = 'saving' | 'read-only' | 'plugin-only' | 'not-installed' | 'no-repo' | 'file-error' | 'locked' | 'agent-on' | 'skill-on';
+export type Refusal = 'saving' | 'read-only' | 'plugin-only' | 'not-installed' | 'no-repo' | 'file-error' | 'locked' | 'agent-on' | 'skill-on' | 'wider-rule';
 
 export interface ScopeOption {
   readonly target: Target;
@@ -35,6 +35,7 @@ function segmentOf(unit: Unit, scope: ScopeName): Seg {
 /** The refusal that holds for all three items of the scope, if any. */
 function commonRefusal(unit: Unit, scope: ScopeName, ctx: OptionContext): Refusal | undefined {
   if (ctx.busy) return 'saving';
+  if (unit.blockedBy?.[scope] !== undefined) return 'wider-rule';
   if (unit.block !== undefined) {
     if (scope !== 'user' && !ctx.hasRepo) return 'no-repo';
     return ctx.fileError === undefined ? undefined : 'file-error';
@@ -77,7 +78,12 @@ export function winner(unit: Unit, scope: ScopeName): ScopeName | undefined {
   });
 }
 
-function whyRefused(unit: Unit, refusal: Refusal, ctx: OptionContext): string {
+/** The settings file of a scope as the tooltips name it. */
+function fileText(scope: ScopeName, ctx: OptionContext): string {
+  return scope === 'user' ? (ctx.userFile ?? SCOPE_FILES.user) : SCOPE_FILES[scope];
+}
+
+function whyRefused(unit: Unit, scope: ScopeName, refusal: Refusal, ctx: OptionContext): string {
   switch (refusal) {
     case 'saving':
       return 'Saving.';
@@ -97,13 +103,15 @@ function whyRefused(unit: Unit, refusal: Refusal, ctx: OptionContext): string {
       return 'Claude Code has no setting that forces an agent on. "Not set" removes the block.';
     case 'skill-on':
       return 'A plugin skill turns on with its plugin. Here it can only be blocked.';
+    case 'wider-rule':
+      return `Blocked by the rule ${unit.blockedBy?.[scope] ?? 'Skill'} in ${fileText(scope, ctx)}. Herd does not change that rule.`;
   }
 }
 
 function doesText(unit: Unit, scope: ScopeName, target: Target, ctx: OptionContext): string {
   const { name } = unit;
   const reach = SCOPE_REACH[scope];
-  const file = scope === 'user' ? (ctx.userFile ?? SCOPE_FILES.user) : SCOPE_FILES[scope];
+  const file = fileText(scope, ctx);
   if (unit.block !== undefined) {
     if (target === 'off') return `Claude cannot run this skill ${reach}. It stays listed and still costs context. Adds Skill(${unit.plugin ?? ''}:${name}) to permissions.deny in ${file}.`;
     if (target === 'unset') return `Removes the block from ${file}.`;
@@ -129,5 +137,5 @@ export function describeOption(unit: Unit, scope: ScopeName, option: ScopeOption
     if (stronger !== undefined) does += ` ${SCOPE_TITLES[stronger]} is set to ${segmentOf(unit, stronger) === 'on' ? 'on' : 'off'} and wins in this repository.`;
   }
   if (option.current) does += ' This is the current value.';
-  return option.refusal === undefined ? { does } : { does, why: whyRefused(unit, option.refusal, ctx) };
+  return option.refusal === undefined ? { does } : { does, why: whyRefused(unit, scope, option.refusal, ctx) };
 }

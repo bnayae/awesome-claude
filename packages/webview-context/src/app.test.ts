@@ -578,6 +578,23 @@ describe('catalog view', () => {
     expect(sent).toContainEqual({ type: 'set', unitId: part.id, scope: 'local', target: 'off', repo: '/r/api' });
   });
 
+  test('a scope a wider Skill rule blocks shows ⊘, and every item is disabled with the rule in the tooltip', async () => {
+    const part = unit({ id: 'skill:caveman@mk/caveman-review', kind: 'skill', name: 'caveman-review', plugin: 'caveman', marketplace: 'mk', switchable: 'plugin-only', block: { user: 'off', project: 'unset', local: 'unset' }, blockedBy: { user: 'Skill(caveman:*)' } });
+    await show(dataMsg({ units: [caveman, part], userFile: '~/cfg/settings.json' }), { type: 'ui', ui: { line: '', sort: null, favoritesOpen: true, expanded: part.id } });
+    const row = `.row[data-id="${part.id}"]`;
+    expect(qa(`${row} .st button`).map((b) => b.textContent.trim())).toEqual(['U ⊘ ▾', 'P ▾', 'L ▾']);
+    expect(qa(`${row} .detail .sline button`).map((b) => b.textContent.trim())).toEqual(['User ⊘ ▾', 'Project ▾', 'Local ▾']);
+    expect(text(`${row} .tag-blocked`)).toBe('blocked');
+    await click(`${row} .st [data-scope="user"]`);
+    const why = 'Not available: Blocked by the rule Skill(caveman:*) in ~/cfg/settings.json. Herd does not change that rule.';
+    for (const target of ['on', 'off', 'unset']) {
+      expect(el(`.smenu .mi[data-target="${target}"]`).getAttribute('aria-disabled')).toBe('true');
+      expect(el(`.smenu .mi[data-target="${target}"] .info`).dataset['tip']).toContain(why);
+    }
+    await click('.smenu .mi[data-target="unset"]');
+    expect(sent.filter((m) => m.type === 'set')).toEqual([]);
+  });
+
   test('a plugin skill shows the scope lines when expanded, and the link jumps to its plugin', async () => {
     const part = unit({ id: 'skill:caveman@mk/caveman-review', kind: 'skill', name: 'caveman-review', plugin: 'caveman', marketplace: 'mk', switchable: 'plugin-only', block: { user: 'unset', project: 'off', local: 'unset' } });
     await show(dataMsg({ units: [caveman, part] }), { type: 'ui', ui: { line: '', sort: null, favoritesOpen: true, expanded: part.id } });

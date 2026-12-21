@@ -74,11 +74,14 @@ export class RowRecords {
   }
 }
 
-/** What Undo would do for a row: its changes, each with the reason when the recorded value cannot be written now. */
-export function undoPlan(records: RowRecords, unit: Unit, repo: string | null, scopeErrors: Partial<Record<ScopeName, string>>): UndoChange[] {
+/**
+ * What Undo would do for a row: its changes, each with the reason when the recorded value cannot be written now.
+ * `userFile` is the user settings file as the panel shows it (see `userFileText`).
+ */
+export function undoPlan(records: RowRecords, unit: Unit, repo: string | null, scopeErrors: Partial<Record<ScopeName, string>>, userFile?: string): UndoChange[] {
   return records.changes(unit, repo).map((change) => {
     const fileError = scopeErrors[change.scope];
-    const ctx = { hasRepo: repo !== null, busy: false, ...(fileError === undefined ? {} : { fileError }) };
+    const ctx = { hasRepo: repo !== null, busy: false, ...(userFile === undefined ? {} : { userFile }), ...(fileError === undefined ? {} : { fileError }) };
     const option = scopeOptions(unit, change.scope, ctx).find((o) => o.target === change.to);
     if (option?.refusal === undefined) return change;
     return { ...change, cannot: describeOption(unit, change.scope, option, ctx).why ?? `${unit.name} cannot be changed here` };
@@ -91,12 +94,12 @@ export function undoPlan(records: RowRecords, unit: Unit, repo: string | null, s
  * or the old units after a failed load) keeps the previous map. Judging old values against the records would forget a
  * record too early.
  */
-export function undoMapFor(records: RowRecords, units: readonly Unit[], repo: string | null, scopeErrors: Partial<Record<ScopeName, string>>, kept: Readonly<Record<string, readonly UndoChange[]>> | undefined): Readonly<Record<string, readonly UndoChange[]>> {
+export function undoMapFor(records: RowRecords, units: readonly Unit[], repo: string | null, scopeErrors: Partial<Record<ScopeName, string>>, kept: Readonly<Record<string, readonly UndoChange[]>> | undefined, userFile?: string): Readonly<Record<string, readonly UndoChange[]>> {
   if (kept !== undefined) return kept;
   const out: Record<string, UndoChange[]> = {};
   for (const unit of units) {
     records.prune(unit, repo, scopeErrors);
-    const plan = undoPlan(records, unit, repo, scopeErrors);
+    const plan = undoPlan(records, unit, repo, scopeErrors, userFile);
     if (plan.length > 0) out[unit.id] = plan;
   }
   return out;
