@@ -5,7 +5,7 @@ import { type Target, type Usage } from '@herd/context-model';
 import { parseFromWebview, type FromWebview, type ToWebview } from '@herd/webview-context';
 import * as vscode from 'vscode';
 import { addPlugin, pluginTarget, sameDialogRepo, scopeErrors, setSegment, WriteTracker } from './actions.js';
-import { dataMessage, noteText, userFileText, type DataMessage } from './data-message.js';
+import { dataMessage, noteText, projectsFolderText, userFileText, type DataMessage } from './data-message.js';
 import { load } from './loader.js';
 import { chooseRepo, herdRepos } from './repos.js';
 import type { CatalogStore } from './store.js';
@@ -160,14 +160,15 @@ export class CatalogPanel implements vscode.Disposable {
     if (this.importing) return;
     this.importing = true;
     try {
+      const user = this.user();
       const picked = await vscode.window.showWarningMessage(
-        'Read your Claude session files under ~/.claude/projects once to count past skill, agent and MCP use? The files stay on this machine.',
+        `Read your Claude session files under ${projectsFolderText(user)} once to count past skill, agent and MCP use? The files stay on this machine.`,
         { modal: true },
         'Import',
       );
       if (picked !== 'Import') return;
       const now = this.deps.now();
-      const counts = await importTranscripts(join(this.user().configDir, 'projects'), importSince(now));
+      const counts = await importTranscripts(join(user.configDir, 'projects'), importSince(now));
       this.deps.store.setUsageImport({ counts, importedAt: now });
       if (this.disposed) return;
       await this.reload(false);

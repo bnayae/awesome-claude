@@ -20,13 +20,14 @@ export interface UserPlaces {
 }
 
 /**
- * The user places for a home folder and the value of `CLAUDE_CONFIG_DIR`. An empty value counts as not set.
+ * The user places for a home folder and the value of `CLAUDE_CONFIG_DIR`. An empty value counts as not set. All paths are resolved.
  * When set, `.claude.json` moves into that folder, also when the folder is `<home>/.claude` itself.
  */
 export function userPlaces(home: string, configDir: string | undefined): UserPlaces {
-  if (configDir === undefined || configDir === '') return { home, configDir: join(home, '.claude'), claudeJson: join(home, '.claude.json') };
+  const root = resolve(home);
+  if (configDir === undefined || configDir === '') return { home: root, configDir: join(root, '.claude'), claudeJson: join(root, '.claude.json') };
   const dir = resolve(configDir);
-  return { home, configDir: dir, claudeJson: join(dir, '.claude.json') };
+  return { home: root, configDir: dir, claudeJson: join(dir, '.claude.json') };
 }
 
 export function settingsPath(user: UserPlaces, repo: string, scope: ScopeName): string {

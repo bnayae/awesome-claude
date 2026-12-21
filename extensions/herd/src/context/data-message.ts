@@ -1,4 +1,4 @@
-import { join, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import type { UserPlaces } from '@herd/claude-cli';
 import { SCOPE_FILES, SCOPE_TITLES, type ScopeName, type Target, type Unit, type Usage } from '@herd/context-model';
 import type { ToWebview, UndoChange } from '@herd/webview-context';
@@ -23,11 +23,22 @@ export interface DataInput {
   readonly userFile: string;
 }
 
+/** A path in the config folder for display: `defaultText` when the folder is `<home>/.claude`, else the real path with a leading home folder shown as `~`. */
+function configPathText(user: UserPlaces, name: string, defaultText: string): string {
+  const home = resolve(user.home);
+  if (resolve(user.configDir) === join(home, '.claude')) return defaultText;
+  const path = join(user.configDir, name);
+  return path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path;
+}
+
 /** The user settings file for display: `~/.claude/settings.json` by default, else the real path with a leading home folder shown as `~`. */
 export function userFileText(user: UserPlaces): string {
-  if (user.configDir === join(user.home, '.claude')) return SCOPE_FILES.user;
-  const file = join(user.configDir, 'settings.json');
-  return file.startsWith(user.home + sep) ? `~${file.slice(user.home.length)}` : file;
+  return configPathText(user, 'settings.json', SCOPE_FILES.user);
+}
+
+/** The transcripts folder for display: `~/.claude/projects` by default, else the real folder with a leading home folder shown as `~`. */
+export function projectsFolderText(user: UserPlaces): string {
+  return configPathText(user, 'projects', '~/.claude/projects');
 }
 
 /** The data message for the webview: favorites applied, and the partial-usage note replaced by one with the import date. */

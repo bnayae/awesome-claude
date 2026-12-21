@@ -3,7 +3,7 @@ import { userPlaces, type PluginDetails, type ScopeName, type ScopeSettings } fr
 import { buildUnits, type Sources, type Unit } from '@herd/context-model';
 import { parseToWebview } from '@herd/webview-context';
 import { describe, expect, test } from 'vitest';
-import { dataMessage, noteText, userFileText, type DataInput } from './data-message.js';
+import { dataMessage, noteText, projectsFolderText, userFileText, type DataInput } from './data-message.js';
 
 const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [] };
 const DETAILS: PluginDetails = {
@@ -45,6 +45,27 @@ describe('userFileText', () => {
     expect(userFileText(userPlaces(home, join(home, 'cfg')))).toBe(`~${join('/', 'cfg', 'settings.json')}`);
     expect(userFileText(userPlaces(home, join('/', 'x', 'cfg')))).toBe(join('/', 'x', 'cfg', 'settings.json'));
     expect(userFileText(userPlaces(home, `${home}-other`))).toBe(join(`${home}-other`, 'settings.json'));
+  });
+});
+
+describe('a home with a trailing separator', () => {
+  const home = join('/', 'h', 'me');
+  const places = { home: `${home}/`, configDir: join(home, 'cfg'), claudeJson: join(home, 'cfg', '.claude.json') };
+  test('still shortens to ~', () => {
+    expect(userFileText(places)).toBe(`~${join('/', 'cfg', 'settings.json')}`);
+    expect(projectsFolderText(places)).toBe(`~${join('/', 'cfg', 'projects')}`);
+  });
+});
+
+describe('projectsFolderText', () => {
+  const home = join('/', 'h', 'me');
+  test('is ~/.claude/projects with no CLAUDE_CONFIG_DIR', () => {
+    expect(projectsFolderText(userPlaces(home, undefined))).toBe('~/.claude/projects');
+    expect(projectsFolderText(userPlaces(home, join(home, '.claude')))).toBe('~/.claude/projects');
+  });
+  test('is the real folder, with a leading home folder shortened to ~', () => {
+    expect(projectsFolderText(userPlaces(home, join(home, 'cfg')))).toBe(`~${join('/', 'cfg', 'projects')}`);
+    expect(projectsFolderText(userPlaces(home, join('/', 'x', 'cfg')))).toBe(join('/', 'x', 'cfg', 'projects'));
   });
 });
 

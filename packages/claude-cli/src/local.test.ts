@@ -208,6 +208,13 @@ describe('userPlaces', () => {
     expect(userPlaces(home, `${dir}/`).claudeJson).toBe(join(home, '.claude', '.claude.json'));
   });
 
+  it('a relative or trailing-separator home is resolved in both branches', () => {
+    const rel = userPlaces('rel/home', undefined);
+    expect(rel).toEqual({ home: resolve('rel/home'), configDir: join(resolve('rel/home'), '.claude'), claudeJson: join(resolve('rel/home'), '.claude.json') });
+    expect(userPlaces(`${home}/`, undefined).home).toBe(home);
+    expect(userPlaces(`${home}/`, join(root, 'cfg')).home).toBe(home);
+  });
+
   it('a relative folder is resolved', () => {
     expect(userPlaces(home, 'rel/cfg')).toEqual({ home, configDir: resolve('rel/cfg'), claudeJson: join(resolve('rel/cfg'), '.claude.json') });
   });
