@@ -2,12 +2,11 @@ import { defaultStates, formatQuery, listView, parseQuery, type Kind, type Query
 import { isRecord, str } from '@herd/model';
 import { html, LitElement, nothing, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
-import { DEFAULT_UI, parseToWebview, type CatalogUi, type ClearPlace, type FromWebview } from './messages.js';
+import { DEFAULT_UI, parseToWebview, type CatalogUi, type FromWebview } from './messages.js';
 
 const SCOPES: readonly ScopeName[] = ['user', 'project', 'local'];
 const SPECIFIC_FIRST: readonly ScopeName[] = ['local', 'project', 'user'];
 const LETTER: Readonly<Record<ScopeName, string>> = { user: 'U', project: 'P', local: 'L' };
-const SCOPE_TITLE: Readonly<Record<ScopeName, string>> = { user: 'User', project: 'Project', local: 'Local' };
 const SEG_ICON: Readonly<Record<Seg, string>> = { on: '✓', off: '✕', unset: '–', locked: '•' };
 const SCOPE_REACH: Readonly<Record<ScopeName, string>> = { user: 'everywhere', project: 'for this repository, everyone', local: 'for this repository, just you' };
 const SCOPE_FILE: Readonly<Record<ScopeName, string>> = { user: '~/.claude/settings.json', project: '.claude/settings.json', local: '.claude/settings.local.json' };
@@ -59,32 +58,12 @@ function repoName(scope: ScopeName, repo: string | null): string {
   return repo.split(/[\\/]/).filter((p) => p !== '').at(-1) ?? repo;
 }
 
-interface Moving {
-  readonly unitId: string;
-  readonly from: ScopeName;
-  readonly to: ScopeName;
-}
-
-interface Clearing {
-  readonly unitId: string;
-  /** null while the host looks for places. */
-  readonly places: readonly ClearPlace[] | null;
-  readonly notes: readonly string[];
-  readonly checked: ReadonlySet<number>;
-}
-
 /** Mirrors `commandText` in @herd/claude-cli (node-only, so not imported here). */
 function commandLine(verb: 'install' | 'uninstall', id: string, scope: ScopeName): string {
   return `claude plugin ${verb} ${id} --scope ${scope}`;
 }
 
 const pluginIdOf = (u: Unit): string => u.id.replace(/^plugin:/, '');
-
-function placeLabel(p: ClearPlace): string {
-  const where = p.repo === null ? '' : ` · ${p.repo}`;
-  const state = p.installed ? 'installed' : `named in settings (${p.enabled === true ? 'on' : 'off'})`;
-  return `${LETTER[p.scope]} ${p.scope}${where}: ${state}`;
-}
 
 function formatTokens(n: number): string {
   if (n < 1000) return `~${String(Math.round(n))} tok`;
@@ -146,8 +125,6 @@ export class CatalogView extends LitElement {
   private picker: PickerKey | null = null;
   private pickerText = '';
   private pending: Pending | null = null;
-  private moving: Moving | null = null;
-  private clearing: Clearing | null = null;
   private lineTimer: number | undefined;
   private rowLimit = ROW_PAGE;
 
@@ -175,10 +152,7 @@ export class CatalogView extends LitElement {
         // A confirm belongs to the repository it was opened for.
         if (message.repo !== this.repo) {
           this.pending = null;
-          this.moving = null;
         }
-        // The host forgets its Clear lists on every reload and write, so any data closes the open one.
-        this.clearing = null;
         this.units = message.units;
         this.usage = message.usage;
         this.repos = message.repos;
@@ -200,11 +174,6 @@ export class CatalogView extends LitElement {
         break;
       case 'note':
         this.setNote(message.unitId, message.kind, message.text);
-        break;
-      case 'places':
-        // Only the answer for the open Clear list.
-        if (this.clearing?.unitId !== message.unitId) return;
-        this.clearing = { unitId: message.unitId, places: message.places, notes: message.notes, checked: new Set() };
         break;
     }
     this.requestUpdate();
@@ -527,8 +496,6 @@ export class CatalogView extends LitElement {
       const seg = u.segments[s];
       return seg === 'on' || seg === 'off';
     });
-    const from = setScopes[0];
-    const movable = u.kind === 'plugin' && u.installed && u.switchable === 'yes';
     return html`<div class="detail">
       <div class="desc">${u.description === '' ? 'No description.' : u.description}</div>
       ${u.kind === 'plugin' && !u.installed ? html`<div class="via">Parts are listed after install.</div>` : nothing}
@@ -542,85 +509,10 @@ export class CatalogView extends LitElement {
         : nothing}
       <h5>Usage</h5>
       <div class="usage">${this.usage === null ? `Usage: ${NEEDS_USAGE}` : `${String(callsFor(u, this.units, this.usage))} calls in 30 days${this.usage.partial ? ' (partial)' : ''}`}</div>
-      ${movable
-        ? html`<div class="acts">
-            ${from === undefined ? nothing : SCOPES.filter((to) => to !== from).map((to) => html`<button class="btn" data-act="move" data-to=${to} title=${`Installs in ${SCOPE_FILE[to]}: ${SCOPE_NAME[to]}. Then removes from ${SCOPE_FILE[from]}.`} ?disabled=${this.repo === null && to !== 'user'} @click=${() => {
-              this.moving = { unitId: u.id, from, to };
-              this.requestUpdate();
-            }}>Move from ${SCOPE_TITLE[from]} to ${SCOPE_TITLE[to]}</button>`)}
-            <button class="btn" data-act="clear" @click=${() => {
-              this.clearing = { unitId: u.id, places: null, notes: [], checked: new Set() };
-              this.post({ type: 'places', unitId: u.id });
-              this.requestUpdate();
-            }}>Clear from other places</button>
-          </div>
-          ${this.moving?.unitId === u.id ? this.renderMove(u, this.moving) : nothing}
-          ${this.clearing?.unitId === u.id ? this.renderClear(u, this.clearing) : nothing}`
-        : nothing}
     </div>`;
   }
 
-  private renderMove(u: Unit, moving: Moving): TemplateResult {
-    const id = pluginIdOf(u);
-    const { from, to } = moving;
-    return html`<div class="confirm moving">
-      <div>Move <b>${u.name}</b> from ${SCOPE_NAME[from]} to ${SCOPE_NAME[to]}? It runs:</div>
-      <div class="cmd">${commandLine('install', id, to)}</div>
-      <div class="via">adds it to ${SCOPE_FILE[to]}</div>
-      <div class="cmd">${commandLine('uninstall', id, from)}</div>
-      <div class="via">removes it from ${SCOPE_FILE[from]}</div>
-      <div class="via">Repository: ${repoName(from === 'user' ? to : from, this.repo)}</div>
-      <div class="via">If the install fails, nothing is removed.</div>
-      <div class="acts">
-        <button class="btn pri go" @click=${() => {
-          this.moving = null;
-          this.post({ type: 'move', unitId: u.id, from, to, repo: this.repo });
-          this.requestUpdate();
-        }}>Move</button>
-        <button class="btn cancel" @click=${() => {
-          this.moving = null;
-          this.requestUpdate();
-        }}>Cancel</button>
-      </div>
-    </div>`;
-  }
 
-  private renderClear(u: Unit, clearing: Clearing): TemplateResult {
-    const close = (): void => {
-      this.clearing = null;
-      this.requestUpdate();
-    };
-    const list = clearing.places;
-    if (list === null) {
-      return html`<div class="confirm clearing"><div>Looking for ${u.name} in every repository…</div><div class="acts"><button class="btn cancel" @click=${close}>Cancel</button></div></div>`;
-    }
-    const toggleBox = (i: number): void => {
-      const checked = new Set(clearing.checked);
-      if (checked.has(i)) checked.delete(i);
-      else checked.add(i);
-      this.clearing = { ...clearing, checked };
-      this.requestUpdate();
-    };
-    return html`<div class="confirm clearing">
-      <div>Clear <b>${u.name}</b> from the places you check:</div>
-      ${list.length === 0 ? html`<div class="via">Not installed or set anywhere the catalog knows.</div>` : nothing}
-      <div class="places">${list.map((p, i) => html`<label class="place">
-          <input type="checkbox" data-place=${String(i)} .checked=${clearing.checked.has(i)} @change=${() => { toggleBox(i); }} />
-          <span>${placeLabel(p)}</span>
-        </label>
-        <div class="cmd">${p.action}</div>`)}</div>
-      ${clearing.notes.map((n) => html`<div class="via note">${n}</div>`)}
-      <div class="acts">
-        <button class="btn pri go" ?disabled=${clearing.checked.size === 0} @click=${() => {
-          const places = list.filter((_, i) => clearing.checked.has(i)).map((p) => ({ scope: p.scope, repo: p.repo }));
-          this.clearing = null;
-          this.post({ type: 'clear', unitId: u.id, places });
-          this.requestUpdate();
-        }}>Clear checked</button>
-        <button class="btn cancel" @click=${close}>Cancel</button>
-      </div>
-    </div>`;
-  }
 }
 
 if (!customElements.get('herd-context-catalog')) customElements.define('herd-context-catalog', CatalogView);
