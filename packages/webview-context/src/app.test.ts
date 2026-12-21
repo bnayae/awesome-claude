@@ -910,8 +910,8 @@ describe('row undo', () => {
     expect(q(`.row[data-id="${own.id}"] .undo`)).toBeNull();
   });
 
-  test('the undo style is a quiet link, 22px after the scope buttons, amber on hover and focus', () => {
-    expect(STYLES).toMatch(/\.undo\s*\{[^}]*margin-left:\s*22px/);
+  test('the undo style is a quiet link, 22px after the scope buttons (14px plus the 8px row gap), amber on hover and focus', () => {
+    expect(STYLES).toMatch(/\.undo\s*\{[^}]*margin-left:\s*14px/);
     expect(STYLES).toMatch(/\.undo\s*\{[^}]*border:\s*none/);
     expect(STYLES).toMatch(/\.undo\s*\{[^}]*background:\s*none/);
     expect(STYLES).toMatch(/\.undo:hover,\s*\.undo:focus-visible\s*\{[^}]*color:\s*var\(--amber\)[^}]*text-decoration:\s*underline/);

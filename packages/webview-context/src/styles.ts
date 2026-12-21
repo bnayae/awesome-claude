@@ -48,7 +48,8 @@ button:disabled { cursor:default; }
 .rownote.error { color:var(--red); white-space:normal; }
 .saving { font-size:11px; white-space:nowrap; color:var(--dim); }
 .st { display:inline-flex; border:1px solid var(--line); border-radius:4px; flex:none; font-size:10px; }
-.undo { display:inline-flex; align-items:center; gap:4px; flex:none; margin-left:22px; padding:0; border:none; background:none; color:var(--dim); font-size:11px; white-space:nowrap; }
+/* 14px here plus the 8px gap of .l1 makes the owner's 22px between the scope buttons and Undo. */
+.undo { display:inline-flex; align-items:center; gap:4px; flex:none; margin-left:14px; padding:0; border:none; background:none; color:var(--dim); font-size:11px; white-space:nowrap; }
 .undo svg { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
 .undo:hover, .undo:focus-visible { color:var(--amber); text-decoration:underline; }
 .undo:focus-visible { outline:1px solid var(--focus); outline-offset:2px; }
