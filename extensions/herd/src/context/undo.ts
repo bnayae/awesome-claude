@@ -1,5 +1,5 @@
 import type { ScopeName } from '@herd/claude-cli';
-import { describeOption, scopeOptions, type Target, type Unit } from '@herd/context-model';
+import { describeOption, SCOPE_TITLES, scopeOptions, type Target, type Unit } from '@herd/context-model';
 import type { UndoChange } from '@herd/webview-context';
 
 const SCOPES: readonly ScopeName[] = ['user', 'project', 'local'];
@@ -71,4 +71,40 @@ export function undoPlan(records: RowRecords, unit: Unit, repo: string | null, s
     if (option?.refusal === undefined) return change;
     return { ...change, cannot: describeOption(unit, change.scope, option, ctx).why ?? `${unit.name} cannot be changed here` };
   });
+}
+
+/**
+ * The `undo` map of a data message. The rule: freshly loaded units recompute it from the records (`kept` is undefined);
+ * data that is not freshly loaded (a resend of old units, or the old units after a failed load) keeps the previous map.
+ * Judging old values against the records would forget a record too early.
+ */
+export function undoMapFor(records: RowRecords, units: readonly Unit[], repo: string | null, scopeErrors: Partial<Record<ScopeName, string>>, kept: Readonly<Record<string, readonly UndoChange[]>> | undefined): Readonly<Record<string, readonly UndoChange[]>> {
+  if (kept !== undefined) return kept;
+  const out: Record<string, UndoChange[]> = {};
+  for (const unit of units) {
+    const plan = undoPlan(records, unit, repo, scopeErrors);
+    if (plan.length > 0) out[unit.id] = plan;
+  }
+  return out;
+}
+
+export interface UndoResult {
+  readonly restored: readonly ScopeName[];
+  readonly failed: readonly { readonly scope: ScopeName; readonly message: string }[];
+  readonly note: { readonly kind: 'ok' | 'error'; readonly text: string };
+}
+
+/** Writes each change that can be written, in order, and does not stop at an error. */
+export function applyUndo(plan: readonly UndoChange[], write: (scope: ScopeName, target: Target) => Error | undefined): UndoResult {
+  const restored: ScopeName[] = [];
+  const failed: { scope: ScopeName; message: string }[] = [];
+  for (const change of plan) {
+    const error = change.cannot === undefined ? write(change.scope, change.to) : new Error(change.cannot);
+    if (error === undefined) restored.push(change.scope);
+    else failed.push({ scope: change.scope, message: error.message });
+  }
+  const first = failed[0];
+  const note: UndoResult['note'] =
+    first === undefined ? { kind: 'ok', text: 'Row restored' } : { kind: 'error', text: `Could not restore ${failed.map((f) => SCOPE_TITLES[f.scope]).join(', ')}: ${first.message.split('\n')[0] ?? ''}` };
+  return { restored, failed, note };
 }

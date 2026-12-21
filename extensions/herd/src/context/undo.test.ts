@@ -1,6 +1,7 @@
 import type { Unit } from '@herd/context-model';
 import { describe, expect, it } from 'vitest';
-import { RowRecords, undoPlan } from './undo.js';
+import type { UndoChange } from '@herd/webview-context';
+import { applyUndo, RowRecords, undoMapFor, undoPlan } from './undo.js';
 
 function plugin(over: Partial<Unit> = {}): Unit {
   return { id: 'plugin:p@mk', kind: 'plugin', name: 'p', description: '', installed: true, segments: { user: 'on', project: 'unset', local: 'unset' }, effective: true, switchable: 'yes', usageKey: 'plugin:p', favorite: false, ...over };
@@ -123,5 +124,64 @@ describe('undoPlan', () => {
     r.remember(plugin(), 'project', '/r');
     const now = plugin({ segments: { user: 'on', project: 'off', local: 'unset' } });
     expect(undoPlan(r, now, '/r', { project: 'Cannot change project settings: bad json' })[0]?.cannot).toContain('bad json');
+  });
+});
+
+describe('applyUndo', () => {
+  const plan: UndoChange[] = [
+    { scope: 'user', from: 'off', to: 'on' },
+    { scope: 'project', from: 'off', to: 'unset' },
+    { scope: 'local', from: 'on', to: 'unset', cannot: 'Choose a repository first.' },
+  ];
+
+  it('restores what it can, does not stop at an error, and names the failed scopes', () => {
+    const written: string[] = [];
+    const result = applyUndo(plan, (scope, target) => {
+      written.push(`${scope}:${target}`);
+      return scope === 'project' ? new Error('Cannot change project settings: bad json\nmore') : undefined;
+    });
+    expect(written).toEqual(['user:on', 'project:unset']);
+    expect(result.restored).toEqual(['user']);
+    expect(result.failed).toEqual([
+      { scope: 'project', message: 'Cannot change project settings: bad json\nmore' },
+      { scope: 'local', message: 'Choose a repository first.' },
+    ]);
+    expect(result.note).toEqual({ kind: 'error', text: 'Could not restore Project, Local: Cannot change project settings: bad json' });
+  });
+
+  it('says Row restored when every scope is written', () => {
+    const result = applyUndo(plan.slice(0, 2), () => undefined);
+    expect(result.restored).toEqual(['user', 'project']);
+    expect(result.failed).toEqual([]);
+    expect(result.note).toEqual({ kind: 'ok', text: 'Row restored' });
+  });
+
+  it('after a partial restore the failed scope keeps its record and the restored one does not', () => {
+    const r = new RowRecords();
+    r.remember(plugin({ segments: { user: 'on', project: 'on', local: 'unset' } }), 'user', '/r');
+    r.remember(plugin({ segments: { user: 'on', project: 'on', local: 'unset' } }), 'project', '/r');
+    // The user changed both scopes to off. Undo restores user (now on), the project write fails (still off).
+    const after = plugin({ segments: { user: 'on', project: 'off', local: 'unset' } });
+    expect(r.changes(after, '/r')).toEqual([{ scope: 'project', from: 'off', to: 'on' }]);
+    expect(r.changes(after, '/r')).toEqual([{ scope: 'project', from: 'off', to: 'on' }]);
+  });
+});
+
+describe('undoMapFor', () => {
+  const changed = plugin({ segments: { user: 'on', project: 'off', local: 'unset' } });
+
+  it('freshly loaded units recompute the map from the records', () => {
+    const r = new RowRecords();
+    r.remember(plugin(), 'project', '/r');
+    expect(undoMapFor(r, [changed], '/r', {}, undefined)).toEqual({ [changed.id]: [{ scope: 'project', from: 'off', to: 'unset' }] });
+  });
+
+  it('data that is not freshly loaded keeps the old map and leaves the records alone', () => {
+    const r = new RowRecords();
+    r.remember(plugin(), 'project', '/r');
+    const kept = { [changed.id]: [{ scope: 'project' as const, from: 'off' as const, to: 'unset' as const }] };
+    // Old units that match the record would make a recompute forget it.
+    expect(undoMapFor(r, [plugin()], '/r', {}, kept)).toBe(kept);
+    expect(r.changes(changed, '/r')).toHaveLength(1);
   });
 });

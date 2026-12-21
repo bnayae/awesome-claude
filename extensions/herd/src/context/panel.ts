@@ -1,15 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { basename, join } from 'node:path';
 import type { Exec, ScopeName } from '@herd/claude-cli';
-import { SCOPE_TITLES, type Target, type Usage } from '@herd/context-model';
-import { parseFromWebview, type FromWebview, type ToWebview, type UndoChange } from '@herd/webview-context';
+import { type Target, type Usage } from '@herd/context-model';
+import { parseFromWebview, type FromWebview, type ToWebview } from '@herd/webview-context';
 import * as vscode from 'vscode';
 import { addPlugin, pluginTarget, sameDialogRepo, scopeErrors, setSegment, WriteTracker } from './actions.js';
 import { dataMessage, noteText, type DataMessage } from './data-message.js';
 import { load } from './loader.js';
 import { chooseRepo, herdRepos } from './repos.js';
 import type { CatalogStore } from './store.js';
-import { RowRecords, undoPlan } from './undo.js';
+import { applyUndo, RowRecords, undoMapFor, undoPlan } from './undo.js';
 import { importSince, importTranscripts, readUsage } from './usage.js';
 
 export const CATALOG_VIEW_TYPE = 'herd.context';
@@ -116,8 +116,8 @@ export class CatalogPanel implements vscode.Disposable {
     this.lastRepo = repo;
     const { store, now } = this.deps;
     const current = (): boolean => generation === this.generation;
-    const publish = (result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }): void => {
-      if (current()) this.sendData(result, repo);
+    const publish = (result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }, keepUndo?: DataMessage['undo']): void => {
+      if (current()) this.sendData(result, repo, keepUndo);
     };
     void herdRepos(this.deps.env).then((roots) => {
       if (!current()) return;
@@ -136,14 +136,14 @@ export class CatalogPanel implements vscode.Disposable {
         now,
         favorites: store.favorites(),
         forceRefresh: force,
-        onProgress: publish,
+        onProgress: (progress) => { publish(progress); },
       });
       // The memento holds the new value at once, and sendData re-reads store.favorites() on every send,
       // so this publish already shows the moved favorites.
       store.migrateFavorites(result.units.map((u) => u.id));
       publish(result);
     } catch (error) {
-      publish({ units: this.latest?.units ?? [], notes: [`Catalog: ${error instanceof Error ? error.message : String(error)}`], refreshedAt: now() });
+      publish({ units: this.latest?.units ?? [], notes: [`Catalog: ${error instanceof Error ? error.message : String(error)}`], refreshedAt: now() }, this.latest?.undo ?? {});
     }
   }
 
@@ -181,19 +181,11 @@ export class CatalogPanel implements vscode.Disposable {
     return [...new Set([...folders, ...this.deps.store.repos(), ...this.herd, ...(repo === null ? [] : [repo])])];
   }
 
-  /** Favorites are read from the store on every send, so one toggled while details load is kept. */
+  /** `keepUndo`: pass the previous undo map for any data that is not freshly loaded (see `undoMapFor`). Favorites are read from the store on every send, so one toggled while details load is kept. */
   private sendData(result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }, repo: string | null, keepUndo?: DataMessage['undo']): void {
     const importedAt = this.usage?.partial === true ? this.deps.store.usageImport()?.importedAt : undefined;
     const errors = scopeErrors(this.deps.home, repo);
-    // A resend of old units (usage or repositories arrived) keeps the old undo: judging old values against the records would forget a record too early.
-    const undo: Record<string, UndoChange[]> = {};
-    if (keepUndo === undefined) {
-      for (const unit of result.units) {
-        const plan = undoPlan(this.records, unit, repo, errors);
-        if (plan.length > 0) undo[unit.id] = plan;
-      }
-    }
-    this.send(dataMessage({ ...result, favorites: this.deps.store.favorites(), usage: this.usage, repos: this.repoList(repo), repo, importedAt, scopeErrors: errors, undo: keepUndo ?? undo }));
+    this.send(dataMessage({ ...result, favorites: this.deps.store.favorites(), usage: this.usage, repos: this.repoList(repo), repo, importedAt, scopeErrors: errors, undo: undoMapFor(this.records, result.units, repo, errors, keepUndo) }));
   }
 
   private send(message: ToWebview): void {
@@ -336,27 +328,17 @@ export class CatalogPanel implements vscode.Disposable {
       this.note(unitId, 'error', 'Nothing to restore for this row.');
       return;
     }
-    const failures: { scope: ScopeName; message: string }[] = [];
-    await this.whileBusy(unitId, async () => {
-      for (const change of plan) {
-        if (change.cannot !== undefined) {
-          this.deps.log(`${tag} skipped ${change.scope}: ${change.cannot}`);
-          failures.push({ scope: change.scope, message: change.cannot });
-          continue;
-        }
-        const written = setSegment(unit, change.scope, change.to, { exec: this.deps.exec, home: this.deps.home, repo });
-        if (written instanceof Error) {
-          this.deps.log(`${tag} ${change.scope} refused: ${written.message.split('\n')[0] ?? ''}`);
-          failures.push({ scope: change.scope, message: written.message });
-        } else {
-          this.deps.log(`${tag} wrote ${change.scope} ${change.to}`);
-        }
-      }
+    const { result } = await this.whileBusy(unitId, async () => {
+      const applied = applyUndo(plan, (scope, target) => {
+        const written = setSegment(unit, scope, target, { exec: this.deps.exec, home: this.deps.home, repo });
+        this.deps.log(written instanceof Error ? `${tag} ${scope} refused: ${written.message.split('\n')[0] ?? ''}` : `${tag} wrote ${scope} ${target}`);
+        return written;
+      });
       if (!this.disposed) await this.reload(false);
+      return applied;
     });
-    const first = failures[0];
-    if (first === undefined) this.note(unitId, 'ok', 'Row restored');
-    else this.note(unitId, 'error', `Could not restore ${failures.map((f) => SCOPE_TITLES[f.scope]).join(', ')}: ${first.message.split('\n')[0] ?? ''}`);
+    for (const f of result.failed) this.deps.log(`${tag} not restored ${f.scope}: ${f.message.split('\n')[0] ?? ''}`);
+    this.note(unitId, result.note.kind, result.note.text);
   }
 
   /** The unit and its plugin id, when Add may change it now. Shows the refusal otherwise. */
