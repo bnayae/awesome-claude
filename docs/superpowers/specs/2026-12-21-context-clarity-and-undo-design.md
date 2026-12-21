@@ -46,7 +46,7 @@ The Context tab changes real settings, also at user level. The owner must see wh
 - Undo is an icon on the row after the scope controls, with a gap. It asks for approval and says it undoes the whole row.
 - The success toast and the toast's Undo button are removed. Built.
 - Herd writes the `enabledPlugins` entry itself for On, Off and Not set (approach A).
-- From the playground: the current value in the menu has a small "current" tag, not a check mark. The tooltip opens only on the ⓘ. The Undo control has a label, "Undo", next to its icon, and sits 22px after the scope buttons.
+- From the playground: the current value in the menu has a small "current" tag, not a check mark. The tooltip opens only on the ⓘ. The Undo control is a drawn curved arrow with the text "Undo row", shown as a quiet link that turns amber on hover. It sits 22px after the scope buttons.
 - On and Off show their icon next to the scope name. "Not set" shows no icon: `U ✓`, `P ✕`, `L`, and in the expanded row `User ✓`, `Project ✕`, `Local`.
 
 ## Evidence (Claude Code 2.1.351)
@@ -184,7 +184,7 @@ The two buttons, their confirm dialogs, their messages and their host code are r
 ### 8. Row Undo
 
 - Before the first successful change to a row, the host records that row's scope values. User scope is keyed by unit. Project and Local are keyed by repository and unit.
-- A changed row shows an Undo control on the same line, after the scope buttons: an icon and the word "Undo". A gap of 22px separates it from them. The owner did not like the "↶" character and picks the icon from the playground alternatives. Its tooltip: "Undo all changes to this row since the panel opened."
+- A changed row shows an Undo control on the same line, after the scope buttons: a drawn curved arrow and the text "Undo row". It looks like a quiet link and turns amber on hover. A gap of 22px separates it from the scope buttons. Owner pick from the playground; the "↶" character is not used. Its tooltip: "Undo all changes to this row since the panel opened."
 - A click on the icon changes nothing yet. It opens a confirm under the row. The confirm says:
   - This undoes every change to this row since the panel opened, not only the last one.
   - One line per scope that will change, with its file: "User: off → on (`~/.claude/settings.json`)".

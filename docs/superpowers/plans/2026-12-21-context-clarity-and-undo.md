@@ -23,7 +23,7 @@
 - UI copy, exact values from the spec:
   - Scope button, collapsed: `U ✓`, `P ✕`, `L`. Expanded: `User ✓`, `Project ✕`, `Local`. "Not set" shows no icon. A `▾` follows the label.
   - Menu items, in this order: "On" (`✓`), "Off" (`✕`), "Not set" (no icon). For a plugin skill the second item is "Blocked" (`⊘`), never "Off".
-  - Info icon `ⓘ`. The Undo control is an icon plus the word "Undo", 22px after the scope buttons. The owner picks the icon (Task 8). Undo tooltip "Undo all changes to this row since the panel opened." Confirm buttons "Undo row" and "Cancel".
+  - Info icon `ⓘ`. The Undo control is a drawn curved arrow (inline SVG) plus the text "Undo row", shown as a quiet link that turns amber on hover, 22px after the scope buttons. Undo tooltip "Undo all changes to this row since the panel opened." Confirm buttons "Undo row" and "Cancel".
   - Block wording: "Claude cannot run this skill. It stays listed and still costs context."
 - Scope reach words: User "everywhere", Project "for this repository, for everyone", Local "for this repository, just for you". Files: `~/.claude/settings.json`, `.claude/settings.json`, `.claude/settings.local.json`.
 - Local wins over Project, and Project wins over User.
@@ -761,7 +761,7 @@ const undoMsg = () => dataMsg({ undo: { [caveman.id]: [{ scope: 'project', from:
 test('a changed row shows the undo icon after the scope buttons; other rows do not', async () => {
   await show(undoMsg());
   const row = el(`.row[data-id="${caveman.id}"]`);
-  expect(row.querySelector('.st + .undo')?.textContent.trim()).toBe('Undo');
+  expect(row.querySelector('.st + .undo')?.textContent.trim()).toBe('Undo row');
   expect(row.querySelector('.undo svg')).not.toBeNull();
   expect(row.querySelector('.undo')?.getAttribute('title')).toBe('Undo all changes to this row since the panel opened.');
   expect(q(`.row[data-id="${own.id}"] .undo`)).toBeNull();
@@ -806,8 +806,8 @@ Expected: the new tests FAIL.
 - [ ] **Step 5: Implement the webview**
 
 - `messages.ts`: `UndoChange`, the `undo` map on `data`, the `undo` message.
-- `app.ts`: `private undoMap` from the data message; `private undoing: string | null`. The control is `<button class="undo" data-act="undo" title="Undo all changes to this row since the panel opened." aria-label="…">`, holding an inline `<svg aria-hidden="true">` icon and the text "Undo", drawn right after `.st`. The controller gives the icon path the owner picked; with no pick, a curved arrow that points back. The confirm follows the "+ Add" confirm pattern, class `confirm undoing`: the sentence "This undoes every change to <name> since the panel opened, not only the last one.", then one `<div class="change">` per change: `` `${SCOPE_TITLE[c.scope]}: ${from} → ${to} (${SCOPE_FILE[c.scope]})` ``, plus `. Cannot restore: <reason>` when `cannot` is set. Buttons "Undo row" (`title` "Writes these values back to their files.") and "Cancel" (`title` "Closes this box. Changes nothing.").
-- `styles.ts`: `.undo { margin-left:22px; }`. The gap is the owner's value. The look (outline, quiet link, chip or filled) is the owner's pick; with no pick, an amber outline.
+- `app.ts`: `private undoMap` from the data message; `private undoing: string | null`. The control is `<button class="undo" data-act="undo" title="Undo all changes to this row since the panel opened." aria-label="…">`, holding an inline icon and the text "Undo row", drawn right after `.st`. The icon is `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>`, drawn with `stroke: currentColor`, no fill, in a lit `svg` or `html` template. The owner picked this arrow in the playground. The confirm follows the "+ Add" confirm pattern, class `confirm undoing`: the sentence "This undoes every change to <name> since the panel opened, not only the last one.", then one `<div class="change">` per change: `` `${SCOPE_TITLE[c.scope]}: ${from} → ${to} (${SCOPE_FILE[c.scope]})` ``, plus `. Cannot restore: <reason>` when `cannot` is set. Buttons "Undo row" (`title` "Writes these values back to their files.") and "Cancel" (`title` "Closes this box. Changes nothing.").
+- `styles.ts`: `.undo { margin-left:22px; }`. The gap is the owner's value. The look is the owner's pick, a quiet link: no border, no background, dim text colour, 13px icon with a 2px round stroke. On hover and on keyboard focus it turns amber and the text is underlined.
 
 - [ ] **Step 6: Add the extension-host tests**
 
