@@ -223,6 +223,24 @@ describe('catalog view', () => {
     expect(q('.detail')).toBeNull();
   });
 
+  test('a click on the menu container itself keeps the menu open and does not expand or collapse the row', async () => {
+    await show(dataMsg({ units: [caveman] }));
+    await click(`.row[data-id="${caveman.id}"] [data-scope="project"]`);
+    await click('.smenu');
+    expect(sent.some((m) => m.type === 'ui' || m.type === 'set')).toBe(false);
+    expect(q('.detail')).toBeNull();
+    expect(q('.smenu')).not.toBeNull();
+    await click(`.row[data-id="${caveman.id}"] .tgl`);
+    await click(`.row[data-id="${caveman.id}"] .st [data-scope="local"]`);
+    sent.length = 0;
+    await click('.row .st .smenu');
+    await click('.detail [data-scope="user"]');
+    await click('.detail .smenu');
+    expect(sent.some((m) => m.type === 'ui')).toBe(false);
+    expect(q('.detail')).not.toBeNull();
+    expect(q('.detail .smenu')).not.toBeNull();
+  });
+
   test('a pick posts set with the target and closes the menu', async () => {
     await show(dataMsg({ units: [caveman] }));
     await click(`.row[data-id="${caveman.id}"] [data-scope="project"]`);

@@ -483,7 +483,7 @@ export class CatalogView extends LitElement {
   }
 
   private renderMenu(u: Unit, s: ScopeName, options: readonly ScopeOption[], ctx: OptionContext): TemplateResult {
-    return html`<div class="smenu" role="menu">${options.map((option) => {
+    return html`<div class="smenu" role="menu" @click=${stop(() => undefined)}>${options.map((option) => {
       const { does, why } = describeOption(u, s, option, ctx);
       const tip = why === undefined ? does : `${does} Not available: ${why}`;
       const label = ITEM_LABEL[option.target];
