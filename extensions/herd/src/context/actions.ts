@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync } from 'node:fs';
 import { pluginCommand, readScopeSettings, setDeniedAgent, setEntry, setSkillOverride, settingsPath, type Exec, type ScopeName } from '@herd/claude-cli';
-import type { Unit } from '@herd/context-model';
+import { describeOption, scopeOptions, type Target, type Unit } from '@herd/context-model';
 
 export interface ToggleDeps {
   readonly exec: Exec;
@@ -35,6 +35,43 @@ function settingsRefusal(home: string, repo: string | null, scope: ScopeName, fi
     return undefined;
   } catch {
     return new Error(`Cannot change ${scope} settings: ${file} is not writable`);
+  }
+}
+
+/** Why each scope in view cannot be changed: its settings file does not parse, or is not writable. */
+export function scopeErrors(home: string, repo: string | null): Partial<Record<ScopeName, string>> {
+  const out: Partial<Record<ScopeName, string>> = {};
+  for (const scope of repo === null ? SCOPES.filter((s) => s === 'user') : SCOPES) {
+    const refused = settingsRefusal(home, repo, scope, settingsPath(home, repo ?? '', scope));
+    if (refused !== undefined) out[scope] = refused.message;
+  }
+  return out;
+}
+
+/**
+ * Sets one scope of one unit to a value. Writes the settings file itself, with no `claude` call.
+ * A value the item list refuses is an Error with the reason. A value the scope holds already writes nothing.
+ */
+export function setSegment(unit: Unit, scope: ScopeName, target: Target, deps: ToggleDeps): Error | undefined {
+  const fileError = scopeErrors(deps.home, deps.repo)[scope];
+  const ctx = { hasRepo: deps.repo !== null, busy: false, ...(fileError === undefined ? {} : { fileError }) };
+  const option = scopeOptions(unit, scope, ctx).find((o) => o.target === target);
+  if (option === undefined) return new Error(`Unknown value: ${target}`);
+  if (option.refusal !== undefined) return new Error(describeOption(unit, scope, option, ctx).why ?? `${unit.name} cannot be changed here`);
+  if (option.current) return undefined;
+  const file = settingsPath(deps.home, deps.repo ?? '', scope);
+  const root = scope === 'user' ? null : deps.repo;
+  switch (unit.kind) {
+    case 'plugin': {
+      if (!unit.id.startsWith(PLUGIN_PREFIX)) return new Error(`Not a plugin: ${unit.id}`);
+      return setEntry(file, ['enabledPlugins', unit.id.slice(PLUGIN_PREFIX.length)], target === 'unset' ? undefined : target === 'on', root);
+    }
+    case 'skill':
+      return setSkillOverride(file, unit.name, target === 'unset' ? undefined : target, root);
+    case 'agent':
+      return setDeniedAgent(file, unit.name, target === 'off', root);
+    case 'mcp':
+      return new Error(`${unit.name} is read-only`);
   }
 }
 

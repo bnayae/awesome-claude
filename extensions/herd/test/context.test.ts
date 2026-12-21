@@ -7,7 +7,11 @@ interface UnitLike {
   readonly segments: { readonly user?: string };
 }
 interface Probe {
-  readonly contextSend: (message: { readonly type: 'toggle'; readonly unitId: string; readonly scope: 'user' | 'project' | 'local' }) => Promise<void>;
+  readonly contextSend: (
+    message:
+      | { readonly type: 'toggle'; readonly unitId: string; readonly scope: 'user' | 'project' | 'local' }
+      | { readonly type: 'set'; readonly unitId: string; readonly scope: 'user' | 'project' | 'local'; readonly target: 'on' | 'off' | 'unset' },
+  ) => Promise<void>;
   readonly contextData: () => { readonly units: readonly UnitLike[]; readonly notes: readonly string[] } | undefined;
 }
 
@@ -99,6 +103,13 @@ suite('context', function () {
     await Promise.all([first, second]);
     // One flip, not two: the earlier test left it off, so one flip gives on.
     assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === 'skill:own/user/vt-skill')?.segments.user, 'on');
+  });
+
+  test('set writes the target value and the data shows it', async () => {
+    await probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'off' });
+    assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === 'skill:own/user/vt-skill')?.segments.user, 'off');
+    await probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'unset' });
+    assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === 'skill:own/user/vt-skill')?.segments.user, 'unset');
   });
 
   suiteTeardown(async () => {

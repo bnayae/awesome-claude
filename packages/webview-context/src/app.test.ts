@@ -16,7 +16,7 @@ const managed = unit({ id: 'plugin:corp@mk', kind: 'plugin', name: 'corp', marke
 const codeReview = unit({ id: 'plugin:code-review@official', kind: 'plugin', name: 'code-review', marketplace: 'official', description: 'Reviews code', installed: false, segments: {}, effective: null });
 const UNITS = [caveman, review, own, github, managed, codeReview];
 
-const dataMsg = (over: Partial<Extract<ToWebview, { type: 'data' }>> = {}): ToWebview => ({ type: 'data', units: UNITS, usage: null, repos: ['/r/api'], repo: '/r/api', notes: [], refreshedAt: 0, ...over });
+const dataMsg = (over: Partial<Extract<ToWebview, { type: 'data' }>> = {}): ToWebview => ({ type: 'data', units: UNITS, usage: null, repos: ['/r/api'], repo: '/r/api', notes: [], refreshedAt: 0, scopeErrors: {}, ...over });
 
 let view: CatalogView;
 let sent: FromWebview[];

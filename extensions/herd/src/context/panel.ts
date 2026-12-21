@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { basename, join } from 'node:path';
 import type { Exec, ScopeName } from '@herd/claude-cli';
-import type { Usage } from '@herd/context-model';
+import type { Target, Usage } from '@herd/context-model';
 import { parseFromWebview, type FromWebview, type ToWebview } from '@herd/webview-context';
 import * as vscode from 'vscode';
-import { addPlugin, pluginTarget, sameDialogRepo, toggle, WriteTracker } from './actions.js';
+import { addPlugin, pluginTarget, sameDialogRepo, scopeErrors, setSegment, toggle, WriteTracker } from './actions.js';
 import { dataMessage, type DataMessage } from './data-message.js';
 import { load } from './loader.js';
 import { chooseRepo, herdRepos } from './repos.js';
@@ -38,6 +38,9 @@ function workspaceFolders(): string[] {
 }
 
 /** The catalog in an editor tab. One per window; the second open reveals the first. */
+const SCOPE_TITLES: Readonly<Record<ScopeName, string>> = { user: 'User', project: 'Project', local: 'Local' };
+const VALUE_WORDS: Readonly<Record<Target, string>> = { on: 'on', off: 'off', unset: 'not set' };
+
 export class CatalogPanel implements vscode.Disposable {
   private static current: CatalogPanel | undefined;
 
@@ -181,7 +184,7 @@ export class CatalogPanel implements vscode.Disposable {
   /** Favorites are read from the store on every send, so one toggled while details load is kept. */
   private sendData(result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }, repo: string | null): void {
     const importedAt = this.usage?.partial === true ? this.deps.store.usageImport()?.importedAt : undefined;
-    this.send(dataMessage({ ...result, favorites: this.deps.store.favorites(), usage: this.usage, repos: this.repoList(repo), repo, importedAt }));
+    this.send(dataMessage({ ...result, favorites: this.deps.store.favorites(), usage: this.usage, repos: this.repoList(repo), repo, importedAt, scopeErrors: scopeErrors(this.deps.home, repo) }));
   }
 
   private send(message: ToWebview): void {
@@ -229,6 +232,9 @@ export class CatalogPanel implements vscode.Disposable {
         return;
       case 'toggle':
         await this.toggle(message.unitId, message.scope);
+        return;
+      case 'set':
+        await this.set(message.unitId, message.scope, message.target);
         return;
       case 'add':
         await this.add(message.unitId, message.scope, message.repo);
@@ -289,6 +295,38 @@ export class CatalogPanel implements vscode.Disposable {
       return;
     }
     this.note(unitId, 'ok', `Turned ${result.on ? 'on' : 'off'} in ${scope} · ${this.where(scope, repo)}`);
+  }
+
+  /** Sets one scope to a value and reloads, both while the row shows "saving…". The result shows on the row. */
+  private async set(unitId: string, scope: ScopeName, target: Target): Promise<void> {
+    const tag = `set ${unitId} ${scope} ${target}:`;
+    this.deps.log(`${tag} received`);
+    const data = this.latest;
+    const unit = data?.units.find((u) => u.id === unitId);
+    if (data === undefined || unit === undefined) {
+      this.deps.log(`${tag} refused: no data or no such row`);
+      this.note(unitId, 'error', 'This row is out of date. Refresh and try again.');
+      return;
+    }
+    if (this.writes.isBusy(unitId)) {
+      this.deps.log(`${tag} refused: row is busy`);
+      this.note(unitId, 'error', 'Wait for the current change to finish');
+      return;
+    }
+    const repo = data.repo;
+    const { result } = await this.whileBusy(unitId, async () => {
+      const written = setSegment(unit, scope, target, { exec: this.deps.exec, home: this.deps.home, repo });
+      this.deps.log(written instanceof Error ? `${tag} refused: ${written.message.split('\n')[0] ?? ''}` : `${tag} wrote`);
+      if (!this.disposed) await this.reload(false);
+      return written;
+    });
+    const after = this.latest?.units.find((u) => u.id === unitId);
+    this.deps.log(`${tag} reloaded: before ${JSON.stringify(unit.segments)} after ${JSON.stringify(after?.segments)}`);
+    if (result instanceof Error) {
+      this.note(unitId, 'error', result.message);
+      return;
+    }
+    this.note(unitId, 'ok', `${SCOPE_TITLES[scope]}: ${VALUE_WORDS[target]}`);
   }
 
   /** The unit and its plugin id, when Add may change it now. Shows the refusal otherwise. */

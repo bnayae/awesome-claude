@@ -30,7 +30,7 @@ const sources: Sources = {
 };
 
 function input(over: Partial<DataInput> = {}): DataInput {
-  return { units: buildUnits(sources, 'per-entry'), notes: [], refreshedAt: 1, favorites: [], usage: null, repos: ['/r/api'], repo: '/r/api', importedAt: undefined, ...over };
+  return { units: buildUnits(sources, 'per-entry'), notes: [], refreshedAt: 1, favorites: [], usage: null, repos: ['/r/api'], repo: '/r/api', importedAt: undefined, scopeErrors: {}, ...over };
 }
 
 describe('dataMessage', () => {
@@ -49,6 +49,12 @@ describe('dataMessage', () => {
     expect(partial).toHaveLength(1);
     expect(partial[0]?.startsWith('Usage: partial, imported ')).toBe(true);
     expect(message.notes).toContain('other');
+  });
+
+  test('scope errors pass through and the webview accepts them', () => {
+    const message = dataMessage(input({ scopeErrors: { project: 'bad json' } }));
+    expect(message.scopeErrors).toEqual({ project: 'bad json' });
+    expect(parseToWebview(JSON.parse(JSON.stringify(message)))).toEqual(message);
   });
 
   test('favorites come from the input', () => {

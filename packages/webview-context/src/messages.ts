@@ -1,4 +1,4 @@
-import type { Kind, ScopeName, Seg, SortId, Unit, Usage } from '@herd/context-model';
+import type { Kind, ScopeName, Seg, SortId, Target, Unit, Usage } from '@herd/context-model';
 import { bool, isRecord, num, str } from '@herd/model';
 
 /** The host stores these choices (per machine) and sends them back on open. */
@@ -20,6 +20,8 @@ export type ToWebview =
       readonly repo: string | null;
       readonly notes: readonly string[];
       readonly refreshedAt: number;
+      /** Why a scope's settings file cannot be changed. Only scopes in view with a problem appear. */
+      readonly scopeErrors: Partial<Record<ScopeName, string>>;
     }
   | { readonly type: 'ui'; readonly ui: CatalogUi }
   | { readonly type: 'busy'; readonly unitId: string; readonly busy: boolean }
@@ -30,6 +32,7 @@ export type FromWebview =
   | { readonly type: 'ready' }
   | { readonly type: 'ui'; readonly ui: CatalogUi }
   | { readonly type: 'toggle'; readonly unitId: string; readonly scope: ScopeName }
+  | { readonly type: 'set'; readonly unitId: string; readonly scope: ScopeName; readonly target: Target }
   | { readonly type: 'favorite'; readonly unitId: string }
   /** `repo`: the repository the confirm was opened for. The host refuses it when that is no longer the current one. */
   | { readonly type: 'add'; readonly unitId: string; readonly scope: ScopeName; readonly repo: string | null }
@@ -43,6 +46,7 @@ export type FromWebview =
 const KINDS: readonly Kind[] = ['plugin', 'skill', 'mcp', 'agent'];
 const SEGS: readonly Seg[] = ['on', 'off', 'unset', 'locked'];
 const SCOPES: readonly ScopeName[] = ['user', 'project', 'local'];
+const TARGETS: readonly Target[] = ['on', 'off', 'unset'];
 const SORTS: readonly SortId[] = ['best', 'az', 'popularity', 'most-used', 'cost', 'least-used', 'recent'];
 const NOTE_KINDS: readonly ('ok' | 'error')[] = ['ok', 'error'];
 const SWITCHABLE: readonly Unit['switchable'][] = ['yes', 'plugin-only', 'read-only'];
@@ -113,6 +117,18 @@ function parseUnit(value: unknown): Unit | null {
   };
 }
 
+function parseScopeErrors(value: unknown): Partial<Record<ScopeName, string>> | null {
+  if (value === undefined) return {};
+  if (!isRecord(value)) return null;
+  const out: Partial<Record<ScopeName, string>> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    const scope = pick(SCOPES, key);
+    if (scope === undefined || typeof raw !== 'string') return null;
+    out[scope] = raw;
+  }
+  return out;
+}
+
 function parseUsage(value: unknown): Usage | null | undefined {
   if (value === null) return null;
   if (!isRecord(value)) return undefined;
@@ -157,14 +173,15 @@ export function parseToWebview(json: unknown): ToWebview | null {
       const notes = strings(json['notes']);
       const repo = repoOf(json);
       const refreshedAt = num(json, 'refreshedAt');
-      if (!Array.isArray(rawUnits) || usage === undefined || repos === null || notes === null || repo === undefined || refreshedAt === undefined) return null;
+      const scopeErrors = parseScopeErrors(json['scopeErrors']);
+      if (scopeErrors === null || !Array.isArray(rawUnits) || usage === undefined || repos === null || notes === null || repo === undefined || refreshedAt === undefined) return null;
       const units: Unit[] = [];
       for (const raw of rawUnits) {
         const unit = parseUnit(raw);
         if (unit === null) return null;
         units.push(unit);
       }
-      return { type: 'data', units, usage, repos, repo, notes, refreshedAt };
+      return { type: 'data', units, usage, repos, repo, notes, refreshedAt, scopeErrors };
     }
     case 'ui': {
       const ui = parseUi(json['ui']);
@@ -210,6 +227,11 @@ export function parseFromWebview(json: unknown): FromWebview | null {
     case 'toggle': {
       const scope = pick(SCOPES, str(json, 'scope'));
       return unitId === undefined || scope === undefined ? null : { type: 'toggle', unitId, scope };
+    }
+    case 'set': {
+      const scope = pick(SCOPES, str(json, 'scope'));
+      const target = pick(TARGETS, str(json, 'target'));
+      return unitId === undefined || scope === undefined || target === undefined ? null : { type: 'set', unitId, scope, target };
     }
     case 'add': {
       const scope = pick(SCOPES, str(json, 'scope'));

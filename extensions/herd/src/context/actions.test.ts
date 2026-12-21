@@ -1,10 +1,10 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Exec, ExecOptions } from '@herd/claude-cli';
 import type { Unit } from '@herd/context-model';
-import { addPlugin, sameDialogRepo, toggle, WriteTracker, type ToggleDeps, type Toggled } from './actions.js';
+import { addPlugin, sameDialogRepo, scopeErrors, setSegment, toggle, WriteTracker, type ToggleDeps, type Toggled } from './actions.js';
 
 interface Call {
   readonly args: readonly string[];
@@ -235,6 +235,82 @@ describe('toggle: own agents', () => {
     const result = await toggle(agent({ segments: { user: 'off', project: 'unset', local: 'unset' }, effective: false }), 'local', deps());
     expect(result).toBeInstanceOf(Error);
     expect(result instanceof Error ? result.message : '').toContain('user');
+  });
+});
+
+describe('setSegment', () => {
+  it('writes a plugin entry itself for on, off and unset, with no CLI call', () => {
+    expect(setSegment(plugin(), 'project', 'off', deps())).toBeUndefined();
+    expect(read(projectFile())).toEqual({ enabledPlugins: { 'p@m': false } });
+    expect(setSegment(plugin({ segments: { user: 'on', project: 'off', local: 'unset' } }), 'project', 'on', deps())).toBeUndefined();
+    expect(read(projectFile())).toEqual({ enabledPlugins: { 'p@m': true } });
+    expect(setSegment(plugin({ segments: { user: 'on', project: 'on', local: 'unset' } }), 'project', 'unset', deps())).toBeUndefined();
+    expect(read(projectFile())).toEqual({ enabledPlugins: {} });
+    expect(calls).toEqual([]);
+  });
+  it('writes a project entry while local already decides', () => {
+    expect(setSegment(plugin({ segments: { user: 'on', project: 'unset', local: 'off' } }), 'project', 'on', deps())).toBeUndefined();
+    expect(read(projectFile())).toEqual({ enabledPlugins: { 'p@m': true } });
+  });
+  it('writes a user entry outside the repository', () => {
+    expect(setSegment(plugin(), 'user', 'on', deps({ repo: null }))).toBeUndefined();
+    expect(read(userFile())).toEqual({ enabledPlugins: { 'p@m': true } });
+  });
+  it('sets and removes a skill override and an agent deny rule', () => {
+    expect(setSegment(skill(), 'user', 'off', deps())).toBeUndefined();
+    expect(read(userFile())).toEqual({ skillOverrides: { pr: 'off' } });
+    expect(setSegment(skill({ segments: { user: 'off', project: 'unset', local: 'unset' } }), 'user', 'on', deps())).toBeUndefined();
+    expect(read(userFile())).toEqual({ skillOverrides: { pr: 'on' } });
+    expect(setSegment(skill({ segments: { user: 'on', project: 'unset', local: 'unset' } }), 'user', 'unset', deps())).toBeUndefined();
+    expect(read(userFile())).toEqual({ skillOverrides: {} });
+    expect(setSegment(agent(), 'local', 'off', deps())).toBeUndefined();
+    expect(read(localFile())).toEqual({ permissions: { deny: ['Agent(reviewer)'] } });
+    expect(setSegment(agent({ segments: { user: 'unset', project: 'unset', local: 'off' } }), 'local', 'unset', deps())).toBeUndefined();
+    expect(read(localFile())).toEqual({ permissions: { deny: [] } });
+    expect(calls).toEqual([]);
+  });
+  it('a value the scope holds already writes nothing', () => {
+    expect(setSegment(plugin({ segments: { user: 'unset', project: 'on', local: 'unset' } }), 'project', 'on', deps())).toBeUndefined();
+    expect(existsSync(projectFile())).toBe(false);
+  });
+  it('refuses agent On, no repository, a locked value and a file that does not parse, and writes nothing', () => {
+    const agentOn = setSegment(agent(), 'user', 'on', deps());
+    expect(agentOn?.message).toBe('Claude Code has no setting that forces an agent on. "Not set" removes the block.');
+    expect(setSegment(plugin(), 'project', 'on', deps({ repo: null }))?.message).toBe('Choose a repository first.');
+    const locked = setSegment(skill({ segments: { user: 'locked', project: 'unset', local: 'unset' } }), 'user', 'off', deps());
+    expect(locked?.message).toBe('The file holds a value Herd does not change.');
+    mkdirSync(join(repo, '.claude'), { recursive: true });
+    writeFileSync(localFile(), '{ nope');
+    const broken = setSegment(plugin(), 'local', 'on', deps());
+    expect(broken?.message).toContain('local settings');
+    expect(readFileSync(localFile(), 'utf8')).toBe('{ nope');
+    expect(existsSync(userFile())).toBe(false);
+    expect(existsSync(projectFile())).toBe(false);
+    expect(calls).toEqual([]);
+  });
+  it('refuses a read-only unit and a plugin part', () => {
+    const mcp = unitOf({ id: 'mcp:own/user/x', kind: 'mcp', name: 'x', switchable: 'read-only', readOnlyReason: 'managed' });
+    expect(setSegment(mcp, 'user', 'off', deps())?.message).toBe('managed');
+    expect(setSegment(skill({ switchable: 'plugin-only', plugin: 'p' }), 'user', 'off', deps())?.message).toBe('It turns on and off with its plugin.');
+  });
+});
+
+describe('scopeErrors', () => {
+  it('names a file that does not parse and a file that is not writable', () => {
+    expect(scopeErrors(home, repo)).toEqual({});
+    mkdirSync(join(repo, '.claude'), { recursive: true });
+    writeFileSync(projectFile(), '{ nope');
+    put(localFile(), {});
+    chmodSync(localFile(), 0o444);
+    const errors = scopeErrors(home, repo);
+    expect(errors.user).toBeUndefined();
+    expect(errors.project).toContain('project settings');
+    if (process.getuid?.() !== 0) expect(errors.local).toContain('is not writable');
+  });
+  it('covers the user scope only without a repository', () => {
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(userFile(), '{ nope');
+    expect(Object.keys(scopeErrors(home, null))).toEqual(['user']);
   });
 });
 
