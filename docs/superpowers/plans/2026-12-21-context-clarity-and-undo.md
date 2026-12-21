@@ -497,8 +497,8 @@ git commit -m "feat(herd): set a scope to on, off or not set with direct setting
 - Removes: the `toggle` message, `CatalogPanel.toggle`, `toggle`, `Toggled` and `WriteTracker.isLatest` in `actions.ts`, with their tests. Extension-host tests that post `toggle` post `set`.
 - Markup the tests rely on:
   - Scope button: `<button class="<seg>" data-scope="<scope>" aria-haspopup="menu" aria-expanded="true|false" title="…">`. Text `U ✓ ▾`, `P ✕ ▾`, `L ▾`. In the expanded row the same button has `data-where="detail"` and text `User ✓ ▾`, `Project ✕ ▾`, `Local ▾`.
-  - Menu: `<div class="smenu" role="menu">` right after its button, with three `<div class="mi" role="menuitemradio" data-target="on|off|unset" aria-checked aria-disabled tabindex="0" data-tip="…">`. Each holds `<span class="ic">`, `<span class="lb">` and `<span class="info" tabindex="0" data-tip="…">ⓘ</span>`.
-  - `data-tip` is `does`, plus ` Not available: <why>` for a refused item. CSS draws it as a bubble on `:hover` and `:focus` (`[data-tip]:hover::after { content: attr(data-tip) }`), so it shows at once and without script.
+  - Menu: `<div class="smenu" role="menu">` right after its button, with three `<div class="mi" role="menuitemradio" data-target="on|off|unset" aria-checked aria-disabled tabindex="0" aria-label="…">`. Each holds `<span class="ic">`, `<span class="lb">` and `<span class="info" data-tip="…">ⓘ</span>`. Only `.info` carries `data-tip`, so one bubble shows, never two. The item's `aria-label` is its label plus the same text.
+  - `data-tip` is `does`, plus ` Not available: <why>` for a refused item. CSS draws it as a bubble when the pointer is anywhere on the item or the item has focus (`.mi:hover .info::after, .mi:focus .info::after { content: attr(data-tip) }`), so it shows at once and without script.
 - The button's `title`: `<Scope title>: on|off|not set. Applies <reach>. Click to change.`
 - Menu state lives in the view: `private menu: { unitId: string; scope: ScopeName; where: 'row' | 'detail' } | null`. One menu at a time. It closes on a pick, on Escape, on a click outside, and when new data arrives for another repository.
 
@@ -527,7 +527,7 @@ test('a pick posts set with the target and closes the menu', async () => {
 });
 test('the current item and a refused item post nothing; the refused one says why', async () => {
   /* own agent, user scope: On has aria-disabled="true" and data-tip ending with
-     'Not available: Claude Code has no setting that forces an agent on. "Not set" removes the block.'
+     'Not available: Claude Code has no setting that forces an agent on. "Not set" removes the block.' (read from its .info)
      a click on it and on the current item posts nothing */
 });
 test('with no repository the P and L menus open with three refused items', async () => { /* data-tip ends 'Not available: Choose a repository first.' */ });
@@ -546,7 +546,7 @@ test('the expanded row shows User, Project and Local controls that open the same
 test('every button and menu item has a tooltip', async () => {
   /* show data with: a plugin, an own skill, an own agent, a not installed plugin, usage null, more rows than the limit;
      expand a row, open a scope menu, open the + Add confirm, open the sort menu and a picker;
-     every `button` and `.mi` has a non-empty `title` or `data-tip` */
+     every `button`, `[role="button"]` and `.mi` has a non-empty `title`, or for `.mi` a non-empty `data-tip` on its `.info` */
 });
 ```
 
@@ -568,7 +568,7 @@ Expected: the new tests FAIL.
 - A pick calls `this.clearNote(u.id)`, posts `set`, closes the menu.
 - Keyboard: Enter and Space on a focused `.mi` pick it. Escape closes the menu and returns focus to its button.
 - Give every other button a `title` that says what it does: sort, each filter chip and picker, "Any …", favorites header, star ("Add to favorites" or "Remove from favorites"), "+ Add", the Add confirm's scope choices, "Install" and "Cancel", "Add folder…", "Refresh", "Import usage", "Show more".
-- `styles.ts`: `.seg` wrapper with `position:relative`; `.smenu` after the existing `.menu` look; `.mi`, `.mi[aria-disabled="true"]`, `.info`; the `[data-tip]` bubble, opening to the left of the item; `.sline`.
+- `styles.ts`: remove `overflow:hidden` from `.st` and round the first and last button instead. With it the menu would be clipped, and happy-dom cannot show that. `.seg` wrapper with `position:relative`; `.smenu` after the existing `.menu` look; `.mi`, `.mi[aria-disabled="true"]`, `.info`; the `[data-tip]` bubble, opening to the left of the item; `.sline`.
 
 - [ ] **Step 4: Remove `toggle`**
 
@@ -588,7 +588,9 @@ git commit -m "feat(webview-context): scope dropdown with On, Off and Not set, i
 
 - [ ] **Step 7: Owner check (controller, not the implementer)**
 
-The controller asks the owner to run `pnpm dev`, open "Herd: Open Context", pick a value on Project or Local (not User), and paste the "Herd Context" Output lines. The cause of the first report is still not confirmed.
+The controller asks the owner to run `pnpm dev`, open "Herd: Open Context", pick a value on Project or Local (not User), and paste the "Herd Context" Output lines. The cause of the first report is still not confirmed. No automated test checks the look of the menu or the bubble, so this check is the only proof of it.
+
+Look values (▾ on the button, bubble tooltip, the mark of the current item, icon-only expanded row) follow the owner's playground answer when there is one. With no answer the controller builds the values in this task and records a ruling.
 
 ---
 
@@ -679,7 +681,7 @@ claude -p 'Call the Skill tool with skill "mattpocock-skills:wizard". Then answe
 
 Expected: `wizard: denied - "Skill execution blocked by permission rules"`.
 
-User: do not change the real `~/.claude/settings.json`. Write the same rule to a scratch file and pass it with `--settings <file>` from a folder with no `.claude` folder. If the CLI has no such flag or the run cannot sign in, report "user scope not verified".
+User: do not change the real `~/.claude/settings.json`. Build a scratch config folder: copy `~/.claude/settings.json`, `plugins/installed_plugins.json`, `plugins/known_marketplaces.json` and the `mattpocock-skills` cache folder into it, with the paths inside the two JSON files pointed at the copy. Add the rule to the copy's `settings.json`. Run the same command from a folder with no `.claude` folder, with `CLAUDE_CONFIG_DIR` set to the copy and `HOME` set to a scratch folder. `--settings <file>` is not a test of User scope: it is another settings layer. If the run cannot sign in, report "user scope not verified".
 
 A scope that answers "allowed", or that could not be verified, goes into a constant `UNVERIFIED_BLOCK_SCOPES: readonly ScopeName[]` in `options.ts`. For a scope in that list the Blocked item of a unit with `block` gets refusal `not-verified`, with `why` "Herd has not verified that a block works at this scope." Add one test for it. The task report names the scope. The controller tells the owner.
 
