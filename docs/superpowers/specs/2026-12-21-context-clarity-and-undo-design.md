@@ -228,3 +228,14 @@ A part id is `<kind>:<plugin>@<marketplace>/<part>`. The detail view lists parts
 - Whether tooltip texts travel in the data message or are built in the webview. The data message must stay small.
 - Log line format.
 - README and CHANGELOG entries. The webview messages and unit ids are internal, so no public API breaks.
+
+### 12. Wider Skill rules
+
+Added on 2026-12-21, approved by the owner.
+
+- Evidence (Claude Code, Local scope in scratch repositories): these rules block `mattpocock-skills:wizard`: `Skill(mattpocock-skills:*)`, `Skill(wizard)`, `Skill(*)`, and `Skill` with no brackets. These do not: `Skill(mattpocock-skills)` and `Skill(mattpocock-skills:wiz*)`.
+- Herd reads those four forms in each scope file. A plugin skill hit by one shows "Blocked" (`⊘`) at that scope, read-only.
+- Every item of that scope is disabled. Its tooltip says: "Blocked by the rule `<rule>` in `<file>`. Herd does not change that rule."
+- The row's state counts such a block like an exact one.
+- Herd never writes or removes these rules. Undo lists such a scope as "cannot restore", with the same reason.
+- Out of scope: own skills hit by `Skill(*)` or `Skill`.
