@@ -23,7 +23,7 @@
 - UI copy, exact values from the spec:
   - Scope button, collapsed: `U ✓`, `P ✕`, `L`. Expanded: `User ✓`, `Project ✕`, `Local`. "Not set" shows no icon. A `▾` follows the label.
   - Menu items, in this order: "On" (`✓`), "Off" (`✕`), "Not set" (no icon). For a plugin skill the second item is "Blocked" (`⊘`), never "Off".
-  - Info icon `ⓘ`. Undo icon `↶`. Undo tooltip "Undo all changes to this row since the panel opened." Confirm buttons "Undo row" and "Cancel".
+  - Info icon `ⓘ`. The Undo control is an icon plus the word "Undo", 22px after the scope buttons. The owner picks the icon (Task 8). Undo tooltip "Undo all changes to this row since the panel opened." Confirm buttons "Undo row" and "Cancel".
   - Block wording: "Claude cannot run this skill. It stays listed and still costs context."
 - Scope reach words: User "everywhere", Project "for this repository, for everyone", Local "for this repository, just for you". Files: `~/.claude/settings.json`, `.claude/settings.json`, `.claude/settings.local.json`.
 - Local wins over Project, and Project wins over User.
@@ -497,8 +497,8 @@ git commit -m "feat(herd): set a scope to on, off or not set with direct setting
 - Removes: the `toggle` message, `CatalogPanel.toggle`, `toggle`, `Toggled` and `WriteTracker.isLatest` in `actions.ts`, with their tests. Extension-host tests that post `toggle` post `set`.
 - Markup the tests rely on:
   - Scope button: `<button class="<seg>" data-scope="<scope>" aria-haspopup="menu" aria-expanded="true|false" title="…">`. Text `U ✓ ▾`, `P ✕ ▾`, `L ▾`. In the expanded row the same button has `data-where="detail"` and text `User ✓ ▾`, `Project ✕ ▾`, `Local ▾`.
-  - Menu: `<div class="smenu" role="menu">` right after its button, with three `<div class="mi" role="menuitemradio" data-target="on|off|unset" aria-checked aria-disabled tabindex="0" aria-label="…">`. Each holds `<span class="ic">`, `<span class="lb">` and `<span class="info" data-tip="…">ⓘ</span>`. Only `.info` carries `data-tip`, so one bubble shows, never two. The item's `aria-label` is its label plus the same text.
-  - `data-tip` is `does`, plus ` Not available: <why>` for a refused item. CSS draws it as a bubble when the pointer is anywhere on the item or the item has focus (`.mi:hover .info::after, .mi:focus .info::after { content: attr(data-tip) }`), so it shows at once and without script.
+  - Menu: `<div class="smenu" role="menu">` right after its button, with three `<div class="mi" role="menuitemradio" data-target="on|off|unset" aria-checked aria-disabled tabindex="0" aria-label="…">`. Each holds `<span class="ic">`, `<span class="lb">` and `<span class="info" tabindex="0" data-tip="…">ⓘ</span>`. The current item also holds `<span class="tag">current</span>` after its label; there is no check mark. Only `.info` carries `data-tip`, so one bubble shows, never two. The item's `aria-label` is its label plus the same text.
+  - `data-tip` is `does`, plus ` Not available: <why>` for a refused item. CSS draws it as a bubble only when the pointer or the focus is on the ⓘ itself (`.info:hover::after, .info:focus::after { content: attr(data-tip) }`), so it shows at once and without script. This is the owner's choice from the playground.
 - The button's `title`: `<Scope title>: on|off|not set. Applies <reach>. Click to change.`
 - Menu state lives in the view: `private menu: { unitId: string; scope: ScopeName; where: 'row' | 'detail' } | null`. One menu at a time. It closes on a pick, on Escape, on a click outside, and when new data arrives for another repository.
 
@@ -517,6 +517,7 @@ test('a click on a scope button opens the menu and posts nothing', async () => {
   expect(sent.some((m) => m.type === 'set')).toBe(false);
   expect(qa('.smenu .mi .lb').map((x) => x.textContent.trim())).toEqual(['On', 'Off', 'Not set']);
   expect(qa('.smenu .mi .info').length).toBe(3);
+  expect(qa('.smenu .mi .tag').map((x) => x.closest('.mi')?.getAttribute('data-target'))).toEqual(['unset']);   // caveman has no project entry
 });
 test('a pick posts set with the target and closes the menu', async () => {
   await show(dataMsg({ units: [caveman] }));
@@ -590,7 +591,7 @@ git commit -m "feat(webview-context): scope dropdown with On, Off and Not set, i
 
 The controller asks the owner to run `pnpm dev`, open "Herd: Open Context", pick a value on Project or Local (not User), and paste the "Herd Context" Output lines. The cause of the first report is still not confirmed. No automated test checks the look of the menu or the bubble, so this check is the only proof of it.
 
-Look values (▾ on the button, bubble tooltip, the mark of the current item, icon-only expanded row) follow the owner's playground answer when there is one. With no answer the controller builds the values in this task and records a ruling.
+Look values come from the owner's playground answer of 2026-12-21: ▾ on the button, bubble tooltip on the ⓘ only, a "current" tag, icon-only expanded row with the file path.
 
 ---
 
@@ -760,7 +761,8 @@ const undoMsg = () => dataMsg({ undo: { [caveman.id]: [{ scope: 'project', from:
 test('a changed row shows the undo icon after the scope buttons; other rows do not', async () => {
   await show(undoMsg());
   const row = el(`.row[data-id="${caveman.id}"]`);
-  expect(row.querySelector('.st + .undo')?.textContent.trim()).toBe('↶');
+  expect(row.querySelector('.st + .undo')?.textContent.trim()).toBe('Undo');
+  expect(row.querySelector('.undo svg')).not.toBeNull();
   expect(row.querySelector('.undo')?.getAttribute('title')).toBe('Undo all changes to this row since the panel opened.');
   expect(q(`.row[data-id="${own.id}"] .undo`)).toBeNull();
 });
@@ -804,8 +806,8 @@ Expected: the new tests FAIL.
 - [ ] **Step 5: Implement the webview**
 
 - `messages.ts`: `UndoChange`, the `undo` map on `data`, the `undo` message.
-- `app.ts`: `private undoMap` from the data message; `private undoing: string | null`. The icon is `<button class="undo" data-act="undo" title="Undo all changes to this row since the panel opened." aria-label="…">↶</button>`, drawn right after `.st`. The confirm follows the "+ Add" confirm pattern, class `confirm undoing`: the sentence "This undoes every change to <name> since the panel opened, not only the last one.", then one `<div class="change">` per change: `` `${SCOPE_TITLE[c.scope]}: ${from} → ${to} (${SCOPE_FILE[c.scope]})` ``, plus `. Cannot restore: <reason>` when `cannot` is set. Buttons "Undo row" (`title` "Writes these values back to their files.") and "Cancel" (`title` "Closes this box. Changes nothing.").
-- `styles.ts`: `.undo { margin-left:16px; }` plus the button look of `.add`. The gap is the spacing the owner asked for.
+- `app.ts`: `private undoMap` from the data message; `private undoing: string | null`. The control is `<button class="undo" data-act="undo" title="Undo all changes to this row since the panel opened." aria-label="…">`, holding an inline `<svg aria-hidden="true">` icon and the text "Undo", drawn right after `.st`. The controller gives the icon path the owner picked; with no pick, a curved arrow that points back. The confirm follows the "+ Add" confirm pattern, class `confirm undoing`: the sentence "This undoes every change to <name> since the panel opened, not only the last one.", then one `<div class="change">` per change: `` `${SCOPE_TITLE[c.scope]}: ${from} → ${to} (${SCOPE_FILE[c.scope]})` ``, plus `. Cannot restore: <reason>` when `cannot` is set. Buttons "Undo row" (`title` "Writes these values back to their files.") and "Cancel" (`title` "Closes this box. Changes nothing.").
+- `styles.ts`: `.undo { margin-left:22px; }`. The gap is the owner's value. The look (outline, quiet link, chip or filled) is the owner's pick; with no pick, an amber outline.
 
 - [ ] **Step 6: Add the extension-host tests**
 

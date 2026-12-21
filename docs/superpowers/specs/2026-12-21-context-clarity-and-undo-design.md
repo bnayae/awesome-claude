@@ -46,6 +46,7 @@ The Context tab changes real settings, also at user level. The owner must see wh
 - Undo is an icon on the row after the scope controls, with a gap. It asks for approval and says it undoes the whole row.
 - The success toast and the toast's Undo button are removed. Built.
 - Herd writes the `enabledPlugins` entry itself for On, Off and Not set (approach A).
+- From the playground: the current value in the menu has a small "current" tag, not a check mark. The tooltip opens only on the ⓘ. The Undo control has a label, "Undo", next to its icon, and sits 22px after the scope buttons.
 - On and Off show their icon next to the scope name. "Not set" shows no icon: `U ✓`, `P ✕`, `L`, and in the expanded row `User ✓`, `Project ✕`, `Local`.
 
 ## Evidence (Claude Code 2.1.351)
@@ -104,13 +105,13 @@ The menu has three items, always in this order, always all shown:
   Not set   ⓘ
 ```
 
-- The current value is marked and cannot be picked again. Its tooltip says it is the current value.
+- The current value carries a small "current" tag and cannot be picked again. Its tooltip says it is the current value.
 - A pick sends the scope and the target value to the host. The row shows "saving…" until the reloaded data arrives (built).
 - An item that cannot be picked is greyed and does nothing on click. Its info icon still works.
 
 ### 2. Info icon and tooltips
 
-Each item has an info icon (ⓘ) at its right edge. The tooltip shows on hover and on keyboard focus. It has two parts:
+Each item has an info icon (ⓘ) at its right edge. The tooltip shows when the pointer or the keyboard focus is on the ⓘ itself, not on the rest of the item. It has two parts:
 
 1. What the item does: the effect, who it reaches, and the file. Example for Off on Project: "Turns hookify off for this repository, for everyone who uses it. Writes `.claude/settings.json`."
 2. Only for a disabled item, why: "Not available: choose a repository first."
@@ -183,7 +184,7 @@ The two buttons, their confirm dialogs, their messages and their host code are r
 ### 8. Row Undo
 
 - Before the first successful change to a row, the host records that row's scope values. User scope is keyed by unit. Project and Local are keyed by repository and unit.
-- A changed row shows an undo icon (↶) on the same line, after the scope buttons. A clear gap separates it from them. Its tooltip: "Undo all changes to this row since the panel opened."
+- A changed row shows an Undo control on the same line, after the scope buttons: an icon and the word "Undo". A gap of 22px separates it from them. The owner did not like the "↶" character and picks the icon from the playground alternatives. Its tooltip: "Undo all changes to this row since the panel opened."
 - A click on the icon changes nothing yet. It opens a confirm under the row. The confirm says:
   - This undoes every change to this row since the panel opened, not only the last one.
   - One line per scope that will change, with its file: "User: off → on (`~/.claude/settings.json`)".
