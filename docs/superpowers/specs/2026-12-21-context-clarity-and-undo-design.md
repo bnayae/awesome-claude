@@ -1,6 +1,6 @@
 # Context tab: scope dropdowns, visible state, row Undo, skill block
 
-Date: 2026-12-21. Status: revision 2, approved by the owner on 2026-12-21 with approach A for plugin writes. Revision 1 was approved earlier the same day. The owner then changed the direction of the scope controls. Items marked "built" are on branch `herd-context-clarity-undo`.
+Date: 2026-12-21. Status: revision 2, approved by the owner on 2026-12-21 with approach A for plugin writes. Revision 1 was approved earlier the same day. The owner then changed the direction of the scope controls. Everything here is built and on `main`. It replaces the scope-control design of 2026-12-16, which was never merged.
 
 ## Intent
 

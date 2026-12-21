@@ -2,6 +2,8 @@
 
 Date: 2026-11-30. Status: draft for owner approval (owner answers of 2026-11-30 folded in). Working name "Context catalog"; placeholder ids as for Fleet (design 2026-11-26, section 3).
 
+> **Replaced in part (2026-12-21).** The scope controls in this document (the U / P / L toggle that writes at once with a toast, `claude plugin enable` / `disable`, Move to scope, Clear from other places) are replaced by [the Context tab design of 2026-12-21](2026-12-21-context-clarity-and-undo-design.md): a dropdown per scope with On, Off and Not set, direct writes to the settings files, row Undo and skill blocks. Move and Clear are removed. The rest of this document still holds.
+
 Look reference: [docs/design/context-catalog-mockup.html](../../design/context-catalog-mockup.html) (direction "B1", chosen by the owner). Where this document and the mockup differ, this document wins.
 
 ## 1. Intent

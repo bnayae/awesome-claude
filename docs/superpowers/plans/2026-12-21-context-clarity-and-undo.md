@@ -1,5 +1,7 @@
 # Context Clarity and Row Undo Implementation Plan
 
+> **Status (2026-12-21):** done and merged to `main`. Tasks 10 (`CLAUDE_CONFIG_DIR` support) and the wider `Skill` rules were added after this plan; see spec sections 11 and 12. The branch below no longer exists.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Revision 2, 2026-12-21.** Tasks 1 to 3 are done and stay below as the record. The owner then changed the scope controls (design revision 2), so the old Tasks 4 to 6 are replaced by Tasks 4 to 9.
