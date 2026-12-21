@@ -215,6 +215,117 @@ describe('catalog view', () => {
     expect(u?.getAttribute('title')).not.toContain('decides');
   });
 
+  test('a segment shows its letter and an icon for on, off and not set', async () => {
+    await show(dataMsg());
+    const row = '.row[data-id="skill:own/user/pr"]';
+    expect(text(`${row} [data-scope="user"]`)).toBe('U ✕');
+    expect(text(`${row} [data-scope="project"]`)).toBe('P ✓');
+    expect(text(`${row} [data-scope="local"]`)).toBe('L –');
+  });
+
+  test('a segment tooltip and aria-label say what a click does', async () => {
+    await show(dataMsg());
+    const p = el('.row[data-id="plugin:caveman@mk"] [data-scope="project"]');
+    expect(p.getAttribute('title')).toContain('Click: turn off for this repository, everyone');
+    expect(p.getAttribute('aria-label')).toBe(p.getAttribute('title'));
+  });
+
+  test('segments show only the scopes the unit has', async () => {
+    await show(dataMsg());
+    const row = qa('.row').find((r) => r.querySelector('.name')?.textContent.trim() === 'github');
+    expect([...(row?.querySelectorAll('.st [data-scope]') ?? [])].map((b) => b.getAttribute('data-scope'))).toEqual(['project']);
+  });
+
+  test('segments disabled without repo', async () => {
+    // As the host sends it with no repository: only a user segment.
+    const noRepo: Unit[] = [{ ...caveman, segments: { user: 'on' } }, { ...own, segments: { user: 'off' } }, github];
+    await show(dataMsg({ repo: null, units: noRepo }));
+    const row = qa('.row').find((r) => r.querySelector('.name')?.textContent.trim() === 'pr');
+    const u = row?.querySelector('[data-scope="user"]');
+    const p = row?.querySelector('[data-scope="project"]');
+    const l = row?.querySelector('[data-scope="local"]');
+    expect(u?.hasAttribute('disabled')).toBe(false);
+    expect(p?.hasAttribute('disabled')).toBe(true);
+    expect(l?.hasAttribute('disabled')).toBe(true);
+    expect(p?.getAttribute('title')).toBe('Open a folder to use project and local scopes');
+    expect(l?.getAttribute('title')).toBe('Open a folder to use project and local scopes');
+    if (!(p instanceof HTMLElement)) throw new Error('no seg');
+    p.click();
+    expect(sent.some((m) => m.type === 'toggle')).toBe(false);
+    const plugin = q('.row[data-id="plugin:caveman@mk"]');
+    expect([...(plugin?.querySelectorAll('.st [data-scope]') ?? [])].map((b) => [b.getAttribute('data-scope'), b.hasAttribute('disabled')])).toEqual([['user', false], ['project', true], ['local', true]]);
+  });
+
+  test('without repo, MCP servers get no P or L segments', async () => {
+    await show(dataMsg({ repo: null, units: [{ ...github, segments: {} }] }));
+    expect(qa('.st [data-scope]')).toHaveLength(0);
+  });
+
+  test('read-only units show disabled segments with the reason as title', async () => {
+    await show(dataMsg());
+    const row = qa('.row').find((r) => r.querySelector('.name')?.textContent.trim() === 'corp');
+    const u = row?.querySelector('[data-scope="user"]');
+    expect(u?.hasAttribute('disabled')).toBe(true);
+    expect(u?.getAttribute('title')).toBe('managed by your organization');
+  });
+
+  test('locked segments are disabled', async () => {
+    const locked = unit({ id: 'skill:own/user/x', kind: 'skill', name: 'x', segments: { user: 'locked' } });
+    await show(dataMsg({ units: [locked] }));
+    expect(el('[data-scope="user"]').hasAttribute('disabled')).toBe(true);
+    expect(el('[data-scope="user"]').getAttribute('title')).toContain('set to a value Context does not change');
+  });
+
+  test('a click on the plugin-only switch expands the parent plugin', async () => {
+    await show(dataMsg());
+    await click('.row[data-id="skill:caveman@mk/caveman-review"] .only');
+    expect(lastUi()?.ui.expanded).toBe('plugin:caveman@mk');
+    expect(q('.row[data-id="plugin:caveman@mk"] .detail')).not.toBeNull();
+  });
+
+  test('plugin-only switch is dimmed and says "only with its plugin: <p>"', async () => {
+    await show(dataMsg());
+    const row = qa('.row').find((r) => r.querySelector('.name')?.textContent.trim() === 'caveman-review');
+    expect(row?.querySelector('.sw.locked')).not.toBeNull();
+    expect(row?.querySelector('[data-scope]')).toBeNull();
+    expect((row?.querySelector('.only')?.textContent ?? '').trim()).toBe('only with its plugin: caveman');
+  });
+
+  test('+ Add posts add only after the confirm shows the command', async () => {
+    await show(dataMsg({ units: [codeReview] }));
+    await click('[data-chip="state:not-installed"]');
+    expect(names()).toEqual(['code-review']);
+    await click('.add');
+    expect(sent.some((m) => m.type === 'add')).toBe(false);
+    expect(text('.confirm')).toContain('claude plugin install code-review@official --scope user');
+    expect(text('.confirm')).toContain('Repository: all repositories');
+    expect(qa('.confirm [data-add-scope]').map((b) => b.getAttribute('data-add-scope'))).toEqual(['user', 'project', 'local']);
+    await click('.confirm [data-add-scope="local"]');
+    expect(text('.confirm .cmd')).toBe('claude plugin install code-review@official --scope local');
+    expect(text('.confirm')).toContain('Repository: api');
+    expect(sent.some((m) => m.type === 'add')).toBe(false);
+    await click('.confirm .go');
+    expect(sent).toContainEqual({ type: 'add', unitId: codeReview.id, scope: 'local', repo: '/r/api' });
+    expect(q('.confirm')).toBeNull();
+  });
+
+  test('+ Add can be cancelled', async () => {
+    await show(dataMsg({ units: [codeReview] }));
+    await click('[data-chip="state:not-installed"]');
+    await click('.add');
+    await click('.confirm .cancel');
+    expect(q('.confirm')).toBeNull();
+    expect(sent.some((m) => m.type === 'add')).toBe(false);
+  });
+
+  test('without a repo the + Add confirm offers user only', async () => {
+    await show(dataMsg({ units: [codeReview], repo: null }));
+    await click('[data-chip="state:not-installed"]');
+    await click('.add');
+    expect(el('.confirm [data-add-scope="project"]').hasAttribute('disabled')).toBe(true);
+    expect(el('.confirm [data-add-scope="user"]').hasAttribute('disabled')).toBe(false);
+  });
+
   test('row click expands and posts ui; expanded line shows description, scopes, parts, usage and actions', async () => {
     const usage: Usage = { counts: { 'skill:caveman:caveman-review': 3, 'plugin:caveman': 1 }, partial: false };
     await show(dataMsg({ usage }));
