@@ -129,12 +129,11 @@ Disabled cases and their reasons:
 | MCP server, own or part of a plugin | all | The existing reason: switch it in Claude Code with /mcp. It is read-only today too, so nothing is lost. |
 | Plugin is not installed | all | Not installed. Use "+ Add". |
 | A value Herd does not change (locked) | all, on that scope | The file holds a value Herd does not change. |
-| Agent of a plugin | all | It turns on and off with its plugin. |
 | Own agent | On | Claude Code has no setting that forces an agent on. "Not set" removes the block. |
 | Skill of a plugin | On | A plugin skill turns on with its plugin. Here it can only be blocked. |
 | Row is saving | all | Saving. |
 
-Every row that shows scope segments today gets the menu, also a row where every item is disabled.
+Every row that shows scope segments today gets the menu, also a row where every item is disabled. An agent or MCP server of a plugin shows "only with its plugin" today, with no segments. It stays that way.
 
 The host already knows a settings file that does not parse (`readScopeSettings` gives the error) and has a check for a file that is not writable. It runs both when it builds the data message and sends the result per scope.
 
