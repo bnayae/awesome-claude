@@ -3,7 +3,7 @@ import type { Seg, Unit } from './unit.js';
 
 export type Target = 'on' | 'off' | 'unset';
 /** Why an item cannot be picked. */
-export type Refusal = 'saving' | 'read-only' | 'plugin-only' | 'not-installed' | 'no-repo' | 'file-error' | 'locked' | 'agent-on' | 'skill-on' | 'not-verified';
+export type Refusal = 'saving' | 'read-only' | 'plugin-only' | 'not-installed' | 'no-repo' | 'file-error' | 'locked' | 'agent-on' | 'skill-on';
 
 export interface ScopeOption {
   readonly target: Target;
@@ -23,12 +23,6 @@ export interface OptionContext {
 export const SCOPE_TITLES: Readonly<Record<ScopeName, string>> = { user: 'User', project: 'Project', local: 'Local' };
 export const SCOPE_REACH: Readonly<Record<ScopeName, string>> = { user: 'everywhere', project: 'for this repository, for everyone', local: 'for this repository, just for you' };
 export const SCOPE_FILES: Readonly<Record<ScopeName, string>> = { user: '~/.claude/settings.json', project: '.claude/settings.json', local: '.claude/settings.local.json' };
-
-/**
- * Scopes where a `Skill(<plugin>:<skill>)` deny rule has not been seen to block the skill, so Herd does not write it.
- * User scope: the check could not sign in with a scratch config folder. Project and local scope were checked.
- */
-export const UNVERIFIED_BLOCK_SCOPES: readonly ScopeName[] = ['user'];
 
 /** The value a scope holds. A unit with `block` reads it from the block; a scope not in view counts as unset. */
 function segmentOf(unit: Unit, scope: ScopeName): Seg {
@@ -53,11 +47,10 @@ function commonRefusal(unit: Unit, scope: ScopeName, ctx: OptionContext): Refusa
 }
 
 /** The refusal of one item when the whole scope is open. */
-function itemRefusal(unit: Unit, scope: ScopeName, target: Target): Refusal | undefined {
+function itemRefusal(unit: Unit, target: Target): Refusal | undefined {
   if (unit.block !== undefined) {
-    if (target === 'on') return 'skill-on';
-    if (target === 'off' && UNVERIFIED_BLOCK_SCOPES.includes(scope)) return 'not-verified';
-    return undefined;
+    // Herd checked a Skill(<plugin>:<skill>) deny rule blocks the skill at User, Project and Local scope (Claude Code 2.1.351).
+    return target === 'on' ? 'skill-on' : undefined;
   }
   return target === 'on' && unit.kind === 'agent' ? 'agent-on' : undefined;
 }
@@ -67,7 +60,7 @@ export function scopeOptions(unit: Unit, scope: ScopeName, ctx: OptionContext): 
   const common = commonRefusal(unit, scope, ctx);
   const seg = segmentOf(unit, scope);
   const make = (target: Target): ScopeOption => {
-    const refusal = common ?? itemRefusal(unit, scope, target);
+    const refusal = common ?? itemRefusal(unit, target);
     return { target, current: seg === target, ...(refusal === undefined ? {} : { refusal }) };
   };
   return [make('on'), make('off'), make('unset')];
@@ -102,8 +95,6 @@ function whyRefused(unit: Unit, refusal: Refusal, ctx: OptionContext): string {
       return 'Claude Code has no setting that forces an agent on. "Not set" removes the block.';
     case 'skill-on':
       return 'A plugin skill turns on with its plugin. Here it can only be blocked.';
-    case 'not-verified':
-      return 'Herd has not verified that a block works at this scope.';
   }
 }
 

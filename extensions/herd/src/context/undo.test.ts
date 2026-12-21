@@ -106,7 +106,7 @@ describe('undoPlan', () => {
     expect(plan[0]?.cannot).toEqual(expect.any(String));
   });
 
-  it('a block recorded as blocked at user scope cannot be restored, a project one can', () => {
+  it('a block recorded at user scope can be restored, like a project one', () => {
     const r = new RowRecords();
     const before = skillOf('skill:mp@a/wizard', { user: 'off', project: 'off' });
     r.remember(before, 'user', '/r');
@@ -114,7 +114,7 @@ describe('undoPlan', () => {
     const now = skillOf('skill:mp@a/wizard', { user: 'unset', project: 'unset' });
     const plan = undoPlan(r, now, '/r', {});
     expect(plan.map((c) => [c.scope, c.cannot !== undefined])).toEqual([
-      ['user', true],
+      ['user', false],
       ['project', false],
     ]);
   });

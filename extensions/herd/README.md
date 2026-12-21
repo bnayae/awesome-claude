@@ -125,7 +125,7 @@ To uninstall a plugin, run `claude plugin uninstall <id>` yourself. Herd does no
 |---|---|
 | MCP servers | Their on/off lives in `~/.claude.json`, which has no documented writer. The state is shown, not changed. |
 | Agents, MCP servers and hooks of a plugin | Claude Code switches them only with their plugin. The row says "only with its plugin". |
-| Skills of a plugin | They have the same scope buttons. The second item is **Blocked** (`⊘`), not Off. It writes `Skill(<plugin>:<skill>)` to `permissions.deny`. Claude cannot run a blocked skill. It stays listed and still costs context. A block covers every installed copy of that plugin name. Herd checked it with Claude Code 2.1.351 at Project and Local scope. It has not checked User scope, so Blocked is greyed out there. A skill or plugin name with `*`, a space or a bracket gets no block control. |
+| Skills of a plugin | They have the same scope buttons. The second item is **Blocked** (`⊘`), not Off. It writes `Skill(<plugin>:<skill>)` to `permissions.deny`. Claude cannot run a blocked skill. It stays listed and still costs context. A block covers every installed copy of that plugin name. Herd checked it with Claude Code 2.1.351 at User, Project and Local scope. A skill or plugin name with `*`, a space or a parenthesis gets no block control. |
 | Managed and synced plugins | Set by your organization or by sync. The buttons show, with the reason. |
 | A scope that holds `name-only` or `user-invocable-only` for a skill | Herd writes only `on` or `off`, and never overwrites these values. |
 
@@ -150,7 +150,6 @@ The Output channel **Herd Context** logs each pick: what you chose, the file and
 
 - MCP on/off is read-only.
 - Plugin agents and MCP servers switch only with their plugin.
-- Blocking a plugin skill at User scope is not available.
 - Not-installed plugins are listed at plugin level only, matched on name and description.
 - Cost shows only for installed plugins.
 - MCP server names that Claude Code rewrites in tool names (for example dots) may not match usage counts.

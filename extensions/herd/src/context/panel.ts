@@ -293,6 +293,7 @@ export class CatalogPanel implements vscode.Disposable {
     this.deps.log(`${tag} reloaded: before ${JSON.stringify(unit.segments)} after ${JSON.stringify(after?.segments)}`);
     if (result instanceof Error) {
       this.note(unitId, 'error', result.message);
+      void vscode.window.showErrorMessage(result.message);
       return;
     }
     this.note(unitId, 'ok', noteText(unit, scope, target));
@@ -339,6 +340,7 @@ export class CatalogPanel implements vscode.Disposable {
     });
     for (const f of result.failed) this.deps.log(`${tag} not restored ${f.scope}: ${f.message.split('\n')[0] ?? ''}`);
     this.note(unitId, result.note.kind, result.note.text);
+    if (result.note.kind === 'error') void vscode.window.showErrorMessage(result.note.text);
   }
 
   /** The unit and its plugin id, when Add may change it now. Shows the refusal otherwise. */

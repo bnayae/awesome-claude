@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeOption, scopeOptions, UNVERIFIED_BLOCK_SCOPES, winner, type OptionContext } from './options.js';
+import { describeOption, scopeOptions, winner, type OptionContext } from './options.js';
 import type { Unit } from './unit.js';
 
 const ctx: OptionContext = { hasRepo: true, busy: false };
@@ -115,12 +115,11 @@ describe('a plugin skill with block', () => {
     expect(describeOption(u, 'project', unset, ctx).does).toBe('Removes the block from .claude/settings.json.');
     expect(describeOption(u, 'project', on, ctx)).toEqual({ does: 'Would force wizard on for this repository, for everyone.', why: 'A plugin skill turns on with its plugin. Here it can only be blocked.' });
   });
-  it('refuses Blocked in a scope that is not verified, with the reason', () => {
-    expect(UNVERIFIED_BLOCK_SCOPES).toEqual(['user']);
+  it('offers Blocked at User scope for a plugin skill, with no refusal from a scope guard', () => {
     const u = part({ user: 'unset', project: 'unset' });
-    expect(refusals(u, 'user')).toEqual(['skill-on', 'not-verified', undefined]);
+    expect(refusals(u, 'user')).toEqual(['skill-on', undefined, undefined]);
     const off = scopeOptions(u, 'user', ctx)[1];
-    expect(describeOption(u, 'user', off, ctx).why).toBe('Herd has not verified that a block works at this scope.');
+    expect(describeOption(u, 'user', off, ctx).does).toContain('Skill(mp:wizard)');
     expect(refusals(u, 'project')).toEqual(['skill-on', undefined, undefined]);
   });
 });
