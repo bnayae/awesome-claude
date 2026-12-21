@@ -1,5 +1,12 @@
 # Changelog
 
+## Herd 1.8.1 (extension) and Claude plugin 1.8.1
+
+Changed:
+- New icon for the extension and the plugin: a redrawn, coloured giraffe on a scooter, on a transparent background.
+
+Breaking: none.
+
 ## Herd 1.8.0 (extension) and Claude plugin 1.8.0
 
 New:

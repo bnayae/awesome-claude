@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.1
+
+- New icon: a redrawn, coloured giraffe on a scooter, on a transparent background.
+
 ## 1.8.0
 
 - Context: each scope is a button with a letter and an icon (`✓` on, `✕` off, none for not set) and a menu with On, Off and Not set. Every item has an `ⓘ` that says what it does, and why it cannot be picked.
