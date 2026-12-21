@@ -11,6 +11,7 @@
 // State icons (page and sidebar): the bare glyph with the STATE_ICON halo in its state tone, no ring or disc, and the wait
 // mark on the top-right corner of a waiting task's icon. Theme runs draw the page in the light and the dark palette: each
 // icon takes its palette tone, which reads at 3:1 or more on the table surface.
+// The sidebar's needs-you strip keeps its buttons inside it at every sidebar width, and a waiting session's row icon wears the wait mark.
 // The root element carries the page background, so the whole canvas (the page edge, under a short page) is that colour.
 // Node built-ins only. It never starts, stops or contacts a Herd service: the page gets a fixed fake db.
 import { spawnSync } from 'node:child_process';
@@ -363,8 +364,10 @@ function sidebarHarness() {
   };
   const state = { agents: { s1: session }, history: [], today: { day: '', shipped: 0, failed: 0, agentMs: 0 }, sources: { s1: 'hook' }, pids: {}, turnEnded: {}, kinds: {} };
   const messages = [
-    { type: 'state', state, setup: null, connected: true, answerFromView: false, nowMs: now, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], legacyCommands: [], quietAfterMs: 25_000, badge: null, extras: { actions: {}, openers: {}, avatars: {}, stats: [] }, archived: {} },
+    { type: 'state', state, setup: null, connected: true, answerFromView: true, nowMs: now, setupHiddenAt: null, readyAcknowledged: false, setupCommands: [], legacyCommands: [], quietAfterMs: 25_000, badge: null, extras: { actions: {}, openers: {}, avatars: {}, stats: [] }, archived: {} },
     { type: 'ui', ui: { grouping: 'repo', order: 'needs', filter: '', pinned: [], expanded: ['s1'], collapsedRepos: [] } },
+    // A permission request with answering from the view on: the strip row holds its four buttons (Allow, Deny, Monitor, Open chat).
+    { type: 'permission', requestId: 'p1', sessionId: 's1', question: 'Which font?', detail: '{"command":"rm -rf dist"}' },
   ];
   return (width, theme) => `<!DOCTYPE html>
 <meta charset="utf-8">
@@ -387,8 +390,16 @@ setTimeout(() => {
       return { task: row.dataset.task, state: [...icon.classList].find((c) => c.startsWith('s-')).slice(2), color: getComputedStyle(g).color, filter: getComputedStyle(g).filter,
         hand: hr ? { text: wm.textContent, dx: (hr.left + hr.width / 2) - (ir.left + ir.width / 2), dy: (hr.top + hr.height / 2) - (ir.top + ir.height / 2) } : null };
     });
+    const strip = document.querySelector('.strip');
+    const stripButtons = strip ? [...strip.querySelectorAll('button')] : [];
+    const rowIcon = document.querySelector('.rib > .l1 .ico');
+    const rowMark = rowIcon ? rowIcon.querySelector('.wm') : null;
+    const rr = rowIcon ? rowIcon.getBoundingClientRect() : null;
+    const mr = rowMark ? rowMark.getBoundingClientRect() : null;
     document.getElementById('result').textContent = JSON.stringify({
       icons,
+      strip: strip ? { buttons: stripButtons.map((b) => b.dataset.act), over: Math.max(...stripButtons.map((b) => b.getBoundingClientRect().right)) - strip.getBoundingClientRect().right } : null,
+      rowHand: mr ? { text: rowMark.textContent, dx: (mr.left + mr.width / 2) - (rr.left + rr.width / 2), dy: (mr.top + mr.height / 2) - (rr.top + rr.height / 2) } : null,
       viewport: window.innerWidth, ratio: window.devicePixelRatio, pageWidth: document.documentElement.getBoundingClientRect().width,
       variants: charts.map((c) => c.variant), bars: charts.map((c) => c.slots.length),
       widths: charts.flatMap((c) => c.slots.map((r) => r.width)),
@@ -414,6 +425,16 @@ function checkSidebar(result, width, scale, where, theme = 'dark') {
     if (icon.hand === null || icon.hand.text !== GLYPH.waitMark) problems.push(`${where}: the waiting sidebar task ${icon.task} has no wait mark`);
     else if (!(icon.hand.dx > 0 && icon.hand.dy < 0)) problems.push(`${where}: the sidebar wait mark is not on the icon's top-right corner (dx ${String(icon.hand.dx)}, dy ${String(icon.hand.dy)})`);
   }
+  // The needs-you strip: its four buttons stay inside it at the sidebar's width (they wrap; nothing is cut off).
+  const wantButtons = ['allow', 'deny', 'open-monitor', 'open-chat'];
+  if (result.strip === null) problems.push(`${where}: no needs-you strip in the sidebar`);
+  else {
+    if (result.strip.buttons.join(' ') !== wantButtons.join(' ')) problems.push(`${where}: the needs-you strip has the buttons ${result.strip.buttons.join(' ')}, expected ${wantButtons.join(' ')}`);
+    if (result.strip.over > EPS) problems.push(`${where}: the needs-you strip's buttons pass its right edge by ${String(result.strip.over)}px`);
+  }
+  // The waiting session's row icon wears the wait mark on its top-right corner too.
+  if (result.rowHand === null || result.rowHand.text !== GLYPH.waitMark) problems.push(`${where}: the waiting session's row icon has no wait mark`);
+  else if (!(result.rowHand.dx > 0 && result.rowHand.dy < 0)) problems.push(`${where}: the session row's wait mark is not on the icon's top-right corner (dx ${String(result.rowHand.dx)}, dy ${String(result.rowHand.dy)})`);
   if (result.viewport !== WINDOW) problems.push(`${where}: Chrome rendered a ${String(result.viewport)}px viewport, not ${String(WINDOW)}px`);
   if (Math.abs(result.pageWidth - width) > EPS) problems.push(`${where}: the sidebar is ${String(result.pageWidth)}px wide, not ${String(width)}px`);
   if (result.ratio !== scale) problems.push(`${where}: Chrome rendered at device pixel ratio ${String(result.ratio)}, not ${String(scale)}`);

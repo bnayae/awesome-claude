@@ -12,6 +12,8 @@
 - Removed: the success toast and its Undo.
 - Part ids now hold the marketplace. A favorite on a plugin part moves to the new id when exactly one part matches.
 - Breaking for callers: none. Messages and ids go only to the webview and to stored favorites.
+- Sidebar: each row of the needs-you strip has a Monitor ↗ button before Open chat. It opens the session monitor in your browser. In a narrow sidebar the strip's buttons move to the next line; none is cut off.
+- Sidebar: a session that waits for you has a small ✋ on the corner of its row's state icon, and on its icon in the needs-you strip.
 
 ## 1.7.0
 

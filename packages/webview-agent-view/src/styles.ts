@@ -35,9 +35,11 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .rh .rn { color:var(--hi); font-weight:600; }
 .rh .c-run { color:var(--run); } .rh .c-need { color:var(--review); }
 .strip { border:1px solid color-mix(in srgb, var(--review) 45%, transparent); background:linear-gradient(90deg, color-mix(in srgb, var(--review) 18%, transparent), transparent); border-radius:6px; padding:6px 8px; margin-bottom:8px; }
-.strip .sr { display:flex; align-items:center; gap:8px; min-width:0; }
+/* A narrow sidebar: the question keeps 80px and the buttons move to the next line as one group, which wraps too. Nothing is cut off. */
+.strip .sr { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; min-width:0; }
+.strip .sb { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px 8px; min-width:0; margin-left:auto; }
 .strip .at { color:var(--review); font-weight:600; white-space:nowrap; }
-.strip .ap { color:color-mix(in srgb, var(--review) 55%, var(--txt)); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1; }
+.strip .ap { color:color-mix(in srgb, var(--review) 55%, var(--txt)); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1 1 80px; }
 .strip .detail { font-family:var(--mono); font-size:10.5px; color:var(--txt); white-space:pre-wrap; word-break:break-all; margin:4px 0 0 26px; max-height:120px; overflow:auto; }
 .rib { position:relative; border-left:3px solid var(--run); background:var(--rib); border-radius:4px; padding:4px 8px; margin-bottom:3px; transition:opacity .8s; }
 .rib:hover { background:var(--hover); }
@@ -78,6 +80,8 @@ ${AGENT_STATE_STYLES}
 .empty { color:var(--dim); font-size:12px; padding:20px 0; text-align:center; }
 .ico { position:relative; width:18px; height:18px; flex:none; display:inline-flex; align-items:center; justify-content:center; }
 .ico .g { font-size:11px; line-height:1; position:relative; }
+/* The hand of a session that waits for you: on the icon's top-right corner, as on a waiting task's icon (.hcard .ic > .wm in the card styles). */
+.ico > .wm { position:absolute; right:-4px; top:-4px; font-style:normal; font-size:8px; line-height:1; filter:drop-shadow(0 0 1px var(--rib)) drop-shadow(0 0 1px var(--rib)); }
 .ring { position:absolute; inset:0; transform:rotate(-90deg); }
 .ring .rt { fill:none; stroke:var(--line); stroke-width:2; }
 .ring .rf { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; }

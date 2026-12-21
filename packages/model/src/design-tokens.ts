@@ -172,7 +172,10 @@ export const TERMINAL_CHART = { blocks: '▁▂▃▄▅▆▇█', work: 'run',
 /** On a narrow page the Note column hides: this mark after a task's title says the row has a note to show. */
 export const NOTE_MARK = 'ⓘ';
 
-/** `waitMark` sits over each task that waits for you, at the surface's caption size where it has one. */
+/**
+ * `waitMark` sits over each task that waits for you, at the surface's caption size where it has one. In the sidebar it also
+ * sits on the state icon of a session row in the `needs-you` state.
+ */
 export const GLYPH = { cell: '■', waitMark: '✋' } as const;
 
 /** What `GLYPH.waitMark` means: the page legend entry, and the screen-reader text of a waiting task's icon (lower case there). */

@@ -13,7 +13,7 @@ Herd has two tabs, **Agents** and **Context**, and a link to **Monitor**. Instal
 | Moment | Where |
 |---|---|
 | Does anything need me? Is anything still busy? | Status bar: `✻ 3 running`, and `? 1 needs you` on a warning background when an agent waits. |
-| An agent needs me: who, what, where? | The amber strip at the top of the agent view, with **Open chat**. |
+| An agent needs me: who, what, where? | The amber strip at the top of the agent view, with **Monitor ↗** (the session monitor in your browser) and **Open chat**. |
 | Follow one agent | Click a ribbon to expand it: where it runs, progress, health, last steps, subagents. Pin it to keep it open. |
 | What finished? What broke? | **history** in the view's footer, with reasons. |
 | How did today go? | Click the badge in the footer: Shipped, Success %, Streak, Fastest, Agent time, and **Copy badge as Markdown**. |
