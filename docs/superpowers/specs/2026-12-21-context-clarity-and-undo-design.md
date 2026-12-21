@@ -64,7 +64,7 @@ Tests from 2026-12-17 to 2026-12-21. The tests on 2026-12-21 used a scratch conf
 - A user entry also switches a plugin whose only install row is a project row of another repository. So a User write is valid for every installed plugin.
 - Real `load()`, real `toggle()`, real `load()`, fed through `CatalogView`: the clicked segment changes each time. The stale row from the first report is not reproduced.
 - Owner report: the old toast did appear after a click, in the window corner, and was not noticed.
-- `skillOverrides` does not affect plugin skills. A project rule `permissions.deny: ["Skill(mattpocock-skills:wizard)"]` blocks the call with "Skill execution blocked by permission rules". The skill stays in the skill list.
+- `skillOverrides` does not affect plugin skills. A project rule `permissions.deny: ["Skill(mattpocock-skills:wizard)"]` blocks the call with "Skill execution blocked by permission rules". The skill stays in the skill list. Checked with Claude Code 2.1.351 at User, Project and Local scope. The User check used one temporary rule in the real user settings, with the owner's approval, and the file was restored.
 
 ## Approaches
 
