@@ -4,17 +4,19 @@ import * as vscode from 'vscode';
 interface UnitLike {
   readonly id: string;
   readonly name: string;
+  readonly segments: { readonly user?: string };
 }
 interface Probe {
+  readonly contextSend: (message: { readonly type: 'toggle'; readonly unitId: string; readonly scope: 'user' | 'project' | 'local' }) => Promise<void>;
   readonly contextData: () => { readonly units: readonly UnitLike[]; readonly notes: readonly string[] } | undefined;
 }
 
 function isUnitLike(value: unknown): value is UnitLike {
-  return typeof value === 'object' && value !== null && 'id' in value && typeof value.id === 'string' && 'name' in value && typeof value.name === 'string';
+  return typeof value === 'object' && value !== null && 'id' in value && typeof value.id === 'string' && 'name' in value && typeof value.name === 'string' && 'segments' in value && typeof value.segments === 'object';
 }
 
 function isProbe(value: unknown): value is Probe {
-  return typeof value === 'object' && value !== null && 'contextData' in value && typeof value.contextData === 'function';
+  return typeof value === 'object' && value !== null && 'contextData' in value && typeof value.contextData === 'function' && 'contextSend' in value && typeof value.contextSend === 'function';
 }
 
 function dataOf(probe: Probe): { units: UnitLike[]; notes: string[] } | undefined {
@@ -81,6 +83,22 @@ suite('context', function () {
     // The fake claude (`false`) fails every CLI call: the notes say so, and own skills still show.
     assert.ok(data?.notes.some((n) => n.startsWith('Installed plugins: ')), String(data?.notes));
     assert.ok(data?.units.some((u) => u.id === 'skill:own/user/vt-skill'), String(data?.units.map((u) => u.id)));
+  });
+
+  test('a toggle on an own skill changes the row data and stays busy until the reload', async () => {
+    await vscode.commands.executeCommand('herd.openContext');
+    await until(() => dataOf(probe)?.units.some((u) => u.id === 'skill:own/user/vt-skill') === true, 10_000, 'own skill');
+    await probe.contextSend({ type: 'toggle', unitId: 'skill:own/user/vt-skill', scope: 'user' });
+    // contextSend resolves after the write and the reload, so the data is already new.
+    assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === 'skill:own/user/vt-skill')?.segments.user, 'off');
+  });
+
+  test('a second click while the row saves writes nothing', async () => {
+    const first = probe.contextSend({ type: 'toggle', unitId: 'skill:own/user/vt-skill', scope: 'user' });
+    const second = probe.contextSend({ type: 'toggle', unitId: 'skill:own/user/vt-skill', scope: 'user' });
+    await Promise.all([first, second]);
+    // One flip, not two: the earlier test left it off, so one flip gives on.
+    assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === 'skill:own/user/vt-skill')?.segments.user, 'on');
   });
 
   suiteTeardown(async () => {

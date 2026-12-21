@@ -1,0 +1,60 @@
+import type { PluginDetails, ScopeName, ScopeSettings } from '@herd/claude-cli';
+import { buildUnits, type Sources } from '@herd/context-model';
+import { parseToWebview } from '@herd/webview-context';
+import { describe, expect, test } from 'vitest';
+import { dataMessage, type DataInput } from './data-message.js';
+
+const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [] };
+const DETAILS: PluginDetails = {
+  name: 'superpowers',
+  version: '1.0.0',
+  description: 'Skills library',
+  skills: ['writing-plans'],
+  agents: ['code-reviewer'],
+  hooks: ['SessionStart'],
+  mcpServers: [],
+  alwaysOn: 235,
+  parts: { 'writing-plans': { alwaysOn: 30, onInvoke: 2700 }, 'code-reviewer': { alwaysOn: 110, onInvoke: 1800 } },
+};
+const scopes: Record<ScopeName, ScopeSettings | null> = { user: EMPTY, project: EMPTY, local: EMPTY };
+const sources: Sources = {
+  installed: [{ id: 'superpowers@mk', version: '1.0.0', scope: 'user', enabled: true, installedAt: '2026-01-01T00:00:00Z', lastUpdated: '2026-01-02T00:00:00Z', mcpServers: [] }],
+  available: [],
+  details: { 'superpowers@mk': DETAILS },
+  scopes,
+  ownSkills: [{ name: 'pr', description: 'PR body', scope: 'user', path: '/h/s/pr/SKILL.md' }],
+  ownAgents: [],
+  ownMcp: [{ name: 'github', scope: 'project', disabled: false }],
+  disabledMcp: [],
+  favorites: [],
+};
+
+function input(over: Partial<DataInput> = {}): DataInput {
+  return { units: buildUnits(sources, 'per-entry'), notes: [], refreshedAt: 1, favorites: [], usage: null, repos: ['/r/api'], repo: '/r/api', importedAt: undefined, ...over };
+}
+
+describe('dataMessage', () => {
+  test('the webview accepts what the host sends', () => {
+    const cases: DataInput[] = [
+      input({ usage: null }),
+      input({ usage: { counts: { 'skill:pr': 2 }, partial: true }, importedAt: 1_700_000_000_000 }),
+      input({ repo: null }),
+    ];
+    for (const c of cases) expect(parseToWebview(JSON.parse(JSON.stringify(dataMessage(c))))).not.toBeNull();
+  });
+
+  test('partial usage adds exactly one imported note', () => {
+    const message = dataMessage(input({ usage: { counts: {}, partial: true }, importedAt: 1_700_000_000_000, notes: ['Usage: partial, stale', 'other'] }));
+    const partial = message.notes.filter((n) => n.startsWith('Usage: partial'));
+    expect(partial).toHaveLength(1);
+    expect(partial[0]?.startsWith('Usage: partial, imported ')).toBe(true);
+    expect(message.notes).toContain('other');
+  });
+
+  test('favorites come from the input', () => {
+    const units = buildUnits(sources, 'per-entry');
+    const id = units[0]?.id ?? '';
+    const message = dataMessage(input({ units, favorites: [id] }));
+    expect(message.units.find((u) => u.id === id)?.favorite).toBe(true);
+  });
+});

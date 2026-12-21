@@ -669,4 +669,33 @@ describe('catalog view', () => {
       expect(qa('.detail .parts li').length).toBe(6);
     });
   });
+  describe('row feedback', () => {
+    test('an ok note shows on the row and goes away after 4 s', async () => {
+      vi.useFakeTimers();
+      await show(dataMsg(), { type: 'note', unitId: own.id, kind: 'ok', text: 'Turned off in project · api' });
+      expect(text(`.row[data-id="${own.id}"] .rownote.ok`)).toBe('Turned off in project · api');
+      vi.advanceTimersByTime(4000);
+      await view.updateComplete;
+      expect(q(`.row[data-id="${own.id}"] .rownote`)).toBeNull();
+    });
+    test('an error note stays until the next click on that row', async () => {
+      await show(dataMsg(), { type: 'note', unitId: own.id, kind: 'error', text: 'Cannot change project settings' });
+      expect(q(`.row[data-id="${own.id}"] .rownote.error`)).not.toBeNull();
+      await click(`.row[data-id="${own.id}"] [data-scope="local"]`);
+      expect(q(`.row[data-id="${own.id}"] .rownote`)).toBeNull();
+    });
+    test('a busy row shows "saving…" and its segments are disabled', async () => {
+      await show(dataMsg(), { type: 'busy', unitId: own.id, busy: true });
+      expect(text(`.row[data-id="${own.id}"] .saving`)).toBe('saving…');
+      expect(el(`.row[data-id="${own.id}"] [data-scope="user"]`).hasAttribute('disabled')).toBe(true);
+    });
+    test('a message that does not parse is reported to the host', async () => {
+      await show(dataMsg());
+      view.receive({ type: 'data', units: 'nope' });
+      expect(sent).toContainEqual({ type: 'dropped', messageType: 'data' });
+      sent.length = 0;
+      view.receive(42);
+      expect(sent).toEqual([]);
+    });
+  });
 });

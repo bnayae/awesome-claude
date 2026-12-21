@@ -72,3 +72,23 @@ describe('parseFromWebview', () => {
     }
   });
 });
+
+describe('note message', () => {
+  test('parses an ok or error note', () => {
+    const note = { type: 'note', unitId: 'x', kind: 'ok', text: 't' };
+    expect(parseToWebview(note)).toEqual(note);
+    expect(parseToWebview({ ...note, kind: 'error' })).toEqual({ ...note, kind: 'error' });
+  });
+  test('rejects an unknown kind or a missing field', () => {
+    expect(parseToWebview({ type: 'note', unitId: 'x', kind: 'loud', text: 't' })).toBeNull();
+    expect(parseToWebview({ type: 'note', kind: 'ok', text: 't' })).toBeNull();
+    expect(parseToWebview({ type: 'note', unitId: 'x', kind: 'ok' })).toBeNull();
+  });
+});
+
+describe('dropped message', () => {
+  test('the host parses it', () => {
+    expect(parseFromWebview({ type: 'dropped', messageType: 'data' })).toEqual({ type: 'dropped', messageType: 'data' });
+    expect(parseFromWebview({ type: 'dropped' })).toBeNull();
+  });
+});

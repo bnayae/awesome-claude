@@ -5,6 +5,7 @@ import type { Usage } from '@herd/context-model';
 import { parseFromWebview, type FromWebview, type PlaceRef, type ToWebview } from '@herd/webview-context';
 import * as vscode from 'vscode';
 import { addPlugin, clearAction, ClearablePlaces, clearPlaces, movePlugin, places, pluginTarget, resultLines, sameDialogRepo, toggle, WriteTracker } from './actions.js';
+import { dataMessage, type DataMessage } from './data-message.js';
 import { load } from './loader.js';
 import { chooseRepo, herdRepos } from './repos.js';
 import type { CatalogStore } from './store.js';
@@ -19,9 +20,11 @@ export interface PanelDeps {
   readonly home: string;
   readonly env: NodeJS.ProcessEnv;
   readonly now: () => number;
+  /** One line to the "Herd Context" output channel. */
+  readonly log: (line: string) => void;
 }
 
-export type DataMessage = Extract<ToWebview, { type: 'data' }>;
+export type { DataMessage };
 
 /** The workspace folder of the active editor, or null when there is none. */
 function editorFolder(): string | null {
@@ -90,7 +93,7 @@ export class CatalogPanel implements vscode.Disposable {
       }),
       this.panel.webview.onDidReceiveMessage((json: unknown) => {
         const message = parseFromWebview(json);
-        if (message !== null) void this.onMessage(message);
+        if (message !== null) void this.handle(message);
       }),
       vscode.window.onDidChangeActiveTextEditor((editor) => {
         // No editor (a webview or the output got focus): keep the last repository.
@@ -181,12 +184,8 @@ export class CatalogPanel implements vscode.Disposable {
 
   /** Favorites are read from the store on every send, so one toggled while details load is kept. */
   private sendData(result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }, repo: string | null): void {
-    const favorites = this.deps.store.favorites();
-    const units = result.units.map((u) => (u.favorite === favorites.includes(u.id) ? u : { ...u, favorite: favorites.includes(u.id) }));
-    const imported = this.usage?.partial === true ? this.deps.store.usageImport() : undefined;
-    const kept = result.notes.filter((n) => !n.startsWith('Usage: partial'));
-    const notes = imported === undefined ? kept : [...kept, `Usage: partial, imported ${new Date(imported.importedAt).toLocaleDateString()}`];
-    this.send({ type: 'data', units, usage: this.usage, repos: this.repoList(repo), repo, notes, refreshedAt: result.refreshedAt });
+    const importedAt = this.usage?.partial === true ? this.deps.store.usageImport()?.importedAt : undefined;
+    this.send(dataMessage({ ...result, favorites: this.deps.store.favorites(), usage: this.usage, repos: this.repoList(repo), repo, importedAt }));
   }
 
   private send(message: ToWebview): void {
@@ -194,7 +193,8 @@ export class CatalogPanel implements vscode.Disposable {
     if (this.ready || message.type === 'ui') void this.panel.webview.postMessage(message);
   }
 
-  private async onMessage(message: FromWebview): Promise<void> {
+  /** Handles one message from the webview. Public so tests can send one. */
+  async handle(message: FromWebview): Promise<void> {
     const { store } = this.deps;
     switch (message.type) {
       case 'ready':
@@ -249,6 +249,9 @@ export class CatalogPanel implements vscode.Disposable {
       case 'import-usage':
         await this.importUsage();
         return;
+      case 'dropped':
+        this.deps.log(`webview dropped a ${message.messageType} message`);
+        return;
     }
   }
 
@@ -264,34 +267,42 @@ export class CatalogPanel implements vscode.Disposable {
     }
   }
 
-  /** Flips one scope, reloads, and shows a toast with Undo. A failure shows the error and reloads. */
+  /** Shows the result of a click on the row itself. */
+  private note(unitId: string, kind: 'ok' | 'error', text: string): void {
+    this.send({ type: 'note', unitId, kind, text });
+  }
+
+  /** Flips one scope and reloads, both while the row shows "saving…". The result shows on the row. */
   private async toggle(unitId: string, scope: ScopeName): Promise<void> {
+    const tag = `toggle ${unitId} ${scope}:`;
+    this.deps.log(`${tag} received`);
     const data = this.latest;
     const unit = data?.units.find((u) => u.id === unitId);
-    if (data === undefined || unit === undefined || this.writes.isBusy(unitId)) return;
+    if (data === undefined || unit === undefined) {
+      this.deps.log(`${tag} refused: no data or no such row`);
+      this.note(unitId, 'error', 'This row is out of date. Refresh and try again.');
+      return;
+    }
+    if (this.writes.isBusy(unitId)) {
+      this.deps.log(`${tag} refused: row is busy`);
+      this.note(unitId, 'error', 'Wait for the current change to finish');
+      return;
+    }
     const repo = data.repo;
-    const { result, write } = await this.whileBusy(unitId, () => toggle(unit, scope, { exec: this.deps.exec, home: this.deps.home, repo }));
-    if (!this.disposed) await this.reload(false);
+    const { result } = await this.whileBusy(unitId, async () => {
+      const written = await toggle(unit, scope, { exec: this.deps.exec, home: this.deps.home, repo });
+      this.deps.log(written instanceof Error ? `${tag} failed: ${written.message.split('\n')[0] ?? ''}` : `${tag} wrote ${written.on ? 'on' : 'off'}`);
+      if (!this.disposed) await this.reload(false);
+      return written;
+    });
+    const after = this.latest?.units.find((u) => u.id === unitId);
+    this.deps.log(`${tag} reloaded: before ${JSON.stringify(unit.segments)} after ${JSON.stringify(after?.segments)}`);
     if (result instanceof Error) {
+      this.note(unitId, 'error', result.message);
       void vscode.window.showErrorMessage(result.message);
       return;
     }
-    const where = scope === 'user' || repo === null ? 'all repositories' : basename(repo);
-    // Not awaited: the toast resolves only when it closes.
-    void vscode.window.showInformationMessage(`Turned ${result.on ? 'on' : 'off'} in ${scope} · ${where}`, 'Undo').then(async (picked) => {
-      if (picked !== 'Undo') return;
-      if (this.writes.isBusy(unitId)) {
-        void vscode.window.showInformationMessage('Wait for the current change to finish');
-        return;
-      }
-      if (!this.writes.isLatest(unitId, write)) {
-        void vscode.window.showInformationMessage('This change was replaced by a newer one');
-        return;
-      }
-      const { result: undone } = await this.whileBusy(unitId, result.undo);
-      if (undone instanceof Error) void vscode.window.showErrorMessage(undone.message);
-      if (!this.disposed) await this.reload(false);
-    });
+    this.note(unitId, 'ok', `Turned ${result.on ? 'on' : 'off'} in ${scope} · ${this.where(scope, repo)}`);
   }
 
   /** The unit and its plugin id, when Add, Move or Clear may change it now. Shows the refusal otherwise. */

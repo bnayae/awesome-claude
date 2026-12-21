@@ -1,4 +1,5 @@
 import { defaultStates, formatQuery, listView, parseQuery, type Kind, type Query, type Row, type ScopeName, type Seg, type SortId, type StateChip, type Unit, type Usage } from '@herd/context-model';
+import { isRecord, str } from '@herd/model';
 import { html, LitElement, nothing, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 import { DEFAULT_UI, parseToWebview, type CatalogUi, type ClearPlace, type FromWebview } from './messages.js';
@@ -15,6 +16,7 @@ const ADD_CHOICE: Readonly<Record<ScopeName, string>> = { user: 'User (everywher
 const NO_REPO = 'Open a folder to use project and local scopes';
 const NEEDS_USAGE = 'needs Herd or an import';
 const ROW_PAGE = 200;
+const NOTE_MS = 4000;
 const PICKER_CAP = 50;
 
 const SORTS: readonly { readonly id: SortId; readonly label: string; readonly needsUsage: boolean }[] = [
@@ -137,6 +139,9 @@ export class CatalogView extends LitElement {
   private refreshedAt = 0;
   private ui: CatalogUi = DEFAULT_UI;
   private readonly busy = new Set<string>();
+  /** The result of the last click per row. An ok note goes after 4 s; an error stays until the next click. */
+  private readonly rowNotes = new Map<string, { kind: 'ok' | 'error'; text: string }>();
+  private readonly noteTimers = new Map<string, number>();
   private sortOpen = false;
   private picker: PickerKey | null = null;
   private pickerText = '';
@@ -152,13 +157,19 @@ export class CatalogView extends LitElement {
 
   override disconnectedCallback(): void {
     window.clearTimeout(this.lineTimer);
+    for (const timer of this.noteTimers.values()) window.clearTimeout(timer);
+    this.noteTimers.clear();
     super.disconnectedCallback();
   }
 
   /** Handles a message from the extension. Malformed messages are ignored. */
   receive(json: unknown): void {
     const message = parseToWebview(json);
-    if (message === null) return;
+    if (message === null) {
+      const type = isRecord(json) ? str(json, 'type') : undefined;
+      if (type !== undefined) this.post({ type: 'dropped', messageType: type });
+      return;
+    }
     switch (message.type) {
       case 'data':
         // A confirm belongs to the repository it was opened for.
@@ -187,6 +198,9 @@ export class CatalogView extends LitElement {
         if (message.busy) this.busy.add(message.unitId);
         else this.busy.delete(message.unitId);
         break;
+      case 'note':
+        this.setNote(message.unitId, message.kind, message.text);
+        break;
       case 'places':
         // Only the answer for the open Clear list.
         if (this.clearing?.unitId !== message.unitId) return;
@@ -194,6 +208,26 @@ export class CatalogView extends LitElement {
         break;
     }
     this.requestUpdate();
+  }
+
+  private setNote(unitId: string, kind: 'ok' | 'error', text: string): void {
+    this.clearNote(unitId);
+    this.rowNotes.set(unitId, { kind, text });
+    if (kind === 'error') return;
+    this.noteTimers.set(
+      unitId,
+      window.setTimeout(() => {
+        this.noteTimers.delete(unitId);
+        this.rowNotes.delete(unitId);
+        this.requestUpdate();
+      }, NOTE_MS),
+    );
+  }
+
+  private clearNote(unitId: string): void {
+    window.clearTimeout(this.noteTimers.get(unitId));
+    this.noteTimers.delete(unitId);
+    this.rowNotes.delete(unitId);
   }
 
   // ---- ui state ----
@@ -402,11 +436,19 @@ export class CatalogView extends LitElement {
           <span class="metric">${row.metric}</span>
         </span>
         <span class="cost">${u.cost !== undefined ? formatTokens(u.cost) : u.detailsError === true ? 'details unavailable' : u.installed ? '—' : ''}</span>
+        ${this.renderRowState(u)}
         ${this.renderControl(u, stop)}
       </div>
       ${this.pending?.unitId === u.id ? this.renderConfirm(u, this.pending) : nothing}
       ${expanded ? this.renderDetail(u) : nothing}
     </div>`;
+  }
+
+  /** "saving…" while the host writes, else the result of the last click. */
+  private renderRowState(u: Unit): TemplateResult | typeof nothing {
+    if (this.busy.has(u.id)) return html`<span class="saving">saving…</span>`;
+    const note = this.rowNotes.get(u.id);
+    return note === undefined ? nothing : html`<span class="rownote ${note.kind}">${note.text}</span>`;
   }
 
   private renderControl(u: Unit, stop: (fn: () => void) => (e: Event) => void): TemplateResult {
@@ -435,7 +477,11 @@ export class CatalogView extends LitElement {
           ? NO_REPO
           : `${SCOPE_NAME[s]}, ${SCOPE_FILE[s]}: ${seg === 'locked' ? 'set to a value Context does not change' : seg === 'unset' ? 'not set' : seg}.${decides === s ? ' This scope decides.' : ''}`;
       const title = disabled ? base : `${base} Click: turn ${next} ${SCOPE_REACH[s]}.`;
-      return html`<button class=${seg} data-scope=${s} title=${title} aria-label=${title} ?disabled=${disabled} @click=${stop(() => { this.post({ type: 'toggle', unitId: u.id, scope: s }); })}>${LETTER[s]} ${SEG_ICON[seg]}</button>`;
+      return html`<button class=${seg} data-scope=${s} title=${title} aria-label=${title} ?disabled=${disabled} @click=${stop(() => {
+        this.clearNote(u.id);
+        this.post({ type: 'toggle', unitId: u.id, scope: s });
+        this.requestUpdate();
+      })}>${LETTER[s]} ${SEG_ICON[seg]}</button>`;
     })}</span>`;
   }
 

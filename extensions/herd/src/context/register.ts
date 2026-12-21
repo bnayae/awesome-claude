@@ -22,15 +22,20 @@ export function registerContext(context: vscode.ExtensionContext): ContextRegist
   const claude = envOr('HERD_CLAUDE', 'claude');
   // The claude command comes from HERD_CLAUDE so tests never run the real CLI.
   const exec: Exec = (_file, args, options) => execFileRunner(claude, args, options);
+  const channel = vscode.window.createOutputChannel('Herd Context');
+  const log = (line: string): void => {
+    channel.appendLine(`${new Date().toISOString()} ${line}`);
+  };
   let deps: PanelDeps | undefined;
   const panelDeps = (): PanelDeps => {
-    deps ??= { extensionUri: context.extensionUri, store: new CatalogStore(context.globalState), exec, home: envOr('HERD_CONTEXT_HOME', homedir()), env: process.env, now: Date.now };
+    deps ??= { extensionUri: context.extensionUri, store: new CatalogStore(context.globalState), exec, home: envOr('HERD_CONTEXT_HOME', homedir()), env: process.env, now: Date.now, log };
     return deps;
   };
   const openContext = (): void => {
     CatalogPanel.show(panelDeps());
   };
   const disposables = [
+    channel,
     vscode.commands.registerCommand('herd.openContext', openContext),
     vscode.commands.registerCommand('herd.refreshContext', async () => {
       const open = CatalogPanel.open;

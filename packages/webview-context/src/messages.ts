@@ -43,6 +43,8 @@ export type ToWebview =
     }
   | { readonly type: 'ui'; readonly ui: CatalogUi }
   | { readonly type: 'busy'; readonly unitId: string; readonly busy: boolean }
+  /** The result of a click, shown on the row. */
+  | { readonly type: 'note'; readonly unitId: string; readonly kind: 'ok' | 'error'; readonly text: string }
   | { readonly type: 'places'; readonly unitId: string; readonly places: readonly ClearPlace[]; readonly notes: readonly string[] };
 
 export type FromWebview =
@@ -58,12 +60,15 @@ export type FromWebview =
   | { readonly type: 'repo'; readonly repo: string | null }
   | { readonly type: 'add-repo' }
   | { readonly type: 'refresh' }
-  | { readonly type: 'import-usage' };
+  | { readonly type: 'import-usage' }
+  /** The webview could not parse a message of this type. The host logs it. */
+  | { readonly type: 'dropped'; readonly messageType: string };
 
 const KINDS: readonly Kind[] = ['plugin', 'skill', 'mcp', 'agent'];
 const SEGS: readonly Seg[] = ['on', 'off', 'unset', 'locked'];
 const SCOPES: readonly ScopeName[] = ['user', 'project', 'local'];
 const SORTS: readonly SortId[] = ['best', 'az', 'popularity', 'most-used', 'cost', 'least-used', 'recent'];
+const NOTE_KINDS: readonly ('ok' | 'error')[] = ['ok', 'error'];
 const SWITCHABLE: readonly Unit['switchable'][] = ['yes', 'plugin-only', 'read-only'];
 
 function pick<T extends string>(all: readonly T[], value: string | undefined): T | undefined {
@@ -223,6 +228,12 @@ export function parseToWebview(json: unknown): ToWebview | null {
       const busy = bool(json, 'busy');
       return unitId === undefined || busy === undefined ? null : { type: 'busy', unitId, busy };
     }
+    case 'note': {
+      const unitId = str(json, 'unitId');
+      const kind = pick(NOTE_KINDS, str(json, 'kind'));
+      const text = str(json, 'text');
+      return unitId === undefined || kind === undefined || text === undefined ? null : { type: 'note', unitId, kind, text };
+    }
     case 'places': {
       const unitId = str(json, 'unitId');
       const places = every(json['places'], parseClearPlace);
@@ -247,6 +258,10 @@ export function parseFromWebview(json: unknown): FromWebview | null {
       return { type: 'refresh' };
     case 'import-usage':
       return { type: 'import-usage' };
+    case 'dropped': {
+      const messageType = str(json, 'messageType');
+      return messageType === undefined ? null : { type: 'dropped', messageType };
+    }
     case 'ui': {
       const ui = parseUi(json['ui']);
       return ui === null ? null : { type: 'ui', ui };

@@ -3,7 +3,8 @@ import type { KeyAction } from '@herd/webview-agent-view';
 import * as vscode from 'vscode';
 import { AGENT_SIDEBAR_VIEW, AgentSidebar, AgentView, archiveSession, disposeAgentViews, onDidChangeArchived, openAgentViews, readArchived, restoreSession, showAgentTab, type PanelDeps } from './agent-view-panel.js';
 import type { HerdApi } from '@herd/api';
-import type { DataMessage } from './context/panel.js';
+import { CatalogPanel, type DataMessage } from './context/panel.js';
+import type { FromWebview } from '@herd/webview-context';
 import { registerBuiltins } from './builtins.js';
 import { registerContext } from './context/register.js';
 import { HerdCore } from './core.js';
@@ -37,6 +38,8 @@ export interface HerdTestProbe {
   readonly extrasFor: (agentId: string) => { actions: readonly { id: string }[]; avatar: string | undefined };
   readonly addAgent: (id: string) => void;
   readonly contextData: () => DataMessage | undefined;
+  /** Sends a message to the open Context panel as the webview would. Resolves when the host is done with it. */
+  readonly contextSend: (message: FromWebview) => Promise<void>;
   readonly agentViews: typeof openAgentViews;
   /** Archive or restore a session as the row's buttons do. */
   readonly archive: (sessionId: string) => Promise<void>;
@@ -144,6 +147,9 @@ export function activate(context: vscode.ExtensionContext): HerdApi & { readonly
   const probe: HerdTestProbe = {
     statusBarTexts: () => statusBar.texts(),
     contextData: ctx.data,
+    contextSend: async (message) => {
+      await CatalogPanel.open?.handle(message);
+    },
     agentViews: openAgentViews,
     archive: (sessionId) => archiveSession(deps, sessionId),
     restore: (sessionId) => restoreSession(deps, sessionId),
