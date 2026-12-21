@@ -1,14 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { basename, join } from 'node:path';
 import type { Exec, ScopeName } from '@herd/claude-cli';
-import { type Target, type Usage } from '@herd/context-model';
-import { parseFromWebview, type FromWebview, type ToWebview } from '@herd/webview-context';
+import { SCOPE_TITLES, type Target, type Usage } from '@herd/context-model';
+import { parseFromWebview, type FromWebview, type ToWebview, type UndoChange } from '@herd/webview-context';
 import * as vscode from 'vscode';
 import { addPlugin, pluginTarget, sameDialogRepo, scopeErrors, setSegment, WriteTracker } from './actions.js';
 import { dataMessage, noteText, type DataMessage } from './data-message.js';
 import { load } from './loader.js';
 import { chooseRepo, herdRepos } from './repos.js';
 import type { CatalogStore } from './store.js';
+import { RowRecords, undoPlan } from './undo.js';
 import { importSince, importTranscripts, readUsage } from './usage.js';
 
 export const CATALOG_VIEW_TYPE = 'herd.context';
@@ -70,6 +71,8 @@ export class CatalogPanel implements vscode.Disposable {
   private readonly writes = new WriteTracker();
   /** Failed plugin details for this session, by `id@version`. Refresh clears it. */
   private readonly failedDetails = new Map<string, Error>();
+  /** Each row's scope values before its first change in this panel, for Undo. Refresh and a change of repository keep it. */
+  private readonly records = new RowRecords();
 
   /** The newest data message, for tests. */
   get lastData(): DataMessage | undefined {
@@ -119,7 +122,7 @@ export class CatalogPanel implements vscode.Disposable {
     void herdRepos(this.deps.env).then((roots) => {
       if (!current()) return;
       this.herd = roots;
-      if (this.latest !== undefined) this.sendData(this.latest, repo);
+      if (this.latest !== undefined) this.sendData(this.latest, repo, this.latest.undo);
     });
     void this.refreshUsage(current, repo);
     try {
@@ -149,7 +152,7 @@ export class CatalogPanel implements vscode.Disposable {
     const usage = await readUsage(this.deps.env, this.deps.store, this.deps.now());
     if (!current() || this.disposed) return;
     this.usage = usage;
-    if (this.latest !== undefined) this.sendData(this.latest, repo);
+    if (this.latest !== undefined) this.sendData(this.latest, repo, this.latest.undo);
   }
 
   /** Asks first. Then reads the session files once, stores the counts and shows them. */
@@ -179,9 +182,18 @@ export class CatalogPanel implements vscode.Disposable {
   }
 
   /** Favorites are read from the store on every send, so one toggled while details load is kept. */
-  private sendData(result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }, repo: string | null): void {
+  private sendData(result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }, repo: string | null, keepUndo?: DataMessage['undo']): void {
     const importedAt = this.usage?.partial === true ? this.deps.store.usageImport()?.importedAt : undefined;
-    this.send(dataMessage({ ...result, favorites: this.deps.store.favorites(), usage: this.usage, repos: this.repoList(repo), repo, importedAt, scopeErrors: scopeErrors(this.deps.home, repo) }));
+    const errors = scopeErrors(this.deps.home, repo);
+    // A resend of old units (usage or repositories arrived) keeps the old undo: judging old values against the records would forget a record too early.
+    const undo: Record<string, UndoChange[]> = {};
+    if (keepUndo === undefined) {
+      for (const unit of result.units) {
+        const plan = undoPlan(this.records, unit, repo, errors);
+        if (plan.length > 0) undo[unit.id] = plan;
+      }
+    }
+    this.send(dataMessage({ ...result, favorites: this.deps.store.favorites(), usage: this.usage, repos: this.repoList(repo), repo, importedAt, scopeErrors: errors, undo: keepUndo ?? undo }));
   }
 
   private send(message: ToWebview): void {
@@ -230,6 +242,9 @@ export class CatalogPanel implements vscode.Disposable {
       case 'set':
         await this.set(message.unitId, message.scope, message.target);
         return;
+      case 'undo':
+        await this.undo(message.unitId, message.repo);
+        return;
       case 'add':
         await this.add(message.unitId, message.scope, message.repo);
         return;
@@ -277,6 +292,7 @@ export class CatalogPanel implements vscode.Disposable {
     const repo = data.repo;
     const { result } = await this.whileBusy(unitId, async () => {
       const written = setSegment(unit, scope, target, { exec: this.deps.exec, home: this.deps.home, repo });
+      if (!(written instanceof Error)) this.records.remember(unit, scope, repo);
       this.deps.log(written instanceof Error ? `${tag} refused: ${written.message.split('\n')[0] ?? ''}` : `${tag} wrote`);
       if (!this.disposed) await this.reload(false);
       return written;
@@ -288,6 +304,59 @@ export class CatalogPanel implements vscode.Disposable {
       return;
     }
     this.note(unitId, 'ok', noteText(unit, scope, target));
+  }
+
+  /** Puts every changed scope of a row back to its value before the first change, then reloads, all while the row shows "saving…". */
+  private async undo(unitId: string, dialogRepo: string | null): Promise<void> {
+    const tag = `undo ${unitId}:`;
+    this.deps.log(`${tag} received`);
+    const data = this.latest;
+    const unit = data?.units.find((u) => u.id === unitId);
+    if (data === undefined || unit === undefined) {
+      this.deps.log(`${tag} refused: no data or no such row`);
+      this.note(unitId, 'error', 'This row is out of date. Refresh and try again.');
+      return;
+    }
+    const stale = sameDialogRepo(dialogRepo, data.repo);
+    if (stale !== undefined) {
+      this.deps.log(`${tag} refused: ${stale.message}`);
+      this.note(unitId, 'error', stale.message);
+      return;
+    }
+    if (this.writes.isBusy(unitId)) {
+      this.deps.log(`${tag} refused: row is busy`);
+      this.note(unitId, 'error', 'Wait for the current change to finish');
+      return;
+    }
+    const repo = data.repo;
+    // The plan comes from the host's own record and the same snapshot setSegment gets, never from the message.
+    const plan = undoPlan(this.records, unit, repo, data.scopeErrors);
+    if (plan.length === 0) {
+      this.deps.log(`${tag} nothing to restore`);
+      this.note(unitId, 'error', 'Nothing to restore for this row.');
+      return;
+    }
+    const failures: { scope: ScopeName; message: string }[] = [];
+    await this.whileBusy(unitId, async () => {
+      for (const change of plan) {
+        if (change.cannot !== undefined) {
+          this.deps.log(`${tag} skipped ${change.scope}: ${change.cannot}`);
+          failures.push({ scope: change.scope, message: change.cannot });
+          continue;
+        }
+        const written = setSegment(unit, change.scope, change.to, { exec: this.deps.exec, home: this.deps.home, repo });
+        if (written instanceof Error) {
+          this.deps.log(`${tag} ${change.scope} refused: ${written.message.split('\n')[0] ?? ''}`);
+          failures.push({ scope: change.scope, message: written.message });
+        } else {
+          this.deps.log(`${tag} wrote ${change.scope} ${change.to}`);
+        }
+      }
+      if (!this.disposed) await this.reload(false);
+    });
+    const first = failures[0];
+    if (first === undefined) this.note(unitId, 'ok', 'Row restored');
+    else this.note(unitId, 'error', `Could not restore ${failures.map((f) => SCOPE_TITLES[f.scope]).join(', ')}: ${first.message.split('\n')[0] ?? ''}`);
   }
 
   /** The unit and its plugin id, when Add may change it now. Shows the refusal otherwise. */
@@ -315,6 +384,7 @@ export class CatalogPanel implements vscode.Disposable {
       void vscode.window.showErrorMessage(`${t.unit.name} is already installed.`);
       return;
     }
+    this.records.forget(t.unit);
     const { result } = await this.whileBusy(unitId, () => addPlugin(t.id, scope, { exec: this.deps.exec, home: this.deps.home, repo: t.repo }));
     if (!this.disposed) await this.reload(false);
     if (result instanceof Error) void vscode.window.showErrorMessage(`Could not install ${t.unit.name}: ${result.message}`);

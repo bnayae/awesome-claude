@@ -48,6 +48,10 @@ button:disabled { cursor:default; }
 .rownote.error { color:var(--red); white-space:normal; }
 .saving { font-size:11px; white-space:nowrap; color:var(--dim); }
 .st { display:inline-flex; border:1px solid var(--line); border-radius:4px; flex:none; font-size:10px; }
+.undo { display:inline-flex; align-items:center; gap:4px; flex:none; margin-left:22px; padding:0; border:none; background:none; color:var(--dim); font-size:11px; white-space:nowrap; }
+.undo svg { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.undo:hover, .undo:focus-visible { color:var(--amber); text-decoration:underline; }
+.undo:focus-visible { outline:1px solid var(--focus); outline-offset:2px; }
 .seg { position:relative; display:inline-flex; }
 .seg > button { background:none; border:none; padding:0 7px; color:var(--dim); font:inherit; }
 .st .seg + .seg > button { border-left:1px solid var(--line); }
@@ -97,6 +101,7 @@ button:disabled { cursor:default; }
 .confirm .choices button { text-align:left; background:none; border:1px solid transparent; border-radius:4px; padding:2px 6px; }
 .confirm .choices button.sel { border-color:var(--focus); }
 .confirm .choices button:disabled { opacity:.45; }
+.confirm .change { margin:3px 0; font-family:var(--mono); font-size:11px; }
 .cmd { font-family:var(--mono); font-size:11px; background: var(--vscode-textCodeBlock-background, #1b1b1b); border-radius:4px; padding:4px 6px; word-break:break-all; margin:4px 0; }
 .head { display:flex; gap:8px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line); font-size:11px; color:var(--dim); flex-wrap:wrap; }
 .head select { background:var(--input); color:var(--hi); border:1px solid var(--line); border-radius:4px; font:inherit; font-size:11px; }

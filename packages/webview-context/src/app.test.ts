@@ -16,7 +16,7 @@ const managed = unit({ id: 'plugin:corp@mk', kind: 'plugin', name: 'corp', marke
 const codeReview = unit({ id: 'plugin:code-review@official', kind: 'plugin', name: 'code-review', marketplace: 'official', description: 'Reviews code', installed: false, segments: {}, effective: null });
 const UNITS = [caveman, review, own, github, managed, codeReview];
 
-const dataMsg = (over: Partial<Extract<ToWebview, { type: 'data' }>> = {}): ToWebview => ({ type: 'data', units: UNITS, usage: null, repos: ['/r/api'], repo: '/r/api', notes: [], refreshedAt: 0, scopeErrors: {}, ...over });
+const dataMsg = (over: Partial<Extract<ToWebview, { type: 'data' }>> = {}): ToWebview => ({ type: 'data', units: UNITS, usage: null, repos: ['/r/api'], repo: '/r/api', notes: [], refreshedAt: 0, scopeErrors: {}, undo: {}, ...over });
 
 let view: CatalogView;
 let sent: FromWebview[];
@@ -504,6 +504,14 @@ describe('catalog view', () => {
     await click('.add');
     expect(q('.confirm')).not.toBeNull();
     expect(untitled()).toEqual([]);
+    // The Undo control and its confirm.
+    await click('[data-chip="state:not-installed"]');
+    await show(dataMsg({ units: [caveman], undo: { [caveman.id]: [{ scope: 'project', from: 'off', to: 'unset' }] } }));
+    expect(q('.undo')).not.toBeNull();
+    expect(untitled()).toEqual([]);
+    await click('.undo');
+    expect(qa('.confirm.undoing .acts button')).toHaveLength(2);
+    expect(untitled()).toEqual([]);
   });
 
   test('a click on the plugin-only switch expands the parent plugin', async () => {
@@ -887,5 +895,93 @@ describe('catalog view', () => {
       view.receive(42);
       expect(sent).toEqual([]);
     });
+  });
+});
+
+describe('row undo', () => {
+  const undoMsg = (): ToWebview => dataMsg({ undo: { [caveman.id]: [{ scope: 'project', from: 'off', to: 'unset' }] } });
+
+  test('a changed row shows the undo control after the scope buttons; other rows do not', async () => {
+    await show(undoMsg());
+    const row = el(`.row[data-id="${caveman.id}"]`);
+    expect(row.querySelector('.st + .undo')?.textContent.trim()).toBe('Undo row');
+    expect(row.querySelector('.undo svg')).not.toBeNull();
+    expect(row.querySelector('.undo')?.getAttribute('title')).toBe('Undo all changes to this row since the panel opened.');
+    expect(q(`.row[data-id="${own.id}"] .undo`)).toBeNull();
+  });
+
+  test('the undo style is a quiet link, 22px after the scope buttons, amber on hover and focus', () => {
+    expect(STYLES).toMatch(/\.undo\s*\{[^}]*margin-left:\s*22px/);
+    expect(STYLES).toMatch(/\.undo\s*\{[^}]*border:\s*none/);
+    expect(STYLES).toMatch(/\.undo\s*\{[^}]*background:\s*none/);
+    expect(STYLES).toMatch(/\.undo:hover,\s*\.undo:focus-visible\s*\{[^}]*color:\s*var\(--amber\)[^}]*text-decoration:\s*underline/);
+    expect(STYLES).toMatch(/\.undo svg\s*\{[^}]*stroke:\s*currentColor/);
+  });
+
+  test('the undo control opens a confirm and posts nothing', async () => {
+    await show(undoMsg());
+    await click(`.row[data-id="${caveman.id}"] .undo`);
+    expect(sent.some((m) => m.type === 'undo')).toBe(false);
+    expect(text('.confirm.undoing')).toContain('This undoes every change to caveman since the panel opened, not only the last one.');
+    expect(text('.confirm.undoing .change')).toBe('Project: off → not set (.claude/settings.json)');
+    expect(qa('.confirm.undoing .acts button').map((b) => b.textContent.trim())).toEqual(['Undo row', 'Cancel']);
+  });
+
+  test('a click on the undo control or the confirm does not expand the row', async () => {
+    await show(undoMsg());
+    await click(`.row[data-id="${caveman.id}"] .undo`);
+    await click('.confirm.undoing .cancel');
+    expect(sent.some((m) => m.type === 'ui')).toBe(false);
+  });
+
+  test('opening the undo confirm closes an open scope menu', async () => {
+    await show(undoMsg());
+    await click(`.row[data-id="${caveman.id}"] [data-scope="user"]`);
+    expect(q('.smenu')).not.toBeNull();
+    await click(`.row[data-id="${caveman.id}"] .undo`);
+    expect(q('.smenu')).toBeNull();
+    expect(q('.confirm.undoing')).not.toBeNull();
+  });
+
+  test('"Undo row" posts undo with the repository; "Cancel" closes and posts nothing', async () => {
+    await show(undoMsg());
+    await click(`.row[data-id="${caveman.id}"] .undo`);
+    await click('.confirm.undoing .go');
+    expect(sent).toContainEqual({ type: 'undo', unitId: caveman.id, repo: '/r/api' });
+    expect(q('.confirm.undoing')).toBeNull();
+    sent = [];
+    await click(`.row[data-id="${caveman.id}"] .undo`);
+    await click('.confirm.undoing .cancel');
+    expect(q('.confirm.undoing')).toBeNull();
+    expect(sent).toEqual([]);
+  });
+
+  test('a change that cannot be restored shows its reason, and "Undo row" is disabled when none can', async () => {
+    const cannot = 'Choose a repository first.';
+    await show(dataMsg({ undo: { [caveman.id]: [{ scope: 'project', from: 'off', to: 'unset', cannot }] } }));
+    await click(`.row[data-id="${caveman.id}"] .undo`);
+    expect(text('.confirm.undoing .change')).toBe('Project: off → not set (.claude/settings.json). Cannot restore: Choose a repository first.');
+    expect(el('.confirm.undoing .go').hasAttribute('disabled')).toBe(true);
+    await show(dataMsg({ undo: { [caveman.id]: [{ scope: 'project', from: 'off', to: 'unset', cannot }, { scope: 'local', from: 'on', to: 'unset' }] } }));
+    expect(el('.confirm.undoing .go').hasAttribute('disabled')).toBe(false);
+  });
+
+  test('the undo confirm closes when the repository changes or the row has no changes left', async () => {
+    await show(undoMsg());
+    await click(`.row[data-id="${caveman.id}"] .undo`);
+    await show(dataMsg({ repo: '/r/other', repos: ['/r/api', '/r/other'], undo: { [caveman.id]: [{ scope: 'project', from: 'off', to: 'unset' }] } }));
+    expect(q('.confirm.undoing')).toBeNull();
+    await click(`.row[data-id="${caveman.id}"] .undo`);
+    expect(q('.confirm.undoing')).not.toBeNull();
+    await show(dataMsg({ repo: '/r/other', repos: ['/r/api', '/r/other'] }));
+    expect(q('.confirm.undoing')).toBeNull();
+    expect(q('.undo')).toBeNull();
+  });
+
+  test('a blocked skill reads "blocked" in the confirm, not "off"', async () => {
+    const part = unit({ id: 'skill:caveman@mk/caveman-review', kind: 'skill', name: 'caveman-review', plugin: 'caveman', marketplace: 'mk', switchable: 'plugin-only', block: { user: 'unset', project: 'off', local: 'unset' } });
+    await show(dataMsg({ units: [caveman, part], undo: { [part.id]: [{ scope: 'project', from: 'off', to: 'unset' }, { scope: 'local', from: 'unset', to: 'off' }] } }));
+    await click(`.row[data-id="${part.id}"] .undo`);
+    expect(qa('.confirm.undoing .change').map((c) => c.textContent.trim())).toEqual(['Project: blocked → not set (.claude/settings.json)', 'Local: not set → blocked (.claude/settings.local.json)']);
   });
 });

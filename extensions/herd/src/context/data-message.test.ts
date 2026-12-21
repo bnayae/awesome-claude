@@ -30,7 +30,7 @@ const sources: Sources = {
 };
 
 function input(over: Partial<DataInput> = {}): DataInput {
-  return { units: buildUnits(sources, 'per-entry'), notes: [], refreshedAt: 1, favorites: [], usage: null, repos: ['/r/api'], repo: '/r/api', importedAt: undefined, scopeErrors: {}, ...over };
+  return { units: buildUnits(sources, 'per-entry'), notes: [], refreshedAt: 1, favorites: [], usage: null, repos: ['/r/api'], repo: '/r/api', importedAt: undefined, scopeErrors: {}, undo: {}, ...over };
 }
 
 describe('dataMessage', () => {
@@ -54,6 +54,13 @@ describe('dataMessage', () => {
   test('scope errors pass through and the webview accepts them', () => {
     const message = dataMessage(input({ scopeErrors: { project: 'bad json' } }));
     expect(message.scopeErrors).toEqual({ project: 'bad json' });
+    expect(parseToWebview(JSON.parse(JSON.stringify(message)))).toEqual(message);
+  });
+
+  test('undo changes pass through and the webview accepts them', () => {
+    const undo = { 'skill:own/user/pr': [{ scope: 'project' as const, from: 'off' as const, to: 'unset' as const }, { scope: 'user' as const, from: 'on' as const, to: 'off' as const, cannot: 'why' }] };
+    const message = dataMessage(input({ undo }));
+    expect(message.undo).toEqual(undo);
     expect(parseToWebview(JSON.parse(JSON.stringify(message)))).toEqual(message);
   });
 

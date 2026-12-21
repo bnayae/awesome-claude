@@ -20,19 +20,19 @@ const ui = { line: 'type:skill', sort: 'az', favoritesOpen: true, expanded: null
 
 describe('parseToWebview', () => {
   test('accepts a unit with block', () => {
-    const data = { type: 'data', units: [{ ...unit, block: { user: 'unset', project: 'off' } }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0, scopeErrors: {} };
+    const data = { type: 'data', units: [{ ...unit, block: { user: 'unset', project: 'off' } }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0, scopeErrors: {}, undo: {} };
     expect(parseToWebview(data)).toEqual(data);
   });
 
   test('accepts data, ui and busy', () => {
-    const data = { type: 'data', units: [unit], usage: { counts: { a: 1 }, partial: false }, repos: ['/r'], repo: '/r', notes: ['n'], refreshedAt: 5, scopeErrors: { project: 'bad json' } };
+    const data = { type: 'data', units: [unit], usage: { counts: { a: 1 }, partial: false }, repos: ['/r'], repo: '/r', notes: ['n'], refreshedAt: 5, scopeErrors: { project: 'bad json' }, undo: {} };
     expect(parseToWebview(data)).toEqual(data);
-    const { scopeErrors: _omitted, ...bare } = data;
-    expect(parseToWebview(bare)).toEqual({ ...bare, scopeErrors: {} });
+    const { scopeErrors: _omitted, undo: _noUndo, ...bare } = data;
+    expect(parseToWebview(bare)).toEqual({ ...bare, scopeErrors: {}, undo: {} });
     expect(parseToWebview({ type: 'data', units: [], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0 })).not.toBeNull();
     expect(parseToWebview({ type: 'ui', ui })).toEqual({ type: 'ui', ui });
     expect(parseToWebview({ type: 'busy', unitId: 'x', busy: true })).toEqual({ type: 'busy', unitId: 'x', busy: true });
-    const failed = { type: 'data', units: [{ ...unit, detailsError: true, hooks: ['SessionStart'] }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0, scopeErrors: {} };
+    const failed = { type: 'data', units: [{ ...unit, detailsError: true, hooks: ['SessionStart'] }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0, scopeErrors: {}, undo: {} };
     expect(parseToWebview(failed)).toEqual(failed);
   });
   test('rejects unknown types and malformed bodies', () => {
@@ -67,6 +67,8 @@ describe('parseFromWebview', () => {
       { type: 'add-repo' },
       { type: 'refresh' },
       { type: 'import-usage' },
+      { type: 'undo', unitId: 'x', repo: null },
+      { type: 'undo', unitId: 'x', repo: '/r' },
     ];
     for (const m of ok) expect(parseFromWebview(m)).toEqual(m);
   });
@@ -102,5 +104,28 @@ describe('dropped message', () => {
   test('the host parses it', () => {
     expect(parseFromWebview({ type: 'dropped', messageType: 'data' })).toEqual({ type: 'dropped', messageType: 'data' });
     expect(parseFromWebview({ type: 'dropped' })).toBeNull();
+  });
+});
+
+describe('undo', () => {
+  const data = { type: 'data', units: [], usage: null, repos: [], repo: null, notes: [], refreshedAt: 1, scopeErrors: {} };
+  test('a data message with undo round-trips', () => {
+    const undo = { u1: [{ scope: 'project', from: 'off', to: 'unset' }, { scope: 'user', from: 'on', to: 'off', cannot: 'why' }] };
+    expect(parseToWebview({ ...data, undo })).toEqual({ ...data, undo });
+  });
+  test('a data message without undo has an empty map', () => {
+    expect(parseToWebview(data)).toEqual({ ...data, undo: {} });
+  });
+  test('a bad value, scope or shape gives null', () => {
+    for (const change of [{ scope: 'project', from: 'off', to: 'other' }, { scope: 'project', from: 'locked', to: 'on' }, { scope: 'managed', from: 'off', to: 'on' }, { scope: 'project', from: 'off', to: 'on', cannot: 5 }, { scope: 'project', from: 'off' }]) {
+      expect(parseToWebview({ ...data, undo: { u1: [change] } })).toBeNull();
+    }
+    expect(parseToWebview({ ...data, undo: { u1: 'x' } })).toBeNull();
+    expect(parseToWebview({ ...data, undo: [] })).toBeNull();
+  });
+  test('the host parses undo and rejects a missing unit id', () => {
+    expect(parseFromWebview({ type: 'undo', unitId: 'x', repo: null })).toEqual({ type: 'undo', unitId: 'x', repo: null });
+    expect(parseFromWebview({ type: 'undo', repo: null })).toBeNull();
+    expect(parseFromWebview({ type: 'undo', unitId: 'x' })).toBeNull();
   });
 });

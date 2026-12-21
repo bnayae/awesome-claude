@@ -8,9 +8,11 @@ interface UnitLike {
 }
 interface Probe {
   readonly contextSend: (
-    message: { readonly type: 'set'; readonly unitId: string; readonly scope: 'user' | 'project' | 'local'; readonly target: 'on' | 'off' | 'unset' },
+    message:
+      | { readonly type: 'set'; readonly unitId: string; readonly scope: 'user' | 'project' | 'local'; readonly target: 'on' | 'off' | 'unset' }
+      | { readonly type: 'undo'; readonly unitId: string; readonly repo: string | null },
   ) => Promise<void>;
-  readonly contextData: () => { readonly units: readonly UnitLike[]; readonly notes: readonly string[] } | undefined;
+  readonly contextData: () => { readonly units: readonly UnitLike[]; readonly notes: readonly string[]; readonly repo: string | null } | undefined;
 }
 
 function isUnitLike(value: unknown): value is UnitLike {
@@ -21,12 +23,13 @@ function isProbe(value: unknown): value is Probe {
   return typeof value === 'object' && value !== null && 'contextData' in value && typeof value.contextData === 'function' && 'contextSend' in value && typeof value.contextSend === 'function';
 }
 
-function dataOf(probe: Probe): { units: UnitLike[]; notes: string[] } | undefined {
+function dataOf(probe: Probe): { units: UnitLike[]; notes: string[]; repo: string | null } | undefined {
   const data: unknown = probe.contextData();
   if (typeof data !== 'object' || data === null || !('units' in data) || !('notes' in data)) return undefined;
   const { units, notes } = data;
   if (!Array.isArray(units) || !Array.isArray(notes)) return undefined;
-  return { units: units.filter(isUnitLike), notes: notes.filter((n): n is string => typeof n === 'string') };
+  const repo = 'repo' in data && typeof data.repo === 'string' ? data.repo : null;
+  return { units: units.filter(isUnitLike), notes: notes.filter((n): n is string => typeof n === 'string'), repo };
 }
 
 const catalogTabs = (): vscode.Tab[] => vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => t.label === 'Context');
@@ -108,6 +111,22 @@ suite('context', function () {
     assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === 'skill:own/user/vt-skill')?.segments.user, 'off');
     await probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'unset' });
     assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === 'skill:own/user/vt-skill')?.segments.user, 'unset');
+  });
+
+  test('undo restores an own skill to its first value, after two picks', async () => {
+    const id = 'skill:own/user/vt-skill';
+    const before = dataOf(probe)?.units.find((u) => u.id === id)?.segments.user;
+    await probe.contextSend({ type: 'set', unitId: id, scope: 'user', target: before === 'off' ? 'on' : 'off' });
+    await probe.contextSend({ type: 'set', unitId: id, scope: 'user', target: before === 'unset' ? 'on' : 'unset' });
+    await probe.contextSend({ type: 'undo', unitId: id, repo: dataOf(probe)?.repo ?? null });
+    assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === id)?.segments.user, before);
+  });
+
+  test('undo for another repository is refused and writes nothing', async () => {
+    const id = 'skill:own/user/vt-skill';
+    await probe.contextSend({ type: 'set', unitId: id, scope: 'user', target: 'off' });
+    await probe.contextSend({ type: 'undo', unitId: id, repo: '/not/the/current/repo' });
+    assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === id)?.segments.user, 'off');
   });
 
   suiteTeardown(async () => {

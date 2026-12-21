@@ -3,7 +3,7 @@ import { isRecord, str } from '@herd/model';
 import { html, LitElement, nothing, type TemplateResult } from 'lit';
 import { ifDefined } from 'lit/directives/if-defined.js';
 import { repeat } from 'lit/directives/repeat.js';
-import { DEFAULT_UI, parseToWebview, type CatalogUi, type FromWebview } from './messages.js';
+import { DEFAULT_UI, parseToWebview, type CatalogUi, type FromWebview, type UndoChange } from './messages.js';
 
 const SCOPES: readonly ScopeName[] = ['user', 'project', 'local'];
 const LETTER: Readonly<Record<ScopeName, string>> = { user: 'U', project: 'P', local: 'L' };
@@ -15,6 +15,10 @@ const ITEM_ICON: Readonly<Record<Target, string>> = { on: '✓', off: '✕', uns
 /** A plugin skill is blocked, not off. */
 const BLOCK_LABEL: Readonly<Record<Target, string>> = { on: 'On', off: 'Blocked', unset: 'Not set' };
 const BLOCK_ICON: Readonly<Record<Target, string>> = { on: '✓', off: '⊘', unset: '' };
+const UNDO_TIP = 'Undo all changes to this row since the panel opened.';
+const VALUE_WORD: Readonly<Record<Target, string>> = { on: 'on', off: 'off', unset: 'not set' };
+/** A plugin skill is blocked, not off. */
+const BLOCK_WORD: Readonly<Record<Target, string>> = { on: 'on', off: 'blocked', unset: 'not set' };
 const BLOCK_TIP = 'Claude cannot run this skill. It stays listed and still costs context.';
 const ADD_CHOICE: Readonly<Record<ScopeName, string>> = { user: 'User (everywhere)', project: 'This repository, for everyone', local: 'This repository, just for me' };
 const NEEDS_USAGE = 'needs Herd or an import';
@@ -136,6 +140,9 @@ export class CatalogView extends LitElement {
   private pickerText = '';
   private pending: Pending | null = null;
   private menu: OpenMenu | null = null;
+  private undoMap: Readonly<Record<string, readonly UndoChange[]>> = {};
+  /** The row whose Undo confirm is open. */
+  private undoing: string | null = null;
   private scopeErrors: Partial<Record<ScopeName, string>> = {};
   private lineTimer: number | undefined;
   private rowLimit = ROW_PAGE;
@@ -181,7 +188,10 @@ export class CatalogView extends LitElement {
         if (message.repo !== this.repo) {
           this.pending = null;
           this.menu = null;
+          this.undoing = null;
         }
+        this.undoMap = message.undo;
+        if (this.undoing !== null && (message.undo[this.undoing] ?? []).length === 0) this.undoing = null;
         this.units = message.units;
         this.usage = message.usage;
         this.repos = message.repos;
@@ -435,6 +445,7 @@ export class CatalogView extends LitElement {
         ${this.renderControl(u)}
       </div>
       ${this.pending?.unitId === u.id ? this.renderConfirm(u, this.pending) : nothing}
+      ${this.undoing === u.id ? this.renderUndoConfirm(u) : nothing}
       ${expanded ? this.renderDetail(u) : nothing}
     </div>`;
   }
@@ -457,7 +468,40 @@ export class CatalogView extends LitElement {
       return html`<span class="only" title="Turn it off with its plugin" @click=${stop(() => { this.showPlugin(u); })}><span class="sw locked ${u.effective === true ? 'on' : ''}"></span><span>only with its plugin: ${u.plugin ?? ''}</span></span>`;
     }
     const scopes = html`<span class="st">${this.scopesOf(u).map((s) => this.renderScope(u, s, 'row'))}</span>`;
-    return u.block === undefined ? scopes : html`${this.renderPluginLink(u)}${scopes}`;
+    const undo = this.renderUndo(u);
+    return u.block === undefined ? html`${scopes}${undo}` : html`${this.renderPluginLink(u)}${scopes}${undo}`;
+  }
+
+  /** The quiet "Undo row" link, only on a row whose scopes changed since the panel opened. */
+  private renderUndo(u: Unit): TemplateResult | typeof nothing {
+    if ((this.undoMap[u.id] ?? []).length === 0) return nothing;
+    return html`<button class="undo" data-act="undo" title=${UNDO_TIP} aria-label=${`Undo row ${u.name}. ${UNDO_TIP}`} @click=${stop(() => {
+      this.menu = null;
+      this.undoing = u.id;
+      this.requestUpdate();
+    })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>Undo row</button>`;
+  }
+
+  private renderUndoConfirm(u: Unit): TemplateResult {
+    const changes = this.undoMap[u.id] ?? [];
+    const words = u.block === undefined ? VALUE_WORD : BLOCK_WORD;
+    const line = (c: UndoChange): string => `${SCOPE_TITLES[c.scope]}: ${words[c.from]} → ${words[c.to]} (${SCOPE_FILES[c.scope]})${c.cannot === undefined ? '' : `. Cannot restore: ${c.cannot}`}`;
+    return html`<div class="confirm undoing">
+      <div>This undoes every change to <b>${u.name}</b> since the panel opened, not only the last one.</div>
+      ${changes.map((c) => html`<div class="change">${line(c)}</div>`)}
+      <div class="acts">
+        <button class="btn pri go" ?disabled=${changes.every((c) => c.cannot !== undefined)} title="Writes these values back to their files." @click=${stop(() => {
+          this.undoing = null;
+          this.clearNote(u.id);
+          this.post({ type: 'undo', unitId: u.id, repo: this.repo });
+          this.requestUpdate();
+        })}>Undo row</button>
+        <button class="btn cancel" title="Closes this box. Changes nothing." @click=${stop(() => {
+          this.undoing = null;
+          this.requestUpdate();
+        })}>Cancel</button>
+      </div>
+    </div>`;
   }
 
   /** The small link of a plugin skill that jumps to its plugin row. */

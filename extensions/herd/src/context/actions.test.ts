@@ -65,6 +65,16 @@ afterEach(() => {
 });
 
 describe('setSegment', () => {
+  it('after a hand edit writes the recorded value; with a broken file it returns the file error and leaves the file', () => {
+    put(userFile(), { skillOverrides: { pr: 'off' } });
+    expect(setSegment(skill({ segments: { user: 'off' } }), 'user', 'unset', deps())).toBeUndefined();
+    expect(read(userFile())).toEqual({ skillOverrides: {} });
+    writeFileSync(userFile(), '{ not json');
+    const error = setSegment(skill({ segments: { user: 'unset' } }), 'user', 'on', deps());
+    expect(error).toBeInstanceOf(Error);
+    expect(readFileSync(userFile(), 'utf8')).toBe('{ not json');
+  });
+
   it('writes a plugin entry itself for on, off and unset, with no CLI call', () => {
     expect(setSegment(plugin(), 'project', 'off', deps())).toBeUndefined();
     expect(read(projectFile())).toEqual({ enabledPlugins: { 'p@m': false } });

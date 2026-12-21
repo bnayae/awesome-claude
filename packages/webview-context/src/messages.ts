@@ -11,6 +11,15 @@ export interface CatalogUi {
 
 export const DEFAULT_UI: CatalogUi = { line: '', sort: null, favoritesOpen: true, expanded: null };
 
+/** One scope that Undo will put back. `from` is the value now, `to` the recorded value. */
+export interface UndoChange {
+  readonly scope: ScopeName;
+  readonly from: Target;
+  readonly to: Target;
+  /** Set when the scope cannot be written now. Undo skips it. */
+  readonly cannot?: string;
+}
+
 export type ToWebview =
   | {
       readonly type: 'data';
@@ -22,6 +31,8 @@ export type ToWebview =
       readonly refreshedAt: number;
       /** Why a scope's settings file cannot be changed. Only scopes in view with a problem appear. */
       readonly scopeErrors: Partial<Record<ScopeName, string>>;
+      /** Unit id to the scopes Undo would restore. Rows with no change are absent. */
+      readonly undo: Readonly<Record<string, readonly UndoChange[]>>;
     }
   | { readonly type: 'ui'; readonly ui: CatalogUi }
   | { readonly type: 'busy'; readonly unitId: string; readonly busy: boolean }
@@ -39,6 +50,8 @@ export type FromWebview =
   | { readonly type: 'add-repo' }
   | { readonly type: 'refresh' }
   | { readonly type: 'import-usage' }
+  /** `repo`: the repository the confirm was opened for. The host refuses it when that is no longer the current one. */
+  | { readonly type: 'undo'; readonly unitId: string; readonly repo: string | null }
   /** The webview could not parse a message of this type. The host logs it. */
   | { readonly type: 'dropped'; readonly messageType: string };
 
@@ -142,6 +155,34 @@ function parseScopeErrors(value: unknown): Partial<Record<ScopeName, string>> | 
   return out;
 }
 
+function parseUndoChange(value: unknown): UndoChange | null {
+  if (!isRecord(value)) return null;
+  const scope = pick(SCOPES, str(value, 'scope'));
+  const from = pick(TARGETS, str(value, 'from'));
+  const to = pick(TARGETS, str(value, 'to'));
+  const cannot = value['cannot'];
+  if (scope === undefined || from === undefined || to === undefined) return null;
+  if (cannot !== undefined && typeof cannot !== 'string') return null;
+  return { scope, from, to, ...(cannot === undefined ? {} : { cannot }) };
+}
+
+function parseUndo(value: unknown): Record<string, readonly UndoChange[]> | null {
+  if (value === undefined) return {};
+  if (!isRecord(value)) return null;
+  const out: Record<string, readonly UndoChange[]> = {};
+  for (const [unitId, raw] of Object.entries(value)) {
+    if (!Array.isArray(raw)) return null;
+    const changes: UndoChange[] = [];
+    for (const item of raw) {
+      const change = parseUndoChange(item);
+      if (change === null) return null;
+      changes.push(change);
+    }
+    out[unitId] = changes;
+  }
+  return out;
+}
+
 function parseUsage(value: unknown): Usage | null | undefined {
   if (value === null) return null;
   if (!isRecord(value)) return undefined;
@@ -187,14 +228,15 @@ export function parseToWebview(json: unknown): ToWebview | null {
       const repo = repoOf(json);
       const refreshedAt = num(json, 'refreshedAt');
       const scopeErrors = parseScopeErrors(json['scopeErrors']);
-      if (scopeErrors === null || !Array.isArray(rawUnits) || usage === undefined || repos === null || notes === null || repo === undefined || refreshedAt === undefined) return null;
+      const undo = parseUndo(json['undo']);
+      if (scopeErrors === null || undo === null || !Array.isArray(rawUnits) || usage === undefined || repos === null || notes === null || repo === undefined || refreshedAt === undefined) return null;
       const units: Unit[] = [];
       for (const raw of rawUnits) {
         const unit = parseUnit(raw);
         if (unit === null) return null;
         units.push(unit);
       }
-      return { type: 'data', units, usage, repos, repo, notes, refreshedAt, scopeErrors };
+      return { type: 'data', units, usage, repos, repo, notes, refreshedAt, scopeErrors, undo };
     }
     case 'ui': {
       const ui = parseUi(json['ui']);
@@ -246,6 +288,10 @@ export function parseFromWebview(json: unknown): FromWebview | null {
       const scope = pick(SCOPES, str(json, 'scope'));
       const repo = repoOf(json);
       return unitId === undefined || scope === undefined || repo === undefined ? null : { type: 'add', unitId, scope, repo };
+    }
+    case 'undo': {
+      const repo = repoOf(json);
+      return unitId === undefined || repo === undefined ? null : { type: 'undo', unitId, repo };
     }
     case 'favorite':
       return unitId === undefined ? null : { type: 'favorite', unitId };
