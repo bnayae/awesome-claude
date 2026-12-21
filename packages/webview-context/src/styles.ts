@@ -45,7 +45,7 @@ button:disabled { cursor:default; }
 .metric { color:#e2b86f; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; min-width:92px; text-align:right; }
 .cost { color:var(--dim); font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; min-width:60px; text-align:right; }
 .st { display:inline-flex; border:1px solid var(--line); border-radius:4px; overflow:hidden; flex:none; font-size:10px; }
-.st button { background:none; border:none; border-left:1px solid var(--line); padding:0 6px; color:var(--dim); }
+.st button { background:none; border:none; border-left:1px solid var(--line); padding:0 7px; color:var(--dim); }
 .st button:first-child { border-left:0; }
 .st button.on { background:var(--blue); color:#fff; }
 .st button.off { background:var(--redbg); color:var(--red); }

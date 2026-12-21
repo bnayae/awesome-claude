@@ -1,4 +1,4 @@
-import { defaultStates, formatQuery, listView, parseQuery, type Kind, type Query, type Row, type ScopeName, type SortId, type StateChip, type Unit, type Usage } from '@herd/context-model';
+import { defaultStates, formatQuery, listView, parseQuery, type Kind, type Query, type Row, type ScopeName, type Seg, type SortId, type StateChip, type Unit, type Usage } from '@herd/context-model';
 import { html, LitElement, nothing, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 import { DEFAULT_UI, parseToWebview, type CatalogUi, type ClearPlace, type FromWebview } from './messages.js';
@@ -6,6 +6,9 @@ import { DEFAULT_UI, parseToWebview, type CatalogUi, type ClearPlace, type FromW
 const SCOPES: readonly ScopeName[] = ['user', 'project', 'local'];
 const SPECIFIC_FIRST: readonly ScopeName[] = ['local', 'project', 'user'];
 const LETTER: Readonly<Record<ScopeName, string>> = { user: 'U', project: 'P', local: 'L' };
+const SCOPE_TITLE: Readonly<Record<ScopeName, string>> = { user: 'User', project: 'Project', local: 'Local' };
+const SEG_ICON: Readonly<Record<Seg, string>> = { on: '✓', off: '✕', unset: '–', locked: '•' };
+const SCOPE_REACH: Readonly<Record<ScopeName, string>> = { user: 'everywhere', project: 'for this repository, everyone', local: 'for this repository, just you' };
 const SCOPE_FILE: Readonly<Record<ScopeName, string>> = { user: '~/.claude/settings.json', project: '.claude/settings.json', local: '.claude/settings.local.json' };
 const SCOPE_NAME: Readonly<Record<ScopeName, string>> = { user: 'user (everywhere)', project: 'project (this repository, everyone)', local: 'local (this repository, just me)' };
 const ADD_CHOICE: Readonly<Record<ScopeName, string>> = { user: 'User (everywhere)', project: 'This repository, for everyone', local: 'This repository, just for me' };
@@ -425,12 +428,14 @@ export class CatalogView extends LitElement {
       const noRepo = this.repo === null && s !== 'user';
       const readOnly = u.switchable === 'read-only';
       const disabled = readOnly || noRepo || seg === 'locked' || busy;
-      const title = readOnly
+      const next = seg === 'on' ? 'off' : seg === 'off' ? 'on' : u.effective === false ? 'on' : 'off';
+      const base = readOnly
         ? (u.readOnlyReason ?? '')
         : noRepo
           ? NO_REPO
           : `${SCOPE_NAME[s]}, ${SCOPE_FILE[s]}: ${seg === 'locked' ? 'set to a value Context does not change' : seg === 'unset' ? 'not set' : seg}.${decides === s ? ' This scope decides.' : ''}`;
-      return html`<button class=${seg} data-scope=${s} title=${title} ?disabled=${disabled} @click=${stop(() => { this.post({ type: 'toggle', unitId: u.id, scope: s }); })}>${LETTER[s]}</button>`;
+      const title = disabled ? base : `${base} Click: turn ${next} ${SCOPE_REACH[s]}.`;
+      return html`<button class=${seg} data-scope=${s} title=${title} aria-label=${title} ?disabled=${disabled} @click=${stop(() => { this.post({ type: 'toggle', unitId: u.id, scope: s }); })}>${LETTER[s]} ${SEG_ICON[seg]}</button>`;
     })}</span>`;
   }
 
@@ -493,10 +498,10 @@ export class CatalogView extends LitElement {
       <div class="usage">${this.usage === null ? `Usage: ${NEEDS_USAGE}` : `${String(callsFor(u, this.units, this.usage))} calls in 30 days${this.usage.partial ? ' (partial)' : ''}`}</div>
       ${movable
         ? html`<div class="acts">
-            ${from === undefined ? nothing : SCOPES.filter((to) => to !== from).map((to) => html`<button class="btn" data-act="move" data-to=${to} ?disabled=${this.repo === null && to !== 'user'} @click=${() => {
+            ${from === undefined ? nothing : SCOPES.filter((to) => to !== from).map((to) => html`<button class="btn" data-act="move" data-to=${to} title=${`Installs in ${SCOPE_FILE[to]}: ${SCOPE_NAME[to]}. Then removes from ${SCOPE_FILE[from]}.`} ?disabled=${this.repo === null && to !== 'user'} @click=${() => {
               this.moving = { unitId: u.id, from, to };
               this.requestUpdate();
-            }}>Move ${LETTER[from]} → ${LETTER[to]}</button>`)}
+            }}>Move from ${SCOPE_TITLE[from]} to ${SCOPE_TITLE[to]}</button>`)}
             <button class="btn" data-act="clear" @click=${() => {
               this.clearing = { unitId: u.id, places: null, notes: [], checked: new Set() };
               this.post({ type: 'places', unitId: u.id });

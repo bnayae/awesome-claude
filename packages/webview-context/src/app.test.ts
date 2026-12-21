@@ -2,7 +2,7 @@
 import type { Unit, Usage } from '@herd/context-model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { CatalogView } from './app.js';
-import type { FromWebview, ToWebview } from './messages.js';
+import { DEFAULT_UI, type FromWebview, type ToWebview } from './messages.js';
 import { STYLES } from './styles.js';
 
 function unit(over: Partial<Unit> & Pick<Unit, 'id' | 'kind' | 'name'>): Unit {
@@ -213,6 +213,28 @@ describe('catalog view', () => {
     expect(l?.getAttribute('title')).toContain('.claude/settings.local.json');
     expect(p?.getAttribute('title')).toContain('decides');
     expect(u?.getAttribute('title')).not.toContain('decides');
+  });
+
+  test('move buttons say the scopes in words and have a tooltip', async () => {
+    await show(dataMsg(), { type: 'ui', ui: { ...DEFAULT_UI, expanded: caveman.id } });
+    const b = el('[data-act="move"][data-to="project"]');
+    expect(b.textContent.trim()).toBe('Move from User to Project');
+    expect(b.getAttribute('title')).toBe('Installs in .claude/settings.json: project (this repository, everyone). Then removes from ~/.claude/settings.json.');
+  });
+
+  test('a segment shows its letter and an icon for on, off and not set', async () => {
+    await show(dataMsg());
+    const row = '.row[data-id="skill:own/user/pr"]';
+    expect(text(`${row} [data-scope="user"]`)).toBe('U ✕');
+    expect(text(`${row} [data-scope="project"]`)).toBe('P ✓');
+    expect(text(`${row} [data-scope="local"]`)).toBe('L –');
+  });
+
+  test('a segment tooltip and aria-label say what a click does', async () => {
+    await show(dataMsg());
+    const p = el('.row[data-id="plugin:caveman@mk"] [data-scope="project"]');
+    expect(p.getAttribute('title')).toContain('Click: turn off for this repository, everyone');
+    expect(p.getAttribute('aria-label')).toBe(p.getAttribute('title'));
   });
 
   test('segments show only the scopes the unit has', async () => {
