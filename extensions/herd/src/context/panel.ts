@@ -184,8 +184,13 @@ export class CatalogPanel implements vscode.Disposable {
   /** `keepUndo`: pass the previous undo map for any data that is not freshly loaded (see `undoMapFor`). Favorites are read from the store on every send, so one toggled while details load is kept. */
   private sendData(result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }, repo: string | null, keepUndo?: DataMessage['undo']): void {
     const importedAt = this.usage?.partial === true ? this.deps.store.usageImport()?.importedAt : undefined;
-    const errors = scopeErrors(this.deps.home, repo);
+    const errors = scopeErrors(this.deps.home, repo, this.configDir());
     this.send(dataMessage({ ...result, favorites: this.deps.store.favorites(), usage: this.usage, repos: this.repoList(repo), repo, importedAt, scopeErrors: errors, undo: undoMapFor(this.records, result.units, repo, errors, keepUndo) }));
+  }
+
+  /** `CLAUDE_CONFIG_DIR` from the environment the panel was given. */
+  private configDir(): string | undefined {
+    return this.deps.env['CLAUDE_CONFIG_DIR'];
   }
 
   private send(message: ToWebview): void {
@@ -232,7 +237,7 @@ export class CatalogPanel implements vscode.Disposable {
         await this.reload(true);
         return;
       case 'set':
-        await this.set(message.unitId, message.scope, message.target);
+        await this.set(message.unitId, message.scope, message.target, message.repo);
         return;
       case 'undo':
         await this.undo(message.unitId, message.repo);
@@ -266,7 +271,7 @@ export class CatalogPanel implements vscode.Disposable {
   }
 
   /** Sets one scope to a value and reloads, both while the row shows "saving…". The result shows on the row. */
-  private async set(unitId: string, scope: ScopeName, target: Target): Promise<void> {
+  private async set(unitId: string, scope: ScopeName, target: Target, pickRepo: string | null): Promise<void> {
     const tag = `set ${unitId} ${scope} ${target}:`;
     this.deps.log(`${tag} received`);
     const data = this.latest;
@@ -276,6 +281,12 @@ export class CatalogPanel implements vscode.Disposable {
       this.note(unitId, 'error', 'This row is out of date. Refresh and try again.');
       return;
     }
+    const stale = sameDialogRepo(pickRepo, data.repo);
+    if (stale !== undefined) {
+      this.deps.log(`${tag} refused: ${stale.message}`);
+      this.note(unitId, 'error', stale.message);
+      return;
+    }
     if (this.writes.isBusy(unitId)) {
       this.deps.log(`${tag} refused: row is busy`);
       this.note(unitId, 'error', 'Wait for the current change to finish');
@@ -283,7 +294,7 @@ export class CatalogPanel implements vscode.Disposable {
     }
     const repo = data.repo;
     const { result } = await this.whileBusy(unitId, async () => {
-      const written = setSegment(unit, scope, target, { exec: this.deps.exec, home: this.deps.home, repo });
+      const written = setSegment(unit, scope, target, { exec: this.deps.exec, home: this.deps.home, repo, configDir: this.configDir() });
       if (!(written instanceof Error)) this.records.remember(unit, scope, repo);
       this.deps.log(written instanceof Error ? `${tag} refused: ${written.message.split('\n')[0] ?? ''}` : `${tag} wrote`);
       if (!this.disposed) await this.reload(false);
@@ -323,6 +334,7 @@ export class CatalogPanel implements vscode.Disposable {
     }
     const repo = data.repo;
     // The plan comes from the host's own record and the same snapshot setSegment gets, never from the message.
+    // Planning drops no record: only a fresh load does (see undoMapFor), so old data here cannot lose one.
     const plan = undoPlan(this.records, unit, repo, data.scopeErrors);
     if (plan.length === 0) {
       this.deps.log(`${tag} nothing to restore`);
@@ -331,7 +343,7 @@ export class CatalogPanel implements vscode.Disposable {
     }
     const { result } = await this.whileBusy(unitId, async () => {
       const applied = applyUndo(plan, (scope, target) => {
-        const written = setSegment(unit, scope, target, { exec: this.deps.exec, home: this.deps.home, repo });
+        const written = setSegment(unit, scope, target, { exec: this.deps.exec, home: this.deps.home, repo, configDir: this.configDir() });
         this.deps.log(written instanceof Error ? `${tag} ${scope} refused: ${written.message.split('\n')[0] ?? ''}` : `${tag} wrote ${scope} ${target}`);
         return written;
       });
@@ -344,11 +356,11 @@ export class CatalogPanel implements vscode.Disposable {
   }
 
   /** The unit and its plugin id, when Add may change it now. Shows the refusal otherwise. */
-  private target(unitId: string, needsInstalled: boolean, dialogRepo?: string | null): { unit: DataMessage['units'][number]; id: string; repo: string | null } | undefined {
+  private target(unitId: string, dialogRepo: string | null): { unit: DataMessage['units'][number]; id: string; repo: string | null } | undefined {
     const data = this.latest;
     const unit = data?.units.find((u) => u.id === unitId);
     if (data === undefined || unit === undefined || this.writes.isBusy(unitId)) return undefined;
-    const id = dialogRepo === undefined ? pluginTarget(unit, needsInstalled) : (sameDialogRepo(dialogRepo, data.repo) ?? pluginTarget(unit, needsInstalled));
+    const id = sameDialogRepo(dialogRepo, data.repo) ?? pluginTarget(unit);
     if (id instanceof Error) {
       void vscode.window.showErrorMessage(id.message);
       return undefined;
@@ -362,14 +374,15 @@ export class CatalogPanel implements vscode.Disposable {
 
   /** Installs a plugin that is not installed yet, at the scope the confirm showed. */
   private async add(unitId: string, scope: ScopeName, dialogRepo: string | null): Promise<void> {
-    const t = this.target(unitId, false, dialogRepo);
+    const t = this.target(unitId, dialogRepo);
     if (t === undefined) return;
     if (t.unit.installed) {
       void vscode.window.showErrorMessage(`${t.unit.name} is already installed.`);
       return;
     }
-    this.records.forget(t.unit);
-    const { result } = await this.whileBusy(unitId, () => addPlugin(t.id, scope, { exec: this.deps.exec, home: this.deps.home, repo: t.repo }));
+    const { result } = await this.whileBusy(unitId, () => addPlugin(t.id, scope, { exec: this.deps.exec, home: this.deps.home, repo: t.repo, configDir: this.configDir() }));
+    // Only an install that worked changes where the plugin lives. Forget before the reload, so it shows no Undo.
+    if (!(result instanceof Error)) this.records.forget(t.unit);
     if (!this.disposed) await this.reload(false);
     if (result instanceof Error) void vscode.window.showErrorMessage(`Could not install ${t.unit.name}: ${result.message}`);
     else void vscode.window.showInformationMessage(`Installed ${t.unit.name} in ${scope} · ${this.where(scope, t.repo)}`);

@@ -40,7 +40,7 @@ export class RowRecords {
     this.records.set(key, { row, value });
   }
 
-  /** The scopes whose value now differs from the record. A scope that matches again is forgotten. */
+  /** The scopes whose value now differs from the record. Pure: it never drops a record. */
   changes(unit: Unit, repo: string | null): { readonly scope: ScopeName; readonly from: Target; readonly to: Target }[] {
     const row = rowKey(unit);
     const out: { scope: ScopeName; from: Target; to: Target }[] = [];
@@ -48,11 +48,23 @@ export class RowRecords {
       const key = this.key(row, scope, repo);
       const record = key === undefined ? undefined : this.records.get(key);
       const now = valueOf(unit, scope);
-      if (key === undefined || record === undefined || now === 'locked') continue;
-      if (record.value === now) this.records.delete(key);
-      else out.push({ scope, from: now, to: record.value });
+      if (record === undefined || now === 'locked' || record.value === now) continue;
+      out.push({ scope, from: now, to: record.value });
     }
     return out;
+  }
+
+  /**
+   * Drops the record of each scope that is back at its recorded value. Call it only with freshly loaded units.
+   * A scope with a scope error is kept: a file that does not parse reads as not set, which is not the truth.
+   */
+  prune(unit: Unit, repo: string | null, scopeErrors: Partial<Record<ScopeName, string>>): void {
+    const row = rowKey(unit);
+    for (const scope of SCOPES) {
+      const key = this.key(row, scope, repo);
+      if (key === undefined || scopeErrors[scope] !== undefined) continue;
+      if (this.records.get(key)?.value === valueOf(unit, scope)) this.records.delete(key);
+    }
   }
 
   /** Drops every record of a unit, in every repository. */
@@ -74,14 +86,16 @@ export function undoPlan(records: RowRecords, unit: Unit, repo: string | null, s
 }
 
 /**
- * The `undo` map of a data message. The rule: freshly loaded units recompute it from the records (`kept` is undefined);
- * data that is not freshly loaded (a resend of old units, or the old units after a failed load) keeps the previous map.
- * Judging old values against the records would forget a record too early.
+ * The `undo` map of a data message. The rule: freshly loaded units (`kept` is undefined) first drop the records they
+ * match again (see `RowRecords.prune`), then recompute the map. Data that is not freshly loaded (a resend of old units,
+ * or the old units after a failed load) keeps the previous map. Judging old values against the records would forget a
+ * record too early.
  */
 export function undoMapFor(records: RowRecords, units: readonly Unit[], repo: string | null, scopeErrors: Partial<Record<ScopeName, string>>, kept: Readonly<Record<string, readonly UndoChange[]>> | undefined): Readonly<Record<string, readonly UndoChange[]>> {
   if (kept !== undefined) return kept;
   const out: Record<string, UndoChange[]> = {};
   for (const unit of units) {
+    records.prune(unit, repo, scopeErrors);
     const plan = undoPlan(records, unit, repo, scopeErrors);
     if (plan.length > 0) out[unit.id] = plan;
   }

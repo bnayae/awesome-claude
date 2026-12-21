@@ -245,8 +245,15 @@ describe('catalog view', () => {
     await show(dataMsg({ units: [caveman] }));
     await click(`.row[data-id="${caveman.id}"] [data-scope="project"]`);
     await click('.smenu .mi[data-target="off"]');
-    expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'project', target: 'off' });
+    expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'project', target: 'off', repo: '/r/api' });
     expect(q('.smenu')).toBeNull();
+  });
+
+  test('a pick with no repository posts set with repo null', async () => {
+    await show(dataMsg({ units: [caveman], repo: null }));
+    await click(`.row[data-id="${caveman.id}"] [data-scope="user"]`);
+    await click('.smenu .mi[data-target="off"]');
+    expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'user', target: 'off', repo: null });
   });
 
   test('scope buttons carry state classes and a title naming scope, value and reach', async () => {
@@ -416,11 +423,11 @@ describe('catalog view', () => {
     await key('.smenu .mi[data-target="off"]', 'ArrowUp');
     expect(document.activeElement).toBe(el('.smenu .mi[data-target="on"]'));
     await key('.smenu .mi[data-target="on"]', 'Enter');
-    expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'project', target: 'on' });
+    expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'project', target: 'on', repo: '/r/api' });
     expect(q('.smenu')).toBeNull();
     await click(`.row[data-id="${caveman.id}"] [data-scope="local"]`);
     await key('.smenu .mi[data-target="off"]', ' ');
-    expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'local', target: 'off' });
+    expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'local', target: 'off', repo: '/r/api' });
   });
 
   test('the expanded row shows User, Project and Local controls that open the same menu', async () => {
@@ -432,7 +439,7 @@ describe('catalog view', () => {
     expect(qa('.row .st .smenu')).toHaveLength(0);
     expect(itemLabels()).toEqual(['On', 'Off', 'Not set']);
     await click('.smenu .mi[data-target="on"]');
-    expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'local', target: 'on' });
+    expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'local', target: 'on', repo: '/r/api' });
   });
 
   test('the row menu and the detail menu of one scope open one at a time', async () => {
@@ -541,7 +548,7 @@ describe('catalog view', () => {
     expect(qa('.smenu .mi .lb').map((x) => x.textContent.trim())).toEqual(['On', 'Blocked', 'Not set']);
     expect(el('.smenu .mi[data-target="on"]').getAttribute('aria-disabled')).toBe('true');
     await click('.smenu .mi[data-target="off"]');
-    expect(sent).toContainEqual({ type: 'set', unitId: part.id, scope: 'local', target: 'off' });
+    expect(sent).toContainEqual({ type: 'set', unitId: part.id, scope: 'local', target: 'off', repo: '/r/api' });
   });
 
   test('a plugin skill shows the scope lines when expanded, and the link jumps to its plugin', async () => {
@@ -880,7 +887,7 @@ describe('catalog view', () => {
       expect(q(`.row[data-id="${own.id}"] .rownote.error`)).not.toBeNull();
       await click('.smenu .mi[data-target="on"]');
       expect(q(`.row[data-id="${own.id}"] .rownote`)).toBeNull();
-      expect(sent).toContainEqual({ type: 'set', unitId: own.id, scope: 'local', target: 'on' });
+      expect(sent).toContainEqual({ type: 'set', unitId: own.id, scope: 'local', target: 'on', repo: '/r/api' });
     });
     test('a busy row shows "saving…" and its scope buttons are dimmed', async () => {
       await show(dataMsg(), { type: 'busy', unitId: own.id, busy: true });

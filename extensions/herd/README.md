@@ -87,7 +87,7 @@ See every plugin, skill, subagent and MCP server Claude Code can use. Find them 
 
 Empty search sorts A-Z and hides "Not installed". With search text, it sorts by best match.
 
-### Scopes and the toggle
+### Scopes
 
 Each switchable unit shows three scope buttons:
 
@@ -144,11 +144,12 @@ Hooks are listed inside their plugin and never switched.
 
 ### Troubleshooting
 
-The Output channel **Herd Context** logs each pick: what you chose, the file and the result.
+The Output channel **Herd Context** logs each pick: the unit, the scope, the value you chose and the result.
 
 ### Known limits
 
 - MCP on/off is read-only.
+- When `CLAUDE_CONFIG_DIR` points to another folder, User scope is read-only. Claude Code reads its user settings from that folder, and Herd cannot write there yet.
 - Plugin agents and MCP servers switch only with their plugin.
 - Not-installed plugins are listed at plugin level only, matched on name and description.
 - Cost shows only for installed plugins.

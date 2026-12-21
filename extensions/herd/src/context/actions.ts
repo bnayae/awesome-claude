@@ -1,4 +1,5 @@
 import { accessSync, constants, existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { pluginCommand, readScopeSettings, setDeniedAgent, setDeniedSkill, setEntry, setSkillOverride, settingsPath, type Exec, type ScopeName } from '@herd/claude-cli';
 import { describeOption, scopeOptions, type Target, type Unit } from '@herd/context-model';
 
@@ -6,12 +7,16 @@ export interface WriteDeps {
   readonly exec: Exec;
   readonly home: string;
   readonly repo: string | null;
+  /** The value of `CLAUDE_CONFIG_DIR`, read at the composition root. */
+  readonly configDir: string | undefined;
 }
 
 const SCOPES: readonly ScopeName[] = ['user', 'project', 'local'];
 const PLUGIN_PREFIX = 'plugin:';
 
-/** A settings file `claude plugin` would write that does not parse, or that exists and is not writable. */
+const CONFIG_DIR_REFUSAL = 'CLAUDE_CONFIG_DIR is set. Claude Code reads its user settings from that folder, and Herd cannot write there yet.';
+
+/** A scope's settings file that does not parse, or that exists and is not writable. */
 function settingsRefusal(home: string, repo: string | null, scope: ScopeName, file: string): Error | undefined {
   const error = readScopeSettings(home, repo)[scope]?.error;
   if (error !== undefined) return new Error(`Cannot change ${scope} settings: ${error}`);
@@ -24,10 +29,18 @@ function settingsRefusal(home: string, repo: string | null, scope: ScopeName, fi
   }
 }
 
-/** Why each scope in view cannot be changed: its settings file does not parse, or is not writable. */
-export function scopeErrors(home: string, repo: string | null): Partial<Record<ScopeName, string>> {
+/**
+ * Why each scope in view cannot be changed: its settings file does not parse, or is not writable.
+ * When `configDir` (the value of `CLAUDE_CONFIG_DIR`) names another folder than `<home>/.claude`, Claude Code does not
+ * read the user file Herd writes, so User scope is refused. That reason wins over a user file error.
+ */
+export function scopeErrors(home: string, repo: string | null, configDir: string | undefined): Partial<Record<ScopeName, string>> {
   const out: Partial<Record<ScopeName, string>> = {};
   for (const scope of repo === null ? SCOPES.filter((s) => s === 'user') : SCOPES) {
+    if (scope === 'user' && configDir !== undefined && configDir !== '' && resolve(configDir) !== resolve(home, '.claude')) {
+      out.user = CONFIG_DIR_REFUSAL;
+      continue;
+    }
     const refused = settingsRefusal(home, repo, scope, settingsPath(home, repo ?? '', scope));
     if (refused !== undefined) out[scope] = refused.message;
   }
@@ -39,7 +52,7 @@ export function scopeErrors(home: string, repo: string | null): Partial<Record<S
  * A value the item list refuses (see `scopeOptions`) is an Error with the reason. A value the scope holds already writes nothing.
  */
 export function setSegment(unit: Unit, scope: ScopeName, target: Target, deps: WriteDeps): Error | undefined {
-  const fileError = scopeErrors(deps.home, deps.repo)[scope];
+  const fileError = scopeErrors(deps.home, deps.repo, deps.configDir)[scope];
   const ctx = { hasRepo: deps.repo !== null, busy: false, ...(fileError === undefined ? {} : { fileError }) };
   const option = scopeOptions(unit, scope, ctx).find((o) => o.target === target);
   if (option === undefined) return new Error(`Unknown value: ${target}`);
@@ -87,7 +100,6 @@ export class WriteTracker {
 
 // ---- Add (plugins only) ----
 
-
 /** The folder `claude plugin` runs in for a scope: home for user, the repository for project and local. */
 function cwdFor(scope: ScopeName, home: string, repo: string | null): string | null {
   return scope === 'user' ? home : repo;
@@ -97,10 +109,9 @@ function cwdFor(scope: ScopeName, home: string, repo: string | null): string | n
  * The plugin id (`name@marketplace`) of a unit that Add may change: a plugin that is not
  * managed or synced.
  */
-export function pluginTarget(unit: Unit, needsInstalled: boolean): string | Error {
+export function pluginTarget(unit: Unit): string | Error {
   if (unit.kind !== 'plugin' || !unit.id.startsWith(PLUGIN_PREFIX)) return new Error(`${unit.name} is not a plugin`);
   if (unit.switchable !== 'yes') return new Error(`${unit.name} is read-only${unit.readOnlyReason === undefined ? '' : `: ${unit.readOnlyReason}`}`);
-  if (needsInstalled && !unit.installed) return new Error(`${unit.name} is not installed`);
   return unit.id.slice(PLUGIN_PREFIX.length);
 }
 

@@ -80,7 +80,7 @@ function repoName(scope: ScopeName, repo: string | null): string {
 }
 
 /** Mirrors `commandText` in @herd/claude-cli (node-only, so not imported here). */
-function commandLine(verb: 'install' | 'uninstall', id: string, scope: ScopeName): string {
+function commandLine(verb: 'install', id: string, scope: ScopeName): string {
   return `claude plugin ${verb} ${id} --scope ${scope}`;
 }
 
@@ -589,7 +589,7 @@ export class CatalogView extends LitElement {
     this.closeMenu(true);
     if (option.current) return;
     this.clearNote(u.id);
-    this.post({ type: 'set', unitId: u.id, scope: s, target: option.target });
+    this.post({ type: 'set', unitId: u.id, scope: s, target: option.target, repo: this.repo });
   }
 
   private onItemKey(e: KeyboardEvent, pick: () => void): void {

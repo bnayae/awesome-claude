@@ -42,7 +42,8 @@ export type ToWebview =
 export type FromWebview =
   | { readonly type: 'ready' }
   | { readonly type: 'ui'; readonly ui: CatalogUi }
-  | { readonly type: 'set'; readonly unitId: string; readonly scope: ScopeName; readonly target: Target }
+  /** `repo`: the repository shown when the pick was made. The host refuses it when that is no longer the current one. */
+  | { readonly type: 'set'; readonly unitId: string; readonly scope: ScopeName; readonly target: Target; readonly repo: string | null }
   | { readonly type: 'favorite'; readonly unitId: string }
   /** `repo`: the repository the confirm was opened for. The host refuses it when that is no longer the current one. */
   | { readonly type: 'add'; readonly unitId: string; readonly scope: ScopeName; readonly repo: string | null }
@@ -282,7 +283,8 @@ export function parseFromWebview(json: unknown): FromWebview | null {
     case 'set': {
       const scope = pick(SCOPES, str(json, 'scope'));
       const target = pick(TARGETS, str(json, 'target'));
-      return unitId === undefined || scope === undefined || target === undefined ? null : { type: 'set', unitId, scope, target };
+      const repo = repoOf(json);
+      return unitId === undefined || scope === undefined || target === undefined || repo === undefined ? null : { type: 'set', unitId, scope, target, repo };
     }
     case 'add': {
       const scope = pick(SCOPES, str(json, 'scope'));

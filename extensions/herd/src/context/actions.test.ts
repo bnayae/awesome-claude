@@ -22,7 +22,7 @@ const exec: Exec = (_file, args, options) => {
 };
 
 function deps(over: Partial<WriteDeps> = {}): WriteDeps {
-  return { exec, home, repo, ...over };
+  return { exec, home, repo, configDir: undefined, ...over };
 }
 
 function put(path: string, value: unknown): void {
@@ -163,12 +163,12 @@ describe('setSegment', () => {
 
 describe('scopeErrors', () => {
   it('names a file that does not parse and a file that is not writable', () => {
-    expect(scopeErrors(home, repo)).toEqual({});
+    expect(scopeErrors(home, repo, undefined)).toEqual({});
     mkdirSync(join(repo, '.claude'), { recursive: true });
     writeFileSync(projectFile(), '{ nope');
     put(localFile(), {});
     chmodSync(localFile(), 0o444);
-    const errors = scopeErrors(home, repo);
+    const errors = scopeErrors(home, repo, undefined);
     expect(errors.user).toBeUndefined();
     expect(errors.project).toContain('project settings');
     if (process.getuid?.() !== 0) expect(errors.local).toContain('is not writable');
@@ -176,7 +176,44 @@ describe('scopeErrors', () => {
   it('covers the user scope only without a repository', () => {
     mkdirSync(join(home, '.claude'), { recursive: true });
     writeFileSync(userFile(), '{ nope');
-    expect(Object.keys(scopeErrors(home, null))).toEqual(['user']);
+    expect(Object.keys(scopeErrors(home, null, undefined))).toEqual(['user']);
+  });
+});
+
+describe('CLAUDE_CONFIG_DIR', () => {
+  const refusal = 'CLAUDE_CONFIG_DIR is set. Claude Code reads its user settings from that folder, and Herd cannot write there yet.';
+
+  it('set to another folder refuses User scope and writes nothing', () => {
+    const configDir = join(root, 'elsewhere');
+    expect(scopeErrors(home, repo, configDir)).toEqual({ user: refusal });
+    expect(setSegment(plugin(), 'user', 'on', deps({ configDir }))?.message).toBe(refusal);
+    expect(existsSync(userFile())).toBe(false);
+    put(userFile(), { enabledPlugins: {} });
+    expect(setSegment(plugin(), 'user', 'on', deps({ configDir }))?.message).toBe(refusal);
+    expect(read(userFile())).toEqual({ enabledPlugins: {} });
+  });
+
+  it('leaves Project and Local alone', () => {
+    const configDir = join(root, 'elsewhere');
+    expect(setSegment(plugin(), 'project', 'on', deps({ configDir }))).toBeUndefined();
+    expect(setSegment(plugin(), 'local', 'off', deps({ configDir }))).toBeUndefined();
+    expect(read(projectFile())).toEqual({ enabledPlugins: { 'p@m': true } });
+    expect(read(localFile())).toEqual({ enabledPlugins: { 'p@m': false } });
+  });
+
+  it('is no error when unset, empty, or the home .claude folder', () => {
+    expect(scopeErrors(home, repo, undefined)).toEqual({});
+    expect(scopeErrors(home, repo, '')).toEqual({});
+    expect(scopeErrors(home, repo, join(home, '.claude'))).toEqual({});
+    expect(scopeErrors(home, repo, `${join(home, '.claude')}/`)).toEqual({});
+    expect(setSegment(plugin(), 'user', 'on', deps({ configDir: join(home, '.claude') }))).toBeUndefined();
+    expect(read(userFile())).toEqual({ enabledPlugins: { 'p@m': true } });
+  });
+
+  it('wins over a user file that does not parse', () => {
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(userFile(), '{ nope');
+    expect(scopeErrors(home, null, join(root, 'elsewhere'))).toEqual({ user: refusal });
   });
 });
 

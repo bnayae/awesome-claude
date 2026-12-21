@@ -19,12 +19,30 @@ describe('RowRecords', () => {
     expect(r.changes(plugin({ segments: { user: 'on', project: 'on', local: 'unset' } }), '/r')).toEqual([{ scope: 'project', from: 'on', to: 'unset' }]);
   });
 
-  it('a row that matches its record again has no changes, and the record is gone', () => {
+  it('a row that matches its record again has no changes, and a prune drops the record', () => {
     const r = new RowRecords();
     r.remember(plugin(), 'project', '/r');
     expect(r.changes(plugin({ segments: { user: 'on', project: 'off', local: 'unset' } }), '/r')).toHaveLength(1);
     expect(r.changes(plugin(), '/r')).toEqual([]);
+    r.prune(plugin(), '/r', {});
     expect(r.changes(plugin({ segments: { user: 'on', project: 'on', local: 'unset' } }), '/r')).toEqual([]);
+  });
+
+  it('changes never drops a record', () => {
+    const r = new RowRecords();
+    r.remember(plugin(), 'project', '/r');
+    expect(r.changes(plugin(), '/r')).toEqual([]);
+    expect(r.changes(plugin({ segments: { user: 'on', project: 'off', local: 'unset' } }), '/r')).toHaveLength(1);
+  });
+
+  it('prune keeps the record of a scope with a scope error, and of another repository', () => {
+    const r = new RowRecords();
+    r.remember(plugin(), 'project', '/r');
+    r.remember(plugin(), 'local', '/r');
+    r.prune(plugin(), '/r', { project: 'Cannot change project settings: bad json' });
+    r.prune(plugin(), '/other', {});
+    const now = plugin({ segments: { user: 'on', project: 'off', local: 'off' } });
+    expect(r.changes(now, '/r').map((c) => c.scope)).toEqual(['project']);
   });
 
   it('reports scopes in the order user, project, local', () => {
@@ -119,6 +137,13 @@ describe('undoPlan', () => {
     ]);
   });
 
+  it('is pure: a unit that matches the record keeps the record', () => {
+    const r = new RowRecords();
+    r.remember(plugin(), 'project', '/r');
+    expect(undoPlan(r, plugin(), '/r', {})).toEqual([]);
+    expect(r.changes(plugin({ segments: { user: 'on', project: 'off', local: 'unset' } }), '/r')).toHaveLength(1);
+  });
+
   it('a scope file error is a reason', () => {
     const r = new RowRecords();
     r.remember(plugin(), 'project', '/r');
@@ -163,7 +188,10 @@ describe('applyUndo', () => {
     // The user changed both scopes to off. Undo restores user (now on), the project write fails (still off).
     const after = plugin({ segments: { user: 'on', project: 'off', local: 'unset' } });
     expect(r.changes(after, '/r')).toEqual([{ scope: 'project', from: 'off', to: 'on' }]);
-    expect(r.changes(after, '/r')).toEqual([{ scope: 'project', from: 'off', to: 'on' }]);
+    // The reload after the Undo prunes: the restored user record goes, the failed project record stays.
+    r.prune(after, '/r', {});
+    const later = plugin({ segments: { user: 'off', project: 'off', local: 'unset' } });
+    expect(r.changes(later, '/r')).toEqual([{ scope: 'project', from: 'off', to: 'on' }]);
   });
 });
 
@@ -174,6 +202,23 @@ describe('undoMapFor', () => {
     const r = new RowRecords();
     r.remember(plugin(), 'project', '/r');
     expect(undoMapFor(r, [changed], '/r', {}, undefined)).toEqual({ [changed.id]: [{ scope: 'project', from: 'off', to: 'unset' }] });
+  });
+
+  it('a fresh load drops the record of a scope that matches again, so its Undo goes away', () => {
+    const r = new RowRecords();
+    r.remember(plugin(), 'project', '/r');
+    expect(undoMapFor(r, [plugin()], '/r', {}, undefined)).toEqual({});
+    expect(undoMapFor(r, [changed], '/r', {}, undefined)).toEqual({});
+  });
+
+  it('a record survives a load where its scope has a scope error, and Undo comes back once the error is gone', () => {
+    const r = new RowRecords();
+    // Recorded Not set; the owner picked On; then the file broke, so the scope reads Not set.
+    r.remember(plugin(), 'project', '/r');
+    const broken = { project: 'Cannot change project settings: bad json' };
+    expect(undoMapFor(r, [plugin()], '/r', broken, undefined)).toEqual({});
+    const repaired = plugin({ segments: { user: 'on', project: 'on', local: 'unset' } });
+    expect(undoMapFor(r, [repaired], '/r', {}, undefined)).toEqual({ [repaired.id]: [{ scope: 'project', from: 'on', to: 'unset' }] });
   });
 
   it('data that is not freshly loaded keeps the old map and leaves the records alone', () => {

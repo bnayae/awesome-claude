@@ -9,7 +9,7 @@ interface UnitLike {
 interface Probe {
   readonly contextSend: (
     message:
-      | { readonly type: 'set'; readonly unitId: string; readonly scope: 'user' | 'project' | 'local'; readonly target: 'on' | 'off' | 'unset' }
+      | { readonly type: 'set'; readonly unitId: string; readonly scope: 'user' | 'project' | 'local'; readonly target: 'on' | 'off' | 'unset'; readonly repo: string | null }
       | { readonly type: 'undo'; readonly unitId: string; readonly repo: string | null },
   ) => Promise<void>;
   readonly contextData: () => { readonly units: readonly UnitLike[]; readonly notes: readonly string[]; readonly repo: string | null } | undefined;
@@ -93,39 +93,46 @@ suite('context', function () {
   test('a set on an own skill changes the row data and stays busy until the reload', async () => {
     await vscode.commands.executeCommand('herd.openContext');
     await until(() => dataOf(probe)?.units.some((u) => u.id === 'skill:own/user/vt-skill') === true, 10_000, 'own skill');
-    await probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'off' });
+    await probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'off', repo: dataOf(probe)?.repo ?? null });
     // contextSend resolves after the write and the reload, so the data is already new.
     assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === 'skill:own/user/vt-skill')?.segments.user, 'off');
   });
 
   test('a second click while the row saves writes nothing', async () => {
-    const first = probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'on' });
-    const second = probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'unset' });
+    const first = probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'on', repo: dataOf(probe)?.repo ?? null });
+    const second = probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'unset', repo: dataOf(probe)?.repo ?? null });
     await Promise.all([first, second]);
     // The second is refused while the first saves: the earlier test left it off, the first gives on, the second writes nothing.
     assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === 'skill:own/user/vt-skill')?.segments.user, 'on');
   });
 
   test('set writes the target value and the data shows it', async () => {
-    await probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'off' });
+    await probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'off', repo: dataOf(probe)?.repo ?? null });
     assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === 'skill:own/user/vt-skill')?.segments.user, 'off');
-    await probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'unset' });
+    await probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'unset', repo: dataOf(probe)?.repo ?? null });
     assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === 'skill:own/user/vt-skill')?.segments.user, 'unset');
   });
 
   test('undo restores an own skill to its first value, after two picks', async () => {
     const id = 'skill:own/user/vt-skill';
     const before = dataOf(probe)?.units.find((u) => u.id === id)?.segments.user;
-    await probe.contextSend({ type: 'set', unitId: id, scope: 'user', target: before === 'off' ? 'on' : 'off' });
-    await probe.contextSend({ type: 'set', unitId: id, scope: 'user', target: before === 'unset' ? 'on' : 'unset' });
+    await probe.contextSend({ type: 'set', unitId: id, scope: 'user', target: before === 'off' ? 'on' : 'off', repo: dataOf(probe)?.repo ?? null });
+    await probe.contextSend({ type: 'set', unitId: id, scope: 'user', target: before === 'unset' ? 'on' : 'unset', repo: dataOf(probe)?.repo ?? null });
     await probe.contextSend({ type: 'undo', unitId: id, repo: dataOf(probe)?.repo ?? null });
     assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === id)?.segments.user, before);
   });
 
   test('undo for another repository is refused and writes nothing', async () => {
     const id = 'skill:own/user/vt-skill';
-    await probe.contextSend({ type: 'set', unitId: id, scope: 'user', target: 'off' });
+    await probe.contextSend({ type: 'set', unitId: id, scope: 'user', target: 'off', repo: dataOf(probe)?.repo ?? null });
     await probe.contextSend({ type: 'undo', unitId: id, repo: '/not/the/current/repo' });
+    assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === id)?.segments.user, 'off');
+  });
+
+  test('set for another repository is refused and writes nothing', async () => {
+    const id = 'skill:own/user/vt-skill';
+    await probe.contextSend({ type: 'set', unitId: id, scope: 'user', target: 'off', repo: dataOf(probe)?.repo ?? null });
+    await probe.contextSend({ type: 'set', unitId: id, scope: 'user', target: 'on', repo: '/not/the/current/repo' });
     assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === id)?.segments.user, 'off');
   });
 
