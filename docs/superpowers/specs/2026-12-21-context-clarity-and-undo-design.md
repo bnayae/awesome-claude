@@ -1,6 +1,6 @@
 # Context tab: scope dropdowns, visible state, row Undo, skill block
 
-Date: 2026-12-21. Status: revision 2, waiting for the owner's approval. Revision 1 was approved on 2026-12-21. The owner then changed the direction of the scope controls. Items marked "built" are on branch `herd-context-clarity-undo`.
+Date: 2026-12-21. Status: revision 2, approved by the owner on 2026-12-21 with approach A for plugin writes. Revision 1 was approved earlier the same day. The owner then changed the direction of the scope controls. Items marked "built" are on branch `herd-context-clarity-undo`.
 
 ## Intent
 
@@ -45,6 +45,8 @@ The Context tab changes real settings, also at user level. The owner must see wh
 - Move and Clear: remove both.
 - Undo is an icon on the row after the scope controls, with a gap. It asks for approval and says it undoes the whole row.
 - The success toast and the toast's Undo button are removed. Built.
+- Herd writes the `enabledPlugins` entry itself for On, Off and Not set (approach A).
+- On and Off show their icon next to the scope name. "Not set" shows no icon: `U ✓`, `P ✕`, `L`, and in the expanded row `User ✓`, `Project ✕`, `Local`.
 
 ## Evidence (Claude Code 2.1.351)
 
@@ -65,13 +67,11 @@ Tests from 2026-12-17 to 2026-12-21. The tests on 2026-12-21 used a scratch conf
 
 ## Approaches
 
-### How On and Off are written for a plugin (owner decision needed)
+### How On and Off are written for a plugin
 
-- A. Herd writes the `enabledPlugins` entry itself for On, Off and Not set. My recommendation. Every item works in every scope. Undo restores a row exactly. The file is the same as the CLI's file. Cost: Herd no longer runs `claude plugin enable|disable`, which was a deliberate choice until now. Herd already removes the entry itself today.
-- B. Herd keeps the CLI for On and Off. Then On and Off are disabled, with the reason, in the two cases the CLI refuses. Undo cannot restore some rows and must say so. Cost: many greyed items, and an Undo that can fail.
+- A. Herd writes the `enabledPlugins` entry itself for On, Off and Not set. Picked by the owner. Every item works in every scope. Undo restores a row exactly. The file is the same as the CLI's file. Cost: Herd no longer runs `claude plugin enable|disable`, which was a deliberate choice until now. Herd already removes the entry itself today.
+- B. Herd keeps the CLI for On and Off. Rejected by the owner. Then On and Off are disabled, with the reason, in the two cases the CLI refuses. Undo cannot restore some rows and must say so. Cost: many greyed items, and an Undo that can fail.
 - C. CLI first, direct write when the CLI refuses. Rejected: two write paths for one result, and Herd would have to read the CLI's error text.
-
-The rest of this document assumes A. With B, section 2 gains the two disabled cases, and section 5 gains a "could not restore" result.
 
 ### Control shape
 
@@ -92,7 +92,7 @@ The rest of this document assumes A. With B, section 2 gains the two disabled ca
 
 ### 1. Scope control
 
-The collapsed row shows one button per scope: `U ✓ ▾`, `P ✕ ▾`, `L – ▾`. The letter, icon and colour are the ones built already. The button's tooltip names the scope, its value and its reach: "Project: off. For this repository, everyone. Click to change."
+The collapsed row shows one button per scope: `U ✓ ▾`, `P ✕ ▾`, `L ▾`. On and Off keep the icon and colour built already. "Not set" shows the letter alone, with no icon. The "–" built earlier goes away. The button's tooltip names the scope, its value and its reach: "Project: off. For this repository, everyone. Click to change."
 
 A click opens a small menu under the button. A click on the button never writes. Only one menu is open at a time. It closes on a pick, on Escape and on a click outside. It can be opened and used with the keyboard.
 
@@ -101,7 +101,7 @@ The menu has three items, always in this order, always all shown:
 ```text
 ✓ On        ⓘ
 ✕ Off       ⓘ
-– Not set   ⓘ
+  Not set   ⓘ
 ```
 
 - The current value is marked and cannot be picked again. Its tooltip says it is the current value.
@@ -145,12 +145,12 @@ One pure function decides, per unit and scope, the state of the three items and 
 The scopes table and the Move and Clear buttons go away. In their place the expanded row shows three lines:
 
 ```text
-User     ✓ on    ▾    ~/.claude/settings.json
-Project  ✕ off   ▾    .claude/settings.json
-Local    – not set ▾  .claude/settings.local.json
+User ✓     ▾    ~/.claude/settings.json
+Project ✕  ▾    .claude/settings.json
+Local      ▾    .claude/settings.local.json
 ```
 
-Each line is the same control with the full scope name and the value in words. It opens the same menu, with the same items, tooltips and disabled rules.
+Each line is the same control with the full scope name and the icon. "Not set" shows the name alone. The tooltip gives the value in words. It opens the same menu, with the same items, tooltips and disabled rules.
 
 ### 4. Every button has a tooltip
 
