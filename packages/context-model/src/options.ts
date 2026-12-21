@@ -19,9 +19,10 @@ export interface OptionContext {
   readonly fileError?: string;
 }
 
-const TITLES: Readonly<Record<ScopeName, string>> = { user: 'User', project: 'Project', local: 'Local' };
-const REACH: Readonly<Record<ScopeName, string>> = { user: 'everywhere', project: 'for this repository, for everyone', local: 'for this repository, just for you' };
-const FILES: Readonly<Record<ScopeName, string>> = { user: '~/.claude/settings.json', project: '.claude/settings.json', local: '.claude/settings.local.json' };
+/** One name per scope. The webview and the host use these, so the words stay the same everywhere. */
+export const SCOPE_TITLES: Readonly<Record<ScopeName, string>> = { user: 'User', project: 'Project', local: 'Local' };
+export const SCOPE_REACH: Readonly<Record<ScopeName, string>> = { user: 'everywhere', project: 'for this repository, for everyone', local: 'for this repository, just for you' };
+export const SCOPE_FILES: Readonly<Record<ScopeName, string>> = { user: '~/.claude/settings.json', project: '.claude/settings.json', local: '.claude/settings.local.json' };
 
 function segmentOf(unit: Unit, scope: ScopeName): Seg {
   return unit.segments[scope] ?? 'unset';
@@ -85,8 +86,8 @@ function whyRefused(unit: Unit, refusal: Refusal, ctx: OptionContext): string {
 
 function doesText(unit: Unit, scope: ScopeName, target: Target): string {
   const { name } = unit;
-  const reach = REACH[scope];
-  const file = FILES[scope];
+  const reach = SCOPE_REACH[scope];
+  const file = SCOPE_FILES[scope];
   if (unit.kind === 'agent') {
     if (target === 'off') return `Turns ${name} off ${reach}. Adds Agent(${name}) to permissions.deny in ${file}.`;
     if (target === 'unset') return `Removes Agent(${name}) from permissions.deny in ${file}.`;
@@ -104,7 +105,7 @@ export function describeOption(unit: Unit, scope: ScopeName, option: ScopeOption
   let does = doesText(unit, scope, option.target);
   if (unit.kind !== 'agent' && option.target !== 'unset') {
     const stronger = winner(unit, scope);
-    if (stronger !== undefined) does += ` ${TITLES[stronger]} is set to ${segmentOf(unit, stronger) === 'on' ? 'on' : 'off'} and wins in this repository.`;
+    if (stronger !== undefined) does += ` ${SCOPE_TITLES[stronger]} is set to ${segmentOf(unit, stronger) === 'on' ? 'on' : 'off'} and wins in this repository.`;
   }
   if (option.current) does += ' This is the current value.';
   return option.refusal === undefined ? { does } : { does, why: whyRefused(unit, option.refusal, ctx) };

@@ -1,18 +1,18 @@
-import { defaultStates, formatQuery, listView, parseQuery, type Kind, type Query, type Row, type ScopeName, type Seg, type SortId, type StateChip, type Unit, type Usage } from '@herd/context-model';
+import { defaultStates, describeOption, formatQuery, listView, parseQuery, SCOPE_FILES, SCOPE_REACH, SCOPE_TITLES, scopeOptions, type Kind, type OptionContext, type Query, type Row, type ScopeName, type ScopeOption, type Seg, type SortId, type StateChip, type Target, type Unit, type Usage } from '@herd/context-model';
 import { isRecord, str } from '@herd/model';
 import { html, LitElement, nothing, type TemplateResult } from 'lit';
+import { ifDefined } from 'lit/directives/if-defined.js';
 import { repeat } from 'lit/directives/repeat.js';
 import { DEFAULT_UI, parseToWebview, type CatalogUi, type FromWebview } from './messages.js';
 
 const SCOPES: readonly ScopeName[] = ['user', 'project', 'local'];
-const SPECIFIC_FIRST: readonly ScopeName[] = ['local', 'project', 'user'];
 const LETTER: Readonly<Record<ScopeName, string>> = { user: 'U', project: 'P', local: 'L' };
-const SEG_ICON: Readonly<Record<Seg, string>> = { on: '✓', off: '✕', unset: '–', locked: '•' };
-const SCOPE_REACH: Readonly<Record<ScopeName, string>> = { user: 'everywhere', project: 'for this repository, everyone', local: 'for this repository, just you' };
-const SCOPE_FILE: Readonly<Record<ScopeName, string>> = { user: '~/.claude/settings.json', project: '.claude/settings.json', local: '.claude/settings.local.json' };
-const SCOPE_NAME: Readonly<Record<ScopeName, string>> = { user: 'user (everywhere)', project: 'project (this repository, everyone)', local: 'local (this repository, just me)' };
+/** Not set shows no icon. */
+const SEG_ICON: Readonly<Record<Seg, string>> = { on: '✓', off: '✕', unset: '', locked: '•' };
+const SEG_WORD: Readonly<Record<Seg, string>> = { on: 'on', off: 'off', unset: 'not set', locked: 'locked' };
+const ITEM_LABEL: Readonly<Record<Target, string>> = { on: 'On', off: 'Off', unset: 'Not set' };
+const ITEM_ICON: Readonly<Record<Target, string>> = { on: '✓', off: '✕', unset: '' };
 const ADD_CHOICE: Readonly<Record<ScopeName, string>> = { user: 'User (everywhere)', project: 'This repository, for everyone', local: 'This repository, just for me' };
-const NO_REPO = 'Open a folder to use project and local scopes';
 const NEEDS_USAGE = 'needs Herd or an import';
 const ROW_PAGE = 200;
 const NOTE_MS = 4000;
@@ -52,6 +52,19 @@ interface Pending {
   readonly scope: ScopeName;
 }
 
+/** The open scope menu: in the row line or in the expanded row. */
+interface OpenMenu {
+  readonly unitId: string;
+  readonly scope: ScopeName;
+  readonly where: 'row' | 'detail';
+}
+
+/** Keeps a click from reaching the row line (which expands the row) and the click-outside handler. */
+const stop = (fn: () => void) => (e: Event): void => {
+  e.stopPropagation();
+  fn();
+};
+
 /** The repository a confirm acts in: its folder name, or all repositories for user scope. */
 function repoName(scope: ScopeName, repo: string | null): string {
   if (scope === 'user' || repo === null) return 'all repositories';
@@ -80,13 +93,6 @@ function withFilters(q: Query, filters: Filters): Query {
     ...(filters.marketplace === undefined ? {} : { marketplace: filters.marketplace }),
     ...(filters.scope === undefined ? {} : { scope: filters.scope }),
   };
-}
-
-function deciding(unit: Unit): ScopeName | undefined {
-  return SPECIFIC_FIRST.find((s) => {
-    const seg = unit.segments[s];
-    return seg !== undefined && seg !== 'unset';
-  });
 }
 
 function viaOf(unit: Unit): string {
@@ -125,6 +131,8 @@ export class CatalogView extends LitElement {
   private picker: PickerKey | null = null;
   private pickerText = '';
   private pending: Pending | null = null;
+  private menu: OpenMenu | null = null;
+  private scopeErrors: Partial<Record<ScopeName, string>> = {};
   private lineTimer: number | undefined;
   private rowLimit = ROW_PAGE;
 
@@ -132,7 +140,23 @@ export class CatalogView extends LitElement {
     return this;
   }
 
+  private readonly onDocumentClick = (): void => {
+    if (this.menu !== null) this.closeMenu(false);
+  };
+
+  private readonly onDocumentKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && this.menu !== null) this.closeMenu(true);
+  };
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    document.addEventListener('click', this.onDocumentClick);
+    document.addEventListener('keydown', this.onDocumentKey);
+  }
+
   override disconnectedCallback(): void {
+    document.removeEventListener('click', this.onDocumentClick);
+    document.removeEventListener('keydown', this.onDocumentKey);
     window.clearTimeout(this.lineTimer);
     for (const timer of this.noteTimers.values()) window.clearTimeout(timer);
     this.noteTimers.clear();
@@ -152,12 +176,14 @@ export class CatalogView extends LitElement {
         // A confirm belongs to the repository it was opened for.
         if (message.repo !== this.repo) {
           this.pending = null;
+          this.menu = null;
         }
         this.units = message.units;
         this.usage = message.usage;
         this.repos = message.repos;
         this.repo = message.repo;
         this.notes = message.notes;
+        this.scopeErrors = message.scopeErrors;
         this.refreshedAt = message.refreshedAt;
         break;
       case 'ui': {
@@ -283,7 +309,7 @@ export class CatalogView extends LitElement {
         <input class="q" type="text" placeholder="Search, or type:skill is:active plugin:name" .value=${this.ui.line} @input=${(e: Event) => {
           if (e.target instanceof HTMLInputElement) this.onLineInput(e.target.value);
         }} />
-        <button class="sortb" @click=${() => {
+        <button class="sortb" title="Change the sort order" @click=${() => {
           this.sortOpen = !this.sortOpen;
           this.requestUpdate();
         }}>⇅ ${SORTS.find((s) => s.id === view.sort)?.label ?? ''} ▾</button>
@@ -292,10 +318,10 @@ export class CatalogView extends LitElement {
       <div class="bar">
         ${KIND_CHIPS.map((c) => {
           const on = c.kind === 'all' ? q.kinds.length === 0 : q.kinds.includes(c.kind);
-          return html`<button class="chip ${on ? 'on' : ''}" data-chip="kind:${c.kind}" @click=${() => { this.toggleKind(c.kind); }}>${c.label} <span class="n">${view.counts.kinds[c.kind]}</span></button>`;
+          return html`<button class="chip ${on ? 'on' : ''}" data-chip="kind:${c.kind}" title="Show ${c.label.toLowerCase()} only" @click=${() => { this.toggleKind(c.kind); }}>${c.label} <span class="n">${view.counts.kinds[c.kind]}</span></button>`;
         })}
         <span class="sep">|</span>
-        ${STATE_CHIPS.map((c) => html`<button class="chip ${shown.includes(c.state) ? 'on' : ''}" data-chip="state:${c.state}" @click=${() => { this.toggleState(c.state); }}>${c.label} <span class="n">${view.counts.states[c.state]}</span></button>`)}
+        ${STATE_CHIPS.map((c) => html`<button class="chip ${shown.includes(c.state) ? 'on' : ''}" data-chip="state:${c.state}" title="Show or hide ${c.label.toLowerCase()} items" @click=${() => { this.toggleState(c.state); }}>${c.label} <span class="n">${view.counts.states[c.state]}</span></button>`)}
         <span class="sep">|</span>
         ${this.renderPickerChip('plugin', 'plugin', q.plugin)} ${this.renderPickerChip('marketplace', 'marketplace', q.marketplace)} ${this.renderPickerChip('scope', 'scope', q.scope)}
         ${this.picker === null ? nothing : this.renderPicker(this.picker)}
@@ -303,7 +329,7 @@ export class CatalogView extends LitElement {
       ${view.favorites.length > 0 ? this.renderShelf(view.favorites) : nothing}
       ${view.favorites.length > 0 && view.rest.length > 0 ? html`<div class="grp">Everything else</div>` : nothing}
       ${repeat(view.rest.slice(0, this.rowLimit), (row) => row.unit.id, (row) => this.renderRow(row))}
-      ${view.rest.length > this.rowLimit ? html`<button class="btn more" @click=${() => {
+      ${view.rest.length > this.rowLimit ? html`<button class="btn more" title="Show more rows" @click=${() => {
         this.rowLimit += ROW_PAGE;
         this.requestUpdate();
       }}>Show more (${view.rest.length - this.rowLimit})</button>` : nothing}
@@ -320,16 +346,16 @@ export class CatalogView extends LitElement {
         <option value="" ?selected=${this.repo === null}>No repository</option>
         ${this.repos.map((r) => html`<option value=${r} ?selected=${r === this.repo}>${r}</option>`)}
       </select>
-      <button class="btn" data-act="add-repo" @click=${() => { this.post({ type: 'add-repo' }); }}>Add folder…</button>
-      <button class="btn" data-act="refresh" @click=${() => { this.post({ type: 'refresh' }); }}>Refresh</button>
+      <button class="btn" data-act="add-repo" title="Add a repository folder to the list" @click=${() => { this.post({ type: 'add-repo' }); }}>Add folder…</button>
+      <button class="btn" data-act="refresh" title="Read plugins, skills and settings again" @click=${() => { this.post({ type: 'refresh' }); }}>Refresh</button>
       ${this.refreshedAt > 0 ? html`<span>refreshed ${new Date(this.refreshedAt).toLocaleTimeString()}</span>` : nothing}
-      ${this.usage === null ? html`<button class="btn" data-act="import-usage" @click=${() => { this.post({ type: 'import-usage' }); }}>Import usage</button>` : this.usage.partial ? html`<span>usage: partial</span>` : nothing}
+      ${this.usage === null ? html`<button class="btn" data-act="import-usage" title="Count past skill, agent and MCP use from your session files" @click=${() => { this.post({ type: 'import-usage' }); }}>Import usage</button>` : this.usage.partial ? html`<span>usage: partial</span>` : nothing}
     </div>`;
   }
 
   private renderSortMenu(): TemplateResult {
     return html`<div class="menu sortmenu">
-      ${SORTS.map((s) => html`<button class="opt ${s.id === this.currentSort() ? 'sel' : ''}" data-sort=${s.id} @click=${() => {
+      ${SORTS.map((s) => html`<button class="opt ${s.id === this.currentSort() ? 'sel' : ''}" data-sort=${s.id} title="Sort by ${s.label}" @click=${() => {
         this.sortOpen = false;
         this.setUi({ sort: s.id });
       }}>${s.label} ${s.needsUsage && this.usage === null ? html`<small>${NEEDS_USAGE}</small>` : nothing}</button>`)}
@@ -342,7 +368,7 @@ export class CatalogView extends LitElement {
   }
 
   private renderPickerChip(key: PickerKey, label: string, value: string | undefined): TemplateResult {
-    return html`<button class="chip ${value === undefined ? '' : 'on'}" data-picker=${key} @click=${() => {
+    return html`<button class="chip ${value === undefined ? '' : 'on'}" data-picker=${key} title="Filter by ${key}" @click=${() => {
       this.picker = this.picker === key ? null : key;
       this.pickerText = '';
       this.requestUpdate();
@@ -371,30 +397,26 @@ export class CatalogView extends LitElement {
           this.requestUpdate();
         }
       }} />
-      <button class="clr opt-any" @click=${() => { this.setFilter(key, undefined); }}>Any ${key}</button>
-      ${options.map((o) => html`<button class="opt" @click=${() => { this.setFilter(key, o); }}>${o}</button>`)}
+      <button class="clr opt-any" title="Remove the ${key} filter" @click=${() => { this.setFilter(key, undefined); }}>Any ${key}</button>
+      ${options.map((o) => html`<button class="opt" title="Filter by ${key} ${o}" @click=${() => { this.setFilter(key, o); }}>${o}</button>`)}
       ${capped ? html`<div class="hint">${matching.length - PICKER_CAP} more… type to filter</div>` : nothing}
     </div>`;
   }
 
   private renderShelf(rows: readonly Row[]): TemplateResult {
     const open = this.ui.favoritesOpen;
-    return html`<button class="favh" @click=${() => { this.setUi({ favoritesOpen: !open }); }}>${open ? '▾' : '▸'} ★ Favorites (${rows.length})</button>
+    return html`<button class="favh" title="Show or hide your favorites" @click=${() => { this.setUi({ favoritesOpen: !open }); }}>${open ? '▾' : '▸'} ★ Favorites (${rows.length})</button>
       ${open ? html`<div class="shelf">${rows.map((row) => this.renderRow(row))}</div>` : nothing}`;
   }
 
   private renderRow(row: Row): TemplateResult {
     const u = row.unit;
     const expanded = this.ui.expanded === u.id;
-    const stop = (fn: () => void) => (e: Event): void => {
-      e.stopPropagation();
-      fn();
-    };
     return html`<div class="row ${u.installed && u.effective !== true ? 'inactive' : ''} ${this.busy.has(u.id) ? 'busy' : ''}" data-id=${u.id}>
       <div class="l1" @click=${() => { this.setUi({ expanded: expanded ? null : u.id }); }}>
-        <button class="star ${u.favorite ? '' : 'off'}" title="Favorite" @click=${stop(() => { this.post({ type: 'favorite', unitId: u.id }); })}>${u.favorite ? '★' : '☆'}</button>
+        <button class="star ${u.favorite ? '' : 'off'}" title=${u.favorite ? 'Remove from favorites' : 'Add to favorites'} @click=${stop(() => { this.post({ type: 'favorite', unitId: u.id }); })}>${u.favorite ? '★' : '☆'}</button>
         <span class="kind k-${u.kind}">${u.kind}</span>
-        <span class="tgl" tabindex="0" role="button" aria-expanded=${expanded ? 'true' : 'false'} @keydown=${(e: KeyboardEvent) => {
+        <span class="tgl" tabindex="0" role="button" title="Show or hide the details" aria-expanded=${expanded ? 'true' : 'false'} @keydown=${(e: KeyboardEvent) => {
           if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
           e.preventDefault();
           this.setUi({ expanded: expanded ? null : u.id });
@@ -406,7 +428,7 @@ export class CatalogView extends LitElement {
         </span>
         <span class="cost">${u.cost !== undefined ? formatTokens(u.cost) : u.detailsError === true ? 'details unavailable' : u.installed ? '—' : ''}</span>
         ${this.renderRowState(u)}
-        ${this.renderControl(u, stop)}
+        ${this.renderControl(u)}
       </div>
       ${this.pending?.unitId === u.id ? this.renderConfirm(u, this.pending) : nothing}
       ${expanded ? this.renderDetail(u) : nothing}
@@ -420,9 +442,9 @@ export class CatalogView extends LitElement {
     return note === undefined ? nothing : html`<span class="rownote ${note.kind}">${note.text}</span>`;
   }
 
-  private renderControl(u: Unit, stop: (fn: () => void) => (e: Event) => void): TemplateResult {
+  private renderControl(u: Unit): TemplateResult {
     if (!u.installed) {
-      return html`<button class="add" @click=${stop(() => {
+      return html`<button class="add" title="Install ${u.name}. You choose the scope first." @click=${stop(() => {
         this.pending = { unitId: u.id, scope: 'user' };
         this.requestUpdate();
       })}>+ Add</button>`;
@@ -430,28 +452,88 @@ export class CatalogView extends LitElement {
     if (u.switchable === 'plugin-only') {
       return html`<span class="only" title="Turn it off with its plugin" @click=${stop(() => { this.showPlugin(u); })}><span class="sw locked ${u.effective === true ? 'on' : ''}"></span><span>only with its plugin: ${u.plugin ?? ''}</span></span>`;
     }
-    const decides = deciding(u);
-    const busy = this.busy.has(u.id);
-    // With no repository the host sends no P or L; show them disabled for kinds that can have them.
+    return html`<span class="st">${this.scopesOf(u).map((s) => this.renderScope(u, s, 'row'))}</span>`;
+  }
+
+  /** The scopes a row shows: the ones it has. With no repository the host sends no P or L, so they show for kinds that can have them. */
+  private scopesOf(u: Unit): ScopeName[] {
     const noRepoScopes = this.repo === null && u.kind !== 'mcp';
-    return html`<span class="st">${SCOPES.filter((s) => u.segments[s] !== undefined || (noRepoScopes && s !== 'user')).map((s) => {
-      const seg = u.segments[s] ?? 'unset';
-      const noRepo = this.repo === null && s !== 'user';
-      const readOnly = u.switchable === 'read-only';
-      const disabled = readOnly || noRepo || seg === 'locked' || busy;
-      const next = seg === 'on' ? 'off' : seg === 'off' ? 'on' : u.effective === false ? 'on' : 'off';
-      const base = readOnly
-        ? (u.readOnlyReason ?? '')
-        : noRepo
-          ? NO_REPO
-          : `${SCOPE_NAME[s]}, ${SCOPE_FILE[s]}: ${seg === 'locked' ? 'set to a value Context does not change' : seg === 'unset' ? 'not set' : seg}.${decides === s ? ' This scope decides.' : ''}`;
-      const title = disabled ? base : `${base} Click: turn ${next} ${SCOPE_REACH[s]}.`;
-      return html`<button class=${seg} data-scope=${s} title=${title} aria-label=${title} ?disabled=${disabled} @click=${stop(() => {
-        this.clearNote(u.id);
-        this.post({ type: 'toggle', unitId: u.id, scope: s });
-        this.requestUpdate();
-      })}>${LETTER[s]} ${SEG_ICON[seg]}</button>`;
-    })}</span>`;
+    return SCOPES.filter((s) => u.segments[s] !== undefined || (noRepoScopes && s !== 'user'));
+  }
+
+  private optionContext(u: Unit, s: ScopeName): OptionContext {
+    const fileError = this.scopeErrors[s];
+    return { hasRepo: this.repo !== null, busy: this.busy.has(u.id), ...(fileError === undefined ? {} : { fileError }) };
+  }
+
+  /** One scope button with its menu. The button never disables: the menu always opens and says why an item is refused. */
+  private renderScope(u: Unit, s: ScopeName, where: OpenMenu['where']): TemplateResult {
+    const seg = u.segments[s] ?? 'unset';
+    const ctx = this.optionContext(u, s);
+    const options = scopeOptions(u, s, ctx);
+    const open = this.menu?.unitId === u.id && this.menu.scope === s && this.menu.where === where;
+    const label = where === 'detail' ? SCOPE_TITLES[s] : LETTER[s];
+    const text = [label, SEG_ICON[seg], '▾'].filter((part) => part !== '').join(' ');
+    const title = `${SCOPE_TITLES[s]}: ${SEG_WORD[seg]}. Applies ${SCOPE_REACH[s]}. Click to change.`;
+    const refused = options.every((o) => o.refusal !== undefined);
+    return html`<span class="seg"><button class=${refused ? `${seg} dis` : seg} data-scope=${s} data-where=${ifDefined(where === 'detail' ? 'detail' : undefined)} aria-haspopup="menu" aria-expanded=${open ? 'true' : 'false'} title=${title} aria-label=${title} @click=${stop(() => {
+      if (open) this.closeMenu(false);
+      else this.openMenu({ unitId: u.id, scope: s, where });
+    })}>${text}</button>${open ? this.renderMenu(u, s, options, ctx) : nothing}</span>`;
+  }
+
+  private renderMenu(u: Unit, s: ScopeName, options: readonly ScopeOption[], ctx: OptionContext): TemplateResult {
+    return html`<div class="smenu" role="menu">${options.map((option) => {
+      const { does, why } = describeOption(u, s, option, ctx);
+      const tip = why === undefined ? does : `${does} Not available: ${why}`;
+      const label = ITEM_LABEL[option.target];
+      return html`<div class="mi" role="menuitemradio" data-target=${option.target} aria-checked=${option.current ? 'true' : 'false'} aria-disabled=${option.refusal === undefined ? 'false' : 'true'} tabindex="0" aria-label=${`${label}. ${tip}`} @click=${stop(() => { this.pick(u, s, option); })} @keydown=${(e: KeyboardEvent) => { this.onItemKey(e, () => { this.pick(u, s, option); }); }}><span class="ic">${ITEM_ICON[option.target]}</span><span class="lb">${label}</span>${option.current ? html`<span class="tag">current</span>` : nothing}<span class="info" tabindex="0" data-tip=${tip} @click=${stop(() => undefined)}>ⓘ</span></div>`;
+    })}</div>`;
+  }
+
+  private openMenu(menu: OpenMenu): void {
+    this.menu = menu;
+    this.requestUpdate();
+    void this.updateComplete.then(() => {
+      const items = [...this.querySelectorAll('.smenu .mi')];
+      const first = items.find((i) => i.getAttribute('aria-checked') === 'true') ?? items[0];
+      if (first instanceof HTMLElement) first.focus();
+    });
+  }
+
+  /** `refocus`: put the focus back on the button, for a keyboard user. */
+  private closeMenu(refocus: boolean): void {
+    const closed = this.menu;
+    this.menu = null;
+    this.requestUpdate();
+    if (!refocus || closed === null) return;
+    void this.updateComplete.then(() => {
+      const row = [...this.querySelectorAll('.row')].find((r) => r instanceof HTMLElement && r.dataset['id'] === closed.unitId);
+      const button = [...(row?.querySelectorAll('button[data-scope]') ?? [])].find((b) => b instanceof HTMLElement && b.dataset['scope'] === closed.scope && (b.dataset['where'] ?? 'row') === closed.where);
+      if (button instanceof HTMLElement) button.focus();
+    });
+  }
+
+  /** A refused item stays in the menu. The current value only closes it. */
+  private pick(u: Unit, s: ScopeName, option: ScopeOption): void {
+    if (option.refusal !== undefined) return;
+    this.closeMenu(true);
+    if (option.current) return;
+    this.clearNote(u.id);
+    this.post({ type: 'set', unitId: u.id, scope: s, target: option.target });
+  }
+
+  private onItemKey(e: KeyboardEvent, pick: () => void): void {
+    const item = e.currentTarget;
+    if (e.target !== item || !(item instanceof Element)) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      pick();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = e.key === 'ArrowDown' ? item.nextElementSibling : item.previousElementSibling;
+      if (next instanceof HTMLElement) next.focus();
+    }
   }
 
   /** Expands the plugin a part belongs to and scrolls to it, when it is in the list. */
@@ -469,19 +551,19 @@ export class CatalogView extends LitElement {
     const command = commandLine('install', pluginIdOf(u), pending.scope);
     return html`<div class="confirm">
       <div>Install <b>${u.name}</b> at which scope?</div>
-      <div class="choices">${SCOPES.map((s) => html`<button class=${s === pending.scope ? 'sel' : ''} data-add-scope=${s} ?disabled=${this.repo === null && s !== 'user'} title=${SCOPE_FILE[s]} @click=${() => {
+      <div class="choices">${SCOPES.map((s) => html`<button class=${s === pending.scope ? 'sel' : ''} data-add-scope=${s} ?disabled=${this.repo === null && s !== 'user'} title="${ADD_CHOICE[s]}: ${SCOPE_FILES[s]}" @click=${() => {
         this.pending = { unitId: u.id, scope: s };
         this.requestUpdate();
-      }}>${ADD_CHOICE[s]} <span class="via">${SCOPE_FILE[s]}</span></button>`)}</div>
+      }}>${ADD_CHOICE[s]} <span class="via">${SCOPE_FILES[s]}</span></button>`)}</div>
       <div class="cmd">${command}</div>
       <div class="via">Repository: ${repoName(pending.scope, this.repo)}</div>
       <div class="acts">
-        <button class="btn pri go" @click=${() => {
+        <button class="btn pri go" title="Run ${command}" @click=${() => {
           this.pending = null;
           this.post({ type: 'add', unitId: u.id, scope: pending.scope, repo: this.repo });
           this.requestUpdate();
         }}>Install</button>
-        <button class="btn cancel" @click=${() => {
+        <button class="btn cancel" title="Close this without installing" @click=${() => {
           this.pending = null;
           this.requestUpdate();
         }}>Cancel</button>
@@ -492,17 +574,14 @@ export class CatalogView extends LitElement {
   private renderDetail(u: Unit): TemplateResult {
     const parts = u.kind === 'plugin' && u.installed ? this.units.filter((p) => p.plugin === u.name && p.marketplace === u.marketplace) : [];
     const hooks = u.kind === 'plugin' && u.installed ? (u.hooks ?? []) : [];
-    const setScopes = SCOPES.filter((s) => {
-      const seg = u.segments[s];
-      return seg === 'on' || seg === 'off';
-    });
+    const scopes = u.installed && u.switchable !== 'plugin-only' ? this.scopesOf(u) : [];
     return html`<div class="detail">
       <div class="desc">${u.description === '' ? 'No description.' : u.description}</div>
       ${u.kind === 'plugin' && !u.installed ? html`<div class="via">Parts are listed after install.</div>` : nothing}
       ${u.detailsError === true ? html`<div class="via">Parts unavailable: details failed</div>` : nothing}
-      ${u.installed && setScopes.length + SCOPES.filter((s) => u.segments[s] !== undefined).length > 0
+      ${scopes.length > 0
         ? html`<h5>Scopes · ${this.repo ?? 'no repository'}</h5>
-            <table class="scopes">${SCOPES.filter((s) => u.segments[s] !== undefined).map((s) => html`<tr><td>${LETTER[s]} ${s}</td><td>${SCOPE_FILE[s]}</td><td>${u.segments[s]}</td></tr>`)}</table>`
+            ${scopes.map((s) => html`<div class="sline">${this.renderScope(u, s, 'detail')}<span class="file">${SCOPE_FILES[s]}</span></div>`)}`
         : nothing}
       ${parts.length + hooks.length > 0
         ? html`<h5>Parts</h5><ul class="parts">${parts.map((p) => html`<li><span class="kind k-${p.kind}">${p.kind}</span> <span class="name">${p.name}</span> <span class="pc">${p.cost === undefined ? '—' : formatTokens(p.cost)}</span></li>`)}${hooks.map((h) => html`<li><span class="kind k-hook">hook</span> <span class="name">${h}</span></li>`)}</ul>`
@@ -511,8 +590,6 @@ export class CatalogView extends LitElement {
       <div class="usage">${this.usage === null ? `Usage: ${NEEDS_USAGE}` : `${String(callsFor(u, this.units, this.usage))} calls in 30 days${this.usage.partial ? ' (partial)' : ''}`}</div>
     </div>`;
   }
-
-
 }
 
 if (!customElements.get('herd-context-catalog')) customElements.define('herd-context-catalog', CatalogView);

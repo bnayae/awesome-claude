@@ -8,9 +8,7 @@ interface UnitLike {
 }
 interface Probe {
   readonly contextSend: (
-    message:
-      | { readonly type: 'toggle'; readonly unitId: string; readonly scope: 'user' | 'project' | 'local' }
-      | { readonly type: 'set'; readonly unitId: string; readonly scope: 'user' | 'project' | 'local'; readonly target: 'on' | 'off' | 'unset' },
+    message: { readonly type: 'set'; readonly unitId: string; readonly scope: 'user' | 'project' | 'local'; readonly target: 'on' | 'off' | 'unset' },
   ) => Promise<void>;
   readonly contextData: () => { readonly units: readonly UnitLike[]; readonly notes: readonly string[] } | undefined;
 }
@@ -89,19 +87,19 @@ suite('context', function () {
     assert.ok(data?.units.some((u) => u.id === 'skill:own/user/vt-skill'), String(data?.units.map((u) => u.id)));
   });
 
-  test('a toggle on an own skill changes the row data and stays busy until the reload', async () => {
+  test('a set on an own skill changes the row data and stays busy until the reload', async () => {
     await vscode.commands.executeCommand('herd.openContext');
     await until(() => dataOf(probe)?.units.some((u) => u.id === 'skill:own/user/vt-skill') === true, 10_000, 'own skill');
-    await probe.contextSend({ type: 'toggle', unitId: 'skill:own/user/vt-skill', scope: 'user' });
+    await probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'off' });
     // contextSend resolves after the write and the reload, so the data is already new.
     assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === 'skill:own/user/vt-skill')?.segments.user, 'off');
   });
 
   test('a second click while the row saves writes nothing', async () => {
-    const first = probe.contextSend({ type: 'toggle', unitId: 'skill:own/user/vt-skill', scope: 'user' });
-    const second = probe.contextSend({ type: 'toggle', unitId: 'skill:own/user/vt-skill', scope: 'user' });
+    const first = probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'on' });
+    const second = probe.contextSend({ type: 'set', unitId: 'skill:own/user/vt-skill', scope: 'user', target: 'unset' });
     await Promise.all([first, second]);
-    // One flip, not two: the earlier test left it off, so one flip gives on.
+    // The second is refused while the first saves: the earlier test left it off, the first gives on, the second writes nothing.
     assert.strictEqual(dataOf(probe)?.units.find((u) => u.id === 'skill:own/user/vt-skill')?.segments.user, 'on');
   });
 

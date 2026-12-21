@@ -187,47 +187,77 @@ describe('catalog view', () => {
     expect(mine?.querySelector('.cost')?.textContent).toBe('—');
   });
 
-  test('scope segment click posts toggle with scope and does not expand the row', async () => {
+  const ownAgent = unit({ id: 'agent:own/user/rev', kind: 'agent', name: 'rev', segments: { user: 'unset', project: 'unset', local: 'unset' }, effective: true });
+  const tipOf = (target: string): string => el(`.smenu .mi[data-target="${target}"] .info`).getAttribute('data-tip') ?? '';
+  const itemLabels = (): string[] => qa('.smenu .mi .lb').map((x) => x.textContent.trim());
+
+  test('scope buttons show an icon for on and off, and none for not set', async () => {
+    await show(dataMsg({ units: [unit({ id: 'plugin:a@m', kind: 'plugin', name: 'a', segments: { user: 'on', project: 'off', local: 'unset' } })] }));
+    expect(qa('.row .st button').map((b) => b.textContent.trim())).toEqual(['U ✓ ▾', 'P ✕ ▾', 'L ▾']);
+    const mine = '.row[data-id="skill:own/user/pr"]';
     await show(dataMsg());
-    const row = qa('.row').find((r) => r.querySelector('.name')?.textContent.trim() === 'pr');
-    const seg = row?.querySelector('.st [data-scope="project"]');
-    if (!(seg instanceof HTMLElement)) throw new Error('no seg');
-    seg.click();
-    await view.updateComplete;
-    expect(sent).toContainEqual({ type: 'toggle', unitId: own.id, scope: 'project' });
+    expect(qa(`${mine} .st button`).map((b) => b.textContent.trim())).toEqual(['U ✕ ▾', 'P ✓ ▾', 'L ▾']);
+  });
+
+  test('a click on a scope button opens the menu, posts nothing and does not expand the row', async () => {
+    await show(dataMsg({ units: [caveman] }));
+    await click(`.row[data-id="${caveman.id}"] [data-scope="project"]`);
+    expect(sent.some((m) => m.type === 'set')).toBe(false);
+    expect(sent.some((m) => m.type === 'ui')).toBe(false);
+    expect(q('.detail')).toBeNull();
+    expect(itemLabels()).toEqual(['On', 'Off', 'Not set']);
+    expect(qa('.smenu .mi .info')).toHaveLength(3);
+    expect(qa('.smenu .mi .tag').map((x) => x.closest('.mi')?.getAttribute('data-target'))).toEqual(['unset']);
+    expect(el(`.row[data-id="${caveman.id}"] [data-scope="project"]`).getAttribute('aria-expanded')).toBe('true');
+    expect(q('.smenu')?.previousElementSibling?.getAttribute('data-scope')).toBe('project');
+  });
+
+  test('a click on a menu item or on its info icon does not expand the row', async () => {
+    await show(dataMsg({ units: [caveman] }));
+    await click(`.row[data-id="${caveman.id}"] [data-scope="project"]`);
+    await click('.smenu .mi[data-target="on"] .info');
+    expect(q('.smenu')).not.toBeNull();
+    expect(sent.some((m) => m.type === 'set' || m.type === 'ui')).toBe(false);
+    await click('.smenu .mi[data-target="on"]');
     expect(sent.some((m) => m.type === 'ui')).toBe(false);
     expect(q('.detail')).toBeNull();
   });
 
-  test('segments carry state classes and a title naming scope, file and the deciding scope', async () => {
-    await show(dataMsg());
-    const row = qa('.row').find((r) => r.querySelector('.name')?.textContent.trim() === 'pr');
-    const u = row?.querySelector('[data-scope="user"]');
-    const p = row?.querySelector('[data-scope="project"]');
-    const l = row?.querySelector('[data-scope="local"]');
-    expect(u?.className).toContain('off');
-    expect(p?.className).toContain('on');
-    expect(l?.className).toContain('unset');
-    expect(u?.getAttribute('title')).toContain('~/.claude/settings.json');
-    expect(p?.getAttribute('title')).toContain('.claude/settings.json');
-    expect(l?.getAttribute('title')).toContain('.claude/settings.local.json');
-    expect(p?.getAttribute('title')).toContain('decides');
-    expect(u?.getAttribute('title')).not.toContain('decides');
+  test('a pick posts set with the target and closes the menu', async () => {
+    await show(dataMsg({ units: [caveman] }));
+    await click(`.row[data-id="${caveman.id}"] [data-scope="project"]`);
+    await click('.smenu .mi[data-target="off"]');
+    expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'project', target: 'off' });
+    expect(q('.smenu')).toBeNull();
   });
 
-  test('a segment shows its letter and an icon for on, off and not set', async () => {
+  test('scope buttons carry state classes and a title naming scope, value and reach', async () => {
     await show(dataMsg());
     const row = '.row[data-id="skill:own/user/pr"]';
-    expect(text(`${row} [data-scope="user"]`)).toBe('U ✕');
-    expect(text(`${row} [data-scope="project"]`)).toBe('P ✓');
-    expect(text(`${row} [data-scope="local"]`)).toBe('L –');
+    expect(el(`${row} [data-scope="user"]`).className).toContain('off');
+    expect(el(`${row} [data-scope="project"]`).className).toContain('on');
+    expect(el(`${row} [data-scope="local"]`).className).toContain('unset');
+    expect(el(`${row} [data-scope="user"]`).getAttribute('title')).toBe('User: off. Applies everywhere. Click to change.');
+    expect(el(`${row} [data-scope="project"]`).getAttribute('title')).toBe('Project: on. Applies for this repository, for everyone. Click to change.');
+    expect(el(`${row} [data-scope="local"]`).getAttribute('title')).toBe('Local: not set. Applies for this repository, just for you. Click to change.');
   });
 
-  test('a segment tooltip and aria-label say what a click does', async () => {
+  test('an item tooltip names the file and says which stronger scope wins', async () => {
+    await show(dataMsg({ units: [own] }));
+    await click(`.row[data-id="${own.id}"] [data-scope="user"]`);
+    expect(tipOf('on')).toContain('~/.claude/settings.json');
+    expect(tipOf('on')).toContain('Project is set to on and wins in this repository.');
+    await click(`.row[data-id="${own.id}"] [data-scope="local"]`);
+    expect(tipOf('on')).toContain('.claude/settings.local.json');
+    expect(tipOf('on')).not.toContain('wins');
+  });
+
+  test('a scope button title and aria-label are the same text', async () => {
     await show(dataMsg());
     const p = el('.row[data-id="plugin:caveman@mk"] [data-scope="project"]');
-    expect(p.getAttribute('title')).toContain('Click: turn off for this repository, everyone');
     expect(p.getAttribute('aria-label')).toBe(p.getAttribute('title'));
+    expect(p.getAttribute('aria-haspopup')).toBe('menu');
+    expect(p.getAttribute('aria-expanded')).toBe('false');
   });
 
   test('segments show only the scopes the unit has', async () => {
@@ -236,24 +266,50 @@ describe('catalog view', () => {
     expect([...(row?.querySelectorAll('.st [data-scope]') ?? [])].map((b) => b.getAttribute('data-scope'))).toEqual(['project']);
   });
 
-  test('segments disabled without repo', async () => {
+  test('the current item and a refused item post nothing; the refused one says why', async () => {
+    await show(dataMsg({ units: [ownAgent] }));
+    await click(`.row[data-id="${ownAgent.id}"] [data-scope="user"]`);
+    const on = el('.smenu .mi[data-target="on"]');
+    expect(on.getAttribute('aria-disabled')).toBe('true');
+    expect(tipOf('on').endsWith('Not available: Claude Code has no setting that forces an agent on. "Not set" removes the block.')).toBe(true);
+    await click('.smenu .mi[data-target="on"]');
+    expect(q('.smenu')).not.toBeNull();
+    const current = el('.smenu .mi[data-target="unset"]');
+    expect(current.getAttribute('aria-checked')).toBe('true');
+    expect(current.getAttribute('aria-disabled')).toBe('false');
+    await click('.smenu .mi[data-target="unset"]');
+    expect(sent.some((m) => m.type === 'set')).toBe(false);
+  });
+
+  test('every item aria-label is its label plus its tooltip', async () => {
+    await show(dataMsg({ units: [caveman] }));
+    await click(`.row[data-id="${caveman.id}"] [data-scope="user"]`);
+    for (const item of qa('.smenu .mi')) {
+      const label = item.querySelector('.lb')?.textContent.trim() ?? '';
+      expect(item.getAttribute('aria-label')).toBe(`${label}. ${item.querySelector('.info')?.getAttribute('data-tip') ?? ''}`);
+    }
+  });
+
+  test('with no repository the P and L menus open with three refused items', async () => {
     // As the host sends it with no repository: only a user segment.
     const noRepo: Unit[] = [{ ...caveman, segments: { user: 'on' } }, { ...own, segments: { user: 'off' } }, github];
     await show(dataMsg({ repo: null, units: noRepo }));
-    const row = qa('.row').find((r) => r.querySelector('.name')?.textContent.trim() === 'pr');
-    const u = row?.querySelector('[data-scope="user"]');
-    const p = row?.querySelector('[data-scope="project"]');
-    const l = row?.querySelector('[data-scope="local"]');
-    expect(u?.hasAttribute('disabled')).toBe(false);
-    expect(p?.hasAttribute('disabled')).toBe(true);
-    expect(l?.hasAttribute('disabled')).toBe(true);
-    expect(p?.getAttribute('title')).toBe('Open a folder to use project and local scopes');
-    expect(l?.getAttribute('title')).toBe('Open a folder to use project and local scopes');
-    if (!(p instanceof HTMLElement)) throw new Error('no seg');
-    p.click();
-    expect(sent.some((m) => m.type === 'toggle')).toBe(false);
+    const row = '.row[data-id="skill:own/user/pr"]';
+    expect(qa(`${row} .st [data-scope]`).map((b) => b.getAttribute('data-scope'))).toEqual(['user', 'project', 'local']);
+    expect(el(`${row} [data-scope="user"]`).className).not.toContain('dis');
+    expect(el(`${row} [data-scope="project"]`).className).toContain('dis');
+    expect(el(`${row} [data-scope="local"]`).hasAttribute('disabled')).toBe(false);
+    for (const scope of ['project', 'local']) {
+      await click(`${row} [data-scope="${scope}"]`);
+      expect(qa('.smenu .mi').map((i) => i.getAttribute('aria-disabled'))).toEqual(['true', 'true', 'true']);
+      for (const target of ['on', 'off', 'unset']) expect(tipOf(target).endsWith('Not available: Choose a repository first.')).toBe(true);
+      await click('.smenu .mi[data-target="on"]');
+    }
+    expect(sent.some((m) => m.type === 'set')).toBe(false);
+    await click(`${row} [data-scope="user"]`);
+    expect(el('.smenu .mi[data-target="on"]').getAttribute('aria-disabled')).toBe('false');
     const plugin = q('.row[data-id="plugin:caveman@mk"]');
-    expect([...(plugin?.querySelectorAll('.st [data-scope]') ?? [])].map((b) => [b.getAttribute('data-scope'), b.hasAttribute('disabled')])).toEqual([['user', false], ['project', true], ['local', true]]);
+    expect([...(plugin?.querySelectorAll('.st [data-scope]') ?? [])].map((b) => b.getAttribute('data-scope'))).toEqual(['user', 'project', 'local']);
   });
 
   test('without repo, MCP servers get no P or L segments', async () => {
@@ -261,19 +317,175 @@ describe('catalog view', () => {
     expect(qa('.st [data-scope]')).toHaveLength(0);
   });
 
-  test('read-only units show disabled segments with the reason as title', async () => {
-    await show(dataMsg());
-    const row = qa('.row').find((r) => r.querySelector('.name')?.textContent.trim() === 'corp');
-    const u = row?.querySelector('[data-scope="user"]');
-    expect(u?.hasAttribute('disabled')).toBe(true);
-    expect(u?.getAttribute('title')).toBe('managed by your organization');
+  test('a scope with a file error refuses its three items with the error text', async () => {
+    await show(dataMsg({ units: [caveman], scopeErrors: { project: 'Cannot change project settings: .claude/settings.json does not parse' } }));
+    await click(`.row[data-id="${caveman.id}"] [data-scope="project"]`);
+    expect(qa('.smenu .mi').map((i) => i.getAttribute('aria-disabled'))).toEqual(['true', 'true', 'true']);
+    expect(tipOf('off').endsWith('Not available: Cannot change project settings: .claude/settings.json does not parse')).toBe(true);
+    await click('.smenu .mi[data-target="off"]');
+    expect(sent.some((m) => m.type === 'set')).toBe(false);
+    await click(`.row[data-id="${caveman.id}"] [data-scope="local"]`);
+    expect(el('.smenu .mi[data-target="off"]').getAttribute('aria-disabled')).toBe('false');
   });
 
-  test('locked segments are disabled', async () => {
+  test('read-only units open a menu with three refused items that give the reason', async () => {
+    await show(dataMsg());
+    const button = el('.row[data-id="plugin:corp@mk"] [data-scope="user"]');
+    expect(button.hasAttribute('disabled')).toBe(false);
+    expect(button.className).toContain('dis');
+    await click('.row[data-id="plugin:corp@mk"] [data-scope="user"]');
+    expect(qa('.smenu .mi').map((i) => i.getAttribute('aria-disabled'))).toEqual(['true', 'true', 'true']);
+    expect(tipOf('on').endsWith('Not available: managed by your organization')).toBe(true);
+    await click('.smenu .mi[data-target="off"]');
+    expect(sent.some((m) => m.type === 'set')).toBe(false);
+  });
+
+  test('a locked scope refuses its three items', async () => {
     const locked = unit({ id: 'skill:own/user/x', kind: 'skill', name: 'x', segments: { user: 'locked' } });
     await show(dataMsg({ units: [locked] }));
-    expect(el('[data-scope="user"]').hasAttribute('disabled')).toBe(true);
-    expect(el('[data-scope="user"]').getAttribute('title')).toContain('set to a value Context does not change');
+    expect(el('[data-scope="user"]').className).toContain('dis');
+    expect(el('[data-scope="user"]').getAttribute('title')).toBe('User: locked. Applies everywhere. Click to change.');
+    await click('[data-scope="user"]');
+    expect(qa('.smenu .mi').map((i) => i.getAttribute('aria-disabled'))).toEqual(['true', 'true', 'true']);
+    expect(tipOf('off').endsWith('Not available: The file holds a value Herd does not change.')).toBe(true);
+  });
+
+  test('Escape and a click outside close the menu; a second menu closes the first', async () => {
+    await show(dataMsg({ units: [caveman, own] }));
+    await click(`.row[data-id="${caveman.id}"] [data-scope="project"]`);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await view.updateComplete;
+    expect(q('.smenu')).toBeNull();
+    await click(`.row[data-id="${caveman.id}"] [data-scope="project"]`);
+    document.body.click();
+    await view.updateComplete;
+    expect(q('.smenu')).toBeNull();
+    await click(`.row[data-id="${caveman.id}"] [data-scope="project"]`);
+    await click(`.row[data-id="${own.id}"] [data-scope="local"]`);
+    expect(qa('.smenu')).toHaveLength(1);
+    expect(q(`.row[data-id="${own.id}"] .smenu`)).not.toBeNull();
+    await click(`.row[data-id="${own.id}"] [data-scope="local"]`);
+    expect(q('.smenu')).toBeNull();
+  });
+
+  test('Escape returns the focus to the scope button', async () => {
+    await show(dataMsg({ units: [caveman] }));
+    await click(`.row[data-id="${caveman.id}"] [data-scope="project"]`);
+    el('.smenu .mi').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await view.updateComplete;
+    await view.updateComplete;
+    expect(document.activeElement).toBe(el(`.row[data-id="${caveman.id}"] [data-scope="project"]`));
+  });
+
+  test('a menu closes when data for another repository arrives', async () => {
+    await show(dataMsg({ units: [caveman] }));
+    await click(`.row[data-id="${caveman.id}"] [data-scope="project"]`);
+    await show(dataMsg({ units: [caveman] }));
+    expect(q('.smenu')).not.toBeNull();
+    await show(dataMsg({ units: [caveman], repo: '/r/web', repos: ['/r/api', '/r/web'] }));
+    expect(q('.smenu')).toBeNull();
+  });
+
+  test('Enter and Space on a focused item pick it; the arrow keys move between items', async () => {
+    await show(dataMsg({ units: [caveman] }));
+    await click(`.row[data-id="${caveman.id}"] [data-scope="project"]`);
+    const key = async (sel: string, k: string): Promise<void> => {
+      el(sel).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+      await view.updateComplete;
+    };
+    await key('.smenu .mi[data-target="on"]', 'ArrowDown');
+    expect(document.activeElement).toBe(el('.smenu .mi[data-target="off"]'));
+    await key('.smenu .mi[data-target="off"]', 'ArrowUp');
+    expect(document.activeElement).toBe(el('.smenu .mi[data-target="on"]'));
+    await key('.smenu .mi[data-target="on"]', 'Enter');
+    expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'project', target: 'on' });
+    expect(q('.smenu')).toBeNull();
+    await click(`.row[data-id="${caveman.id}"] [data-scope="local"]`);
+    await key('.smenu .mi[data-target="off"]', ' ');
+    expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'local', target: 'off' });
+  });
+
+  test('the expanded row shows User, Project and Local controls that open the same menu', async () => {
+    await show(dataMsg({ units: [caveman] }));
+    await click(`.row[data-id="${caveman.id}"] .tgl`);
+    expect(qa('.detail [data-where="detail"]').map((b) => b.textContent.replace(/\s+/g, ' ').trim())).toEqual(['User ✓ ▾', 'Project ▾', 'Local ▾']);
+    expect(qa('.detail .sline .file').map((x) => x.textContent)).toEqual(['~/.claude/settings.json', '.claude/settings.json', '.claude/settings.local.json']);
+    await click('.detail [data-scope="local"]');
+    expect(qa('.row .st .smenu')).toHaveLength(0);
+    expect(itemLabels()).toEqual(['On', 'Off', 'Not set']);
+    await click('.smenu .mi[data-target="on"]');
+    expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'local', target: 'on' });
+  });
+
+  test('the row menu and the detail menu of one scope open one at a time', async () => {
+    await show(dataMsg({ units: [caveman] }));
+    await click(`.row[data-id="${caveman.id}"] .tgl`);
+    await click(`.row[data-id="${caveman.id}"] .st [data-scope="local"]`);
+    expect(qa('.st .smenu')).toHaveLength(1);
+    await click('.detail [data-scope="local"]');
+    expect(qa('.st .smenu')).toHaveLength(0);
+    expect(qa('.detail .smenu')).toHaveLength(1);
+  });
+
+  test('the scope lines of a plugin part stay out of the expanded row', async () => {
+    await show(dataMsg({ units: [caveman, review] }));
+    await click('.row[data-id="skill:caveman@mk/caveman-review"] .l1');
+    expect(qa('.detail .sline')).toHaveLength(0);
+  });
+
+  test('the tooltip bubble is CSS only, on the info icon, and the status box does not clip the menu', () => {
+    expect(STYLES).toMatch(/\.info:hover::after,\s*\.info:focus::after\s*\{[^}]*content:\s*attr\(data-tip\)/);
+    expect(STYLES).toMatch(/\.info:hover::after[^{]*\{[^}]*max-width:\s*\d+px/);
+    expect(STYLES).toMatch(/\.info:hover::after[^{]*\{[^}]*z-index:\s*\d+/);
+    expect(STYLES).not.toMatch(/\.mi:hover::after/);
+    expect(STYLES).not.toMatch(/\.st\s*\{[^}]*overflow:\s*hidden/);
+  });
+
+  test('every button and menu item has a tooltip', async () => {
+    const extra = Array.from({ length: 205 }, (_, i) => unit({ id: `plugin:z${String(i).padStart(3, '0')}@mk`, kind: 'plugin', name: `z${String(i).padStart(3, '0')}`, marketplace: 'mk' }));
+    await show(dataMsg({ units: [caveman, review, own, ownAgent, github, managed, codeReview, ...extra] }));
+    const untitled = (): string[] => [
+      ...qa('button, [role="button"]').filter((b) => (b.getAttribute('title') ?? '').trim() === '').map((b) => `${b.className} ${b.textContent.trim()}`),
+      ...qa('.mi').filter((m) => (m.querySelector('.info')?.getAttribute('data-tip') ?? '').trim() === '').map((m) => `mi ${m.textContent.trim()}`),
+    ];
+    const checked = (): number => qa('button, [role="button"], .mi').length;
+    // Rows, chips, header, favorites-free list, Show more.
+    expect(q('.more')).not.toBeNull();
+    expect(untitled()).toEqual([]);
+    const base = checked();
+    expect(base).toBeGreaterThan(20);
+    // An expanded row and its scope menu, in the row and in the details.
+    await click(`.row[data-id="${caveman.id}"] .tgl`);
+    await click(`.row[data-id="${caveman.id}"] .st [data-scope="user"]`);
+    expect(qa('.smenu .mi')).toHaveLength(3);
+    expect(untitled()).toEqual([]);
+    await click(`.row[data-id="${caveman.id}"] .detail [data-scope="project"]`);
+    expect(qa('.detail .smenu .mi')).toHaveLength(3);
+    expect(untitled()).toEqual([]);
+    // Menus of an own agent and of a read-only row.
+    await click(`.row[data-id="${ownAgent.id}"] [data-scope="user"]`);
+    expect(untitled()).toEqual([]);
+    await click(`.row[data-id="${managed.id}"] [data-scope="user"]`);
+    expect(untitled()).toEqual([]);
+    // The sort menu and a picker.
+    await click('.sortb');
+    expect(qa('.sortmenu .opt').length).toBeGreaterThan(0);
+    expect(untitled()).toEqual([]);
+    await click('[data-picker="plugin"]');
+    expect(qa('.picker .opt').length).toBeGreaterThan(0);
+    expect(untitled()).toEqual([]);
+    // The favorites header and a star.
+    await show(dataMsg({ units: [{ ...own, favorite: true }, caveman] }));
+    expect(q('.favh')).not.toBeNull();
+    expect(untitled()).toEqual([]);
+    expect(el('.row[data-id="skill:own/user/pr"] .star').getAttribute('title')).toBe('Remove from favorites');
+    expect(el('.row[data-id="plugin:caveman@mk"] .star').getAttribute('title')).toBe('Add to favorites');
+    // The Add confirm.
+    await click('[data-chip="state:not-installed"]');
+    await show(dataMsg({ units: [codeReview] }));
+    await click('.add');
+    expect(q('.confirm')).not.toBeNull();
+    expect(untitled()).toEqual([]);
   });
 
   test('a click on the plugin-only switch expands the parent plugin', async () => {
@@ -332,8 +544,8 @@ describe('catalog view', () => {
     await click('.row[data-id="plugin:caveman@mk"] .l1');
     expect(lastUi()?.ui.expanded).toBe('plugin:caveman@mk');
     expect(text('.detail')).toContain('Short answers');
-    expect(qa('.detail .scopes tr')).toHaveLength(3);
-    expect(text('.detail .scopes')).toContain('~/.claude/settings.json');
+    expect(qa('.detail .sline')).toHaveLength(3);
+    expect(text('.detail .sline')).toContain('~/.claude/settings.json');
     expect(qa('.detail .parts li').map((li) => li.textContent.replace(/\s+/g, ' ').trim())).toEqual(['skill caveman-review ~60 tok']);
     expect(text('.detail .usage')).toBe('4 calls in 30 days');
     await click('.row[data-id="plugin:caveman@mk"] .l1');
@@ -364,11 +576,18 @@ describe('catalog view', () => {
     expect(text('.detail .usage')).toBe('Usage: needs Herd or an import');
   });
 
-  test('busy rows disable their segments', async () => {
+  test('busy rows refuse every item of their menus', async () => {
+    const button = '.row[data-id="skill:own/user/pr"] [data-scope="user"]';
     await show(dataMsg(), { type: 'busy', unitId: own.id, busy: true });
-    expect(el('.row[data-id="skill:own/user/pr"] [data-scope="user"]').hasAttribute('disabled')).toBe(true);
+    expect(el(button).className).toContain('dis');
+    await click(button);
+    expect(qa('.smenu .mi').map((i) => i.getAttribute('aria-disabled'))).toEqual(['true', 'true', 'true']);
+    expect(tipOf('on').endsWith('Not available: Saving.')).toBe(true);
+    await click('.smenu .mi[data-target="on"]');
+    expect(sent.some((m) => m.type === 'set')).toBe(false);
     await show({ type: 'busy', unitId: own.id, busy: false });
-    expect(el('.row[data-id="skill:own/user/pr"] [data-scope="user"]').hasAttribute('disabled')).toBe(false);
+    expect(el(button).className).not.toContain('dis');
+    expect(el('.smenu .mi[data-target="on"]').getAttribute('aria-disabled')).toBe('false');
   });
 
   test('star posts favorite without expanding', async () => {
@@ -590,12 +809,15 @@ describe('catalog view', () => {
       await show(dataMsg(), { type: 'note', unitId: own.id, kind: 'error', text: 'Cannot change project settings' });
       expect(q(`.row[data-id="${own.id}"] .rownote.error`)).not.toBeNull();
       await click(`.row[data-id="${own.id}"] [data-scope="local"]`);
+      expect(q(`.row[data-id="${own.id}"] .rownote.error`)).not.toBeNull();
+      await click('.smenu .mi[data-target="on"]');
       expect(q(`.row[data-id="${own.id}"] .rownote`)).toBeNull();
+      expect(sent).toContainEqual({ type: 'set', unitId: own.id, scope: 'local', target: 'on' });
     });
-    test('a busy row shows "saving…" and its segments are disabled', async () => {
+    test('a busy row shows "saving…" and its scope buttons are dimmed', async () => {
       await show(dataMsg(), { type: 'busy', unitId: own.id, busy: true });
       expect(text(`.row[data-id="${own.id}"] .saving`)).toBe('saving…');
-      expect(el(`.row[data-id="${own.id}"] [data-scope="user"]`).hasAttribute('disabled')).toBe(true);
+      expect(el(`.row[data-id="${own.id}"] [data-scope="user"]`).className).toContain('dis');
     });
     test('a message that does not parse is reported to the host', async () => {
       await show(dataMsg());

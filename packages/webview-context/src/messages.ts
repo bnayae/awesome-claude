@@ -31,7 +31,6 @@ export type ToWebview =
 export type FromWebview =
   | { readonly type: 'ready' }
   | { readonly type: 'ui'; readonly ui: CatalogUi }
-  | { readonly type: 'toggle'; readonly unitId: string; readonly scope: ScopeName }
   | { readonly type: 'set'; readonly unitId: string; readonly scope: ScopeName; readonly target: Target }
   | { readonly type: 'favorite'; readonly unitId: string }
   /** `repo`: the repository the confirm was opened for. The host refuses it when that is no longer the current one. */
@@ -223,10 +222,6 @@ export function parseFromWebview(json: unknown): FromWebview | null {
     case 'ui': {
       const ui = parseUi(json['ui']);
       return ui === null ? null : { type: 'ui', ui };
-    }
-    case 'toggle': {
-      const scope = pick(SCOPES, str(json, 'scope'));
-      return unitId === undefined || scope === undefined ? null : { type: 'toggle', unitId, scope };
     }
     case 'set': {
       const scope = pick(SCOPES, str(json, 'scope'));

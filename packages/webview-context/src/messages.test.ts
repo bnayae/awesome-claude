@@ -51,7 +51,6 @@ describe('parseFromWebview', () => {
     const ok: unknown[] = [
       { type: 'ready' },
       { type: 'ui', ui },
-      { type: 'toggle', unitId: 'u', scope: 'local' },
       { type: 'set', unitId: 'u', scope: 'local', target: 'unset' },
       { type: 'favorite', unitId: 'u' },
       { type: 'add', unitId: 'u', scope: 'project', repo: '/r' },
@@ -69,8 +68,11 @@ describe('parseFromWebview', () => {
     expect(parseFromWebview({ type: 'places', unitId: 'x' })).toBeNull();
     expect(parseFromWebview({ type: 'clear', unitId: 'x', places: [] })).toBeNull();
   });
+  test('rejects the removed toggle message', () => {
+    expect(parseFromWebview({ type: 'toggle', unitId: 'u', scope: 'user' })).toBeNull();
+  });
   test('rejects unknown types and bad fields', () => {
-    for (const m of [{ type: 'nope' }, { type: 'toggle', unitId: 'u', scope: 'managed' }, { type: 'toggle', scope: 'user' }, { type: 'set', unitId: 'u', scope: 'user', target: 'maybe' }, { type: 'set', unitId: 'u', scope: 'user' }, { type: 'add', unitId: 'u', scope: 'user' }, { type: 'repo' }, 5, null]) {
+    for (const m of [{ type: 'nope' }, { type: 'set', unitId: 'u', scope: 'managed', target: 'on' }, { type: 'set', unitId: 'u', scope: 'user', target: 'maybe' }, { type: 'set', unitId: 'u', scope: 'user' }, { type: 'add', unitId: 'u', scope: 'user' }, { type: 'repo' }, 5, null]) {
       expect(parseFromWebview(m)).toBeNull();
     }
   });
