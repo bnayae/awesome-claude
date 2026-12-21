@@ -130,6 +130,14 @@ describe('buildUnits', () => {
     expect(find(units, 'skill:own/user/pr').block).toBeUndefined();
   });
 
+  it('a plugin skill whose name a rule cannot hold gets no block', () => {
+    const id = 'superpowers@claude-plugins-official';
+    const details: PluginDetails = { ...DETAILS, skills: ['a*b', 'writing-plans'], parts: { ...DETAILS.parts, 'a*b': { alwaysOn: 1, onInvoke: 1 } } };
+    const units = buildUnits(sources({ installed: [row()], details: { [id]: details } }), 'per-entry');
+    expect(find(units, 'skill:superpowers@claude-plugins-official/a*b').block).toBeUndefined();
+    expect(find(units, 'skill:superpowers@claude-plugins-official/writing-plans').block).toBeDefined();
+  });
+
   it('plugin MCP servers are read-only, and follow disabledMcp for the repo', () => {
     const rows = [row({ id: 'postman@m', mcpServers: ['postman', 'other'] })];
     const scopes = { user: { ...EMPTY, enabledPlugins: { 'postman@m': true } }, project: EMPTY, local: EMPTY };

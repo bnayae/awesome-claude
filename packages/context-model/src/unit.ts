@@ -1,3 +1,4 @@
+import { isExactRuleName } from '@herd/claude-cli/rule-name';
 import type { AvailablePlugin, InstalledPlugin, McpEntry, OwnItem, PluginDetails, ScopeName, ScopeSettings } from '@herd/claude-cli';
 
 export type Kind = 'plugin' | 'skill' | 'mcp' | 'agent';
@@ -211,7 +212,7 @@ function pluginUnits(sources: Sources, merge: Merge): Unit[] {
             segments: mcp ? mcpSegments : segments,
             switchable: mcp ? 'read-only' : 'plugin-only',
             ...(mcp ? { readOnlyReason: MCP_REASON } : {}),
-            ...(kind === 'skill' ? { block: blockFrom(sources.scopes, `${name}:${partName}`) } : {}),
+            ...(kind === 'skill' && isExactRuleName(`${name}:${partName}`) ? { block: blockFrom(sources.scopes, `${name}:${partName}`) } : {}),
             ...(partCostValue === undefined ? {} : { cost: partCostValue }),
             ...(mcp ? { effective: mcpEffective(effectiveState(segments, merge), mcpSegments.project) } : {}),
           },

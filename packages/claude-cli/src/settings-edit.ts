@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { accessSync, closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { isRecord, type JsonRecord } from '@herd/model';
+import { isExactRuleName } from './rule-name.js';
 
 const toError = (e: unknown): Error => (e instanceof Error ? e : new Error(String(e)));
 const isMissing = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'ENOENT';
@@ -192,5 +193,6 @@ export function setDeniedAgent(file: string, name: string, denied: boolean, root
 
 /** Adds or removes `Skill(<name>)` in `permissions.deny`. `name` is `<plugin>:<skill>` for a plugin skill. */
 export function setDeniedSkill(file: string, name: string, denied: boolean, root: string | null): Error | undefined {
+  if (!isExactRuleName(name)) return new Error(`Cannot write a rule for "${name}": the name holds a character a rule cannot hold.`);
   return setDenyRule(file, `Skill(${name})`, denied, root);
 }

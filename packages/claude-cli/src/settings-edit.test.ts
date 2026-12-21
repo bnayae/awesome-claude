@@ -2,6 +2,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { isExactRuleName } from './rule-name.js';
 import { setDeniedAgent, setDeniedSkill, setEntry, setSkillOverride, tmpPathFor, writeFileAtomic } from './settings-edit.js';
 
 let root = '';
@@ -119,6 +120,21 @@ describe('setDeniedSkill', () => {
     expect(json()).toEqual({ permissions: { deny: ['Bash(rm *)', 'Skill(wizard *)', 'Agent(reviewer)', 'Skill(mp:wizard)'], allow: ['Read'] } });
     expect(setDeniedSkill(file, 'mp:wizard', false, null)).toBeUndefined();
     expect(json()).toEqual({ permissions: { deny: ['Bash(rm *)', 'Skill(wizard *)', 'Agent(reviewer)'], allow: ['Read'] } });
+  });
+});
+
+describe('setDeniedSkill with a name a rule cannot hold', () => {
+  it('refuses a name with *, a space or a parenthesis and leaves the file as it is', () => {
+    put('{"permissions":{"deny":["Bash(rm *)"]}}');
+    for (const name of ['mp:a*b', 'mp:a b', 'mp:a(b)', 'mp:a)b', '']) {
+      const result = setDeniedSkill(file, name, true, null);
+      expect(result?.message).toBe(`Cannot write a rule for "${name}": the name holds a character a rule cannot hold.`);
+      expect(readFileSync(file, 'utf8')).toBe('{"permissions":{"deny":["Bash(rm *)"]}}');
+    }
+  });
+  it('isExactRuleName', () => {
+    expect(isExactRuleName('mp:wizard')).toBe(true);
+    expect(['', 'a b', 'a*', '(a', 'a)'].map(isExactRuleName)).toEqual([false, false, false, false, false]);
   });
 });
 

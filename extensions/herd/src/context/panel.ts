@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { basename, join } from 'node:path';
 import type { Exec, ScopeName } from '@herd/claude-cli';
-import { SCOPE_TITLES, type Target, type Usage } from '@herd/context-model';
+import { type Target, type Usage } from '@herd/context-model';
 import { parseFromWebview, type FromWebview, type ToWebview } from '@herd/webview-context';
 import * as vscode from 'vscode';
 import { addPlugin, pluginTarget, sameDialogRepo, scopeErrors, setSegment, WriteTracker } from './actions.js';
-import { dataMessage, type DataMessage } from './data-message.js';
+import { dataMessage, noteText, type DataMessage } from './data-message.js';
 import { load } from './loader.js';
 import { chooseRepo, herdRepos } from './repos.js';
 import type { CatalogStore } from './store.js';
@@ -36,10 +36,6 @@ function editorFolder(): string | null {
 function workspaceFolders(): string[] {
   return (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
 }
-
-const VALUE_WORDS: Readonly<Record<Target, string>> = { on: 'on', off: 'off', unset: 'not set' };
-/** A plugin skill is blocked, not off. */
-const BLOCK_WORDS: Readonly<Record<Target, string>> = { on: 'on', off: 'blocked', unset: 'not set' };
 
 /** The catalog in an editor tab. One per window; the second open reveals the first. */
 export class CatalogPanel implements vscode.Disposable {
@@ -291,7 +287,7 @@ export class CatalogPanel implements vscode.Disposable {
       this.note(unitId, 'error', result.message);
       return;
     }
-    this.note(unitId, 'ok', `${SCOPE_TITLES[scope]}: ${(unit.block === undefined ? VALUE_WORDS : BLOCK_WORDS)[target]}`);
+    this.note(unitId, 'ok', noteText(unit, scope, target));
   }
 
   /** The unit and its plugin id, when Add may change it now. Shows the refusal otherwise. */

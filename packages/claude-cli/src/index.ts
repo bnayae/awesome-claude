@@ -6,4 +6,5 @@ export { compareVersions, computeSetup, HERD_MARKETPLACE, HERD_PLUGIN_ID, HERD_P
 export type { AvailablePlugin, InstalledPlugin, McpEntry, OwnItem, PluginDetails, PluginPartCost, ScopeName, ScopeSettings } from './types.js';
 export { disabledMcp, listOwnAgents, listOwnMcp, listOwnSkills, readScopeSettings, settingsPath } from './local.js';
 export { commandText, pluginCommand, type PluginVerb } from './plugin-commands.js';
+export { isExactRuleName } from './rule-name.js';
 export { setDeniedAgent, setDeniedSkill, setEntry, setSkillOverride } from './settings-edit.js';

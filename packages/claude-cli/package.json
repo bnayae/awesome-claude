@@ -5,7 +5,8 @@
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./rule-name": "./src/rule-name.ts"
   },
   "dependencies": {
     "@herd/model": "workspace:*"

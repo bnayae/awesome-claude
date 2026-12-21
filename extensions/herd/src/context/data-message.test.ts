@@ -1,8 +1,8 @@
 import type { PluginDetails, ScopeName, ScopeSettings } from '@herd/claude-cli';
-import { buildUnits, type Sources } from '@herd/context-model';
+import { buildUnits, type Sources, type Unit } from '@herd/context-model';
 import { parseToWebview } from '@herd/webview-context';
 import { describe, expect, test } from 'vitest';
-import { dataMessage, type DataInput } from './data-message.js';
+import { dataMessage, noteText, type DataInput } from './data-message.js';
 
 const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [] };
 const DETAILS: PluginDetails = {
@@ -62,5 +62,17 @@ describe('dataMessage', () => {
     const id = units[0]?.id ?? '';
     const message = dataMessage(input({ units, favorites: [id] }));
     expect(message.units.find((u) => u.id === id)?.favorite).toBe(true);
+  });
+});
+
+describe('noteText', () => {
+  const base: Unit = { id: 'u', kind: 'skill', name: 'n', description: '', installed: true, segments: {}, effective: null, switchable: 'plugin-only', usageKey: 'k', favorite: false };
+  test('says blocked, not off, for a unit with block', () => {
+    const blockable: Unit = { ...base, block: { project: 'unset' } };
+    expect(noteText(blockable, 'project', 'off')).toBe('Project: blocked');
+    expect(noteText(blockable, 'project', 'unset')).toBe('Project: not set');
+  });
+  test('says off for a unit without block', () => {
+    expect(noteText(base, 'user', 'off')).toBe('User: off');
   });
 });

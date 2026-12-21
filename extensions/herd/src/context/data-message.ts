@@ -1,4 +1,4 @@
-import type { ScopeName, Unit, Usage } from '@herd/context-model';
+import { SCOPE_TITLES, type ScopeName, type Target, type Unit, type Usage } from '@herd/context-model';
 import type { ToWebview } from '@herd/webview-context';
 
 export type DataMessage = Extract<ToWebview, { type: 'data' }>;
@@ -24,4 +24,13 @@ export function dataMessage(input: DataInput): DataMessage {
   const kept = input.notes.filter((n) => !n.startsWith('Usage: partial'));
   const notes = importedAt === undefined ? kept : [...kept, `Usage: partial, imported ${new Date(importedAt).toLocaleDateString()}`];
   return { type: 'data', units, usage: input.usage, repos: input.repos, repo: input.repo, notes, refreshedAt: input.refreshedAt, scopeErrors: input.scopeErrors };
+}
+
+const VALUE_WORDS: Readonly<Record<Target, string>> = { on: 'on', off: 'off', unset: 'not set' };
+/** A plugin skill is blocked, not off. */
+const BLOCK_WORDS: Readonly<Record<Target, string>> = { on: 'on', off: 'blocked', unset: 'not set' };
+
+/** The row note after a successful change, such as "Project: blocked". */
+export function noteText(unit: Unit, scope: ScopeName, target: Target): string {
+  return `${SCOPE_TITLES[scope]}: ${(unit.block === undefined ? VALUE_WORDS : BLOCK_WORDS)[target]}`;
 }

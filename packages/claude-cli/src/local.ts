@@ -1,11 +1,12 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isRecord, type JsonRecord } from '@herd/model';
+import { isExactRuleName } from './rule-name.js';
 import type { McpEntry, OwnItem, ScopeName, ScopeSettings } from './types.js';
 
 const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [] };
 const AGENT_DENY = /^Agent\((.+)\)$/;
-const SKILL_DENY = /^Skill\(([^() *]+)\)$/;
+const SKILL_DENY = /^Skill\((.+)\)$/;
 const CLAUDE_AI_CONNECTOR = 'claude.ai ';
 
 export function settingsPath(home: string, repo: string, scope: ScopeName): string {
@@ -58,7 +59,7 @@ function readOne(path: string): ScopeSettings {
     const agent = AGENT_DENY.exec(entry)?.[1];
     if (agent !== undefined) deniedAgents.push(agent);
     const skill = SKILL_DENY.exec(entry)?.[1];
-    if (skill !== undefined) deniedSkills.push(skill);
+    if (skill !== undefined && isExactRuleName(skill)) deniedSkills.push(skill);
   }
   return { enabledPlugins: pick(json['enabledPlugins'], isBool), skillOverrides: pick(json['skillOverrides'], isString), deniedAgents, deniedSkills };
 }
