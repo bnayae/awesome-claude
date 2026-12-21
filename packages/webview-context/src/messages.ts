@@ -33,6 +33,8 @@ export type ToWebview =
       readonly scopeErrors: Partial<Record<ScopeName, string>>;
       /** Unit id to the scopes Undo would restore. Rows with no change are absent. */
       readonly undo: Readonly<Record<string, readonly UndoChange[]>>;
+      /** The user settings file as text to show: `~/.claude/settings.json`, or the real file when `CLAUDE_CONFIG_DIR` moves it. */
+      readonly userFile: string;
     }
   | { readonly type: 'ui'; readonly ui: CatalogUi }
   | { readonly type: 'busy'; readonly unitId: string; readonly busy: boolean }
@@ -230,14 +232,15 @@ export function parseToWebview(json: unknown): ToWebview | null {
       const refreshedAt = num(json, 'refreshedAt');
       const scopeErrors = parseScopeErrors(json['scopeErrors']);
       const undo = parseUndo(json['undo']);
-      if (scopeErrors === null || undo === null || !Array.isArray(rawUnits) || usage === undefined || repos === null || notes === null || repo === undefined || refreshedAt === undefined) return null;
+      const userFile = str(json, 'userFile');
+      if (userFile === undefined || scopeErrors === null || undo === null || !Array.isArray(rawUnits) || usage === undefined || repos === null || notes === null || repo === undefined || refreshedAt === undefined) return null;
       const units: Unit[] = [];
       for (const raw of rawUnits) {
         const unit = parseUnit(raw);
         if (unit === null) return null;
         units.push(unit);
       }
-      return { type: 'data', units, usage, repos, repo, notes, refreshedAt, scopeErrors, undo };
+      return { type: 'data', units, usage, repos, repo, notes, refreshedAt, scopeErrors, undo, userFile };
     }
     case 'ui': {
       const ui = parseUi(json['ui']);

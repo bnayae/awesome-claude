@@ -17,6 +17,8 @@ export interface OptionContext {
   readonly busy: boolean;
   /** Why this scope's settings file cannot be changed: it does not parse, or it is not writable. */
   readonly fileError?: string;
+  /** The user settings file as the host names it, when `CLAUDE_CONFIG_DIR` moves it. Default `SCOPE_FILES.user`. */
+  readonly userFile?: string;
 }
 
 /** One name per scope. The webview and the host use these, so the words stay the same everywhere. */
@@ -98,10 +100,10 @@ function whyRefused(unit: Unit, refusal: Refusal, ctx: OptionContext): string {
   }
 }
 
-function doesText(unit: Unit, scope: ScopeName, target: Target): string {
+function doesText(unit: Unit, scope: ScopeName, target: Target, ctx: OptionContext): string {
   const { name } = unit;
   const reach = SCOPE_REACH[scope];
-  const file = SCOPE_FILES[scope];
+  const file = scope === 'user' ? (ctx.userFile ?? SCOPE_FILES.user) : SCOPE_FILES[scope];
   if (unit.block !== undefined) {
     if (target === 'off') return `Claude cannot run this skill ${reach}. It stays listed and still costs context. Adds Skill(${unit.plugin ?? ''}:${name}) to permissions.deny in ${file}.`;
     if (target === 'unset') return `Removes the block from ${file}.`;
@@ -121,7 +123,7 @@ function doesText(unit: Unit, scope: ScopeName, target: Target): string {
 
 /** What an item does, and for a refused item why. Plain sentences for the tooltip and the row note. */
 export function describeOption(unit: Unit, scope: ScopeName, option: ScopeOption, ctx: OptionContext): { readonly does: string; readonly why?: string } {
-  let does = doesText(unit, scope, option.target);
+  let does = doesText(unit, scope, option.target, ctx);
   if (unit.kind !== 'agent' && unit.block === undefined && option.target !== 'unset') {
     const stronger = winner(unit, scope);
     if (stronger !== undefined) does += ` ${SCOPE_TITLES[stronger]} is set to ${segmentOf(unit, stronger) === 'on' ? 'on' : 'off'} and wins in this repository.`;

@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { basename, join } from 'node:path';
-import type { Exec, ScopeName } from '@herd/claude-cli';
+import { userPlaces, type Exec, type ScopeName, type UserPlaces } from '@herd/claude-cli';
 import { type Target, type Usage } from '@herd/context-model';
 import { parseFromWebview, type FromWebview, type ToWebview } from '@herd/webview-context';
 import * as vscode from 'vscode';
 import { addPlugin, pluginTarget, sameDialogRepo, scopeErrors, setSegment, WriteTracker } from './actions.js';
-import { dataMessage, noteText, type DataMessage } from './data-message.js';
+import { dataMessage, noteText, userFileText, type DataMessage } from './data-message.js';
 import { load } from './loader.js';
 import { chooseRepo, herdRepos } from './repos.js';
 import type { CatalogStore } from './store.js';
@@ -128,7 +128,7 @@ export class CatalogPanel implements vscode.Disposable {
     try {
       const result = await load({
         exec: this.deps.exec,
-        home: this.deps.home,
+        user: this.user(),
         repo,
         cache: store.detailsCache(),
         failedDetails: this.failedDetails,
@@ -167,7 +167,7 @@ export class CatalogPanel implements vscode.Disposable {
       );
       if (picked !== 'Import') return;
       const now = this.deps.now();
-      const counts = await importTranscripts(join(this.deps.home, '.claude', 'projects'), importSince(now));
+      const counts = await importTranscripts(join(this.user().configDir, 'projects'), importSince(now));
       this.deps.store.setUsageImport({ counts, importedAt: now });
       if (this.disposed) return;
       await this.reload(false);
@@ -184,13 +184,14 @@ export class CatalogPanel implements vscode.Disposable {
   /** `keepUndo`: pass the previous undo map for any data that is not freshly loaded (see `undoMapFor`). Favorites are read from the store on every send, so one toggled while details load is kept. */
   private sendData(result: { units: DataMessage['units']; notes: readonly string[]; refreshedAt: number }, repo: string | null, keepUndo?: DataMessage['undo']): void {
     const importedAt = this.usage?.partial === true ? this.deps.store.usageImport()?.importedAt : undefined;
-    const errors = scopeErrors(this.deps.home, repo, this.configDir());
-    this.send(dataMessage({ ...result, favorites: this.deps.store.favorites(), usage: this.usage, repos: this.repoList(repo), repo, importedAt, scopeErrors: errors, undo: undoMapFor(this.records, result.units, repo, errors, keepUndo) }));
+    const user = this.user();
+    const errors = scopeErrors(user, repo);
+    this.send(dataMessage({ ...result, favorites: this.deps.store.favorites(), usage: this.usage, repos: this.repoList(repo), repo, importedAt, scopeErrors: errors, undo: undoMapFor(this.records, result.units, repo, errors, keepUndo), userFile: userFileText(user) }));
   }
 
-  /** `CLAUDE_CONFIG_DIR` from the environment the panel was given. */
-  private configDir(): string | undefined {
-    return this.deps.env['CLAUDE_CONFIG_DIR'];
+  /** Where Claude Code keeps user files: the home folder, and `CLAUDE_CONFIG_DIR` from the environment the panel was given. */
+  private user(): UserPlaces {
+    return userPlaces(this.deps.home, this.deps.env['CLAUDE_CONFIG_DIR']);
   }
 
   private send(message: ToWebview): void {
@@ -294,7 +295,7 @@ export class CatalogPanel implements vscode.Disposable {
     }
     const repo = data.repo;
     const { result } = await this.whileBusy(unitId, async () => {
-      const written = setSegment(unit, scope, target, { exec: this.deps.exec, home: this.deps.home, repo, configDir: this.configDir() });
+      const written = setSegment(unit, scope, target, { exec: this.deps.exec, user: this.user(), repo });
       if (!(written instanceof Error)) this.records.remember(unit, scope, repo);
       this.deps.log(written instanceof Error ? `${tag} refused: ${written.message.split('\n')[0] ?? ''}` : `${tag} wrote`);
       if (!this.disposed) await this.reload(false);
@@ -343,7 +344,7 @@ export class CatalogPanel implements vscode.Disposable {
     }
     const { result } = await this.whileBusy(unitId, async () => {
       const applied = applyUndo(plan, (scope, target) => {
-        const written = setSegment(unit, scope, target, { exec: this.deps.exec, home: this.deps.home, repo, configDir: this.configDir() });
+        const written = setSegment(unit, scope, target, { exec: this.deps.exec, user: this.user(), repo });
         this.deps.log(written instanceof Error ? `${tag} ${scope} refused: ${written.message.split('\n')[0] ?? ''}` : `${tag} wrote ${scope} ${target}`);
         return written;
       });
@@ -380,7 +381,7 @@ export class CatalogPanel implements vscode.Disposable {
       void vscode.window.showErrorMessage(`${t.unit.name} is already installed.`);
       return;
     }
-    const { result } = await this.whileBusy(unitId, () => addPlugin(t.id, scope, { exec: this.deps.exec, home: this.deps.home, repo: t.repo, configDir: this.configDir() }));
+    const { result } = await this.whileBusy(unitId, () => addPlugin(t.id, scope, { exec: this.deps.exec, user: this.user(), repo: t.repo }));
     // Only an install that worked changes where the plugin lives. Forget before the reload, so it shows no Undo.
     if (!(result instanceof Error)) this.records.forget(t.unit);
     if (!this.disposed) await this.reload(false);

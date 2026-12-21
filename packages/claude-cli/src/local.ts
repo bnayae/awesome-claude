@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { isRecord, type JsonRecord } from '@herd/model';
 import { isExactRuleName } from './rule-name.js';
 import type { McpEntry, OwnItem, ScopeName, ScopeSettings } from './types.js';
@@ -9,8 +9,28 @@ const AGENT_DENY = /^Agent\((.+)\)$/;
 const SKILL_DENY = /^Skill\((.+)\)$/;
 const CLAUDE_AI_CONNECTOR = 'claude.ai ';
 
-export function settingsPath(home: string, repo: string, scope: ScopeName): string {
-  if (scope === 'user') return join(home, '.claude', 'settings.json');
+/** Where Claude Code keeps user-level files. `CLAUDE_CONFIG_DIR`, when set and not empty, moves the settings folder and `.claude.json`. */
+export interface UserPlaces {
+  /** The real home folder. Own skills and agents are read from `<home>/.claude`. */
+  readonly home: string;
+  /** The folder of `settings.json` and `projects/`. */
+  readonly configDir: string;
+  /** The `.claude.json` file. */
+  readonly claudeJson: string;
+}
+
+/**
+ * The user places for a home folder and the value of `CLAUDE_CONFIG_DIR`. An empty value counts as not set.
+ * When set, `.claude.json` moves into that folder, also when the folder is `<home>/.claude` itself.
+ */
+export function userPlaces(home: string, configDir: string | undefined): UserPlaces {
+  if (configDir === undefined || configDir === '') return { home, configDir: join(home, '.claude'), claudeJson: join(home, '.claude.json') };
+  const dir = resolve(configDir);
+  return { home, configDir: dir, claudeJson: join(dir, '.claude.json') };
+}
+
+export function settingsPath(user: UserPlaces, repo: string, scope: ScopeName): string {
+  if (scope === 'user') return join(user.configDir, 'settings.json');
   return join(repo, '.claude', scope === 'project' ? 'settings.json' : 'settings.local.json');
 }
 
@@ -65,11 +85,11 @@ function readOne(path: string): ScopeSettings {
 }
 
 /** Reads the three settings files. Never throws. No repo gives null for project and local. */
-export function readScopeSettings(home: string, repo: string | null): Record<ScopeName, ScopeSettings | null> {
+export function readScopeSettings(user: UserPlaces, repo: string | null): Record<ScopeName, ScopeSettings | null> {
   return {
-    user: readOne(settingsPath(home, '', 'user')),
-    project: repo === null ? null : readOne(settingsPath(home, repo, 'project')),
-    local: repo === null ? null : readOne(settingsPath(home, repo, 'local')),
+    user: readOne(settingsPath(user, '', 'user')),
+    project: repo === null ? null : readOne(settingsPath(user, repo, 'project')),
+    local: repo === null ? null : readOne(settingsPath(user, repo, 'local')),
   };
 }
 
@@ -131,6 +151,7 @@ function roots(home: string, repo: string | null): [OwnItem['scope'], string][] 
   return repo === null ? [['user', join(home, '.claude')]] : [['user', join(home, '.claude')], ['project', join(repo, '.claude')]];
 }
 
+/** Own skills from `<home>/.claude/skills` and `<repo>/.claude/skills`. `CLAUDE_CONFIG_DIR` does not move them. */
 export function listOwnSkills(home: string, repo: string | null): OwnItem[] {
   const out: OwnItem[] = [];
   for (const [scope, base] of roots(home, repo)) {
@@ -142,6 +163,7 @@ export function listOwnSkills(home: string, repo: string | null): OwnItem[] {
   return out;
 }
 
+/** Own agents from `<home>/.claude/agents` and `<repo>/.claude/agents`. `CLAUDE_CONFIG_DIR` does not move them. */
 export function listOwnAgents(home: string, repo: string | null): OwnItem[] {
   const out: OwnItem[] = [];
   for (const [scope, base] of roots(home, repo)) {
@@ -158,8 +180,8 @@ function serverNames(source: unknown): string[] {
   return isRecord(source) ? Object.keys(source) : [];
 }
 
-function claudeJsonProject(home: string, repo: string | null): { user: JsonRecord | undefined; project: JsonRecord | undefined } {
-  const json = readJsonObject(join(home, '.claude.json'));
+function claudeJsonProject(places: UserPlaces, repo: string | null): { user: JsonRecord | undefined; project: JsonRecord | undefined } {
+  const json = readJsonObject(places.claudeJson);
   if (json === undefined || json instanceof Error) return { user: undefined, project: undefined };
   const projects = json['projects'];
   const entry = repo !== null && isRecord(projects) && Object.hasOwn(projects, repo) ? projects[repo] : undefined;
@@ -167,16 +189,16 @@ function claudeJsonProject(home: string, repo: string | null): { user: JsonRecor
 }
 
 /** Server names turned off for this repository: own names as written, plugin servers as `plugin:<plugin>:<server>`. */
-export function disabledMcp(home: string, repo: string | null): readonly string[] {
-  const list = claudeJsonProject(home, repo).project?.['disabledMcpServers'];
+export function disabledMcp(user: UserPlaces, repo: string | null): readonly string[] {
+  const list = claudeJsonProject(user, repo).project?.['disabledMcpServers'];
   if (!Array.isArray(list)) return [];
   return list.filter(isString).filter((n) => !n.startsWith(CLAUDE_AI_CONNECTOR));
 }
 
-/** Own MCP servers: user and local from ~/.claude.json, project from <repo>/.mcp.json. */
-export function listOwnMcp(home: string, repo: string | null): McpEntry[] {
-  const { user, project } = claudeJsonProject(home, repo);
-  const off = new Set(disabledMcp(home, repo));
+/** Own MCP servers: user and local from `.claude.json` (see `UserPlaces`), project from <repo>/.mcp.json. */
+export function listOwnMcp(places: UserPlaces, repo: string | null): McpEntry[] {
+  const { user, project } = claudeJsonProject(places, repo);
+  const off = new Set(disabledMcp(places, repo));
   const out: McpEntry[] = serverNames(user?.['mcpServers']).map((name) => ({ name, scope: 'user', disabled: off.has(name) }));
   for (const name of serverNames(project?.['mcpServers'])) out.push({ name, scope: 'local', disabled: off.has(name) });
   if (repo !== null) {

@@ -20,20 +20,26 @@ const ui = { line: 'type:skill', sort: 'az', favoritesOpen: true, expanded: null
 
 describe('parseToWebview', () => {
   test('accepts a unit with block', () => {
-    const data = { type: 'data', units: [{ ...unit, block: { user: 'unset', project: 'off' } }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0, scopeErrors: {}, undo: {} };
+    const data = { type: 'data', units: [{ ...unit, block: { user: 'unset', project: 'off' } }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0, scopeErrors: {}, undo: {}, userFile: '~/.claude/settings.json' };
     expect(parseToWebview(data)).toEqual(data);
   });
 
   test('accepts data, ui and busy', () => {
-    const data = { type: 'data', units: [unit], usage: { counts: { a: 1 }, partial: false }, repos: ['/r'], repo: '/r', notes: ['n'], refreshedAt: 5, scopeErrors: { project: 'bad json' }, undo: {} };
+    const data = { type: 'data', units: [unit], usage: { counts: { a: 1 }, partial: false }, repos: ['/r'], repo: '/r', notes: ['n'], refreshedAt: 5, scopeErrors: { project: 'bad json' }, undo: {}, userFile: '~/.claude/settings.json' };
     expect(parseToWebview(data)).toEqual(data);
     const { scopeErrors: _omitted, undo: _noUndo, ...bare } = data;
     expect(parseToWebview(bare)).toEqual({ ...bare, scopeErrors: {}, undo: {} });
-    expect(parseToWebview({ type: 'data', units: [], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0 })).not.toBeNull();
+    expect(parseToWebview({ type: 'data', units: [], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0, userFile: '/x/cfg/settings.json' })).not.toBeNull();
     expect(parseToWebview({ type: 'ui', ui })).toEqual({ type: 'ui', ui });
     expect(parseToWebview({ type: 'busy', unitId: 'x', busy: true })).toEqual({ type: 'busy', unitId: 'x', busy: true });
-    const failed = { type: 'data', units: [{ ...unit, detailsError: true, hooks: ['SessionStart'] }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0, scopeErrors: {}, undo: {} };
+    const failed = { type: 'data', units: [{ ...unit, detailsError: true, hooks: ['SessionStart'] }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0, scopeErrors: {}, undo: {}, userFile: '~/.claude/settings.json' };
     expect(parseToWebview(failed)).toEqual(failed);
+  });
+  test('a data message without a string userFile is rejected', () => {
+    const data = { type: 'data', units: [], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0, scopeErrors: {}, undo: {} };
+    expect(parseToWebview(data)).toBeNull();
+    expect(parseToWebview({ ...data, userFile: 3 })).toBeNull();
+    expect(parseToWebview({ ...data, userFile: '/x/cfg/settings.json' })).toEqual({ ...data, userFile: '/x/cfg/settings.json' });
   });
   test('rejects unknown types and malformed bodies', () => {
     expect(parseToWebview({ type: 'nope' })).toBeNull();
@@ -109,7 +115,7 @@ describe('dropped message', () => {
 });
 
 describe('undo', () => {
-  const data = { type: 'data', units: [], usage: null, repos: [], repo: null, notes: [], refreshedAt: 1, scopeErrors: {} };
+  const data = { type: 'data', units: [], usage: null, repos: [], repo: null, notes: [], refreshedAt: 1, scopeErrors: {}, userFile: '~/.claude/settings.json' };
   test('a data message with undo round-trips', () => {
     const undo = { u1: [{ scope: 'project', from: 'off', to: 'unset' }, { scope: 'user', from: 'on', to: 'off', cannot: 'why' }] };
     expect(parseToWebview({ ...data, undo })).toEqual({ ...data, undo });

@@ -16,7 +16,7 @@ const managed = unit({ id: 'plugin:corp@mk', kind: 'plugin', name: 'corp', marke
 const codeReview = unit({ id: 'plugin:code-review@official', kind: 'plugin', name: 'code-review', marketplace: 'official', description: 'Reviews code', installed: false, segments: {}, effective: null });
 const UNITS = [caveman, review, own, github, managed, codeReview];
 
-const dataMsg = (over: Partial<Extract<ToWebview, { type: 'data' }>> = {}): ToWebview => ({ type: 'data', units: UNITS, usage: null, repos: ['/r/api'], repo: '/r/api', notes: [], refreshedAt: 0, scopeErrors: {}, undo: {}, ...over });
+const dataMsg = (over: Partial<Extract<ToWebview, { type: 'data' }>> = {}): ToWebview => ({ type: 'data', units: UNITS, usage: null, repos: ['/r/api'], repo: '/r/api', notes: [], refreshedAt: 0, scopeErrors: {}, undo: {}, userFile: '~/.claude/settings.json', ...over });
 
 let view: CatalogView;
 let sent: FromWebview[];
@@ -440,6 +440,33 @@ describe('catalog view', () => {
     expect(itemLabels()).toEqual(['On', 'Off', 'Not set']);
     await click('.smenu .mi[data-target="on"]');
     expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'local', target: 'on', repo: '/r/api' });
+  });
+
+  test('a user file from the host shows in the User line, the User item tooltips, the Add choice and the Undo confirm', async () => {
+    const userFile = '/x/cfg/settings.json';
+    await show(dataMsg({ units: [caveman], userFile }));
+    await click(`.row[data-id="${caveman.id}"] .tgl`);
+    expect(qa('.detail .sline .file').map((x) => x.textContent)).toEqual([userFile, '.claude/settings.json', '.claude/settings.local.json']);
+    await click('.detail [data-scope="user"]');
+    expect(tipOf('off')).toBe(`Turns caveman off everywhere. Writes ${userFile}.`);
+    expect(tipOf('unset')).toContain(`Removes the entry from ${userFile}.`);
+    await click('.detail [data-scope="project"]');
+    expect(tipOf('on')).toContain('Writes .claude/settings.json.');
+    await click('.detail [data-scope="local"]');
+    expect(tipOf('on')).toContain('Writes .claude/settings.local.json.');
+
+    await show(dataMsg({ units: [codeReview], userFile }));
+    await click('[data-chip="state:not-installed"]');
+    await click('.add');
+    expect(el('.confirm [data-add-scope="user"]').getAttribute('title')).toBe(`User (everywhere): ${userFile}`);
+    expect(text('.confirm [data-add-scope="user"] .via')).toBe(userFile);
+    expect(text('.confirm [data-add-scope="project"] .via')).toBe('.claude/settings.json');
+  });
+
+  test('the Undo confirm names the user file from the host', async () => {
+    await show(dataMsg({ units: [caveman], userFile: '/x/cfg/settings.json', undo: { [caveman.id]: [{ scope: 'user', from: 'off', to: 'on' }, { scope: 'project', from: 'off', to: 'unset' }] } }));
+    await click(`.row[data-id="${caveman.id}"] .undo`);
+    expect(qa('.confirm.undoing .change').map((c) => c.textContent.trim())).toEqual(['User: off → on (/x/cfg/settings.json)', 'Project: off → not set (.claude/settings.json)']);
   });
 
   test('the row menu and the detail menu of one scope open one at a time', async () => {

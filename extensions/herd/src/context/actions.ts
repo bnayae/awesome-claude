@@ -1,24 +1,20 @@
 import { accessSync, constants, existsSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { pluginCommand, readScopeSettings, setDeniedAgent, setDeniedSkill, setEntry, setSkillOverride, settingsPath, type Exec, type ScopeName } from '@herd/claude-cli';
+import { pluginCommand, readScopeSettings, setDeniedAgent, setDeniedSkill, setEntry, setSkillOverride, settingsPath, type Exec, type ScopeName, type UserPlaces } from '@herd/claude-cli';
 import { describeOption, scopeOptions, type Target, type Unit } from '@herd/context-model';
 
 export interface WriteDeps {
   readonly exec: Exec;
-  readonly home: string;
+  /** The real home folder and where Claude Code keeps user settings (`CLAUDE_CONFIG_DIR`). */
+  readonly user: UserPlaces;
   readonly repo: string | null;
-  /** The value of `CLAUDE_CONFIG_DIR`, read at the composition root. */
-  readonly configDir: string | undefined;
 }
 
 const SCOPES: readonly ScopeName[] = ['user', 'project', 'local'];
 const PLUGIN_PREFIX = 'plugin:';
 
-const CONFIG_DIR_REFUSAL = 'CLAUDE_CONFIG_DIR is set. Claude Code reads its user settings from that folder, and Herd cannot write there yet.';
-
 /** A scope's settings file that does not parse, or that exists and is not writable. */
-function settingsRefusal(home: string, repo: string | null, scope: ScopeName, file: string): Error | undefined {
-  const error = readScopeSettings(home, repo)[scope]?.error;
+function settingsRefusal(user: UserPlaces, repo: string | null, scope: ScopeName, file: string): Error | undefined {
+  const error = readScopeSettings(user, repo)[scope]?.error;
   if (error !== undefined) return new Error(`Cannot change ${scope} settings: ${error}`);
   if (!existsSync(file)) return undefined;
   try {
@@ -29,19 +25,11 @@ function settingsRefusal(home: string, repo: string | null, scope: ScopeName, fi
   }
 }
 
-/**
- * Why each scope in view cannot be changed: its settings file does not parse, or is not writable.
- * When `configDir` (the value of `CLAUDE_CONFIG_DIR`) names another folder than `<home>/.claude`, Claude Code does not
- * read the user file Herd writes, so User scope is refused. That reason wins over a user file error.
- */
-export function scopeErrors(home: string, repo: string | null, configDir: string | undefined): Partial<Record<ScopeName, string>> {
+/** Why each scope in view cannot be changed: its settings file does not parse, or is not writable. */
+export function scopeErrors(user: UserPlaces, repo: string | null): Partial<Record<ScopeName, string>> {
   const out: Partial<Record<ScopeName, string>> = {};
   for (const scope of repo === null ? SCOPES.filter((s) => s === 'user') : SCOPES) {
-    if (scope === 'user' && configDir !== undefined && configDir !== '' && resolve(configDir) !== resolve(home, '.claude')) {
-      out.user = CONFIG_DIR_REFUSAL;
-      continue;
-    }
-    const refused = settingsRefusal(home, repo, scope, settingsPath(home, repo ?? '', scope));
+    const refused = settingsRefusal(user, repo, scope, settingsPath(user, repo ?? '', scope));
     if (refused !== undefined) out[scope] = refused.message;
   }
   return out;
@@ -52,13 +40,13 @@ export function scopeErrors(home: string, repo: string | null, configDir: string
  * A value the item list refuses (see `scopeOptions`) is an Error with the reason. A value the scope holds already writes nothing.
  */
 export function setSegment(unit: Unit, scope: ScopeName, target: Target, deps: WriteDeps): Error | undefined {
-  const fileError = scopeErrors(deps.home, deps.repo, deps.configDir)[scope];
+  const fileError = scopeErrors(deps.user, deps.repo)[scope];
   const ctx = { hasRepo: deps.repo !== null, busy: false, ...(fileError === undefined ? {} : { fileError }) };
   const option = scopeOptions(unit, scope, ctx).find((o) => o.target === target);
   if (option === undefined) return new Error(`Unknown value: ${target}`);
   if (option.refusal !== undefined) return new Error(describeOption(unit, scope, option, ctx).why ?? `${unit.name} cannot be changed here`);
   if (option.current) return undefined;
-  const file = settingsPath(deps.home, deps.repo ?? '', scope);
+  const file = settingsPath(deps.user, deps.repo ?? '', scope);
   const root = scope === 'user' ? null : deps.repo;
   switch (unit.kind) {
     case 'plugin': {
@@ -117,7 +105,7 @@ export function pluginTarget(unit: Unit): string | Error {
 
 /** Runs `claude plugin install <id> --scope <scope>` in the scope's folder. */
 export function addPlugin(id: string, scope: ScopeName, deps: WriteDeps): Promise<Error | undefined> {
-  return pluginCommand(deps.exec, 'install', id, scope, cwdFor(scope, deps.home, deps.repo));
+  return pluginCommand(deps.exec, 'install', id, scope, cwdFor(scope, deps.user.home, deps.repo));
 }
 
 /** Refuses an Add confirm that was opened for another repository than the one shown now. */

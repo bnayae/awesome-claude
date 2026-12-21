@@ -1,8 +1,9 @@
-import type { PluginDetails, ScopeName, ScopeSettings } from '@herd/claude-cli';
+import { join } from 'node:path';
+import { userPlaces, type PluginDetails, type ScopeName, type ScopeSettings } from '@herd/claude-cli';
 import { buildUnits, type Sources, type Unit } from '@herd/context-model';
 import { parseToWebview } from '@herd/webview-context';
 import { describe, expect, test } from 'vitest';
-import { dataMessage, noteText, type DataInput } from './data-message.js';
+import { dataMessage, noteText, userFileText, type DataInput } from './data-message.js';
 
 const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [] };
 const DETAILS: PluginDetails = {
@@ -30,10 +31,28 @@ const sources: Sources = {
 };
 
 function input(over: Partial<DataInput> = {}): DataInput {
-  return { units: buildUnits(sources, 'per-entry'), notes: [], refreshedAt: 1, favorites: [], usage: null, repos: ['/r/api'], repo: '/r/api', importedAt: undefined, scopeErrors: {}, undo: {}, ...over };
+  return { units: buildUnits(sources, 'per-entry'), notes: [], refreshedAt: 1, favorites: [], usage: null, repos: ['/r/api'], repo: '/r/api', importedAt: undefined, scopeErrors: {}, undo: {}, userFile: '~/.claude/settings.json', ...over };
 }
 
+describe('userFileText', () => {
+  const home = join('/', 'h', 'me');
+  test('is ~/.claude/settings.json with no CLAUDE_CONFIG_DIR', () => {
+    expect(userFileText(userPlaces(home, undefined))).toBe('~/.claude/settings.json');
+    expect(userFileText(userPlaces(home, ''))).toBe('~/.claude/settings.json');
+    expect(userFileText(userPlaces(home, join(home, '.claude')))).toBe('~/.claude/settings.json');
+  });
+  test('is the real path, with a leading home folder shortened to ~', () => {
+    expect(userFileText(userPlaces(home, join(home, 'cfg')))).toBe(`~${join('/', 'cfg', 'settings.json')}`);
+    expect(userFileText(userPlaces(home, join('/', 'x', 'cfg')))).toBe(join('/', 'x', 'cfg', 'settings.json'));
+    expect(userFileText(userPlaces(home, `${home}-other`))).toBe(join(`${home}-other`, 'settings.json'));
+  });
+});
+
 describe('dataMessage', () => {
+  test('the user file passes through', () => {
+    expect(dataMessage(input({ userFile: '/x/cfg/settings.json' })).userFile).toBe('/x/cfg/settings.json');
+  });
+
   test('the webview accepts what the host sends', () => {
     const cases: DataInput[] = [
       input({ usage: null }),

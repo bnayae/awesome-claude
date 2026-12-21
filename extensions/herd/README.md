@@ -149,7 +149,7 @@ The Output channel **Herd Context** logs each pick: the unit, the scope, the val
 ### Known limits
 
 - MCP on/off is read-only.
-- When `CLAUDE_CONFIG_DIR` points to another folder, User scope is read-only. Claude Code reads its user settings from that folder, and Herd cannot write there yet.
+- With `CLAUDE_CONFIG_DIR` set, Herd uses that folder for user settings, `.claude.json` and transcripts. Own skills and agents are still read from `~/.claude`.
 - Plugin agents and MCP servers switch only with their plugin.
 - Not-installed plugins are listed at plugin level only, matched on name and description.
 - Cost shows only for installed plugins.

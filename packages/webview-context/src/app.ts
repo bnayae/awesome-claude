@@ -144,6 +144,8 @@ export class CatalogView extends LitElement {
   /** The row whose Undo confirm is open. */
   private undoing: string | null = null;
   private scopeErrors: Partial<Record<ScopeName, string>> = {};
+  /** The user settings file text from the host. */
+  private userFile = SCOPE_FILES.user;
   private lineTimer: number | undefined;
   private rowLimit = ROW_PAGE;
 
@@ -198,6 +200,7 @@ export class CatalogView extends LitElement {
         this.repo = message.repo;
         this.notes = message.notes;
         this.scopeErrors = message.scopeErrors;
+        this.userFile = message.userFile;
         this.refreshedAt = message.refreshedAt;
         break;
       case 'ui': {
@@ -485,7 +488,7 @@ export class CatalogView extends LitElement {
   private renderUndoConfirm(u: Unit): TemplateResult {
     const changes = this.undoMap[u.id] ?? [];
     const words = u.block === undefined ? VALUE_WORD : BLOCK_WORD;
-    const line = (c: UndoChange): string => `${SCOPE_TITLES[c.scope]}: ${words[c.from]} → ${words[c.to]} (${SCOPE_FILES[c.scope]})${c.cannot === undefined ? '' : `. Cannot restore: ${c.cannot}`}`;
+    const line = (c: UndoChange): string => `${SCOPE_TITLES[c.scope]}: ${words[c.from]} → ${words[c.to]} (${this.fileOf(c.scope)})${c.cannot === undefined ? '' : `. Cannot restore: ${c.cannot}`}`;
     return html`<div class="confirm undoing">
       <div>This undoes every change to <b>${u.name}</b> since the panel opened, not only the last one.</div>
       ${changes.map((c) => html`<div class="change">${line(c)}</div>`)}
@@ -530,7 +533,12 @@ export class CatalogView extends LitElement {
 
   private optionContext(u: Unit, s: ScopeName): OptionContext {
     const fileError = this.scopeErrors[s];
-    return { hasRepo: this.repo !== null, busy: this.busy.has(u.id), ...(fileError === undefined ? {} : { fileError }) };
+    return { hasRepo: this.repo !== null, busy: this.busy.has(u.id), userFile: this.userFile, ...(fileError === undefined ? {} : { fileError }) };
+  }
+
+  /** The settings file of a scope as shown: the user file comes from the host. */
+  private fileOf(s: ScopeName): string {
+    return s === 'user' ? this.userFile : SCOPE_FILES[s];
   }
 
   /** One scope button with its menu. The button never disables: the menu always opens and says why an item is refused. */
@@ -620,10 +628,10 @@ export class CatalogView extends LitElement {
     const command = commandLine('install', pluginIdOf(u), pending.scope);
     return html`<div class="confirm">
       <div>Install <b>${u.name}</b> at which scope?</div>
-      <div class="choices">${SCOPES.map((s) => html`<button class=${s === pending.scope ? 'sel' : ''} data-add-scope=${s} ?disabled=${this.repo === null && s !== 'user'} title="${ADD_CHOICE[s]}: ${SCOPE_FILES[s]}" @click=${() => {
+      <div class="choices">${SCOPES.map((s) => html`<button class=${s === pending.scope ? 'sel' : ''} data-add-scope=${s} ?disabled=${this.repo === null && s !== 'user'} title="${ADD_CHOICE[s]}: ${this.fileOf(s)}" @click=${() => {
         this.pending = { unitId: u.id, scope: s };
         this.requestUpdate();
-      }}>${ADD_CHOICE[s]} <span class="via">${SCOPE_FILES[s]}</span></button>`)}</div>
+      }}>${ADD_CHOICE[s]} <span class="via">${this.fileOf(s)}</span></button>`)}</div>
       <div class="cmd">${command}</div>
       <div class="via">Repository: ${repoName(pending.scope, this.repo)}</div>
       <div class="acts">
@@ -650,7 +658,7 @@ export class CatalogView extends LitElement {
       ${u.detailsError === true ? html`<div class="via">Parts unavailable: details failed</div>` : nothing}
       ${scopes.length > 0
         ? html`<h5>Scopes · ${this.repo ?? 'no repository'}</h5>
-            ${scopes.map((s) => html`<div class="sline">${this.renderScope(u, s, 'detail')}<span class="file">${SCOPE_FILES[s]}</span></div>`)}`
+            ${scopes.map((s) => html`<div class="sline">${this.renderScope(u, s, 'detail')}<span class="file">${this.fileOf(s)}</span></div>`)}`
         : nothing}
       ${u.block !== undefined ? html`<div class="via">${this.renderPluginLink(u)}</div>` : nothing}
       ${parts.length + hooks.length > 0

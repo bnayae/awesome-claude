@@ -67,6 +67,13 @@ describe('describeOption', () => {
     expect(describeOption(a, 'user', off, ctx).does).toBe('Turns rev off everywhere. Adds Agent(rev) to permissions.deny in ~/.claude/settings.json.');
     expect(describeOption(a, 'user', unset, ctx).does).toBe('Removes Agent(rev) from permissions.deny in ~/.claude/settings.json. This is the current value.');
   });
+  it('names the user file the context gives, and keeps the Project and Local files', () => {
+    const a = agent({ name: 'rev' });
+    const c: OptionContext = { ...ctx, userFile: '/x/cfg/settings.json' };
+    expect(describeOption(a, 'user', scopeOptions(a, 'user', c)[1], c).does).toBe('Turns rev off everywhere. Adds Agent(rev) to permissions.deny in /x/cfg/settings.json.');
+    expect(describeOption(a, 'project', scopeOptions(a, 'project', c)[1], c).does).toContain('permissions.deny in .claude/settings.json.');
+    expect(describeOption(a, 'local', scopeOptions(a, 'local', c)[1], c).does).toContain('permissions.deny in .claude/settings.local.json.');
+  });
   it('gives the why text for each refusal', () => {
     const why = (u: Unit, c: OptionContext = ctx): string | undefined => describeOption(u, 'user', scopeOptions(u, 'user', c)[0], c).why;
     expect(why(plugin(), { ...ctx, busy: true })).toBe('Saving.');

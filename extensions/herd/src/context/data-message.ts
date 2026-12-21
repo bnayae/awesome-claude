@@ -1,4 +1,6 @@
-import { SCOPE_TITLES, type ScopeName, type Target, type Unit, type Usage } from '@herd/context-model';
+import { join, sep } from 'node:path';
+import type { UserPlaces } from '@herd/claude-cli';
+import { SCOPE_FILES, SCOPE_TITLES, type ScopeName, type Target, type Unit, type Usage } from '@herd/context-model';
 import type { ToWebview, UndoChange } from '@herd/webview-context';
 
 export type DataMessage = Extract<ToWebview, { type: 'data' }>;
@@ -17,6 +19,15 @@ export interface DataInput {
   readonly scopeErrors: Partial<Record<ScopeName, string>>;
   /** Unit id to the scopes Undo would restore. */
   readonly undo: Readonly<Record<string, readonly UndoChange[]>>;
+  /** The user settings file as the webview shows it. See `userFileText`. */
+  readonly userFile: string;
+}
+
+/** The user settings file for display: `~/.claude/settings.json` by default, else the real path with a leading home folder shown as `~`. */
+export function userFileText(user: UserPlaces): string {
+  if (user.configDir === join(user.home, '.claude')) return SCOPE_FILES.user;
+  const file = join(user.configDir, 'settings.json');
+  return file.startsWith(user.home + sep) ? `~${file.slice(user.home.length)}` : file;
 }
 
 /** The data message for the webview: favorites applied, and the partial-usage note replaced by one with the import date. */
@@ -25,7 +36,7 @@ export function dataMessage(input: DataInput): DataMessage {
   const units = input.units.map((u) => (u.favorite === favorites.includes(u.id) ? u : { ...u, favorite: favorites.includes(u.id) }));
   const kept = input.notes.filter((n) => !n.startsWith('Usage: partial'));
   const notes = importedAt === undefined ? kept : [...kept, `Usage: partial, imported ${new Date(importedAt).toLocaleDateString()}`];
-  return { type: 'data', units, usage: input.usage, repos: input.repos, repo: input.repo, notes, refreshedAt: input.refreshedAt, scopeErrors: input.scopeErrors, undo: input.undo };
+  return { type: 'data', units, usage: input.usage, repos: input.repos, repo: input.repo, notes, refreshedAt: input.refreshedAt, scopeErrors: input.scopeErrors, undo: input.undo, userFile: input.userFile };
 }
 
 const VALUE_WORDS: Readonly<Record<Target, string>> = { on: 'on', off: 'off', unset: 'not set' };
