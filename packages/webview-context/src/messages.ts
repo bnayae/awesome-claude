@@ -70,6 +70,17 @@ function parseSegments(value: unknown): Partial<Record<ScopeName, Seg>> | null {
   return out;
 }
 
+function parseBlock(value: unknown): Partial<Record<ScopeName, 'off' | 'unset'>> | null {
+  if (!isRecord(value)) return null;
+  const out: Partial<Record<ScopeName, 'off' | 'unset'>> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    const scope = pick(SCOPES, key);
+    if (scope === undefined || (raw !== 'off' && raw !== 'unset')) return null;
+    out[scope] = raw;
+  }
+  return out;
+}
+
 function parseUnit(value: unknown): Unit | null {
   if (!isRecord(value)) return null;
   const id = str(value, 'id');
@@ -88,6 +99,8 @@ function parseUnit(value: unknown): Unit | null {
   const plugin = str(value, 'plugin');
   const marketplace = str(value, 'marketplace');
   const readOnlyReason = str(value, 'readOnlyReason');
+  const block = value['block'] === undefined ? undefined : parseBlock(value['block']);
+  if (block === null) return null;
   const cost = num(value, 'cost');
   const detailsError = bool(value, 'detailsError');
   const hooks = value['hooks'] === undefined ? undefined : strings(value['hooks']);
@@ -108,6 +121,7 @@ function parseUnit(value: unknown): Unit | null {
     ...(plugin === undefined ? {} : { plugin }),
     ...(marketplace === undefined ? {} : { marketplace }),
     ...(readOnlyReason === undefined ? {} : { readOnlyReason }),
+    ...(block === undefined ? {} : { block }),
     ...(cost === undefined ? {} : { cost }),
     ...(detailsError === undefined ? {} : { detailsError }),
     ...(hooks === undefined ? {} : { hooks }),

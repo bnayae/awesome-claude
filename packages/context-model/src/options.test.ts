@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeOption, scopeOptions, winner, type OptionContext } from './options.js';
+import { describeOption, scopeOptions, UNVERIFIED_BLOCK_SCOPES, winner, type OptionContext } from './options.js';
 import type { Unit } from './unit.js';
 
 const ctx: OptionContext = { hasRepo: true, busy: false };
@@ -90,5 +90,37 @@ describe('winner', () => {
     expect(winner(plugin({ segments: { user: 'on', project: 'off', local: 'unset' } }), 'user')).toBe('project');
     expect(winner(plugin({ segments: { user: 'on', project: 'unset', local: 'unset' } }), 'user')).toBeUndefined();
     expect(winner(plugin({ segments: { user: 'on', project: 'locked', local: 'unset' } }), 'user')).toBeUndefined();
+  });
+});
+
+describe('a plugin skill with block', () => {
+  const part = (block: NonNullable<Unit['block']>): Unit => unitOf({ id: 'skill:mp@m/wizard', kind: 'skill', name: 'wizard', plugin: 'mp', marketplace: 'm', switchable: 'plugin-only', block });
+  const items = (u: Unit, scope: 'user' | 'project' | 'local', c: OptionContext = ctx): (string | boolean | undefined)[][] => scopeOptions(u, scope, c).map((o) => [o.target, o.current, o.refusal]);
+
+  it('reads the value from block, refuses On, and ignores plugin-only', () => {
+    expect(items(part({ user: 'unset', project: 'off' }), 'project')).toEqual([['on', false, 'skill-on'], ['off', true, undefined], ['unset', false, undefined]]);
+    expect(items(part({ user: 'unset', project: 'off' }), 'local')).toEqual([['on', false, 'skill-on'], ['off', false, undefined], ['unset', true, undefined]]);
+  });
+  it('still refuses with no repository, a busy row and a file error', () => {
+    const u = part({ user: 'unset' });
+    expect(refusals(u, 'project', { hasRepo: false, busy: false })).toEqual(['no-repo', 'no-repo', 'no-repo']);
+    expect(refusals(u, 'project', { hasRepo: true, busy: true })).toEqual(['saving', 'saving', 'saving']);
+    expect(refusals(u, 'project', { hasRepo: true, busy: false, fileError: 'bad' })).toEqual(['file-error', 'file-error', 'file-error']);
+  });
+  it('describes Off with the block wording and the rule', () => {
+    const u = part({ user: 'unset', project: 'off' });
+    const [on, off, unset] = scopeOptions(u, 'project', ctx);
+    expect(describeOption(u, 'project', off, ctx).does).toContain('It stays listed and still costs context.');
+    expect(describeOption(u, 'project', off, ctx).does).toContain('Skill(mp:wizard)');
+    expect(describeOption(u, 'project', unset, ctx).does).toBe('Removes the block from .claude/settings.json.');
+    expect(describeOption(u, 'project', on, ctx)).toEqual({ does: 'Would force wizard on for this repository, for everyone.', why: 'A plugin skill turns on with its plugin. Here it can only be blocked.' });
+  });
+  it('refuses Blocked in a scope that is not verified, with the reason', () => {
+    expect(UNVERIFIED_BLOCK_SCOPES).toEqual(['user']);
+    const u = part({ user: 'unset', project: 'unset' });
+    expect(refusals(u, 'user')).toEqual(['skill-on', 'not-verified', undefined]);
+    const off = scopeOptions(u, 'user', ctx)[1];
+    expect(describeOption(u, 'user', off, ctx).why).toBe('Herd has not verified that a block works at this scope.');
+    expect(refusals(u, 'project')).toEqual(['skill-on', undefined, undefined]);
   });
 });

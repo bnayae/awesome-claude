@@ -171,9 +171,8 @@ export function setSkillOverride(file: string, name: string, value: 'on' | 'off'
   });
 }
 
-/** Adds or removes `Agent(<name>)` in `permissions.deny`. Keeps the other entries and the other `permissions` keys. */
-export function setDeniedAgent(file: string, name: string, denied: boolean, root: string | null): Error | undefined {
-  const entry = `Agent(${name})`;
+/** Adds or removes one exact rule in `permissions.deny`. Keeps the other entries and the other `permissions` keys. */
+function setDenyRule(file: string, entry: string, denied: boolean, root: string | null): Error | undefined {
   return edit(file, root, (json) => {
     const permissions = own(json, 'permissions');
     if (permissions !== undefined && !isRecord(permissions)) return new Error('permissions is not an object');
@@ -184,4 +183,14 @@ export function setDeniedAgent(file: string, name: string, denied: boolean, root
     const next = denied ? [...list, entry] : list.filter((e) => e !== entry);
     return withKey(json, 'permissions', withKey(permissions ?? {}, 'deny', next));
   });
+}
+
+/** Adds or removes `Agent(<name>)` in `permissions.deny`. */
+export function setDeniedAgent(file: string, name: string, denied: boolean, root: string | null): Error | undefined {
+  return setDenyRule(file, `Agent(${name})`, denied, root);
+}
+
+/** Adds or removes `Skill(<name>)` in `permissions.deny`. `name` is `<plugin>:<skill>` for a plugin skill. */
+export function setDeniedSkill(file: string, name: string, denied: boolean, root: string | null): Error | undefined {
+  return setDenyRule(file, `Skill(${name})`, denied, root);
 }

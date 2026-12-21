@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import { isRecord, type JsonRecord } from '@herd/model';
 import type { McpEntry, OwnItem, ScopeName, ScopeSettings } from './types.js';
 
-const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [] };
+const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [] };
 const AGENT_DENY = /^Agent\((.+)\)$/;
+const SKILL_DENY = /^Skill\(([^() *]+)\)$/;
 const CLAUDE_AI_CONNECTOR = 'claude.ai ';
 
 export function settingsPath(home: string, repo: string, scope: ScopeName): string {
@@ -51,11 +52,15 @@ function readOne(path: string): ScopeSettings {
   const permissions = json['permissions'];
   const deny = isRecord(permissions) && Array.isArray(permissions['deny']) ? permissions['deny'] : [];
   const deniedAgents: string[] = [];
+  const deniedSkills: string[] = [];
   for (const entry of deny) {
-    const name = typeof entry === 'string' ? AGENT_DENY.exec(entry)?.[1] : undefined;
-    if (name !== undefined) deniedAgents.push(name);
+    if (typeof entry !== 'string') continue;
+    const agent = AGENT_DENY.exec(entry)?.[1];
+    if (agent !== undefined) deniedAgents.push(agent);
+    const skill = SKILL_DENY.exec(entry)?.[1];
+    if (skill !== undefined) deniedSkills.push(skill);
   }
-  return { enabledPlugins: pick(json['enabledPlugins'], isBool), skillOverrides: pick(json['skillOverrides'], isString), deniedAgents };
+  return { enabledPlugins: pick(json['enabledPlugins'], isBool), skillOverrides: pick(json['skillOverrides'], isString), deniedAgents, deniedSkills };
 }
 
 /** Reads the three settings files. Never throws. No repo gives null for project and local. */

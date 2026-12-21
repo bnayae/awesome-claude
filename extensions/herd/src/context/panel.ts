@@ -38,6 +38,8 @@ function workspaceFolders(): string[] {
 }
 
 const VALUE_WORDS: Readonly<Record<Target, string>> = { on: 'on', off: 'off', unset: 'not set' };
+/** A plugin skill is blocked, not off. */
+const BLOCK_WORDS: Readonly<Record<Target, string>> = { on: 'on', off: 'blocked', unset: 'not set' };
 
 /** The catalog in an editor tab. One per window; the second open reveals the first. */
 export class CatalogPanel implements vscode.Disposable {
@@ -289,7 +291,7 @@ export class CatalogPanel implements vscode.Disposable {
       this.note(unitId, 'error', result.message);
       return;
     }
-    this.note(unitId, 'ok', `${SCOPE_TITLES[scope]}: ${VALUE_WORDS[target]}`);
+    this.note(unitId, 'ok', `${SCOPE_TITLES[scope]}: ${(unit.block === undefined ? VALUE_WORDS : BLOCK_WORDS)[target]}`);
   }
 
   /** The unit and its plugin id, when Add may change it now. Shows the refusal otherwise. */

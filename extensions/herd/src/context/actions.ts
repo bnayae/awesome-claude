@@ -1,5 +1,5 @@
 import { accessSync, constants, existsSync } from 'node:fs';
-import { pluginCommand, readScopeSettings, setDeniedAgent, setEntry, setSkillOverride, settingsPath, type Exec, type ScopeName } from '@herd/claude-cli';
+import { pluginCommand, readScopeSettings, setDeniedAgent, setDeniedSkill, setEntry, setSkillOverride, settingsPath, type Exec, type ScopeName } from '@herd/claude-cli';
 import { describeOption, scopeOptions, type Target, type Unit } from '@herd/context-model';
 
 export interface WriteDeps {
@@ -53,6 +53,7 @@ export function setSegment(unit: Unit, scope: ScopeName, target: Target, deps: W
       return setEntry(file, ['enabledPlugins', unit.id.slice(PLUGIN_PREFIX.length)], target === 'unset' ? undefined : target === 'on', root);
     }
     case 'skill':
+      if (unit.block !== undefined) return setDeniedSkill(file, `${unit.plugin ?? ''}:${unit.name}`, target === 'off', root);
       return setSkillOverride(file, unit.name, target === 'unset' ? undefined : target, root);
     case 'agent':
       return setDeniedAgent(file, unit.name, target === 'off', root);

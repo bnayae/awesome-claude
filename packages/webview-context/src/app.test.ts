@@ -521,6 +521,48 @@ describe('catalog view', () => {
     expect((row?.querySelector('.only')?.textContent ?? '').trim()).toBe('only with its plugin: caveman');
   });
 
+  test('a plugin skill row has block controls with the spec wording', async () => {
+    const part = unit({ id: 'skill:caveman@mk/caveman-review', kind: 'skill', name: 'caveman-review', plugin: 'caveman', marketplace: 'mk', switchable: 'plugin-only', block: { user: 'unset', project: 'off', local: 'unset' } });
+    await show(dataMsg({ units: [caveman, part] }));
+    const row = `.row[data-id="${part.id}"]`;
+    expect(qa(`${row} .st button`).map((b) => b.textContent.trim())).toEqual(['U ▾', 'P ⊘ ▾', 'L ▾']);
+    expect(text(`${row} .tag-blocked`)).toBe('blocked');
+    expect(q(`${row} .only`)).toBeNull();
+    expect(text(`${row} .plink`)).toBe('with its plugin: caveman');
+    await click(`${row} [data-scope="local"]`);
+    expect(qa('.smenu .mi .lb').map((x) => x.textContent.trim())).toEqual(['On', 'Blocked', 'Not set']);
+    expect(el('.smenu .mi[data-target="on"]').getAttribute('aria-disabled')).toBe('true');
+    await click('.smenu .mi[data-target="off"]');
+    expect(sent).toContainEqual({ type: 'set', unitId: part.id, scope: 'local', target: 'off' });
+  });
+
+  test('a plugin skill shows the scope lines when expanded, and the link jumps to its plugin', async () => {
+    const part = unit({ id: 'skill:caveman@mk/caveman-review', kind: 'skill', name: 'caveman-review', plugin: 'caveman', marketplace: 'mk', switchable: 'plugin-only', block: { user: 'unset', project: 'off', local: 'unset' } });
+    await show(dataMsg({ units: [caveman, part] }), { type: 'ui', ui: { line: '', sort: null, favoritesOpen: true, expanded: part.id } });
+    const detail = `.row[data-id="${part.id}"] .detail`;
+    expect(qa(`${detail} .sline button`).map((b) => b.textContent.trim())).toEqual(['User ▾', 'Project ⊘ ▾', 'Local ▾']);
+    await click(`${detail} .plink`);
+    expect(lastUi()?.ui.expanded).toBe('plugin:caveman@mk');
+  });
+
+  test('no blocked tag when no scope holds the rule or the plugin is off', async () => {
+    const free = unit({ id: 'skill:caveman@mk/a', kind: 'skill', name: 'a', plugin: 'caveman', marketplace: 'mk', switchable: 'plugin-only', block: { user: 'unset', project: 'unset' } });
+    const held = unit({ id: 'skill:caveman@mk/b', kind: 'skill', name: 'b', plugin: 'caveman', marketplace: 'mk', switchable: 'plugin-only', block: { project: 'off' } });
+    await show(dataMsg({ units: [caveman, free, held] }));
+    expect(qa('.tag-blocked')).toHaveLength(1);
+    const off = unit({ ...caveman, segments: { user: 'off' }, effective: false });
+    await show(dataMsg({ units: [off, free, held] }));
+    expect(qa('.tag-blocked')).toHaveLength(0);
+  });
+
+  test('a plugin agent row keeps "only with its plugin" and has no scope buttons', async () => {
+    const agent = unit({ id: 'agent:caveman@mk/helper', kind: 'agent', name: 'helper', plugin: 'caveman', marketplace: 'mk', switchable: 'plugin-only' });
+    await show(dataMsg({ units: [caveman, agent] }));
+    const row = `.row[data-id="${agent.id}"]`;
+    expect(q(`${row} [data-scope]`)).toBeNull();
+    expect(text(`${row} .only`)).toBe('only with its plugin: caveman');
+  });
+
   test('+ Add posts add only after the confirm shows the command', async () => {
     await show(dataMsg({ units: [codeReview] }));
     await click('[data-chip="state:not-installed"]');

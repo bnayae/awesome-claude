@@ -30,13 +30,20 @@ describe('readScopeSettings', () => {
     put(join(repo, '.claude/settings.json'), JSON.stringify({ skillOverrides: { pr: 'off', x: 3 } }));
     put(join(repo, '.claude/settings.local.json'), JSON.stringify({ enabledPlugins: { 'a@m': false, 'b@m': 'yes' }, permissions: { deny: ['Agent(reviewer)', 'Bash(rm)', 7] } }));
     const s = readScopeSettings(home, repo);
-    expect(s.user).toEqual({ enabledPlugins: { 'a@m': true }, skillOverrides: {}, deniedAgents: [] });
-    expect(s.project).toEqual({ enabledPlugins: {}, skillOverrides: { pr: 'off' }, deniedAgents: [] });
-    expect(s.local).toEqual({ enabledPlugins: { 'a@m': false }, skillOverrides: {}, deniedAgents: ['reviewer'] });
+    expect(s.user).toEqual({ enabledPlugins: { 'a@m': true }, skillOverrides: {}, deniedAgents: [], deniedSkills: [] });
+    expect(s.project).toEqual({ enabledPlugins: {}, skillOverrides: { pr: 'off' }, deniedAgents: [], deniedSkills: [] });
+    expect(s.local).toEqual({ enabledPlugins: { 'a@m': false }, skillOverrides: {}, deniedAgents: ['reviewer'], deniedSkills: [] });
+  });
+
+  it('reads only exact Skill deny rules into deniedSkills', () => {
+    put(join(repo, '.claude/settings.json'), JSON.stringify({ permissions: { deny: ['Skill(mp:wizard)', 'Skill(wizard *)', 'Skill(a)b)', 'Agent(x)'] } }));
+    const s = readScopeSettings(home, repo);
+    expect(s.project?.deniedSkills).toEqual(['mp:wizard']);
+    expect(s.project?.deniedAgents).toEqual(['x']);
   });
 
   it('gives empty settings for a missing file', () => {
-    expect(readScopeSettings(home, repo).user).toEqual({ enabledPlugins: {}, skillOverrides: {}, deniedAgents: [] });
+    expect(readScopeSettings(home, repo).user).toEqual({ enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [] });
   });
 
   it('bad JSON gives error and keeps other scopes', () => {

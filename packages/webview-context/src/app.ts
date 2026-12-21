@@ -12,6 +12,10 @@ const SEG_ICON: Readonly<Record<Seg, string>> = { on: '✓', off: '✕', unset: 
 const SEG_WORD: Readonly<Record<Seg, string>> = { on: 'on', off: 'off', unset: 'not set', locked: 'locked' };
 const ITEM_LABEL: Readonly<Record<Target, string>> = { on: 'On', off: 'Off', unset: 'Not set' };
 const ITEM_ICON: Readonly<Record<Target, string>> = { on: '✓', off: '✕', unset: '' };
+/** A plugin skill is blocked, not off. */
+const BLOCK_LABEL: Readonly<Record<Target, string>> = { on: 'On', off: 'Blocked', unset: 'Not set' };
+const BLOCK_ICON: Readonly<Record<Target, string>> = { on: '✓', off: '⊘', unset: '' };
+const BLOCK_TIP = 'Claude cannot run this skill. It stays listed and still costs context.';
 const ADD_CHOICE: Readonly<Record<ScopeName, string>> = { user: 'User (everywhere)', project: 'This repository, for everyone', local: 'This repository, just for me' };
 const NEEDS_USAGE = 'needs Herd or an import';
 const ROW_PAGE = 200;
@@ -421,7 +425,7 @@ export class CatalogView extends LitElement {
           e.preventDefault();
           this.setUi({ expanded: expanded ? null : u.id });
         }}>
-          <span class="name">${u.name}</span>
+          <span class="name">${u.name}</span>${this.renderBlockedTag(u)}
           <span class="via">${viaOf(u)}</span>
           <span class="sp"></span>
           <span class="metric">${row.metric}</span>
@@ -449,16 +453,35 @@ export class CatalogView extends LitElement {
         this.requestUpdate();
       })}>+ Add</button>`;
     }
-    if (u.switchable === 'plugin-only') {
+    if (u.switchable === 'plugin-only' && u.block === undefined) {
       return html`<span class="only" title="Turn it off with its plugin" @click=${stop(() => { this.showPlugin(u); })}><span class="sw locked ${u.effective === true ? 'on' : ''}"></span><span>only with its plugin: ${u.plugin ?? ''}</span></span>`;
     }
-    return html`<span class="st">${this.scopesOf(u).map((s) => this.renderScope(u, s, 'row'))}</span>`;
+    const scopes = html`<span class="st">${this.scopesOf(u).map((s) => this.renderScope(u, s, 'row'))}</span>`;
+    return u.block === undefined ? scopes : html`${this.renderPluginLink(u)}${scopes}`;
+  }
+
+  /** The small link of a plugin skill that jumps to its plugin row. */
+  private renderPluginLink(u: Unit): TemplateResult {
+    return html`<a class="plink" role="button" tabindex="0" title="The skill turns on and off with its plugin. Click to show the plugin." @click=${stop(() => { this.showPlugin(u); })} @keydown=${(e: KeyboardEvent) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      this.showPlugin(u);
+    }}>with its plugin: ${u.plugin ?? ''}</a>`;
+  }
+
+  /** The "blocked" tag after a plugin skill's name: some scope holds the rule and the plugin is not off. */
+  private renderBlockedTag(u: Unit): TemplateResult | typeof nothing {
+    if (u.block === undefined || !Object.values(u.block).includes('off')) return nothing;
+    const parent = this.units.find((p) => p.kind === 'plugin' && p.name === u.plugin && p.marketplace === u.marketplace);
+    if (parent?.effective === false) return nothing;
+    return html`<span class="tag-blocked" title=${BLOCK_TIP}>blocked</span>`;
   }
 
   /** The scopes a row shows: the ones it has. With no repository the host sends no P or L, so they show for kinds that can have them. */
   private scopesOf(u: Unit): ScopeName[] {
     const noRepoScopes = this.repo === null && u.kind !== 'mcp';
-    return SCOPES.filter((s) => u.segments[s] !== undefined || (noRepoScopes && s !== 'user'));
+    const inView = u.block ?? u.segments;
+    return SCOPES.filter((s) => inView[s] !== undefined || (noRepoScopes && s !== 'user'));
   }
 
   private optionContext(u: Unit, s: ScopeName): OptionContext {
@@ -468,13 +491,14 @@ export class CatalogView extends LitElement {
 
   /** One scope button with its menu. The button never disables: the menu always opens and says why an item is refused. */
   private renderScope(u: Unit, s: ScopeName, where: OpenMenu['where']): TemplateResult {
-    const seg = u.segments[s] ?? 'unset';
+    const seg: Seg = (u.block ?? u.segments)[s] ?? 'unset';
+    const blocked = u.block !== undefined && seg === 'off';
     const ctx = this.optionContext(u, s);
     const options = scopeOptions(u, s, ctx);
     const open = this.menu?.unitId === u.id && this.menu.scope === s && this.menu.where === where;
     const label = where === 'detail' ? SCOPE_TITLES[s] : LETTER[s];
-    const text = [label, SEG_ICON[seg], '▾'].filter((part) => part !== '').join(' ');
-    const title = `${SCOPE_TITLES[s]}: ${SEG_WORD[seg]}. Applies ${SCOPE_REACH[s]}. Click to change.`;
+    const text = [label, blocked ? BLOCK_ICON.off : SEG_ICON[seg], '▾'].filter((part) => part !== '').join(' ');
+    const title = `${SCOPE_TITLES[s]}: ${blocked ? 'blocked' : SEG_WORD[seg]}. Applies ${SCOPE_REACH[s]}. Click to change.`;
     const refused = options.every((o) => o.refusal !== undefined);
     return html`<span class="seg"><button class=${refused ? `${seg} dis` : seg} data-scope=${s} data-where=${ifDefined(where === 'detail' ? 'detail' : undefined)} aria-haspopup="menu" aria-expanded=${open ? 'true' : 'false'} title=${title} aria-label=${title} @click=${stop(() => {
       if (open) this.closeMenu(false);
@@ -486,8 +510,9 @@ export class CatalogView extends LitElement {
     return html`<div class="smenu" role="menu" @click=${stop(() => undefined)}>${options.map((option) => {
       const { does, why } = describeOption(u, s, option, ctx);
       const tip = why === undefined ? does : `${does} Not available: ${why}`;
-      const label = ITEM_LABEL[option.target];
-      return html`<div class="mi" role="menuitemradio" data-target=${option.target} aria-checked=${option.current ? 'true' : 'false'} aria-disabled=${option.refusal === undefined ? 'false' : 'true'} tabindex="0" aria-label=${`${label}. ${tip}`} @click=${stop(() => { this.pick(u, s, option); })} @keydown=${(e: KeyboardEvent) => { this.onItemKey(e, () => { this.pick(u, s, option); }); }}><span class="ic">${ITEM_ICON[option.target]}</span><span class="lb">${label}</span>${option.current ? html`<span class="tag">current</span>` : nothing}<span class="info" tabindex="0" data-tip=${tip} @click=${stop(() => undefined)}>ⓘ</span></div>`;
+      const label = (u.block === undefined ? ITEM_LABEL : BLOCK_LABEL)[option.target];
+      const icon = (u.block === undefined ? ITEM_ICON : BLOCK_ICON)[option.target];
+      return html`<div class="mi" role="menuitemradio" data-target=${option.target} aria-checked=${option.current ? 'true' : 'false'} aria-disabled=${option.refusal === undefined ? 'false' : 'true'} tabindex="0" aria-label=${`${label}. ${tip}`} @click=${stop(() => { this.pick(u, s, option); })} @keydown=${(e: KeyboardEvent) => { this.onItemKey(e, () => { this.pick(u, s, option); }); }}><span class="ic">${icon}</span><span class="lb">${label}</span>${option.current ? html`<span class="tag">current</span>` : nothing}<span class="info" tabindex="0" data-tip=${tip} @click=${stop(() => undefined)}>ⓘ</span></div>`;
     })}</div>`;
   }
 
@@ -574,7 +599,7 @@ export class CatalogView extends LitElement {
   private renderDetail(u: Unit): TemplateResult {
     const parts = u.kind === 'plugin' && u.installed ? this.units.filter((p) => p.plugin === u.name && p.marketplace === u.marketplace) : [];
     const hooks = u.kind === 'plugin' && u.installed ? (u.hooks ?? []) : [];
-    const scopes = u.installed && u.switchable !== 'plugin-only' ? this.scopesOf(u) : [];
+    const scopes = u.installed && (u.switchable !== 'plugin-only' || u.block !== undefined) ? this.scopesOf(u) : [];
     return html`<div class="detail">
       <div class="desc">${u.description === '' ? 'No description.' : u.description}</div>
       ${u.kind === 'plugin' && !u.installed ? html`<div class="via">Parts are listed after install.</div>` : nothing}
@@ -583,6 +608,7 @@ export class CatalogView extends LitElement {
         ? html`<h5>Scopes · ${this.repo ?? 'no repository'}</h5>
             ${scopes.map((s) => html`<div class="sline">${this.renderScope(u, s, 'detail')}<span class="file">${SCOPE_FILES[s]}</span></div>`)}`
         : nothing}
+      ${u.block !== undefined ? html`<div class="via">${this.renderPluginLink(u)}</div>` : nothing}
       ${parts.length + hooks.length > 0
         ? html`<h5>Parts</h5><ul class="parts">${parts.map((p) => html`<li><span class="kind k-${p.kind}">${p.kind}</span> <span class="name">${p.name}</span> <span class="pc">${p.cost === undefined ? '—' : formatTokens(p.cost)}</span></li>`)}${hooks.map((h) => html`<li><span class="kind k-hook">hook</span> <span class="name">${h}</span></li>`)}</ul>`
         : nothing}

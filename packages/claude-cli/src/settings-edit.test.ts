@@ -2,7 +2,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { setDeniedAgent, setEntry, setSkillOverride, tmpPathFor, writeFileAtomic } from './settings-edit.js';
+import { setDeniedAgent, setDeniedSkill, setEntry, setSkillOverride, tmpPathFor, writeFileAtomic } from './settings-edit.js';
 
 let root = '';
 let file = '';
@@ -109,6 +109,16 @@ describe('setDeniedAgent', () => {
     put('{"permissions":{"deny":"x"}}');
     expect(setDeniedAgent(file, 'reviewer', true, null)).toBeInstanceOf(Error);
     expect(readFileSync(file, 'utf8')).toBe('{"permissions":{"deny":"x"}}');
+  });
+});
+
+describe('setDeniedSkill', () => {
+  it('setDeniedSkill adds and removes one exact rule and keeps the others', () => {
+    put(JSON.stringify({ permissions: { deny: ['Bash(rm *)', 'Skill(wizard *)', 'Agent(reviewer)'], allow: ['Read'] } }));
+    expect(setDeniedSkill(file, 'mp:wizard', true, null)).toBeUndefined();
+    expect(json()).toEqual({ permissions: { deny: ['Bash(rm *)', 'Skill(wizard *)', 'Agent(reviewer)', 'Skill(mp:wizard)'], allow: ['Read'] } });
+    expect(setDeniedSkill(file, 'mp:wizard', false, null)).toBeUndefined();
+    expect(json()).toEqual({ permissions: { deny: ['Bash(rm *)', 'Skill(wizard *)', 'Agent(reviewer)'], allow: ['Read'] } });
   });
 });
 

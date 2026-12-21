@@ -16,6 +16,11 @@ export interface Unit {
   readonly effective: boolean | null;
   readonly switchable: 'yes' | 'plugin-only' | 'read-only';
   readonly readOnlyReason?: string;
+  /**
+   * Set only on a skill part of a plugin: one key per scope whose settings are in view. `off` means the scope
+   * holds a `Skill(<plugin>:<skill>)` deny rule. It does not change `segments`, `effective` or `switchable`.
+   */
+  readonly block?: Partial<Record<ScopeName, 'off' | 'unset'>>;
   readonly cost?: number;
   /** A plugin whose `claude plugin details` failed: its cost and parts are unknown. */
   readonly detailsError?: boolean;
@@ -78,6 +83,7 @@ interface Draft {
   readonly segments: Partial<Record<ScopeName, Seg>>;
   readonly switchable: Unit['switchable'];
   readonly readOnlyReason?: string;
+  readonly block?: Partial<Record<ScopeName, 'off' | 'unset'>>;
   readonly cost?: number;
   readonly detailsError?: boolean;
   readonly hooks?: readonly string[];
@@ -103,6 +109,15 @@ function segmentsFrom(scopes: Sources['scopes'], pick: (settings: ScopeSettings)
   for (const scope of SCOPES) {
     const settings = scopes[scope];
     if (settings !== null) out[scope] = pick(settings);
+  }
+  return out;
+}
+
+function blockFrom(scopes: Sources['scopes'], rule: string): Partial<Record<ScopeName, 'off' | 'unset'>> {
+  const out: Partial<Record<ScopeName, 'off' | 'unset'>> = {};
+  for (const scope of SCOPES) {
+    const settings = scopes[scope];
+    if (settings !== null) out[scope] = settings.deniedSkills.includes(rule) ? 'off' : 'unset';
   }
   return out;
 }
@@ -196,6 +211,7 @@ function pluginUnits(sources: Sources, merge: Merge): Unit[] {
             segments: mcp ? mcpSegments : segments,
             switchable: mcp ? 'read-only' : 'plugin-only',
             ...(mcp ? { readOnlyReason: MCP_REASON } : {}),
+            ...(kind === 'skill' ? { block: blockFrom(sources.scopes, `${name}:${partName}`) } : {}),
             ...(partCostValue === undefined ? {} : { cost: partCostValue }),
             ...(mcp ? { effective: mcpEffective(effectiveState(segments, merge), mcpSegments.project) } : {}),
           },

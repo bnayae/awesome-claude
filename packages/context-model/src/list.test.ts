@@ -4,7 +4,7 @@ import { parseQuery } from './query.js';
 import type { ScopeSettings } from '@herd/claude-cli';
 import { buildUnits, type Kind, type Unit } from './unit.js';
 
-const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [] };
+const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [] };
 
 function unit(over: Partial<Unit> & { name: string }): Unit {
   const kind: Kind = over.kind ?? 'skill';

@@ -24,13 +24,25 @@ export const SCOPE_TITLES: Readonly<Record<ScopeName, string>> = { user: 'User',
 export const SCOPE_REACH: Readonly<Record<ScopeName, string>> = { user: 'everywhere', project: 'for this repository, for everyone', local: 'for this repository, just for you' };
 export const SCOPE_FILES: Readonly<Record<ScopeName, string>> = { user: '~/.claude/settings.json', project: '.claude/settings.json', local: '.claude/settings.local.json' };
 
+/**
+ * Scopes where a `Skill(<plugin>:<skill>)` deny rule has not been seen to block the skill, so Herd does not write it.
+ * User scope: the check could not sign in with a scratch config folder. Project and local scope were checked.
+ */
+export const UNVERIFIED_BLOCK_SCOPES: readonly ScopeName[] = ['user'];
+
+/** The value a scope holds. A unit with `block` reads it from the block; a scope not in view counts as unset. */
 function segmentOf(unit: Unit, scope: ScopeName): Seg {
+  if (unit.block !== undefined) return unit.block[scope] ?? 'unset';
   return unit.segments[scope] ?? 'unset';
 }
 
 /** The refusal that holds for all three items of the scope, if any. */
 function commonRefusal(unit: Unit, scope: ScopeName, ctx: OptionContext): Refusal | undefined {
   if (ctx.busy) return 'saving';
+  if (unit.block !== undefined) {
+    if (scope !== 'user' && !ctx.hasRepo) return 'no-repo';
+    return ctx.fileError === undefined ? undefined : 'file-error';
+  }
   if (unit.switchable === 'read-only') return 'read-only';
   if (unit.switchable === 'plugin-only') return 'plugin-only';
   if (!unit.installed) return 'not-installed';
@@ -40,12 +52,22 @@ function commonRefusal(unit: Unit, scope: ScopeName, ctx: OptionContext): Refusa
   return undefined;
 }
 
+/** The refusal of one item when the whole scope is open. */
+function itemRefusal(unit: Unit, scope: ScopeName, target: Target): Refusal | undefined {
+  if (unit.block !== undefined) {
+    if (target === 'on') return 'skill-on';
+    if (target === 'off' && UNVERIFIED_BLOCK_SCOPES.includes(scope)) return 'not-verified';
+    return undefined;
+  }
+  return target === 'on' && unit.kind === 'agent' ? 'agent-on' : undefined;
+}
+
 /** The three items of one scope, always in the order on, off, unset. */
 export function scopeOptions(unit: Unit, scope: ScopeName, ctx: OptionContext): readonly [ScopeOption, ScopeOption, ScopeOption] {
   const common = commonRefusal(unit, scope, ctx);
   const seg = segmentOf(unit, scope);
   const make = (target: Target): ScopeOption => {
-    const refusal = common ?? (target === 'on' && unit.kind === 'agent' ? 'agent-on' : undefined);
+    const refusal = common ?? itemRefusal(unit, scope, target);
     return { target, current: seg === target, ...(refusal === undefined ? {} : { refusal }) };
   };
   return [make('on'), make('off'), make('unset')];
@@ -79,8 +101,9 @@ function whyRefused(unit: Unit, refusal: Refusal, ctx: OptionContext): string {
     case 'agent-on':
       return 'Claude Code has no setting that forces an agent on. "Not set" removes the block.';
     case 'skill-on':
+      return 'A plugin skill turns on with its plugin. Here it can only be blocked.';
     case 'not-verified':
-      return 'This value is not available.';
+      return 'Herd has not verified that a block works at this scope.';
   }
 }
 
@@ -88,6 +111,11 @@ function doesText(unit: Unit, scope: ScopeName, target: Target): string {
   const { name } = unit;
   const reach = SCOPE_REACH[scope];
   const file = SCOPE_FILES[scope];
+  if (unit.block !== undefined) {
+    if (target === 'off') return `Claude cannot run this skill ${reach}. It stays listed and still costs context. Adds Skill(${unit.plugin ?? ''}:${name}) to permissions.deny in ${file}.`;
+    if (target === 'unset') return `Removes the block from ${file}.`;
+    return `Would force ${name} on ${reach}.`;
+  }
   if (unit.kind === 'agent') {
     if (target === 'off') return `Turns ${name} off ${reach}. Adds Agent(${name}) to permissions.deny in ${file}.`;
     if (target === 'unset') return `Removes Agent(${name}) from permissions.deny in ${file}.`;
@@ -103,7 +131,7 @@ function doesText(unit: Unit, scope: ScopeName, target: Target): string {
 /** What an item does, and for a refused item why. Plain sentences for the tooltip and the row note. */
 export function describeOption(unit: Unit, scope: ScopeName, option: ScopeOption, ctx: OptionContext): { readonly does: string; readonly why?: string } {
   let does = doesText(unit, scope, option.target);
-  if (unit.kind !== 'agent' && option.target !== 'unset') {
+  if (unit.kind !== 'agent' && unit.block === undefined && option.target !== 'unset') {
     const stronger = winner(unit, scope);
     if (stronger !== undefined) does += ` ${SCOPE_TITLES[stronger]} is set to ${segmentOf(unit, stronger) === 'on' ? 'on' : 'off'} and wins in this repository.`;
   }

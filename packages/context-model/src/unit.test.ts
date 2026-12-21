@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AvailablePlugin, InstalledPlugin, PluginDetails, ScopeName, ScopeSettings } from '@herd/claude-cli';
 import { buildUnits, effectiveState, usageKeyFor, type Seg, type Sources, type Unit } from './unit.js';
 
-const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [] };
+const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [] };
 
 function row(over: Partial<InstalledPlugin> = {}): InstalledPlugin {
   return { id: 'superpowers@claude-plugins-official', version: '1.0.0', scope: 'user', enabled: true, installedAt: '2026-01-01T00:00:00Z', lastUpdated: '2026-01-02T00:00:00Z', mcpServers: [], ...over };
@@ -108,6 +108,26 @@ describe('buildUnits', () => {
     expect(find(units, 'plugin:' + id).cost).toBe(235);
     expect(find(units, 'skill:superpowers@claude-plugins-official/writing-plans')).toMatchObject({ switchable: 'plugin-only', plugin: 'superpowers', cost: 30, usageKey: 'skill:superpowers:writing-plans', effective: true, installed: true });
     expect(find(units, 'agent:superpowers@claude-plugins-official/code-reviewer')).toMatchObject({ switchable: 'plugin-only', cost: 110, usageKey: 'agent:superpowers:code-reviewer' });
+  });
+
+  it('a plugin skill has block per scope from Skill deny rules, and nothing else changes', () => {
+    const id = 'superpowers@claude-plugins-official';
+    const plain = buildUnits(sources({ installed: [row()], details: { [id]: DETAILS }, scopes: { user: { ...EMPTY, enabledPlugins: { [id]: true } }, project: EMPTY, local: EMPTY } }), 'per-entry');
+    const blocked = buildUnits(sources({ installed: [row()], details: { [id]: DETAILS }, scopes: { user: { ...EMPTY, enabledPlugins: { [id]: true } }, project: { ...EMPTY, deniedSkills: ['superpowers:writing-plans'] }, local: EMPTY } }), 'per-entry');
+    const skillId = 'skill:superpowers@claude-plugins-official/writing-plans';
+    const { block: _none, ...before } = find(plain, skillId);
+    const { block, ...after } = find(blocked, skillId);
+    expect(block).toEqual({ user: 'unset', project: 'off', local: 'unset' });
+    expect(find(plain, skillId).block).toEqual({ user: 'unset', project: 'unset', local: 'unset' });
+    expect(after).toEqual(before);
+    expect(find(blocked, 'agent:superpowers@claude-plugins-official/code-reviewer').block).toBeUndefined();
+  });
+
+  it('block has no key for a scope with no settings in view, and an own skill has none', () => {
+    const id = 'superpowers@claude-plugins-official';
+    const units = buildUnits(sources({ installed: [row()], details: { [id]: DETAILS }, ownSkills: [{ name: 'pr', description: '', scope: 'user', path: '/p' }], scopes: { user: EMPTY, project: null, local: null } }), 'per-entry');
+    expect(find(units, 'skill:superpowers@claude-plugins-official/writing-plans').block).toEqual({ user: 'unset' });
+    expect(find(units, 'skill:own/user/pr').block).toBeUndefined();
   });
 
   it('plugin MCP servers are read-only, and follow disabledMcp for the repo', () => {

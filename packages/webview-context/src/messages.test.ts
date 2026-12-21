@@ -19,6 +19,11 @@ const unit: Unit = {
 const ui = { line: 'type:skill', sort: 'az', favoritesOpen: true, expanded: null };
 
 describe('parseToWebview', () => {
+  test('accepts a unit with block', () => {
+    const data = { type: 'data', units: [{ ...unit, block: { user: 'unset', project: 'off' } }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0, scopeErrors: {} };
+    expect(parseToWebview(data)).toEqual(data);
+  });
+
   test('accepts data, ui and busy', () => {
     const data = { type: 'data', units: [unit], usage: { counts: { a: 1 }, partial: false }, repos: ['/r'], repo: '/r', notes: ['n'], refreshedAt: 5, scopeErrors: { project: 'bad json' } };
     expect(parseToWebview(data)).toEqual(data);
@@ -42,6 +47,8 @@ describe('parseToWebview', () => {
     expect(parseToWebview({ type: 'data', units: [{ ...unit, segments: { user: 'maybe' } }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0 })).toBeNull();
     expect(parseToWebview({ type: 'data', units: [], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0, scopeErrors: { project: 3 } })).toBeNull();
     expect(parseToWebview({ type: 'data', units: [], usage: null, repos: [1], repo: null, notes: [], refreshedAt: 0 })).toBeNull();
+    expect(parseToWebview({ type: 'data', units: [{ ...unit, block: { project: 'on' } }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0 })).toBeNull();
+    expect(parseToWebview({ type: 'data', units: [{ ...unit, block: { nowhere: 'off' } }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0 })).toBeNull();
     expect(parseToWebview({ type: 'data', units: [{ ...unit, hooks: [1] }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0 })).toBeNull();
   });
 });

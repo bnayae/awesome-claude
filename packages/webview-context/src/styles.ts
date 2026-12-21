@@ -73,6 +73,9 @@ button:disabled { cursor:default; }
 .sline { display:flex; gap:10px; align-items:center; margin:3px 0; }
 .sline .seg > button { border:1px solid var(--line); border-radius:4px; padding:1px 8px; font-size:11px; }
 .sline .file { color:var(--dim); font-family:var(--mono); font-size:11px; }
+.tag-blocked { margin-left:6px; font-size:9.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--red); background:var(--redbg); border-radius:8px; padding:0 5px; white-space:nowrap; }
+.plink { color:var(--dim); font-size:10.5px; white-space:nowrap; cursor:pointer; text-decoration:underline; margin-right:8px; }
+.plink:hover, .plink:focus { color:var(--hi); }
 .only { display:inline-flex; gap:6px; align-items:center; color:var(--dim); font-size:10.5px; white-space:nowrap; }
 .sw { width:26px; height:14px; border-radius:7px; background:#444; position:relative; flex:none; display:inline-block; }
 .sw::after { content:""; position:absolute; top:2px; left:2px; width:10px; height:10px; border-radius:50%; background:#bbb; }

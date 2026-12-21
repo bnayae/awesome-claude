@@ -44,6 +44,8 @@ export interface ScopeSettings {
   readonly enabledPlugins: Readonly<Record<string, boolean>>;
   readonly skillOverrides: Readonly<Record<string, string>>;
   readonly deniedAgents: readonly string[];
+  /** Names from `Skill(<name>)` deny rules with no wildcard, such as `mattpocock-skills:wizard`. */
+  readonly deniedSkills: readonly string[];
   readonly error?: string;
 }
 

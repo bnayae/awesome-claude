@@ -95,6 +95,18 @@ describe('setSegment', () => {
     expect(read(localFile())).toEqual({ permissions: { deny: [] } });
     expect(calls).toEqual([]);
   });
+  it('blocks and unblocks a plugin skill with a Skill deny rule, and refuses On and an unverified scope', () => {
+    const part = (project: 'off' | 'unset'): Unit => unitOf({ id: 'skill:mp@m/wizard', kind: 'skill', name: 'wizard', plugin: 'mp', marketplace: 'm', switchable: 'plugin-only', block: { user: 'unset', project, local: 'unset' } });
+    expect(setSegment(part('unset'), 'project', 'off', deps())).toBeUndefined();
+    expect(read(projectFile())).toEqual({ permissions: { deny: ['Skill(mp:wizard)'] } });
+    expect(setSegment(part('off'), 'project', 'unset', deps())).toBeUndefined();
+    expect(read(projectFile())).toEqual({ permissions: { deny: [] } });
+    expect(setSegment(part('unset'), 'project', 'on', deps())?.message).toBe('A plugin skill turns on with its plugin. Here it can only be blocked.');
+    expect(setSegment(part('unset'), 'user', 'off', deps())?.message).toBe('Herd has not verified that a block works at this scope.');
+    expect(existsSync(userFile())).toBe(false);
+    expect(existsSync(join(repo, '.claude', 'skillOverrides'))).toBe(false);
+    expect(calls).toEqual([]);
+  });
   it('a value the scope holds already writes nothing', () => {
     expect(setSegment(plugin({ segments: { user: 'unset', project: 'on', local: 'unset' } }), 'project', 'on', deps())).toBeUndefined();
     expect(existsSync(projectFile())).toBe(false);
