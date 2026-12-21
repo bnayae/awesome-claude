@@ -76,4 +76,11 @@ describe('CatalogStore', () => {
     expect(store.migrateFavorites([])).toEqual(['skill:mp/wizard']);
     expect(store.favorites()).toEqual(['skill:mp/wizard']);
   });
+
+  it('matches the part name exactly, also when it holds a slash', () => {
+    const m = memento();
+    m.data.set('context.favorites', ['skill:mp/a/b']);
+    const store = new CatalogStore(m);
+    expect(store.migrateFavorites(['skill:mp@official/x/a/b', 'skill:mp@official/a/b'])).toEqual(['skill:mp@official/a/b']);
+  });
 });

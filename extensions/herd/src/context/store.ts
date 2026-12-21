@@ -102,8 +102,12 @@ export class CatalogStore {
       const [, kind, plugin, part] = old;
       if (kind === undefined || plugin === undefined || part === undefined) return id;
       const prefix = `${kind}:${plugin}@`;
-      const suffix = `/${part}`;
-      const candidates = unitIds.filter((u) => u.startsWith(prefix) && u.endsWith(suffix) && u.length >= prefix.length + suffix.length + 1);
+      const candidates = unitIds.filter((u) => {
+        if (!u.startsWith(prefix)) return false;
+        const rest = u.slice(prefix.length);
+        const slash = rest.indexOf('/');
+        return slash > 0 && rest.slice(slash + 1) === part;
+      });
       const [only] = candidates;
       return candidates.length === 1 && only !== undefined ? only : id;
     });

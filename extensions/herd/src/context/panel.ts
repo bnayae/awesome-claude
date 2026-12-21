@@ -136,6 +136,8 @@ export class CatalogPanel implements vscode.Disposable {
         forceRefresh: force,
         onProgress: publish,
       });
+      // The memento holds the new value at once, and sendData re-reads store.favorites() on every send,
+      // so this publish already shows the moved favorites.
       store.migrateFavorites(result.units.map((u) => u.id));
       publish(result);
     } catch (error) {
