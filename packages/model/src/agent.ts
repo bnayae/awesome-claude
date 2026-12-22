@@ -84,7 +84,7 @@ export interface Agent {
   readonly task?: string;
   /** The ask card Claude opened on the monitor page. Sessions only; in memory, never saved. */
   readonly ask?: Ask;
-  /** Background shell jobs, oldest first. Sessions only. */
+  /** Background shell jobs, oldest first: all running ones and the newest `MAX_PAST` (20) finished ones. Sessions only. */
   readonly shellJobs?: readonly ShellJob[];
   /** `Agent` calls with no subagent yet, oldest first. Sessions only; in memory, never saved. */
   readonly agentCalls?: readonly AgentCall[];

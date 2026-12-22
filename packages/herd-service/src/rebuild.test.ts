@@ -79,7 +79,9 @@ describe('transcript edge cases', () => {
       use(3, 'b1', 'Bash', { command: 'make a', run_in_background: true }),
       use(4, 'u', 'TaskUpdate', { taskId: '1', status: 'in_progress' }),
       result(5, 'u', { success: true }),
+      result(4, 'b1', { backgroundTaskId: 'j1' }),
       use(6, 'b2', 'Bash', { command: 'make b', run_in_background: true }),
+      result(7, 'b2', { backgroundTaskId: 'j2' }),
     ]);
     expect(r.jobs.map((job) => [job.label, job.link])).toEqual([['make a', undefined], ['make b', { taskId: '1', by: 'guess' }]]);
     expect(r.jobs.map((job) => job.state)).toEqual(['running', 'running']);
@@ -164,5 +166,43 @@ describe('transcript edge cases', () => {
       notify(9, { id: 'j1', toolUseId: 'b1', summary: 'Background command "Verify" completed (exit code 2)' }),
     ]);
     expect(r.jobs).toEqual([{ toolUseId: 'b1', jobId: 'j1', label: '[x] Verify', startedAt: at(1), endedAt: at(9), state: 'failed', exitCode: 2 }]);
+  });
+
+  const hook = (sec: number, hookName: string): string =>
+    JSON.stringify({ type: 'attachment', timestamp: ts(sec), attachment: { type: 'hook_success', hookName, hookEvent: 'SessionStart', stdout: '' } });
+
+  test('a running job with no job id (its call has no result) is stopped at its start', async () => {
+    const r = await rebuild([use(1, 'b1', 'Bash', { command: 'make a', run_in_background: true })]);
+    expect(r.jobs).toEqual([{ toolUseId: 'b1', label: 'make a', startedAt: at(1), endedAt: at(1), state: 'stopped' }]);
+  });
+
+  test('a running job an earlier Claude process started is stopped at the newest startup or resume', async () => {
+    const r = await rebuild([
+      hook(0, 'SessionStart:startup'),
+      use(1, 'b1', 'Bash', { command: 'make a', run_in_background: true }),
+      result(2, 'b1', { backgroundTaskId: 'j1' }),
+      hook(5, 'SessionStart:resume'),
+      use(6, 'b2', 'Bash', { command: 'make b', run_in_background: true }),
+      result(7, 'b2', { backgroundTaskId: 'j2' }),
+    ]);
+    expect(r.jobs.map((job) => [job.toolUseId, job.state, job.endedAt])).toEqual([['b1', 'stopped', at(5)], ['b2', 'running', undefined]]);
+  });
+
+  test('a compact is the same process: its jobs keep running', async () => {
+    const r = await rebuild([
+      hook(0, 'SessionStart:startup'),
+      use(1, 'b1', 'Bash', { command: 'make a', run_in_background: true }),
+      result(2, 'b1', { backgroundTaskId: 'j1' }),
+      hook(5, 'SessionStart:compact'),
+    ]);
+    expect(r.jobs.map((job) => job.state)).toEqual(['running']);
+  });
+
+  test('a long command label is cut to 200 characters, ending with …', async () => {
+    const command = `cat <<'EOF'\n${'word '.repeat(400)}\nEOF`;
+    const r = await rebuild([use(1, 'b1', 'Bash', { command, run_in_background: true }), result(2, 'b1', { backgroundTaskId: 'j1' })]);
+    const label = r.jobs[0]?.label ?? '';
+    expect(label.length).toBeLessThanOrEqual(200);
+    expect(label.endsWith('…')).toBe(true);
   });
 });

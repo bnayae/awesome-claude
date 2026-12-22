@@ -6,7 +6,7 @@ import { dayKey, type DayStats } from './stats.js';
 import { promptExcerpt, SUMMARY_MAX } from './prompt-excerpt.js';
 import { summarizeTool, type HookEvent, type ToolInput } from './hook-event.js';
 import { isUpkeep, toolKind, type ToolKind } from './activity.js';
-import { applyTaskChange, keepPastGroups, markTaskWork, taskCounts, type PastGroup, type SessionTask, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
+import { applyTaskChange, keepPastGroups, markTaskWork, MAX_PAST, taskCounts, type PastGroup, type SessionTask, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 import { addWaiting, markWork, minuteOf } from './timeline.js';
 
 /** Where an agent works. Resolved from its `cwd` by the caller (git lookup lives outside the model). */
@@ -111,7 +111,7 @@ function session(state: HerdState, event: HookEvent, now: number, resolve: Place
 
 function reopen(ended: Agent, now: number): Agent {
   const { endedAt: _ended, failReason: _reason, question: _question, waitingSince: _since, currentStep: _step, closedAt: _closed, ...rest } = ended;
-  return { ...rest, lastStepAt: now, turnStartedAt: now };
+  return { ...rest, lastStepAt: now, turnStartedAt: now, ...(rest.shellJobs === undefined ? {} : { shellJobs: capJobs(rest.shellJobs) }) };
 }
 
 function dropSession(state: HerdState, sessionId: string): HerdState {
@@ -160,10 +160,26 @@ function hasRunningJob(agent: Agent | undefined): boolean {
   return agent?.shellJobs?.some(isRunning) ?? false;
 }
 
+/** The longest shell job label kept. A label falls back to the command, which can be KBs (a heredoc). */
+const MAX_JOB_LABEL = 200;
+
+/** A shell job label cut to `MAX_JOB_LABEL` characters, at a word boundary, ending with `…`. A label that fits is kept whole. */
+export function capJobLabel(label: string): string {
+  return cutAtWord(label, MAX_JOB_LABEL);
+}
+
+/** All running jobs and the `MAX_PAST` finished ones that ended last, in their order. */
+function capJobs(jobs: readonly ShellJob[]): readonly ShellJob[] {
+  const finished = jobs.filter((job) => !isRunning(job));
+  if (finished.length <= MAX_PAST) return jobs;
+  const kept = new Set(finished.sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt)).slice(0, MAX_PAST));
+  return jobs.filter((job) => isRunning(job) || kept.has(job));
+}
+
 /** Running shell jobs end as `stopped` now, with no exit code. */
 function stopJobs(agent: Agent, now: number): Agent {
   if (agent.shellJobs === undefined || !hasRunningJob(agent)) return agent;
-  return { ...agent, shellJobs: agent.shellJobs.map((job): ShellJob => (isRunning(job) ? { ...job, state: 'stopped', endedAt: now } : job)) };
+  return { ...agent, shellJobs: capJobs(agent.shellJobs.map((job): ShellJob => (isRunning(job) ? { ...job, state: 'stopped', endedAt: now } : job))) };
 }
 
 function text(input: ToolInput, key: string): string {
@@ -184,8 +200,9 @@ function track(agent: Agent, toolName: string, input: ToolInput, toolUseId: stri
     const command = text(input, 'command');
     if (isHerdJob(command)) return agent;
     const description = input['description'];
-    const job: ShellJob = { toolUseId, ...labelled(typeof description === 'string' ? description : command, command, agent), startedAt: now, state: 'running' };
-    return { ...agent, shellJobs: [...(agent.shellJobs ?? []), job] };
+    const { label, link } = labelled(typeof description === 'string' ? description : command, command, agent);
+    const job: ShellJob = { toolUseId, label: capJobLabel(label), ...(link === undefined ? {} : { link }), startedAt: now, state: 'running' };
+    return { ...agent, shellJobs: capJobs([...(agent.shellJobs ?? []), job]) };
   }
   if (toolName === 'Agent') {
     const subagentType = text(input, 'subagent_type') || 'general-purpose';
@@ -196,7 +213,7 @@ function track(agent: Agent, toolName: string, input: ToolInput, toolUseId: stri
     const taskId = text(input, 'task_id');
     const jobs = agent.shellJobs;
     if (jobs === undefined || !jobs.some((job) => job.jobId === taskId && isRunning(job))) return agent;
-    return { ...agent, shellJobs: jobs.map((job): ShellJob => (job.jobId === taskId && isRunning(job) ? { ...job, state: 'stopped', endedAt: now } : job)) };
+    return { ...agent, shellJobs: capJobs(jobs.map((job): ShellJob => (job.jobId === taskId && isRunning(job) ? { ...job, state: 'stopped', endedAt: now } : job))) };
   }
   return agent;
 }
@@ -397,7 +414,7 @@ export function applyShellJobEnd(state: HerdState, sessionId: string, jobId: str
   const jobs = agent?.shellJobs;
   if (agent?.kind !== 'session' || jobs === undefined || !jobs.some((job) => job.jobId === jobId && isRunning(job))) return state;
   const ended = (job: ShellJob): ShellJob => ({ ...job, state: jobEnd.state, endedAt: now, ...(jobEnd.exitCode === undefined ? {} : { exitCode: jobEnd.exitCode }) });
-  const updated: Agent = { ...agent, shellJobs: jobs.map((job) => (job.jobId === jobId && isRunning(job) ? ended(job) : job)) };
+  const updated: Agent = { ...agent, shellJobs: capJobs(jobs.map((job) => (job.jobId === jobId && isRunning(job) ? ended(job) : job))) };
   const next = put(state, updated);
   return next.turnEnded[sessionId] && !hasRunningWork(next, sessionId) && updated.ask === undefined ? end(next, updated, now) : next;
 }
@@ -424,8 +441,8 @@ export interface Rebuilt {
 /**
  * The service lacks the session's task picture: the session is unknown (Herd started late), or it came back from
  * history with no task titles (a restart), and it has no labelled shell job, no `Agent` call and no described
- * subagent. A job reloaded from disk has an empty label, and a subagent that only its own hooks made (it ran across
- * a restart) has no description: neither counts.
+ * subagent. A job has an empty label only when its call had no description and no command (jobs saved to disk are not
+ * read back), and a subagent that only its own hooks made (it ran across a restart) has no description: neither counts.
  */
 export function pictureMissing(state: HerdState, sessionId: string): boolean {
   const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
@@ -489,12 +506,13 @@ export function applyRebuild(state: HerdState, sessionId: string, rebuilt: Rebui
     list = next;
   }
   const taskList = mergeTasks(session.taskList, list);
-  // A job reloaded from disk has an empty label: it takes the rebuilt one and keeps its own state and times.
+  // A live job with an empty label (its call had no description and no command) takes the rebuilt label and keeps its
+  // own state and times. Jobs saved to disk are not read back, so none comes from there.
   const liveJobs = (session.shellJobs ?? []).map((job): ShellJob => {
     const label = job.label === '' ? rebuilt.jobs.find((r) => r.toolUseId === job.toolUseId)?.label : undefined;
-    return label === undefined ? job : { ...job, label };
+    return label === undefined ? job : { ...job, label: capJobLabel(label) };
   });
-  const jobs = [...rebuilt.jobs.filter((job) => !liveJobs.some((j) => j.toolUseId === job.toolUseId)), ...liveJobs].sort((a, b) => a.startedAt - b.startedAt);
+  const jobs = capJobs([...rebuilt.jobs.filter((job) => !liveJobs.some((j) => j.toolUseId === job.toolUseId)), ...liveJobs].sort((a, b) => a.startedAt - b.startedAt));
   const pastGroups = session.pastGroups ?? past;
   const merged: Agent = {
     ...session,

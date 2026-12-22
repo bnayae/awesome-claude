@@ -215,7 +215,8 @@ export interface PastGroup {
   readonly total: number;
 }
 
-const MAX_PAST_GROUPS = 20;
+/** How many finished things a session keeps in memory: past task groups, and finished shell jobs. */
+export const MAX_PAST = 20;
 
 function groupCounts(list: readonly SessionTask[]): Map<string, { done: number; total: number }> {
   const groups = new Map<string, { done: number; total: number }>();
@@ -238,7 +239,7 @@ export function keepPastGroups(before: readonly SessionTask[], after: readonly S
   const left = [...groupCounts(before)].filter(([name]) => !still.has(name)).map(([name, counts]): PastGroup => ({ name, ...counts }));
   if (left.length === 0) return past;
   const names = new Set(left.map((group) => group.name));
-  return [...(past ?? []).filter((group) => !names.has(group.name)), ...left].slice(-MAX_PAST_GROUPS);
+  return [...(past ?? []).filter((group) => !names.has(group.name)), ...left].slice(-MAX_PAST);
 }
 
 export function taskCounts(list: readonly SessionTask[]): { done: number; total: number } {

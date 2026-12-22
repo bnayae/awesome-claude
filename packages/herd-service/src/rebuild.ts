@@ -1,12 +1,14 @@
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
-import { applyTaskChange, isHerdJob, isRecord, linkAgent, parseTaskItems, str, taskChange, type JsonRecord, type Rebuilt, type RebuiltSubagent, type SessionTask, type ShellJob, type TaskChange, type TaskLink } from '@herd/model';
+import { applyTaskChange, capJobLabel, isHerdJob, isRecord, linkAgent, parseTaskItems, str, taskChange, type JsonRecord, type Rebuilt, type RebuiltSubagent, type SessionTask, type ShellJob, type TaskChange, type TaskLink } from '@herd/model';
 import { parseTranscriptLine } from './transcript.js';
 
 /** A `tasks.mjs` call: the script, the session id, then the single-quoted JSON list. */
 const TASKS_CALL = /\bherd\b[^\s"']*[\\/]scripts[\\/]tasks\.mjs["']?\s+(?:"[^"]*"|'[^']*'|\S+)\s+'([^']*)'/;
 const TASK_TOOLS: ReadonlySet<string> = new Set(['TaskCreate', 'TaskUpdate', 'TodoWrite']);
+/** A `SessionStart` hook line of a new Claude process. A compact (`SessionStart:compact`) keeps the process. */
+const PROCESS_START = /^SessionStart:(?:startup|resume)$/;
 
 interface Call {
   readonly name: string;
@@ -52,6 +54,8 @@ function createBuilder(): { readonly add: (line: string) => void; readonly resul
   const calls = new Map<string, Call>();
   let tasks: SessionTask[] = [];
   let last = 0;
+  /** When the newest Claude process started, by its `SessionStart` hook line; undefined with no such line. */
+  let processStart: number | undefined;
 
   const change = (at: number, next: TaskChange): void => {
     changes.push({ at, change: next });
@@ -65,7 +69,8 @@ function createBuilder(): { readonly add: (line: string) => void; readonly resul
       const items = tasksItems(command);
       if (items !== undefined) change(at, items);
       if (input['run_in_background'] !== true || isHerdJob(command)) return;
-      jobs.push({ toolUseId: id, ...labelled(str(input, 'description') ?? command, command, tasks), startedAt: at, state: 'running' });
+      const { label, link } = labelled(str(input, 'description') ?? command, command, tasks);
+      jobs.push({ toolUseId: id, label: capJobLabel(label), ...(link === undefined ? {} : { link }), startedAt: at, state: 'running' });
     } else if (name === 'Agent') {
       const subagentType = str(input, 'subagent_type') || 'general-purpose';
       subs.push({ toolUseId: id, subagentType, ...labelled(str(input, 'description') ?? '', subagentType, tasks), startedAt: at });
@@ -152,16 +157,32 @@ function createBuilder(): { readonly add: (line: string) => void; readonly resul
       onResult(at, value, raw);
     } else if (type === 'queue-operation') {
       onQueue(at, raw);
+    } else if (type === 'attachment') {
+      const attachment = value['attachment'];
+      if (isRecord(attachment) && str(attachment, 'hookEvent') === 'SessionStart' && PROCESS_START.test(str(attachment, 'hookName') ?? '')) processStart = at;
     }
   };
 
-  const result = (): Rebuilt => ({ changes: [...changes], jobs: jobs.map((job): ShellJob => ({ ...job })), subagents: subs.map((sub): RebuiltSubagent => ({ ...sub })) });
+  /**
+   * A job the transcript still shows running, as the service takes it. One with no job id (its call has no result
+   * line) can never be matched to its end: it stops at its start. One an earlier Claude process started died with
+   * that process: it stops when the newest process started.
+   */
+  const settled = (job: Job): ShellJob => {
+    if (job.state !== 'running') return { ...job };
+    if (processStart !== undefined && job.startedAt < processStart) return { ...job, state: 'stopped', endedAt: processStart };
+    if (job.jobId === undefined) return { ...job, state: 'stopped', endedAt: job.startedAt };
+    return { ...job };
+  };
+
+  const result = (): Rebuilt => ({ changes: [...changes], jobs: jobs.map(settled), subagents: subs.map((sub): RebuiltSubagent => ({ ...sub })) });
   return { add, result };
 }
 
 /**
  * Reads a session transcript from the start, as a stream (a transcript can be tens of MB), and rebuilds its task
  * picture: task tool calls and `tasks.mjs` calls in order, background shell jobs and `Agent` calls with their ends.
+ * A job still running there is stopped when it has no job id, or when an earlier Claude process started it.
  * Each job and subagent is linked against the task list as it stood at its call. A path that is not a regular file,
  * or a read error, comes back as an Error.
  */

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
 import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt } from './herd.js';
+import type { ShellJob } from './agent.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
 
@@ -819,6 +820,56 @@ describe('task picture data', () => {
   test('an Agent call no subagent took does not carry into the next turn', () => {
     const s = run([{ event: 'SessionStart', ...b }, call('a1', 'First'), { event: 'Stop', ...b }, { event: 'UserPromptSubmit', ...b, prompt: 'again' }, call('a2', 'Second'), { event: 'SubagentStart', ...b, agentId: 'x', agentType: 'general-purpose' }]);
     expect(s.agents['s1/x']?.description).toBe('Second');
+  });
+});
+
+describe('shell job caps', () => {
+  const bg = (id: string, command: string): HookEvent => ({ event: 'PreToolUse', ...b, toolName: 'Bash', toolUseId: id, toolInput: { command, run_in_background: true } });
+  const done = (i: number): ShellJob => ({ toolUseId: `d${String(i)}`, jobId: `j${String(i)}`, label: `job ${String(i)}`, startedAt: T0 + i, endedAt: T0 + i + 1, state: 'done', exitCode: 0 });
+  const running: ShellJob = { toolUseId: 'r', jobId: 'jr', label: 'serve', startedAt: T0, state: 'running' };
+  const finished = Array.from({ length: 25 }, (_, i) => done(i));
+  const withJobs = (jobs: readonly ShellJob[]): HerdState => {
+    const s = run([{ event: 'SessionStart', ...b }]);
+    const s1 = s.agents['s1'];
+    if (s1 === undefined) throw new Error('no s1');
+    return { ...s, agents: { s1: { ...s1, shellJobs: jobs } } };
+  };
+  const ids = (jobs: readonly ShellJob[] | undefined): string[] => (jobs ?? []).map((job) => job.toolUseId);
+
+  test('a new job keeps all running jobs and the newest 20 finished ones', () => {
+    const s = ev(bg('n', 'make b'), withJobs([running, ...finished]), T0 + 100);
+    expect(ids(s.agents['s1']?.shellJobs)).toEqual(['r', ...finished.slice(5).map((job) => job.toolUseId), 'n']);
+  });
+
+  test('a job end keeps the newest 20 finished ones', () => {
+    const s = applyShellJobEnd(withJobs([running, ...finished.slice(0, 20)]), 's1', 'jr', { state: 'done', exitCode: 0 }, T0 + 100);
+    expect(ids(s.agents['s1']?.shellJobs)).toEqual(['r', ...finished.slice(1, 20).map((job) => job.toolUseId)]);
+  });
+
+  test('a session back from history keeps the newest 20 finished jobs', () => {
+    const s0 = withJobs(finished);
+    const entry = s0.agents['s1'];
+    if (entry === undefined) throw new Error('no s1');
+    const inHistory: HerdState = { ...s0, agents: {}, history: [{ ...entry, endedAt: T0 + 50 }] };
+    const s = ev({ event: 'UserPromptSubmit', ...b }, inHistory, T0 + 100);
+    expect(ids(s.agents['s1']?.shellJobs)).toEqual(finished.slice(5).map((job) => job.toolUseId));
+  });
+
+  test('a rebuild keeps all running jobs and the newest 20 finished ones', () => {
+    const s = applyRebuild(withJobs([]), 's1', { changes: [], jobs: [running, ...finished], subagents: [] }, T0 + 100);
+    expect(ids(s.agents['s1']?.shellJobs)).toEqual(['r', ...finished.slice(5).map((job) => job.toolUseId)]);
+  });
+
+  test('a long job label is cut to 200 characters, ending with …', () => {
+    const s = ev(bg('n', `cat <<'EOF'\n${'word '.repeat(400)}\nEOF`), withJobs([]), T0 + 100);
+    const label = s.agents['s1']?.shellJobs?.[0]?.label ?? '';
+    expect(label.length).toBeLessThanOrEqual(200);
+    expect(label.endsWith('…')).toBe(true);
+  });
+
+  test('a rebuild cuts a long label it fills in', () => {
+    const s = applyRebuild(withJobs([{ ...running, label: '' }]), 's1', { changes: [], jobs: [{ ...running, label: 'x'.repeat(500) }], subagents: [] }, T0 + 100);
+    expect(s.agents['s1']?.shellJobs?.[0]?.label).toHaveLength(200);
   });
 });
 
