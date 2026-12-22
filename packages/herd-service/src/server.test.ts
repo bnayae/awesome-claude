@@ -1778,20 +1778,30 @@ describe('transcript rebuild', () => {
     expect(state.history.find((h) => h.id === 's1/aag1')).toMatchObject({ kind: 'subagent', description: 'Review', link: { taskId: '1', by: 'tag' } });
   });
 
-  test('it runs at most once per session; a missing transcript logs once and changes nothing', async () => {
+  test('a missing transcript (a new session) is nothing to rebuild: no log, and it runs at most once per session', async () => {
     const logs: string[] = [];
     const info = await start({ log: (line) => logs.push(line) });
     const missing = path.join(dir, 'gone.jsonl');
-    await post(info, '/hook', hook(missing));
+    await post(info, '/hook', hook(missing, 'SessionStart'));
     await post(info, '/hook', hook(missing, 'PreToolUse'));
-    const failures = (): number => logs.filter((line) => line.includes('could not rebuild the task picture')).length;
-    await until(() => failures() > 0);
     await pause(100);
-    expect(failures()).toBe(1);
+    expect(logs.filter((line) => line.includes('could not rebuild the task picture'))).toEqual([]);
     copyFileSync(fixture, missing);
     await post(info, '/hook', hook(missing));
     await pause(100);
     const state = stateOf(await waitFor(info, 'view', hasAgent('s1')).message);
     expect(state.agents['s1']?.taskList).toBeUndefined();
+  });
+
+  test('a transcript that cannot be read logs once', async () => {
+    const logs: string[] = [];
+    const info = await start({ log: (line) => logs.push(line) });
+    // A folder is no regular file: the rebuild refuses it.
+    await post(info, '/hook', hook(dir));
+    await post(info, '/hook', hook(dir, 'PreToolUse'));
+    const failures = (): number => logs.filter((line) => line.includes('could not rebuild the task picture')).length;
+    await until(() => failures() > 0);
+    await pause(100);
+    expect(failures()).toBe(1);
   });
 });

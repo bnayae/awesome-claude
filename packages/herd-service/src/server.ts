@@ -485,8 +485,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     let size = 0;
     try {
       size = statSync(transcriptPath).size;
-    } catch {
-      // The rebuild reports the error.
+    } catch (error) {
+      // A new session's transcript may not exist yet at `SessionStart`: nothing to rebuild. The rebuild reports other errors.
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
     }
     const picture = await rebuildFromTranscript(transcriptPath);
     if (stopped !== undefined) return;
