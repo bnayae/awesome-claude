@@ -1,6 +1,32 @@
+import type { TaskLink } from './agent-link.js';
 import type { Ask } from './ask.js';
 import type { SessionTask } from './task-list.js';
 import type { Timeline } from './timeline.js';
+
+/** A background shell job (`Bash` with `run_in_background: true`) of a session. */
+export interface ShellJob {
+  /** The `tool_use_id` of the `Bash` call that started it. */
+  readonly toolUseId: string;
+  /** The background task id Claude Code gives the job; known once the transcript shows the call's result. */
+  readonly jobId?: string;
+  /** The call's description without its task tag, else the command. In memory only, never saved. */
+  readonly label: string;
+  readonly link?: TaskLink;
+  readonly startedAt: number;
+  readonly endedAt?: number;
+  readonly state: 'running' | 'done' | 'failed' | 'stopped';
+  /** Only when the job ended with one. */
+  readonly exitCode?: number;
+}
+
+/** An `Agent` tool call that no subagent has taken yet. */
+export interface AgentCall {
+  readonly toolUseId: string;
+  readonly label: string;
+  readonly link?: TaskLink;
+  readonly subagentType: string;
+  readonly at: number;
+}
 
 /** One Claude Code agent: a session or a subagent inside it. Fields follow spec section 7. */
 export interface Agent {
@@ -56,4 +82,12 @@ export interface Agent {
   readonly task?: string;
   /** The ask card Claude opened on the monitor page. Sessions only; in memory, never saved. */
   readonly ask?: Ask;
+  /** Background shell jobs, oldest first. Sessions only. */
+  readonly shellJobs?: readonly ShellJob[];
+  /** `Agent` calls with no subagent yet, oldest first. Sessions only; in memory, never saved. */
+  readonly agentCalls?: readonly AgentCall[];
+  /** The `Agent` call's description without its task tag. Subagents only; in memory, never saved. */
+  readonly description?: string;
+  /** The task the subagent works on. Subagents only. */
+  readonly link?: TaskLink;
 }

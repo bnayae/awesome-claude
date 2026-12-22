@@ -81,3 +81,17 @@ test('an old file without task facts loads', () => {
   expect(loaded?.id).toBe('old');
   expect(loaded?.taskList).toBeUndefined();
 });
+
+test('a saved session keeps its jobs without their label, and no Agent calls or subagent description', () => {
+  const job = { toolUseId: 'u1', jobId: 'j1', label: 'secret label', link: { taskId: 'T6', by: 'tag' as const }, startedAt: 1, endedAt: 2, state: 'done' as const, exitCode: 0 };
+  const call = { toolUseId: 'a1', label: 'secret call', subagentType: 'Explore', at: 1 };
+  saveHistory(home, [{ ...ended('a'), shellJobs: [job], agentCalls: [call] }, { ...ended('b'), kind: 'subagent', description: 'secret description', link: { taskId: 'T6', by: 'guess' } }]);
+  const text = readFileSync(file(), 'utf8');
+  expect(text).not.toContain('secret');
+  expect(text).not.toContain('"label"');
+  expect(text).not.toContain('"agentCalls"');
+  expect(text).not.toContain('"description"');
+  expect(text).toContain('"jobId":"j1"');
+  expect(text).toContain('"exitCode":0');
+  expect(text).toContain('"taskId":"T6"');
+});

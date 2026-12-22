@@ -1,9 +1,10 @@
-import type { Agent } from './agent.js';
+import type { Agent, AgentCall, ShellJob } from './agent.js';
+import { isHerdJob, linkAgent, type TaskLink } from './agent-link.js';
 import type { Ask } from './ask.js';
 import { isRecord } from './guards.js';
 import { dayKey, type DayStats } from './stats.js';
 import { promptExcerpt, SUMMARY_MAX } from './prompt-excerpt.js';
-import { summarizeTool, type HookEvent } from './hook-event.js';
+import { summarizeTool, type HookEvent, type ToolInput } from './hook-event.js';
 import { isUpkeep, toolKind, type ToolKind } from './activity.js';
 import { applyTaskChange, markTaskWork, taskCounts, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 import { addWaiting, markWork, minuteOf } from './timeline.js';
@@ -125,7 +126,7 @@ function dropSession(state: HerdState, sessionId: string): HerdState {
 
 /** Moves an agent to history and counts it. Ending a session also drops its subagents, uncounted. */
 function end(state: HerdState, agent: Agent, now: number, failReason?: string): HerdState {
-  const { ask: _ask, ...plain } = closeWait(agent, now);
+  const { ask: _ask, ...plain } = stopJobs(closeWait(agent, now), now);
   const done: Agent = failReason === undefined ? { ...plain, endedAt: now } : { ...plain, endedAt: now, failReason };
   const base = agent.kind === 'session' ? dropSession(state, agent.id) : state;
   return {
@@ -135,6 +136,68 @@ function end(state: HerdState, agent: Agent, now: number, failReason?: string): 
     history: [done, ...state.history.filter((h) => h.id !== agent.id)].slice(0, HISTORY_LIMIT),
     today: countEnd(state.today, now - (agent.turnStartedAt ?? agent.startedAt), failReason === undefined),
   };
+}
+
+/**
+ * Drops a live session and its subagents, uncounted. A session with a running shell job goes to history instead,
+ * its running jobs stopped, so the picture still shows them. `closedAt` marks a session that `SessionEnd` closed.
+ */
+function retire(state: HerdState, sessionId: string, now: number, closedAt?: number): HerdState {
+  const live = state.agents[sessionId];
+  const dropped = dropSession(state, sessionId);
+  if (live?.kind !== 'session' || !hasRunningJob(live)) return dropped;
+  const { ask: _ask, ...plain } = stopJobs(closeWait(live, now), now);
+  const entry: Agent = { ...plain, endedAt: now, ...(closedAt === undefined ? {} : { closedAt }) };
+  return { ...dropped, history: [entry, ...dropped.history.filter((h) => h.id !== sessionId)].slice(0, HISTORY_LIMIT) };
+}
+
+function isRunning(job: ShellJob): boolean {
+  return job.state === 'running';
+}
+
+function hasRunningJob(agent: Agent | undefined): boolean {
+  return agent?.shellJobs?.some(isRunning) ?? false;
+}
+
+/** Running shell jobs end as `stopped` now, with no exit code. */
+function stopJobs(agent: Agent, now: number): Agent {
+  if (agent.shellJobs === undefined || !hasRunningJob(agent)) return agent;
+  return { ...agent, shellJobs: agent.shellJobs.map((job): ShellJob => (isRunning(job) ? { ...job, state: 'stopped', endedAt: now } : job)) };
+}
+
+function text(input: ToolInput, key: string): string {
+  const value = input[key];
+  return typeof value === 'string' ? value : '';
+}
+
+/** Label and link for a new agent. An empty label falls back to the raw description, then to `fallback`. */
+function labelled(description: string, fallback: string, agent: Agent): { readonly label: string; readonly link?: TaskLink } {
+  const { label, link } = linkAgent(description, agent.taskList ?? []);
+  const shown = label !== '' ? label : description !== '' ? description : fallback;
+  return link === undefined ? { label: shown } : { label: shown, link };
+}
+
+/** Keeps the session's background shell jobs and `Agent` calls, and stops a job that `TaskStop` names. */
+function track(agent: Agent, toolName: string, input: ToolInput, toolUseId: string | undefined, now: number): Agent {
+  if (toolName === 'Bash' && input['run_in_background'] === true && toolUseId !== undefined) {
+    const command = text(input, 'command');
+    if (isHerdJob(command)) return agent;
+    const description = input['description'];
+    const job: ShellJob = { toolUseId, ...labelled(typeof description === 'string' ? description : command, command, agent), startedAt: now, state: 'running' };
+    return { ...agent, shellJobs: [...(agent.shellJobs ?? []), job] };
+  }
+  if (toolName === 'Agent') {
+    const subagentType = text(input, 'subagent_type') || 'general-purpose';
+    const call: AgentCall = { toolUseId: toolUseId ?? '', ...labelled(text(input, 'description'), subagentType, agent), subagentType, at: now };
+    return { ...agent, agentCalls: [...(agent.agentCalls ?? []), call] };
+  }
+  if (toolName === 'TaskStop') {
+    const taskId = text(input, 'task_id');
+    const jobs = agent.shellJobs;
+    if (jobs === undefined || !jobs.some((job) => job.jobId === taskId && isRunning(job))) return agent;
+    return { ...agent, shellJobs: jobs.map((job): ShellJob => (job.jobId === taskId && isRunning(job) ? { ...job, state: 'stopped', endedAt: now } : job)) };
+  }
+  return agent;
 }
 
 function countEnd(today: HerdState['today'], runMs: number, shipped: boolean): HerdState['today'] {
@@ -185,6 +248,11 @@ function hasRunningSubagent(state: HerdState, sessionId: string): boolean {
   return Object.values(state.agents).some((a) => a.kind === 'subagent' && a.sessionId === sessionId);
 }
 
+/** A subagent or a running shell job keeps the session's turn open. */
+export function hasRunningWork(state: HerdState, sessionId: string): boolean {
+  return hasRunningSubagent(state, sessionId) || hasRunningJob(state.agents[sessionId]);
+}
+
 function step(agent: Agent, summary: string, now: number): Agent {
   return {
     ...settleQuestion(agent, now),
@@ -201,7 +269,7 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
   if (event.event === 'SessionEnd') {
     // An idle session sits in history: mark it closed, so nothing offers it a next turn.
     const history = rolled.history.map((h) => (h.id === event.sessionId && h.closedAt === undefined ? { ...h, closedAt: now } : h));
-    return { ...dropSession({ ...rolled, history }, event.sessionId), pids: withoutKey(rolled.pids, event.sessionId) };
+    return { ...retire({ ...rolled, history }, event.sessionId, now, now), pids: withoutKey(rolled.pids, event.sessionId) };
   }
   // Events that change nothing must not create or revive a session.
   if (event.event === 'Notification' && (event.notificationType === undefined || !QUESTION_TYPES.has(event.notificationType))) return rolled;
@@ -226,7 +294,7 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       const summary = summarizeTool(event.toolName, event.toolInput);
       const kind = isUpkeep(event.toolName, event.toolInput) ? undefined : toolKind(event.toolName);
       const mark = (target: Agent, from: HerdState): Agent => (kind === undefined ? target : work(target, now, kind, subagentCount(from, event.sessionId)));
-      if (event.agentId === undefined) return put(state, mark(step(agent, summary, now), state));
+      if (event.agentId === undefined) return put(state, mark(track(step(agent, summary, now), event.toolName, event.toolInput, event.toolUseId, now), state));
       const id = subagentId(event.sessionId, event.agentId);
       const sub = state.agents[id] ?? newAgent(id, 'subagent', event.sessionId, event.agentType ?? 'agent', agent, now);
       const withSub = put(state, { ...step(sub, summary, now), ...(event.agentType === undefined ? {} : { agentType: event.agentType }) });
@@ -249,8 +317,18 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
     case 'SubagentStart': {
       if (event.agentId === undefined) return state;
       const id = subagentId(event.sessionId, event.agentId);
-      const sub = newAgent(id, 'subagent', event.sessionId, event.agentType ?? 'agent', agent, now);
-      return put(state, event.agentType === undefined ? sub : { ...sub, agentType: event.agentType });
+      const base = newAgent(id, 'subagent', event.sessionId, event.agentType ?? 'agent', agent, now);
+      const sub = event.agentType === undefined ? base : { ...base, agentType: event.agentType };
+      // The oldest `Agent` call of the same type started this subagent: it gives the description and the link.
+      const calls = agent.agentCalls ?? [];
+      const index = calls.findIndex((c) => c.subagentType === event.agentType);
+      const call = calls[index];
+      if (call === undefined) {
+        const { link } = linkAgent('', agent.taskList ?? []);
+        return put(state, link === undefined ? sub : { ...sub, link });
+      }
+      const withSession = put(state, { ...agent, agentCalls: calls.filter((_, i) => i !== index) });
+      return put(withSession, { ...sub, description: call.label, ...(call.link === undefined ? {} : { link: call.link }) });
     }
     case 'SubagentStop': {
       const sub = event.agentId === undefined ? undefined : state.agents[subagentId(event.sessionId, event.agentId)];
@@ -258,7 +336,7 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       const next = end(state, sub, now);
       const session = next.agents[event.sessionId];
       // The turn already ended and this was its last subagent: the session ends now.
-      if (session !== undefined && next.turnEnded[event.sessionId] && !hasRunningSubagent(next, event.sessionId)) return end(next, session, now);
+      if (session !== undefined && next.turnEnded[event.sessionId] && !hasRunningWork(next, event.sessionId)) return end(next, session, now);
       return next;
     }
     case 'TaskCreated': {
@@ -273,11 +351,33 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
     }
     case 'Stop':
       // An open ask also defers the end: the user still has a card to answer.
-      if (hasRunningSubagent(state, event.sessionId) || agent.ask !== undefined) return { ...state, turnEnded: { ...state.turnEnded, [event.sessionId]: true } };
+      if (hasRunningWork(state, event.sessionId) || agent.ask !== undefined) return { ...state, turnEnded: { ...state.turnEnded, [event.sessionId]: true } };
       return end(state, agent, now);
     case 'StopFailure':
       return end(state, agent, now, event.error ?? 'failed');
   }
+}
+
+/** Sets the job id on the session's shell job of a `Bash` call. Unknown session or call: the same state. */
+export function applyShellJobId(state: HerdState, sessionId: string, toolUseId: string, jobId: string): HerdState {
+  const agent = state.agents[sessionId];
+  const jobs = agent?.shellJobs;
+  if (agent?.kind !== 'session' || jobs === undefined || !jobs.some((job) => job.toolUseId === toolUseId)) return state;
+  return put(state, { ...agent, shellJobs: jobs.map((job) => (job.toolUseId === toolUseId ? { ...job, jobId } : job)) });
+}
+
+/**
+ * Ends a running shell job. A job that already ended, or an unknown session or job, gives the same state.
+ * If the turn ended and this was the last running work, the session ends now.
+ */
+export function applyShellJobEnd(state: HerdState, sessionId: string, jobId: string, jobEnd: { readonly state: 'done' | 'failed' | 'stopped'; readonly exitCode?: number }, now: number): HerdState {
+  const agent = state.agents[sessionId];
+  const jobs = agent?.shellJobs;
+  if (agent?.kind !== 'session' || jobs === undefined || !jobs.some((job) => job.jobId === jobId && isRunning(job))) return state;
+  const ended = (job: ShellJob): ShellJob => ({ ...job, state: jobEnd.state, endedAt: now, ...(jobEnd.exitCode === undefined ? {} : { exitCode: jobEnd.exitCode }) });
+  const updated: Agent = { ...agent, shellJobs: jobs.map((job) => (job.jobId === jobId && isRunning(job) ? ended(job) : job)) };
+  const next = put(state, updated);
+  return next.turnEnded[sessionId] && !hasRunningWork(next, sessionId) && updated.ask === undefined ? end(next, updated, now) : next;
 }
 
 /** Sets the monitor page on a session. Null when the session is not running here. The caller checks the URL. */
@@ -389,7 +489,7 @@ export function applyAskClose(state: HerdState, sessionId: string, askId: string
   const { ask: _ask, ...withoutAsk } = agent;
   const rest = unblockTasks(clearQuestion(withoutAsk, now), now);
   const next = put(state, rest);
-  return next.turnEnded[sessionId] && !hasRunningSubagent(next, sessionId) ? end(next, rest, now) : next;
+  return next.turnEnded[sessionId] && !hasRunningWork(next, sessionId) ? end(next, rest, now) : next;
 }
 
 /** Merges one `claude agents` poll. Hook sessions keep their data; poll-only sessions follow the poll. */
@@ -424,7 +524,7 @@ export function pruneStale(state: HerdState, now: number, alive: (pid: number) =
     // With no process to check, an open ask is the sign of life: the service closes the ask when ask.mjs drops its connection.
     const stale = pid === undefined ? agent.ask === undefined && quiet >= QUIET_WITHOUT_PROCESS_MS : quiet >= QUIET_WITH_DEAD_PROCESS_MS && !alive(pid);
     if (!stale) continue;
-    next = { ...dropSession(next, agent.id), pids: withoutKey(next.pids, agent.id) };
+    next = { ...retire(next, agent.id, now), pids: withoutKey(next.pids, agent.id) };
   }
   // Subagents whose session is gone can never get their stop event.
   const orphans = Object.values(next.agents).filter((a) => a.kind === 'subagent' && next.agents[a.sessionId] === undefined);

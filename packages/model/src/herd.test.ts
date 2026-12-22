@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
-import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, isHerdState, pruneStale, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
+import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, hasRunningWork, isHerdState, pruneStale, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
 
@@ -699,5 +699,94 @@ describe('task tools feed the task list', () => {
       expect(s.agents['s1']?.timeline?.working).toEqual([[minute, minute]]);
       expect(s.agents['s1']?.timeline?.detail).toEqual([{ minute, kinds: {}, agents: 0 }]);
     });
+  });
+});
+
+describe('task picture data', () => {
+  const bg = (id: string, description: string, command = 'make verify'): HookEvent => ({ event: 'PreToolUse', ...b, toolName: 'Bash', toolUseId: id, toolInput: { command, description, run_in_background: true } });
+  const call = (id: string, d: string, type = 'general-purpose'): HookEvent => ({ event: 'PreToolUse', ...b, toolName: 'Agent', toolUseId: id, toolInput: { description: d, subagent_type: type } });
+  const working: TaskChange = { kind: 'items', items: [{ id: 'T6', status: 'running', title: 'Final review' }] };
+  test('a background Bash becomes a running shell job; Herd jobs and foreground Bash do not', () => {
+    const s = run([{ event: 'SessionStart', ...b }, bg('u1', '[x] Verify'), bg('u2', 'Ask', 'node /p/herd/1.8.1/scripts/ask.mjs s1 {}'), { event: 'PreToolUse', ...b, toolName: 'Bash', toolUseId: 'u3', toolInput: { command: 'ls' } }]);
+    expect(s.agents['s1']?.shellJobs).toEqual([expect.objectContaining({ toolUseId: 'u1', label: '[x] Verify', state: 'running' })]);
+  });
+  test('a shell job takes its label and link from a tag; an empty label falls back to the description, then the command', () => {
+    const s = run([{ event: 'SessionStart', ...b }, { event: 'PostToolUse', ...b, toolName: 'TaskCreate', toolInput: {}, taskChange: working }, bg('u1', '[T6] Verify'), bg('u2', '[T6]'), bg('u3', '', 'make lint')]);
+    expect(s.agents['s1']?.shellJobs).toEqual([
+      expect.objectContaining({ toolUseId: 'u1', label: 'Verify', link: { taskId: 'T6', by: 'tag' }, startedAt: T0 + 2000 }),
+      expect.objectContaining({ toolUseId: 'u2', label: '[T6]', link: { taskId: 'T6', by: 'tag' } }),
+      expect.objectContaining({ toolUseId: 'u3', label: 'make lint', link: { taskId: 'T6', by: 'guess' } }),
+    ]);
+  });
+  test('Stop with a running shell job defers the end; the job end ends the session', () => {
+    let s = run([{ event: 'SessionStart', ...b }, bg('u1', 'Verify'), { event: 'Stop', ...b }]);
+    expect(s.agents['s1']).toBeDefined();
+    expect(hasRunningWork(s, 's1')).toBe(true);
+    s = applyShellJobId(s, 's1', 'u1', 'job1');
+    s = applyShellJobEnd(s, 's1', 'job1', { state: 'done', exitCode: 0 }, T0 + 9000);
+    expect(s.agents['s1']).toBeUndefined();
+    expect(s.history[0]?.shellJobs?.[0]).toMatchObject({ jobId: 'job1', state: 'done', exitCode: 0, endedAt: T0 + 9000 });
+  });
+  test('a job end on a session still in its turn keeps the session running', () => {
+    let s = run([{ event: 'SessionStart', ...b }, bg('u1', 'Verify')]);
+    s = applyShellJobEnd(applyShellJobId(s, 's1', 'u1', 'job1'), 's1', 'job1', { state: 'failed', exitCode: 2 }, T0 + 5000);
+    expect(s.agents['s1']?.shellJobs?.[0]).toMatchObject({ state: 'failed', exitCode: 2, endedAt: T0 + 5000 });
+    expect(hasRunningWork(s, 's1')).toBe(false);
+  });
+  test('a job end does not overwrite a job that already ended; unknown ids change nothing', () => {
+    let s = run([{ event: 'SessionStart', ...b }, bg('u1', 'Verify')]);
+    s = applyShellJobId(s, 's1', 'u1', 'job1');
+    s = ev({ event: 'PreToolUse', ...b, toolName: 'TaskStop', toolInput: { task_id: 'job1' } }, s, T0 + 3000);
+    const stopped = applyShellJobEnd(s, 's1', 'job1', { state: 'failed' }, T0 + 4000);
+    expect(stopped.agents['s1']?.shellJobs?.[0]).toMatchObject({ state: 'stopped', endedAt: T0 + 3000 });
+    expect(applyShellJobEnd(s, 's1', 'nope', { state: 'done', exitCode: 0 }, T0)).toBe(s);
+    expect(applyShellJobId(s, 'nope', 'u1', 'job1')).toBe(s);
+  });
+  test('two Agent calls of one type pair with two SubagentStarts in call order', () => {
+    const s = run([{ event: 'SessionStart', ...b }, call('a1', 'First'), call('a2', 'Second'), { event: 'SubagentStart', ...b, agentId: 'x', agentType: 'general-purpose' }, { event: 'SubagentStart', ...b, agentId: 'y', agentType: 'general-purpose' }]);
+    expect(s.agents['s1/x']?.description).toBe('First');
+    expect(s.agents['s1/y']?.description).toBe('Second');
+    expect(s.agents['s1']?.agentCalls).toEqual([]);
+  });
+  test('a subagent takes the link of its call; a subagent with no call is guessed from the working task', () => {
+    const s = run([{ event: 'SessionStart', ...b }, { event: 'PostToolUse', ...b, toolName: 'TaskCreate', toolInput: {}, taskChange: working }, call('a1', '[T6] Review', 'Explore'), { event: 'SubagentStart', ...b, agentId: 'x', agentType: 'Explore' }, { event: 'SubagentStart', ...b, agentId: 'y', agentType: 'Plan' }]);
+    expect(s.agents['s1/x']).toMatchObject({ description: 'Review', link: { taskId: 'T6', by: 'tag' } });
+    expect(s.agents['s1/y']?.link).toEqual({ taskId: 'T6', by: 'guess' });
+    expect(s.agents['s1/y']?.description).toBeUndefined();
+  });
+  test('TaskStop stops the job, with no exit code', () => {
+    let s = run([{ event: 'SessionStart', ...b }, bg('u1', 'Verify')]);
+    s = applyShellJobId(s, 's1', 'u1', 'job1');
+    s = ev({ event: 'PreToolUse', ...b, toolName: 'TaskStop', toolInput: { task_id: 'job1' } }, s, T0 + 7000);
+    const job = s.agents['s1']?.shellJobs?.[0];
+    expect(job).toMatchObject({ state: 'stopped', endedAt: T0 + 7000 });
+    expect(job).not.toHaveProperty('exitCode');
+  });
+  test('SessionEnd stops running jobs with no exit code and keeps the session in history', () => {
+    const s = run([{ event: 'SessionStart', ...b }, bg('u1', 'Verify'), { event: 'Stop', ...b }, { event: 'SessionEnd', ...b }]);
+    expect(s.agents['s1']).toBeUndefined();
+    const job = s.history[0]?.shellJobs?.[0];
+    expect(job).toMatchObject({ state: 'stopped', endedAt: T0 + 3000 });
+    expect(job).not.toHaveProperty('exitCode');
+    expect(s.history[0]?.closedAt).toBe(T0 + 3000);
+    expect(s.today.shipped).toBe(0);
+  });
+  test('a failed turn stops its running jobs', () => {
+    const s = run([{ event: 'SessionStart', ...b }, bg('u1', 'Verify'), { event: 'StopFailure', ...b }]);
+    expect(s.history[0]?.shellJobs?.[0]).toMatchObject({ state: 'stopped', endedAt: T0 + 2000 });
+  });
+  test('a session whose Claude process is gone stops its running jobs', () => {
+    const s = run([{ event: 'SessionStart', ...b }, bg('u1', 'Verify'), { event: 'Stop', ...b }]);
+    const pruned = pruneStale({ ...s, pids: { s1: 42 } }, T0 + 2000 + 10 * 60_000, () => false);
+    expect(pruned.agents['s1']).toBeUndefined();
+    expect(pruned.history[0]?.shellJobs?.[0]).toMatchObject({ state: 'stopped', endedAt: T0 + 2000 + 10 * 60_000 });
+  });
+  test('a subagent stop or a closed ask does not end a turn while a shell job runs', () => {
+    const s = run([{ event: 'SessionStart', ...b }, bg('u1', 'Verify'), { event: 'SubagentStart', ...b, agentId: 'x', agentType: 'Plan' }, { event: 'Stop', ...b }, { event: 'SubagentStop', ...b, agentId: 'x' }]);
+    expect(s.agents['s1']).toBeDefined();
+    const asked = applyAskOpen(s, 's1', { id: 'k1', spec: { kind: 'text', question: 'Go?' }, openedAt: T0 }, T0 + 5000);
+    expect(asked).not.toBeNull();
+    if (asked === null) return;
+    expect(applyAskClose(asked, 's1', 'k1', T0 + 6000).agents['s1']).toBeDefined();
   });
 });

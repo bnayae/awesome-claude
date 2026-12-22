@@ -1,4 +1,4 @@
-import { parseAgent, type Agent, type JsonRecord } from '@herd/model';
+import { parseAgent, type Agent, type JsonRecord, type ShellJob } from '@herd/model';
 import { loadVersioned, saveVersioned, type VersionedFile } from './versioned-file.js';
 
 export const HISTORY_VERSION = 1;
@@ -14,15 +14,20 @@ export function loadHistory(home: string, log: (line: string) => void): { histor
   return { history, writable };
 }
 
+/** A history row as saved: shell jobs keep their link, times, state and exit code, not their label. */
+type DiskAgent = Omit<Agent, 'shellJobs' | 'agentCalls' | 'description'> & { readonly shellJobs?: readonly Omit<ShellJob, 'label'>[] };
+
 /**
  * The history row needs state, name, repository, reason, and run time (spec 6.5), plus the folder and
  * session id to open it again. What a person typed or was asked (questions, steps with command text)
- * stays in memory only. Task rows keep their state, not their subject, note or blocked reason.
+ * stays in memory only. Task rows keep their state, not their subject, note or blocked reason. Agent descriptions,
+ * `Agent` calls and shell job labels (commands) stay in memory too.
  */
-function forDisk(agent: Agent): Agent {
-  const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, task: _t, ...kept } = agent;
+function forDisk(agent: Agent): DiskAgent {
+  const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, task: _t, agentCalls: _calls, description: _d, shellJobs: jobs, ...kept } = agent;
   const taskList = kept.taskList?.map(({ subject: _s, note: _n, blockedReason: _b, ...row }) => row);
-  return { ...kept, ...(taskList === undefined ? {} : { taskList }), recentSteps: [], activity: [] };
+  const shellJobs = jobs?.map(({ label: _l, ...job }) => job);
+  return { ...kept, ...(taskList === undefined ? {} : { taskList }), ...(shellJobs === undefined ? {} : { shellJobs }), recentSteps: [], activity: [] };
 }
 
 export function saveHistory(home: string, history: readonly Agent[]): void {
