@@ -804,12 +804,12 @@ describe('task picture data', () => {
     if (asked === null) return;
     expect(applyAskClose(asked, 's1', 'k1', T0 + 6000).agents['s1']).toBeDefined();
   });
-  test('a subagent stop or a closed ask does not end a turn while a shell job runs', () => {
+  test('a subagent stop does not end a turn while a shell job runs', () => {
     const s = run([{ event: 'SessionStart', ...b }, bg('u1', 'Verify'), { event: 'SubagentStart', ...b, agentId: 'x', agentType: 'Plan' }, { event: 'Stop', ...b }, { event: 'SubagentStop', ...b, agentId: 'x' }]);
     expect(s.agents['s1']).toBeDefined();
-    const asked = applyAskOpen(s, 's1', { id: 'k1', spec: { kind: 'text', question: 'Go?' }, openedAt: T0 }, T0 + 5000);
-    expect(asked).not.toBeNull();
-    if (asked === null) return;
-    expect(applyAskClose(asked, 's1', 'k1', T0 + 6000).agents['s1']).toBeDefined();
+  });
+  test('an Agent call no subagent took does not carry into the next turn', () => {
+    const s = run([{ event: 'SessionStart', ...b }, call('a1', 'First'), { event: 'Stop', ...b }, { event: 'UserPromptSubmit', ...b, prompt: 'again' }, call('a2', 'Second'), { event: 'SubagentStart', ...b, agentId: 'x', agentType: 'general-purpose' }]);
+    expect(s.agents['s1/x']?.description).toBe('Second');
   });
 });

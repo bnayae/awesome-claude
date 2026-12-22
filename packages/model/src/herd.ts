@@ -126,7 +126,8 @@ function dropSession(state: HerdState, sessionId: string): HerdState {
 
 /** Moves an agent to history and counts it. Ending a session also drops its subagents, uncounted. */
 function end(state: HerdState, agent: Agent, now: number, failReason?: string): HerdState {
-  const { ask: _ask, ...plain } = stopJobs(closeWait(agent, now), now);
+  // An `Agent` call no subagent took by now can never pair: a later turn must not inherit it.
+  const { ask: _ask, agentCalls: _calls, ...plain } = stopJobs(closeWait(agent, now), now);
   const done: Agent = failReason === undefined ? { ...plain, endedAt: now } : { ...plain, endedAt: now, failReason };
   const base = agent.kind === 'session' ? dropSession(state, agent.id) : state;
   return {
@@ -146,7 +147,7 @@ function retire(state: HerdState, sessionId: string, now: number, closedAt?: num
   const live = state.agents[sessionId];
   const dropped = dropSession(state, sessionId);
   if (live?.kind !== 'session' || !hasRunningJob(live)) return dropped;
-  const { ask: _ask, ...plain } = stopJobs(closeWait(live, now), now);
+  const { ask: _ask, agentCalls: _calls, ...plain } = stopJobs(closeWait(live, now), now);
   const entry: Agent = { ...plain, endedAt: now, ...(closedAt === undefined ? {} : { closedAt }) };
   return { ...dropped, history: [entry, ...dropped.history.filter((h) => h.id !== sessionId)].slice(0, HISTORY_LIMIT) };
 }
