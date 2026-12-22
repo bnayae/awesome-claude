@@ -642,6 +642,14 @@ describe('task tools feed the task list', () => {
       if (known === 'resend' || known === 'unknown-session') throw new Error('setup');
       expect(applyTaskItems(known, 's1', [{ id: '1', status: 'done' }, { id: '2', status: 'done' }], T0 + 1)).toBe('resend');
     });
+    test('a group whose last row leaves is kept in pastGroups', () => {
+      const first = applyTaskItems(started(), 's1', [{ id: '1', title: 'A', group: 'M5', status: 'done' }, { id: '2', title: 'B', group: 'M6' }], T0);
+      if (first === 'resend' || first === 'unknown-session') throw new Error('setup');
+      expect(first.agents['s1']?.pastGroups).toBeUndefined();
+      const next = applyTaskItems(first, 's1', [{ id: '1', status: 'deleted' }], T0 + 1);
+      if (next === 'resend' || next === 'unknown-session') throw new Error('unexpected');
+      expect(next.agents['s1']?.pastGroups).toEqual([{ name: 'M5', done: 1, total: 1 }]);
+    });
     test('a valid call sets the list and the counts', () => {
       const next = applyTaskItems(started(), 's1', [{ id: '1', title: 'A', status: 'done' }, { id: '2', title: 'B' }], T0 + 1);
       if (next === 'resend' || next === 'unknown-session') throw new Error('unexpected');

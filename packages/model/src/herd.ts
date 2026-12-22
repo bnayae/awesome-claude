@@ -6,7 +6,7 @@ import { dayKey, type DayStats } from './stats.js';
 import { promptExcerpt, SUMMARY_MAX } from './prompt-excerpt.js';
 import { summarizeTool, type HookEvent, type ToolInput } from './hook-event.js';
 import { isUpkeep, toolKind, type ToolKind } from './activity.js';
-import { applyTaskChange, markTaskWork, taskCounts, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
+import { applyTaskChange, keepPastGroups, markTaskWork, taskCounts, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 import { addWaiting, markWork, minuteOf } from './timeline.js';
 
 /** Where an agent works. Resolved from its `cwd` by the caller (git lookup lives outside the model). */
@@ -249,8 +249,10 @@ function subagentCount(state: HerdState, sessionId: string): number {
 
 /** Applies a task change to a session. Its `tasks` counts follow the list from then on. */
 function withTaskChange(agent: Agent, change: TaskChange, now: number): Agent {
-  const taskList = applyTaskChange(agent.taskList ?? [], change, now);
-  return { ...agent, taskList, tasks: taskCounts(taskList) };
+  const before = agent.taskList ?? [];
+  const taskList = applyTaskChange(before, change, now);
+  const pastGroups = keepPastGroups(before, taskList, agent.pastGroups);
+  return { ...agent, taskList, tasks: taskCounts(taskList), ...(pastGroups === undefined ? {} : { pastGroups }) };
 }
 
 /** Ends a wait that Claude moved past. An open ask still waits for the user, so its question stays (or comes back). */

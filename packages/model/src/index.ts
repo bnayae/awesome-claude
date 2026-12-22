@@ -12,8 +12,9 @@ export { addUsage, parseUsageDays, USAGE_KEEP_DAYS, usageKeyOf, type UsageDays }
 export { isMonitorUrl } from './monitor-url.js';
 export { ANSWER_MAX, parseAskAnswer, parseAskSpec, type Ask, type AskAnswer, type AskSpec } from './ask.js';
 export { parseOpenChoice, parsePageClientMessage, parsePageServerMessage, parseProfileSetting, type PageClientMessage, type PageServerMessage } from './page-protocol.js';
-export { applyTaskChange, GROUP_SEPARATOR, isFinished, markTaskWork, parseTaskItems, TASK_STATES, taskCounts, taskWaits, WAITING_TASK_STATES, type SessionTask, type StateChange, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
+export { applyTaskChange, GROUP_SEPARATOR, isFinished, keepPastGroups, markTaskWork, parseTaskItems, TASK_STATES, taskCounts, taskWaits, WAITING_TASK_STATES, type PastGroup, type SessionTask, type StateChange, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 export { isHerdJob, linkAgent, type TaskLink } from './agent-link.js';
+export { taskPicture, type PictureAgent, type PictureMilestone, type PictureTask, type TaskPicture } from './task-picture.js';
 export { addWaiting, barMinutesFor, markWork, markWorking, type MinuteDetail, type MinuteRun, type Timeline } from './timeline.js';
 export { formatTokens, kpiLine, sessionSummary, splitSubject, stateBarCells, type SessionSummary, type TaskGroup } from './summary.js';
 export { groupActivity, sessionActivity, sessionMarks, taskActivity, taskEnd, terminalBars, type ActivityLevels, type BarMarks, type TerminalBar } from './activity-chart.js';

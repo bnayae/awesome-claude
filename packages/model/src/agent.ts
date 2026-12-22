@@ -1,6 +1,6 @@
 import type { TaskLink } from './agent-link.js';
 import type { Ask } from './ask.js';
-import type { SessionTask } from './task-list.js';
+import type { PastGroup, SessionTask } from './task-list.js';
 import type { Timeline } from './timeline.js';
 
 /** A background shell job (`Bash` with `run_in_background: true`) of a session. */
@@ -55,6 +55,8 @@ export interface Agent {
   readonly tasks?: { readonly done: number; readonly total: number };
   /** Task rows for the session card. Sessions only. */
   readonly taskList?: readonly SessionTask[];
+  /** Task groups whose last row left the list, oldest first, at most 20. Sessions only. */
+  readonly pastGroups?: readonly PastGroup[];
   /** Minutes the session worked and waited, for the activity bars. Sessions only. */
   readonly timeline?: Timeline;
   /** Commits seen in the session. */
