@@ -353,7 +353,7 @@ function agentRow(a) {
   const td = el("td"); td.colSpan = 4;
   const line = el("div", "agent-line");
   const s = AGENT_STATE[a.state];
-  line.append(stateIcon("s-" + s, ICON[s], false), el("span", "sr", a.state + ", "), el("span", "kind", KIND_BADGE[a.kind]), el("span", "alabel", a.label));
+  line.append(stateIcon("s-" + s, ICON[s], false), el("span", "sr", LABEL[s] + ", "), el("span", "kind", KIND_BADGE[a.kind]), el("span", "alabel", a.label));
   if (a.guessed) line.appendChild(el("span", "guess-word", GUESSED_WORD));
   const start = toDate(a.startedAt);
   if (start) line.appendChild(el("span", "adur", duration((toDate(a.endedAt) || new Date()) - start)));

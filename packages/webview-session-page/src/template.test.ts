@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { AGENT_KIND_BADGE, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink } from '@herd/model';
+import { AGENT_KIND_BADGE, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
@@ -775,11 +775,22 @@ describe('task picture', () => {
     expect(listed.map((r) => r.querySelector('.alabel')?.textContent)).toEqual(['Job j1', 'Job j2']);
     expect(listed.map((r) => r.querySelector('.exit')?.textContent)).toEqual(['exit 2', 'exit 0']);
     expect(listed[0]?.querySelector('.st-icon')?.textContent).toBe(TASK_STATE_GLYPH.failed);
+    // Screen readers hear the token label of the agent's mapped task state.
+    expect(listed.map((r) => r.querySelector('.sr')?.textContent)).toEqual([`${TASK_STATE_LABEL.failed}, `, `${TASK_STATE_LABEL.done}, `]);
     expect(listed[0]?.querySelector('.adur')?.textContent).toBe('1m');
     button()?.focus();
     herd.receive(page({ session: { ...session, task: 'Draw again' } }));
     expect(button()?.getAttribute('aria-expanded')).toBe('true');
     expect(document.activeElement).toBe(button());
+  });
+
+  test('a stopped agent reads as the Skipped token label to screen readers, with its glyph', () => {
+    herd.receive(page({ session: agent({ taskList: m6, shellJobs: [job('j1', 'stopped', undefined, { endedAt: NOW - 1_000 })] }) }));
+    document.querySelector<HTMLElement>('tr.agent-fold button')?.click();
+    const row = document.querySelector('tr.agent');
+    expect(row?.querySelector('.sr')?.textContent).toBe(`${TASK_STATE_LABEL[PICTURE_AGENT_STATE.stopped]}, `);
+    expect(row?.querySelector('.sr')?.textContent).toBe('Skipped, ');
+    expect(row?.querySelector('.st-icon')?.textContent).toBe(TASK_STATE_GLYPH.skipped);
   });
 
   test('the task the main session works on ends with main ▶; other rows do not', () => {
