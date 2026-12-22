@@ -6,7 +6,7 @@ import { proof } from './hmac'
 const HOME = '/home/test'
 const INFO = { port: 4711, token: 't0k', answerKey: 'k3y', pid: 99 }
 const SNAPSHOT = JSON.stringify({
-  protocol: 3,
+  protocol: 4,
   setup: null,
   days: {},
   state: {
@@ -68,7 +68,7 @@ test('a service that cannot prove itself is down; no snapshot is asked for', asy
   const urls: string[] = []
   on('fs.read', () => ({ value: JSON.stringify(INFO) }))
   on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
-  on('http.fetch', (_, e) => { urls.push(e.url); return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 3, pid: 99, proof: 'forged' }) } } })
+  on('http.fetch', (_, e) => { urls.push(e.url); return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 4, pid: 99, proof: 'forged' }) } } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   const writes: Record<string, unknown> = {}
   const connection = connectionWritten(on, writes)
@@ -90,7 +90,7 @@ test('a proven service: the snapshot lands in state, and the status line leaves 
   on('http.fetch', async (_, e) => {
     if (e.url.endsWith('/snapshot')) return { value: { status: 200, ok: true, headers: {}, text: SNAPSHOT } }
     const challenge = e.init?.headers?.['x-herd-challenge'] ?? ''
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 3, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 4, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
   })
   on('ui.status', (_, e) => { statuses.push(e.text); return { value: undefined } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -164,7 +164,7 @@ test('a newer service is not compatible; a token it refuses is down; neither get
   on('http.fetch', async (_, e) => {
     urls.push(e.url)
     const challenge = e.init?.headers?.['x-herd-challenge'] ?? ''
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 4, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 5, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
   })
   const connection = connectionWritten(on, writes)
   on('session.start', (_, e) => ({ cwd: e.cwd }))

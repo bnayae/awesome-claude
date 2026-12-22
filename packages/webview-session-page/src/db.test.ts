@@ -1,7 +1,7 @@
 import type { Ask, PageClientMessage, SessionTask } from '@herd/model';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { createDb, OFFLINE_SUBTITLE, type DbError } from './db.js';
-import type { AskDoc, MetaDoc, TaskDoc } from './documents.js';
+import type { AgentDoc, AskDoc, MetaDoc, TaskDoc } from './documents.js';
 import { agent, NOW, page } from './fixtures.js';
 
 const choiceAsk: Ask = { id: 'k1', spec: { kind: 'choice', question: 'Which DB?', options: ['A', 'B'] }, openedAt: NOW };
@@ -34,6 +34,16 @@ function listen() {
 }
 
 describe('snapshots', () => {
+  test('the agents collection holds the session\'s agents; an untracked session empties it; a change reaches the listener once', () => {
+    const agents: AgentDoc[][] = [];
+    herd.db.collection('agents').orderBy('order').onSnapshot((s) => { agents.push(s.docs.map((d) => d.data())); });
+    const session = agent({ taskList: twoTasks, shellJobs: [{ toolUseId: 'tu1', jobId: 'j1', label: 'Run tests', startedAt: NOW - 1_000, state: 'running' }] });
+    herd.receive(page({ session }));
+    herd.receive(page({ session, nowMs: NOW + 1 }));
+    herd.receive(page({ session: null }));
+    expect(agents.map((docs) => docs.map((d) => d.id))).toEqual([['j1'], []]);
+  });
+
   test('receive calls the tasks listener with docs in list order', () => {
     const got = listen();
     herd.receive(page({ session: agent({ taskList: twoTasks }) }));
@@ -57,7 +67,8 @@ describe('snapshots', () => {
     const got = listen();
     expect(got.tasks).toHaveLength(1);
     expect(got.asks).toEqual([{ open: true, question: 'Which DB?', options: [{ label: 'A' }, { label: 'B' }], reply: false }]);
-    expect(got.metas).toEqual([{ title: 'Fix login', subtitle: 'api · main · Running' }]);
+    // Task 1 runs: the main session works on it.
+    expect(got.metas).toEqual([{ title: 'Fix login', subtitle: 'api · main · Running', main: ['1'] }]);
   });
 
   test('no listener is called before the first message', () => {

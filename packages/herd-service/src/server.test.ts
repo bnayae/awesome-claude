@@ -125,7 +125,7 @@ describe('herd service', () => {
   test('health answers protocol, pid and version', async () => {
     const info = await start({ pluginVersion: '1.6.0' });
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-herd-token': info.token } });
-    expect(await res.json()).toEqual({ protocol: 3, pid: process.pid, version: '1.6.0' });
+    expect(await res.json()).toEqual({ protocol: 4, pid: process.pid, version: '1.6.0' });
   });
 
   test('a hook event reaches a client snapshot', async () => {
@@ -411,7 +411,7 @@ describe('robustness (review fixes)', () => {
 describe('old clients (chrome profile)', () => {
   const state = { agents: {}, history: [], today: { day: '' }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
   test('old-style client without chrome field still parses', () => {
-    const snapshot = { type: 'snapshot', protocol: 3, state, setup: null, days: {} };
+    const snapshot = { type: 'snapshot', protocol: 4, state, setup: null, days: {} };
     expect(parseServerMessage(snapshot)).toEqual(snapshot);
     expect(parseServerMessage({ ...snapshot, chrome: { profiles: 5 } })).toEqual(snapshot);
     const chrome = { profiles: [{ dir: 'Default', name: 'Work' }], defaultProfile: 'Default' };
@@ -809,7 +809,7 @@ describe('GET /snapshot (M4)', () => {
     await post(info, '/hook', { session_id: 's1', cwd: '/r', hook_event_name: 'SessionStart' });
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } });
     const body: unknown = await res.json();
-    expect(isRecord(body) && body['protocol']).toBe(3);
+    expect(isRecord(body) && body['protocol']).toBe(4);
     expect(isRecord(body) && isRecord(body['state']) && isRecord(body['state']['agents']) && 's1' in body['state']['agents']).toBe(true);
     expect(isRecord(body) && 'days' in body && 'setup' in body && !('type' in body)).toBe(true);
     expect((await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`)).status).toBe(401);
@@ -842,7 +842,7 @@ describe('usage (M5)', () => {
     const res = await get(info);
     expect(res.status).toBe(200);
     const body: unknown = await res.json();
-    expect(isRecord(body) ? body['protocol'] : undefined).toBe(3);
+    expect(isRecord(body) ? body['protocol'] : undefined).toBe(4);
     const days = isRecord(body) && isRecord(body['days']) ? Object.values(body['days']) : [];
     expect(days).toEqual([{ 'skill:superpowers:writing-plans': 2, 'mcp:plugin_postman_postman': 1 }]);
   });
@@ -852,8 +852,8 @@ describe('usage (M5)', () => {
     expect((await get(info, 'wrong')).status).toBe(401);
   });
 
-  test('protocol stays 2', () => {
-    expect(PROTOCOL_VERSION).toBe(3);
+  test('protocol is 4', () => {
+    expect(PROTOCOL_VERSION).toBe(4);
   });
 
   test('counts reach usage.json', async () => {

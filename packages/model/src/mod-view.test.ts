@@ -9,7 +9,7 @@ const agent = (id: string, over: Partial<Agent> = {}): Agent => ({
   startedAt: NOW - 60_000, lastStepAt: NOW - 1_000, toolCalls: 0, errors: 0, recentSteps: [], activity: [], ...over,
 });
 const snapshot = (agents: Agent[], today = { day: '1970-01-01', shipped: 0, failed: 0, agentMs: 0 }) => ({
-  protocol: 3,
+  protocol: 4,
   state: { ...EMPTY_HERD, today, agents: Object.fromEntries(agents.map((a) => [a.id, a])), sources: {} },
   setup: null,
   days: {},

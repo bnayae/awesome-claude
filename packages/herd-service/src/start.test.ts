@@ -112,13 +112,13 @@ describe('version takeover', () => {
       }
       const challenge = req.headers['x-herd-challenge'];
       // An older service: protocol and pid, but no version.
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ protocol: 3, pid: process.pid, ...(typeof challenge === 'string' ? { proof: proveChallenge(answerKey, challenge) } : {}) }));
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ protocol: 4, pid: process.pid, ...(typeof challenge === 'string' ? { proof: proveChallenge(answerKey, challenge) } : {}) }));
     });
     fake = server;
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('no port');
-    writeServiceInfo(dir, { port: address.port, token, answerKey, pid: process.pid, protocol: 3 });
+    writeServiceInfo(dir, { port: address.port, token, answerKey, pid: process.pid, protocol: 4 });
     const info = await ensureService(dir, script, envFor(dir), 10_000, '1.6.0');
     expect(shutdowns).toEqual(['ok']);
     expect(info.pid).not.toBe(process.pid);

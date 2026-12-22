@@ -42,7 +42,7 @@ function seedPendingHome(withService = false): void {
   mkdirSync(home, { recursive: true });
   writeFileSync(join(home, LEGACY_MARKER), '');
   writeFileSync(join(home, 'stats.json'), '{"since":1}');
-  if (withService) writeServiceInfo(home, { port: 2, token: 't', answerKey: 'k', pid: HERD_PID, protocol: 3 });
+  if (withService) writeServiceInfo(home, { port: 2, token: 't', answerKey: 'k', pid: HERD_PID, protocol: 4 });
 }
 
 const asides = (): string[] => readdirSync(root).filter((name) => name.startsWith('.claude-herd.pending-'));

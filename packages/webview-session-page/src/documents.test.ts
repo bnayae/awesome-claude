@@ -1,6 +1,6 @@
-import { ANSWER_MAX, CHART, type AskSpec, type MinuteDetail, type SessionTask } from '@herd/model';
+import { ANSWER_MAX, CHART, type Agent, type AskSpec, type MinuteDetail, type SessionTask, type ShellJob, type TaskLink } from '@herd/model';
 import { describe, expect, test } from 'vitest';
-import { answerFor, askDoc, metaDoc, taskDocs } from './documents.js';
+import { agentDocs, answerFor, askDoc, metaDoc, taskDocs } from './documents.js';
 import { agent, NOW, page } from './fixtures.js';
 
 const SINCE = Date.UTC(2026, 11, 16, 9, 30);
@@ -308,5 +308,60 @@ describe('the /herd:monitor notice', () => {
     expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: false })).notice).toBeUndefined();
     expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: true })).notice?.command).toBe('/herd:monitor');
     expect(metaDoc(page({ session: null }))).not.toHaveProperty('notice');
+  });
+});
+
+function job(id: string, state: ShellJob['state'], link?: TaskLink, over: Partial<ShellJob> = {}): ShellJob {
+  return { toolUseId: `tu-${id}`, jobId: id, label: `Job ${id}`, startedAt: NOW - 30_000, state, ...(link === undefined ? {} : { link }), ...over };
+}
+
+function subagent(id: string, description: string, link?: TaskLink, over: Partial<Agent> = {}): Agent {
+  return agent({ id: `s1/${id}`, kind: 'subagent', name: 'Explore', description, startedAt: NOW - 20_000, ...(link === undefined ? {} : { link }), ...over });
+}
+
+const tasks6and7 = [task('T6', { subject: 'M6 · Docs', state: 'running', startedAt: SINCE }), task('T7', { subject: 'M6 · Final review' })];
+
+describe('agentDocs', () => {
+  test('maps running and finished agents with their links', () => {
+    const session = agent({ taskList: tasks6and7, shellJobs: [job('j1', 'running', { taskId: 'T6', by: 'guess' })] });
+    const docs = agentDocs(page({ session, finished: [subagent('x', 'Final review', { taskId: 'T7', by: 'tag' }, { endedAt: NOW - 1_000 })] }));
+    expect(docs).toEqual([
+      { id: 'j1', kind: 'shell', label: 'Job j1', state: 'running', taskId: 'T6', guessed: true, startedAt: new Date(NOW - 30_000).toISOString(), order: 0 },
+      { id: 's1/x', kind: 'agent', label: 'Final review', state: 'done', taskId: 'T7', startedAt: new Date(NOW - 20_000).toISOString(), endedAt: new Date(NOW - 1_000).toISOString(), order: 1 },
+    ]);
+    expect(docs[1]).not.toHaveProperty('guessed');
+  });
+
+  test('a finished shell job carries its exit code; agents come running first, then finished, under each task', () => {
+    const session = agent({ taskList: tasks6and7, shellJobs: [job('j1', 'failed', { taskId: 'T6', by: 'tag' }, { endedAt: NOW - 5_000, exitCode: 2 })] });
+    const docs = agentDocs(page({ session, subagents: [subagent('r', 'Running one', { taskId: 'T6', by: 'tag' })] }));
+    expect(docs.map((d) => [d.id, d.state, d.exitCode])).toEqual([['s1/r', 'running', undefined], ['j1', 'failed', 2]]);
+  });
+
+  test('an agent with no link, or a link to an unknown task, has no taskId and comes after the linked ones', () => {
+    const session = agent({ taskList: tasks6and7, shellJobs: [job('j1', 'running'), job('j2', 'running', { taskId: 'T99', by: 'tag' }), job('j3', 'running', { taskId: 'T7', by: 'tag' })] });
+    const docs = agentDocs(page({ session }));
+    expect(docs.map((d) => d.id)).toEqual(['j3', 'j1', 'j2']);
+    expect(docs[1]).not.toHaveProperty('taskId');
+    expect(docs[2]).not.toHaveProperty('taskId');
+  });
+
+  test('no session gives no agents; another session\'s subagents are not passed in by the service', () => {
+    expect(agentDocs(page({ session: null }))).toEqual([]);
+  });
+});
+
+describe('metaDoc: the task picture', () => {
+  test('main holds the tasks the live session works on; earlier holds finished milestones', () => {
+    const session = agent({ taskList: [task('1', { subject: 'M5 · a', state: 'done' }), ...tasks6and7], pastGroups: [{ name: 'M4', done: 3, total: 3 }] });
+    const meta = metaDoc(page({ session }));
+    expect(meta.main).toEqual(['T6']);
+    expect(meta.earlier).toEqual([{ name: 'M5', done: 1, total: 1 }, { name: 'M4', done: 3, total: 3 }]);
+  });
+
+  test('nothing working and nothing earlier: no main and no earlier key', () => {
+    const meta = metaDoc(page({ session: agent({ taskList: [task('1', { subject: 'M6 · a' })] }) }));
+    expect(meta).not.toHaveProperty('main');
+    expect(meta).not.toHaveProperty('earlier');
   });
 });

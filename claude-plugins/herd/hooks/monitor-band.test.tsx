@@ -26,7 +26,7 @@ const URL_ = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17'
 const PAGE = 'http://localhost:4821/m/me?t=' + 'a'.repeat(64)
 const me = (agent: Record<string, unknown>) => ({ id: 'me', kind: 'session', sessionId: 'me', name: 'me', ...agent })
 const snapshot = (agent: Record<string, unknown> | null, pages: Record<string, string> = {}, history: readonly Record<string, unknown>[] = []) => JSON.stringify({
-  protocol: 3, pages, setup: null, days: {},
+  protocol: 4, pages, setup: null, days: {},
   state: { agents: agent === null ? {} : { me: me(agent) }, history, today: { day: '1970-01-01', shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} },
 })
 function stateFrom(values: Record<string, unknown>) {
@@ -299,7 +299,7 @@ test('a task added mid-session (tasks.mjs) grows the real band: snapshots record
   on('http.fetch', async (_, e) => {
     if (e.url.endsWith('/snapshot')) return { value: { status: 200, ok: true, headers: {}, text: body } }
     const challenge = e.init?.headers?.['x-herd-challenge'] ?? ''
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 3, pid: SERVICE.pid, proof: await proof(SERVICE.answerKey, challenge) }) } }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 4, pid: SERVICE.pid, proof: await proof(SERVICE.answerKey, challenge) }) } }
   })
   on('process.run', () => ({ value: OKRUN }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))

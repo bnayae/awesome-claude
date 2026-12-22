@@ -1,7 +1,7 @@
 // Pure mapping from a Herd page message to the documents the claude.ai task page template reads.
 import {
-  AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, CHART, deriveState, groupActivity, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd, taskWaits,
-  type ActivityLevels, type Agent, type AskAnswer, type AskSpec, type PageServerMessage, type SessionTask, type TaskState,
+  AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, CHART, deriveState, groupActivity, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd, taskPicture, taskWaits,
+  type ActivityLevels, type Agent, type AskAnswer, type AskSpec, type PageServerMessage, type PictureAgent, type SessionTask, type TaskPicture, type TaskState,
 } from '@herd/model';
 
 /** A bar chart of tool calls: one level (0 to 1) per bar, oldest first, over the span `from` to `to` (ISO). No `to`: the span ends now. */
@@ -62,6 +62,30 @@ export type AskDoc =
       readonly answerOn?: 'chat';
     };
 
+/** One row of `agents/<id>`: a subagent or background shell job of the session. Only the local Herd page fills it. */
+export interface AgentDoc {
+  readonly id: string;
+  readonly kind: 'agent' | 'shell';
+  readonly label: string;
+  readonly state: 'running' | 'done' | 'failed' | 'stopped';
+  /** The task the agent sits under. None for an agent with no task. */
+  readonly taskId?: string;
+  /** The link to the task is a guess, not a tag. */
+  readonly guessed?: true;
+  readonly startedAt: string;
+  readonly endedAt?: string;
+  /** A shell job that ended with one. */
+  readonly exitCode?: number;
+  readonly order: number;
+}
+
+/** One `meta/page.earlier[]` entry: a finished milestone of the session, shown as one line. */
+export interface EarlierDoc {
+  readonly name: string;
+  readonly done: number;
+  readonly total: number;
+}
+
 /** `meta/page`. */
 export interface MetaDoc {
   readonly title: string;
@@ -73,6 +97,10 @@ export interface MetaDoc {
   readonly groups?: readonly GroupDoc[];
   /** An orange advice box under the header: its text, then a command to type in the session. Herd fills it. */
   readonly notice?: NoticeDoc;
+  /** The ids of the tasks the live main session works on. None when it works on none. */
+  readonly main?: readonly string[];
+  /** The session's earlier milestones, one line each. Their tasks have no rows. None when there are none. */
+  readonly earlier?: readonly EarlierDoc[];
 }
 
 export interface NoticeDoc {
@@ -159,6 +187,37 @@ function groupDocs(session: Agent, nowMs: number, live: boolean): GroupDoc[] {
   });
 }
 
+/** The session's task picture, from its running and ended subagents. Null with no session. */
+function pictureOf(message: PageServerMessage): TaskPicture | null {
+  return message.session === null ? null : taskPicture(message.session, [...message.subagents, ...message.finished]);
+}
+
+function agentDoc(agent: PictureAgent, taskId: string | undefined, order: number): AgentDoc {
+  return {
+    id: agent.id, kind: agent.kind, label: agent.label, state: agent.state,
+    ...(taskId === undefined ? {} : { taskId }),
+    ...(agent.guessed ? { guessed: true as const } : {}),
+    startedAt: iso(agent.startedAt),
+    ...(agent.endedAt === undefined ? {} : { endedAt: iso(agent.endedAt) }),
+    ...(agent.exitCode === undefined ? {} : { exitCode: agent.exitCode }),
+    order,
+  };
+}
+
+/**
+ * The session's subagents and shell jobs, as the task picture places them: under each task of a current milestone (running
+ * first, then finished), then the ones with no task. Agents of an earlier milestone's tasks have no row.
+ */
+export function agentDocs(message: PageServerMessage): AgentDoc[] {
+  const picture = pictureOf(message);
+  if (picture === null) return [];
+  const placed = [
+    ...picture.milestones.flatMap((m) => m.tasks.flatMap((t) => [...t.running, ...t.finished].map((agent) => ({ agent, taskId: t.task.id })))),
+    ...[...picture.unlinked.running, ...picture.unlinked.finished].map((agent) => ({ agent, taskId: undefined })),
+  ];
+  return placed.map(({ agent, taskId }, order) => agentDoc(agent, taskId, order));
+}
+
 /** The open Herd ask, else the session's waiting question (read-only), else closed. */
 export function askDoc(message: PageServerMessage): AskDoc {
   const ask = message.ask;
@@ -186,6 +245,9 @@ export function metaDoc(message: PageServerMessage): MetaDoc {
   const note = state === 'idle' ? ` · ${AGENT_STATE_PAGE_NOTE.idle}` : '';
   const subtitle = `${session.repo.name} · ${session.place.name} · ${AGENT_STATE_LABEL[state]}${note}`;
   const groups = groupDocs(session, message.nowMs, message.live);
+  const picture = pictureOf(message);
+  const main = picture?.milestones.flatMap((m) => m.tasks.filter((t) => t.main).map((t) => t.task.id)) ?? [];
+  const earlier = picture?.earlier.map(({ name, done, total }) => ({ name, done, total })) ?? [];
   return {
     title: session.name,
     subtitle,
@@ -193,6 +255,8 @@ export function metaDoc(message: PageServerMessage): MetaDoc {
     ...activityDoc(sessionActivity(session, message.nowMs)),
     ...(groups.length === 0 ? {} : { groups }),
     ...(needsMonitorNotice(session, message.live) ? { notice: MONITOR_NOTICE } : {}),
+    ...(main.length === 0 ? {} : { main }),
+    ...(earlier.length === 0 ? {} : { earlier }),
   };
 }
 

@@ -143,7 +143,9 @@ const meta = {
   ],
 };
 
+// "Collapse done tasks" is on by default: the check turns it off, so every task row (and its state icon) shows.
 const fakeDb = `<script>
+localStorage.setItem('task-monitor:collapse-done', '0');
 window.claude = { use: () => Promise.resolve({
   doc: (p) => ({
     onSnapshot: (next) => { next({ exists: p === 'meta/page', data: () => (p === 'meta/page' ? ${JSON.stringify(meta)} : {}) }); return () => {}; },

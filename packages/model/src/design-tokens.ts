@@ -3,6 +3,7 @@
 // This file has no runtime imports: `scripts/gen-page-tokens.mjs` loads it with Node's type stripping.
 import type { AgentState } from './state.js';
 import type { TaskState } from './task-list.js';
+import type { PictureAgent } from './task-picture.js';
 
 /** The six tones every state maps to. */
 export type Tone = 'ok' | 'run' | 'review' | 'fix' | 'block' | 'wait';
@@ -178,6 +179,15 @@ export const NOTE_MARK = 'ⓘ';
  */
 export const GLYPH = { cell: '■', waitMark: '✋' } as const;
 
+/** The badge before a row of the task picture: the main session, a subagent, a background shell job. */
+export const AGENT_KIND_BADGE = { main: 'main', agent: 'agent', shell: 'shell' } as const satisfies Readonly<Record<'main' | PictureAgent['kind'], string>>;
+
+/** The word after an agent whose link to its task is a guess, not a tag. */
+export const GUESSED_WORD = 'guessed';
+
+/** The task state whose glyph and tone an agent row of the task picture takes. */
+export const PICTURE_AGENT_STATE = { running: 'running', done: 'done', failed: 'failed', stopped: 'skipped' } as const satisfies Readonly<Record<PictureAgent['state'], TaskState>>;
+
 /** What `GLYPH.waitMark` means: the page legend entry, and the screen-reader text of a waiting task's icon (lower case there). */
 export const WAIT_LABEL = 'Waiting for you';
 
@@ -268,7 +278,7 @@ export function pageTokenCss(): string {
 
 /**
  * The page's generated script block: state order, finished states, labels, state icons, the note mark, the wait mark and
- * its label, colour variables, chart sizes, chart texts and the time formatters.
+ * its label, the agent kind badges, the guessed word, the task state of each agent state, colour variables, chart sizes, chart texts and the time formatters.
  */
 export function pageTokenScript(): string {
   const vars = Object.fromEntries(Object.entries(TASK_STATE_TONE).map(([state, tone]) => [state, `--${tone}`]));
@@ -280,6 +290,9 @@ export function pageTokenScript(): string {
     `const NOTE_MARK = ${JSON.stringify(NOTE_MARK)};`,
     `const WAIT_MARK = ${JSON.stringify(GLYPH.waitMark)};`,
     `const WAIT_LABEL = ${JSON.stringify(WAIT_LABEL)};`,
+    `const KIND_BADGE = ${JSON.stringify(AGENT_KIND_BADGE)};`,
+    `const GUESSED_WORD = ${JSON.stringify(GUESSED_WORD)};`,
+    `const AGENT_STATE = ${JSON.stringify(PICTURE_AGENT_STATE)};`,
     `const VAR = ${JSON.stringify(vars)};`,
     `const CHART = ${JSON.stringify({ taskBars: CHART.taskBars, rowBars: CHART.rowBars, sessionBars: CHART.sessionBars })};`,
     `const CHART_TEXT = ${JSON.stringify(CHART_TEXT)};`,
