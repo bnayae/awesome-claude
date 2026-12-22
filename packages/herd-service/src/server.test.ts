@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -1725,5 +1725,28 @@ describe('prompt summary', () => {
     const state = await snapshot(info);
     expect(Object.keys(state.agents)).toEqual(['p1']);
     expect(state.history).toEqual([]);
+  });
+});
+
+describe('transcript tail', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(import.meta.dirname, '../.test-tmp-'));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const jobOf = (m: ServerMessage): Agent['shellJobs'] => ((m.type === 'snapshot' || m.type === 'state') ? m.state.agents['s1']?.shellJobs : undefined);
+
+  test('a background job takes its id and end from the transcript', async () => {
+    const transcript = path.join(dir, 's1.jsonl');
+    writeFileSync(transcript, `${JSON.stringify({ type: 'assistant' })}\n`);
+    const info = await start();
+    await post(info, '/hook', { session_id: 's1', cwd: '/w', hook_event_name: 'PreToolUse', transcript_path: transcript, tool_use_id: 'toolu_1', tool_name: 'Bash', tool_input: { command: 'make verify', description: 'Verify', run_in_background: true } });
+    const content = '<task-notification>\n<task-id>j1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n<summary>Background command "Verify" completed (exit code 2)</summary>\n</task-notification>';
+    appendFileSync(transcript, `${JSON.stringify({ type: 'user', toolUseResult: { backgroundTaskId: 'j1' }, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1' }] } })}\n`);
+    appendFileSync(transcript, `${JSON.stringify({ type: 'queue-operation', operation: 'enqueue', content })}\n`);
+    const { message } = waitFor(info, 'view', (m) => jobOf(m)?.[0]?.state === 'failed');
+    expect(jobOf(await message)?.[0]).toMatchObject({ jobId: 'j1', state: 'failed', exitCode: 2 });
   });
 });
