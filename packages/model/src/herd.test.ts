@@ -832,12 +832,14 @@ describe('applyRebuild', () => {
   const empty: Rebuilt = { changes: [], jobs: [], subagents: [] };
   const created = (id: string, subject: string, when = T0): Rebuilt['changes'][number] => ({ at: when, change: { kind: 'native', id, status: 'pending', subject } });
 
-  test('applyRebuild fills missing subjects but keeps live state', () => {
-    const live = withList(started(), [{ id: '1', state: 'done', since: T0, reviewRounds: 0 }]);
-    const rebuilt: Rebuilt = { ...empty, changes: [created('1', 'M6 · Docs'), { at: T0 + 1000, change: { kind: 'native', id: '1', status: 'in_progress' } }] };
-    const s1 = applyRebuild(live, 's1', rebuilt, T0 + 5000).agents['s1'];
-    expect(s1?.taskList).toEqual([expect.objectContaining({ id: '1', state: 'done', subject: 'M6 · Docs' })]);
+  test('a row from disk (no subject) takes the rebuilt row; a row with a subject keeps its live state', () => {
+    const disk = withList(started(), [{ id: '1', state: 'pending', since: T0, reviewRounds: 0, work: [[1, 2]] }]);
+    const rebuilt: Rebuilt = { ...empty, changes: [created('1', 'M6 · Docs'), { at: T0 + 1000, change: { kind: 'items', items: [{ id: '1', status: 'done', note: 'n' }] } }] };
+    const s1 = applyRebuild(disk, 's1', rebuilt, T0 + 5000).agents['s1'];
+    expect(s1?.taskList).toEqual([expect.objectContaining({ id: '1', subject: 'M6 · Docs', state: 'done', note: 'n', since: T0 + 1000, endedAt: T0 + 1000, work: [[1, 2]] })]);
     expect(s1?.tasks).toEqual({ done: 1, total: 1 });
+    const live = withList(started(), [{ id: '1', subject: 'M6 · Docs', state: 'running', since: T0, reviewRounds: 0 }]);
+    expect(applyRebuild(live, 's1', rebuilt, T0 + 5000).agents['s1']?.taskList).toEqual([{ id: '1', subject: 'M6 · Docs', state: 'running', since: T0, reviewRounds: 0 }]);
   });
 
   test('a session with no list takes the rebuilt list; live rows overlay it in rebuilt order, live-only rows come after', () => {
@@ -846,7 +848,7 @@ describe('applyRebuild', () => {
     const live = withList(started(), [{ id: '2', state: 'running', since: T0, reviewRounds: 0, subject: 'Live B' }]);
     expect(applyRebuild(live, 's1', rebuilt, T0).agents['s1']?.taskList?.map((row) => [row.id, row.subject, row.state])).toEqual([['1', 'A', 'pending'], ['2', 'Live B', 'running']]);
     const extra = withList(started(), [{ id: '9', state: 'running', since: T0, reviewRounds: 0 }, { id: '2', state: 'done', since: T0, reviewRounds: 0 }]);
-    expect(applyRebuild(extra, 's1', rebuilt, T0).agents['s1']?.taskList?.map((row) => [row.id, row.subject, row.state])).toEqual([['1', 'A', 'pending'], ['2', 'B', 'done'], ['9', undefined, 'running']]);
+    expect(applyRebuild(extra, 's1', rebuilt, T0).agents['s1']?.taskList?.map((row) => [row.id, row.subject, row.state])).toEqual([['1', 'A', 'pending'], ['2', 'B', 'pending'], ['9', undefined, 'running']]);
   });
 
   test('replay keeps earlier milestones', () => {
