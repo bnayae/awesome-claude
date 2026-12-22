@@ -485,6 +485,12 @@ test('band line: milestone, working task, wait, working count', () => {
   expect(bandText(monitorOf(snap, 'me', true)!)).toBe('M6 4/7 · T6 running · ⛔ T5 waits on you · 2 working')
 })
 
+test('an ended session (in history) with a still-running shell job counts 1 working', () => {
+  const entry = me({ taskList: M6, endedAt: 9, shellJobs: [{ toolUseId: 'u', label: 'x', startedAt: 1, state: 'running' }, { toolUseId: 'v', label: 'y', startedAt: 1, state: 'done' }] })
+  const snap = snapshot(null, { me: PAGE }, [entry])
+  expect(bandText(monitorOf(snap, 'me', true)!)).toBe('M6 4/7 · T6 running · 1 working')
+})
+
 test('nothing running says so, and a blocked task with no open question does not wait', () => {
   const snap = withAgents({ taskList: [task('T1', 'M1', 'done', 1), task('T2', 'M1', 'blocked', 2)] }, [])
   expect(bandText(monitorOf(snap, 'me', true)!)).toBe('M1 1/2 · nothing running')
