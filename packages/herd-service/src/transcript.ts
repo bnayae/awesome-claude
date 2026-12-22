@@ -1,4 +1,4 @@
-import { open } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { isRecord, str, type JsonRecord } from '@herd/model';
 
 /** What a session transcript line tells about background work. */
@@ -13,6 +13,8 @@ export interface ReadPoint {
   readonly rest: string;
 }
 
+/** Most bytes one read takes, so a large transcript does not stall a poll. */
+const MAX_READ = 4 * 1024 * 1024;
 const NOTIFICATION = /<task-notification>([\s\S]*?)<\/task-notification>/g;
 const EXIT_CODE = /\(exit code (-?\d+)\)/;
 /** Summaries of a subagent's end: `Agent "X" finished`, `Background agent "X" didn't finish ...`. */
@@ -88,15 +90,18 @@ function cutCharBytes(bytes: Buffer): number {
 /**
  * Reads the lines added to a file since `from`. A last line with no `\n` yet comes back in `rest`; a
  * character cut in the middle stays in the file for the next read. A file shorter than the offset was
- * replaced: it is read again from the start. A read error comes back as an Error.
+ * replaced: it is read again from the start. One call reads at most `maxBytes`; the next call goes on
+ * from the offset reached. A path that is not a regular file, or a read error, comes back as an Error.
  */
-export async function readNewLines(path: string, from: ReadPoint): Promise<{ readonly lines: readonly string[]; readonly offset: number; readonly rest: string } | Error> {
+export async function readNewLines(path: string, from: ReadPoint, maxBytes = MAX_READ): Promise<{ readonly lines: readonly string[]; readonly offset: number; readonly rest: string } | Error> {
   try {
+    // Never open what is not a regular file: a FIFO with no writer would block the read.
+    if (!(await stat(path)).isFile()) return new Error(`not a regular file: ${path}`);
     const file = await open(path, 'r');
     try {
       const { size } = await file.stat();
       const start = size < from.offset ? { offset: 0, rest: '' } : from;
-      const bytes = Buffer.alloc(size - start.offset);
+      const bytes = Buffer.alloc(Math.min(size - start.offset, maxBytes));
       let read = 0;
       while (read < bytes.length) {
         const { bytesRead } = await file.read(bytes, read, bytes.length - read, start.offset + read);

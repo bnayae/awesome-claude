@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { parseTranscriptLine, readNewLines } from './transcript.js';
@@ -87,6 +87,26 @@ describe('readNewLines', () => {
     const second = await readNewLines(file, first);
     if (second instanceof Error) throw second;
     expect(second.lines).toEqual(['x']);
+  });
+
+  test('a directory gives an Error', async () => {
+    const sub = path.join(dir, 'sub');
+    mkdirSync(sub);
+    expect(await readNewLines(sub, { offset: 0, rest: '' })).toBeInstanceOf(Error);
+  });
+
+  test('a file bigger than the cap is read over two calls, no line lost or cut', async () => {
+    const file = path.join(dir, 't.jsonl');
+    writeFileSync(file, 'alpha\nbravo\ncharlie\n');
+    const first = await readNewLines(file, { offset: 0, rest: '' }, 10);
+    if (first instanceof Error) throw first;
+    expect(first.lines).toEqual(['alpha']);
+    expect(first.offset).toBe(10);
+    const second = await readNewLines(file, first, 10);
+    if (second instanceof Error) throw second;
+    expect(second.lines).toEqual(['bravo', 'charlie']);
+    expect(second.offset).toBe(20);
+    expect(second.rest).toBe('');
   });
 
   test('a missing file gives an Error, not a throw', async () => {
