@@ -235,7 +235,7 @@ td.activity .act { margin-left: 0; }
 //   meta/page.main    [taskId]: the tasks the main session works on; their rows end with "main ▶".
 //   meta/page.earlier [{name, done, total}]: earlier milestones, one line each after everything. A group named here has no section.
 // State order, labels, state icons, the note mark, the wait mark and its label, the agent kind badges, the guessed word,
-// the task state of each agent state, colour variables, chart sizes, chart texts and the clock and duration formatters,
+// the done word, the finished agents words, the exit word, the no-task heading, the task state of each agent state, colour variables, chart sizes, chart texts and the clock and duration formatters,
 // from the design tokens (`pnpm gen:tokens`).
 /* herd-tokens:script:start */
 const ORDER = ["done","review","fixing","running","blocked","failed","pending","skipped"];
@@ -248,6 +248,8 @@ const WAIT_LABEL = "Waiting for you";
 const KIND_BADGE = {"main":"main","agent":"agent","shell":"shell"};
 const GUESSED_WORD = "guessed";
 const DONE_WORD = "done";
+const FINISHED_AGENTS_WORDS = {"one":"finished agent","many":"finished agents"};
+const EXIT_WORD = "exit";
 const NO_TASK_HEADING = "With no task";
 const AGENT_STATE = {"running":"running","done":"done","failed":"failed","stopped":"skipped"};
 const VAR = {"done":"--ok","running":"--run","review":"--review","fixing":"--fix","blocked":"--block","failed":"--block","pending":"--wait","skipped":"--wait"};
@@ -359,7 +361,7 @@ function agentRow(a) {
   if (a.guessed) line.appendChild(el("span", "guess-word", GUESSED_WORD));
   const start = toDate(a.startedAt);
   if (start) line.appendChild(el("span", "adur", duration((toDate(a.endedAt) || new Date()) - start)));
-  if (a.kind === "shell" && a.exitCode !== null) line.appendChild(el("span", "exit", `exit ${a.exitCode}`));
+  if (a.kind === "shell" && a.exitCode !== null) line.appendChild(el("span", "exit", `${EXIT_WORD} ${a.exitCode}`));
   td.appendChild(line); tr.appendChild(td);
   return tr;
 }
@@ -373,7 +375,7 @@ function appendAgents(tbody, key, list, focusFold) {
   const n = finished.length;
   const tr = el("tr", "agent-fold"); tr.dataset.fold = key;
   const td = el("td"); td.colSpan = 4;
-  const b = el("button", null, `+ ${n} finished ${n === 1 ? "agent" : "agents"}`);
+  const b = el("button", null, `+ ${n} ${n === 1 ? FINISHED_AGENTS_WORDS.one : FINISHED_AGENTS_WORDS.many}`);
   b.type = "button"; b.setAttribute("aria-expanded", String(open));
   b.addEventListener("click", () => {
     if (open) openAgentFolds.delete(key); else openAgentFolds.add(key);
@@ -509,7 +511,7 @@ function render(rows) {
       const tr = el("tr", "done-fold"); const td = el("td"); td.colSpan = 4;
       // "✓ 4 done: T1, T2, T3, T5 · show": the folded ids in list order, cut after 8.
       const ids = doneList.slice(0, 8).map(t => t.id).join(", ") + (n > 8 ? ", …" : "");
-      const b = el("button", null, `${ICON.done} ${n} done: ${ids} · ${fold ? "show" : "hide"}`);
+      const b = el("button", null, `${ICON.done} ${n} ${DONE_WORD}: ${ids} · ${fold ? "show" : "hide"}`);
       b.type = "button"; b.setAttribute("aria-expanded", String(!fold));
       b.addEventListener("click", () => {
         if (fold) expandedGroups.add(group); else expandedGroups.delete(group);

@@ -185,8 +185,14 @@ export const AGENT_KIND_BADGE = { main: 'main', agent: 'agent', shell: 'shell' }
 /** The word after an agent whose link to its task is a guess, not a tag. */
 export const GUESSED_WORD = 'guessed';
 
-/** The word after a done count (`4/7 done`) in the page's group count and the sidebar's milestone header. */
+/** The word after a done count (`4/7 done`) in the page's group count, its done fold line and the sidebar's milestone header. */
 export const DONE_WORD = 'done';
+
+/** The words after the count on the page's line over a task's finished agents: `+ 1 finished agent`, `+ 3 finished agents`. */
+export const FINISHED_AGENTS_WORDS = { one: 'finished agent', many: 'finished agents' } as const;
+
+/** The word before a shell job's exit code on the page's agent row: `exit 2`. */
+export const EXIT_WORD = 'exit';
 
 /** The words after the number of agents that run with no task (`1 working with no task`) in the sidebar. */
 export const NO_TASK_LINE_WORD = 'working with no task';
@@ -290,7 +296,8 @@ export function pageTokenCss(): string {
 
 /**
  * The page's generated script block: state order, finished states, labels, state icons, the note mark, the wait mark and
- * its label, the agent kind badges, the guessed word, the task state of each agent state, colour variables, chart sizes, chart texts and the time formatters.
+ * its label, the agent kind badges, the guessed word, the done word, the finished agents words, the exit word, the no-task heading,
+ * the task state of each agent state, colour variables, chart sizes, chart texts and the time formatters.
  */
 export function pageTokenScript(): string {
   const vars = Object.fromEntries(Object.entries(TASK_STATE_TONE).map(([state, tone]) => [state, `--${tone}`]));
@@ -305,6 +312,8 @@ export function pageTokenScript(): string {
     `const KIND_BADGE = ${JSON.stringify(AGENT_KIND_BADGE)};`,
     `const GUESSED_WORD = ${JSON.stringify(GUESSED_WORD)};`,
     `const DONE_WORD = ${JSON.stringify(DONE_WORD)};`,
+    `const FINISHED_AGENTS_WORDS = ${JSON.stringify(FINISHED_AGENTS_WORDS)};`,
+    `const EXIT_WORD = ${JSON.stringify(EXIT_WORD)};`,
     `const NO_TASK_HEADING = ${JSON.stringify(NO_TASK_HEADING)};`,
     `const AGENT_STATE = ${JSON.stringify(PICTURE_AGENT_STATE)};`,
     `const VAR = ${JSON.stringify(vars)};`,
