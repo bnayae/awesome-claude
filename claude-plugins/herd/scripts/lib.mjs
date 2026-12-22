@@ -64,9 +64,9 @@ function compareVersions(a, b) {
 
 /**
  * Asks the service in `info` for its health. Resolves with the reported version (`'0.0.0'` when
- * it sends none), or null when it does not answer or the answer is not Herd's: a Herd health
- * answer is a JSON object with a numeric `protocol`. Another program on a dead service's port
- * is never asked to shut down.
+ * it sends none), `'slow'` when no answer came within `timeoutMs`, or null when it does not
+ * answer or the answer is not Herd's: a Herd health answer is a JSON object with a numeric
+ * `protocol`. Another program on a dead service's port is never asked to shut down.
  */
 async function healthVersion(info, timeoutMs) {
   try {
@@ -75,17 +75,19 @@ async function healthVersion(info, timeoutMs) {
     const body = await res.json().catch(() => null);
     if (typeof body !== 'object' || body === null || typeof body.protocol !== 'number') return null;
     return typeof body.version === 'string' ? body.version : '0.0.0';
-  } catch {
-    return null;
+  } catch (error) {
+    return error instanceof Error && error.name === 'TimeoutError' ? 'slow' : null;
   }
 }
 
+const CHECK_WAIT_MS = 1000;
 const STOP_WAIT_MS = 1000;
 
 /**
  * Starts the bundled service detached when it is not running (spike S6). A running service with an
- * older version than this plugin, or none, is asked to stop first; a newer one stays. Waits up to
- * 1 s for an old service to stop, never for the new one to start.
+ * older version than this plugin, or none, is asked to stop first; a newer one stays. Asks again
+ * for up to 1 s while the health check times out, then waits up to 1 s for an old service to stop,
+ * never for the new one to start.
  */
 export async function startServiceIfDown() {
   const script = path.join(import.meta.dirname, '..', 'bin', 'herd-service.cjs');
@@ -93,7 +95,12 @@ export async function startServiceIfDown() {
   // `/shutdown` only ever goes to the port and token in service.json.
   const info = readServiceInfo();
   if (info !== null) {
-    const version = await healthVersion(info, 300);
+    // A slow answer on a loaded machine is not a dead service: counted as dead, the old service
+    // keeps running and the new one finds it alive and leaves.
+    const checkDeadline = Date.now() + CHECK_WAIT_MS;
+    let version = await healthVersion(info, 300);
+    while (version === 'slow' && Date.now() < checkDeadline) version = await healthVersion(info, 300);
+    if (version === 'slow') version = null;
     if (version !== null) {
       if (compareVersions(version, ownVersion()) >= 0) return;
       try {

@@ -61,12 +61,15 @@ interface FakeOptions {
    * then holds every request without an answer. The hook's waits all run to their limits.
    */
   readonly neverStops?: boolean;
+  /** Delays only the first `/health` answer, past the plugin's 300 ms check, as on a loaded machine. */
+  readonly firstHealthDelayMs?: number;
 }
 
 /** A fake service at `version`. It records each request and stops answering after `/shutdown`. */
 async function fakeService(version: string, options: FakeOptions = {}): Promise<string[]> {
   const seen: string[] = [];
   let shutdownAt: number | undefined;
+  let healthAnswers = 0;
   const server = createServer((req, res) => {
     seen.push(`${req.method ?? ''} ${req.url ?? ''}`);
     if (shutdownAt !== undefined && options.neverStops === true && Date.now() - shutdownAt > 1_000) return;
@@ -83,8 +86,10 @@ async function fakeService(version: string, options: FakeOptions = {}): Promise<
       const answer = (): void => {
         res.writeHead(200, { 'content-type': 'application/json' }).end(options.health ?? JSON.stringify({ protocol: 3, pid: process.pid, version }));
       };
+      const firstDelay = healthAnswers++ === 0 ? options.firstHealthDelayMs : undefined;
       // A slow old service: each answer comes just inside the plugin's waits.
       if (options.neverStops === true) setTimeout(answer, 150);
+      else if (firstDelay !== undefined) setTimeout(() => { if (!res.destroyed) answer(); }, firstDelay);
       else answer();
       return;
     }
@@ -127,6 +132,13 @@ describe('session-note.mjs version takeover', () => {
     expect(seen).toContain('POST /shutdown');
     // Only ever with the token from service.json.
     expect(shutdownTokens).toEqual([TOKEN]);
+  }, 15_000);
+
+  test('an older service whose first health answer is slow is still asked to shut down', async () => {
+    const seen = await fakeService('0.0.1', { firstHealthDelayMs: 500 });
+    expect(await run()).toBe(0);
+    expect(seen).toContain('POST /shutdown');
+    expect(seen).not.toContain('POST /task-guide');
   }, 15_000);
 
   test.each([
