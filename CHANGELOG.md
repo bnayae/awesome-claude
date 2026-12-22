@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Herd 1.9.0 (extension) and Claude plugin 1.9.0
 
 New:
 - Session page: agents and background shell jobs show under the task they work on. A guessed link is dimmed and says "guessed". Agents with no task show in "With no task". Earlier milestones show as one line each. The task the main session works on ends with "main ▶". Each group heading has a state bar.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.0
+
+- Session page: agents and background shell jobs show under the task they work on. Agents with no task show in "With no task".
+- Session page: "Collapse done tasks" is on by default and also folds skipped tasks.
+- The session page and the plugin now speak page protocol 4. Update the Claude plugin to 1.9.0 with the extension.
+
 ## 1.8.2
 
 - Larger icon: the giraffe now fills more of the square, so it is easier to see in the Extensions list.

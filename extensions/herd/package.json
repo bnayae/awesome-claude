@@ -3,7 +3,7 @@
   "displayName": "Herd",
   "description": "See every Claude Code agent across your repositories, know at once when one needs you, and choose what Claude can use.",
   "publisher": "BnayaEshet",
-  "version": "1.8.2",
+  "version": "1.9.0",
   "license": "MIT",
   "icon": "images/icon.png",
   "galleryBanner": {
