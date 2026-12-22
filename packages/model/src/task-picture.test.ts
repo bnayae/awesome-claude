@@ -2,7 +2,7 @@ import { describe, expect, it, test } from 'vitest';
 import type { TaskLink } from './agent-link.js';
 import type { Agent, ShellJob } from './agent.js';
 import type { SessionTask, TaskState } from './task-list.js';
-import { taskPicture } from './task-picture.js';
+import { bandTasks, taskPicture } from './task-picture.js';
 
 let clock = 0;
 function task(id: string, subject: string | undefined, state: TaskState, over: Partial<SessionTask> = {}): SessionTask {
@@ -137,5 +137,16 @@ describe('taskPicture', () => {
     expect(p.milestones.map((m) => m.name)).toEqual(['M5', 'M6']);
     expect(p.earlier).toEqual([]);
     expect(p.milestones[0]?.tasks[0]?.running.map((a) => a.id)).toEqual(['j1']);
+  });
+});
+
+describe('bandTasks', () => {
+  it('counts the current milestone and lists working and blocked tasks', () => {
+    const band = bandTasks([task('T1', 'M5 · a', 'done'), task('T2', 'M6 · b', 'done'), task('T3', 'M6 · c', 'blocked'), task('T4', 'M6 · d', 'fixing')]);
+    expect(band).toEqual({ milestone: { name: 'M6', done: 1, total: 3 }, working: [{ id: 'T4', state: 'fixing' }], blocked: ['T3'] });
+  });
+  it('has no milestone when tasks have no group', () => {
+    expect(bandTasks([task('T1', 'plain', 'running')]).milestone).toBeUndefined();
+    expect(bandTasks([]).milestone).toBeUndefined();
   });
 });
