@@ -423,7 +423,7 @@ export interface Rebuilt {
 
 /**
  * The rebuilt list in its order, each row overlaid by the live row with the same id: the live row keeps its state and
- * takes only a missing subject or note. Live rows the rebuilt list lacks come after.
+ * takes only a missing subject. Live rows the rebuilt list lacks come after.
  */
 function mergeTasks(live: readonly SessionTask[] | undefined, rebuilt: readonly SessionTask[]): readonly SessionTask[] {
   if (live === undefined) return rebuilt;
@@ -433,7 +433,6 @@ function mergeTasks(live: readonly SessionTask[] | undefined, rebuilt: readonly 
     return {
       ...row,
       ...(row.subject === undefined && from.subject !== undefined ? { subject: from.subject } : {}),
-      ...(row.note === undefined && from.note !== undefined ? { note: from.note } : {}),
     };
   });
   return [...overlaid, ...live.filter((row) => !rebuilt.some((r) => r.id === row.id))];
@@ -457,7 +456,7 @@ function fillSubagent(agent: Agent, sub: RebuiltSubagent): Agent {
 
 /**
  * Fills a session's missing task picture from its transcript (spec "A complete picture at any time"). Live wins:
- * a task row keeps its state and only takes a missing subject or note; a job or subagent already known is kept,
+ * a task row keeps its state and only takes a missing subject; a job or subagent already known is kept,
  * a subagent only takes a missing description and link. Finished subagents go to history. A running subagent runs
  * only when its agent id is known and the session holds no `Agent` call for it: otherwise the live hooks bring it.
  * A session whose turn ended meanwhile (in history) takes it as `end()` would: running jobs stop now, running
