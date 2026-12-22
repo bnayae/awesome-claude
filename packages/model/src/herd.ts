@@ -200,6 +200,25 @@ function track(agent: Agent, toolName: string, input: ToolInput, toolUseId: stri
   return agent;
 }
 
+/**
+ * Forgets a call that never ran: a denied or failed `Bash` or `Agent` call of the session leaves no shell job
+ * (one with no job id yet) and no `Agent` call behind. Other ids change nothing.
+ */
+function untrack(agent: Agent, event: HookEvent & { readonly toolUseId?: string }): Agent {
+  const id = event.toolUseId;
+  if (event.agentId !== undefined || id === undefined) return agent;
+  const jobs = agent.shellJobs;
+  const calls = agent.agentCalls;
+  const dropJob = jobs?.some((job) => job.toolUseId === id && job.jobId === undefined) ?? false;
+  const dropCall = calls?.some((call) => call.toolUseId === id) ?? false;
+  if (!dropJob && !dropCall) return agent;
+  return {
+    ...agent,
+    ...(jobs === undefined || !dropJob ? {} : { shellJobs: jobs.filter((job) => job.toolUseId !== id || job.jobId !== undefined) }),
+    ...(calls === undefined || !dropCall ? {} : { agentCalls: calls.filter((call) => call.toolUseId !== id) }),
+  };
+}
+
 function countEnd(today: HerdState['today'], runMs: number, shipped: boolean): HerdState['today'] {
   const agentMs = today.agentMs + Math.max(0, runMs);
   if (!shipped) return { ...today, failed: today.failed + 1, agentMs };
@@ -305,7 +324,7 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       return put(state, event.taskChange === undefined || event.agentId !== undefined ? agent : withTaskChange(agent, event.taskChange, now));
     }
     case 'PostToolUseFailure': {
-      const failed = { ...agent, errors: agent.errors + 1 };
+      const failed = { ...untrack(agent, event), errors: agent.errors + 1 };
       return put(state, isUpkeep(event.toolName, event.toolInput) ? failed : work(failed, now, undefined, subagentCount(state, event.sessionId)));
     }
     case 'PermissionRequest':
@@ -313,7 +332,7 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
     case 'Notification':
       return put(state, { ...agent, question: event.message ?? 'Claude is waiting for you', waitingSince: agent.waitingSince ?? now });
     case 'PermissionDenied':
-      return put(state, settleQuestion(agent, now));
+      return put(state, settleQuestion(untrack(agent, event), now));
     case 'SubagentStart': {
       if (event.agentId === undefined) return state;
       const id = subagentId(event.sessionId, event.agentId);

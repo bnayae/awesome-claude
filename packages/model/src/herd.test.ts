@@ -781,6 +781,29 @@ describe('task picture data', () => {
     expect(pruned.agents['s1']).toBeUndefined();
     expect(pruned.history[0]?.shellJobs?.[0]).toMatchObject({ state: 'stopped', endedAt: T0 + 2000 + 10 * 60_000 });
   });
+  test('a denied background Bash leaves no job, so the next Stop ends the session', () => {
+    const s = run([{ event: 'SessionStart', ...b }, bg('u1', 'Verify'), { event: 'PermissionDenied', ...b, toolName: 'Bash', toolUseId: 'u1', toolInput: { command: 'make verify', run_in_background: true } }]);
+    expect(s.agents['s1']?.shellJobs).toEqual([]);
+    expect(ev({ event: 'Stop', ...b }, s, T0 + 5000).agents['s1']).toBeUndefined();
+  });
+  test('a failed Agent call leaves no entry, and the next subagent of that type does not take its description', () => {
+    const s = run([{ event: 'SessionStart', ...b }, call('a1', 'Lost'), { event: 'PostToolUseFailure', ...b, toolName: 'Agent', toolUseId: 'a1', toolInput: { description: 'Lost', subagent_type: 'general-purpose' } }]);
+    expect(s.agents['s1']?.agentCalls).toEqual([]);
+    const started = ev({ event: 'SubagentStart', ...b, agentId: 'x', agentType: 'general-purpose' }, s, T0 + 5000);
+    expect(started.agents['s1/x']?.description).toBeUndefined();
+  });
+  test('a failure for a job that already has a job id keeps the job', () => {
+    const s = applyShellJobId(run([{ event: 'SessionStart', ...b }, bg('u1', 'Verify')]), 's1', 'u1', 'job1');
+    const failed = ev({ event: 'PostToolUseFailure', ...b, toolName: 'Bash', toolUseId: 'u1', toolInput: { command: 'make verify' } }, s, T0 + 5000);
+    expect(failed.agents['s1']?.shellJobs).toHaveLength(1);
+  });
+  test('closing an ask does not end a turn while a shell job runs', () => {
+    const s = run([{ event: 'SessionStart', ...b }, bg('u1', 'Verify'), { event: 'Stop', ...b }]);
+    const asked = applyAskOpen(s, 's1', { id: 'k1', spec: { kind: 'text', question: 'Go?' }, openedAt: T0 }, T0 + 5000);
+    expect(asked).not.toBeNull();
+    if (asked === null) return;
+    expect(applyAskClose(asked, 's1', 'k1', T0 + 6000).agents['s1']).toBeDefined();
+  });
   test('a subagent stop or a closed ask does not end a turn while a shell job runs', () => {
     const s = run([{ event: 'SessionStart', ...b }, bg('u1', 'Verify'), { event: 'SubagentStart', ...b, agentId: 'x', agentType: 'Plan' }, { event: 'Stop', ...b }, { event: 'SubagentStop', ...b, agentId: 'x' }]);
     expect(s.agents['s1']).toBeDefined();
