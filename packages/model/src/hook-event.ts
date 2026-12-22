@@ -11,11 +11,15 @@ interface Base {
   /** Set when the event comes from a subagent. */
   readonly agentId?: string;
   readonly agentType?: string;
+  /** Path of the session transcript file. */
+  readonly transcriptPath?: string;
 }
 
 interface ToolBase extends Base {
   readonly toolName: string;
   readonly toolInput: ToolInput;
+  /** Id of the tool call, from `tool_use_id`. */
+  readonly toolUseId?: string;
 }
 
 /** Claude Code hook input, typed. Field names follow https://code.claude.com/docs/en/hooks.md. */
@@ -108,8 +112,9 @@ export function parseHookEvent(input: unknown): HookEvent | null {
     cwd: str(input, 'cwd') ?? '',
     ...opt('agentId', str(input, 'agent_id')),
     ...opt('agentType', str(input, 'agent_type')),
+    ...opt('transcriptPath', str(input, 'transcript_path')),
   };
-  const tool = (): ToolBase => ({ ...base, toolName: str(input, 'tool_name') ?? '', toolInput: toolInput(input) });
+  const tool = (): ToolBase => ({ ...base, toolName: str(input, 'tool_name') ?? '', toolInput: toolInput(input), ...opt('toolUseId', str(input, 'tool_use_id')) });
   switch (event) {
     case 'SessionStart':
       return ({ event, ...base, ...opt('source', str(input, 'source')), ...opt('sessionTitle', str(input, 'session_title')) });

@@ -21,11 +21,11 @@ describe('parseHookEvent', () => {
   });
   test('SessionStart', () => {
     expect(parseHookEvent({ ...base, hook_event_name: 'SessionStart', source: 'resume', session_title: 'Fix login' })).toEqual({
-      event: 'SessionStart', sessionId: 's1', cwd: '/r/api', source: 'resume', sessionTitle: 'Fix login',
+      event: 'SessionStart', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', source: 'resume', sessionTitle: 'Fix login',
     });
   });
   test('UserPromptSubmit', () => {
-    expect(parseHookEvent({ ...base, hook_event_name: 'UserPromptSubmit', prompt: 'hi' })).toEqual({ event: 'UserPromptSubmit', sessionId: 's1', cwd: '/r/api', prompt: 'hi' });
+    expect(parseHookEvent({ ...base, hook_event_name: 'UserPromptSubmit', prompt: 'hi' })).toEqual({ event: 'UserPromptSubmit', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', prompt: 'hi' });
   });
   test('UserPromptSubmit cuts a long prompt at 4000 characters', () => {
     const event = parseHookEvent({ ...base, hook_event_name: 'UserPromptSubmit', prompt: 'x'.repeat(5000) });
@@ -34,44 +34,44 @@ describe('parseHookEvent', () => {
   test('PreToolUse keeps scalar tool input and agent ids', () => {
     expect(
       parseHookEvent({ ...base, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls', nested: { a: 1 }, n: 2 }, agent_id: 'a1', agent_type: 'Explore' }),
-    ).toEqual({ event: 'PreToolUse', sessionId: 's1', cwd: '/r/api', agentId: 'a1', agentType: 'Explore', toolName: 'Bash', toolInput: { command: 'ls', n: 2 } });
+    ).toEqual({ event: 'PreToolUse', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', agentId: 'a1', agentType: 'Explore', toolName: 'Bash', toolInput: { command: 'ls', n: 2 } });
   });
   test('PostToolUseFailure', () => {
     expect(parseHookEvent({ ...base, hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: {}, error: 'exit 1' })).toEqual({
-      event: 'PostToolUseFailure', sessionId: 's1', cwd: '/r/api', toolName: 'Bash', toolInput: {}, error: 'exit 1',
+      event: 'PostToolUseFailure', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', toolName: 'Bash', toolInput: {}, error: 'exit 1',
     });
   });
   test('PermissionRequest', () => {
     expect(parseHookEvent({ ...base, hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm x' } })).toEqual({
-      event: 'PermissionRequest', sessionId: 's1', cwd: '/r/api', toolName: 'Bash', toolInput: { command: 'rm x' },
+      event: 'PermissionRequest', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', toolName: 'Bash', toolInput: { command: 'rm x' },
     });
   });
   test('PermissionDenied', () => {
     expect(parseHookEvent({ ...base, hook_event_name: 'PermissionDenied', tool_name: 'Bash', tool_input: {}, reason: 'user' })).toEqual({
-      event: 'PermissionDenied', sessionId: 's1', cwd: '/r/api', toolName: 'Bash', toolInput: {}, reason: 'user',
+      event: 'PermissionDenied', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', toolName: 'Bash', toolInput: {}, reason: 'user',
     });
   });
   test('Notification', () => {
     expect(parseHookEvent({ ...base, hook_event_name: 'Notification', message: 'Claude needs input', notification_type: 'permission_prompt' })).toEqual({
-      event: 'Notification', sessionId: 's1', cwd: '/r/api', message: 'Claude needs input', notificationType: 'permission_prompt',
+      event: 'Notification', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', message: 'Claude needs input', notificationType: 'permission_prompt',
     });
   });
   test('SubagentStart and SubagentStop', () => {
     expect(parseHookEvent({ ...base, hook_event_name: 'SubagentStart', agent_id: 'a1', agent_type: 'Explore' })).toEqual({
-      event: 'SubagentStart', sessionId: 's1', cwd: '/r/api', agentId: 'a1', agentType: 'Explore',
+      event: 'SubagentStart', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', agentId: 'a1', agentType: 'Explore',
     });
     expect(parseHookEvent({ ...base, hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: 'Explore', last_assistant_message: 'done' })).toEqual({
-      event: 'SubagentStop', sessionId: 's1', cwd: '/r/api', agentId: 'a1', agentType: 'Explore', lastAssistantMessage: 'done',
+      event: 'SubagentStop', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', agentId: 'a1', agentType: 'Explore', lastAssistantMessage: 'done',
     });
   });
   test('TaskCreated and TaskCompleted', () => {
-    expect(parseHookEvent({ ...base, hook_event_name: 'TaskCreated', task_id: 't1', task_subject: 'x' })).toEqual({ event: 'TaskCreated', sessionId: 's1', cwd: '/r/api', taskId: 't1' });
-    expect(parseHookEvent({ ...base, hook_event_name: 'TaskCompleted', task_id: 't1' })).toEqual({ event: 'TaskCompleted', sessionId: 's1', cwd: '/r/api', taskId: 't1' });
+    expect(parseHookEvent({ ...base, hook_event_name: 'TaskCreated', task_id: 't1', task_subject: 'x' })).toEqual({ event: 'TaskCreated', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', taskId: 't1' });
+    expect(parseHookEvent({ ...base, hook_event_name: 'TaskCompleted', task_id: 't1' })).toEqual({ event: 'TaskCompleted', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', taskId: 't1' });
   });
   test('Stop, StopFailure, SessionEnd', () => {
-    expect(parseHookEvent({ ...base, hook_event_name: 'Stop', stop_hook_active: false })).toEqual({ event: 'Stop', sessionId: 's1', cwd: '/r/api' });
-    expect(parseHookEvent({ ...base, hook_event_name: 'StopFailure', error: 'rate_limit' })).toEqual({ event: 'StopFailure', sessionId: 's1', cwd: '/r/api', error: 'rate_limit' });
-    expect(parseHookEvent({ ...base, hook_event_name: 'SessionEnd', reason: 'other' })).toEqual({ event: 'SessionEnd', sessionId: 's1', cwd: '/r/api', reason: 'other' });
+    expect(parseHookEvent({ ...base, hook_event_name: 'Stop', stop_hook_active: false })).toEqual({ event: 'Stop', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl' });
+    expect(parseHookEvent({ ...base, hook_event_name: 'StopFailure', error: 'rate_limit' })).toEqual({ event: 'StopFailure', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', error: 'rate_limit' });
+    expect(parseHookEvent({ ...base, hook_event_name: 'SessionEnd', reason: 'other' })).toEqual({ event: 'SessionEnd', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', reason: 'other' });
   });
 });
 
@@ -105,10 +105,10 @@ describe('PostToolUse task changes (real hook stdin)', () => {
   });
   test('PostToolUse for Bash has no taskChange', () => {
     const e = parseHookEvent({ ...base, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'ls' }, tool_response: {} });
-    expect(e).toEqual({ event: 'PostToolUse', sessionId: 's1', cwd: '/r/api', toolName: 'Bash', toolInput: { command: 'ls' } });
+    expect(e).toEqual({ event: 'PostToolUse', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', toolName: 'Bash', toolInput: { command: 'ls' } });
   });
   test('TaskCreated stdin carries the id', () => {
-    expect(parseHookEvent(fixture('task-created'))).toEqual({ event: 'TaskCreated', sessionId: 's1', cwd: '/r/api', taskId: '1' });
+    expect(parseHookEvent(fixture('task-created'))).toEqual({ event: 'TaskCreated', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl', taskId: '1' });
   });
 });
 
@@ -124,5 +124,16 @@ describe('summarizeTool', () => {
   });
   test('no useful input shows the tool name', () => {
     expect(summarizeTool('TodoWrite', {})).toBe('TodoWrite');
+  });
+});
+
+describe('transcript path and tool use id', () => {
+  test('keeps transcript_path and tool_use_id', () => {
+    const e = parseHookEvent({ session_id: 's1', hook_event_name: 'PreToolUse', cwd: '/r', transcript_path: '/t/s1.jsonl', tool_name: 'Bash', tool_use_id: 'toolu_1', tool_input: { command: 'make verify', run_in_background: true, description: '[T6] Run verify' } });
+    expect(e).toMatchObject({ transcriptPath: '/t/s1.jsonl', toolUseId: 'toolu_1', toolInput: { run_in_background: true, description: '[T6] Run verify' } });
+  });
+  test('leaves both out when missing', () => {
+    const e = parseHookEvent({ session_id: 's1', hook_event_name: 'Stop', cwd: '/r' });
+    expect(e).not.toHaveProperty('transcriptPath');
   });
 });
