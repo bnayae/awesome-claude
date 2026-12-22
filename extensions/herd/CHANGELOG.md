@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.2
+
+- Larger icon: the giraffe now fills more of the square, so it is easier to see in the Extensions list.
+
 ## 1.8.1
 
 - New icon: a redrawn, coloured giraffe on a scooter, on a transparent background.

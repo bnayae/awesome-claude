@@ -14,7 +14,7 @@ export interface SetupState {
 export const HERD_MARKETPLACE = 'awesome-claude';
 export const HERD_PLUGIN_ID = 'herd@awesome-claude';
 /** The version in claude-plugins/herd/.claude-plugin/plugin.json; a test keeps the two equal. Older installs need an update. */
-export const HERD_PLUGIN_VERSION = '1.8.1';
+export const HERD_PLUGIN_VERSION = '1.8.2';
 /** The plugin and marketplace Herd replaces. Named here only so they can be removed. */
 export const LEGACY_MARKETPLACE = 'fleet-local';
 export const LEGACY_PLUGIN_ID = 'fleet@fleet-local';

@@ -1,5 +1,12 @@
 # Changelog
 
+## Herd 1.8.2 (extension) and Claude plugin 1.8.2
+
+Changed:
+- New icon for the extension and the plugin: the giraffe is cropped tighter and fills more of the square, so it is easier to see at small sizes.
+
+Breaking: none.
+
 ## Herd 1.8.1 (extension) and Claude plugin 1.8.1
 
 Changed:
