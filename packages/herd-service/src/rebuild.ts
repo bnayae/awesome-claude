@@ -37,7 +37,7 @@ function tasksItems(command: string): TaskChange | undefined {
   return items === null ? undefined : { kind: 'items', items };
 }
 
-/** The first content item of a message, when the message has a content list. */
+/** The content list of a line's message; empty when the message has none. */
 function contentOf(line: JsonRecord): readonly unknown[] {
   const message = line['message'];
   const content = isRecord(message) ? message['content'] : undefined;

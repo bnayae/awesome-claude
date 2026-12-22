@@ -40,6 +40,10 @@ describe('parseTranscriptLine', () => {
     expect(parseTranscriptLine(enqueue(body))).toEqual([{ kind: 'agent-end', agentId: 'a1' }]);
   });
 
+  test('exit code is read only from "(exit code N)" or "failed with exit code N", not from the command name', () => {
+    expect(parseTranscriptLine(enqueue(notification({ taskId: 'j1', toolUseId: 't1', status: 'completed', summary: 'Background command "check exit code 3" completed (exit code 0)' })))).toEqual([{ kind: 'job-end', jobId: 'j1', state: 'done', exitCode: 0 }]);
+  });
+
   test('an unknown status is ignored', () => {
     expect(parseTranscriptLine(enqueue(notification({ taskId: 'j1', toolUseId: 't1', status: 'paused', summary: 'Background command "X" paused' })))).toEqual([]);
   });

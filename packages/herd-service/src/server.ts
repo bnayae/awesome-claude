@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, promptExcerpt, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, promptExcerpt, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
@@ -480,19 +480,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
   /** Sessions whose picture was rebuilt from the transcript in this service run: at most once each. */
   const rebuilt = new Set<string>();
-  /**
-   * The service lacks the session's task picture: it is unknown (Herd started late), or it came back from history
-   * with no task titles (a restart), and no shell job, `Agent` call or described subagent is known for it. A subagent
-   * that only its own hooks made (it ran across a restart) has no description, so it does not count.
-   */
-  const pictureMissing = (sessionId: string): boolean => {
-    const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
-    if (session === undefined) return true;
-    if (session.kind !== 'session') return false;
-    const noTitles = (session.taskList ?? []).every((row) => row.subject === undefined);
-    const noAgents = (session.shellJobs ?? []).length === 0 && (session.agentCalls ?? []).length === 0 && !Object.values(state.agents).some((a) => a.kind === 'subagent' && a.sessionId === sessionId && a.description !== undefined);
-    return noTitles && noAgents;
-  };
   /** Rebuilds the session's picture from its transcript, off the hook path. Live events that came meanwhile win. */
   const rebuildPicture = async (sessionId: string, transcriptPath: string): Promise<void> => {
     let size = 0;
@@ -519,7 +506,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const stepBefore = state.agents[event.sessionId]?.currentStep;
     // Judged before the event: the event's own job, call or task must not hide a missing picture.
     const transcriptPath = event.agentId === undefined ? event.transcriptPath : undefined;
-    const rebuild = transcriptPath !== undefined && !rebuilt.has(event.sessionId) && pictureMissing(event.sessionId);
+    const rebuild = transcriptPath !== undefined && !rebuilt.has(event.sessionId) && pictureMissing(state, event.sessionId);
     update(applyHookEvent(state, event, now(), resolve));
     // Only a running session: one the event left in history (a stray PostToolUse after a restart) waits for its next turn.
     if (rebuild && state.agents[event.sessionId] !== undefined) {

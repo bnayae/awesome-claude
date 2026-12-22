@@ -422,6 +422,22 @@ export interface Rebuilt {
 }
 
 /**
+ * The service lacks the session's task picture: the session is unknown (Herd started late), or it came back from
+ * history with no task titles (a restart), and it has no labelled shell job, no `Agent` call and no described
+ * subagent. A job reloaded from disk has an empty label, and a subagent that only its own hooks made (it ran across
+ * a restart) has no description: neither counts.
+ */
+export function pictureMissing(state: HerdState, sessionId: string): boolean {
+  const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
+  if (session === undefined) return true;
+  if (session.kind !== 'session') return false;
+  const noTitles = (session.taskList ?? []).every((row) => row.subject === undefined);
+  const noJobs = !(session.shellJobs ?? []).some((job) => job.label !== '');
+  const noSubagents = !Object.values(state.agents).some((a) => a.kind === 'subagent' && a.sessionId === sessionId && a.description !== undefined);
+  return noTitles && noJobs && (session.agentCalls ?? []).length === 0 && noSubagents;
+}
+
+/**
  * The rebuilt list in its order, merged with the session's rows by id. A row with a subject was set live and keeps
  * everything. A row with none came from disk: it takes the rebuilt row (subject, state, note, times) and keeps only
  * its worked minutes. Session rows the rebuilt list lacks come after.
@@ -473,7 +489,11 @@ export function applyRebuild(state: HerdState, sessionId: string, rebuilt: Rebui
     list = next;
   }
   const taskList = mergeTasks(session.taskList, list);
-  const liveJobs = session.shellJobs ?? [];
+  // A job reloaded from disk has an empty label: it takes the rebuilt one and keeps its own state and times.
+  const liveJobs = (session.shellJobs ?? []).map((job): ShellJob => {
+    const label = job.label === '' ? rebuilt.jobs.find((r) => r.toolUseId === job.toolUseId)?.label : undefined;
+    return label === undefined ? job : { ...job, label };
+  });
   const jobs = [...rebuilt.jobs.filter((job) => !liveJobs.some((j) => j.toolUseId === job.toolUseId)), ...liveJobs].sort((a, b) => a.startedAt - b.startedAt);
   const pastGroups = session.pastGroups ?? past;
   const merged: Agent = {

@@ -18,7 +18,7 @@ export interface ReadPoint {
 const MAX_READ = 4 * 1024 * 1024;
 const NOTIFICATION = /<task-notification>([\s\S]*?)<\/task-notification>/g;
 /** `completed (exit code 2)` and `failed with exit code 143`. */
-const EXIT_CODE = /exit code (-?\d+)/;
+const EXIT_CODE = /(?:\(|failed with )exit code (-?\d+)/;
 /** Summaries of a subagent's end: `Agent "X" finished`, `Background agent "X" didn't finish ...`. */
 const AGENT_SUMMARY = /^(Background )?agent /i;
 

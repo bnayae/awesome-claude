@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
-import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, hasRunningWork, isHerdState, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt } from './herd.js';
+import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt } from './herd.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
 
@@ -854,6 +854,31 @@ describe('applyRebuild', () => {
   test('replay keeps earlier milestones', () => {
     const rebuilt: Rebuilt = { ...empty, changes: [created('1', 'M5 · Old'), { at: T0 + 1, change: { kind: 'native', id: '1', status: 'deleted' } }, created('2', 'M6 · New', T0 + 2)] };
     expect(applyRebuild(started(), 's1', rebuilt, T0).agents['s1']?.pastGroups).toEqual([{ name: 'M5', done: 0, total: 1 }]);
+  });
+
+  test('a job from disk (empty label) takes the rebuilt label and keeps its own state and times', () => {
+    const s0 = started();
+    const s1 = s0.agents['s1'];
+    if (s1 === undefined) throw new Error('no s1');
+    const disk: HerdState = { ...s0, agents: { s1: { ...s1, shellJobs: [{ toolUseId: 'u1', jobId: 'j1', label: '', startedAt: T0 - 9000, endedAt: T0 - 8000, state: 'failed', exitCode: 2 }] } } };
+    const rebuilt: Rebuilt = { ...empty, jobs: [{ toolUseId: 'u1', jobId: 'j1', label: 'make a', startedAt: T0 - 9500, state: 'running' }] };
+    expect(applyRebuild(disk, 's1', rebuilt, T0).agents['s1']?.shellJobs).toEqual([{ toolUseId: 'u1', jobId: 'j1', label: 'make a', startedAt: T0 - 9000, endedAt: T0 - 8000, state: 'failed', exitCode: 2 }]);
+  });
+
+  test('pictureMissing: unknown or subjectless sessions with no labelled job, call or described subagent', () => {
+    const s0 = started();
+    const s1 = s0.agents['s1'];
+    if (s1 === undefined) throw new Error('no s1');
+    const withJob = (label: string): HerdState => ({ ...s0, agents: { s1: { ...s1, shellJobs: [{ toolUseId: 'u1', label, startedAt: T0, state: 'done' }] } } });
+    expect(pictureMissing(EMPTY_HERD, 's1')).toBe(true);
+    expect(pictureMissing(s0, 's1')).toBe(true);
+    expect(pictureMissing(withJob(''), 's1')).toBe(true);
+    expect(pictureMissing(withJob('make a'), 's1')).toBe(false);
+    expect(pictureMissing(withList(s0, [{ id: '1', subject: 'A', state: 'pending', since: T0, reviewRounds: 0 }]), 's1')).toBe(false);
+    const sub = run([{ event: 'SessionStart', ...b }, { event: 'SubagentStart', ...b, agentId: 'x', agentType: 'Explore' }]);
+    expect(pictureMissing(sub, 's1')).toBe(true);
+    const described = run([{ event: 'SessionStart', ...b }, { event: 'PreToolUse', ...b, toolName: 'Agent', toolUseId: 'a1', toolInput: { description: 'R', subagent_type: 'Explore' } }, { event: 'SubagentStart', ...b, agentId: 'x', agentType: 'Explore' }]);
+    expect(pictureMissing(described, 's1')).toBe(false);
   });
 
   test('rebuilt jobs join the session; a live job with the same toolUseId is kept as is', () => {
