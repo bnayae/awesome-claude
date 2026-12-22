@@ -6,7 +6,7 @@ import { dayKey, type DayStats } from './stats.js';
 import { promptExcerpt, SUMMARY_MAX } from './prompt-excerpt.js';
 import { summarizeTool, type HookEvent, type ToolInput } from './hook-event.js';
 import { isUpkeep, toolKind, type ToolKind } from './activity.js';
-import { applyTaskChange, keepPastGroups, markTaskWork, taskCounts, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
+import { applyTaskChange, keepPastGroups, markTaskWork, taskCounts, type PastGroup, type SessionTask, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 import { addWaiting, markWork, minuteOf } from './timeline.js';
 
 /** Where an agent works. Resolved from its `cwd` by the caller (git lookup lives outside the model). */
@@ -400,6 +400,103 @@ export function applyShellJobEnd(state: HerdState, sessionId: string, jobId: str
   const updated: Agent = { ...agent, shellJobs: jobs.map((job) => (job.jobId === jobId && isRunning(job) ? ended(job) : job)) };
   const next = put(state, updated);
   return next.turnEnded[sessionId] && !hasRunningWork(next, sessionId) && updated.ask === undefined ? end(next, updated, now) : next;
+}
+
+/** A subagent the transcript shows: its `Agent` call, and its end when the transcript has one. */
+export interface RebuiltSubagent {
+  readonly toolUseId: string;
+  /** From the call's result. Live hooks name the subagent `<sessionId>/<agentId>`. */
+  readonly agentId?: string;
+  readonly subagentType: string;
+  readonly label: string;
+  readonly link?: TaskLink;
+  readonly startedAt: number;
+  readonly endedAt?: number;
+}
+
+/** A session's task picture as its transcript tells it: task changes in order, shell jobs and subagents. */
+export interface Rebuilt {
+  readonly changes: readonly { readonly at: number; readonly change: TaskChange }[];
+  readonly jobs: readonly ShellJob[];
+  readonly subagents: readonly RebuiltSubagent[];
+}
+
+/** Live rows keep their state; a row with no subject or note takes the rebuilt one. Rebuilt rows the live list lacks come after. */
+function mergeTasks(live: readonly SessionTask[] | undefined, rebuilt: readonly SessionTask[]): readonly SessionTask[] {
+  if (live === undefined) return rebuilt;
+  const filled = live.map((row): SessionTask => {
+    const from = rebuilt.find((r) => r.id === row.id);
+    if (from === undefined) return row;
+    return {
+      ...row,
+      ...(row.subject === undefined && from.subject !== undefined ? { subject: from.subject } : {}),
+      ...(row.note === undefined && from.note !== undefined ? { note: from.note } : {}),
+    };
+  });
+  return [...filled, ...rebuilt.filter((r) => !live.some((row) => row.id === r.id))];
+}
+
+/** Inserts `entry` before the first entry that ended earlier, so history stays newest first. */
+function insertHistory(history: readonly Agent[], entry: Agent): Agent[] {
+  const endedAt = entry.endedAt ?? Number.POSITIVE_INFINITY;
+  const at = history.findIndex((h) => (h.endedAt ?? 0) < endedAt);
+  return at < 0 ? [...history, entry] : [...history.slice(0, at), entry, ...history.slice(at)];
+}
+
+/** Adds the parts a known subagent lacks (description, link). Live wins for the rest. */
+function fillSubagent(agent: Agent, sub: RebuiltSubagent): Agent {
+  return {
+    ...agent,
+    ...(agent.description === undefined ? { description: sub.label } : {}),
+    ...(agent.link === undefined && sub.link !== undefined ? { link: sub.link } : {}),
+  };
+}
+
+/**
+ * Fills a session's missing task picture from its transcript (spec "A complete picture at any time"). Live wins:
+ * a task row keeps its state and only takes a missing subject or note; a job or subagent already known is kept,
+ * a subagent only takes a missing description and link. Finished subagents go to history, running ones run.
+ * The session may be running or in history. An unknown session gives the same state.
+ */
+export function applyRebuild(state: HerdState, sessionId: string, rebuilt: Rebuilt, now: number): HerdState {
+  const running = state.agents[sessionId];
+  const session = running ?? state.history.find((h) => h.id === sessionId);
+  if (session?.kind !== 'session') return state;
+  let list: SessionTask[] = [];
+  let past: readonly PastGroup[] | undefined;
+  for (const { at, change } of rebuilt.changes) {
+    const next = applyTaskChange(list, change, at);
+    past = keepPastGroups(list, next, past);
+    list = next;
+  }
+  const taskList = mergeTasks(session.taskList, list);
+  const liveJobs = session.shellJobs ?? [];
+  const jobs = [...rebuilt.jobs.filter((job) => !liveJobs.some((j) => j.toolUseId === job.toolUseId)), ...liveJobs].sort((a, b) => a.startedAt - b.startedAt);
+  const pastGroups = session.pastGroups ?? past;
+  const updated: Agent = {
+    ...session,
+    ...(taskList.length === 0 && session.taskList === undefined ? {} : { taskList, tasks: taskCounts(taskList) }),
+    ...(jobs.length === 0 ? {} : { shellJobs: jobs }),
+    ...(pastGroups === undefined ? {} : { pastGroups }),
+  };
+  let next: HerdState = running === undefined ? { ...state, history: state.history.map((h) => (h === session ? updated : h)) } : put(state, updated);
+  for (const sub of rebuilt.subagents) {
+    const id = subagentId(sessionId, sub.agentId ?? sub.toolUseId);
+    const live = next.agents[id];
+    if (live !== undefined) {
+      next = put(next, fillSubagent(live, sub));
+      continue;
+    }
+    if (next.history.some((h) => h.id === id)) {
+      next = { ...next, history: next.history.map((h) => (h.id === id ? fillSubagent(h, sub) : h)) };
+      continue;
+    }
+    const base = newAgent(id, 'subagent', sessionId, sub.subagentType, session, sub.startedAt);
+    const agent: Agent = { ...base, agentType: sub.subagentType, description: sub.label, ...(sub.link === undefined ? {} : { link: sub.link }), lastStepAt: sub.endedAt ?? now };
+    if (sub.endedAt === undefined && running !== undefined) next = put(next, agent);
+    else next = { ...next, history: insertHistory(next.history, sub.endedAt === undefined ? agent : { ...agent, endedAt: sub.endedAt }).slice(0, HISTORY_LIMIT) };
+  }
+  return next;
 }
 
 /** Sets the monitor page on a session. Null when the session is not running here. The caller checks the URL. */

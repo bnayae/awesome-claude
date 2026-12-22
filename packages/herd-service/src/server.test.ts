@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -1748,5 +1748,45 @@ describe('transcript tail', () => {
     appendFileSync(transcript, `${JSON.stringify({ type: 'queue-operation', operation: 'enqueue', content })}\n`);
     const { message } = waitFor(info, 'view', (m) => jobOf(m)?.[0]?.state === 'failed');
     expect(jobOf(await message)?.[0]).toMatchObject({ jobId: 'j1', state: 'failed', exitCode: 2 });
+  });
+});
+
+describe('transcript rebuild', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(import.meta.dirname, '../.test-tmp-'));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const fixture = path.join(import.meta.dirname, 'fixtures', 'transcript-small.jsonl');
+  const hook = (transcript: string, event = 'UserPromptSubmit'): object => ({ session_id: 's1', cwd: '/w', hook_event_name: event, transcript_path: transcript, prompt: 'go' });
+  const rebuiltIn = (m: ServerMessage): boolean => (m.type === 'snapshot' || m.type === 'state') && m.state.agents['s1']?.taskList?.[0]?.subject !== undefined;
+  const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+  test('the first hook of a session Herd lacks rebuilds its picture from the transcript', async () => {
+    const transcript = path.join(dir, 's1.jsonl');
+    copyFileSync(fixture, transcript);
+    const info = await start();
+    await post(info, '/hook', hook(transcript));
+    const state = stateOf(await waitFor(info, 'view', rebuiltIn).message);
+    expect(state.agents['s1']?.taskList).toEqual([expect.objectContaining({ id: '1', subject: 'M6 · Docs', state: 'running' })]);
+    expect(state.agents['s1']?.shellJobs).toEqual([expect.objectContaining({ jobId: 'bjob1', state: 'done', exitCode: 0, link: { taskId: '1', by: 'guess' } })]);
+    expect(state.history.find((h) => h.id === 's1/aag1')).toMatchObject({ kind: 'subagent', description: 'Review', link: { taskId: '1', by: 'tag' } });
+  });
+
+  test('it runs at most once per session; a missing transcript logs once and changes nothing', async () => {
+    const logs: string[] = [];
+    const info = await start({ log: (line) => logs.push(line) });
+    const missing = path.join(dir, 'gone.jsonl');
+    await post(info, '/hook', hook(missing));
+    await post(info, '/hook', hook(missing, 'PreToolUse'));
+    await pause(100);
+    expect(logs.filter((line) => line.includes('could not rebuild the task picture'))).toHaveLength(1);
+    copyFileSync(fixture, missing);
+    await post(info, '/hook', hook(missing));
+    await pause(100);
+    const state = stateOf(await waitFor(info, 'view', hasAgent('s1')).message);
+    expect(state.agents['s1']?.taskList).toBeUndefined();
   });
 });

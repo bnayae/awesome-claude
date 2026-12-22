@@ -66,8 +66,11 @@ function nativeStatus(value: string | undefined): NativeStatus | undefined {
   return value === 'pending' || value === 'in_progress' || value === 'completed' ? value : undefined;
 }
 
-/** The task change a task tool made, read from the hook's `tool_input` and `tool_response`. Other tools give none. */
-function taskChange(toolName: string, input: JsonRecord): TaskChange | undefined {
+/**
+ * The task change a task tool made, read from the hook's `tool_input` and `tool_response`. Other tools give none.
+ * The transcript rebuild passes a call's input and its `toolUseResult` in the same shape.
+ */
+export function taskChange(toolName: string, input: JsonRecord): TaskChange | undefined {
   const toolIn = isRecord(input['tool_input']) ? input['tool_input'] : {};
   const toolOut = isRecord(input['tool_response']) ? input['tool_response'] : {};
   switch (toolName) {

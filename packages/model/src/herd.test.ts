@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
-import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, hasRunningWork, isHerdState, pruneStale, type HerdState, type PlaceResolver, type PolledAgent } from './herd.js';
+import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, hasRunningWork, isHerdState, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt } from './herd.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
 
@@ -819,5 +819,75 @@ describe('task picture data', () => {
   test('an Agent call no subagent took does not carry into the next turn', () => {
     const s = run([{ event: 'SessionStart', ...b }, call('a1', 'First'), { event: 'Stop', ...b }, { event: 'UserPromptSubmit', ...b, prompt: 'again' }, call('a2', 'Second'), { event: 'SubagentStart', ...b, agentId: 'x', agentType: 'general-purpose' }]);
     expect(s.agents['s1/x']?.description).toBe('Second');
+  });
+});
+
+describe('applyRebuild', () => {
+  const started = (): HerdState => run([{ event: 'SessionStart', ...b }]);
+  const withList = (state: HerdState, taskList: NonNullable<HerdState['agents'][string]['taskList']>): HerdState => {
+    const s1 = state.agents['s1'];
+    if (s1 === undefined) throw new Error('no s1');
+    return { ...state, agents: { ...state.agents, s1: { ...s1, taskList } } };
+  };
+  const empty: Rebuilt = { changes: [], jobs: [], subagents: [] };
+  const created = (id: string, subject: string, when = T0): Rebuilt['changes'][number] => ({ at: when, change: { kind: 'native', id, status: 'pending', subject } });
+
+  test('applyRebuild fills missing subjects but keeps live state', () => {
+    const live = withList(started(), [{ id: '1', state: 'done', since: T0, reviewRounds: 0 }]);
+    const rebuilt: Rebuilt = { ...empty, changes: [created('1', 'M6 · Docs'), { at: T0 + 1000, change: { kind: 'native', id: '1', status: 'in_progress' } }] };
+    const s1 = applyRebuild(live, 's1', rebuilt, T0 + 5000).agents['s1'];
+    expect(s1?.taskList).toEqual([expect.objectContaining({ id: '1', state: 'done', subject: 'M6 · Docs' })]);
+    expect(s1?.tasks).toEqual({ done: 1, total: 1 });
+  });
+
+  test('a session with no list takes the rebuilt list, and rows the live list lacks are added', () => {
+    const rebuilt: Rebuilt = { ...empty, changes: [created('1', 'A'), created('2', 'B')] };
+    expect(applyRebuild(started(), 's1', rebuilt, T0).agents['s1']?.taskList?.map((row) => row.subject)).toEqual(['A', 'B']);
+    const live = withList(started(), [{ id: '2', state: 'running', since: T0, reviewRounds: 0, subject: 'Live B' }]);
+    expect(applyRebuild(live, 's1', rebuilt, T0).agents['s1']?.taskList?.map((row) => [row.id, row.subject, row.state])).toEqual([['2', 'Live B', 'running'], ['1', 'A', 'pending']]);
+  });
+
+  test('replay keeps earlier milestones', () => {
+    const rebuilt: Rebuilt = { ...empty, changes: [created('1', 'M5 · Old'), { at: T0 + 1, change: { kind: 'native', id: '1', status: 'deleted' } }, created('2', 'M6 · New', T0 + 2)] };
+    expect(applyRebuild(started(), 's1', rebuilt, T0).agents['s1']?.pastGroups).toEqual([{ name: 'M5', done: 0, total: 1 }]);
+  });
+
+  test('rebuilt jobs join the session; a live job with the same toolUseId is kept as is', () => {
+    const live = run([{ event: 'SessionStart', ...b }, { event: 'PreToolUse', ...b, toolName: 'Bash', toolUseId: 'u2', toolInput: { command: 'make b', run_in_background: true } }]);
+    const rebuilt: Rebuilt = {
+      ...empty,
+      jobs: [
+        { toolUseId: 'u1', jobId: 'j1', label: 'make a', startedAt: T0 - 9000, endedAt: T0 - 8000, state: 'done', exitCode: 0 },
+        { toolUseId: 'u2', jobId: 'j2', label: 'rebuilt', startedAt: T0 - 5000, state: 'done', exitCode: 0 },
+      ],
+    };
+    const jobs = applyRebuild(live, 's1', rebuilt, T0 + 5000).agents['s1']?.shellJobs;
+    expect(jobs?.map((job) => [job.toolUseId, job.label, job.state])).toEqual([['u1', 'make a', 'done'], ['u2', 'make b', 'running']]);
+  });
+
+  test('a finished subagent goes to history; a running one runs; a known one only gets its missing parts', () => {
+    const live = run([{ event: 'SessionStart', ...b }, { event: 'SubagentStart', ...b, agentId: 'x3', agentType: 'Explore' }]);
+    const rebuilt: Rebuilt = {
+      ...empty,
+      subagents: [
+        { toolUseId: 'a1', agentId: 'x1', subagentType: 'general-purpose', label: 'Review', link: { taskId: '1', by: 'tag' }, startedAt: T0 - 9000, endedAt: T0 - 8000 },
+        { toolUseId: 'a2', agentId: 'x2', subagentType: 'Explore', label: 'Look', startedAt: T0 - 7000 },
+        { toolUseId: 'a3', agentId: 'x3', subagentType: 'Explore', label: 'Search', link: { taskId: '1', by: 'guess' }, startedAt: T0 - 6000 },
+      ],
+    };
+    const s = applyRebuild(live, 's1', rebuilt, T0 + 5000);
+    expect(s.history.find((h) => h.id === 's1/x1')).toMatchObject({ kind: 'subagent', sessionId: 's1', name: 'general-purpose', description: 'Review', link: { taskId: '1', by: 'tag' }, startedAt: T0 - 9000, endedAt: T0 - 8000 });
+    expect(s.agents['s1/x2']).toMatchObject({ kind: 'subagent', description: 'Look', startedAt: T0 - 7000 });
+    expect(s.agents['s1/x2']?.endedAt).toBeUndefined();
+    expect(s.agents['s1/x3']).toMatchObject({ description: 'Search', link: { taskId: '1', by: 'guess' }, startedAt: T0 + 1000 });
+  });
+
+  test('a session in history takes the rebuild too; an unknown session changes nothing', () => {
+    const ended = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
+    const rebuilt: Rebuilt = { ...empty, changes: [created('1', 'A')], subagents: [{ toolUseId: 'a1', subagentType: 'Explore', label: 'Look', startedAt: T0 - 7000 }] };
+    const s = applyRebuild(ended, 's1', rebuilt, T0 + 5000);
+    expect(s.history.find((h) => h.id === 's1')?.taskList?.map((row) => row.subject)).toEqual(['A']);
+    expect(s.history.find((h) => h.id === 's1/a1')).toMatchObject({ kind: 'subagent', description: 'Look' });
+    expect(applyRebuild(ended, 'nope', rebuilt, T0)).toBe(ended);
   });
 });
