@@ -124,4 +124,39 @@ describe('version takeover', () => {
     expect(info.pid).not.toBe(process.pid);
     expect(readServiceInfo(dir)?.pid).toBe(info.pid);
   }, 20_000);
+
+  // Under load a health answer can miss the 500 ms check. The older service is then not dead:
+  // it answers on the next check and must still be replaced, not returned as the new one.
+  test('an older service whose first health answer is slow is still replaced', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'herd-takeover-'));
+    other = dir;
+    const token = randomBytes(32).toString('hex');
+    const answerKey = randomBytes(32).toString('hex');
+    const shutdowns: string[] = [];
+    let healthChecks = 0;
+    const server = createServer((req, res) => {
+      if (req.url === '/shutdown') {
+        shutdowns.push(req.headers['x-herd-token'] === token ? 'ok' : 'bad token');
+        res.writeHead(204).end();
+        server.closeAllConnections();
+        server.close();
+        return;
+      }
+      const challenge = req.headers['x-herd-challenge'];
+      const body = JSON.stringify({ protocol: 3, pid: process.pid, version: '1.5.0', ...(typeof challenge === 'string' ? { proof: proveChallenge(answerKey, challenge) } : {}) });
+      const delayMs = healthChecks++ === 0 ? 800 : 0;
+      setTimeout(() => {
+        if (!res.destroyed) res.writeHead(200, { 'content-type': 'application/json' }).end(body);
+      }, delayMs);
+    });
+    fake = server;
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('no port');
+    writeServiceInfo(dir, { port: address.port, token, answerKey, pid: process.pid, protocol: 3 });
+    const info = await ensureService(dir, script, envFor(dir), 10_000, '1.6.0');
+    expect(shutdowns).toEqual(['ok']);
+    expect(info.pid).not.toBe(process.pid);
+    expect(readServiceInfo(dir)?.pid).toBe(info.pid);
+  }, 20_000);
 });

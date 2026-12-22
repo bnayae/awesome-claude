@@ -223,7 +223,8 @@ describe('permission wait', () => {
     const info = await start();
     const t = Date.now();
     expect(await (await post(info, '/permission', request)).json()).toEqual({});
-    expect(Date.now() - t).toBeLessThan(100);
+    // "At once" means well before the 2 s permission wait, with room for a loaded machine.
+    expect(Date.now() - t).toBeLessThan(1_000);
   });
 
   test('a view answer is returned; a second answer is ignored', async () => {
@@ -1248,13 +1249,18 @@ describe('local session page (session monitor)', () => {
   });
 
   test('a page client alone does not keep the service from its idle stop', async () => {
-    let stopped = false;
-    const info = await start({ idleStopMs: 150, onIdleStop: () => { stopped = true; } });
+    // The clock stands still during the setup, so a slow machine cannot reach the idle stop before
+    // the page connects. Then it moves past the idle window.
+    let clock = Date.now();
+    let markStopped = (): void => undefined;
+    const stopped = new Promise<void>((resolve) => { markStopped = resolve; });
+    const info = await start({ idleStopMs: 150, now: () => clock, onIdleStop: () => { markStopped(); } });
     await hook(info, { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
     await pageFor(info, 's1');
     await hook(info, { session_id: 's1', cwd: '/r/api', hook_event_name: 'Stop' });
-    await new Promise((r) => setTimeout(r, 600));
-    expect(stopped).toBe(true);
+    clock += 1_000;
+    // A page client that kept the service running would time this test out.
+    await stopped;
   });
 
   test('a page message has no permissions, and a page `answer` does not resolve a permission', async () => {
