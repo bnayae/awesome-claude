@@ -3,7 +3,7 @@
  * Plain data and callbacks in, Lit templates out, so the Herd page can use them too.
  * Widths and heights go through CSSOM, never a `style` attribute (the CSP forbids inline styles).
  */
-import { AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, formatAgo, formatClock, formatSpan, formatTokens, GLYPH, INK, isFinished, ON_TONE, PALETTE, STATE_ICON, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, taskEnd, taskWaits, TONES, WAIT_LABEL, type ActivityLevels, type BarMarks, type Palette, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { AGENT_KIND_BADGE, AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, formatAgo, formatClock, formatSpan, formatTokens, DONE_WORD, GLYPH, GUESSED_WORD, INK, isFinished, NO_TASK_LINE_WORD, ON_TONE, PALETTE, PICTURE_AGENT_STATE, STATE_ICON, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, taskEnd, taskWaits, TONES, WAIT_LABEL, type ActivityLevels, type BarMarks, type Palette, type PictureAgent, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { html, nothing, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
@@ -124,12 +124,11 @@ function costText(cost: number): string {
   return cost >= 10 ? String(Math.round(cost)) : cost.toFixed(2);
 }
 
-/** Waited on you, subagents, tokens · cost, commits, last done. A missing value shows a dash. */
+/** Waited on you, tokens · cost, commits, last done. A missing value shows a dash. */
 export function kpiGrid(kpis: SessionSummary['kpis'], nowMs: number): TemplateResult {
   const tokens = kpis.tokens === undefined ? DASH : `${formatTokens(kpis.tokens)}${kpis.cost === undefined ? '' : ` · ≈ $${costText(kpis.cost)}`}`;
   const cells: readonly (readonly [string, string])[] = [
     ['Waited on you', formatSpan(kpis.waitedMs)],
-    ['Subagents', String(kpis.subagents)],
     ['Tokens · cost', tokens],
     ['Commits', kpis.commits === undefined ? DASH : String(kpis.commits)],
     ['Last done', kpis.lastDoneAt === undefined ? DASH : formatAgo(nowMs - kpis.lastDoneAt)],
@@ -198,17 +197,32 @@ function taskRow(t: SessionTask, chartOf: TaskChartOf, nowMs: number, ui: TaskLi
     ${open ? taskDrill(t, nowMs, waiting) : nothing}`;
 }
 
+/** One running agent under its task: state icon, kind badge, label, `guessed` after a guessed link (the row is dimmed), duration. */
+function agentRow(a: PictureAgent, nowMs: number): TemplateResult {
+  const state = PICTURE_AGENT_STATE[a.state];
+  return html`<div class="agent${a.guessed ? ' guessed' : ''}" data-agent=${a.id}>${stateIcon(state)}<span class="ic-sr">${TASK_STATE_LABEL[state]},</span><span class="kind">${AGENT_KIND_BADGE[a.kind]}</span><span class="al" title=${a.label}>${a.label}</span>${a.guessed ? html`<span class="gw">${GUESSED_WORD}</span>` : nothing}<span class="ad">${formatSpan((a.endedAt ?? nowMs) - a.startedAt)}</span></div>`;
+}
+
 /**
- * Open tasks first (at most 20, then `+ N more`); done tasks fold into one line. `sessionEndedAt`: an open task of an ended
+ * A milestone header on top (only when the session has named milestones), then open tasks (at most 20, then `+ N more`); done tasks fold into one line. `sessionEndedAt`: an open task of an ended
  * session ends there. `sessionWaiting`: the session has an open question or ask (`sessionWaits`), so its tasks may wait for you.
+ * Under each open task: the agents running on it (`s.picture`). After the tasks: `N working with no task`.
  */
 export function taskList(s: SessionSummary, nowMs: number, ui: TaskListUi, chartOf: TaskChartOf, sessionEndedAt: number | undefined, sessionWaiting: boolean): TemplateResult {
-  const open = s.tasks.filter((t) => !isFinished(t.state));
-  const done = s.tasks.filter((t) => isFinished(t.state));
+  const { picture } = s;
+  const agentsOf = new Map(picture.milestones.flatMap((m) => m.tasks.map((row) => [row.task.id, row.running] as const)));
+  // A finished task with an agent still running on it is not folded: it shows its row and the agent.
+  const shown = (t: SessionTask): boolean => !isFinished(t.state) || (agentsOf.get(t.id)?.length ?? 0) > 0;
+  const open = [...s.tasks.filter((t) => !isFinished(t.state)), ...s.tasks.filter((t) => isFinished(t.state) && shown(t))];
+  const done = s.tasks.filter((t) => !shown(t));
   const more = open.length - OPEN_ROWS;
+  const current = s.groups.some((g) => g.name !== undefined) ? picture.milestones.find((m) => m.name === picture.current) : undefined;
+  const lone = picture.unlinked.running.length;
   return html`<div class="tasks">
-    ${open.slice(0, OPEN_ROWS).map((t) => taskRow(t, chartOf, nowMs, ui, sessionEndedAt, sessionWaiting))}
+    ${current === undefined ? nothing : html`<div class="mhead"><span class="mn">${current.name}</span><span class="mc">${current.done}/${current.total} ${DONE_WORD}</span></div>`}
+    ${open.slice(0, OPEN_ROWS).map((t) => html`${taskRow(t, chartOf, nowMs, ui, sessionEndedAt, sessionWaiting)}${(agentsOf.get(t.id) ?? []).map((a) => agentRow(a, nowMs))}`)}
     ${more > 0 ? html`<div class="more">+ ${more} more</div>` : nothing}
+    ${lone === 0 ? nothing : html`<div class="notask">${lone} ${NO_TASK_LINE_WORD}</div>`}
     ${ui.doneOpen ? done.map((t) => taskRow(t, chartOf, nowMs, ui, sessionEndedAt, sessionWaiting)) : nothing}
     ${done.length === 0 ? nothing : html`<button class="fold" @click=${() => { ui.onToggleDone(); }}>${ui.doneOpen ? 'Hide done tasks' : `${TASK_STATE_GLYPH.done} ${plural(done.length, 'done task')}`}</button>`}
   </div>`;
@@ -280,6 +294,13 @@ ${TASK_STATE_ORDER.map((s) => `.hcard .ic.s-${s} { color:var(--${TASK_STATE_TONE
 .hcard .trow:focus-visible { outline:1px solid var(--focus); }
 .hcard .trow .tn { flex:1; min-width:0; color:var(--hi); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .hcard .trow .tt { flex:none; font-size:11px; color:var(--dim); white-space:nowrap; }
+.hcard .mhead { display:flex; justify-content:space-between; gap:6px; padding:1px 4px; font-size:11px; color:var(--dim); }
+.hcard .mhead .mn { color:var(--hi); font-weight:600; }
+.hcard .agent { display:flex; align-items:center; gap:6px; min-width:0; padding:1px 4px 1px 22px; font-size:11px; color:var(--dim); }
+.hcard .agent.guessed { opacity:0.6; }
+.hcard .agent .al { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hcard .agent .ad { flex:none; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.hcard .notask { font-size:11px; color:var(--dim); padding:1px 4px 1px 22px; }
 .hcard .more { font-size:11px; color:var(--dim); padding:1px 4px 1px 22px; }
 .hcard .fold { background:none; border:none; font:inherit; font-size:11px; color:var(--dim); cursor:pointer; padding:1px 4px; }
 .hcard .fold:hover { color:var(--hi); }

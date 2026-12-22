@@ -84,7 +84,7 @@ async function fakeService(version: string, options: FakeOptions = {}): Promise<
     }
     if (req.url === '/health') {
       const answer = (): void => {
-        res.writeHead(200, { 'content-type': 'application/json' }).end(options.health ?? JSON.stringify({ protocol: 3, pid: process.pid, version }));
+        res.writeHead(200, { 'content-type': 'application/json' }).end(options.health ?? JSON.stringify({ protocol: 4, pid: process.pid, version }));
       };
       const firstDelay = healthAnswers++ === 0 ? options.firstHealthDelayMs : undefined;
       // A slow old service: each answer comes just inside the plugin's waits.
@@ -99,7 +99,7 @@ async function fakeService(version: string, options: FakeOptions = {}): Promise<
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('no port');
-  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: TOKEN, answerKey: 'b'.repeat(64), pid: process.pid, protocol: 3 }));
+  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: TOKEN, answerKey: 'b'.repeat(64), pid: process.pid, protocol: 4 }));
   return seen;
 }
 

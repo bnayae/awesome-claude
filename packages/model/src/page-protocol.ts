@@ -6,7 +6,10 @@ import { isRecord, num, str, type JsonRecord } from './guards.js';
 export type PageServerMessage = {
   readonly type: 'page';
   readonly session: Agent | null;
+  /** The session's running subagents. */
   readonly subagents: readonly Agent[];
+  /** The session's ended subagents, from the service's history. Protocol 4. */
+  readonly finished: readonly Agent[];
   readonly ask: Ask | null;
   /** The service clock, so the page shows ages without trusting its own. */
   readonly nowMs: number;
@@ -29,12 +32,15 @@ function isAsk(value: unknown): value is Ask {
 export function parsePageServerMessage(json: unknown): PageServerMessage | null {
   if (!isRecord(json) || json['type'] !== 'page') return null;
   const { session, subagents, ask } = json;
+  // An older service sends no `finished`: read it as none.
+  const finished = json['finished'] ?? [];
   const nowMs = num(json, 'nowMs');
   if (nowMs === undefined) return null;
   if (session !== null && !isAgent(session)) return null;
   if (!Array.isArray(subagents) || !subagents.every(isAgent)) return null;
+  if (!Array.isArray(finished) || !finished.every(isAgent)) return null;
   if (ask !== null && !isAsk(ask)) return null;
-  return { type: 'page', session, subagents, ask, nowMs, live: json['live'] === true };
+  return { type: 'page', session, subagents, finished, ask, nowMs, live: json['live'] === true };
 }
 
 export function parsePageClientMessage(json: unknown): PageClientMessage | null {

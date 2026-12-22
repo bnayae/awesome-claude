@@ -554,8 +554,8 @@ describe('session card', () => {
   test('expanded: full chart, KPI grid and task list; no tool calls, no steps', async () => {
     await show(at(herd([card()])), expand('c'));
     expect(qa('.rib[data-id="c"] .achart.full .times span').map((e) => e.textContent)).toEqual([clock(start), '1 bar = 5 min', 'now']);
-    expect(qa('.rib[data-id="c"] .kpis .k').map((k) => k.textContent)).toEqual(['Waited on you', 'Subagents', 'Tokens · cost', 'Commits', 'Last done']);
-    expect(qa('.rib[data-id="c"] .kpis .v').map((v) => v.textContent)).toEqual(['0m', '0', '—', '—', '26m ago']);
+    expect(qa('.rib[data-id="c"] .kpis .k').map((k) => k.textContent)).toEqual(['Waited on you', 'Tokens · cost', 'Commits', 'Last done']);
+    expect(qa('.rib[data-id="c"] .kpis .v').map((v) => v.textContent)).toEqual(['0m', '—', '—', '26m ago']);
     expect(text('.rib[data-id="c"]')).not.toContain('⚙');
     expect(q('.rib[data-id="c"] .tl')).toBeNull();
     expect(qa('.rib[data-id="c"] .trow').map((r) => r.getAttribute('data-task'))).toEqual(['6', '7', '8', '9', '10']);
@@ -703,11 +703,12 @@ describe('session card', () => {
     }
   });
 
-  test('Subagents counts the running subagents of the session', async () => {
+  test('the card lists the running subagents of the session under no task, and not those of another session', async () => {
     const sub = agent('c/x', { kind: 'subagent', sessionId: 'c', startedAt: T - MIN, lastStepAt: T - 1_000 });
     const other = agent('d/x', { kind: 'subagent', sessionId: 'd', startedAt: T - MIN, lastStepAt: T - 1_000 });
     await show(at(herd([card(), sub, other])), { type: 'ui', ui: { ...baseUi, expanded: ['c'] } });
-    expect(qa('.rib[data-id="c"] .kpis .v')[1]?.textContent).toBe('1');
+    expect(qa('.rib[data-id="c"] .kpis .k').map((k) => k.textContent)).not.toContain('Subagents');
+    expect(text('.rib[data-id="c"] .notask')).toBe('1 working with no task');
   });
 });
 

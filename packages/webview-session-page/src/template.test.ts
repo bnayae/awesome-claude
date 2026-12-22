@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, NOTE_MARK, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, type Ask, type MinuteDetail, type PageClientMessage, type SessionTask } from '@herd/model';
+import { AGENT_KIND_BADGE, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
@@ -149,7 +149,7 @@ describe('tasks', () => {
       task('1', { subject: 'G · a', state: 'done' }), task('2', { subject: 'G · b', state: 'skipped' }), task('3', { subject: 'G · c', state: 'running' }),
     ] }) }));
     expect(byId('count').textContent).toBe('2 of 3 tasks done');
-    expect(document.querySelector('#groups section h2 .gcount')?.textContent).toBe('2 of 3 done');
+    expect(document.querySelector('#groups section h2 .gcount')?.textContent).toBe('2/3 done');
   });
 
   test('a task added mid-session (tasks.mjs) grows the count and adds its row', () => {
@@ -173,8 +173,8 @@ describe('tasks', () => {
 
   test('a fold button keeps the keyboard focus when the page draws again', () => {
     const session = agent({ taskList: [task('1', { subject: 'G · a', state: 'done' }), task('2', { subject: 'G · b', state: 'running' })] });
+    // Collapse done tasks is on by default.
     herd.receive(page({ session }));
-    byId('collapseDone').click();
     const fold = (): HTMLElement | null => document.querySelector('#groups .done-fold button');
     fold()?.focus();
     expect(document.activeElement).toBe(fold());
@@ -186,6 +186,8 @@ describe('tasks', () => {
   });
 
   test('each state shows its icon and label from the tokens, in its tone class', () => {
+    // Show done tasks: every state has its own row.
+    byId('collapseDone').click();
     herd.receive(page({ session: agent({ taskList: TASK_STATE_ORDER.map((state, i) => task(String(i + 1), { state })) }) }));
     const cells = [...document.querySelectorAll('#groups tbody .st')];
     expect(cells.map((c) => c.querySelector('.st-icon')?.textContent)).toEqual(TASK_STATE_ORDER.map((s) => TASK_STATE_GLYPH[s]));
@@ -247,6 +249,7 @@ describe('tasks', () => {
     const rule = (selector: string): string => style.split('\n').find((line) => line.startsWith(`${selector} {`)) ?? '';
     expect(rule('.st-icon .g')).toBe('.st-icon .g { filter: var(--state-glow); }');
     for (const line of style.split('\n').filter((l) => /\.st-icon[^{]*\{/.test(l))) expect(line).not.toMatch(/border|background|box-shadow/);
+    byId('collapseDone').click();
     herd.receive(page({ session: agent({ taskList: TASK_STATE_ORDER.map((state, i) => task(String(i + 1), { state })) }) }));
     const icons = [...document.querySelectorAll('#groups tbody .st-icon')];
     expect(icons.map((i) => i.querySelector('.g')?.textContent)).toEqual(TASK_STATE_ORDER.map((s) => TASK_STATE_GLYPH[s]));
@@ -495,6 +498,7 @@ describe('activity charts', () => {
   const row = (id: string, bars: string | readonly number[]): LooseRow => ({ id, title: `Task ${id}`, status: 'running', order: Number(id), activity: { bars, barMinutes: 2, from: '2026-12-16T09:00:00.000Z' } });
 
   test('charts show in the meter row, the group heading and the task row', () => {
+    byId('collapseDone').click();
     herd.receive(charted(9));
     expect(document.querySelectorAll('.meter-row .act')).toHaveLength(1);
     expect(document.querySelector('#groups section h2 .act')).not.toBeNull();
@@ -530,8 +534,8 @@ describe('activity charts', () => {
   });
 
   test('a chart update keeps a group the viewer opened under Collapse done tasks open', () => {
+    // Collapse done tasks is on by default.
     herd.receive(charted(9));
-    byId('collapseDone').click();
     const fold = (): HTMLElement | null => document.querySelector('#groups .done-fold button');
     fold()?.click();
     expect(fold()?.getAttribute('aria-expanded')).toBe('true');
@@ -704,6 +708,210 @@ interface LooseMeta {
   readonly activity?: { readonly bars: string | readonly number[]; readonly barMinutes?: number; readonly from?: string };
   readonly groups?: readonly { readonly name: string; readonly startedAt?: string; readonly endedAt?: string }[];
 }
+
+describe('task picture', () => {
+  const job = (id: string, state: ShellJob['state'], link?: TaskLink, over: Partial<ShellJob> = {}): ShellJob =>
+    ({ toolUseId: `tu-${id}`, jobId: id, label: `Job ${id}`, startedAt: NOW - 90_000, state, ...(link === undefined ? {} : { link }), ...over });
+  const sub = (id: string, description: string, link?: TaskLink, over: Partial<Agent> = {}): Agent =>
+    agent({ id: `s1/${id}`, kind: 'subagent', name: 'Explore', description, startedAt: NOW - 60_000, ...(link === undefined ? {} : { link }), ...over });
+  const m6 = [task('T6', { subject: 'M6 · Docs', state: 'running', startedAt: NOW - 120_000 }), task('T7', { subject: 'M6 · Final review' })];
+  const rowsAfter = (taskId: string): Element[] => {
+    const out: Element[] = [];
+    let next = document.querySelector(`tr[data-task="${taskId}"]`)?.nextElementSibling ?? null;
+    while (next !== null && !next.hasAttribute('data-task')) { out.push(next); next = next.nextElementSibling; }
+    return out;
+  };
+  const headings = (): string[] => [...document.querySelectorAll('#groups section h2')].map((h) => h.firstChild?.textContent ?? '');
+
+  // Agent durations run to the viewer's clock, as task spans do.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('nests a guessed agent under its task, dimmed with the word', () => {
+    herd.receive(page({ session: agent({ taskList: m6, shellJobs: [job('j1', 'running', { taskId: 'T7', by: 'guess' }, { label: 'Explore key handling' })] }) }));
+    const [row] = rowsAfter('T7');
+    expect(row?.classList.contains('agent')).toBe(true);
+    expect(row?.classList.contains('guessed')).toBe(true);
+    expect(row?.hasAttribute('data-task')).toBe(false);
+    expect(row?.querySelector('.kind')?.textContent).toBe(AGENT_KIND_BADGE.shell);
+    expect(row?.querySelector('.alabel')?.textContent).toBe('Explore key handling');
+    expect(row?.querySelector('.alabel')?.nextElementSibling?.textContent).toBe(GUESSED_WORD);
+    expect(row?.querySelector('.st-icon')?.textContent).toBe(TASK_STATE_GLYPH.running);
+    expect(row?.querySelector('.adur')?.textContent).toBe('1m');
+    const style = /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+    expect(style).toMatch(/tr\.agent\.guessed \{[^}]*opacity: 0\.6;/);
+  });
+
+  test('a tagged agent has no guessed word; a finished shell shows its exit code once its fold is opened', () => {
+    herd.receive(page({
+      session: agent({ taskList: m6, shellJobs: [job('j1', 'failed', { taskId: 'T6', by: 'tag' }, { endedAt: NOW - 30_000, exitCode: 2 })] }),
+      subagents: [sub('a', 'Write docs', { taskId: 'T6', by: 'tag' })],
+    }));
+    const rows = rowsAfter('T6');
+    expect(rows.map((r) => r.className)).toEqual(['agent', 'agent-fold']);
+    expect(rows[0]?.querySelector('.alabel')?.textContent).toBe('Write docs');
+    expect(rows[0]?.querySelector('.kind')?.textContent).toBe(AGENT_KIND_BADGE.agent);
+    expect(rows[0]?.textContent).not.toContain(GUESSED_WORD);
+    expect(rows[1]?.textContent).toBe('+ 1 finished agent');
+  });
+
+  test('the finished agents line opens on click, lists them, and stays open when the page draws again', () => {
+    const session = agent({ taskList: m6, shellJobs: [
+      job('j1', 'failed', { taskId: 'T6', by: 'tag' }, { endedAt: NOW - 30_000, exitCode: 2 }),
+      job('j2', 'done', { taskId: 'T6', by: 'tag' }, { endedAt: NOW - 20_000, exitCode: 0 }),
+    ] });
+    herd.receive(page({ session }));
+    const button = (): HTMLElement | null => document.querySelector('tr.agent-fold button');
+    expect(button()?.textContent).toBe('+ 2 finished agents');
+    expect(button()?.getAttribute('aria-expanded')).toBe('false');
+    button()?.click();
+    expect(button()?.getAttribute('aria-expanded')).toBe('true');
+    const listed = rowsAfter('T6').filter((r) => r.classList.contains('agent'));
+    expect(listed.map((r) => r.querySelector('.alabel')?.textContent)).toEqual(['Job j1', 'Job j2']);
+    expect(listed.map((r) => r.querySelector('.exit')?.textContent)).toEqual(['exit 2', 'exit 0']);
+    expect(listed[0]?.querySelector('.st-icon')?.textContent).toBe(TASK_STATE_GLYPH.failed);
+    // Screen readers hear the token label of the agent's mapped task state.
+    expect(listed.map((r) => r.querySelector('.sr')?.textContent)).toEqual([`${TASK_STATE_LABEL.failed}, `, `${TASK_STATE_LABEL.done}, `]);
+    expect(listed[0]?.querySelector('.adur')?.textContent).toBe('1m');
+    button()?.focus();
+    herd.receive(page({ session: { ...session, task: 'Draw again' } }));
+    expect(button()?.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(button());
+  });
+
+  test('a stopped agent reads as the Skipped token label to screen readers, with its glyph', () => {
+    herd.receive(page({ session: agent({ taskList: m6, shellJobs: [job('j1', 'stopped', undefined, { endedAt: NOW - 1_000 })] }) }));
+    document.querySelector<HTMLElement>('tr.agent-fold button')?.click();
+    const row = document.querySelector('tr.agent');
+    expect(row?.querySelector('.sr')?.textContent).toBe(`${TASK_STATE_LABEL[PICTURE_AGENT_STATE.stopped]}, `);
+    expect(row?.querySelector('.sr')?.textContent).toBe('Skipped, ');
+    expect(row?.querySelector('.st-icon')?.textContent).toBe(TASK_STATE_GLYPH.skipped);
+  });
+
+  test('the task the main session works on ends with main ▶; other rows do not', () => {
+    herd.receive(page({ session: agent({ taskList: m6 }) }));
+    const mark = (id: string): string | null | undefined => document.querySelector(`tr[data-task="${id}"] .main-mark`)?.textContent;
+    expect(mark('T6')).toBe(`${AGENT_KIND_BADGE.main} ${TASK_STATE_GLYPH.running}`);
+    expect(document.querySelector('tr[data-task="T6"]')?.lastElementChild?.lastElementChild?.classList.contains('main-mark')).toBe(true);
+    expect(mark('T7')).toBeUndefined();
+  });
+
+  test('an agent with no task shows in With no task; no section when none', () => {
+    herd.receive(page({ session: agent({ taskList: m6 }) }));
+    expect(headings()).not.toContain('With no task');
+    herd.receive(page({ session: agent({ taskList: m6, shellJobs: [job('j1', 'running', undefined, { label: 'Port-forward Ollama' }), job('j2', 'running', { taskId: 'T99', by: 'tag' })] }) }));
+    expect(headings().at(-1)).toBe('With no task');
+    const section = [...document.querySelectorAll('#groups section')].at(-1);
+    expect([...(section?.querySelectorAll('tr.agent .alabel') ?? [])].map((l) => l.textContent)).toEqual(['Port-forward Ollama', 'Job j2']);
+  });
+
+  test('With no task and the earlier lines show even before the task list has rows', () => {
+    herd.receive(page({ session: agent({ taskList: [], pastGroups: [{ name: 'M4', done: 2, total: 2 }], shellJobs: [job('j1', 'running')] }) }));
+    expect(document.querySelector('#groups .empty')).not.toBeNull();
+    expect(headings()).toEqual(['With no task']);
+    expect([...document.querySelectorAll('#groups .earlier')].map((e) => e.textContent)).toEqual([`${TASK_STATE_GLYPH.done} M4  2/2 done`]);
+  });
+
+  test('an earlier milestone is one line after everything, and has no section', () => {
+    herd.receive(page({ session: agent({ taskList: [task('1', { subject: 'M5 · grow', state: 'done' }), ...m6], shellJobs: [job('j1', 'running')] }) }));
+    expect(headings()).toEqual(['M6', 'With no task']);
+    const lines = [...document.querySelectorAll('#groups .earlier')];
+    expect(lines.map((e) => e.textContent)).toEqual([`${TASK_STATE_GLYPH.done} M5  1/1 done`]);
+    expect(document.querySelector('#groups')?.lastElementChild).toBe(lines.at(-1));
+  });
+
+  test('each group heading has a stacked state bar next to its count, in state order and tone colours', () => {
+    herd.receive(page({ session: agent({ taskList: [task('1', { subject: 'G · a', state: 'done' }), task('2', { subject: 'G · b', state: 'running' }), task('3', { subject: 'G · c' }), task('4', { subject: 'G · d' })] }) }));
+    const bar = document.querySelector('#groups section h2 .gbar');
+    expect(bar?.previousElementSibling?.classList.contains('gcount')).toBe(true);
+    const segs = [...(bar?.children ?? [])].map((s) => (s instanceof HTMLElement ? [s.style.width, s.style.background] : []));
+    expect(segs).toEqual([['25%', 'var(--ok)'], ['25%', 'var(--run)'], ['50%', 'var(--wait)']]);
+    const style = /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+    expect(style).toMatch(/\.gbar \{[^}]*width: 90px;/);
+  });
+
+  test('without agents/main/earlier the page renders as before', async () => {
+    const rows = [{ id: '1', title: 'Build', group: 'Setup', status: 'running', order: 0 }, { id: '2', title: 'Ship', group: 'Setup', status: 'pending', order: 1 }];
+    const snap = <T>(value: T) => ({ exists: true, data: () => value });
+    const fake = {
+      doc: (path: string) => ({ onSnapshot: (next: (s: { exists: boolean; data: () => object }) => void) => { next(snap(path === 'meta/page' ? { subtitle: 'claude.ai' } : {})); return () => undefined; }, update: () => Promise.resolve() }),
+      // A claude.ai db: only the tasks collection has documents.
+      collection: (name: string) => ({ orderBy: () => ({ onSnapshot: (next: (s: { docs: { data: () => object }[] }) => void) => { next({ docs: name === 'tasks' ? rows.map((r) => ({ data: () => r })) : [] }); return () => undefined; } }) }),
+    };
+    Object.defineProperty(window, 'claude', { configurable: true, writable: true, value: { use: () => Promise.resolve(fake) } });
+    document.body.innerHTML = bodyMarkup();
+    runScript();
+    await settle();
+    expect([...document.querySelectorAll('#groups tbody tr')].map((r) => r.getAttribute('data-task'))).toEqual(['1', '2']);
+    expect(headings()).toEqual(['Setup']);
+    expect(document.querySelectorAll('#groups .agent, #groups .agent-fold, #groups .earlier, #groups .main-mark')).toHaveLength(0);
+    expect(byId('liveText').textContent).toBe('Live');
+  });
+
+  test('task rows fed to the agents collection by a loose db draw no agent rows', async () => {
+    const rows = [{ id: '1', title: 'Build', group: 'Setup', status: 'running', order: 0, taskId: '1' }];
+    const fake = {
+      doc: () => ({ onSnapshot: (next: (s: { exists: boolean; data: () => object }) => void) => { next({ exists: false, data: () => ({}) }); return () => undefined; }, update: () => Promise.resolve() }),
+      collection: () => ({ orderBy: () => ({ onSnapshot: (next: (s: { docs: { data: () => object }[] }) => void) => { next({ docs: rows.map((r) => ({ data: () => r })) }); return () => undefined; } }) }),
+    };
+    Object.defineProperty(window, 'claude', { configurable: true, writable: true, value: { use: () => Promise.resolve(fake) } });
+    document.body.innerHTML = bodyMarkup();
+    runScript();
+    await settle();
+    expect(document.querySelectorAll('#groups tr.agent')).toHaveLength(0);
+    expect(document.querySelectorAll('#groups tbody tr')).toHaveLength(1);
+  });
+
+  describe('collapse done tasks', () => {
+    const mixed = [task('1', { subject: 'G · a', state: 'done' }), task('2', { subject: 'G · b', state: 'skipped' }), task('3', { subject: 'G · c', state: 'running' })];
+    const shown = (): (string | null)[] => [...document.querySelectorAll('#groups tr[data-task]')].map((r) => r.getAttribute('data-task'));
+
+    test('collapse is on by default and folds skipped tasks too', () => {
+      herd.receive(page({ session: agent({ taskList: mixed }) }));
+      expect(byId('collapseDone').getAttribute('aria-pressed')).toBe('true');
+      expect(shown()).toEqual(['3']);
+      expect(document.querySelector('#groups .done-fold button')?.textContent).toBe(`${TASK_STATE_GLYPH.done} 2 done: 1, 2 · show`);
+    });
+
+    test('the fold line names the folded ids in list order, cut after 8; open, it says hide', () => {
+      const many = Array.from({ length: 10 }, (_, i) => task(`T${String(i + 1)}`, { subject: 'G · x', state: 'done' }));
+      herd.receive(page({ session: agent({ taskList: [...many, task('R', { subject: 'G · r', state: 'running' })] }) }));
+      const fold = (): HTMLElement | null => document.querySelector('#groups .done-fold button');
+      expect(fold()?.textContent).toBe(`${TASK_STATE_GLYPH.done} 10 done: T1, T2, T3, T4, T5, T6, T7, T8, … · show`);
+      expect(document.querySelector('#groups section h2 .gcount')?.textContent).toBe('10/11 done');
+      fold()?.click();
+      expect(fold()?.getAttribute('aria-expanded')).toBe('true');
+      expect(fold()?.textContent.endsWith(' · hide')).toBe(true);
+    });
+
+    test('a finished task with a running agent stays as its own row', () => {
+      herd.receive(page({ session: agent({ taskList: mixed, shellJobs: [job('j1', 'running', { taskId: '1', by: 'tag' })] }) }));
+      expect(shown()).toEqual(['1', '3']);
+    });
+
+    test('a stored "0" turns it off', async () => {
+      localStorage.setItem('task-monitor:collapse-done', '0');
+      document.body.innerHTML = bodyMarkup();
+      herd = createDb({ send: () => true });
+      window.claude = claudeApi(herd.db);
+      runScript();
+      await settle();
+      herd.receive(page({ session: agent({ taskList: mixed }) }));
+      expect(byId('collapseDone').getAttribute('aria-pressed')).toBe('false');
+      expect(shown()).toEqual(['1', '2', '3']);
+    });
+
+    test('the toggle shows when only skipped tasks are finished', () => {
+      herd.receive(page({ session: agent({ taskList: [task('2', { subject: 'G · b', state: 'skipped' }), task('3', { subject: 'G · c', state: 'running' })] }) }));
+      expect(byId('collapseDone').hidden).toBe(false);
+    });
+  });
+});
 
 describe('offline', () => {
   test('live text says updates stopped', () => {

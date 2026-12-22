@@ -11,11 +11,15 @@ interface Base {
   /** Set when the event comes from a subagent. */
   readonly agentId?: string;
   readonly agentType?: string;
+  /** Path of the session transcript file. */
+  readonly transcriptPath?: string;
 }
 
 interface ToolBase extends Base {
   readonly toolName: string;
   readonly toolInput: ToolInput;
+  /** Id of the tool call, from `tool_use_id`. */
+  readonly toolUseId?: string;
 }
 
 /** Claude Code hook input, typed. Field names follow https://code.claude.com/docs/en/hooks.md. */
@@ -62,8 +66,11 @@ function nativeStatus(value: string | undefined): NativeStatus | undefined {
   return value === 'pending' || value === 'in_progress' || value === 'completed' ? value : undefined;
 }
 
-/** The task change a task tool made, read from the hook's `tool_input` and `tool_response`. Other tools give none. */
-function taskChange(toolName: string, input: JsonRecord): TaskChange | undefined {
+/**
+ * The task change a task tool made, read from the hook's `tool_input` and `tool_response`. Other tools give none.
+ * The transcript rebuild passes a call's input and its `toolUseResult` in the same shape.
+ */
+export function taskChange(toolName: string, input: JsonRecord): TaskChange | undefined {
   const toolIn = isRecord(input['tool_input']) ? input['tool_input'] : {};
   const toolOut = isRecord(input['tool_response']) ? input['tool_response'] : {};
   switch (toolName) {
@@ -108,8 +115,9 @@ export function parseHookEvent(input: unknown): HookEvent | null {
     cwd: str(input, 'cwd') ?? '',
     ...opt('agentId', str(input, 'agent_id')),
     ...opt('agentType', str(input, 'agent_type')),
+    ...opt('transcriptPath', str(input, 'transcript_path')),
   };
-  const tool = (): ToolBase => ({ ...base, toolName: str(input, 'tool_name') ?? '', toolInput: toolInput(input) });
+  const tool = (): ToolBase => ({ ...base, toolName: str(input, 'tool_name') ?? '', toolInput: toolInput(input), ...opt('toolUseId', str(input, 'tool_use_id')) });
   switch (event) {
     case 'SessionStart':
       return ({ event, ...base, ...opt('source', str(input, 'source')), ...opt('sessionTitle', str(input, 'session_title')) });

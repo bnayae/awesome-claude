@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+New:
+- Session page: agents and background shell jobs show under the task they work on. A guessed link is dimmed and says "guessed". Agents with no task show in "With no task". Earlier milestones show as one line each. The task the main session works on ends with "main ▶". Each group heading has a state bar.
+- Session page: "Collapse done tasks" is on by default and also folds skipped tasks.
+
+Breaking:
+- Page protocol 4 (service protocol 4): the `page` message adds `finished`, the session's ended subagents. A page client on protocol 3 must reconnect to a matching service. The plugin's mod now speaks protocol 4 only.
+
 ## Herd 1.8.2 (extension) and Claude plugin 1.8.2
 
 Changed:

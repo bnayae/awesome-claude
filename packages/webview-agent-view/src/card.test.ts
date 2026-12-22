@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { AGENT_STATE_TONE, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, INK, ON_TONE, PALETTE, STATE_ICON, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, type ActivityLevels, type BarMarks, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { AGENT_KIND_BADGE, AGENT_STATE_TONE, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, INK, ON_TONE, PALETTE, STATE_ICON, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TONES, taskPicture, type Agent, type ActivityLevels, type BarMarks, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { render } from 'lit';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { activityChart, barTitle, CARD_STYLES, kpiGrid, stateBar, stateIcon, taskList, type TaskListUi } from './card.js';
@@ -48,8 +48,12 @@ function el(sel: string): HTMLElement {
 }
 
 const counts = (over: Partial<Record<TaskState, number>>): Record<TaskState, number> => ({ done: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 0, skipped: 0, ...over });
+const session = (over: Partial<Agent> = {}): Agent => ({
+  id: 's', kind: 'session', sessionId: 's', name: 'S', repo: { name: 'r', root: '/r' }, place: { kind: 'branch', name: 'main', path: '/r' },
+  startedAt: 0, lastStepAt: 0, toolCalls: 0, errors: 0, recentSteps: [], activity: [], ...over,
+});
 function summary(over: Partial<SessionSummary> = {}): SessionSummary {
-  return { counts: counts({}), total: 0, done: 0, pct: 0, tasks: [], groups: [], durationMs: MIN, kpis: { waitedMs: 0, subagents: 0 }, ...over };
+  return { counts: counts({}), total: 0, done: 0, pct: 0, tasks: [], groups: [], durationMs: MIN, kpis: { waitedMs: 0, subagents: 0 }, picture: taskPicture(session(), []), ...over };
 }
 const task = (id: string, state: TaskState, over: Partial<SessionTask> = {}): SessionTask => ({ id, subject: `Task ${id}: work`, state, since: NOW - 9 * MIN, reviewRounds: 0, ...over });
 
@@ -270,17 +274,73 @@ describe('barTitle', () => {
 describe('kpiGrid', () => {
   test('labels in order, values formatted', () => {
     render(kpiGrid({ waitedMs: 20 * MIN, subagents: 1, tokens: 4_100_000, cost: 18.2, commits: 12, lastDoneAt: NOW - 26 * MIN }, NOW), host);
-    expect(qa('.kpis .k').map((k) => k.textContent)).toEqual(['Waited on you', 'Subagents', 'Tokens · cost', 'Commits', 'Last done']);
-    expect(qa('.kpis .v').map((v) => v.textContent)).toEqual(['20m', '1', '4.1 M · ≈ $18', '12', '26m ago']);
+    expect(qa('.kpis .k').map((k) => k.textContent)).toEqual(['Waited on you', 'Tokens · cost', 'Commits', 'Last done']);
+    expect(qa('.kpis .v').map((v) => v.textContent)).toEqual(['20m', '4.1 M · ≈ $18', '12', '26m ago']);
   });
 
   test('a missing value shows a dash; tokens without a price show tokens only', () => {
     render(kpiGrid({ waitedMs: 125 * MIN + 5_000, subagents: 0, lastDoneAt: NOW - 30_000 }, NOW), host);
-    expect(qa('.kpis .v').map((v) => v.textContent)).toEqual(['2h 05m', '0', '—', '—', '<1m ago']);
+    expect(qa('.kpis .v').map((v) => v.textContent)).toEqual(['2h 05m', '—', '—', '<1m ago']);
     render(kpiGrid({ waitedMs: 0, subagents: 0 }, NOW), host);
-    expect(qa('.kpis .v').map((v) => v.textContent)).toEqual(['0m', '0', '—', '—', '—']);
+    expect(qa('.kpis .v').map((v) => v.textContent)).toEqual(['0m', '—', '—', '—']);
     render(kpiGrid({ waitedMs: 0, subagents: 0, tokens: 1500 }, NOW), host);
-    expect(qa('.kpis .v')[2]?.textContent).toBe('1.5 k');
+    expect(qa('.kpis .v')[1]?.textContent).toBe('1.5 k');
+  });
+});
+
+describe('kpiGrid without subagents', () => {
+  test('kpi grid has no Subagents cell', () => {
+    render(kpiGrid({ waitedMs: 0, subagents: 3 }, NOW), host);
+    expect(host.textContent).not.toContain('Subagents');
+  });
+});
+
+describe('taskList picture', () => {
+  const ui: TaskListUi = { openTaskId: undefined, doneOpen: false, onToggleTask: () => undefined, onToggleDone: () => undefined };
+  const t = (id: string, subject: string, state: TaskState, over: Partial<SessionTask> = {}): SessionTask => ({ id, subject, state, since: NOW - MIN, startedAt: NOW - 9 * MIN, reviewRounds: 0, ...over });
+  const sub = (id: string, over: Partial<Agent> = {}): Agent => session({ id: `s/${id}`, kind: 'subagent', name: 'Explore', description: `desc ${id}`, startedAt: NOW - 80_000, ...over });
+  const list = [t('1', 'M5 · A', 'done'), t('2', 'M6 · B', 'done'), t('T6', 'M6 · Docs', 'running'), t('T7', 'M6 · Final review', 'pending')];
+  const draw = (subs: readonly Agent[]): void => {
+    const agent = session({ taskList: list });
+    render(taskList(summary({ tasks: list.slice(2), groups: [{ name: 'M5', tasks: [], done: 1, total: 1 }, { name: 'M6', tasks: [], done: 1, total: 3 }], picture: taskPicture(agent, subs) }), NOW, ui, () => undefined, undefined, false), host);
+  };
+
+  test('the current milestone header shows its count', () => {
+    draw([]);
+    expect(text('.mhead')).toContain('M6');
+    expect(text('.mhead')).toContain('1/3 done');
+  });
+
+  test('a working task lists its running agents; guessed ones carry the word and are dimmed', () => {
+    draw([sub('a', { link: { taskId: 'T6', by: 'tag' } }), sub('b', { link: { taskId: 'T6', by: 'guess' } }), sub('c', { link: { taskId: 'T6', by: 'tag' }, endedAt: NOW })]);
+    const rows = qa('.agent');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain(AGENT_KIND_BADGE.agent);
+    expect(rows[0]?.textContent).toContain('desc a');
+    expect(rows[0]?.textContent).not.toContain(GUESSED_WORD);
+    expect(rows[1]?.textContent).toContain(GUESSED_WORD);
+    expect(rows[1]?.classList.contains('guessed')).toBe(true);
+    expect(rows[0]?.previousElementSibling?.getAttribute('data-task')).toBe('T6');
+  });
+
+  test('a done task with a running agent keeps its row and shows the agent; a done task with none stays folded', () => {
+    const tasks = [t('1', 'M6 · A', 'done'), t('2', 'M6 · B', 'done'), t('T6', 'M6 · Docs', 'running')];
+    const agent = session({ taskList: tasks });
+    render(taskList(summary({ tasks, groups: [{ name: 'M6', tasks: [], done: 2, total: 3 }], picture: taskPicture(agent, [sub('a', { link: { taskId: '1', by: 'tag' } })]) }), NOW, ui, () => undefined, undefined, false), host);
+    expect(qa('.trow').map((r) => r.getAttribute('data-task'))).toEqual(['T6', '1']);
+    expect(q('.trow[data-task="1"]')?.nextElementSibling?.classList.contains('agent')).toBe(true);
+    expect(text('.fold')).toBe(`${TASK_STATE_GLYPH.done} 1 done task`);
+  });
+
+  test('agents with no task show one line', () => {
+    draw([sub('a')]);
+    expect(text('.notask')).toBe('1 working with no task');
+    expect(qa('.agent')).toHaveLength(0);
+  });
+
+  test('no line without unlinked running agents', () => {
+    draw([]);
+    expect(q('.notask')).toBeNull();
   });
 });
 

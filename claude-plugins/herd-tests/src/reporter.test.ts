@@ -68,7 +68,7 @@ test('report: prints nothing for a prompt or a tool call, also when the service 
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
   const address = fake.address();
   if (address === null || typeof address === 'string') throw new Error('no port');
-  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: 'a'.repeat(64), answerKey: 'b'.repeat(64), pid: process.pid, protocol: 3 }));
+  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: 'a'.repeat(64), answerKey: 'b'.repeat(64), pid: process.pid, protocol: 4 }));
   const prompt = { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit', prompt: 'go on' };
   const tool = { session_id: 's1', cwd: '/r/api', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } };
   try {

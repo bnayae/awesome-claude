@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -125,7 +125,7 @@ describe('herd service', () => {
   test('health answers protocol, pid and version', async () => {
     const info = await start({ pluginVersion: '1.6.0' });
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-herd-token': info.token } });
-    expect(await res.json()).toEqual({ protocol: 3, pid: process.pid, version: '1.6.0' });
+    expect(await res.json()).toEqual({ protocol: 4, pid: process.pid, version: '1.6.0' });
   });
 
   test('a hook event reaches a client snapshot', async () => {
@@ -412,7 +412,7 @@ describe('robustness (review fixes)', () => {
 describe('old clients (chrome profile)', () => {
   const state = { agents: {}, history: [], today: { day: '' }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
   test('old-style client without chrome field still parses', () => {
-    const snapshot = { type: 'snapshot', protocol: 3, state, setup: null, days: {} };
+    const snapshot = { type: 'snapshot', protocol: 4, state, setup: null, days: {} };
     expect(parseServerMessage(snapshot)).toEqual(snapshot);
     expect(parseServerMessage({ ...snapshot, chrome: { profiles: 5 } })).toEqual(snapshot);
     const chrome = { profiles: [{ dir: 'Default', name: 'Work' }], defaultProfile: 'Default' };
@@ -810,7 +810,7 @@ describe('GET /snapshot (M4)', () => {
     await post(info, '/hook', { session_id: 's1', cwd: '/r', hook_event_name: 'SessionStart' });
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } });
     const body: unknown = await res.json();
-    expect(isRecord(body) && body['protocol']).toBe(3);
+    expect(isRecord(body) && body['protocol']).toBe(4);
     expect(isRecord(body) && isRecord(body['state']) && isRecord(body['state']['agents']) && 's1' in body['state']['agents']).toBe(true);
     expect(isRecord(body) && 'days' in body && 'setup' in body && !('type' in body)).toBe(true);
     expect((await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`)).status).toBe(401);
@@ -843,7 +843,7 @@ describe('usage (M5)', () => {
     const res = await get(info);
     expect(res.status).toBe(200);
     const body: unknown = await res.json();
-    expect(isRecord(body) ? body['protocol'] : undefined).toBe(3);
+    expect(isRecord(body) ? body['protocol'] : undefined).toBe(4);
     const days = isRecord(body) && isRecord(body['days']) ? Object.values(body['days']) : [];
     expect(days).toEqual([{ 'skill:superpowers:writing-plans': 2, 'mcp:plugin_postman_postman': 1 }]);
   });
@@ -853,8 +853,8 @@ describe('usage (M5)', () => {
     expect((await get(info, 'wrong')).status).toBe(401);
   });
 
-  test('protocol stays 2', () => {
-    expect(PROTOCOL_VERSION).toBe(3);
+  test('protocol is 4', () => {
+    expect(PROTOCOL_VERSION).toBe(4);
   });
 
   test('counts reach usage.json', async () => {
@@ -1731,5 +1731,83 @@ describe('prompt summary', () => {
     const state = await snapshot(info);
     expect(Object.keys(state.agents)).toEqual(['p1']);
     expect(state.history).toEqual([]);
+  });
+});
+
+describe('transcript tail', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(import.meta.dirname, '../.test-tmp-'));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const jobOf = (m: ServerMessage): Agent['shellJobs'] => ((m.type === 'snapshot' || m.type === 'state') ? m.state.agents['s1']?.shellJobs : undefined);
+
+  test('a background job takes its id and end from the transcript', async () => {
+    const transcript = path.join(dir, 's1.jsonl');
+    writeFileSync(transcript, `${JSON.stringify({ type: 'assistant' })}\n`);
+    const info = await start();
+    await post(info, '/hook', { session_id: 's1', cwd: '/w', hook_event_name: 'PreToolUse', transcript_path: transcript, tool_use_id: 'toolu_1', tool_name: 'Bash', tool_input: { command: 'make verify', description: 'Verify', run_in_background: true } });
+    const content = '<task-notification>\n<task-id>j1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n<summary>Background command "Verify" completed (exit code 2)</summary>\n</task-notification>';
+    appendFileSync(transcript, `${JSON.stringify({ type: 'user', toolUseResult: { backgroundTaskId: 'j1' }, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1' }] } })}\n`);
+    appendFileSync(transcript, `${JSON.stringify({ type: 'queue-operation', operation: 'enqueue', content })}\n`);
+    const { message } = waitFor(info, 'view', (m) => jobOf(m)?.[0]?.state === 'failed');
+    expect(jobOf(await message)?.[0]).toMatchObject({ jobId: 'j1', state: 'failed', exitCode: 2 });
+  });
+});
+
+describe('transcript rebuild', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(import.meta.dirname, '../.test-tmp-'));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const fixture = path.join(import.meta.dirname, 'fixtures', 'transcript-small.jsonl');
+  const hook = (transcript: string, event = 'UserPromptSubmit'): object => ({ session_id: 's1', cwd: '/w', hook_event_name: event, transcript_path: transcript, prompt: 'go' });
+  const rebuiltIn = (m: ServerMessage): boolean => (m.type === 'snapshot' || m.type === 'state') && m.state.agents['s1']?.taskList?.[0]?.subject !== undefined;
+  const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+  const until = async (check: () => boolean): Promise<void> => {
+    for (let i = 0; i < 200 && !check(); i += 1) await pause(20);
+  };
+
+  test('the first hook of a session Herd lacks rebuilds its picture from the transcript', async () => {
+    const transcript = path.join(dir, 's1.jsonl');
+    copyFileSync(fixture, transcript);
+    const info = await start();
+    await post(info, '/hook', hook(transcript));
+    const state = stateOf(await waitFor(info, 'view', rebuiltIn).message);
+    expect(state.agents['s1']?.taskList).toEqual([expect.objectContaining({ id: '1', subject: 'M6 · Docs', state: 'running' })]);
+    expect(state.agents['s1']?.shellJobs).toEqual([expect.objectContaining({ jobId: 'bjob1', state: 'done', exitCode: 0, link: { taskId: '1', by: 'guess' } })]);
+    expect(state.history.find((h) => h.id === 's1/aag1')).toMatchObject({ kind: 'subagent', description: 'Review', link: { taskId: '1', by: 'tag' } });
+  });
+
+  test('a missing transcript (a new session) is nothing to rebuild: no log, and it runs at most once per session', async () => {
+    const logs: string[] = [];
+    const info = await start({ log: (line) => logs.push(line) });
+    const missing = path.join(dir, 'gone.jsonl');
+    await post(info, '/hook', hook(missing, 'SessionStart'));
+    await post(info, '/hook', hook(missing, 'PreToolUse'));
+    await pause(100);
+    expect(logs.filter((line) => line.includes('could not rebuild the task picture'))).toEqual([]);
+    copyFileSync(fixture, missing);
+    await post(info, '/hook', hook(missing));
+    await pause(100);
+    const state = stateOf(await waitFor(info, 'view', hasAgent('s1')).message);
+    expect(state.agents['s1']?.taskList).toBeUndefined();
+  });
+
+  test('a transcript that cannot be read logs once', async () => {
+    const logs: string[] = [];
+    const info = await start({ log: (line) => logs.push(line) });
+    // A folder is no regular file: the rebuild refuses it.
+    await post(info, '/hook', hook(dir));
+    await post(info, '/hook', hook(dir, 'PreToolUse'));
+    const failures = (): number => logs.filter((line) => line.includes('could not rebuild the task picture')).length;
+    await until(() => failures() > 0);
+    await pause(100);
+    expect(failures()).toBe(1);
   });
 });

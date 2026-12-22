@@ -22,7 +22,7 @@ The Herd band below the prompt opens it. Do not print, fetch or look up its URL:
    The note is optional: one short line (commit SHA, failing test, reviewer verdict).
    Run it at each change. One call may carry several changes. It prints a line only when you must act on it.
    With no task tool, send every task once (`id`, `title`, `group`), then only what changed.
-4. Subagent-driven work: `running` (implementer) and `done` via `TaskUpdate`; `review` (reviewer) and `fixing` (fix pass) via `tasks.mjs`.
+4. Subagent-driven work: `running` (implementer) and `done` via `TaskUpdate`; `review` (reviewer) and `fixing` (fix pass) via `tasks.mjs`. Start the description of each `Agent` call and each background `Bash` call with the task id in brackets, for example `[3] Review the auth change`. Herd shows the agent under that task.
 
 ## Asking from the Herd page
 

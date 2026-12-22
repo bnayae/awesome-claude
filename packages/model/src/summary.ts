@@ -2,6 +2,7 @@ import type { Agent } from './agent.js';
 import { estimateCost } from './price.js';
 import { formatAgo, formatSpan } from './design-tokens.js';
 import { isFinished, splitSubject, taskCounts, type SessionTask, type TaskState } from './task-list.js';
+import { taskPicture, type TaskPicture } from './task-picture.js';
 import { MS_PER_MINUTE, minuteOf, type MinuteRun } from './timeline.js';
 
 /** Tasks that share a group name (the part of the subject before ` · `). */
@@ -20,8 +21,11 @@ export interface SessionSummary {
   readonly tasks: readonly SessionTask[];
   readonly groups: readonly TaskGroup[];
   readonly durationMs: number;
+  /** The tasks by milestone with their agents. */
+  readonly picture: TaskPicture;
   readonly kpis: {
     readonly waitedMs: number;
+    /** Running subagents only. */
     readonly subagents: number;
     readonly tokens?: number;
     readonly cost?: number;
@@ -74,7 +78,7 @@ function groupTasks(list: readonly SessionTask[]): { name?: string; tasks: Sessi
   return groups;
 }
 
-/** Task counts, groups and KPIs of the whole session. Its activity chart is `sessionActivity` (tool calls). */
+/** Task counts, groups and KPIs of the whole session. `subagents` holds the session's running and finished subagents; the KPI counts the running ones. Its activity chart is `sessionActivity` (tool calls). */
 export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs: number): SessionSummary | null {
   const { taskList, timeline } = agent;
   if (taskList === undefined && timeline === undefined) return null;
@@ -110,9 +114,10 @@ export function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs:
     tasks,
     groups,
     durationMs,
+    picture: taskPicture(agent, subagents),
     kpis: {
       waitedMs: waitedMinutes * MS_PER_MINUTE,
-      subagents: subagents.length,
+      subagents: subagents.filter((a) => a.endedAt === undefined).length,
       ...(agent.tokens === undefined ? {} : { tokens: agent.tokens }),
       ...(cost === undefined ? {} : { cost }),
       ...(agent.commits === undefined ? {} : { commits: agent.commits }),

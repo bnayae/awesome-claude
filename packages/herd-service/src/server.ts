@@ -1,8 +1,9 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, promptExcerpt, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, promptExcerpt, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
@@ -15,6 +16,8 @@ import { loadHistory, saveHistory } from './history-store.js';
 import { loadStats, saveStats } from './stats-store.js';
 import type { Summarize } from './summarizer.js';
 import { loadUsage, saveUsage } from './usage-store.js';
+import { rebuildFromTranscript } from './rebuild.js';
+import { parseTranscriptLine, readNewLines, type ReadPoint } from './transcript.js';
 import { rawText } from './ws-text.js';
 import { parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, verifiedHealth, type Behavior, type ClientRole, type OpenChoice, type Pages, type ServerMessage } from './protocol.js';
 
@@ -431,13 +434,90 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       log(`prompt summary failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
+  /** Each session's transcript while it has a running shell job: where the last read stopped. */
+  const transcripts = new Map<string, ReadPoint & { readonly path: string }>();
+  /** Sessions whose transcript read failed: logged once. */
+  const transcriptErrors = new Set<string>();
+  const hasRunningJob = (sessionId: string): boolean => state.agents[sessionId]?.shellJobs?.some((job) => job.state === 'running') ?? false;
+  /**
+   * Starts the tail at the transcript's current end. Hooks run before the tool does, so the job's result line
+   * comes after this point. A file that cannot be read yet is read from the start.
+   */
+  const watchTranscript = (sessionId: string, transcriptPath: string): void => {
+    if (transcripts.get(sessionId)?.path === transcriptPath || !hasRunningJob(sessionId)) return;
+    let offset = 0;
+    try {
+      offset = statSync(transcriptPath).size;
+    } catch {
+      // Read from the start once the file is there.
+    }
+    transcripts.set(sessionId, { path: transcriptPath, offset, rest: '' });
+  };
+  /** Reads new transcript lines of sessions with a running shell job and applies job ids and ends. */
+  const tailTranscripts = async (): Promise<void> => {
+    for (const [sessionId, point] of [...transcripts]) {
+      if (!hasRunningJob(sessionId)) {
+        transcripts.delete(sessionId);
+        transcriptErrors.delete(sessionId);
+        continue;
+      }
+      const read = await readNewLines(point.path, point);
+      if (stopped !== undefined) return;
+      if (read instanceof Error) {
+        if (!transcriptErrors.has(sessionId)) log(`could not read the transcript of ${sessionId}: ${read.message}`);
+        transcriptErrors.add(sessionId);
+        continue;
+      }
+      transcriptErrors.delete(sessionId);
+      transcripts.set(sessionId, { path: point.path, offset: read.offset, rest: read.rest });
+      let next = state;
+      for (const fact of read.lines.flatMap(parseTranscriptLine)) {
+        if (fact.kind === 'job-id') next = applyShellJobId(next, sessionId, fact.toolUseId, fact.jobId);
+        else if (fact.kind === 'job-end') next = applyShellJobEnd(next, sessionId, fact.jobId, fact, now());
+      }
+      update(next);
+    }
+  };
+  /** Sessions whose picture was rebuilt from the transcript in this service run: at most once each. */
+  const rebuilt = new Set<string>();
+  /** Rebuilds the session's picture from its transcript, off the hook path. Live events that came meanwhile win. */
+  const rebuildPicture = async (sessionId: string, transcriptPath: string): Promise<void> => {
+    let size = 0;
+    try {
+      size = statSync(transcriptPath).size;
+    } catch (error) {
+      // A new session's transcript may not exist yet at `SessionStart`: nothing to rebuild. The rebuild reports other errors.
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
+    }
+    const picture = await rebuildFromTranscript(transcriptPath);
+    if (stopped !== undefined) return;
+    if (picture instanceof Error) {
+      log(`could not rebuild the task picture of ${sessionId}: ${picture.message}`);
+      return;
+    }
+    update(applyRebuild(state, sessionId, picture, now()));
+    // A rebuilt job that still runs ends through the tail. It starts where the rebuild started; reading a line twice changes nothing.
+    if (hasRunningJob(sessionId) && !transcripts.has(sessionId)) transcripts.set(sessionId, { path: transcriptPath, offset: size, rest: '' });
+  };
   const emit = (event: HookEvent): void => {
     if (options.helperCwd !== undefined && event.cwd === options.helperCwd) return;
     countUsage(event);
     // The turn's last commits: count them before the session moves to history, past the throttle.
     if (event.event === 'Stop' || event.event === 'StopFailure') runCommits(event.sessionId);
     const stepBefore = state.agents[event.sessionId]?.currentStep;
+    // Judged before the event: the event's own job, call or task must not hide a missing picture.
+    const transcriptPath = event.agentId === undefined ? event.transcriptPath : undefined;
+    const rebuild = transcriptPath !== undefined && !rebuilt.has(event.sessionId) && pictureMissing(state, event.sessionId);
     update(applyHookEvent(state, event, now(), resolve));
+    // Only a running session: one the event left in history (a stray PostToolUse after a restart) waits for its next turn.
+    if (rebuild && state.agents[event.sessionId] !== undefined) {
+      rebuilt.add(event.sessionId);
+      rebuildPicture(event.sessionId, transcriptPath).catch((error: unknown) => {
+        log(`could not rebuild the task picture of ${event.sessionId}: ${String(error)}`);
+      });
+    }
+    // Shell jobs belong to the main session: a subagent's events do not move the tail.
+    if (event.agentId === undefined && event.transcriptPath !== undefined) watchTranscript(event.sessionId, event.transcriptPath);
     refreshCommits(event.sessionId, stepBefore);
     if (event.event === 'UserPromptSubmit' && event.agentId === undefined && event.prompt !== undefined && isKnown(event.sessionId)) {
       promptCount += 1;
@@ -758,6 +838,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const rows = options.helperCwd === undefined ? polled : polled.filter((row) => row.cwd !== options.helperCwd);
       update(applyAgentsPoll(state, rows, now(), resolve));
     }
+    // Before the prune: an end the transcript holds keeps its exit code.
+    await tailTranscripts();
+    if (stopped !== undefined) return;
     update(pruneStale(state, now(), isAlive));
     if (polls % SETUP_EVERY_POLLS === 0) await refreshSetup();
   };

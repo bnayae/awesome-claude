@@ -8,7 +8,7 @@ import { atom, read } from 'claude-code'
 import type { BoxProps, ElementConstructor, On, RenderElement, RenderSurface, TextProps } from 'claude-code'
 
 import { openInBrowser } from './browser'
-import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, isFinished, PALETTE, stateBarCells, TASK_STATE_TONE, TASK_STATES, taskWaits, type TaskState } from './lib/herd-view.js'
+import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, BAND_WORDS, bandTasks, GLYPH, isFinished, PALETTE, parseTaskList, stateBarCells, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_TONE, TASK_STATES, taskWaits, type BandTasks, type TaskState } from './lib/herd-view.js'
 
 const snapshotAtom = atom({ plugin: 'herd', key: 'snapshot' } as const, '')
 
@@ -23,6 +23,10 @@ export type Monitor = {
   readonly taskStates?: readonly TaskState[]
   /** The session has an open question or ask: it waits for the user. */
   readonly waiting: boolean
+  /** The current milestone, the working tasks and the blocked ones, from the session's task list. */
+  readonly picture: BandTasks
+  /** Subagents of this session that run now, plus its running background shell jobs. */
+  readonly workingCount: number
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -91,6 +95,10 @@ export function monitorOf(snapshotText: string, sessionId: string, local: boolea
   // A task list gives the counts itself: done and skipped both count as finished.
   const total = taskStates.length > 0 ? taskStates.length : count(tasks['total'])
   const done = taskStates.length > 0 ? taskStates.filter(isFinished).length : Math.min(count(tasks['done']), total)
+  // Subagents are `state.agents` entries of this session with no end; shell jobs sit on the session agent.
+  const jobs = Array.isArray(agent['shellJobs']) ? agent['shellJobs'] : []
+  const runningJobs = jobs.filter((j) => isRecord(j) && j['state'] === 'running').length
+  const runningSubagents = isRecord(agents) ? Object.values(agents).filter((a) => isRecord(a) && a['kind'] === 'subagent' && a['sessionId'] === sessionId && a['endedAt'] === undefined).length : 0
   const steps = Array.isArray(agent['recentSteps']) ? agent['recentSteps'] : []
   const step = text(agent['currentStep']) ?? text(steps.at(-1))
   const question = agent === running ? text(agent['question']) : undefined
@@ -101,10 +109,24 @@ export function monitorOf(snapshotText: string, sessionId: string, local: boolea
     done,
     total,
     waiting,
+    picture: bandTasks(parseTaskList(list)),
+    workingCount: runningJobs + runningSubagents,
     ...(taskStates.length > 0 ? { taskStates } : {}),
     ...(step !== undefined ? { step } : {}),
     ...(question !== undefined ? { question } : {}),
   }
+}
+
+/** The band's line: `M6 4/7 · T6 running · ⛔ T5 waits on you · 2 working`. A blocked task shows only while the session waits. */
+export function bandText(m: Monitor): string {
+  const { milestone, working, blocked } = m.picture
+  const parts = [
+    ...(milestone === undefined ? [] : [`${milestone.name} ${String(milestone.done)}/${String(milestone.total)}`]),
+    ...working.map((t) => `${t.id} ${TASK_STATE_LABEL[t.state].toLowerCase()}`),
+    ...(m.waiting ? blocked.map((id) => `${TASK_STATE_GLYPH.blocked} ${id} ${BAND_WORDS.waits}`) : []),
+    m.workingCount > 0 ? `${String(m.workingCount)} ${BAND_WORDS.working}` : BAND_WORDS.idle,
+  ]
+  return parts.join(BAND_WORDS.join)
 }
 
 /** The band draws at most this many cells. */
@@ -200,6 +222,7 @@ export function registerMonitorBand(on: On): void {
           </Box>
         ) : null}
         {m.total > 0 ? <Text>{`${String(m.done)}/${String(m.total)} tasks`}</Text> : null}
+        <Text wrap="truncate-end">{bandText(m)}</Text>
         {m.total === 0 && m.step !== undefined ? <Text dimColor wrap="truncate-end">{m.step}</Text> : null}
         {m.question !== undefined ? <Text color={PALETTE.dark.review} wrap="truncate-end">{`${AGENT_STATE_GLYPH['needs-you']} waiting for you · ${m.question}`}</Text> : null}
         <Button key="open-monitor" plain onPress={() => openInBrowser($, m.url)}>

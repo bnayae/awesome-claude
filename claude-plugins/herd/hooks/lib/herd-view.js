@@ -39,6 +39,26 @@ var TASK_STATE_TONE = {
   pending: "wait",
   skipped: "wait"
 };
+var TASK_STATE_LABEL = {
+  done: "Done",
+  running: "Running",
+  review: "In review",
+  fixing: "Fixing",
+  blocked: "Blocked",
+  failed: "Failed",
+  pending: "Pending",
+  skipped: "Skipped"
+};
+var TASK_STATE_GLYPH = {
+  done: "\u2713",
+  running: "\u25B6",
+  review: "\u{1F453}",
+  fixing: "\u{1F41E}",
+  blocked: "\u26D4",
+  failed: "\u2715",
+  pending: "\u25CB",
+  skipped: "\u2933"
+};
 var FINISHED_STATES = ["done", "skipped"];
 var AGENT_STATE_TONE = {
   running: "run",
@@ -85,6 +105,7 @@ var CHART = {
 };
 var TERMINAL_CHART = { blocks: "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588", work: "run", idle: "wait" };
 var GLYPH = { cell: "\u25A0", waitMark: "\u270B" };
+var BAND_WORDS = { waits: "waits on you", working: "working", idle: "nothing running", join: " \xB7 " };
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 var pad2 = (n) => String(n).padStart(2, "0");
 function formatSpan(ms) {
@@ -446,6 +467,9 @@ function parseTask(value) {
     ...states === void 0 ? {} : { states }
   };
 }
+function parseTaskList(value) {
+  return value.flatMap((row) => parseTask(row) ?? []);
+}
 function parseRun(value) {
   if (!Array.isArray(value) || value.length !== 2) return void 0;
   const pair = value;
@@ -509,7 +533,7 @@ function parseAgent(value) {
   const done = isRecord(tasks) ? num(tasks, "done") : void 0;
   const total = isRecord(tasks) ? num(tasks, "total") : void 0;
   const taskListRaw = value["taskList"];
-  const taskList = Array.isArray(taskListRaw) ? taskListRaw.flatMap((row) => parseTask(row) ?? []) : void 0;
+  const taskList = Array.isArray(taskListRaw) ? parseTaskList(taskListRaw) : void 0;
   const timeline = parseTimeline(value["timeline"]);
   const commits = num(value, "commits");
   const optional = {
@@ -558,6 +582,96 @@ function modView(snapshot, ui, nowMs) {
   const c = view.counts;
   const badgeLine = `agents | ${String(c.running)} running | ${String(c.shipped)} shipped${c.failed > 0 ? ` | ${String(c.failed)} \u2715` : ""}`;
   return { needsYou: view.needsYou, ribbons: view.groups.flatMap((g) => g.ribbons), groups: view.groups, counts: c, badge, badgeLine };
+}
+
+// ../../packages/model/src/task-picture.ts
+var NO_GROUP = "Tasks";
+var WORKING = ["running", "review", "fixing"];
+var groupOf = (task) => splitSubject(task.subject ?? "").group ?? NO_GROUP;
+function fromJob(job) {
+  return {
+    id: job.jobId ?? job.toolUseId,
+    kind: "shell",
+    label: job.label,
+    state: job.state,
+    guessed: job.link?.by === "guess",
+    startedAt: job.startedAt,
+    ...job.endedAt === void 0 ? {} : { endedAt: job.endedAt },
+    ...job.exitCode === void 0 ? {} : { exitCode: job.exitCode }
+  };
+}
+function fromSubagent(agent) {
+  const state = agent.endedAt === void 0 ? "running" : agent.failReason === void 0 ? "done" : "failed";
+  return {
+    id: agent.id,
+    kind: "agent",
+    label: agent.description ?? agent.name,
+    state,
+    guessed: agent.link?.by === "guess",
+    startedAt: agent.startedAt,
+    ...agent.endedAt === void 0 ? {} : { endedAt: agent.endedAt }
+  };
+}
+function split(agents) {
+  const sorted = [...agents].sort((a, b) => a.startedAt - b.startedAt);
+  return { running: sorted.filter((a) => a.state === "running"), finished: sorted.filter((a) => a.state !== "running") };
+}
+function currentGroup(tasks) {
+  const newest = (rows, at2) => rows.reduce((best, row) => best === void 0 || at2(row) > at2(best) ? row : best, void 0);
+  const working = newest(tasks.filter((task) => WORKING.includes(task.state)), (task) => task.startedAt ?? task.since);
+  const found = working ?? newest(tasks, (task) => task.since);
+  return found === void 0 ? void 0 : groupOf(found);
+}
+function bandTasks(tasks) {
+  const current = currentGroup(tasks);
+  const inGroup = tasks.filter((task) => groupOf(task) === current);
+  const grouped = inGroup.some((task) => splitSubject(task.subject ?? "").group !== void 0);
+  return {
+    ...current !== void 0 && grouped ? { milestone: { name: current, done: inGroup.filter((task) => isFinished(task.state)).length, total: inGroup.length } } : {},
+    working: tasks.filter((task) => WORKING.includes(task.state)).map((task) => ({ id: task.id, state: task.state })),
+    blocked: tasks.filter((task) => task.state === "blocked").map((task) => task.id)
+  };
+}
+function taskPicture(session, subagents) {
+  const tasks = session.taskList ?? [];
+  const agents = [...(session.shellJobs ?? []).map((job) => ({ agent: fromJob(job), link: job.link })), ...subagents.map((agent) => ({ agent: fromSubagent(agent), link: agent.link }))];
+  const known = new Set(tasks.map((task) => task.id));
+  const byTask = /* @__PURE__ */ new Map();
+  const unlinked = [];
+  for (const { agent, link } of agents) {
+    if (link === void 0 || !known.has(link.taskId)) unlinked.push(agent);
+    else byTask.set(link.taskId, [...byTask.get(link.taskId) ?? [], agent]);
+  }
+  const live = session.endedAt === void 0;
+  const groups = /* @__PURE__ */ new Map();
+  for (const task of tasks) {
+    const name = groupOf(task);
+    const row = { task, title: splitSubject(task.subject ?? task.id).title, main: live && WORKING.includes(task.state), ...split(byTask.get(task.id) ?? []) };
+    groups.set(name, [...groups.get(name) ?? [], row]);
+  }
+  const current = currentGroup(tasks);
+  const milestones = [];
+  const earlier = [];
+  for (const [name, rows] of groups) {
+    const done = rows.filter((row) => isFinished(row.task.state)).length;
+    const hasRunning = rows.some((row) => row.running.length > 0);
+    if (name !== current && done === rows.length && !hasRunning) {
+      earlier.push({ name, done, total: rows.length });
+      continue;
+    }
+    const counts = { done: 0, skipped: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 0 };
+    for (const row of rows) counts[row.task.state] += 1;
+    milestones.push({ name, tasks: rows, done, total: rows.length, counts });
+  }
+  earlier.push(...(session.pastGroups ?? []).filter((group) => !groups.has(group.name)));
+  const all = agents.map(({ agent }) => agent);
+  return {
+    milestones,
+    ...current === void 0 ? {} : { current },
+    earlier,
+    unlinked: split(unlinked),
+    workingCount: all.filter((agent) => agent.state === "running").length
+  };
 }
 
 // ../../packages/model/src/price.ts
@@ -636,9 +750,10 @@ function sessionSummary(agent, subagents, nowMs) {
     tasks,
     groups,
     durationMs,
+    picture: taskPicture(agent, subagents),
     kpis: {
       waitedMs: waitedMinutes * MS_PER_MINUTE,
-      subagents: subagents.length,
+      subagents: subagents.filter((a) => a.endedAt === void 0).length,
       ...agent.tokens === void 0 ? {} : { tokens: agent.tokens },
       ...cost === void 0 ? {} : { cost },
       ...agent.commits === void 0 ? {} : { commits: agent.commits },
@@ -709,18 +824,23 @@ function terminalBars(chart, cells) {
 export {
   AGENT_STATE_GLYPH,
   AGENT_STATE_TONE,
+  BAND_WORDS,
   GLYPH,
   INK,
   ON_TONE,
   ORDERS,
   PALETTE,
   TASK_STATES,
+  TASK_STATE_GLYPH,
+  TASK_STATE_LABEL,
   TASK_STATE_TONE,
+  bandTasks,
   headLineNow,
   isFinished,
   kpiLine,
   modView,
   parseAgent,
+  parseTaskList,
   sessionActivity,
   sessionSummary,
   stateBarCells,

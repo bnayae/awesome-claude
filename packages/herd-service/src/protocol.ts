@@ -3,7 +3,7 @@ import type { PartState, SetupState } from '@herd/claude-cli';
 import { isHerdState, isRecord, num, parseChromeInfo, parseDays, parseOpenChoice, parseOpenPageResult, parseProfileSetting, str, type ChromeInfo, type DayKey, type DayStats, type HerdState, type OpenPageResult } from '@herd/model';
 
 /** Raised on any breaking change to the messages or HTTP routes below. */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** `view` can answer permission prompts; `mod` and `status` only watch (spec 5.2: the hook waits only for a view). */
 export type ClientRole = 'view' | 'mod' | 'status';

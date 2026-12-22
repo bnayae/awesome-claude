@@ -12,7 +12,7 @@ const columnsOf = (line: string) => [...line].flatMap((ch, i) => (ch === GLYPH.w
 type Found = { readonly key: string | undefined; readonly text: string }
 const handColumns = async (ui: { findAll: (q: { type: string }) => Promise<Found[]> }): Promise<number[]> =>
   (await ui.findAll({ type: 'Box' })).filter((c) => c.key?.startsWith('cell-') === true).flatMap((c, i) => (HAND.test(c.text) ? [i] : []))
-import { bandCells } from './monitor-band'
+import { bandCells, bandText, monitorOf } from './monitor-band'
 import { proof } from './hmac'
 import { TASKS_MJS_SNAPSHOTS } from './tasks-mjs-snapshots.fixture'
 
@@ -26,7 +26,7 @@ const URL_ = 'https://claude.ai/artifact/ADfpzntVe7mUCZCB8fPN17'
 const PAGE = 'http://localhost:4821/m/me?t=' + 'a'.repeat(64)
 const me = (agent: Record<string, unknown>) => ({ id: 'me', kind: 'session', sessionId: 'me', name: 'me', ...agent })
 const snapshot = (agent: Record<string, unknown> | null, pages: Record<string, string> = {}, history: readonly Record<string, unknown>[] = []) => JSON.stringify({
-  protocol: 3, pages, setup: null, days: {},
+  protocol: 4, pages, setup: null, days: {},
   state: { agents: agent === null ? {} : { me: me(agent) }, history, today: { day: '1970-01-01', shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} },
 })
 function stateFrom(values: Record<string, unknown>) {
@@ -299,7 +299,7 @@ test('a task added mid-session (tasks.mjs) grows the real band: snapshots record
   on('http.fetch', async (_, e) => {
     if (e.url.endsWith('/snapshot')) return { value: { status: 200, ok: true, headers: {}, text: body } }
     const challenge = e.init?.headers?.['x-herd-challenge'] ?? ''
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 3, pid: SERVICE.pid, proof: await proof(SERVICE.answerKey, challenge) }) } }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 4, pid: SERVICE.pid, proof: await proof(SERVICE.answerKey, challenge) }) } }
   })
   on('process.run', () => ({ value: OKRUN }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -466,3 +466,45 @@ for (const surface of ['desktop', 'vscode'] as const) {
     await ui.unmount()
   })
 }
+
+/** A task of the band tests: id, "<group> · <title>" subject, state and the time it started. */
+const task = (id: string, group: string, state: string, startedAt: number) => ({ id, subject: `${group} · title ${id}`, state, since: startedAt, startedAt, reviewRounds: 0 })
+const sub = (id: string, extra: Record<string, unknown> = {}) => ({ id, kind: 'subagent', sessionId: 'me', name: id, ...extra })
+const withAgents = (session: Record<string, unknown>, others: readonly Record<string, unknown>[]) => {
+  const parsed: { state: { agents: Record<string, unknown> } } = JSON.parse(snapshot(session, { me: PAGE }))
+  for (const o of others) parsed.state.agents[String(o['id'])] = o
+  return JSON.stringify(parsed)
+}
+const M6 = [
+  task('T1', 'M5', 'done', 1), task('T2', 'M6', 'done', 2), task('T3', 'M6', 'done', 3), task('T4', 'M6', 'skipped', 4),
+  task('T5', 'M6', 'blocked', 5), task('T6', 'M6', 'running', 6), task('T7', 'M6', 'pending', 7), task('T8', 'M6', 'done', 8),
+]
+
+test('band line: milestone, working task, wait, working count', () => {
+  const snap = withAgents({ taskList: M6, question: 'Which one?', shellJobs: [{ toolUseId: 'u', label: 'x', startedAt: 1, state: 'running' }, { toolUseId: 'v', label: 'y', startedAt: 1, state: 'done' }] }, [sub('a1'), sub('a2', { endedAt: 9 }), { ...sub('other'), sessionId: 'else' }])
+  expect(bandText(monitorOf(snap, 'me', true)!)).toBe('M6 4/7 · T6 running · ⛔ T5 waits on you · 2 working')
+})
+
+test('an ended session (in history) with a still-running shell job counts 1 working', () => {
+  const entry = me({ taskList: M6, endedAt: 9, shellJobs: [{ toolUseId: 'u', label: 'x', startedAt: 1, state: 'running' }, { toolUseId: 'v', label: 'y', startedAt: 1, state: 'done' }] })
+  const snap = snapshot(null, { me: PAGE }, [entry])
+  expect(bandText(monitorOf(snap, 'me', true)!)).toBe('M6 4/7 · T6 running · 1 working')
+})
+
+test('nothing running says so, and a blocked task with no open question does not wait', () => {
+  const snap = withAgents({ taskList: [task('T1', 'M1', 'done', 1), task('T2', 'M1', 'blocked', 2)] }, [])
+  expect(bandText(monitorOf(snap, 'me', true)!)).toBe('M1 1/2 · nothing running')
+})
+
+test('tasks without a group have no milestone', () => {
+  const snap = withAgents({ taskList: [{ id: 'T1', subject: 'plain', state: 'review', since: 1, reviewRounds: 0 }] }, [])
+  expect(bandText(monitorOf(snap, 'me', true)!)).toBe('T1 in review · nothing running')
+})
+
+test('the band draws the line', async ($, on) => {
+  on('session.id', () => ({ value: 'me' }))
+  on('state.get', stateFrom({ snapshot: withAgents({ taskList: M6, question: 'Which one?' }, [sub('a1')]) }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: 'M6 4/7 · T6 running · ⛔ T5 waits on you · 1 working' })).toBeTruthy()
+  await ui.unmount()
+})

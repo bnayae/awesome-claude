@@ -81,12 +81,28 @@ tr.current td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .summary-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .toggle { font: inherit; font-size: .82rem; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
 .toggle[aria-pressed="true"] { border-color: var(--ok); color: var(--ok); }
-.toggle:focus-visible, .done-fold button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toggle:focus-visible, .done-fold button:focus-visible, .agent-fold button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 section h2 .gcount { font-weight: 500; letter-spacing: 0; text-transform: none; margin-left: 8px; font-variant-numeric: tabular-nums; }
 section h2 .gtime { margin-left: 10px; font-weight: 500; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; color: var(--muted); }
 tr.done-fold td { padding: 0; }
 .done-fold button { font: inherit; font-size: .88rem; width: 100%; text-align: left; padding: 10px 12px; border: 0; background: color-mix(in srgb, var(--ok) 7%, transparent); color: var(--ok); cursor: pointer; }
 .done-fold button:hover { background: color-mix(in srgb, var(--ok) 13%, transparent); }
+/* The task picture (Herd's local page only): a group's stacked state bar, agent rows under their task, the main session's
+   mark, and one line per earlier milestone. A guessed link is dimmed and says "guessed". */
+section h2 .gbar { display: inline-flex; width: 90px; height: 8px; margin-left: 10px; border-radius: 999px; overflow: hidden; background: var(--line); }
+.gbar span { display: block; height: 100%; }
+tr.agent td { padding: 5px 12px 5px 34px; font-size: .86rem; }
+.agent-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.agent-line .kind { font-family: var(--font-mono); font-size: .72rem; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); }
+.agent-line .alabel { overflow-wrap: anywhere; }
+.agent-line .guess-word { color: var(--muted); font-style: italic; }
+.agent-line .adur, .agent-line .exit { color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
+tr.agent.guessed { opacity: 0.6; }
+tr.agent-fold td { padding: 0 12px 0 34px; }
+.agent-fold button { font: inherit; font-size: .82rem; padding: 5px 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.agent-fold button:hover { color: var(--fg); }
+.main-mark { margin-left: 10px; font-family: var(--font-mono); font-size: .78rem; color: var(--run); white-space: nowrap; vertical-align: middle; }
+.earlier { color: var(--muted); font-size: .9rem; white-space: pre; }
 .empty { background: var(--surface); border: 1px dashed var(--line); border-radius: 10px; padding: 20px; color: var(--muted); }
 /* Advice from Herd (meta/page.notice), such as "type /herd:monitor". Orange: the --fix tone. */
 .notice { background: color-mix(in srgb, var(--fix) 8%, var(--surface)); border: 2px solid var(--fix); border-radius: 10px; padding: 12px 16px; display: grid; gap: 6px; }
@@ -212,8 +228,15 @@ td.activity .act { margin-left: 0; }
 //   Times, all optional (ISO): a group's show right after its heading's chart; tasks/<id>.startedAt/endedAt show right after
 //   the task's chart on wide pages, and in the Activity cell's tooltip on narrow ones.
 //   tasks/<id>.waiting (optional, Herd fills it): true puts the wait mark on the task's state icon.
-// State order, labels, state icons, the note mark, the wait mark and its label, colour variables, chart sizes, chart
-// texts and the clock and duration formatters, from the design tokens (`pnpm gen:tokens`).
+//   The task picture, all optional (only Herd's local page fills it; without it the page draws as before):
+//   agents/<id>  {id, kind: "agent"|"shell", label, state: "running"|"done"|"failed"|"stopped", taskId?, guessed?, startedAt, endedAt?, exitCode?, order}
+//     A subagent or background shell job. It shows under its task: running ones as rows, finished ones behind one
+//     "+ N finished agents" line. No taskId, or one with no row: the "With no task" section after the groups.
+//   meta/page.main    [taskId]: the tasks the main session works on; their rows end with "main ▶".
+//   meta/page.earlier [{name, done, total}]: earlier milestones, one line each after everything. A group named here has no section.
+// State order, labels, state icons, the note mark, the wait mark and its label, the agent kind badges, the guessed word,
+// the done word, the finished agents words, the exit word, the no-task heading, the task state of each agent state, colour variables, chart sizes, chart texts and the clock and duration formatters,
+// from the design tokens (`pnpm gen:tokens`).
 /* herd-tokens:script:start */
 const ORDER = ["done","review","fixing","running","blocked","failed","pending","skipped"];
 const FINISHED = ["done","skipped"];
@@ -222,6 +245,13 @@ const ICON = {"done":"✓","running":"▶","review":"👓","fixing":"🐞","bloc
 const NOTE_MARK = "ⓘ";
 const WAIT_MARK = "✋";
 const WAIT_LABEL = "Waiting for you";
+const KIND_BADGE = {"main":"main","agent":"agent","shell":"shell"};
+const GUESSED_WORD = "guessed";
+const DONE_WORD = "done";
+const FINISHED_AGENTS_WORDS = {"one":"finished agent","many":"finished agents"};
+const EXIT_WORD = "exit";
+const NO_TASK_HEADING = "With no task";
+const AGENT_STATE = {"running":"running","done":"done","failed":"failed","stopped":"skipped"};
 const VAR = {"done":"--ok","running":"--run","review":"--review","fixing":"--fix","blocked":"--block","failed":"--block","pending":"--wait","skipped":"--wait"};
 const CHART = {"taskBars":24,"rowBars":12,"sessionBars":60};
 const CHART_TEXT = {"open":"now","range":" – ","join":" · ","barSize":"1 bar = {n} min"};
@@ -282,10 +312,11 @@ function stateMark(s, waiting) {
   return mark;
 }
 
-// Collapse state is a per-viewer convenience, so it lives in localStorage, never in the shared db.
+// Collapse state is a per-viewer convenience, so it lives in localStorage, never in the shared db. On unless the viewer
+// turned it off ("0").
 const COLLAPSE_KEY = "task-monitor:collapse-done";
-let collapseDone = false;
-try { collapseDone = localStorage.getItem(COLLAPSE_KEY) === "1"; } catch (e) {}
+let collapseDone = true;
+try { collapseDone = localStorage.getItem(COLLAPSE_KEY) !== "0"; } catch (e) {}
 // The fallback card: blocked tasks show in "Needs you" while no question is open.
 let askOpen = false;
 let blocked = [];
@@ -305,6 +336,67 @@ const EMPTY_GROUPS = [...document.getElementById("groups").childNodes].map(n => 
 let lastRows = [];
 let groupInfo = new Map(); // group name -> {activity?, startedAt?, endedAt?}, from meta/page.groups
 let sessionChart = null; // the drawn session chart, at the right end of the meter row
+// The task picture: agents/<id> docs, meta/page.main and meta/page.earlier. Empty on a page that has none.
+let lastAgents = [];
+let mainTasks = new Set();
+let earlierGroups = [];
+const openAgentFolds = new Set(); // fold keys ("task:<id>", or "none") whose finished agents the viewer opened
+
+// Valid agent docs only, in list order. A doc with an unknown kind or state is left out.
+function agentRows(docs) {
+  return docs.filter(a => a && typeof a.id === "string" && Object.hasOwn(KIND_BADGE, a.kind) && a.kind !== "main" && Object.hasOwn(AGENT_STATE, a.state))
+    .map(a => ({
+      id: a.id, kind: a.kind, label: String(a.label ?? ""), state: a.state, taskId: typeof a.taskId === "string" ? a.taskId : null,
+      guessed: a.guessed === true, startedAt: a.startedAt, endedAt: a.endedAt, exitCode: Number.isInteger(a.exitCode) ? a.exitCode : null,
+      order: Number(a.order) || 0
+    })).sort((a, b) => a.order - b.order);
+}
+// One agent row: state icon, kind badge, label, "guessed" for a guessed link, duration, and a shell job's exit code.
+function agentRow(a) {
+  const tr = el("tr", "agent" + (a.guessed ? " guessed" : "")); tr.dataset.agent = a.id;
+  const td = el("td"); td.colSpan = 4;
+  const line = el("div", "agent-line");
+  const s = AGENT_STATE[a.state];
+  line.append(stateIcon("s-" + s, ICON[s], false), el("span", "sr", LABEL[s] + ", "), el("span", "kind", KIND_BADGE[a.kind]), el("span", "alabel", a.label));
+  if (a.guessed) line.appendChild(el("span", "guess-word", GUESSED_WORD));
+  const start = toDate(a.startedAt);
+  if (start) line.appendChild(el("span", "adur", duration((toDate(a.endedAt) || new Date()) - start)));
+  if (a.kind === "shell" && a.exitCode !== null) line.appendChild(el("span", "exit", `${EXIT_WORD} ${a.exitCode}`));
+  td.appendChild(line); tr.appendChild(td);
+  return tr;
+}
+// Running agents as rows, then one "+ N finished agents" line that lists the finished ones once opened. Returns that
+// line's button when the keyboard focus was on it before the page drew again.
+function appendAgents(tbody, key, list, focusFold) {
+  list.filter(a => a.state === "running").forEach(a => tbody.appendChild(agentRow(a)));
+  const finished = list.filter(a => a.state !== "running");
+  if (!finished.length) return null;
+  const open = openAgentFolds.has(key);
+  const n = finished.length;
+  const tr = el("tr", "agent-fold"); tr.dataset.fold = key;
+  const td = el("td"); td.colSpan = 4;
+  const b = el("button", null, `+ ${n} ${n === 1 ? FINISHED_AGENTS_WORDS.one : FINISHED_AGENTS_WORDS.many}`);
+  b.type = "button"; b.setAttribute("aria-expanded", String(open));
+  b.addEventListener("click", () => {
+    if (open) openAgentFolds.delete(key); else openAgentFolds.add(key);
+    render(lastRows);
+  });
+  td.appendChild(b); tr.appendChild(td); tbody.appendChild(tr);
+  if (open) finished.forEach(a => tbody.appendChild(agentRow(a)));
+  return focusFold === key ? b : null;
+}
+// After the groups: the "With no task" section (only with rows), then one line per earlier milestone.
+function appendTail(groups, noTask, focusFold) {
+  let refocus = null;
+  if (noTask.length) {
+    const sec = el("section", "no-task"); sec.appendChild(el("h2", null, NO_TASK_HEADING));
+    const wrap = el("div", "tablewrap"); const table = el("table"); const tbody = el("tbody");
+    refocus = appendAgents(tbody, "none", noTask, focusFold);
+    table.appendChild(tbody); wrap.appendChild(table); sec.appendChild(wrap); groups.appendChild(sec);
+  }
+  earlierGroups.forEach(g => groups.appendChild(el("div", "earlier", `${ICON.done} ${g.name}  ${g.done}/${g.total} ${DONE_WORD}`)));
+  return refocus;
+}
 
 function syncToggle() {
   const b = document.getElementById("collapseDone");
@@ -331,13 +423,22 @@ function render(rows) {
   })).sort((a, b) => a.order - b.order);
   blocked = tasks.filter(t => t.status === "blocked");
   syncNeeds();
+  const agents = agentRows(lastAgents);
   const meter = document.getElementById("meter"); meter.replaceChildren();
   const legend = document.getElementById("legend"); legend.replaceChildren();
+  // A keyboard user on a fold button or a task row (its note card open) keeps the focus when the groups are drawn again.
+  const focused = document.activeElement;
+  const inGroups = focused && groups.contains(focused);
+  const focusGroup = inGroups && focused.closest(".done-fold") ? focused.closest("section").dataset.group : null;
+  const focusTask = inGroups && focused.matches("tr[data-task]") ? focused.dataset.task : null;
+  const focusFold = inGroups && focused.closest(".agent-fold") ? focused.closest(".agent-fold").dataset.fold : null;
   if (!tasks.length) {
     // An emptied list leaves no stale rows: the placeholder comes back, the count and meter clear.
     document.getElementById("count").replaceChildren();
     document.getElementById("collapseDone").hidden = true;
     groups.replaceChildren(...EMPTY_GROUPS.map(n => n.cloneNode(true)));
+    const again = appendTail(groups, agents, focusFold);
+    if (again) again.focus();
     return;
   }
 
@@ -347,7 +448,7 @@ function render(rows) {
   // Done and skipped both count as finished, as on every Herd surface (FINISHED, from the tokens).
   const finished = tasks.filter(t => FINISHED.includes(t.status)).length;
   document.getElementById("count").replaceChildren(el("b", null, String(finished)), document.createTextNode(` of ${total} tasks done`));
-  document.getElementById("collapseDone").hidden = counts.done === 0;
+  document.getElementById("collapseDone").hidden = finished === 0;
 
   ORDER.forEach(s => {
     if (!counts[s]) return;
@@ -366,17 +467,31 @@ function render(rows) {
   const byGroup = new Map();
   tasks.forEach(t => { if (!byGroup.has(t.group)) byGroup.set(t.group, []); byGroup.get(t.group).push(t); });
   const current = tasks.find(t => t.status === "running" || t.status === "review" || t.status === "fixing");
+  // An earlier milestone shows as one line at the end, not as a section.
+  const earlierNames = new Set(earlierGroups.map(g => g.name));
+  const drawn = new Set(tasks.filter(t => !earlierNames.has(t.group)).map(t => t.id));
+  const byTask = new Map();
+  agents.forEach(a => { if (a.taskId !== null && drawn.has(a.taskId)) { if (!byTask.has(a.taskId)) byTask.set(a.taskId, []); byTask.get(a.taskId).push(a); } });
+  const noTask = agents.filter(a => a.taskId === null || !drawn.has(a.taskId));
+  const runningOn = id => (byTask.get(id) || []).some(a => a.state === "running");
 
-  // A keyboard user on a fold button or a task row (its note card open) keeps the focus when the groups are drawn again.
-  const focused = document.activeElement;
-  const focusGroup = focused && groups.contains(focused) && focused.closest(".done-fold") ? focused.closest("section").dataset.group : null;
-  const focusTask = focused && groups.contains(focused) && focused.matches("tr[data-task]") ? focused.dataset.task : null;
   let refocus = null;
   groups.replaceChildren();
   for (const [group, list] of byGroup) {
-    const doneList = list.filter(t => t.status === "done");
+    if (earlierNames.has(group)) continue;
+    // The fold takes finished tasks (done and skipped) with no running agent.
+    const doneList = list.filter(t => FINISHED.includes(t.status) && !runningOn(t.id));
     const h2 = el("h2", null, group);
-    h2.appendChild(el("span", "gcount", `${list.filter(t => FINISHED.includes(t.status)).length} of ${list.length} done`));
+    h2.appendChild(el("span", "gcount", `${list.filter(t => FINISHED.includes(t.status)).length}/${list.length} ${DONE_WORD}`));
+    // The group's stacked state bar, in state order and tone colours, next to its count.
+    const gbar = el("span", "gbar"); gbar.setAttribute("role", "img");
+    gbar.setAttribute("aria-label", ORDER.map(s => [s, list.filter(t => t.status === s).length]).filter(([, c]) => c).map(([s, c]) => `${LABEL[s]} ${c}`).join(", "));
+    ORDER.forEach(s => {
+      const c = list.filter(t => t.status === s).length; if (!c) return;
+      const seg = el("span"); seg.style.width = (c / list.length * 100) + "%"; seg.style.background = `var(${VAR[s]})`;
+      gbar.appendChild(seg);
+    });
+    h2.appendChild(gbar);
     const info = groupInfo.get(group);
     const gChart = chart(info && info.activity); if (gChart) h2.appendChild(gChart);
     const gTime = groupTime(info); if (gTime) h2.appendChild(gTime);
@@ -394,7 +509,9 @@ function render(rows) {
     if (collapseDone && doneList.length > 0) {
       const n = doneList.length;
       const tr = el("tr", "done-fold"); const td = el("td"); td.colSpan = 4;
-      const b = el("button", null, `${ICON.done} ${n} done ${n === 1 ? "task" : "tasks"} · ${fold ? "show" : "hide"}`);
+      // "✓ 4 done: T1, T2, T3, T5 · show": the folded ids in list order, cut after 8.
+      const ids = doneList.slice(0, 8).map(t => t.id).join(", ") + (n > 8 ? ", …" : "");
+      const b = el("button", null, `${ICON.done} ${n} ${DONE_WORD}: ${ids} · ${fold ? "show" : "hide"}`);
       b.type = "button"; b.setAttribute("aria-expanded", String(!fold));
       b.addEventListener("click", () => {
         if (fold) expandedGroups.add(group); else expandedGroups.delete(group);
@@ -404,7 +521,7 @@ function render(rows) {
       if (focusGroup === group) refocus = b;
     }
     list.forEach(t => {
-      if (fold && t.status === "done") return;
+      if (fold && doneList.includes(t)) return;
       const tr = el("tr"); if (current && t.id === current.id) tr.className = "current";
       tr.dataset.task = t.id;
       const what = el("td", "what");
@@ -426,11 +543,15 @@ function render(rows) {
       const tChart = chart(t.activity, CHART.rowBars); if (tChart) act.appendChild(tChart);
       // The chart's tooltip wins over the cell's on hover, so it leads with the span too.
       const tSpan = spanText(t); if (tSpan) { act.appendChild(el("span", "ttime", tSpan)); act.title = tSpan; if (tChart) tChart.title = tSpan + "\n" + tChart.title; }
+      // The task the main session works on: "main ▶" at the end of its row.
+      if (mainTasks.has(t.id)) act.appendChild(el("span", "main-mark", `${KIND_BADGE.main} ${ICON.running}`));
       tr.appendChild(act);
       tbody.appendChild(tr);
+      refocus = appendAgents(tbody, "task:" + t.id, byTask.get(t.id) || [], focusFold) || refocus;
     });
     table.appendChild(tbody); wrap.appendChild(table); sec.appendChild(wrap); groups.appendChild(sec);
   }
+  refocus = appendTail(groups, noTask, focusFold) || refocus;
   if (refocus) refocus.focus();
 }
 
@@ -531,6 +652,15 @@ function setLive(on, text) {
     sessionChart = chart(m.activity);
     if (sessionChart) document.getElementById("meter").after(sessionChart);
     groupInfo = new Map((Array.isArray(m.groups) ? m.groups : []).filter(g => g && typeof g.name === "string").map(g => [g.name, g]));
+    mainTasks = new Set((Array.isArray(m.main) ? m.main : []).filter(id => typeof id === "string"));
+    earlierGroups = (Array.isArray(m.earlier) ? m.earlier : []).filter(g => g && typeof g.name === "string")
+      .map(g => ({ name: g.name, done: Number(g.done) || 0, total: Number(g.total) || 0 }));
+    render(lastRows);
+  }, () => {});
+
+  // The task picture's agents. A db without them (claude.ai) gives none; an error there leaves the page as it is.
+  db.collection("agents").orderBy("order").onSnapshot(snap => {
+    lastAgents = snap.docs.map(d => d.data() || {});
     render(lastRows);
   }, () => {});
 

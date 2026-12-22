@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyTaskChange, parseTaskItems, taskCounts, TASK_STATES, taskWaits, WAITING_TASK_STATES, type SessionTask, type TaskChange, type TaskItem } from './task-list.js';
+import { applyTaskChange, keepPastGroups, parseTaskItems, taskCounts, TASK_STATES, taskWaits, WAITING_TASK_STATES, type SessionTask, type TaskChange, type TaskItem } from './task-list.js';
 
 const native = (id: string, status: 'pending' | 'in_progress' | 'completed' | 'deleted', subject?: string): TaskChange =>
   subject === undefined ? { kind: 'native', id, status } : { kind: 'native', id, status, subject };
@@ -224,5 +224,46 @@ describe('taskWaits', () => {
 
   it('nothing waits while the session has nothing open: a blocked task too (Ruling 27)', () => {
     expect(TASK_STATES.filter((s) => taskWaits(s, false))).toEqual([]);
+  });
+});
+
+describe('keepPastGroups', () => {
+  const m5 = applyTaskChange([], items({ id: 'a', title: 'A', group: 'M5', status: 'done' }, { id: 'b', title: 'B', group: 'M5', status: 'done' }, { id: 'c', title: 'C', group: 'M6' }), 10);
+
+  it('deleting the last task of a group keeps it as a past group', () => {
+    const once = applyTaskChange(m5, items({ id: 'a', status: 'deleted' }), 20);
+    expect(keepPastGroups(m5, once, undefined)).toBeUndefined();
+    const after = applyTaskChange(once, items({ id: 'b', status: 'deleted' }), 30);
+    expect(keepPastGroups(once, after, undefined)).toEqual([{ name: 'M5', done: 1, total: 1 }]);
+    const both = applyTaskChange(m5, items({ id: 'a', status: 'deleted' }, { id: 'b', status: 'deleted' }), 20);
+    expect(keepPastGroups(m5, both, undefined)).toEqual([{ name: 'M5', done: 2, total: 2 }]);
+  });
+
+  it('a group whose rows move to another group is kept', () => {
+    const moved = applyTaskChange(m5, items({ id: 'a', group: 'M6' }, { id: 'b', group: 'M6' }), 20);
+    expect(keepPastGroups(m5, moved, [{ name: 'M4', done: 1, total: 1 }])).toEqual([{ name: 'M4', done: 1, total: 1 }, { name: 'M5', done: 2, total: 2 }]);
+  });
+
+  it('a TodoWrite rewrite that drops a group keeps it', () => {
+    const before = applyTaskChange([], { kind: 'todos', todos: [{ content: 'M1 · a', status: 'completed' }] }, 10);
+    const after = applyTaskChange(before, { kind: 'todos', todos: [{ content: 'M2 · b', status: 'pending' }] }, 20);
+    expect(keepPastGroups(before, after, undefined)).toEqual([{ name: 'M1', done: 1, total: 1 }]);
+  });
+
+  it('keeps the past unchanged when no group leaves, and ignores rows with no group', () => {
+    const past = [{ name: 'M4', done: 1, total: 1 }];
+    const plain = applyTaskChange([], items({ id: 'p', title: 'Plain' }), 10);
+    expect(keepPastGroups(plain, [], past)).toBe(past);
+    expect(keepPastGroups(m5, applyTaskChange(m5, items({ id: 'c', status: 'running' }), 20), past)).toBe(past);
+  });
+
+  it('a group that leaves again replaces its older record, and the record is capped at 20', () => {
+    const past = Array.from({ length: 20 }, (_, i) => ({ name: `G${String(i)}`, done: 0, total: 1 }));
+    const gone = applyTaskChange(m5, items({ id: 'a', status: 'deleted' }, { id: 'b', status: 'deleted' }), 20);
+    const kept = keepPastGroups(m5, gone, [{ name: 'M5', done: 0, total: 9 }, ...past]);
+    expect(kept).toHaveLength(20);
+    expect(kept?.at(-1)).toEqual({ name: 'M5', done: 2, total: 2 });
+    expect(kept?.filter((g) => g.name === 'M5')).toHaveLength(1);
+    expect(kept?.[0]?.name).toBe('G1');
   });
 });

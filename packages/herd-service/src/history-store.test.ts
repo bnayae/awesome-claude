@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Agent } from '@herd/model';
+import { applyHookEvent, applyRebuild, EMPTY_HERD, type Agent, type HerdState, type HookEvent, type Rebuilt } from '@herd/model';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { HISTORY_VERSION, loadHistory, saveHistory } from './history-store.js';
 
@@ -80,4 +80,51 @@ test('an old file without task facts loads', () => {
   const loaded = loadHistory(home, log).history[0];
   expect(loaded?.id).toBe('old');
   expect(loaded?.taskList).toBeUndefined();
+});
+
+test('a saved session leaves out its past groups', () => {
+  saveHistory(home, [{ ...ended('a'), pastGroups: [{ name: 'secret group', done: 2, total: 2 }] }]);
+  const text = readFileSync(file(), 'utf8');
+  expect(text).not.toContain('"pastGroups"');
+  expect(text).not.toContain('secret group');
+});
+
+test('a saved session keeps its jobs without their label, and no Agent calls or subagent description', () => {
+  const job = { toolUseId: 'u1', jobId: 'j1', label: 'secret label', link: { taskId: 'T6', by: 'tag' as const }, startedAt: 1, endedAt: 2, state: 'done' as const, exitCode: 0 };
+  const call = { toolUseId: 'a1', label: 'secret call', subagentType: 'Explore', at: 1 };
+  saveHistory(home, [{ ...ended('a'), shellJobs: [job], agentCalls: [call] }, { ...ended('b'), kind: 'subagent', description: 'secret description', link: { taskId: 'T6', by: 'guess' } }]);
+  const text = readFileSync(file(), 'utf8');
+  expect(text).not.toContain('secret');
+  expect(text).not.toContain('"label"');
+  expect(text).not.toContain('"agentCalls"');
+  expect(text).not.toContain('"description"');
+  expect(text).toContain('"jobId":"j1"');
+  expect(text).toContain('"exitCode":0');
+  expect(text).toContain('"taskId":"T6"');
+});
+
+test('a session that went through a rebuild after its turn ended saves no label, description, call or group name', () => {
+  const resolve = (cwd: string): { repo: Agent['repo']; place: Agent['place'] } => ({ repo: { name: 'api', root: cwd }, place: { kind: 'branch', name: 'main', path: cwd } });
+  const events: readonly HookEvent[] = [{ event: 'SessionStart', sessionId: 's1', cwd: '/r/api' }, { event: 'Stop', sessionId: 's1', cwd: '/r/api' }];
+  const ended = events.reduce<HerdState>((state, event) => applyHookEvent(state, event, 1000, resolve), EMPTY_HERD);
+  const withCall: HerdState = { ...ended, history: ended.history.map((h) => ({ ...h, agentCalls: [{ toolUseId: 'a9', label: 'secret call', subagentType: 'Explore', at: 1 }] })) };
+  const rebuilt: Rebuilt = {
+    changes: [
+      { at: 1, change: { kind: 'native', id: '1', status: 'pending', subject: 'M5 · secret old' } },
+      { at: 2, change: { kind: 'native', id: '1', status: 'deleted' } },
+      { at: 3, change: { kind: 'native', id: '2', status: 'pending', subject: 'M6 · secret subject' } },
+    ],
+    jobs: [{ toolUseId: 'u1', jobId: 'j1', label: 'secret command', startedAt: 1, state: 'running' }],
+    subagents: [{ toolUseId: 'a1', agentId: 'x1', subagentType: 'Explore', label: 'secret description', link: { taskId: '2', by: 'guess' }, startedAt: 1, endedAt: 2 }],
+  };
+  const state = applyRebuild(withCall, 's1', rebuilt, 5000);
+  // The rebuild did fill the picture in memory.
+  expect(state.history.find((h) => h.id === 's1')).toMatchObject({ pastGroups: [{ name: 'M5' }], shellJobs: [{ label: 'secret command' }], agentCalls: [{ label: 'secret call' }] });
+  expect(state.history.find((h) => h.id === 's1/x1')).toMatchObject({ description: 'secret description' });
+  saveHistory(home, state.history);
+  const text = readFileSync(file(), 'utf8');
+  expect(text).not.toContain('secret');
+  expect(text).not.toContain('M5');
+  expect(text).not.toContain('"agentCalls"');
+  expect(text).not.toContain('"pastGroups"');
 });

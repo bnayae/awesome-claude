@@ -11,5 +11,5 @@ export function agent(over: Partial<Agent> = {}): Agent {
 }
 
 export function page(over: Partial<PageServerMessage> = {}): PageServerMessage {
-  return { type: 'page', session: agent(), subagents: [], ask: null, nowMs: NOW, live: true, ...over };
+  return { type: 'page', session: agent(), subagents: [], finished: [], ask: null, nowMs: NOW, live: true, ...over };
 }

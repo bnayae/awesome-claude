@@ -18,11 +18,20 @@ const agent: Agent = {
   activity: [],
 };
 
-const page = { type: 'page', session: agent, subagents: [], ask: null, nowMs: 5, live: true };
+const sub: Agent = { ...agent, id: 's1/a1', kind: 'subagent', name: 'Explore', endedAt: 4 };
+const page = { type: 'page', session: agent, subagents: [], finished: [sub], ask: null, nowMs: 5, live: true };
 
 test('server message round trip', () => {
   expect(parsePageServerMessage(JSON.parse(JSON.stringify(page)))).toEqual(page);
   expect(parsePageServerMessage({ ...page, session: null })).toMatchObject({ session: null });
+});
+
+test('finished: the session\'s ended subagents; missing reads as none, a bad one rejects the message', () => {
+  expect(parsePageServerMessage(JSON.parse(JSON.stringify(page)))?.finished).toEqual([sub]);
+  const { finished: _f, ...older } = page;
+  expect(parsePageServerMessage(older)).toMatchObject({ finished: [] });
+  expect(parsePageServerMessage({ ...page, finished: {} })).toBeNull();
+  expect(parsePageServerMessage({ ...page, finished: [1] })).toBeNull();
 });
 
 test('server message rejects wrong type, non-array subagents, bad nowMs', () => {

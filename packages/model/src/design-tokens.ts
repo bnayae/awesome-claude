@@ -3,6 +3,7 @@
 // This file has no runtime imports: `scripts/gen-page-tokens.mjs` loads it with Node's type stripping.
 import type { AgentState } from './state.js';
 import type { TaskState } from './task-list.js';
+import type { PictureAgent } from './task-picture.js';
 
 /** The six tones every state maps to. */
 export type Tone = 'ok' | 'run' | 'review' | 'fix' | 'block' | 'wait';
@@ -178,6 +179,33 @@ export const NOTE_MARK = 'ⓘ';
  */
 export const GLYPH = { cell: '■', waitMark: '✋' } as const;
 
+/** The badge before a row of the task picture: the main session, a subagent, a background shell job. */
+export const AGENT_KIND_BADGE = { main: 'main', agent: 'agent', shell: 'shell' } as const satisfies Readonly<Record<'main' | PictureAgent['kind'], string>>;
+
+/** The word after an agent whose link to its task is a guess, not a tag. */
+export const GUESSED_WORD = 'guessed';
+
+/** The word after a done count (`4/7 done`) in the page's group count, its done fold line and the sidebar's milestone header. */
+export const DONE_WORD = 'done';
+
+/** The words after the count on the page's line over a task's finished agents: `+ 1 finished agent`, `+ 3 finished agents`. */
+export const FINISHED_AGENTS_WORDS = { one: 'finished agent', many: 'finished agents' } as const;
+
+/** The word before a shell job's exit code on the page's agent row: `exit 2`. */
+export const EXIT_WORD = 'exit';
+
+/** The words after the number of agents that run with no task (`1 working with no task`) in the sidebar. */
+export const NO_TASK_LINE_WORD = 'working with no task';
+
+/** The page's heading over the agents that run with no task. */
+export const NO_TASK_HEADING = 'With no task';
+
+/** The words of the band's line above the prompt: `M6 4/7 · T6 running · ⛔ T5 waits on you · 2 working`. */
+export const BAND_WORDS = { waits: 'waits on you', working: 'working', idle: 'nothing running', join: ' · ' } as const;
+
+/** The task state whose glyph and tone an agent row of the task picture takes. */
+export const PICTURE_AGENT_STATE = { running: 'running', done: 'done', failed: 'failed', stopped: 'skipped' } as const satisfies Readonly<Record<PictureAgent['state'], TaskState>>;
+
 /** What `GLYPH.waitMark` means: the page legend entry, and the screen-reader text of a waiting task's icon (lower case there). */
 export const WAIT_LABEL = 'Waiting for you';
 
@@ -268,7 +296,8 @@ export function pageTokenCss(): string {
 
 /**
  * The page's generated script block: state order, finished states, labels, state icons, the note mark, the wait mark and
- * its label, colour variables, chart sizes, chart texts and the time formatters.
+ * its label, the agent kind badges, the guessed word, the done word, the finished agents words, the exit word, the no-task heading,
+ * the task state of each agent state, colour variables, chart sizes, chart texts and the time formatters.
  */
 export function pageTokenScript(): string {
   const vars = Object.fromEntries(Object.entries(TASK_STATE_TONE).map(([state, tone]) => [state, `--${tone}`]));
@@ -280,6 +309,13 @@ export function pageTokenScript(): string {
     `const NOTE_MARK = ${JSON.stringify(NOTE_MARK)};`,
     `const WAIT_MARK = ${JSON.stringify(GLYPH.waitMark)};`,
     `const WAIT_LABEL = ${JSON.stringify(WAIT_LABEL)};`,
+    `const KIND_BADGE = ${JSON.stringify(AGENT_KIND_BADGE)};`,
+    `const GUESSED_WORD = ${JSON.stringify(GUESSED_WORD)};`,
+    `const DONE_WORD = ${JSON.stringify(DONE_WORD)};`,
+    `const FINISHED_AGENTS_WORDS = ${JSON.stringify(FINISHED_AGENTS_WORDS)};`,
+    `const EXIT_WORD = ${JSON.stringify(EXIT_WORD)};`,
+    `const NO_TASK_HEADING = ${JSON.stringify(NO_TASK_HEADING)};`,
+    `const AGENT_STATE = ${JSON.stringify(PICTURE_AGENT_STATE)};`,
     `const VAR = ${JSON.stringify(vars)};`,
     `const CHART = ${JSON.stringify({ taskBars: CHART.taskBars, rowBars: CHART.rowBars, sessionBars: CHART.sessionBars })};`,
     `const CHART_TEXT = ${JSON.stringify(CHART_TEXT)};`,

@@ -22,6 +22,8 @@ import {
   PAGE_TOKEN_MARKERS,
   pageTokenCss,
   pageTokenScript,
+  EXIT_WORD,
+  FINISHED_AGENTS_WORDS,
   PALETTE,
   STATE_ICON,
   TASK_STATE_GLYPH,
@@ -88,6 +90,8 @@ describe('design tokens hold the spec section 10 values', () => {
     expect(pageTokenScript()).toContain(`const NOTE_MARK = ${JSON.stringify(NOTE_MARK)};`);
     expect(pageTokenScript()).toContain(`const WAIT_MARK = ${JSON.stringify(GLYPH.waitMark)};`);
     expect(pageTokenScript()).toContain(`const WAIT_LABEL = ${JSON.stringify(WAIT_LABEL)};`);
+    expect(pageTokenScript()).toContain(`const FINISHED_AGENTS_WORDS = ${JSON.stringify(FINISHED_AGENTS_WORDS)};`);
+    expect(pageTokenScript()).toContain(`const EXIT_WORD = ${JSON.stringify(EXIT_WORD)};`);
     expect(pageTokenScript()).toContain(`const CHART = ${JSON.stringify({ taskBars: 24, rowBars: 12, sessionBars: 60 })};`);
   });
 

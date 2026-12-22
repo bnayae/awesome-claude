@@ -208,6 +208,40 @@ export function applyTaskChange(list: readonly SessionTask[], change: TaskChange
   }
 }
 
+/** A task group whose last row left the list: its name and counts just before it left. */
+export interface PastGroup {
+  readonly name: string;
+  readonly done: number;
+  readonly total: number;
+}
+
+/** How many finished things a session keeps in memory: past task groups, and finished shell jobs. */
+export const MAX_PAST = 20;
+
+function groupCounts(list: readonly SessionTask[]): Map<string, { done: number; total: number }> {
+  const groups = new Map<string, { done: number; total: number }>();
+  for (const row of list) {
+    const name = splitSubject(row.subject ?? '').group;
+    if (name === undefined) continue;
+    const counts = groups.get(name) ?? { done: 0, total: 0 };
+    groups.set(name, { done: counts.done + (isFinished(row.state) ? 1 : 0), total: counts.total + 1 });
+  }
+  return groups;
+}
+
+/**
+ * `past` with every group of `before` that has no row in `after` appended, with its counts from `before`.
+ * A row deleted or moved to another group leaves its group. A group that leaves again replaces its older record.
+ * Rows with no group are not a group. Oldest first, at most 20. Returns `past` itself when no group left.
+ */
+export function keepPastGroups(before: readonly SessionTask[], after: readonly SessionTask[], past: readonly PastGroup[] | undefined): readonly PastGroup[] | undefined {
+  const still = groupCounts(after);
+  const left = [...groupCounts(before)].filter(([name]) => !still.has(name)).map(([name, counts]): PastGroup => ({ name, ...counts }));
+  if (left.length === 0) return past;
+  const names = new Set(left.map((group) => group.name));
+  return [...(past ?? []).filter((group) => !names.has(group.name)), ...left].slice(-MAX_PAST);
+}
+
 export function taskCounts(list: readonly SessionTask[]): { done: number; total: number } {
   return { done: list.filter((row) => isFinished(row.state)).length, total: list.length };
 }

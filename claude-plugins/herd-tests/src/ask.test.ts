@@ -156,7 +156,8 @@ describe('session-note.mjs', () => {
     expect(note).toContain('For work with 3 or more steps, keep a task list on the Herd page.');
     expect(note).toContain(`node "${path.join(realpathSync(plugin), 'scripts', 'tasks.mjs')}" "s1" '[{"id":"1","title":"Install deps","group":"Setup"}]'`);
     expect(note).toContain('status: pending, running, review, fixing, blocked, failed, skipped, done, deleted.');
-    expect(note.split('\n').at(-1)).toBe('One call may carry several changes. The script prints a line only when you must act on it.');
+    expect(note.split('\n').at(-2)).toBe('One call may carry several changes. The script prints a line only when you must act on it.');
+    expect(note.split('\n').at(-1)).toBe('Start the description of each Agent call and each background Bash call with the task id in brackets, for example "[3] Review the auth change".');
     expect(note).not.toContain('http://');
   });
 

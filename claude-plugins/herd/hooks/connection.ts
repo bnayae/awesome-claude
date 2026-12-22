@@ -12,7 +12,7 @@ export interface ServiceInfo {
 }
 
 /** The only service protocol this mod speaks. */
-const PROTOCOL = 3
+const PROTOCOL = 4
 
 export async function herdHome($: EngineInterface): Promise<string> {
   const fromEnv = await $.env.get('HERD_HOME')
@@ -43,7 +43,7 @@ export type Verdict =
 /**
  * Health with a challenge: only the real service knows the answer key from the 0600 file, so a
  * process that took over a dead service's port is treated as down (M3 security fix). The mod speaks
- * exactly protocol 3: an older service is asked to stop (spec 5.1), a newer one means "update the plugin".
+ * exactly protocol 4: an older service is asked to stop (spec 5.1), a newer one means "update the plugin".
  */
 export async function verify($: EngineInterface, info: ServiceInfo): Promise<Verdict> {
   const challenge = hex(crypto.getRandomValues(new Uint8Array(16)))

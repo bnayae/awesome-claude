@@ -59,6 +59,7 @@ function noteFor(sessionId) {
     'status: pending, running, review, fixing, blocked, failed, skipped, done, deleted. "note" is one short line.',
     "With TaskCreate, use the script only for review, fixing, blocked, failed and skipped, with the task's own id.",
     'One call may carry several changes. The script prints a line only when you must act on it.',
+    'Start the description of each Agent call and each background Bash call with the task id in brackets, for example "[3] Review the auth change".',
   ].join('\n');
 }
 

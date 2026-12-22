@@ -1,6 +1,6 @@
 // The `db` the claude.ai task page template reads, fed from Herd's page socket instead of claude.ai.
 import type { PageClientMessage, PageServerMessage } from '@herd/model';
-import { answerFor, askDoc, metaDoc, taskDocs, type AskDoc, type MetaDoc, type TaskDoc } from './documents.js';
+import { agentDocs, answerFor, askDoc, metaDoc, taskDocs, type AgentDoc, type AskDoc, type MetaDoc, type TaskDoc } from './documents.js';
 
 export type DbErrorCode = 'herd-offline' | 'herd-untracked' | 'no-ask' | 'bad-answer';
 
@@ -61,6 +61,7 @@ export interface Db {
   doc(path: 'meta/page'): DocRef<MetaDoc>;
   doc(path: string): DocRef<NoDoc>;
   collection(name: 'tasks'): Collection<TaskDoc>;
+  collection(name: 'agents'): Collection<AgentDoc>;
   collection(name: string): Collection<NoDoc>;
 }
 
@@ -139,6 +140,8 @@ export function createDb(transport: Transport): HerdDb {
   const tasks = new Channel<readonly TaskDoc[], QuerySnapshot<TaskDoc>>(querySnapshot);
   const ask = new Channel<AskDoc, DocSnapshot<AskDoc>>(docSnapshot);
   const meta = new Channel<MetaDoc, DocSnapshot<MetaDoc>>(docSnapshot);
+  // No errors: the page keeps its live state from the tasks collection; an untracked session has no agents.
+  const agents = new Channel<readonly AgentDoc[], QuerySnapshot<AgentDoc>>(querySnapshot);
   let message: PageServerMessage | null = null;
   /** Why the tasks listeners got an error; cleared by the next message with a session. */
   let failure: DbError | undefined;
@@ -161,6 +164,7 @@ export function createDb(transport: Transport): HerdDb {
   const askRef: AskRef = { onSnapshot: (next, error) => ask.add({ next, error }, undefined), update };
   const metaRef: DocRef<MetaDoc> = { onSnapshot: (next, error) => meta.add({ next, error }, undefined) };
   const tasksCollection: Collection<TaskDoc> = { orderBy: () => ({ onSnapshot: (next, error) => tasks.add({ next, error }, failure) }) };
+  const agentsCollection: Collection<AgentDoc> = { orderBy: () => ({ onSnapshot: (next, error) => agents.add({ next, error }, undefined) }) };
 
   function doc(path: 'asks/current'): AskRef;
   function doc(path: 'meta/page'): DocRef<MetaDoc>;
@@ -171,9 +175,12 @@ export function createDb(transport: Transport): HerdDb {
     return noDoc;
   }
   function collection(name: 'tasks'): Collection<TaskDoc>;
+  function collection(name: 'agents'): Collection<AgentDoc>;
   function collection(name: string): Collection<NoDoc>;
-  function collection(name: string): Collection<TaskDoc> | Collection<NoDoc> {
-    return name === 'tasks' ? tasksCollection : noCollection;
+  function collection(name: string): Collection<TaskDoc> | Collection<AgentDoc> | Collection<NoDoc> {
+    if (name === 'tasks') return tasksCollection;
+    if (name === 'agents') return agentsCollection;
+    return noCollection;
   }
 
   return {
@@ -183,6 +190,7 @@ export function createDb(transport: Transport): HerdDb {
       const askNow = askDoc(next);
       ask.set(askNow);
       meta.set(metaDoc(next));
+      agents.set(agentDocs(next));
       if (next.session === null) {
         fail('herd-untracked');
         return;
