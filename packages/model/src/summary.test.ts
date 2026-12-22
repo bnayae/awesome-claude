@@ -3,6 +3,7 @@ import type { Agent } from './agent.js';
 import { formatTokens, kpiLine, sessionSummary, splitSubject, stateBarCells } from './summary.js';
 import type { SessionSummary } from './summary.js';
 import type { SessionTask } from './task-list.js';
+import { taskPicture } from './task-picture.js';
 
 const MIN = 60_000;
 const T0 = 1_000 * MIN;
@@ -81,6 +82,15 @@ describe('sessionSummary', () => {
     const bare = sessionSummary(agent({ taskList: [] }), [], T0);
     expect(bare?.kpis).toEqual({ waitedMs: 0, subagents: 0 });
   });
+
+  it('kpis.subagents counts running subagents only; the picture holds all of them', () => {
+    const run = agent({ id: 's/a', kind: 'subagent', link: { taskId: 't', by: 'tag' } });
+    const done = agent({ id: 's/b', kind: 'subagent', endedAt: T0 + MIN, link: { taskId: 't', by: 'tag' } });
+    const s = sessionSummary(agent({ taskList: [{ ...task('t', 'running'), subject: 'M1 · A' }] }), [run, done], T0 + 2 * MIN);
+    expect(s?.kpis.subagents).toBe(1);
+    expect(s?.picture.milestones[0]?.tasks[0]?.running).toHaveLength(1);
+    expect(s?.picture.milestones[0]?.tasks[0]?.finished).toHaveLength(1);
+  });
 });
 
 describe('formatTokens', () => {
@@ -94,7 +104,7 @@ describe('formatTokens', () => {
 describe('text form', () => {
   const base = (over: Partial<SessionSummary['kpis']> = {}, extra: Partial<SessionSummary> = {}): SessionSummary => ({
     counts: { done: 5, skipped: 0, running: 0, review: 0, fixing: 0, blocked: 0, failed: 0, pending: 5 },
-    total: 10, done: 5, pct: 50, tasks: [], groups: [], durationMs: 0,
+    total: 10, done: 5, pct: 50, tasks: [], groups: [], durationMs: 0, picture: taskPicture(agent(), []),
     kpis: { waitedMs: 20 * MIN, subagents: 1, ...over }, ...extra,
   });
 

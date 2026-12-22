@@ -523,9 +523,10 @@ export class AgentView extends LitElement {
     </div>`;
   }
 
-  /** The session's summary; Subagents counts its running subagents from the herd state. */
+  /** The session's summary, from its subagents in the herd state: running ones, then finished ones from the history. */
   private summaryOf(r: RibbonModel): SessionSummary | null {
-    const subagents = Object.values(this.herd?.agents ?? {}).filter((a) => a.kind === 'subagent' && a.sessionId === r.agent.sessionId && a.endedAt === undefined);
+    const ofSession = (a: Agent): boolean => a.kind === 'subagent' && a.sessionId === r.agent.sessionId;
+    const subagents = [...Object.values(this.herd?.agents ?? {}), ...(this.herd?.history ?? [])].filter(ofSession);
     return sessionSummary(r.agent, subagents, this.nowMs);
   }
 
