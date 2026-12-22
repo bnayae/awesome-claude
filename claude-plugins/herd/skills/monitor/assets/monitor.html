@@ -247,6 +247,8 @@ const WAIT_MARK = "✋";
 const WAIT_LABEL = "Waiting for you";
 const KIND_BADGE = {"main":"main","agent":"agent","shell":"shell"};
 const GUESSED_WORD = "guessed";
+const DONE_WORD = "done";
+const NO_TASK_HEADING = "With no task";
 const AGENT_STATE = {"running":"running","done":"done","failed":"failed","stopped":"skipped"};
 const VAR = {"done":"--ok","running":"--run","review":"--review","fixing":"--fix","blocked":"--block","failed":"--block","pending":"--wait","skipped":"--wait"};
 const CHART = {"taskBars":24,"rowBars":12,"sessionBars":60};
@@ -385,12 +387,12 @@ function appendAgents(tbody, key, list, focusFold) {
 function appendTail(groups, noTask, focusFold) {
   let refocus = null;
   if (noTask.length) {
-    const sec = el("section", "no-task"); sec.appendChild(el("h2", null, "With no task"));
+    const sec = el("section", "no-task"); sec.appendChild(el("h2", null, NO_TASK_HEADING));
     const wrap = el("div", "tablewrap"); const table = el("table"); const tbody = el("tbody");
     refocus = appendAgents(tbody, "none", noTask, focusFold);
     table.appendChild(tbody); wrap.appendChild(table); sec.appendChild(wrap); groups.appendChild(sec);
   }
-  earlierGroups.forEach(g => groups.appendChild(el("div", "earlier", `${ICON.done} ${g.name}  ${g.done}/${g.total} done`)));
+  earlierGroups.forEach(g => groups.appendChild(el("div", "earlier", `${ICON.done} ${g.name}  ${g.done}/${g.total} ${DONE_WORD}`)));
   return refocus;
 }
 
@@ -478,7 +480,7 @@ function render(rows) {
     // The fold takes finished tasks (done and skipped) with no running agent.
     const doneList = list.filter(t => FINISHED.includes(t.status) && !runningOn(t.id));
     const h2 = el("h2", null, group);
-    h2.appendChild(el("span", "gcount", `${list.filter(t => FINISHED.includes(t.status)).length}/${list.length} done`));
+    h2.appendChild(el("span", "gcount", `${list.filter(t => FINISHED.includes(t.status)).length}/${list.length} ${DONE_WORD}`));
     // The group's stacked state bar, in state order and tone colours, next to its count.
     const gbar = el("span", "gbar"); gbar.setAttribute("role", "img");
     gbar.setAttribute("aria-label", ORDER.map(s => [s, list.filter(t => t.status === s).length]).filter(([, c]) => c).map(([s, c]) => `${LABEL[s]} ${c}`).join(", "));

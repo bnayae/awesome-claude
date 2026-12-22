@@ -185,6 +185,15 @@ export const AGENT_KIND_BADGE = { main: 'main', agent: 'agent', shell: 'shell' }
 /** The word after an agent whose link to its task is a guess, not a tag. */
 export const GUESSED_WORD = 'guessed';
 
+/** The word after a done count (`4/7 done`) in the page's group count and the sidebar's milestone header. */
+export const DONE_WORD = 'done';
+
+/** The words after the number of agents that run with no task (`1 working with no task`) in the sidebar. */
+export const NO_TASK_LINE_WORD = 'working with no task';
+
+/** The page's heading over the agents that run with no task. */
+export const NO_TASK_HEADING = 'With no task';
+
 /** The task state whose glyph and tone an agent row of the task picture takes. */
 export const PICTURE_AGENT_STATE = { running: 'running', done: 'done', failed: 'failed', stopped: 'skipped' } as const satisfies Readonly<Record<PictureAgent['state'], TaskState>>;
 
@@ -292,6 +301,8 @@ export function pageTokenScript(): string {
     `const WAIT_LABEL = ${JSON.stringify(WAIT_LABEL)};`,
     `const KIND_BADGE = ${JSON.stringify(AGENT_KIND_BADGE)};`,
     `const GUESSED_WORD = ${JSON.stringify(GUESSED_WORD)};`,
+    `const DONE_WORD = ${JSON.stringify(DONE_WORD)};`,
+    `const NO_TASK_HEADING = ${JSON.stringify(NO_TASK_HEADING)};`,
     `const AGENT_STATE = ${JSON.stringify(PICTURE_AGENT_STATE)};`,
     `const VAR = ${JSON.stringify(vars)};`,
     `const CHART = ${JSON.stringify({ taskBars: CHART.taskBars, rowBars: CHART.rowBars, sessionBars: CHART.sessionBars })};`,

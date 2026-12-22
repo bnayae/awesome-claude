@@ -323,6 +323,15 @@ describe('taskList picture', () => {
     expect(rows[0]?.previousElementSibling?.getAttribute('data-task')).toBe('T6');
   });
 
+  test('a done task with a running agent keeps its row and shows the agent; a done task with none stays folded', () => {
+    const tasks = [t('1', 'M6 · A', 'done'), t('2', 'M6 · B', 'done'), t('T6', 'M6 · Docs', 'running')];
+    const agent = session({ taskList: tasks });
+    render(taskList(summary({ tasks, groups: [{ name: 'M6', tasks: [], done: 2, total: 3 }], picture: taskPicture(agent, [sub('a', { link: { taskId: '1', by: 'tag' } })]) }), NOW, ui, () => undefined, undefined, false), host);
+    expect(qa('.trow').map((r) => r.getAttribute('data-task'))).toEqual(['T6', '1']);
+    expect(q('.trow[data-task="1"]')?.nextElementSibling?.classList.contains('agent')).toBe(true);
+    expect(text('.fold')).toBe(`${TASK_STATE_GLYPH.done} 1 done task`);
+  });
+
   test('agents with no task show one line', () => {
     draw([sub('a')]);
     expect(text('.notask')).toBe('1 working with no task');

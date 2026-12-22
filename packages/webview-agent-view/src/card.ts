@@ -3,7 +3,7 @@
  * Plain data and callbacks in, Lit templates out, so the Herd page can use them too.
  * Widths and heights go through CSSOM, never a `style` attribute (the CSP forbids inline styles).
  */
-import { AGENT_KIND_BADGE, AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, formatAgo, formatClock, formatSpan, formatTokens, GLYPH, GUESSED_WORD, INK, isFinished, ON_TONE, PALETTE, PICTURE_AGENT_STATE, STATE_ICON, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, taskEnd, taskWaits, TONES, WAIT_LABEL, type ActivityLevels, type BarMarks, type Palette, type PictureAgent, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { AGENT_KIND_BADGE, AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, formatAgo, formatClock, formatSpan, formatTokens, DONE_WORD, GLYPH, GUESSED_WORD, INK, isFinished, NO_TASK_LINE_WORD, ON_TONE, PALETTE, PICTURE_AGENT_STATE, STATE_ICON, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, taskEnd, taskWaits, TONES, WAIT_LABEL, type ActivityLevels, type BarMarks, type Palette, type PictureAgent, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { html, nothing, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
@@ -209,18 +209,20 @@ function agentRow(a: PictureAgent, nowMs: number): TemplateResult {
  * Under each open task: the agents running on it (`s.picture`). After the tasks: `N working with no task`.
  */
 export function taskList(s: SessionSummary, nowMs: number, ui: TaskListUi, chartOf: TaskChartOf, sessionEndedAt: number | undefined, sessionWaiting: boolean): TemplateResult {
-  const open = s.tasks.filter((t) => !isFinished(t.state));
-  const done = s.tasks.filter((t) => isFinished(t.state));
-  const more = open.length - OPEN_ROWS;
   const { picture } = s;
   const agentsOf = new Map(picture.milestones.flatMap((m) => m.tasks.map((row) => [row.task.id, row.running] as const)));
+  // A finished task with an agent still running on it is not folded: it shows its row and the agent.
+  const shown = (t: SessionTask): boolean => !isFinished(t.state) || (agentsOf.get(t.id)?.length ?? 0) > 0;
+  const open = [...s.tasks.filter((t) => !isFinished(t.state)), ...s.tasks.filter((t) => isFinished(t.state) && shown(t))];
+  const done = s.tasks.filter((t) => !shown(t));
+  const more = open.length - OPEN_ROWS;
   const current = s.groups.some((g) => g.name !== undefined) ? picture.milestones.find((m) => m.name === picture.current) : undefined;
   const lone = picture.unlinked.running.length;
   return html`<div class="tasks">
-    ${current === undefined ? nothing : html`<div class="mhead"><span class="mn">${current.name}</span><span class="mc">${current.done}/${current.total} done</span></div>`}
+    ${current === undefined ? nothing : html`<div class="mhead"><span class="mn">${current.name}</span><span class="mc">${current.done}/${current.total} ${DONE_WORD}</span></div>`}
     ${open.slice(0, OPEN_ROWS).map((t) => html`${taskRow(t, chartOf, nowMs, ui, sessionEndedAt, sessionWaiting)}${(agentsOf.get(t.id) ?? []).map((a) => agentRow(a, nowMs))}`)}
     ${more > 0 ? html`<div class="more">+ ${more} more</div>` : nothing}
-    ${lone === 0 ? nothing : html`<div class="notask">${lone} working with no task</div>`}
+    ${lone === 0 ? nothing : html`<div class="notask">${lone} ${NO_TASK_LINE_WORD}</div>`}
     ${ui.doneOpen ? done.map((t) => taskRow(t, chartOf, nowMs, ui, sessionEndedAt, sessionWaiting)) : nothing}
     ${done.length === 0 ? nothing : html`<button class="fold" @click=${() => { ui.onToggleDone(); }}>${ui.doneOpen ? 'Hide done tasks' : `${TASK_STATE_GLYPH.done} ${plural(done.length, 'done task')}`}</button>`}
   </div>`;
