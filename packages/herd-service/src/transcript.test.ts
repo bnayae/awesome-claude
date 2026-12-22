@@ -26,8 +26,18 @@ describe('parseTranscriptLine', () => {
   });
 
   test('an agent summary gives agent-end with the tool use id, never job-end', () => {
-    expect(parseTranscriptLine(enqueue(notification({ taskId: 'a1', toolUseId: 'toolu_9', status: 'completed', summary: 'Agent "Review" finished' })))).toEqual([{ kind: 'agent-end', toolUseId: 'toolu_9' }]);
-    expect(parseTranscriptLine(enqueue(notification({ taskId: 'a1', toolUseId: 'toolu_9', status: 'killed', summary: 'Background agent "Review" didn\'t finish before the previous session ended' })))).toEqual([{ kind: 'agent-end', toolUseId: 'toolu_9' }]);
+    expect(parseTranscriptLine(enqueue(notification({ taskId: 'a1', toolUseId: 'toolu_9', status: 'completed', summary: 'Agent "Review" finished' })))).toEqual([{ kind: 'agent-end', toolUseId: 'toolu_9', agentId: 'a1' }]);
+    expect(parseTranscriptLine(enqueue(notification({ taskId: 'a1', toolUseId: 'toolu_9', status: 'killed', summary: 'Background agent "Review" didn\'t finish before the previous session ended' })))).toEqual([{ kind: 'agent-end', toolUseId: 'toolu_9', agentId: 'a1' }]);
+  });
+
+  test('a failed status is failed, with the exit code of "failed with exit code N"', () => {
+    expect(parseTranscriptLine(enqueue(notification({ taskId: 'j1', toolUseId: 't1', status: 'failed', summary: 'Background command "X" failed with exit code 143' })))).toEqual([{ kind: 'job-end', jobId: 'j1', state: 'failed', exitCode: 143 }]);
+    expect(parseTranscriptLine(enqueue(notification({ taskId: 'a1', toolUseId: 'toolu_9', status: 'failed', summary: 'Agent "Review" failed: API error' })))).toEqual([{ kind: 'agent-end', toolUseId: 'toolu_9', agentId: 'a1' }]);
+  });
+
+  test('an agent end with no tool use id (a resumed session) keeps the agent id', () => {
+    const body = '<task-notification>\n<task-id>a1</task-id>\n<status>stopped</status>\n<summary>Background agent "Review" didn\'t finish before the previous session ended</summary>\n</task-notification>';
+    expect(parseTranscriptLine(enqueue(body))).toEqual([{ kind: 'agent-end', agentId: 'a1' }]);
   });
 
   test('an unknown status is ignored', () => {

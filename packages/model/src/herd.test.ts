@@ -840,11 +840,13 @@ describe('applyRebuild', () => {
     expect(s1?.tasks).toEqual({ done: 1, total: 1 });
   });
 
-  test('a session with no list takes the rebuilt list, and rows the live list lacks are added', () => {
+  test('a session with no list takes the rebuilt list; live rows overlay it in rebuilt order, live-only rows come after', () => {
     const rebuilt: Rebuilt = { ...empty, changes: [created('1', 'A'), created('2', 'B')] };
     expect(applyRebuild(started(), 's1', rebuilt, T0).agents['s1']?.taskList?.map((row) => row.subject)).toEqual(['A', 'B']);
     const live = withList(started(), [{ id: '2', state: 'running', since: T0, reviewRounds: 0, subject: 'Live B' }]);
-    expect(applyRebuild(live, 's1', rebuilt, T0).agents['s1']?.taskList?.map((row) => [row.id, row.subject, row.state])).toEqual([['2', 'Live B', 'running'], ['1', 'A', 'pending']]);
+    expect(applyRebuild(live, 's1', rebuilt, T0).agents['s1']?.taskList?.map((row) => [row.id, row.subject, row.state])).toEqual([['1', 'A', 'pending'], ['2', 'Live B', 'running']]);
+    const extra = withList(started(), [{ id: '9', state: 'running', since: T0, reviewRounds: 0 }, { id: '2', state: 'done', since: T0, reviewRounds: 0 }]);
+    expect(applyRebuild(extra, 's1', rebuilt, T0).agents['s1']?.taskList?.map((row) => [row.id, row.subject, row.state])).toEqual([['1', 'A', 'pending'], ['2', 'B', 'done'], ['9', undefined, 'running']]);
   });
 
   test('replay keeps earlier milestones', () => {
@@ -882,12 +884,38 @@ describe('applyRebuild', () => {
     expect(s.agents['s1/x3']).toMatchObject({ description: 'Search', link: { taskId: '1', by: 'guess' }, startedAt: T0 + 1000 });
   });
 
-  test('a session in history takes the rebuild too; an unknown session changes nothing', () => {
+  test('a session whose turn ended meanwhile: running jobs stop, running subagents are left out; an unknown session changes nothing', () => {
     const ended = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
-    const rebuilt: Rebuilt = { ...empty, changes: [created('1', 'A')], subagents: [{ toolUseId: 'a1', subagentType: 'Explore', label: 'Look', startedAt: T0 - 7000 }] };
+    const rebuilt: Rebuilt = {
+      changes: [created('1', 'A')],
+      jobs: [{ toolUseId: 'u1', jobId: 'j1', label: 'make a', startedAt: T0 - 9000, state: 'running' }],
+      subagents: [
+        { toolUseId: 'a1', agentId: 'x1', subagentType: 'Explore', label: 'Look', startedAt: T0 - 7000 },
+        { toolUseId: 'a2', agentId: 'x2', subagentType: 'Explore', label: 'Done', startedAt: T0 - 7000, endedAt: T0 - 6000 },
+      ],
+    };
     const s = applyRebuild(ended, 's1', rebuilt, T0 + 5000);
-    expect(s.history.find((h) => h.id === 's1')?.taskList?.map((row) => row.subject)).toEqual(['A']);
-    expect(s.history.find((h) => h.id === 's1/a1')).toMatchObject({ kind: 'subagent', description: 'Look' });
+    const entry = s.history.find((h) => h.id === 's1');
+    expect(entry?.taskList?.map((row) => row.subject)).toEqual(['A']);
+    expect(entry?.shellJobs).toEqual([expect.objectContaining({ toolUseId: 'u1', state: 'stopped', endedAt: T0 + 5000 })]);
+    expect(s.history.find((h) => h.id === 's1/x1')).toBeUndefined();
+    expect(s.history.find((h) => h.id === 's1/x2')).toMatchObject({ kind: 'subagent', description: 'Done' });
     expect(applyRebuild(ended, 'nope', rebuilt, T0)).toBe(ended);
+  });
+
+  test('a running subagent with no agent id, or whose call the session still holds, is left to the live hooks', () => {
+    const live = run([{ event: 'SessionStart', ...b }, { event: 'PreToolUse', ...b, toolName: 'Agent', toolUseId: 'a1', toolInput: { description: 'Review', subagent_type: 'general-purpose' } }]);
+    const rebuilt: Rebuilt = {
+      ...empty,
+      subagents: [
+        { toolUseId: 'a1', agentId: 'x1', subagentType: 'general-purpose', label: 'Review', startedAt: T0 },
+        { toolUseId: 'a2', subagentType: 'general-purpose', label: 'Fetch', startedAt: T0 },
+      ],
+    };
+    let s = applyRebuild(live, 's1', rebuilt, T0 + 1000);
+    expect(Object.keys(s.agents)).toEqual(['s1']);
+    s = run([{ event: 'SubagentStart', ...b, agentId: 'x1', agentType: 'general-purpose' }, { event: 'SubagentStop', ...b, agentId: 'x1' }, { event: 'Stop', ...b }], s);
+    expect(s.agents['s1']).toBeUndefined();
+    expect(s.history.find((h) => h.id === 's1/x1')).toMatchObject({ description: 'Review' });
   });
 });

@@ -1763,6 +1763,9 @@ describe('transcript rebuild', () => {
   const hook = (transcript: string, event = 'UserPromptSubmit'): object => ({ session_id: 's1', cwd: '/w', hook_event_name: event, transcript_path: transcript, prompt: 'go' });
   const rebuiltIn = (m: ServerMessage): boolean => (m.type === 'snapshot' || m.type === 'state') && m.state.agents['s1']?.taskList?.[0]?.subject !== undefined;
   const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+  const until = async (check: () => boolean): Promise<void> => {
+    for (let i = 0; i < 200 && !check(); i += 1) await pause(20);
+  };
 
   test('the first hook of a session Herd lacks rebuilds its picture from the transcript', async () => {
     const transcript = path.join(dir, 's1.jsonl');
@@ -1781,8 +1784,10 @@ describe('transcript rebuild', () => {
     const missing = path.join(dir, 'gone.jsonl');
     await post(info, '/hook', hook(missing));
     await post(info, '/hook', hook(missing, 'PreToolUse'));
+    const failures = (): number => logs.filter((line) => line.includes('could not rebuild the task picture')).length;
+    await until(() => failures() > 0);
     await pause(100);
-    expect(logs.filter((line) => line.includes('could not rebuild the task picture'))).toHaveLength(1);
+    expect(failures()).toBe(1);
     copyFileSync(fixture, missing);
     await post(info, '/hook', hook(missing));
     await pause(100);

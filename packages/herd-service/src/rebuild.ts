@@ -120,7 +120,8 @@ function createBuilder(): { readonly add: (line: string) => void; readonly resul
         job.endedAt = at;
         if (fact.exitCode !== undefined) job.exitCode = fact.exitCode;
       } else if (fact.kind === 'agent-end') {
-        const sub = subs.find((s) => s.toolUseId === fact.toolUseId);
+        // A resumed session names the agent only by its id; a `SendMessage` that woke it names that call's id.
+        const sub = subs.find((s) => (fact.agentId !== undefined && s.agentId === fact.agentId) || (fact.toolUseId !== undefined && s.toolUseId === fact.toolUseId));
         if (sub !== undefined) sub.endedAt = at;
       }
     }

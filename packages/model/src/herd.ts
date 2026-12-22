@@ -421,19 +421,22 @@ export interface Rebuilt {
   readonly subagents: readonly RebuiltSubagent[];
 }
 
-/** Live rows keep their state; a row with no subject or note takes the rebuilt one. Rebuilt rows the live list lacks come after. */
+/**
+ * The rebuilt list in its order, each row overlaid by the live row with the same id: the live row keeps its state and
+ * takes only a missing subject or note. Live rows the rebuilt list lacks come after.
+ */
 function mergeTasks(live: readonly SessionTask[] | undefined, rebuilt: readonly SessionTask[]): readonly SessionTask[] {
   if (live === undefined) return rebuilt;
-  const filled = live.map((row): SessionTask => {
-    const from = rebuilt.find((r) => r.id === row.id);
-    if (from === undefined) return row;
+  const overlaid = rebuilt.map((from): SessionTask => {
+    const row = live.find((r) => r.id === from.id);
+    if (row === undefined) return from;
     return {
       ...row,
       ...(row.subject === undefined && from.subject !== undefined ? { subject: from.subject } : {}),
       ...(row.note === undefined && from.note !== undefined ? { note: from.note } : {}),
     };
   });
-  return [...filled, ...rebuilt.filter((r) => !live.some((row) => row.id === r.id))];
+  return [...overlaid, ...live.filter((row) => !rebuilt.some((r) => r.id === row.id))];
 }
 
 /** Inserts `entry` before the first entry that ended earlier, so history stays newest first. */
@@ -455,8 +458,10 @@ function fillSubagent(agent: Agent, sub: RebuiltSubagent): Agent {
 /**
  * Fills a session's missing task picture from its transcript (spec "A complete picture at any time"). Live wins:
  * a task row keeps its state and only takes a missing subject or note; a job or subagent already known is kept,
- * a subagent only takes a missing description and link. Finished subagents go to history, running ones run.
- * The session may be running or in history. An unknown session gives the same state.
+ * a subagent only takes a missing description and link. Finished subagents go to history. A running subagent runs
+ * only when its agent id is known and the session holds no `Agent` call for it: otherwise the live hooks bring it.
+ * A session whose turn ended meanwhile (in history) takes it as `end()` would: running jobs stop now, running
+ * subagents are left out. An unknown session gives the same state.
  */
 export function applyRebuild(state: HerdState, sessionId: string, rebuilt: Rebuilt, now: number): HerdState {
   const running = state.agents[sessionId];
@@ -473,13 +478,15 @@ export function applyRebuild(state: HerdState, sessionId: string, rebuilt: Rebui
   const liveJobs = session.shellJobs ?? [];
   const jobs = [...rebuilt.jobs.filter((job) => !liveJobs.some((j) => j.toolUseId === job.toolUseId)), ...liveJobs].sort((a, b) => a.startedAt - b.startedAt);
   const pastGroups = session.pastGroups ?? past;
-  const updated: Agent = {
+  const merged: Agent = {
     ...session,
     ...(taskList.length === 0 && session.taskList === undefined ? {} : { taskList, tasks: taskCounts(taskList) }),
     ...(jobs.length === 0 ? {} : { shellJobs: jobs }),
     ...(pastGroups === undefined ? {} : { pastGroups }),
   };
+  const updated = running === undefined ? stopJobs(merged, now) : merged;
   let next: HerdState = running === undefined ? { ...state, history: state.history.map((h) => (h === session ? updated : h)) } : put(state, updated);
+  const calls = running?.agentCalls ?? [];
   for (const sub of rebuilt.subagents) {
     const id = subagentId(sessionId, sub.agentId ?? sub.toolUseId);
     const live = next.agents[id];
@@ -493,8 +500,13 @@ export function applyRebuild(state: HerdState, sessionId: string, rebuilt: Rebui
     }
     const base = newAgent(id, 'subagent', sessionId, sub.subagentType, session, sub.startedAt);
     const agent: Agent = { ...base, agentType: sub.subagentType, description: sub.label, ...(sub.link === undefined ? {} : { link: sub.link }), lastStepAt: sub.endedAt ?? now };
-    if (sub.endedAt === undefined && running !== undefined) next = put(next, agent);
-    else next = { ...next, history: insertHistory(next.history, sub.endedAt === undefined ? agent : { ...agent, endedAt: sub.endedAt }).slice(0, HISTORY_LIMIT) };
+    if (sub.endedAt !== undefined) {
+      next = { ...next, history: insertHistory(next.history, { ...agent, endedAt: sub.endedAt }).slice(0, HISTORY_LIMIT) };
+      continue;
+    }
+    // Only a running subagent whose stop the live hooks can name, and that no held call will pair with, runs.
+    if (running === undefined || sub.agentId === undefined || calls.some((call) => call.toolUseId === sub.toolUseId)) continue;
+    next = put(next, agent);
   }
   return next;
 }

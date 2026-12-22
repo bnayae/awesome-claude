@@ -144,6 +144,19 @@ describe('transcript edge cases', () => {
     expect(await rebuildFromTranscript(dir)).toBeInstanceOf(Error);
   });
 
+  test('an agent the previous process left ends by its agent id; a failed command keeps its exit code', async () => {
+    const r = await rebuild([
+      use(1, 'a1', 'Agent', { description: 'Review', subagent_type: 'general-purpose', run_in_background: true }),
+      result(2, 'a1', { isAsync: true, status: 'async_launched', agentId: 'x1' }),
+      JSON.stringify({ type: 'queue-operation', operation: 'enqueue', timestamp: ts(5), content: '<task-notification>\n<task-id>x1</task-id>\n<status>stopped</status>\n<summary>Background agent "Review" didn\'t finish before the previous session ended</summary>\n</task-notification>' }),
+      use(6, 'b1', 'Bash', { command: 'make serve', run_in_background: true }),
+      result(7, 'b1', { backgroundTaskId: 'j1' }),
+      JSON.stringify({ type: 'queue-operation', operation: 'enqueue', timestamp: ts(8), content: '<task-notification>\n<task-id>j1</task-id>\n<tool-use-id>b1</tool-use-id>\n<status>failed</status>\n<summary>Background command "make serve" failed with exit code 143</summary>\n</task-notification>' }),
+    ]);
+    expect(r.subagents).toEqual([expect.objectContaining({ agentId: 'x1', endedAt: at(5) })]);
+    expect(r.jobs).toEqual([expect.objectContaining({ jobId: 'j1', state: 'failed', exitCode: 143, endedAt: at(8) })]);
+  });
+
   test('a job ends with its notification', async () => {
     const r = await rebuild([
       use(1, 'b1', 'Bash', { command: 'make verify', description: '[x] Verify', run_in_background: true }),

@@ -521,7 +521,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const transcriptPath = event.agentId === undefined ? event.transcriptPath : undefined;
     const rebuild = transcriptPath !== undefined && !rebuilt.has(event.sessionId) && pictureMissing(event.sessionId);
     update(applyHookEvent(state, event, now(), resolve));
-    if (rebuild && isKnown(event.sessionId)) {
+    // Only a running session: one the event left in history (a stray PostToolUse after a restart) waits for its next turn.
+    if (rebuild && state.agents[event.sessionId] !== undefined) {
       rebuilt.add(event.sessionId);
       rebuildPicture(event.sessionId, transcriptPath).catch((error: unknown) => {
         log(`could not rebuild the task picture of ${event.sessionId}: ${String(error)}`);

@@ -5,7 +5,8 @@ import { isRecord, str, type JsonRecord } from '@herd/model';
 export type TranscriptFact =
   | { readonly kind: 'job-id'; readonly toolUseId: string; readonly jobId: string }
   | { readonly kind: 'job-end'; readonly jobId: string; readonly state: 'done' | 'failed' | 'stopped'; readonly exitCode?: number }
-  | { readonly kind: 'agent-end'; readonly toolUseId: string };
+  /** A resumed session's notice of an agent the previous process left has no tool use id: only the agent id. */
+  | { readonly kind: 'agent-end'; readonly toolUseId?: string; readonly agentId?: string };
 
 /** Where a read left off: the byte offset, and a last line not yet ended by `\n`. */
 export interface ReadPoint {
@@ -16,7 +17,8 @@ export interface ReadPoint {
 /** Most bytes one read takes, so a large transcript does not stall a poll. */
 const MAX_READ = 4 * 1024 * 1024;
 const NOTIFICATION = /<task-notification>([\s\S]*?)<\/task-notification>/g;
-const EXIT_CODE = /\(exit code (-?\d+)\)/;
+/** `completed (exit code 2)` and `failed with exit code 143`. */
+const EXIT_CODE = /exit code (-?\d+)/;
 /** Summaries of a subagent's end: `Agent "X" finished`, `Background agent "X" didn't finish ...`. */
 const AGENT_SUMMARY = /^(Background )?agent /i;
 
@@ -41,16 +43,19 @@ function jobIdOf(line: JsonRecord): readonly TranscriptFact[] {
 function endOf(body: string): TranscriptFact | undefined {
   const status = tag(body, 'status');
   const summary = tag(body, 'summary') ?? '';
-  if (status !== 'completed' && status !== 'killed' && status !== 'stopped') return undefined;
+  if (status !== 'completed' && status !== 'failed' && status !== 'killed' && status !== 'stopped') return undefined;
+  const taskId = tag(body, 'task-id');
+  const jobId = taskId === '' ? undefined : taskId;
   if (AGENT_SUMMARY.test(summary)) {
-    const toolUseId = tag(body, 'tool-use-id');
-    return toolUseId === undefined || toolUseId === '' ? undefined : { kind: 'agent-end', toolUseId };
+    const given = tag(body, 'tool-use-id');
+    const toolUseId = given === '' ? undefined : given;
+    if (toolUseId === undefined && jobId === undefined) return undefined;
+    return { kind: 'agent-end', ...(toolUseId === undefined ? {} : { toolUseId }), ...(jobId === undefined ? {} : { agentId: jobId }) };
   }
-  const jobId = tag(body, 'task-id');
-  if (jobId === undefined || jobId === '') return undefined;
+  if (jobId === undefined) return undefined;
   const code = EXIT_CODE.exec(summary)?.[1];
   const exitCode = code === undefined ? undefined : Number(code);
-  const state = status === 'stopped' ? 'stopped' : status === 'killed' || (exitCode !== undefined && exitCode !== 0) ? 'failed' : 'done';
+  const state = status === 'stopped' ? 'stopped' : status === 'killed' || status === 'failed' || (exitCode !== undefined && exitCode !== 0) ? 'failed' : 'done';
   return { kind: 'job-end', jobId, state, ...(exitCode === undefined ? {} : { exitCode }) };
 }
 
