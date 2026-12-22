@@ -194,6 +194,9 @@ export const NO_TASK_LINE_WORD = 'working with no task';
 /** The page's heading over the agents that run with no task. */
 export const NO_TASK_HEADING = 'With no task';
 
+/** The words of the band's line above the prompt: `M6 4/7 · T6 running · ⛔ T5 waits on you · 2 working`. */
+export const BAND_WORDS = { waits: 'waits on you', working: 'working', idle: 'nothing running', join: ' · ' } as const;
+
 /** The task state whose glyph and tone an agent row of the task picture takes. */
 export const PICTURE_AGENT_STATE = { running: 'running', done: 'done', failed: 'failed', stopped: 'skipped' } as const satisfies Readonly<Record<PictureAgent['state'], TaskState>>;
 

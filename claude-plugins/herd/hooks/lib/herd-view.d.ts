@@ -85,6 +85,15 @@ export interface SessionSummary {
   }
 }
 export declare function parseAgent(value: unknown): Agent | null
+/** The rows of a task list that parse; a bad row is dropped. */
+export declare function parseTaskList(value: readonly unknown[]): SessionTask[]
+/** What the band shows of a task list: the current milestone (none when its tasks have no group), the working tasks and the blocked ones. */
+export interface BandTasks {
+  readonly milestone?: { readonly name: string; readonly done: number; readonly total: number }
+  readonly working: readonly { readonly id: string; readonly state: TaskState }[]
+  readonly blocked: readonly string[]
+}
+export declare function bandTasks(tasks: readonly SessionTask[]): BandTasks
 export declare function sessionSummary(agent: Agent, subagents: readonly Agent[], nowMs: number): SessionSummary | null
 export declare function stateBarCells(s: { readonly done: number; readonly total: number }, cells: number): { readonly filled: number; readonly empty: number }
 export declare function kpiLine(s: SessionSummary, nowMs: number): string
@@ -112,6 +121,9 @@ export declare const PALETTE: { readonly dark: Palette; readonly light: Palette 
 export declare const TASK_STATE_TONE: Readonly<Record<TaskState, Tone>>
 export declare const AGENT_STATE_TONE: Readonly<Record<AgentState, Tone>>
 export declare const GLYPH: { readonly cell: '■'; readonly waitMark: '✋' }
+export declare const BAND_WORDS: { readonly waits: 'waits on you'; readonly working: 'working'; readonly idle: 'nothing running'; readonly join: ' · ' }
+export declare const TASK_STATE_LABEL: Readonly<Record<TaskState, string>>
+export declare const TASK_STATE_GLYPH: Readonly<Record<TaskState, string>>
 export declare const AGENT_STATE_GLYPH: Readonly<Record<AgentState, string>>
 export declare const ON_TONE: { readonly dark: string; readonly light: string }
 export declare const INK: { readonly nowStep: string; readonly nowLine: string; readonly badgeLabel: string; readonly badgeCount: string; readonly onBadge: string }

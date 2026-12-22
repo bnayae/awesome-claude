@@ -96,6 +96,28 @@ function currentGroup(tasks: readonly SessionTask[]): string | undefined {
   return found === undefined ? undefined : groupOf(found);
 }
 
+/** What the band above the prompt shows of a task list. */
+export type BandTasks = {
+  /** The current milestone; none when its tasks have no group. */
+  readonly milestone?: { readonly name: string; readonly done: number; readonly total: number };
+  /** Tasks in running, review or fixing state, in list order. */
+  readonly working: readonly { readonly id: string; readonly state: TaskState }[];
+  /** Ids of blocked tasks, in list order. */
+  readonly blocked: readonly string[];
+};
+
+/** The band's view of a task list: the current milestone's progress, the working tasks and the blocked tasks. */
+export function bandTasks(tasks: readonly SessionTask[]): BandTasks {
+  const current = currentGroup(tasks);
+  const inGroup = tasks.filter((task) => groupOf(task) === current);
+  const grouped = inGroup.some((task) => splitSubject(task.subject ?? '').group !== undefined);
+  return {
+    ...(current !== undefined && grouped ? { milestone: { name: current, done: inGroup.filter((task) => isFinished(task.state)).length, total: inGroup.length } } : {}),
+    working: tasks.filter((task) => WORKING.includes(task.state)).map((task) => ({ id: task.id, state: task.state })),
+    blocked: tasks.filter((task) => task.state === 'blocked').map((task) => task.id),
+  };
+}
+
 /** The session's tasks by milestone, with the subagents and shell jobs linked to each. `subagents` holds the session's running and finished subagents. */
 export function taskPicture(session: Agent, subagents: readonly Agent[]): TaskPicture {
   const tasks = session.taskList ?? [];

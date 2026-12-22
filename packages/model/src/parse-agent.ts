@@ -53,6 +53,11 @@ function parseTask(value: unknown): SessionTask | undefined {
   };
 }
 
+/** The rows of a task list that parse; a bad row is dropped. */
+export function parseTaskList(value: readonly unknown[]): SessionTask[] {
+  return value.flatMap((row) => parseTask(row) ?? []);
+}
+
 function parseRun(value: unknown): MinuteRun | undefined {
   if (!Array.isArray(value) || value.length !== 2) return undefined;
   const pair: readonly unknown[] = value;
@@ -127,7 +132,7 @@ export function parseAgent(value: unknown): Agent | null {
   const done = isRecord(tasks) ? num(tasks, 'done') : undefined;
   const total = isRecord(tasks) ? num(tasks, 'total') : undefined;
   const taskListRaw = value['taskList'];
-  const taskList = Array.isArray(taskListRaw) ? taskListRaw.flatMap((row: unknown) => parseTask(row) ?? []) : undefined;
+  const taskList = Array.isArray(taskListRaw) ? parseTaskList(taskListRaw) : undefined;
   const timeline = parseTimeline(value['timeline']);
   const commits = num(value, 'commits');
   const optional = {
