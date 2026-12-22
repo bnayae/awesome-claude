@@ -55,7 +55,7 @@ export interface Agent {
   readonly tasks?: { readonly done: number; readonly total: number };
   /** Task rows for the session card. Sessions only. */
   readonly taskList?: readonly SessionTask[];
-  /** Task groups whose last row left the list, oldest first, at most 20. Sessions only. */
+  /** Task groups whose last row left the list, oldest first, at most 20. Sessions only; in memory, never saved. */
   readonly pastGroups?: readonly PastGroup[];
   /** Minutes the session worked and waited, for the activity bars. Sessions only. */
   readonly timeline?: Timeline;

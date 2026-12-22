@@ -15,16 +15,16 @@ export function loadHistory(home: string, log: (line: string) => void): { histor
 }
 
 /** A history row as saved: shell jobs keep their link, times, state and exit code, not their label. */
-type DiskAgent = Omit<Agent, 'shellJobs' | 'agentCalls' | 'description'> & { readonly shellJobs?: readonly Omit<ShellJob, 'label'>[] };
+type DiskAgent = Omit<Agent, 'shellJobs' | 'agentCalls' | 'description' | 'pastGroups'> & { readonly shellJobs?: readonly Omit<ShellJob, 'label'>[] };
 
 /**
  * The history row needs state, name, repository, reason, and run time (spec 6.5), plus the folder and
  * session id to open it again. What a person typed or was asked (questions, steps with command text)
  * stays in memory only. Task rows keep their state, not their subject, note or blocked reason. Agent descriptions,
- * `Agent` calls and shell job labels (commands) stay in memory too.
+ * `Agent` calls, shell job labels (commands) and past task group names stay in memory too.
  */
 function forDisk(agent: Agent): DiskAgent {
-  const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, task: _t, agentCalls: _calls, description: _d, shellJobs: jobs, ...kept } = agent;
+  const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, task: _t, agentCalls: _calls, description: _d, pastGroups: _p, shellJobs: jobs, ...kept } = agent;
   const taskList = kept.taskList?.map(({ subject: _s, note: _n, blockedReason: _b, ...row }) => row);
   const shellJobs = jobs?.map(({ label: _l, ...job }) => job);
   return { ...kept, ...(taskList === undefined ? {} : { taskList }), ...(shellJobs === undefined ? {} : { shellJobs }), recentSteps: [], activity: [] };

@@ -82,6 +82,13 @@ test('an old file without task facts loads', () => {
   expect(loaded?.taskList).toBeUndefined();
 });
 
+test('a saved session leaves out its past groups', () => {
+  saveHistory(home, [{ ...ended('a'), pastGroups: [{ name: 'secret group', done: 2, total: 2 }] }]);
+  const text = readFileSync(file(), 'utf8');
+  expect(text).not.toContain('"pastGroups"');
+  expect(text).not.toContain('secret group');
+});
+
 test('a saved session keeps its jobs without their label, and no Agent calls or subagent description', () => {
   const job = { toolUseId: 'u1', jobId: 'j1', label: 'secret label', link: { taskId: 'T6', by: 'tag' as const }, startedAt: 1, endedAt: 2, state: 'done' as const, exitCode: 0 };
   const call = { toolUseId: 'a1', label: 'secret call', subagentType: 'Explore', at: 1 };
