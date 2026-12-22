@@ -149,7 +149,7 @@ describe('tasks', () => {
       task('1', { subject: 'G · a', state: 'done' }), task('2', { subject: 'G · b', state: 'skipped' }), task('3', { subject: 'G · c', state: 'running' }),
     ] }) }));
     expect(byId('count').textContent).toBe('2 of 3 tasks done');
-    expect(document.querySelector('#groups section h2 .gcount')?.textContent).toBe('2 of 3 done');
+    expect(document.querySelector('#groups section h2 .gcount')?.textContent).toBe('2/3 done');
   });
 
   test('a task added mid-session (tasks.mjs) grows the count and adds its row', () => {
@@ -864,7 +864,18 @@ describe('task picture', () => {
       herd.receive(page({ session: agent({ taskList: mixed }) }));
       expect(byId('collapseDone').getAttribute('aria-pressed')).toBe('true');
       expect(shown()).toEqual(['3']);
-      expect(document.querySelector('#groups .done-fold button')?.textContent).toContain('2 done');
+      expect(document.querySelector('#groups .done-fold button')?.textContent).toBe(`${TASK_STATE_GLYPH.done} 2 done: 1, 2 · show`);
+    });
+
+    test('the fold line names the folded ids in list order, cut after 8; open, it says hide', () => {
+      const many = Array.from({ length: 10 }, (_, i) => task(`T${String(i + 1)}`, { subject: 'G · x', state: 'done' }));
+      herd.receive(page({ session: agent({ taskList: [...many, task('R', { subject: 'G · r', state: 'running' })] }) }));
+      const fold = (): HTMLElement | null => document.querySelector('#groups .done-fold button');
+      expect(fold()?.textContent).toBe(`${TASK_STATE_GLYPH.done} 10 done: T1, T2, T3, T4, T5, T6, T7, T8, … · show`);
+      expect(document.querySelector('#groups section h2 .gcount')?.textContent).toBe('10/11 done');
+      fold()?.click();
+      expect(fold()?.getAttribute('aria-expanded')).toBe('true');
+      expect(fold()?.textContent.endsWith(' · hide')).toBe(true);
     });
 
     test('a finished task with a running agent stays as its own row', () => {

@@ -478,7 +478,7 @@ function render(rows) {
     // The fold takes finished tasks (done and skipped) with no running agent.
     const doneList = list.filter(t => FINISHED.includes(t.status) && !runningOn(t.id));
     const h2 = el("h2", null, group);
-    h2.appendChild(el("span", "gcount", `${list.filter(t => FINISHED.includes(t.status)).length} of ${list.length} done`));
+    h2.appendChild(el("span", "gcount", `${list.filter(t => FINISHED.includes(t.status)).length}/${list.length} done`));
     // The group's stacked state bar, in state order and tone colours, next to its count.
     const gbar = el("span", "gbar"); gbar.setAttribute("role", "img");
     gbar.setAttribute("aria-label", ORDER.map(s => [s, list.filter(t => t.status === s).length]).filter(([, c]) => c).map(([s, c]) => `${LABEL[s]} ${c}`).join(", "));
@@ -505,7 +505,9 @@ function render(rows) {
     if (collapseDone && doneList.length > 0) {
       const n = doneList.length;
       const tr = el("tr", "done-fold"); const td = el("td"); td.colSpan = 4;
-      const b = el("button", null, `${ICON.done} ${n} done ${n === 1 ? "task" : "tasks"} · ${fold ? "show" : "hide"}`);
+      // "✓ 4 done: T1, T2, T3, T5 · show": the folded ids in list order, cut after 8.
+      const ids = doneList.slice(0, 8).map(t => t.id).join(", ") + (n > 8 ? ", …" : "");
+      const b = el("button", null, `${ICON.done} ${n} done: ${ids} · ${fold ? "show" : "hide"}`);
       b.type = "button"; b.setAttribute("aria-expanded", String(!fold));
       b.addEventListener("click", () => {
         if (fold) expandedGroups.add(group); else expandedGroups.delete(group);
