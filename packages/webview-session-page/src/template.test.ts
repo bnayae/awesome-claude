@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { AGENT_KIND_BADGE, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink } from '@herd/model';
+import { AGENT_KIND_BADGE, AGENT_STATE_GLYPH, AGENTS_HEADING, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
@@ -161,11 +161,12 @@ describe('tasks', () => {
     expect([...document.querySelectorAll('#groups tbody tr .ttl')].map((t) => t.textContent)).toEqual(['a', 'b']);
   });
 
-  test('an empty task list clears the rows, the count and the meter', () => {
+  test('an empty task list clears the task rows, the count and the meter', () => {
     herd.receive(page({ session: agent({ taskList: [task('1', { state: 'running' })] }) }));
     expect(document.querySelectorAll('#groups tbody tr')).toHaveLength(1);
     herd.receive(page({ session: agent({ taskList: [] }) }));
-    expect(document.querySelectorAll('#groups tbody tr')).toHaveLength(0);
+    // The one row left is the main session's own (see "a session with no task list").
+    expect([...document.querySelectorAll('#groups tbody tr')].map((r) => r.className)).toEqual(['agent main']);
     expect(byId('count').textContent).toBe('');
     expect(byId('meter').children).toHaveLength(0);
     expect(byId('legend').children).toHaveLength(0);
@@ -810,11 +811,13 @@ describe('task picture', () => {
     expect([...(section?.querySelectorAll('tr.agent .alabel') ?? [])].map((l) => l.textContent)).toEqual(['Port-forward Ollama', 'Job j2']);
   });
 
-  test('With no task and the earlier lines show even before the task list has rows', () => {
+  test('the agents and the earlier lines show even before the task list has rows, under Agents', () => {
     herd.receive(page({ session: agent({ taskList: [], pastGroups: [{ name: 'M4', done: 2, total: 2 }], shellJobs: [job('j1', 'running')] }) }));
-    expect(document.querySelector('#groups .empty')).not.toBeNull();
-    expect(headings()).toEqual(['With no task']);
+    expect(document.querySelector('#groups .empty')).toBeNull();
+    expect(headings()).toEqual([AGENTS_HEADING]);
+    expect([...document.querySelectorAll('#groups tr.agent .alabel')].map((l) => l.textContent)).toEqual(['Running', 'Job j1']);
     expect([...document.querySelectorAll('#groups .earlier')].map((e) => e.textContent)).toEqual([`${TASK_STATE_GLYPH.done} M4  2/2 done`]);
+    expect(document.querySelector('#groups')?.lastElementChild?.classList.contains('earlier')).toBe(true);
   });
 
   test('an earlier milestone is one line after everything, and has no section', () => {
@@ -910,6 +913,155 @@ describe('task picture', () => {
       herd.receive(page({ session: agent({ taskList: [task('2', { subject: 'G · b', state: 'skipped' }), task('3', { subject: 'G · c', state: 'running' })] }) }));
       expect(byId('collapseDone').hidden).toBe(false);
     });
+  });
+});
+
+describe('a session with no task list', () => {
+  const MIN = 60_000;
+  const job = (id: string, state: ShellJob['state'], over: Partial<ShellJob> = {}): ShellJob =>
+    ({ toolUseId: `tu-${id}`, jobId: id, label: `Job ${id}`, startedAt: NOW - 90_000, state, ...over });
+  const sub = (id: string, description: string): Agent =>
+    agent({ id: `s1/${id}`, kind: 'subagent', name: 'Explore', description, startedAt: NOW - 60_000 });
+  const headings = (): string[] => [...document.querySelectorAll('#groups section h2')].map((h) => h.firstChild?.textContent ?? '');
+  const mainRow = (): HTMLElement | null => document.querySelector('#groups tr.agent.main');
+  const iconOf = (row: Element | null): HTMLElement | null => row?.querySelector('.st-icon') ?? null;
+  /** A page whose db has no agent data and no main session row, as on claude.ai. */
+  async function claudeAiPage(rows: readonly object[]): Promise<void> {
+    const fake = {
+      doc: (path: string) => ({ onSnapshot: (next: (s: { exists: boolean; data: () => object }) => void) => { next({ exists: true, data: () => (path === 'meta/page' ? { subtitle: 'claude.ai' } : {}) }); return () => undefined; }, update: () => Promise.resolve() }),
+      collection: (name: string) => ({ orderBy: () => ({ onSnapshot: (next: (s: { docs: { data: () => object }[] }) => void) => { next({ docs: name === 'tasks' ? rows.map((r) => ({ data: () => r })) : [] }); return () => undefined; } }) }),
+    };
+    Object.defineProperty(window, 'claude', { configurable: true, writable: true, value: { use: () => Promise.resolve(fake) } });
+    document.body.innerHTML = bodyMarkup();
+    runScript();
+    await settle();
+  }
+
+  // Run times count to the viewer's clock, as agent durations do.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('the summary card (count, bar, legend) shows only while the list has tasks', () => {
+    expect(byId('summaryCard').hidden).toBe(true);
+    herd.receive(page());
+    expect(byId('summaryCard').hidden).toBe(true);
+    herd.receive(page({ session: agent({ taskList: [task('1', { state: 'running' })] }) }));
+    expect(byId('summaryCard').hidden).toBe(false);
+    expect(byId('summaryCard').contains(byId('meter'))).toBe(true);
+    herd.receive(page({ session: agent({ taskList: [] }) }));
+    expect(byId('summaryCard').hidden).toBe(true);
+  });
+
+  test('an Agents section replaces the placeholder; the main row shows its state icon in its tone, the main badge, what it does now and its run time', () => {
+    expect(document.querySelector('#groups .empty')).not.toBeNull();
+    herd.receive(page({ session: agent({ currentStep: 'Edit a.ts', startedAt: NOW - 125 * MIN }) }));
+    expect(document.querySelector('#groups .empty')).toBeNull();
+    expect(headings()).toEqual([AGENTS_HEADING]);
+    expect(document.querySelectorAll('#groups tbody tr')).toHaveLength(1);
+    const row = mainRow();
+    expect(iconOf(row)?.textContent).toBe(AGENT_STATE_GLYPH.running);
+    expect(iconOf(row)?.style.color).toBe('var(--run)');
+    expect(row?.querySelector('.kind')?.textContent).toBe(AGENT_KIND_BADGE.main);
+    expect(row?.querySelector('.alabel')?.textContent).toBe('Running · Edit a.ts');
+    expect(row?.querySelector('.adur')?.textContent).toBe('2h 05m');
+  });
+
+  test('an idle session reads Idle · waiting for your prompt, with the idle icon; its run time counts to now', () => {
+    herd.receive(page({ session: agent({ startedAt: NOW - 7 * MIN, endedAt: NOW - 5 * MIN, currentStep: 'Edit a.ts' }), live: true }));
+    const row = mainRow();
+    expect(iconOf(row)?.textContent).toBe(AGENT_STATE_GLYPH.idle);
+    expect(iconOf(row)?.style.color).toBe('var(--wait)');
+    expect(row?.querySelector('.alabel')?.textContent).toBe('Idle · waiting for your prompt');
+    expect(row?.querySelector('.adur')?.textContent).toBe('7m');
+  });
+
+  test('a state with nothing to add shows its label alone; a session that ended stops its run time', () => {
+    herd.receive(page({ session: agent({ question: 'Allow?' }) }));
+    expect(mainRow()?.querySelector('.alabel')?.textContent).toBe('Needs you');
+    expect(iconOf(mainRow())?.style.color).toBe('var(--review)');
+    herd.receive(page({ session: agent({ startedAt: NOW - 30 * MIN, endedAt: NOW - 20 * MIN }), live: false }));
+    expect(mainRow()?.querySelector('.alabel')?.textContent).toBe('Shipped');
+    expect(mainRow()?.querySelector('.adur')?.textContent).toBe('10m');
+  });
+
+  test('subagents and shell jobs follow the main row; finished ones stay behind the fold line', () => {
+    herd.receive(page({
+      session: agent({ shellJobs: [job('j1', 'running'), job('j2', 'done', { endedAt: NOW - 1_000, exitCode: 0 })] }),
+      subagents: [sub('a', 'Explore job tables')],
+    }));
+    expect(headings()).toEqual([AGENTS_HEADING]);
+    const rows = [...document.querySelectorAll('#groups tbody tr')];
+    expect(rows.map((r) => r.className)).toEqual(['agent main', 'agent', 'agent', 'agent-fold']);
+    expect(rows.slice(1, 3).map((r) => r.querySelector('.alabel')?.textContent)).toEqual(['Job j1', 'Explore job tables']);
+    expect(rows.slice(1, 3).map((r) => r.querySelector('.kind')?.textContent)).toEqual([AGENT_KIND_BADGE.shell, AGENT_KIND_BADGE.agent]);
+    expect(rows[3]?.textContent).toBe('+ 1 finished agent');
+  });
+
+  test('the session chart sits in the main row, and in the meter row once the list has tasks', () => {
+    const M0 = Math.floor(NOW / MIN) - 9;
+    const timeline = { working: [[M0, M0 + 9]] as [number, number][], waiting: [], detail: Array.from({ length: 10 }, (_, i): MinuteDetail => ({ minute: M0 + i, kinds: { commands: 3 }, agents: 0 })) };
+    herd.receive(page({ session: agent({ startedAt: M0 * MIN, timeline }) }));
+    expect(document.querySelectorAll('.act')).toHaveLength(1);
+    const chart = mainRow()?.querySelector('.agent-line .act');
+    expect(chart?.querySelectorAll('i').length).toBeGreaterThan(1);
+    expect(chart?.nextElementSibling?.classList.contains('adur')).toBe(true);
+    // The line may cut the chart's oldest bars, never squeeze them: the chart shrinks, its bars keep their width.
+    const style = /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+    expect(style).toMatch(/\.agent-line \.act \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;/);
+    herd.receive(page({ session: agent({ startedAt: M0 * MIN, timeline, taskList: [task('1')] }) }));
+    expect(mainRow()).toBeNull();
+    expect(document.querySelectorAll('.meter-row .act')).toHaveLength(1);
+    herd.receive(page({ session: agent({ startedAt: M0 * MIN, timeline }) }));
+    expect(document.querySelectorAll('.act')).toHaveLength(1);
+    expect(mainRow()?.querySelector('.act')).not.toBeNull();
+  });
+
+  test('a session with tasks has no main row and no Agents section: its task carries the main mark', () => {
+    herd.receive(page({ session: agent({ taskList: [task('1', { state: 'running' })] }) }));
+    expect(mainRow()).toBeNull();
+    expect(headings()).not.toContain(AGENTS_HEADING);
+    expect(document.querySelector('tr[data-task="1"] .main-mark')).not.toBeNull();
+  });
+
+  test('a page with no main session data (claude.ai) keeps the placeholder, with no summary card and no Agents section', async () => {
+    await claudeAiPage([]);
+    expect(document.querySelector('#groups .empty')).not.toBeNull();
+    expect(headings()).toEqual([]);
+    expect(byId('summaryCard').hidden).toBe(true);
+    await claudeAiPage([{ id: '1', title: 'Build', group: 'Setup', status: 'running', order: 0 }]);
+    expect(document.querySelector('#groups .empty')).toBeNull();
+    expect(byId('summaryCard').hidden).toBe(false);
+  });
+
+  test('an untracked session keeps the placeholder', () => {
+    herd.receive(page({ session: null }));
+    expect(document.querySelector('#groups .empty')).not.toBeNull();
+    expect(mainRow()).toBeNull();
+  });
+
+  test('a main session row with an unknown state or no start draws no row', async () => {
+    const page2 = async (session: object): Promise<void> => {
+      const fake = {
+        doc: (path: string) => ({ onSnapshot: (next: (s: { exists: boolean; data: () => object }) => void) => { next({ exists: true, data: () => (path === 'meta/page' ? { session } : {}) }); return () => undefined; }, update: () => Promise.resolve() }),
+        collection: () => ({ orderBy: () => ({ onSnapshot: (next: (s: { docs: { data: () => object }[] }) => void) => { next({ docs: [] }); return () => undefined; } }) }),
+      };
+      Object.defineProperty(window, 'claude', { configurable: true, writable: true, value: { use: () => Promise.resolve(fake) } });
+      document.body.innerHTML = bodyMarkup();
+      runScript();
+      await settle();
+    };
+    await page2({ state: 'dancing', startedAt: '2026-12-16T09:00:00.000Z' });
+    expect(mainRow()).toBeNull();
+    await page2({ state: 'idle' });
+    expect(mainRow()).toBeNull();
+    expect(document.querySelector('#groups .empty')).not.toBeNull();
+    await page2({ state: 'idle', startedAt: '2026-12-16T09:00:00.000Z' });
+    expect(mainRow()).not.toBeNull();
   });
 });
 

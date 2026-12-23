@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+New:
+- Session page: a session with no task list shows no summary card (count, progress bar, legend). An "Agents" section takes the place of the placeholder text: first the main session with its state, its current step, the session chart and its run time, then its subagents and background shell jobs. Finished ones stay behind "+ N finished agents". A page with a task list did not change.
+
+Breaking: none.
+
 ## Herd 1.9.0 (extension) and Claude plugin 1.9.0
 
 New:

@@ -60,7 +60,8 @@ The pane is drawn like the agent view in VS Code: By repo or Flat, the order, th
 The Herd page is the task page:
 
 - **Title and summary.** The title names the session. Under it, a summary of the current work: the first lines of your prompt at once, then a one or two line summary from Haiku when the prompt is long. Set `HERD_SUMMARY=off` in the service's environment to skip the Haiku call. The first lines stay.
-- **Progress.** Counts per state and a progress bar, with one section per group.
+- **Progress.** Counts per state and a progress bar, with one section per group. Only while the session has a task list.
+- **Agents, with no task list.** A session with no task list shows an "Agents" section in place of the progress card: the main session (its state, its current step, the session chart and its run time), then its subagents and background shell jobs. Finished ones fold into one line.
 - **Activity charts.** Bar height is the number of tool calls, for the session, each group and each task.
 - **Task groups.** Every task as a row with its state, a one-line note such as a commit or a failing test, its activity chart, and its start, end and duration (the times show on wide pages; on a narrow page they are in the tooltip). A group heading shows its chart, then its own times.
 - **The `/herd:monitor` box.** A session with no task list that never got the start note's task part (it started before the plugin, or with an older plugin) and never ran `/herd:monitor` shows an orange box: type `/herd:monitor` in the session for the full monitor.
