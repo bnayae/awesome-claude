@@ -200,6 +200,9 @@ export const NO_TASK_LINE_WORD = 'working with no task';
 /** The page's heading over the agents that run with no task. */
 export const NO_TASK_HEADING = 'With no task';
 
+/** The page's heading over the main session and its agents, when the session has no task list. */
+export const AGENTS_HEADING = 'Agents';
+
 /** The words of the band's line above the prompt: `M6 4/7 · T6 running · ⛔ T5 waits on you · 2 working`. */
 export const BAND_WORDS = { waits: 'waits on you', working: 'working', idle: 'nothing running', join: ' · ' } as const;
 
@@ -297,10 +300,12 @@ export function pageTokenCss(): string {
 /**
  * The page's generated script block: state order, finished states, labels, state icons, the note mark, the wait mark and
  * its label, the agent kind badges, the guessed word, the done word, the finished agents words, the exit word, the no-task heading,
- * the task state of each agent state, colour variables, chart sizes, chart texts and the time formatters.
+ * the agents heading, the task state of each agent state, the session state labels, icons and colour variables (the row of
+ * the main session), colour variables, chart sizes, chart texts and the time formatters.
  */
 export function pageTokenScript(): string {
   const vars = Object.fromEntries(Object.entries(TASK_STATE_TONE).map(([state, tone]) => [state, `--${tone}`]));
+  const sessionVars = Object.fromEntries(Object.entries(AGENT_STATE_TONE).map(([state, tone]) => [state, `--${tone}`]));
   return [
     `const ORDER = ${JSON.stringify(TASK_STATE_ORDER)};`,
     `const FINISHED = ${JSON.stringify(FINISHED_STATES)};`,
@@ -315,7 +320,11 @@ export function pageTokenScript(): string {
     `const FINISHED_AGENTS_WORDS = ${JSON.stringify(FINISHED_AGENTS_WORDS)};`,
     `const EXIT_WORD = ${JSON.stringify(EXIT_WORD)};`,
     `const NO_TASK_HEADING = ${JSON.stringify(NO_TASK_HEADING)};`,
+    `const AGENTS_HEADING = ${JSON.stringify(AGENTS_HEADING)};`,
     `const AGENT_STATE = ${JSON.stringify(PICTURE_AGENT_STATE)};`,
+    `const SESSION_LABEL = ${JSON.stringify(AGENT_STATE_LABEL)};`,
+    `const SESSION_ICON = ${JSON.stringify(AGENT_STATE_GLYPH)};`,
+    `const SESSION_VAR = ${JSON.stringify(sessionVars)};`,
     `const VAR = ${JSON.stringify(vars)};`,
     `const CHART = ${JSON.stringify({ taskBars: CHART.taskBars, rowBars: CHART.rowBars, sessionBars: CHART.sessionBars })};`,
     `const CHART_TEXT = ${JSON.stringify(CHART_TEXT)};`,

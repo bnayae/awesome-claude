@@ -239,9 +239,12 @@ describe('askDoc', () => {
   });
 });
 
+/** The row of the main session that `metaDoc` gives the fixture session, which has no task list. */
+const MAIN_ROW = { state: 'running', startedAt: new Date(NOW - 60_000).toISOString() };
+
 describe('metaDoc', () => {
   test('title is the session name; subtitle is repo, place and state', () => {
-    expect(metaDoc(page({ session: agent({ taskGuide: true }) }))).toEqual({ title: 'Fix login', subtitle: 'api · main · Running' });
+    expect(metaDoc(page({ session: agent({ taskGuide: true }) }))).toEqual({ title: 'Fix login', subtitle: 'api · main · Running', session: MAIN_ROW });
   });
 
   test('the state label follows deriveState', () => {
@@ -251,7 +254,7 @@ describe('metaDoc', () => {
   });
 
   test('summary is the session task; none when empty', () => {
-    expect(metaDoc(page({ session: agent({ task: 'Fix the login flow.', taskGuide: true }) }))).toEqual({ title: 'Fix login', subtitle: 'api · main · Running', summary: 'Fix the login flow.' });
+    expect(metaDoc(page({ session: agent({ task: 'Fix the login flow.', taskGuide: true }) }))).toEqual({ title: 'Fix login', subtitle: 'api · main · Running', summary: 'Fix the login flow.', session: MAIN_ROW });
     expect(metaDoc(page({ session: agent({ task: '' }) }))).not.toHaveProperty('summary');
   });
 
@@ -348,6 +351,34 @@ describe('agentDocs', () => {
 
   test('no session gives no agents; another session\'s subagents are not passed in by the service', () => {
     expect(agentDocs(page({ session: null }))).toEqual([]);
+  });
+});
+
+describe('metaDoc: the row of the main session', () => {
+  const startedAt = new Date(NOW - 60_000).toISOString();
+  const endedAt = new Date(NOW).toISOString();
+  const row = (over: Partial<Agent>, live = true) => metaDoc(page({ session: agent({ currentStep: 'Edit a.ts', ...over }), live })).session;
+
+  test('a session with no task list carries its state, its current step and its start', () => {
+    expect(row({})).toEqual({ state: 'running', text: 'Edit a.ts', startedAt });
+    expect(row({ lastStepAt: NOW - 60_000 })).toEqual({ state: 'quiet', text: 'Edit a.ts', startedAt });
+  });
+
+  test('an idle session says what it waits for and has no end: its run time counts to now', () => {
+    expect(row({ endedAt: NOW })).toEqual({ state: 'idle', text: 'waiting for your prompt', startedAt });
+  });
+
+  test('a failed session says why and has its end', () => {
+    expect(row({ endedAt: NOW, failReason: 'API error' })).toEqual({ state: 'failed', text: 'API error', startedAt, endedAt });
+  });
+
+  test('a session that needs you or shipped has no text: the ask card holds the question', () => {
+    expect(row({ question: 'Allow?' })).toEqual({ state: 'needs-you', startedAt });
+    expect(row({ endedAt: NOW }, false)).toEqual({ state: 'shipped', startedAt, endedAt });
+  });
+
+  test('a session with a task list has no row: its task carries the main mark', () => {
+    expect(metaDoc(page({ session: agent({ taskList: [task('1', { state: 'running' })] }) }))).not.toHaveProperty('session');
   });
 });
 

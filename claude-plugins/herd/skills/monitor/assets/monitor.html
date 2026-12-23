@@ -5,7 +5,8 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
-/* Layout: one column. Ask card (only while Claude is blocked), summary strip, then task tables grouped by `group`. */
+/* Layout: one column. Ask card (only while Claude is blocked), summary strip (only with tasks), then task tables grouped by `group`.
+   With no task list: the main session's row and its agents (Herd's local page), or a placeholder. */
 /* State colours come from the design tokens (packages/model/src/design-tokens.ts). Run `pnpm gen:tokens` after a token change. */
 /* herd-tokens:css:start */
 :root { --ok: #1f8a4c; --run: #2f6fd6; --review: #8a5a00; --fix: #b4451f; --block: #b3261e; --wait: #7a8594; }
@@ -101,6 +102,11 @@ tr.agent.guessed { opacity: 0.6; }
 tr.agent-fold td { padding: 0 12px 0 34px; }
 .agent-fold button { font: inherit; font-size: .82rem; padding: 5px 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .agent-fold button:hover { color: var(--fg); }
+/* A page with no task list: the main session's own row leads the "Agents" section, flush with the heading; its agents
+   stay indented under it. The session chart sits in its line: when the line is short the chart loses its oldest bars,
+   and its bars keep their width. */
+tr.agent.main td { padding: 9px 12px; font-size: .92rem; }
+.agent-line .act { flex: 0 1 auto; min-width: 0; margin-left: 0; }
 .main-mark { margin-left: 10px; font-family: var(--font-mono); font-size: .78rem; color: var(--run); white-space: nowrap; vertical-align: middle; }
 .earlier { color: var(--muted); font-size: .9rem; white-space: pre; }
 .empty { background: var(--surface); border: 1px dashed var(--line); border-radius: 10px; padding: 20px; color: var(--muted); }
@@ -200,9 +206,10 @@ td.activity .act { margin-left: 0; }
     <div class="ask-status">No question is open on this page: answer in the Claude chat.</div>
   </div>
 
-  <div class="summary" aria-live="polite">
+  <!-- Only with tasks: with none, its bar could only be empty. -->
+  <div class="summary" id="summaryCard" aria-live="polite" hidden>
     <div class="summary-row">
-      <div class="count" id="count">Waiting for the task list…</div>
+      <div class="count" id="count"></div>
       <button class="toggle" id="collapseDone" type="button" aria-pressed="false" hidden>Collapse done tasks</button>
     </div>
     <div class="meter-row"><div class="meter" id="meter" role="img" aria-label="Progress by status"></div></div>
@@ -234,8 +241,13 @@ td.activity .act { margin-left: 0; }
 //     "+ N finished agents" line. No taskId, or one with no row: the "With no task" section after the groups.
 //   meta/page.main    [taskId]: the tasks the main session works on; their rows end with "main ▶".
 //   meta/page.earlier [{name, done, total}]: earlier milestones, one line each after everything. A group named here has no section.
+//   meta/page.session {state, text?, startedAt, endedAt?} (optional; Herd fills it while the session has no task list): the
+//     main session's own row. With it and no tasks, an "Agents" section takes the placeholder's place: the main row (state
+//     icon, "main", the state label and `text`, the session chart, the run time), then every agent.
+// The summary card (count, bar, legend) shows only while the list has tasks.
 // State order, labels, state icons, the note mark, the wait mark and its label, the agent kind badges, the guessed word,
-// the done word, the finished agents words, the exit word, the no-task heading, the task state of each agent state, colour variables, chart sizes, chart texts and the clock and duration formatters,
+// the done word, the finished agents words, the exit word, the no-task heading, the agents heading, the task state of each agent state,
+// the session state labels, icons and colour variables, colour variables, chart sizes, chart texts and the clock and duration formatters,
 // from the design tokens (`pnpm gen:tokens`).
 /* herd-tokens:script:start */
 const ORDER = ["done","review","fixing","running","blocked","failed","pending","skipped"];
@@ -251,7 +263,11 @@ const DONE_WORD = "done";
 const FINISHED_AGENTS_WORDS = {"one":"finished agent","many":"finished agents"};
 const EXIT_WORD = "exit";
 const NO_TASK_HEADING = "With no task";
+const AGENTS_HEADING = "Agents";
 const AGENT_STATE = {"running":"running","done":"done","failed":"failed","stopped":"skipped"};
+const SESSION_LABEL = {"running":"Running","near":"Near done","needs-you":"Needs you","quiet":"Quiet","idle":"Idle","shipped":"Shipped","failed":"Failed"};
+const SESSION_ICON = {"running":"✻","near":"✻","needs-you":"?","quiet":"⏸","idle":"⏸","shipped":"✓","failed":"✕"};
+const SESSION_VAR = {"running":"--run","near":"--ok","needs-you":"--review","quiet":"--wait","idle":"--wait","shipped":"--ok","failed":"--block"};
 const VAR = {"done":"--ok","running":"--run","review":"--review","fixing":"--fix","blocked":"--block","failed":"--block","pending":"--wait","skipped":"--wait"};
 const CHART = {"taskBars":24,"rowBars":12,"sessionBars":60};
 const CHART_TEXT = {"open":"now","range":" – ","join":" · ","barSize":"1 bar = {n} min"};
@@ -335,7 +351,9 @@ const expandedGroups = new Set(); // groups whose done rows the viewer opened wh
 const EMPTY_GROUPS = [...document.getElementById("groups").childNodes].map(n => n.cloneNode(true)); // the placeholder for an empty list
 let lastRows = [];
 let groupInfo = new Map(); // group name -> {activity?, startedAt?, endedAt?}, from meta/page.groups
-let sessionChart = null; // the drawn session chart, at the right end of the meter row
+let sessionChart = null; // the drawn session chart: at the right end of the meter row, or in the main session's row
+let sessionActivity = null; // meta/page.activity: the session chart's data
+let mainSession = null; // meta/page.session, checked: the main session's row, for a page with no task list
 // The task picture: agents/<id> docs, meta/page.main and meta/page.earlier. Empty on a page that has none.
 let lastAgents = [];
 let mainTasks = new Set();
@@ -385,12 +403,32 @@ function appendAgents(tbody, key, list, focusFold) {
   if (open) finished.forEach(a => tbody.appendChild(agentRow(a)));
   return focusFold === key ? b : null;
 }
-// After the groups: the "With no task" section (only with rows), then one line per earlier milestone.
-function appendTail(groups, noTask, focusFold) {
+// The main session's row data, or null: a doc with an unknown state or no start draws no row.
+function sessionRow(s) {
+  if (!s || typeof s !== "object" || !Object.hasOwn(SESSION_LABEL, s.state) || !toDate(s.startedAt)) return null;
+  return { state: s.state, text: typeof s.text === "string" ? s.text : "", startedAt: s.startedAt, endedAt: s.endedAt };
+}
+// The main session's row: its state icon in the state's tone, the main badge, the state label with what the session does
+// now, the session chart, and its run time. The label says the state, so screen readers need no hidden copy.
+function mainRow(m) {
+  const tr = el("tr", "agent main");
+  const td = el("td"); td.colSpan = 4;
+  const line = el("div", "agent-line");
+  const icon = stateIcon(null, SESSION_ICON[m.state], false); icon.style.color = `var(${SESSION_VAR[m.state]})`;
+  line.append(icon, el("span", "kind", KIND_BADGE.main), el("span", "alabel", SESSION_LABEL[m.state] + (m.text ? CHART_TEXT.join + m.text : "")));
+  if (sessionChart) line.appendChild(sessionChart);
+  line.appendChild(el("span", "adur", duration((toDate(m.endedAt) || new Date()) - toDate(m.startedAt))));
+  td.appendChild(line); tr.appendChild(td);
+  return tr;
+}
+// After the groups: the "With no task" section (only with rows), then one line per earlier milestone. With `main` (a page
+// with no task list) the section is "Agents": the main session's row first, then every agent.
+function appendTail(groups, noTask, focusFold, main) {
   let refocus = null;
-  if (noTask.length) {
-    const sec = el("section", "no-task"); sec.appendChild(el("h2", null, NO_TASK_HEADING));
+  if (main || noTask.length) {
+    const sec = el("section", main ? "agents" : "no-task"); sec.appendChild(el("h2", null, main ? AGENTS_HEADING : NO_TASK_HEADING));
     const wrap = el("div", "tablewrap"); const table = el("table"); const tbody = el("tbody");
+    if (main) tbody.appendChild(mainRow(main));
     refocus = appendAgents(tbody, "none", noTask, focusFold);
     table.appendChild(tbody); wrap.appendChild(table); sec.appendChild(wrap); groups.appendChild(sec);
   }
@@ -432,15 +470,23 @@ function render(rows) {
   const focusGroup = inGroups && focused.closest(".done-fold") ? focused.closest("section").dataset.group : null;
   const focusTask = inGroups && focused.matches("tr[data-task]") ? focused.dataset.task : null;
   const focusFold = inGroups && focused.closest(".agent-fold") ? focused.closest(".agent-fold").dataset.fold : null;
+  // The session chart: in the meter row with a task list, in the main session's row without one.
+  if (sessionChart) sessionChart.remove();
+  sessionChart = chart(sessionActivity);
+  const summaryCard = document.getElementById("summaryCard");
   if (!tasks.length) {
-    // An emptied list leaves no stale rows: the placeholder comes back, the count and meter clear.
+    // No task list: no summary card, and an emptied list leaves no stale rows, count or meter. The main session and its
+    // agents show; a page with no main session row (claude.ai) shows the placeholder.
+    summaryCard.hidden = true;
     document.getElementById("count").replaceChildren();
     document.getElementById("collapseDone").hidden = true;
-    groups.replaceChildren(...EMPTY_GROUPS.map(n => n.cloneNode(true)));
-    const again = appendTail(groups, agents, focusFold);
+    groups.replaceChildren(...(mainSession ? [] : EMPTY_GROUPS.map(n => n.cloneNode(true))));
+    const again = appendTail(groups, agents, focusFold, mainSession);
     if (again) again.focus();
     return;
   }
+  summaryCard.hidden = false;
+  if (sessionChart) meter.after(sessionChart);
 
   const counts = Object.fromEntries(ORDER.map(s => [s, 0]));
   tasks.forEach(t => counts[t.status]++);
@@ -551,7 +597,7 @@ function render(rows) {
     });
     table.appendChild(tbody); wrap.appendChild(table); sec.appendChild(wrap); groups.appendChild(sec);
   }
-  refocus = appendTail(groups, noTask, focusFold) || refocus;
+  refocus = appendTail(groups, noTask, focusFold, null) || refocus;
   if (refocus) refocus.focus();
 }
 
@@ -647,10 +693,9 @@ function setLive(on, text) {
     document.getElementById("noticeText").textContent = noticeText;
     document.getElementById("noticeCmd").textContent = n && typeof n.command === "string" ? n.command : "";
     document.getElementById("noticeCmd").hidden = !(n && typeof n.command === "string" && n.command);
-    // Charts: keep them, then draw again. The fold state (collapseDone, expandedGroups) stays as it is.
-    if (sessionChart) sessionChart.remove();
-    sessionChart = chart(m.activity);
-    if (sessionChart) document.getElementById("meter").after(sessionChart);
+    // Charts and the main session's row: keep them, then draw again. The fold state (collapseDone, expandedGroups) stays as it is.
+    sessionActivity = m.activity;
+    mainSession = sessionRow(m.session);
     groupInfo = new Map((Array.isArray(m.groups) ? m.groups : []).filter(g => g && typeof g.name === "string").map(g => [g.name, g]));
     mainTasks = new Set((Array.isArray(m.main) ? m.main : []).filter(id => typeof id === "string"));
     earlierGroups = (Array.isArray(m.earlier) ? m.earlier : []).filter(g => g && typeof g.name === "string")
