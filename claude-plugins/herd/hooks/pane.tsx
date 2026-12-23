@@ -146,8 +146,9 @@ function nextOrder(order: HerdModUi['order']): HerdModUi['order'] {
 }
 
 /**
- * The new ribbon is for a surface that is not the terminal and whose table has `Svg`. A surface the mod does not
- * know, without `Svg`, draws today's ribbon.
+ * The new ribbon is for a surface that is not the terminal and whose table has `Svg`. At run time the engine fills
+ * every surface's table with every element, so the surface name decides. The `Svg` check holds for a table built by
+ * hand, and it narrows the type.
  */
 export function usesAppRibbon(surface: string, table: object): boolean {
   return surface !== 'terminal' && 'Svg' in table
@@ -246,7 +247,8 @@ export function registerPane(on: On, options: PluginOptions): void {
       // App surfaces read the task links too, for the agents under each task; the terminal's tree keeps parseAgent.
       table: appTable, ui, snapshot, agents: snapshotAgents(snapshot, parseSnapshotAgent), now,
       setUi: async (change) => { await update($, uiAtom, (u) => change(cur(u))) },
-      open: (url) => openInBrowser($, url),
+      // The pane opens only monitor pages, whose address holds the token: a failed open never repeats it.
+      open: (url) => openInBrowser($, url, true),
     }
 
     const details = (r: ModRibbon) => {
