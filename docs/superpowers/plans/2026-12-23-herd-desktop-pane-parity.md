@@ -60,6 +60,9 @@ Found by reading the code before Task 1. Each keeps the design; the task text be
 - Task 2: the dot colour is a new token `INK.dim` (`'#8a8a8a'`), the fallback of the sidebar's `--dim` colour.
 - Tasks 3 and 4: the words of a row are literals in the sidebar's code today (`+ N more`, `Hide done tasks`, `needs you`, `Monitor ↗`, `Nothing reported yet.`, the chip glyphs). The pane may write no label, so they move into the model: the task list's lines in Task 3, the row's words in Task 4. The sidebar reads them from there.
 - Gates (the owner's choice, 2026-12-23): each task runs lint, typecheck, build and the tests that cover its change, plus `check:bars` when it touches the sidebar and `check:mod` when it touches the mod or its generated lib. The full `pnpm check` and `pnpm check:mod` run after Task 4 and in Task 9.
+- Task 5 (found while building it): `AppPane` holds no `$`. `claude plugin validate` refuses `$` put in an object. An act on `$` comes in as a function: `setUi` now, and `open` in Task 6, which Task 8 uses too.
+- Task 5: the state bar on app surfaces is thin, `height` 0.3 of a cell. That is the engine's own rule for a level bar on a graphical surface, and the sidebar's bar is 8 px. The terminal keeps one cell.
+- Task 5: the engine completes every element table with every element name, so `'Svg' in table` is true on each surface at run time. The surface name decides the ribbon. The table check stays as a type guard.
 
 ## Review Focus
 
@@ -355,7 +358,6 @@ Run them: FAIL, the names are not exported. Then add them, and make `app.ts`, `p
 // pane-app.tsx
 export type AppTable = Pick<ElementTable<'desktop'>, 'Box' | 'Text' | 'Button' | 'Svg' | 'Link' | 'Progress'>
 export interface AppPane {
-  readonly $: EngineInterface
   readonly table: AppTable
   readonly ui: HerdModUi
   readonly snapshot: string
@@ -400,10 +402,12 @@ test('usesAppRibbon: not the terminal, and only with Svg in the table', () => {
 
 **Files:**
 - Modify: `claude-plugins/herd/hooks/pane-app.tsx`
+- Modify: `claude-plugins/herd/hooks/pane.tsx` (only the `open` function of `AppPane`)
 - Test: `claude-plugins/herd/hooks/pane-app.test.tsx`
 
 **Interfaces:**
 - Consumes: `AppPane`, `appRibbon` (Task 5); `openInBrowser($, url)` from `./browser`; `pageUrlOf(snapshot, sessionId)` from `./monitor-band`.
+- Produces: `AppPane` gains `readonly open: (url: string) => Promise<void>`. `pane.tsx` builds it as `(url) => openInBrowser($, url)`, the way it builds `setUi`. `pane-app.tsx` never holds `$`: the engine refuses `$` put in an object.
 - Produces: `appRibbon` draws the card when `p.ui.expanded` holds the agent's id. Button keys: `monitor:<agent id>`.
 
 - [ ] **Step 1: Write the failing tests** (each for `desktop` and `vscode`):
@@ -458,6 +462,7 @@ test(`${surface}: a stored ui with no doneOpen draws the fold closed`, /* stateF
 - Test: `claude-plugins/herd/hooks/pane-app.test.tsx`
 
 **Interfaces:**
+- Consumes: `AppPane.open` (Task 6). The strip's Monitor button calls `p.open(url)`.
 - Produces: `export function appStrip(p: AppPane, rows: readonly ModRibbon[]): RenderElement`. Button keys: `strip-monitor:<agent id>`.
 
 - [ ] **Step 1: Write the failing tests** (each for `desktop` and `vscode`):
