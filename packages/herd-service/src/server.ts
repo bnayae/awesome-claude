@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, promptExcerpt, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, promptExcerpt, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
@@ -603,6 +603,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   const waitForAnswer = (event: HookEvent & { event: 'PermissionRequest' }, detail: string, gone: Promise<void>): Promise<Behavior | undefined> => {
     if (!viewConnected()) return Promise.resolve(undefined);
+    // An Allow from a hook does not close these dialogs, so the session's own dialog answers.
+    if (isDialogTool(event.toolName)) return Promise.resolve(undefined);
     const requestId = randomBytes(8).toString('hex');
     return new Promise((done) => {
       const timer = setTimeout(() => {
