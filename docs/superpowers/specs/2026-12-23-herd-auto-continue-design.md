@@ -116,8 +116,8 @@ interface AutoRule {
   readonly action: AutoAction;
   readonly enabled: boolean;
   readonly note?: string;       // why the owner made it, max 300 chars
-  readonly createdAt: string;   // ISO time
-  readonly updatedAt: string;
+  readonly createdAt?: string;  // ISO time
+  readonly updatedAt?: string;
 }
 interface AutoRuleFile { readonly version: 1; readonly rules: readonly AutoRule[] }
 ```
@@ -125,6 +125,10 @@ interface AutoRuleFile { readonly version: 1; readonly rules: readonly AutoRule[
 - A file that is missing is an empty list. A file that does not parse, or has an unknown `version`, is an
   empty list, and the service logs the path and the error once per change of the file.
 - A rule with an unknown `action` is skipped (forward compatible with phase 4).
+- `id` matches `^[a-z0-9][a-z0-9_-]{0,63}$` (case-insensitive). `when` and `note` are at most 300 characters and
+  hold no control, format, bidi, zero-width, private-use or line-separator characters, so an emoji joined with
+  a ZWJ is rejected. `createdAt` and `updatedAt` are optional. A record with a valid `id` and `enabled` not
+  `true` is a disable entry.
 
 **Merging.** The rules in scope are all enabled rules of the three files. When two files have a rule with the
 same `id`, the narrower scope wins: local over project over user. So the owner can turn off a shared project
@@ -152,19 +156,24 @@ owner's gates with no consent. The owner chose **one-time trust**:
 
 ### 2. The `Stop` hook
 
-A new script, `claude-plugins/herd/scripts/auto.mjs`, is a second hook on `Stop`, next to `report.mjs`.
-`report.mjs` does not change and stays non-blocking. The hook timeout of `auto.mjs` is 25 s.
+One script, `claude-plugins/herd/scripts/auto.mjs`, is the only `Stop` hook. It replaces `report.mjs` on `Stop`
+in `hooks.json` (`report.mjs` stays for the other events and does not change). The hook timeout of `auto.mjs`
+is 25 s.
 
 `auto.mjs`:
 
 1. Reads stdin. Exits with no output when `agent_id` is set (a subagent).
 2. Makes a nonce and posts the input to `/auto` with `x-herd-nonce`, with a 23 s limit.
+   A subagent `Stop` goes to `/hook` instead, as `report.mjs` did.
 3. On `{ "decision": "continue", "ruleId", "reason", "sig" }` with a valid signature, it prints
    `{"decision":"block","reason":"<reason>"}`.
-4. On anything else (no service, `{}`, a bad signature, a timeout, an error) it prints nothing. Exit code 0
+4. On a 404 from `/auto` (an older service that is still running), it posts the same input to `/hook` with the
+   800 ms limit, so the `Stop` is still reported.
+5. On anything else (no service, `{}`, a bad signature, a timeout, an error) it prints nothing. Exit code 0
    always.
 
-The signature is `HMAC-SHA256(answerKey, nonce + ":continue:" + ruleId)`, checked with `timingSafeEqual`, as in
+The signature is `HMAC-SHA256(answerKey, nonce + ":continue:" + reason)`, over the reason text and not the rule
+id, so a changed reason does not verify. It is checked with `timingSafeEqual`, as in
 `permission.mjs`. A local process that can post to the port but cannot read the 0600 service file cannot make
 a session continue.
 
@@ -180,12 +189,13 @@ a session continue.
 5. On a match: record it, apply it to the model, and answer with the signed `continue`. The reason text is:
    `Herd auto-approved this by the rule "<id>" (<scope>): <when>. Continue with the next step. Do not ask again for this approval.`
 6. On `WAITING`: apply the question as the turn-end design's `applyTurnQuestion` does, and answer `{}`.
-7. On `DONE`: answer `{}`. On an Error or a timeout: answer `{}`, and run the turn-end judge for this `Stop` as
-   `/hook` would have, so the gate can still show Needs you.
+7. On `DONE`: answer `{}`. On an Error or a timeout (20 s, the owner's choice): answer `{}`, and run the turn-end
+   judge for this `Stop` as `/hook` would have, so the gate can still show Needs you.
 
-`/hook` still gets the same `Stop` from `report.mjs`. The service must then skip the async turn-end judge for a
-`Stop` that `/auto` handles. The builder picks how the two paths agree on that (for example a short claim per
-session and `stoppedAt`). Both hooks run at the same time, so either can reach the service first.
+`/auto` applies the `Stop` itself (the same `emit` as `/hook`), so the `Stop` is applied once and before any
+continue. While `/auto` judges a session it holds a claim, and the async turn-end judge does not run for it. On
+an Error the claim is released and the turn-end judge runs for that `Stop`. `/hook` still receives subagent
+`Stop` events and the 404 fallback.
 
 ### 4. The auto judge
 
@@ -209,8 +219,8 @@ timeout.
   hard to undo or leaves the machine: deleting data, a migration, a push, a merge, a deploy, a release, sending
   a message, a payment, a change to credentials or permissions. This is part of the system prompt.
   Code also downgrades a `MATCH` to `WAITING` when the message is 3,999+ characters (it may be cut), when the
-  question is empty, or when the last paragraph (trailing blank lines ignored) is empty or the question or the last two
-  paragraphs have a risky word at a word start (stems, so inflections match): delet, remov, eras, overwrit, revert, email, api key, drop, migrat, push, merge, deploy, release, publish, send,
+  question is empty, or when the question or the last two
+  paragraphs (the owner's choice) have a risky word at a word start (stems, so inflections match): delet, remov, eras, overwrit, revert, email, api key, drop, migrat, push, merge, deploy, release, publish, send,
   pay, credential, password, secret, token, permission, force, destroy, truncat, wipe, reset, revoke, grant,
   sudo, chmod, chown, production, `rm -`. The guard scans the question line and the last two paragraphs, not the whole message (plan summaries mention
   push or merge); the prompt covers the body. English only; the prompt covers other languages.
@@ -233,15 +243,13 @@ timeout.
     dropped). The field moves with the session between `history` and `agents`.
   - **Loop counter**: the session field `autoSincePrompt` (a number). `applyAutoContinue` adds 1.
     `UserPromptSubmit` sets it to 0. It moves with the session between `history` and `agents`.
-  - The `/auto` route must not call `applyAutoContinue` before the `Stop` of `report.mjs` is applied. Both
-    hooks run at once. The builder picks how (for example: `/auto` applies the `Stop` itself, and `/hook` drops
-    a second `Stop` for the same session with the same message). The requirement: one `Stop`, applied once,
-    before the continue.
+  - The requirement: one `Stop`, applied once, before the continue. `/auto` applies the `Stop` itself and
+    `/hook` does not see it (section 2).
 - **Views.** The `Timeline` type holds only minute runs, not labelled items
   (`packages/model/src/timeline.ts`). So phase 1 adds one view change (the designer's call): the session page
   lists `autoContinues`, newest first, as `Auto-approved by <id> (<scope>), <time>: <question>`. The sidebar
   row, the band and the `/herd` pane do not change in phase 1. The phase 2 pane shows the log across sessions.
-- **Log.** One JSON line per auto-continue in `~/.claude/herd/auto-log.jsonl`:
+- **Log.** One JSON line per auto-continue in `<herd home>/auto-log.jsonl` (`~/.claude-herd/`, or `HERD_HOME`):
   `{ "at", "sessionId", "root", "ruleId", "scope" }`. No message text. The file is capped at 1,000 lines; the
   oldest lines go first.
 

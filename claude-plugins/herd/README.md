@@ -108,6 +108,57 @@ The question dialog and plan approval show their own question text. Herd offers 
 
 One exception to "exits at once": the `PermissionRequest` hook waits up to 120 seconds for Allow or Deny from an open VS Code Herd view. An open Herd page does not hold it. Your own permission dialog stays open and works while it waits; whichever answers first applies. With no VS Code view open, it exits at once. Change the limit with the `HERD_PERMISSION_WAIT_MS` environment variable.
 
+## Automation rules: approve a gate by itself
+
+A rule tells Herd that a gate is safe to approve. When a main-session turn ends with a question and one rule clearly covers it, Herd lets the session continue. Claude gets a reason that names the rule, so you can see why. This works only for a question in the chat. The question dialog and plan approval (`AskUserQuestion`, `ExitPlanMode`) are never auto-approved.
+
+**Three files.** The `<root>` is the git top level of the session folder, or the folder itself without git.
+
+| Scope | Path | Shared |
+| --- | --- | --- |
+| user | `~/.claude/herd/auto.json` | no |
+| project | `<root>/.claude/herd-auto.json` | yes, through git |
+| local | `<root>/.claude/herd-auto.local.json` | no: add it to `.gitignore` |
+
+A file looks like this:
+
+```json
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "plan-gate",
+      "when": "Claude asks me to approve the plan before it starts to build",
+      "action": "approve",
+      "enabled": true,
+      "note": "I read every plan in the spec step anyway"
+    }
+  ]
+}
+```
+
+- `id`: letters, digits, `-` and `_`, up to 64 characters, starting with a letter or digit.
+- `when`: which gate the rule covers, in plain words. `note` is optional. Each is at most 300 characters. Control, invisible and bidirectional characters are rejected (so are emoji joined with a zero-width joiner).
+- `createdAt` and `updatedAt` are optional.
+- A rule applies only when `enabled` is `true`. A record with a valid `id` and any other `enabled` value is a disable entry.
+- A file that does not parse is skipped. Other files still apply.
+
+**Merge by id.** When two files have a rule with the same `id`, the narrower scope wins: local over project over user. A local rule with `"enabled": false` turns off a shared project rule for you only.
+
+**Trust.** A project or local file applies only after you trust it: the session page lists each untrusted file with its rules and a **Trust** button. Herd keeps the SHA-256 of the file in `~/.claude-herd/auto-trust.json`. Any edit to the file needs trust again. Disable entries of an untrusted file still apply, as they only turn automation off. The user file needs no trust. Limit: an agent that is already compromised runs as you and can reach the service like the page does. Trust stops a cloned repo from turning on rules by itself, nothing more.
+
+**Hard limits.** No rule changes these.
+- The judge never matches a risky gate: deleting data, a migration, a push, a merge, a deploy, a release, sending a message, a payment, a change to credentials or permissions.
+- In code, a match becomes Needs you when the message is 3,999 characters or longer, the question is empty, or the question or the last two paragraphs hold a risky word (English only).
+- At most 5 auto-approvals per prompt of yours. After that the gate shows Needs you. After a service restart, a session needs one new prompt before auto-approval works again.
+- The judge waits at most 20 seconds. On an error, the normal turn-end check runs.
+
+**What you see.** The session page lists each auto-approval (rule, scope, time, question), newest first. The log `~/.claude-herd/auto-log.jsonl` (`HERD_HOME` moves it) keeps at most 1,000 lines with time, session, root, rule id and scope. It holds no message text.
+
+**Stop hook.** One hook, `scripts/auto.mjs`, runs on `Stop` (timeout 25 s) in place of `report.mjs`. It posts to the service `/auto` route and acts only on an answer with a valid signature. When an older service answers 404, it falls back to `/hook`. A subagent `Stop` goes to `/hook`.
+
+`HERD_AUTO=off` or `HERD_SUMMARY=off` in the service's environment turns the engine off.
+
 ## What runs and what is sent
 
 - **Hooks** run `node` on the scripts in `scripts/`. They send each event to the Herd service on `127.0.0.1` and nowhere else.
@@ -123,10 +174,11 @@ One exception to "exits at once": the `PermissionRequest` hook waits up to 120 s
 - **A newer plugin replaces an older service.** The service reports its version in `/health`. When the plugin is newer, it stops the old service and starts its own. A newer service is never replaced by an older plugin.
 - **The summary sends your prompt to Anthropic.** It is on by default. When a main-session prompt is longer than its first lines show (more than 3 lines, or a line over 120 characters), the service runs `claude -p --model haiku` on this machine, in its own helper folder, with no tools, and sends that prompt (up to 4000 characters) to Anthropic's Haiku model, as any Claude Code request is sent. Subagent prompts and short prompts are never sent. The prompt text stays in memory and never goes to disk. Set `HERD_SUMMARY=off` in the service's environment to stop it; the first lines of the prompt then stay as the summary.
 - **The turn-end check sends the end of Claude's last chat message to Anthropic.** It is on by default. At each turn end of a main session, the service reads the end of the session's last chat message (up to 4000 characters) and, a moment later, runs `claude -p --model haiku` the same way, to ask one thing: does Claude now wait for you? A session that closes before the check is skipped. The text stays in memory and never goes to disk or to a log. Set `HERD_SUMMARY=off` in the service's environment to stop it; a turn that ends with a question then does not show as Needs you.
+- **The automation check sends the end of Claude's last chat message and your rule text to Anthropic.** It is on by default, but runs only in a session that has automation rules in scope. At each turn end of a main session, the service runs `claude -p --model haiku` the same way and sends the last 4,000 characters of the last chat message and the `when` text of the rules in scope, to ask whether one rule covers the gate Claude waits at. The text stays in memory. The log on disk (`auto-log.jsonl`) holds no message text. Set `HERD_AUTO=off` in the service's environment to stop it; `HERD_SUMMARY=off` stops it too.
 - **`scripts/session-note.mjs`** also tells the service it sent the note (`/task-guide`). The service keeps the session ids that got it, or ran `/herd:monitor`, in `~/.claude-herd/task-guides.json` for 30 days, so the orange box stays away after a restart.
 - **`scripts/task-state.mjs`** posts one task state to the service on `127.0.0.1` and exits 0, also on failure.
 
-Apart from the summary and the turn-end check, nothing leaves your machine. Herd collects no analytics.
+Apart from the summary, the turn-end check and the automation check, nothing leaves your machine. Herd collects no analytics.
 
 ## Remove
 

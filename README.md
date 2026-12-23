@@ -2,7 +2,7 @@
 
 Herd shows every running Claude Code agent on your machine in one place, tells you at once when one waits for you, and shows what Claude can use. It has three parts: Agents, Context and Monitor.
 
-Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. Herd sends nothing off your machine except two texts, both to Anthropic's Haiku model through `claude -p`: a long prompt, for its summary, and the end of a session's last chat message (up to 4,000 characters), at each turn end of a main session, to see if Claude waits for you. Set `HERD_SUMMARY=off` to stop both.
+Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. Herd sends nothing off your machine except texts to Anthropic's Haiku model through `claude -p`: a long prompt, for its summary; the end of a session's last chat message (up to 4,000 characters), at each turn end of a main session, to see if Claude waits for you; and, in a session with automation rules, the same message end with the `when` text of the rules, to see if a rule covers the gate. Set `HERD_SUMMARY=off` to stop all of them, or `HERD_AUTO=off` to stop only the rules check.
 
 ## What it does
 
