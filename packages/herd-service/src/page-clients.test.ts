@@ -1,4 +1,4 @@
-import { EMPTY_HERD, type Agent, type HerdState } from '@herd/model';
+import { applyHookEvent, applyTurnQuestion, EMPTY_HERD, type Agent, type HerdState, type HookEvent } from '@herd/model';
 import { expect, test } from 'vitest';
 import { pageMessage } from './page-clients.js';
 
@@ -25,4 +25,14 @@ test('an ended session in history is not one of its own finished subagents', () 
   const message = pageMessage(state, 's1', 10);
   expect(message.session?.id).toBe('s1');
   expect(message.finished.map((a) => a.id)).toEqual(['s1/b']);
+});
+
+test('a session back from a chat question gives the page its question and no ask', () => {
+  const resolve = (cwd: string): { repo: Agent['repo']; place: Agent['place'] } => ({ repo: { name: 'api', root: cwd }, place: { kind: 'branch', name: 'main', path: cwd } });
+  const events: readonly HookEvent[] = [{ event: 'SessionStart', sessionId: 's1', cwd: '/r/api' }, { event: 'Stop', sessionId: 's1', cwd: '/r/api', lastAssistantMessage: 'Approve the spec?' }];
+  const ended = events.reduce<HerdState>((state, event) => applyHookEvent(state, event, 1000, resolve), EMPTY_HERD);
+  const state = applyTurnQuestion(ended, 's1', 'Approve the spec?', 1000);
+  const message = pageMessage(state, 's1', 2000);
+  expect(message.ask).toBeNull();
+  expect(message.session?.question).toBe('Approve the spec?');
 });
