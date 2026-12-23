@@ -91,7 +91,12 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
       expect(w).not.toMatch(/\d+s\b/)
     }
   })
+}
 
+// On the terminal only: the head line's block chart, the summary rows wrapped by hand, and the details. App surfaces
+// draw the drawings, one summary Text and the card instead (pane-app.test.tsx).
+const TERMINAL_ONLY: readonly ('terminal' | 'desktop' | 'vscode')[] = ['terminal']
+for (const surface of TERMINAL_ONLY) {
   test(`${surface}: a session row shows its activity chart from tool calls, in the token tones`, async ($, on) => {
     const MIN = 60_000
     const m0 = Math.floor(Date.now() / MIN) - 1
@@ -274,7 +279,9 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     expect(`${rows[0] ?? ''} ${second[0] ?? ''}`.startsWith(words.slice(0, 80).replace(/ \S*$/, ''))).toBe(true)
     await ui.unmount()
   })
+}
 
+for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
   test(`${surface}: not connected shows the reason`, async ($, on) => {
     on('state.get', stateFrom({ connection: { status: 'down', reason: 'no service answers' } }))
     const ui = await $.ui.mount({ ...PANE, surface })

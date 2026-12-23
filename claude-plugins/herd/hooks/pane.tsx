@@ -1,13 +1,16 @@
 // The Herd pane inside Claude (spec 6.9), drawn like the agent tab in VS Code: the header with the
 // Sessions/Agents and By repo/Flat switches and the order, the needs-you strip, ribbons grouped by
-// repository with letter badges, and the badge footer. Drawn with the elements every surface has
-// (Box, Text, Button), so one tree serves the terminal, Claude Desktop, and the VS Code chat panel.
+// repository with letter badges, and the badge footer. The frame (header, headings, strip, footer) is
+// drawn with the elements every surface has (Box, Text, Button). The agent rows have two looks: the
+// terminal's text tree here, and on app surfaces (any surface but the terminal whose table has `Svg`:
+// Claude Desktop, the VS Code chat panel) the sidebar's ribbon from pane-app.tsx, with its drawings.
 // A Button holds only strings and Text: a Button around a Box is a card, which VS Code draws as its
 // label alone. It never opens by itself: /herd opens it.
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, On, PluginOptions } from 'claude-code'
+import type { ElementTable, EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { HerdModUi } from '../types'
+import { appRibbon, type AppPane } from './pane-app'
 import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, headLineNow, INK, kpiLine, modView, ON_TONE, ORDERS, PALETTE, parseAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
 import { bandCells, pageUrlOf, taskCells } from './monitor-band'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
@@ -46,9 +49,28 @@ function snapshotAgents(text: string): readonly Agent[] {
   })
 }
 
+/** A session ribbon's agent in the snapshot, as the model reads it; none for a subagent. */
+export function sessionOf(agents: readonly Agent[], r: ModRibbon): Agent | undefined {
+  return r.agent.kind === 'session' ? agents.find((a) => a.id === r.agent.sessionId && a.kind === 'session') : undefined
+}
+
+/** A session's subagents in the snapshot. */
+export function subagentsOf(agents: readonly Agent[], session: Agent): readonly Agent[] {
+  return agents.filter((a) => a.kind === 'subagent' && a.sessionId === session.sessionId)
+}
+
+/** The tab's square letter badge: the repo's letter on its colour, or the agent type's emoji. */
+export function badge(Text: ElementTable['Text'], r: ModRibbon | undefined, repo: string, heading = false) {
+  const a = r?.avatar
+  // A heading always shows the repo's letter, as the tab does; a ribbon may show its agent type's emoji.
+  if (!heading && a !== undefined && a.kind === 'emoji') return <Text>{a.emoji}</Text>
+  const letter = a?.kind === 'letter' ? a.letter : (repo.at(0)?.toUpperCase() ?? '?')
+  return <Text backgroundColor={a?.kind === 'letter' ? a.colour : '#aaaaaa'} color="#111111" bold>{` ${letter} `}</Text>
+}
+
 const DETAILS_INDENT = 4
 /** The summary line sits under the head line, at most this many lines, as the sidebar card clamps it. */
-const SUMMARY_LINES = 2
+export const SUMMARY_LINES = 2
 const STATE_CELLS = 10
 /** A head line keeps the name up to this many columns, and at least this many for the step, before the chart. */
 const NAME_ROOM = 20
@@ -112,11 +134,19 @@ export function summaryRows(text: string, width: number): readonly string[] {
 
 type Ui = HerdModUi
 const cur = (u: Ui | undefined): Ui => u ?? DEFAULT_UI
-const toggle = (list: readonly string[] | undefined, id: string): string[] => ((list ?? []).includes(id) ? (list ?? []).filter((x) => x !== id) : [...(list ?? []), id])
+export const toggle = (list: readonly string[] | undefined, id: string): string[] => ((list ?? []).includes(id) ? (list ?? []).filter((x) => x !== id) : [...(list ?? []), id])
 
 function nextOrder(order: HerdModUi['order']): HerdModUi['order'] {
   const i = ORDERS.findIndex((o) => o.id === order)
   return ORDERS[(i + 1) % ORDERS.length]?.id ?? 'needs'
+}
+
+/**
+ * The new ribbon is for a surface that is not the terminal and whose table has `Svg`. A surface the mod does not
+ * know, without `Svg`, draws today's ribbon.
+ */
+export function usesAppRibbon(surface: string, table: object): boolean {
+  return surface !== 'terminal' && 'Svg' in table
 }
 
 /** The plugin option `pane` turns the pane and its command off (spec 5.3). */
@@ -139,7 +169,8 @@ export function registerPane(on: On, options: PluginOptions): void {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const table = $.ui.resolve(e)
+    const { Box, Text, Button } = table
     const connection = await read($, connectionAtom)
     const ui = await read($, uiAtom)
     const snapshot = await read($, snapshotAtom)
@@ -201,22 +232,20 @@ export function registerPane(on: On, options: PluginOptions): void {
       )
     }
 
-    /** The tab's square letter badge: the repo's letter on its colour, or the agent type's emoji. */
-    const badge = (r: ModRibbon | undefined, repo: string, heading = false) => {
-      const a = r?.avatar
-      // A heading always shows the repo's letter, as the tab does; a ribbon may show its agent type's emoji.
-      if (!heading && a !== undefined && a.kind === 'emoji') return <Text>{a.emoji}</Text>
-      const letter = a?.kind === 'letter' ? a.letter : (repo.at(0)?.toUpperCase() ?? '?')
-      return <Text backgroundColor={a?.kind === 'letter' ? a.colour : '#aaaaaa'} color="#111111" bold>{` ${letter} `}</Text>
-    }
-
     // The snapshot's agents, read once per render: the details and the chart take the session from here.
     const agents = snapshotAgents(snapshot)
-    const sessionOf = (r: ModRibbon): Agent | undefined => (r.agent.kind === 'session' ? agents.find((a) => a.id === r.agent.sessionId && a.kind === 'session') : undefined)
+
+    // App surfaces draw the sidebar's ribbon. An open row there shows nothing under it yet: never these
+    // details, whose monitor address carries the page's token.
+    const appTable = usesAppRibbon(e.surface, table) && 'Svg' in table ? table : null
+    const app: AppPane | null = appTable === null ? null : {
+      table: appTable, ui, snapshot, agents, now,
+      setUi: async (change) => { await update($, uiAtom, (u) => change(cur(u))) },
+    }
 
     const details = (r: ModRibbon) => {
-      const session = sessionOf(r)
-      const subagents = session === undefined ? [] : agents.filter((a) => a.kind === 'subagent' && a.sessionId === session.sessionId)
+      const session = sessionOf(agents, r)
+      const subagents = session === undefined ? [] : subagentsOf(agents, session)
       const summary = session === undefined ? null : sessionSummary(session, subagents, now)
       const room = Math.max(0, e.props.bodyColumns - DETAILS_INDENT)
       // The band's cells: one per task in its state tone, with the ✋ over each task that waits for you.
@@ -243,7 +272,7 @@ export function registerPane(on: On, options: PluginOptions): void {
      * line. One block glyph per bar, one column each: the terminal has one text size. Tones come from the tokens.
      */
     const chart = (r: ModRibbon) => {
-      const session = sessionOf(r)
+      const session = sessionOf(agents, r)
       const bars = session === undefined ? [] : terminalBars(sessionActivity(session, now), chartRoom(e.props.bodyColumns, r))
       if (bars.length === 0) return null
       return (
@@ -276,7 +305,7 @@ export function registerPane(on: On, options: PluginOptions): void {
         <Box flexDirection="column">
           <Box flexDirection="row" gap={1}>
             <Text color={stateColour(r.state)}>{AGENT_STATE_GLYPH[r.state]}</Text>
-            {badge(r, r.agent.repo.name)}
+            {badge(Text, r, r.agent.repo.name)}
             <Box flexShrink={1} minWidth={0}>
               <Button key={`rib:${r.agent.id}`} plain onPress={() => update($, uiAtom, (u) => ({ ...cur(u), expanded: toggle(cur(u).expanded, r.agent.id) }))}>
                 <Text bold wrap="truncate-end">{r.agent.name}</Text>
@@ -304,20 +333,23 @@ export function registerPane(on: On, options: PluginOptions): void {
       )
     }
 
+    /** The row of one agent, in the surface's look. */
+    const row = (r: ModRibbon) => (app === null ? ribbon(r) : appRibbon(app, r))
+
     /** A repository heading as in the tab: fold arrow, letter badge, name, running and waiting counts. */
     const group = (g: ModGroup) => {
-      if (g.repo === '') return <Box flexDirection="column">{g.ribbons.map(ribbon)}</Box>
+      if (g.repo === '') return <Box flexDirection="column">{g.ribbons.map(row)}</Box>
       const shut = (ui.collapsed ?? []).includes(g.repo)
       return (
         <Box flexDirection="column" marginTop={1}>
           <Button key={`grp:${g.repo}`} plain onPress={() => update($, uiAtom, (u) => ({ ...cur(u), collapsed: toggle(cur(u).collapsed, g.repo) }))}>
             <Text dimColor>{shut ? '▸ ' : '▾ '}</Text>
-            {badge(g.ribbons[0], g.repo, true)}
+            {badge(Text, g.ribbons[0], g.repo, true)}
             <Text bold>{` ${g.repo} `}</Text>
             <Text color={stateColour('running')}>{`${AGENT_STATE_GLYPH.running} ${String(g.running)}`}</Text>
             {g.needsYou > 0 && <Text color={stateColour('needs-you')}>{` ${AGENT_STATE_GLYPH['needs-you']} ${String(g.needsYou)}`}</Text>}
           </Button>
-          {!shut && g.ribbons.map(ribbon)}
+          {!shut && g.ribbons.map(row)}
         </Box>
       )
     }
