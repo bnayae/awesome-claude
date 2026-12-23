@@ -137,8 +137,7 @@ rule for themself with a local rule of the same `id` and `enabled: false` (the d
 A security review found that a committed `.claude/herd-auto.json` in a cloned repo would auto-approve the
 owner's gates with no consent. The owner chose **one-time trust**:
 
-- A **project** file applies only when trusted. A **local** file needs trust only when git tracks it
-  (`git ls-files --error-unmatch`), because then it came from the repo. The **user** file needs no trust.
+- **Project** and **local** files apply only when trusted. The **user** file needs no trust.
 - Trust is the SHA-256 of the file's bytes, stored in `<herd home>/auto-trust.json`
   (`{ "version": 1, "files": { "<absolute path>": "<hex hash>" } }`, mode 0600). Any change to the file
   changes the hash, so the file is untrusted again until the owner trusts the new content.

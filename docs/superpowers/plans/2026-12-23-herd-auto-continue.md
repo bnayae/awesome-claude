@@ -32,7 +32,7 @@ name this plan consumes from that work exists then: `claudeHelper` (`summarizer.
 - Signature: `HMAC-SHA256(answerKey, "<nonce>:continue:<reason>")`, hex, checked with `timingSafeEqual`.
 - Nothing new on disk holds message text. `forDisk` drops `autoContinues` and `autoSincePrompt`.
 - No `any`, no `unknown` beyond JSON entry points already typed as `unknown` in this repo, no untyped casts.
-- Trust (spec 1b): project file applies only when trusted; local file needs trust only when git tracks it; user file never. Trust = SHA-256 hex of file bytes in `<herd home>/auto-trust.json` = `{ "version": 1, "files": { "<absolute path>": "<hex>" } }`, mode 0600. Untrusted files contribute their disable entries only. The page trusts with `{ type: 'trust-rules', path, hash }`; the service stores it only if the current file hash equals `hash`.
+- Trust (spec 1b): project and local files apply only when trusted; the user file needs no trust. Trust = SHA-256 hex of file bytes in `<herd home>/auto-trust.json` = `{ "version": 1, "files": { "<absolute path>": "<hex>" } }`, mode 0600. Untrusted files contribute their disable entries only. The page trusts with `{ type: 'trust-rules', path, hash }`; the service stores it only if the current file hash equals `hash`.
 - Done = `pnpm check` and `pnpm check:mod` green.
 
 ## Plan decisions (beyond the spec)
@@ -101,7 +101,7 @@ name this plan consumes from that work exists then: `claudeHelper` (`summarizer.
   - With a fake `gitRun` whose top level is `/r`, a `cwd` of `/r/sub` reads `/r/.claude/...`.
   - Missing files give `[]`. A file with bad JSON gives the other files' rules and logs one line with the path. Reading the same unchanged bad file twice logs once. Rewriting it (new `mtime`) and breaking it again logs again.
   - An unchanged file is not read twice: spy on the read function or count parse calls via a changed file between calls.
-  - Trust: an untrusted project file gives no enabled rules and one `UntrustedFile` entry (path, `project`, hash, its enabled rules' `id`/`when`); after `trust.trust(path, hash)` the same file's rules are in scope; editing the file makes it untrusted again. An untrusted project file's disable entry still removes a user rule with that id. A local file that git does not track needs no trust; a tracked one does (fake `gitRun` answers `ls-files --error-unmatch`). The user file never needs trust.
+  - Trust: an untrusted project file gives no enabled rules and one `UntrustedFile` entry (path, `project`, hash, its enabled rules' `id`/`when`); after `trust.trust(path, hash)` the same file's rules are in scope; editing the file makes it untrusted again. An untrusted project file's disable entry still removes a user rule with that id. A local file always needs trust, like the project file. The user file never needs trust.
   - `auto-trust-store.test.ts`: `trust` with a stale hash returns `false` and saves nothing; with the current hash returns `true`, writes the JSON shape from Global Constraints with mode 0600, and a new store on the same home sees it; a corrupt trust file is treated as empty.
 - [ ] **Step 2: Run** `pnpm vitest run packages/herd-service/src/auto-rules-store.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Root = `resolvePlace(cwd, gitRun).place.path`. Cache per path by `mtimeMs`; a missing file is `[]` and clears its cache entry. The log line names the path and the Error message, never file text.

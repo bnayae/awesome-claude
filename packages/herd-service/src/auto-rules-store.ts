@@ -91,8 +91,8 @@ export function createRuleReader(options: {
       const file = paths[scope];
       const loaded = load(file);
       if (loaded === undefined) continue;
-      // Local skips trust only when git positively says the file is untracked (empty output).
-      const needsTrust = scope === 'project' || (scope === 'local' && options.gitRun(['ls-files', '--', file], root) !== '');
+      // Project and local files can come from a repo, so they always need trust. A git check has path differentials.
+      const needsTrust = scope !== 'user';
       if (!needsTrust || options.trust.isTrusted(file, loaded.hash)) {
         files.push({ scope, rules: loaded.rules });
         continue;
