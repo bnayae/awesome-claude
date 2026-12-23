@@ -1,8 +1,8 @@
-export type { Agent, AgentCall, ShellJob } from './agent.js';
+export type { Agent, AgentCall, ShellJob, TurnQuestion } from './agent.js';
 export { DEFAULT_STATE_SETTINGS, deriveState, sessionEnd, sessionWaits, type AgentState, type StateSettings } from './state.js';
 export { isDialogTool, LAST_MESSAGE_MAX, parseHookEvent, summarizeTool, taskChange, type HookEvent, type HookEventName, type ToolInput } from './hook-event.js';
 export { bool, isRecord, num, str, type JsonRecord } from './guards.js';
-export { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, capJobLabel, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type Place, type PlaceResolver, type PolledAgent, type Rebuilt, type RebuiltSubagent } from './herd.js';
+export { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, capJobLabel, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type Place, type PlaceResolver, type PolledAgent, type Rebuilt, type RebuiltSubagent } from './herd.js';
 export { activityAt, ageTone, avatarFor, buildView, formatElapsed, headLineNow, nowText, ORDERS, WINDOWS, type Avatar, type ArchivedEntry, type Counts, type GroupModel, type Grouping, type Order, type RibbonModel, type ViewModel, type ViewOptions } from './view.js';
 export { badgeMarkdown, badgeStats, dayKey, parseDays, parseDayStats, streak, type BadgeStats, type DayKey, type DayStats, type StreakMode } from './stats.js';
 export { PROMPT_MAX, promptExcerpt, SUMMARY_MAX } from './prompt-excerpt.js';

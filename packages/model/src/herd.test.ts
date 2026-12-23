@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
-import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt } from './herd.js';
+import { deriveState } from './state.js';
+import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt } from './herd.js';
 import type { ShellJob } from './agent.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
@@ -995,5 +996,86 @@ describe('applyRebuild', () => {
     s = run([{ event: 'SubagentStart', ...b, agentId: 'x1', agentType: 'general-purpose' }, { event: 'SubagentStop', ...b, agentId: 'x1' }, { event: 'Stop', ...b }], s);
     expect(s.agents['s1']).toBeUndefined();
     expect(s.history.find((h) => h.id === 's1/x1')).toMatchObject({ description: 'Review' });
+  });
+});
+
+describe('chat question', () => {
+  const STOP = T0 + 1000;
+  const stopped = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
+  const sub = { ...b, agentId: 'a1', agentType: 'Plan' } as const;
+  /** `Stop` at T0 + 2000 while a subagent runs: the end is deferred. */
+  const deferred = run([{ event: 'SessionStart', ...b }, { event: 'SubagentStart', ...sub }, { event: 'Stop', ...b }]);
+  const DEFERRED_STOP = T0 + 2000;
+
+  test('Stop stamps the session, in history and when the end is deferred', () => {
+    expect(stopped.history[0]?.stoppedAt).toBe(STOP);
+    expect(deferred.agents['s1']?.stoppedAt).toBe(DEFERRED_STOP);
+  });
+  test('a prompt, a main-session tool call and a reopen clear the stamp; a subagent tool call does not', () => {
+    const tool = { toolName: 'Bash', toolInput: { command: 'ls' } };
+    expect(ev({ event: 'UserPromptSubmit', ...b }, stopped, T0 + 5000).agents['s1']?.stoppedAt).toBeUndefined();
+    expect(ev({ event: 'UserPromptSubmit', ...b }, deferred, T0 + 5000).agents['s1']?.stoppedAt).toBeUndefined();
+    expect(ev({ event: 'PreToolUse', ...b, ...tool }, deferred, T0 + 5000).agents['s1']?.stoppedAt).toBeUndefined();
+    expect(ev({ event: 'PreToolUse', ...sub, ...tool }, deferred, T0 + 5000).agents['s1']?.stoppedAt).toBe(DEFERRED_STOP);
+  });
+  test('a second Stop on an ended session sets a new stamp, counts nothing and does not bring it back', () => {
+    const again = ev({ event: 'Stop', ...b }, stopped, T0 + 3000);
+    expect(again.agents['s1']).toBeUndefined();
+    expect(again.history[0]).toMatchObject({ id: 's1', endedAt: STOP, stoppedAt: T0 + 3000 });
+    expect(again.today.shipped).toBe(1);
+    expect(applyTurnQuestion(again, 's1', 'Old?', STOP)).toBe(again);
+    expect(applyTurnQuestion(again, 's1', 'New?', T0 + 3000).agents['s1']?.question).toBe('New?');
+    const closed = ev({ event: 'SessionEnd', ...b }, stopped, T0 + 2000);
+    expect(ev({ event: 'Stop', ...b }, closed, T0 + 3000).history[0]?.stoppedAt).toBe(STOP);
+  });
+  test('a verdict brings an ended session back as Needs you, counted once', () => {
+    const s = applyTurnQuestion(stopped, 's1', 'Approve the spec?', STOP);
+    expect(s.history.some((h) => h.id === 's1')).toBe(false);
+    expect(s.agents['s1']).toMatchObject({ question: 'Approve the spec?', waitingSince: STOP, turnQuestion: { text: 'Approve the spec?', endedAt: STOP, counted: true } });
+    expect(s.agents['s1']?.endedAt).toBeUndefined();
+    expect(s.sources['s1']).toBe('hook');
+    expect(s.today.shipped).toBe(1);
+    const agent = s.agents['s1'];
+    if (agent === undefined) throw new Error('no session');
+    expect(deriveState(agent, STOP + 60_000)).toBe('needs-you');
+    const view = buildView(s, { grouping: 'flat', order: 'needs', filter: '', pinned: new Set() }, STOP + 60_000);
+    expect(view.needsYou.map((r) => r.agent.id)).toEqual(['s1']);
+    expect(view.counts.needsYou).toBe(1);
+  });
+  test('a verdict on a deferred turn marks it as not counted', () => {
+    const s = applyTurnQuestion(deferred, 's1', 'Which option?', DEFERRED_STOP);
+    expect(s.agents['s1']).toMatchObject({ question: 'Which option?', waitingSince: DEFERRED_STOP, turnQuestion: { text: 'Which option?', endedAt: DEFERRED_STOP, counted: false } });
+    expect(s.turnEnded['s1']).toBe(true);
+  });
+  test('a verdict that comes after the deferred work ended still applies', () => {
+    const ended = ev({ event: 'SubagentStop', ...sub }, deferred, T0 + 3000);
+    const s = applyTurnQuestion(ended, 's1', 'Which option?', DEFERRED_STOP);
+    expect(s.agents['s1']).toMatchObject({ waitingSince: DEFERRED_STOP, turnQuestion: { endedAt: T0 + 3000, counted: true } });
+    expect(s.today.shipped).toBe(2);
+  });
+  test('a verdict changes nothing when its turn end is not the newest', () => {
+    const ask: Ask = { id: 'k1', spec: { kind: 'text', question: 'Name?' }, openedAt: T0 };
+    const asked = applyAskOpen(deferred, 's1', ask, T0 + 2500);
+    if (asked === null) throw new Error('ask did not open');
+    const cases: readonly HerdState[] = [
+      ev({ event: 'UserPromptSubmit', ...b }, stopped, T0 + 5000),
+      ev({ event: 'SessionEnd', ...b }, stopped, T0 + 5000),
+      run([{ event: 'SessionStart', ...b }, { event: 'StopFailure', ...b, error: 'x' }]),
+      asked,
+      EMPTY_HERD,
+    ];
+    for (const state of cases) expect(applyTurnQuestion(state, 's1', 'Q?', STOP)).toBe(state);
+    expect(applyTurnQuestion(stopped, 's1', 'Q?', STOP + 1)).toBe(stopped);
+    expect(applyTurnQuestion(asked, 's1', 'Q?', DEFERRED_STOP)).toBe(asked);
+    const twice = applyTurnQuestion(stopped, 's1', 'Q?', STOP);
+    expect(applyTurnQuestion(twice, 's1', 'Other?', STOP)).toBe(twice);
+  });
+  test('the question is one line of at most 140 characters; an empty one gets the default text', () => {
+    const q = (text: string): string | undefined => applyTurnQuestion(stopped, 's1', text, STOP).agents['s1']?.question;
+    expect(q('\n  Approve?  \nmore')).toBe('Approve?');
+    const long = q('word '.repeat(60));
+    expect(long?.length).toBeLessThanOrEqual(140);
+    expect(long?.endsWith('…')).toBe(true);
+    expect(q('  \n ')).toBe('Claude is waiting for you');
   });
 });

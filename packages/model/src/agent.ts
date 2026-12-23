@@ -28,6 +28,15 @@ export interface AgentCall {
   readonly at: number;
 }
 
+/** A chat question the session waits on: the question of its last message, after its turn ended. */
+export interface TurnQuestion {
+  readonly text: string;
+  /** When the turn ended: the `endedAt` of the history entry the session goes back to. */
+  readonly endedAt: number;
+  /** The turn's end is already in today's counts. */
+  readonly counted: boolean;
+}
+
 /** One Claude Code agent: a session or a subagent inside it. Fields follow spec section 7. */
 export interface Agent {
   readonly id: string;
@@ -92,4 +101,10 @@ export interface Agent {
   readonly description?: string;
   /** The task the subagent works on. Subagents only. */
   readonly link?: TaskLink;
+  /** Epoch milliseconds of the main session's last `Stop`. A new turn clears it. Sessions only; in memory, never saved. */
+  readonly stoppedAt?: number;
+  /** Set while the session waits on a chat question. Sessions only; in memory, never saved. */
+  readonly turnQuestion?: TurnQuestion;
+  /** `question` is a dialog question. Sessions only; in memory, never saved. */
+  readonly dialogQuestion?: true;
 }

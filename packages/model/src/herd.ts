@@ -110,8 +110,14 @@ function session(state: HerdState, event: HookEvent, now: number, resolve: Place
 }
 
 function reopen(ended: Agent, now: number): Agent {
-  const { endedAt: _ended, failReason: _reason, question: _question, waitingSince: _since, currentStep: _step, closedAt: _closed, ...rest } = ended;
+  const { endedAt: _ended, failReason: _reason, question: _question, waitingSince: _since, currentStep: _step, closedAt: _closed, stoppedAt: _stopped, dialogQuestion: _dialog, ...rest } = ended;
   return { ...rest, lastStepAt: now, turnStartedAt: now, ...(rest.shellJobs === undefined ? {} : { shellJobs: capJobs(rest.shellJobs) }) };
+}
+
+/** A new turn began: the stamp of the last `Stop` no longer names the newest turn end. */
+function clearStamp(agent: Agent): Agent {
+  const { stoppedAt: _stopped, ...rest } = agent;
+  return rest;
 }
 
 function dropSession(state: HerdState, sessionId: string): HerdState {
@@ -316,6 +322,11 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
   // A finished tool call changes nothing for a session Herd does not track: it must not create or revive one.
   if (event.event === 'PostToolUse' && rolled.agents[event.sessionId] === undefined) return rolled;
   const endedTurn = rolled.agents[event.sessionId] === undefined && rolled.history.some((h) => h.id === event.sessionId);
+  // A second `Stop` of an ended turn only stamps the entry, when it is not closed and not failed. It counts nothing.
+  if (endedTurn && event.event === 'Stop' && event.agentId === undefined) {
+    const history = rolled.history.map((h) => (h.id === event.sessionId && h.closedAt === undefined && h.failReason === undefined ? { ...h, stoppedAt: now } : h));
+    return { ...rolled, history };
+  }
   if (endedTurn && !REVIVERS.has(event.event)) return rolled;
   const { state, agent: found } = session(rolled, event, now, resolve);
   const agent: Agent = opensMonitor(event) && found.taskGuide === undefined ? { ...found, taskGuide: true } : found;
@@ -327,13 +338,14 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
       // Only the user's own prompt sets the task: a subagent's prompt does not, and an empty one keeps the old text.
       const excerpt = event.agentId === undefined && event.prompt !== undefined ? promptExcerpt(event.prompt).text : '';
-      return put(next, work({ ...settleQuestion(agent, now), lastStepAt: now, ...(excerpt === '' ? {} : { task: excerpt }), ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) }, now, undefined, subagentCount(next, event.sessionId)));
+      const own = event.agentId === undefined ? clearStamp(agent) : agent;
+      return put(next, work({ ...settleQuestion(own, now), lastStepAt: now, ...(excerpt === '' ? {} : { task: excerpt }), ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) }, now, undefined, subagentCount(next, event.sessionId)));
     }
     case 'PreToolUse': {
       const summary = summarizeTool(event.toolName, event.toolInput);
       const kind = isUpkeep(event.toolName, event.toolInput) ? undefined : toolKind(event.toolName);
       const mark = (target: Agent, from: HerdState): Agent => (kind === undefined ? target : work(target, now, kind, subagentCount(from, event.sessionId)));
-      if (event.agentId === undefined) return put(state, mark(track(step(agent, summary, now), event.toolName, event.toolInput, event.toolUseId, now), state));
+      if (event.agentId === undefined) return put(state, mark(track(step(clearStamp(agent), summary, now), event.toolName, event.toolInput, event.toolUseId, now), state));
       const id = subagentId(event.sessionId, event.agentId);
       const sub = state.agents[id] ?? newAgent(id, 'subagent', event.sessionId, event.agentType ?? 'agent', agent, now);
       const withSub = put(state, { ...step(sub, summary, now), ...(event.agentType === undefined ? {} : { agentType: event.agentType }) });
@@ -388,10 +400,13 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       const tasks = agent.tasks ?? { done: 0, total: 0 };
       return put(state, { ...agent, tasks: { done: tasks.done + 1, total: Math.max(tasks.total, tasks.done + 1) } });
     }
-    case 'Stop':
+    case 'Stop': {
+      // The main session's `Stop` stamps the session, so a verdict on its last message can find this turn end.
+      const stamped: Agent = event.agentId === undefined ? { ...agent, stoppedAt: now } : agent;
       // An open ask also defers the end: the user still has a card to answer.
-      if (hasRunningWork(state, event.sessionId) || agent.ask !== undefined) return { ...state, turnEnded: { ...state.turnEnded, [event.sessionId]: true } };
-      return end(state, agent, now);
+      if (hasRunningWork(state, event.sessionId) || agent.ask !== undefined) return { ...put(state, stamped), turnEnded: { ...state.turnEnded, [event.sessionId]: true } };
+      return end(state, stamped, now);
+    }
     case 'StopFailure':
       return end(state, agent, now, event.error ?? 'failed');
   }
@@ -611,6 +626,34 @@ export function applyTaskSummary(state: HerdState, sessionId: string, text: stri
   const entry = state.history.find((h) => h.id === sessionId);
   if (entry === undefined || entry.kind !== 'session') return state;
   return { ...state, history: state.history.map((h) => (h === entry ? { ...h, task } : h)) };
+}
+
+/** The longest chat question shown. */
+const TURN_QUESTION_MAX = 140;
+/** The question shown when the verdict gives no text. */
+const TURN_QUESTION_FALLBACK = 'Claude is waiting for you';
+
+/**
+ * Applies a "waiting" verdict on the last message of the turn that ended at `stoppedAt` (spec Part 1, step 5).
+ * The question is its first non-empty line, cut to 140 characters. An ended session comes back to `agents`,
+ * already counted. A session whose end is deferred gets the question, not counted yet. Any other case is a late
+ * verdict: the same state comes back.
+ */
+export function applyTurnQuestion(state: HerdState, sessionId: string, question: string, stoppedAt: number): HerdState {
+  const line = question.split('\n').map((l) => l.trim()).find((l) => l !== '') ?? '';
+  const text = line === '' ? TURN_QUESTION_FALLBACK : cutAtWord(line, TURN_QUESTION_MAX);
+  const running = state.agents[sessionId];
+  if (running !== undefined) {
+    if (running.kind !== 'session' || running.stoppedAt !== stoppedAt || state.turnEnded[sessionId] !== true || running.ask !== undefined || running.turnQuestion !== undefined) return state;
+    return put(state, { ...running, question: text, waitingSince: stoppedAt, turnQuestion: { text, endedAt: stoppedAt, counted: false } });
+  }
+  const entry = state.history.find((h) => h.id === sessionId);
+  if (entry === undefined || entry.kind !== 'session' || entry.stoppedAt !== stoppedAt || entry.failReason !== undefined || entry.closedAt !== undefined) return state;
+  // The turn is already in today's counts: it comes back as it ended, only without its end time.
+  const { endedAt, ...rest } = entry;
+  const back: Agent = { ...rest, question: text, waitingSince: stoppedAt, turnQuestion: { text, endedAt: endedAt ?? stoppedAt, counted: true } };
+  const next: HerdState = { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: 'hook' } };
+  return put(next, back);
 }
 
 /** Sets the commit count of a running session. Any other session leaves the state as it was. */
