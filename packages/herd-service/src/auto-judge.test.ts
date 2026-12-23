@@ -100,6 +100,12 @@ describe('AUTO_SYSTEM_PROMPT', () => {
     expect(AUTO_SYSTEM_PROMPT).not.toContain('line 1 is WAITING or DONE');
     expect(AUTO_SYSTEM_PROMPT).toContain('line 1 is MATCH <id>, WAITING or DONE');
   });
+
+  test('decides in two steps, with MATCH in place of WAITING', () => {
+    expect(AUTO_SYSTEM_PROMPT).toContain('Decide in two steps');
+    expect(AUTO_SYSTEM_PROMPT).toContain('in place of WAITING');
+    expect(AUTO_SYSTEM_PROMPT).toContain('If you are unsure');
+  });
 });
 
 describe('claudeAutoJudge', () => {
