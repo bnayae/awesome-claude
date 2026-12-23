@@ -468,6 +468,24 @@ for (const surface of ['desktop', 'vscode'] as const) {
     await ui.unmount()
   })
 
+  test(`${surface}: a subagent's strip row ends with Monitor ↗, which opens its session's page`, async ($, on) => {
+    const runs: (readonly string[])[] = []
+    on('process.run', (_, e) => {
+      if (e.argv[0] === 'uname') return { value: { ...OKRUN, stdout: 'Darwin\n' } }
+      runs.push(e.argv)
+      return { value: OKRUN }
+    })
+    const sub = agent('Fix-a', { kind: 'subagent', sessionId: 'Fix', name: 'Explore', question: 'Go on?', waitingSince: Date.now() })
+    on('state.get', stateFrom({ connection: { status: 'ok' }, snapshot: snapshot([agent('Fix'), sub], 0, { Fix: page('Fix') }) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const line = needsYouLine({ name: 'Explore', repo: { name: 'api' }, question: 'Go on?' })
+    const texts = (await ui.findAll({ type: 'Text' })).map((t) => t.text)
+    expect(texts.slice(texts.indexOf(line), texts.indexOf(line) + 2)).toEqual([line, ROW_WORDS.monitor])
+    await ui.press({ key: 'strip-monitor:Fix-a' })
+    expect(runs).toEqual([browserCommand('darwin', page('Fix'))])
+    await ui.unmount()
+  })
+
   test(`${surface}: no text in the whole pane holds a monitor address`, async ($, on) => {
     const monitorUrl = 'https://claude.ai/artifact/example'
     const sub = agent('Ask-a', { kind: 'subagent', sessionId: 'Ask', name: 'Explore' })

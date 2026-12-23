@@ -180,7 +180,8 @@ function appCard(p: AppPane, r: ModRibbon, session: Agent | undefined, levels: A
 
 /**
  * The needs-you strip, as the sidebar's (`stripRow`): per waiting session its state icon, `ROW_WORDS.needsYou`, the
- * line `name · repo: question`, and the Monitor button when the session has a local page. The sidebar's Allow, Deny
+ * line `name · repo: question`, and the Monitor button when its session has a local page (a subagent's
+ * row opens its session's page). The sidebar's Allow, Deny
  * and Open chat are left out: the pane never acts on another session. The line wraps to `SUMMARY_LINES` lines: the
  * pane has no tooltip for the rest of a long question. The page's address holds its token: it is only opened, never drawn.
  */
@@ -191,7 +192,8 @@ export function appStrip(p: AppPane, rows: readonly ModRibbon[]): RenderElement 
     <Box flexDirection="column" borderStyle="round" borderColor={palette.review} paddingX={1} marginTop={1}>
       {rows.map((r) => {
         const a = r.agent
-        const page = a.kind === 'session' ? pageUrlOf(p.snapshot, a.sessionId) : null
+        // A subagent's `sessionId` is its session's: its row opens that session's page, as the sidebar's does.
+        const page = pageUrlOf(p.snapshot, a.sessionId)
         return (
           <Box key={`strip:${a.id}`} flexDirection="row" gap={1} alignItems="center">
             {stateIcon(p, r)}
