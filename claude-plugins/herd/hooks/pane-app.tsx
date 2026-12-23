@@ -2,7 +2,7 @@
 // terminal whose table has `Svg`), drawn as the VS Code sidebar's ribbon: the state icon and the mini chart
 // as drawings from the model, the summary, and for a session with tasks the sub line and the state bar.
 // An open row shows the sidebar's card under it: chips, the full chart, the KPI grid, the task list
-// (pane-app-tasks.tsx), the task page link, the Monitor button and the subagent rows. Every colour, glyph and word comes from the model
+// (pane-app-tasks.tsx), the Monitor button, the task page link and the subagent rows. Every colour, glyph and word comes from the model
 // (lib/herd-view.js). Over the rows, the needs-you strip (`appStrip`). The pane never acts on another session: the
 // name only opens and closes the row, and Monitor only opens the session's page in the browser. pane.tsx picks this
 // row; nothing here runs at load.
