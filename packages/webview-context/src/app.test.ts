@@ -434,7 +434,14 @@ describe('catalog view', () => {
     await show(dataMsg({ units: [caveman] }));
     await click(`.row[data-id="${caveman.id}"] .tgl`);
     expect(qa('.detail [data-where="detail"]').map((b) => b.textContent.replace(/\s+/g, ' ').trim())).toEqual(['User ✓ ▾', 'Project ▾', 'Local ▾']);
-    expect(qa('.detail .sline .file').map((x) => x.textContent)).toEqual(['~/.claude/settings.json', '.claude/settings.json', '.claude/settings.local.json']);
+    expect(qa('.detail .sline')).toHaveLength(1);
+    expect(qa('.detail .sline > .seg')).toHaveLength(3);
+    expect(q('.detail .file')).toBeNull();
+    expect(el('.detail [data-scope="user"]').title).toBe('User: on. Applies everywhere. File: ~/.claude/settings.json. Click to change.');
+    expect(el('.detail [data-scope="project"]').title).toBe('Project: not set. Applies for this repository, for everyone. File: .claude/settings.json. Click to change.');
+    expect(el('.detail [data-scope="local"]').title).toBe('Local: not set. Applies for this repository, just for you. File: .claude/settings.local.json. Click to change.');
+    expect(el('.detail [data-scope="user"]').getAttribute('aria-label')).toBe(el('.detail [data-scope="user"]').title);
+    expect(el('.row .st [data-scope="user"]').title).toBe('User: on. Applies everywhere. Click to change.');
     await click('.detail [data-scope="local"]');
     expect(qa('.row .st .smenu')).toHaveLength(0);
     expect(itemLabels()).toEqual(['On', 'Off', 'Not set']);
@@ -442,11 +449,11 @@ describe('catalog view', () => {
     expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'local', target: 'on', repo: '/r/api' });
   });
 
-  test('a user file from the host shows in the User line, the User item tooltips, the Add choice and the Undo confirm', async () => {
+  test('a user file from the host shows in the User button tooltip, the User item tooltips, the Add choice and the Undo confirm', async () => {
     const userFile = '/x/cfg/settings.json';
     await show(dataMsg({ units: [caveman], userFile }));
     await click(`.row[data-id="${caveman.id}"] .tgl`);
-    expect(qa('.detail .sline .file').map((x) => x.textContent)).toEqual([userFile, '.claude/settings.json', '.claude/settings.local.json']);
+    expect(el('.detail [data-scope="user"]').title).toBe(`User: on. Applies everywhere. File: ${userFile}. Click to change.`);
     await click('.detail [data-scope="user"]');
     expect(tipOf('off')).toBe(`Turns caveman off everywhere. Writes ${userFile}.`);
     expect(tipOf('unset')).toContain(`Removes the entry from ${userFile}.`);
@@ -663,8 +670,8 @@ describe('catalog view', () => {
     await click('.row[data-id="plugin:caveman@mk"] .l1');
     expect(lastUi()?.ui.expanded).toBe('plugin:caveman@mk');
     expect(text('.detail')).toContain('Short answers');
-    expect(qa('.detail .sline')).toHaveLength(3);
-    expect(text('.detail .sline')).toContain('~/.claude/settings.json');
+    expect(qa('.detail .sline')).toHaveLength(1);
+    expect(qa('.detail .sline button').map((b) => b.textContent.replace(/\s+/g, ' ').trim())).toEqual(['User ✓ ▾', 'Project ▾', 'Local ▾']);
     expect(qa('.detail .parts li').map((li) => li.textContent.replace(/\s+/g, ' ').trim())).toEqual(['skill caveman-review ~60 tok']);
     expect(text('.detail .usage')).toBe('4 calls in 30 days');
     await click('.row[data-id="plugin:caveman@mk"] .l1');
