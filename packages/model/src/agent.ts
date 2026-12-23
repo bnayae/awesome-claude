@@ -1,6 +1,7 @@
 import type { TaskLink } from './agent-link.js';
 import type { Ask } from './ask.js';
 import type { PastGroup, SessionTask } from './task-list.js';
+import type { AutoScope } from './auto-rules.js';
 import type { Timeline } from './timeline.js';
 
 /** A background shell job (`Bash` with `run_in_background: true`) of a session. */
@@ -35,6 +36,15 @@ export interface TurnQuestion {
   readonly endedAt: number;
   /** The turn's end is already in today's counts. */
   readonly counted: boolean;
+}
+
+/** One auto-continue: a rule matched the turn's last message and Herd let the session go on. */
+export interface AutoContinue {
+  readonly at: number;
+  readonly ruleId: string;
+  readonly scope: AutoScope;
+  /** The gate's question as shown: one line, never empty. */
+  readonly question: string;
 }
 
 /** One Claude Code agent: a session or a subagent inside it. Fields follow spec section 7. */
@@ -107,4 +117,8 @@ export interface Agent {
   readonly turnQuestion?: TurnQuestion;
   /** `question` is a dialog question. Sessions only; in memory, never saved. */
   readonly dialogQuestion?: true;
+  /** Auto-continues of the session, oldest first, at most 20. Sessions only; in memory, never saved. */
+  readonly autoContinues?: readonly AutoContinue[];
+  /** Auto-continues since the user's last prompt. Sessions only; in memory, never saved. */
+  readonly autoSincePrompt?: number;
 }

@@ -18,7 +18,13 @@ export type PageServerMessage = {
 };
 
 /** The service checks `answer` with `parseAskAnswer` against its own spec. */
-export type PageClientMessage = { readonly type: 'ask-answer'; readonly askId: string; readonly answer: unknown };
+export type PageClientMessage =
+  | { readonly type: 'ask-answer'; readonly askId: string; readonly answer: unknown }
+  /** Trusts a rule file's current bytes. The service acts only on a file its own scan lists as untrusted for the page's session. */
+  | { readonly type: 'trust-rules'; readonly path: string; readonly hash: string };
+
+/** A SHA-256 hex digest. */
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /** Top-level shape only: agents come from our own service, like `isHerdState`. */
 function isAgent(value: unknown): value is Agent {
@@ -50,6 +56,12 @@ export function parsePageClientMessage(json: unknown): PageClientMessage | null 
     const askId = str(json, 'askId');
     if (askId === undefined || !('answer' in json)) return null;
     return { type, askId, answer: json['answer'] };
+  }
+  if (type === 'trust-rules') {
+    const path = str(json, 'path');
+    const hash = str(json, 'hash');
+    if (path === undefined || path === '' || hash === undefined || !SHA256_HEX.test(hash)) return null;
+    return { type, path, hash };
   }
   return null;
 }

@@ -9,6 +9,12 @@ export type AutoAction = 'approve';
 /** Longest `when` or `note` text. */
 export const RULE_TEXT_MAX = 300;
 
+/** Most auto-continues per session since the user's last prompt. */
+export const AUTO_LOOP_CAP = 5;
+
+/** Most auto-continues a session keeps. */
+export const AUTO_CONTINUES_MAX = 20;
+
 export interface AutoRule {
   readonly id: string;
   readonly when: string;

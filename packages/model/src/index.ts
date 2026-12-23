@@ -1,8 +1,8 @@
-export type { Agent, AgentCall, ShellJob, TurnQuestion } from './agent.js';
+export type { Agent, AgentCall, AutoContinue, ShellJob, TurnQuestion } from './agent.js';
 export { DEFAULT_STATE_SETTINGS, deriveState, sessionEnd, sessionWaits, type AgentState, type StateSettings } from './state.js';
 export { isDialogTool, LAST_MESSAGE_MAX, parseHookEvent, summarizeTool, taskChange, type HookEvent, type HookEventName, type ToolInput } from './hook-event.js';
 export { bool, isRecord, num, str, type JsonRecord } from './guards.js';
-export { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, capJobLabel, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type Place, type PlaceResolver, type PolledAgent, type Rebuilt, type RebuiltSubagent } from './herd.js';
+export { applyAgentsPoll, applyAskClose, applyAskOpen, applyAutoContinue, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, capJobLabel, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type Place, type PlaceResolver, type PolledAgent, type Rebuilt, type RebuiltSubagent } from './herd.js';
 export { activityAt, ageTone, avatarFor, buildView, formatElapsed, headLineNow, nowText, ORDERS, WINDOWS, type Avatar, type ArchivedEntry, type Counts, type GroupModel, type Grouping, type Order, type RibbonModel, type ViewModel, type ViewOptions } from './view.js';
 export { badgeMarkdown, badgeStats, dayKey, parseDays, parseDayStats, streak, type BadgeStats, type DayKey, type DayStats, type StreakMode } from './stats.js';
 export { PROMPT_MAX, promptExcerpt, SUMMARY_MAX } from './prompt-excerpt.js';
@@ -22,4 +22,4 @@ export { estimateCost } from './price.js';
 export { isUpkeep, TOOL_KINDS, toolKind, type ToolKind } from './activity.js';
 export { CHROME_NOT_FOUND, chromeInfo, parseChromeInfo, parseOpenPageResult, type ChromeInfo, type ChromeProfile, type OpenPageResult } from './chrome-profile.js';
 export { AGENT_KIND_BADGE, AGENTS_HEADING, AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, AGENT_STATE_TONE, BAND_WORDS, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, DONE_WORD, EXIT_WORD, FINISHED_AGENTS_WORDS, FINISHED_STATES, formatAgo, formatClock, formatSince, formatSpan, GLYPH, GUESSED_WORD, INK, NO_TASK_HEADING, NO_TASK_LINE_WORD, NOTE_MARK, ON_TONE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, PALETTE, PICTURE_AGENT_STATE, STATE_ICON, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TERMINAL_CHART, TIME_FIXTURES, TONES, WAIT_LABEL, type BarMinutes, type Palette, type TimeFixture, type Tone } from './design-tokens.js';
-export { AUTO_SCOPES, mergeAutoRules, parseAutoRuleFile, RULE_TEXT_MAX, type AutoAction, type AutoRule, type AutoRuleFile, type AutoScope, type ScopedRule } from './auto-rules.js';
+export { AUTO_CONTINUES_MAX, AUTO_LOOP_CAP, AUTO_SCOPES, mergeAutoRules, parseAutoRuleFile, RULE_TEXT_MAX, type AutoAction, type AutoRule, type AutoRuleFile, type AutoScope, type ScopedRule } from './auto-rules.js';

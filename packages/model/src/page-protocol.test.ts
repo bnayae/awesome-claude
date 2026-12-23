@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import type { Agent } from './agent.js';
 import { parseChromeInfo, parseOpenPageResult } from './chrome-profile.js';
 import { parsePageClientMessage, parsePageServerMessage } from './page-protocol.js';
@@ -90,4 +90,16 @@ test('open-page-result parses ok, message and session id', () => {
   expect(parseOpenPageResult({ type: 'open-page-result', sessionId: 's1', ok: false, message: 'choose a profile' })).toEqual({ type: 'open-page-result', sessionId: 's1', ok: false, message: 'choose a profile' });
   expect(parseOpenPageResult({ type: 'open-page-result', sessionId: 's1' })).toBeNull();
   expect(parseOpenPageResult({ type: 'page', sessionId: 's1', ok: true })).toBeNull();
+});
+
+describe('trust-rules page message', () => {
+  const hash = 'a'.repeat(64);
+  test('a path and a 64 hex hash parse', () => {
+    expect(parsePageClientMessage({ type: 'trust-rules', path: '/r/.claude/herd-auto.json', hash })).toEqual({ type: 'trust-rules', path: '/r/.claude/herd-auto.json', hash });
+  });
+  test('a bad path or hash is refused', () => {
+    for (const bad of [{ path: '', hash }, { path: 5, hash }, { path: '/x', hash: 'A'.repeat(64) }, { path: '/x', hash: 'a'.repeat(63) }, { path: '/x' }]) {
+      expect(parsePageClientMessage({ type: 'trust-rules', ...bad })).toBeNull();
+    }
+  });
 });
