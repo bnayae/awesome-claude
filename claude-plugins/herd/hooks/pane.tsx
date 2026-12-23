@@ -1,5 +1,5 @@
 // The Herd pane inside Claude (spec 6.9), drawn like the agent tab in VS Code: the header with the
-// Sessions/Agents and By repo/Flat switches and the order, the needs-you strip, ribbons grouped by
+// AGENTS label, the By repo/Flat switch and the order button, the needs-you strip, ribbons grouped by
 // repository with letter badges, and the badge footer. The frame (header, headings, footer) is drawn
 // with the elements every surface has (Box, Text, Button). The strip and the agent rows have two looks:
 // the terminal's text here, and on app surfaces (any surface but the terminal whose table has `Svg`:
