@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { parseHookEvent, summarizeTool } from './hook-event.js';
+import { isDialogTool, parseHookEvent, summarizeTool } from './hook-event.js';
 
 const fixture = (name: string): unknown => {
   const raw: unknown = JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
@@ -18,6 +18,45 @@ describe('parseHookEvent', () => {
   });
   test('returns null for an unknown event', () => {
     expect(parseHookEvent({ ...base, hook_event_name: 'Nope' })).toBeNull();
+  });
+  const stop = (message: string) => {
+    const event = parseHookEvent({ ...base, hook_event_name: 'Stop', last_assistant_message: message });
+    if (event?.event !== 'Stop') throw new Error('expected Stop');
+    return event.lastAssistantMessage;
+  };
+  const ask = (tool_name: string, tool_input: object) => parseHookEvent({ ...base, hook_event_name: 'PermissionRequest', tool_name, tool_input });
+
+  test('Stop keeps the end of last_assistant_message, at most 4000 characters', () => {
+    const kept = stop(`${'x'.repeat(5000)}Approve the spec?`);
+    expect(kept).toHaveLength(4000);
+    expect(kept?.endsWith('Approve the spec?')).toBe(true);
+  });
+  test('a cut inside a surrogate pair starts the tail at a whole character', () => {
+    expect(stop(`😀${'x'.repeat(3999)}`)).toBe('x'.repeat(3999));
+  });
+  test('Stop without last_assistant_message has no lastAssistantMessage', () => {
+    expect(parseHookEvent({ ...base, hook_event_name: 'Stop' })).toEqual({ event: 'Stop', sessionId: 's1', cwd: '/r/api', transcriptPath: '/t.jsonl' });
+  });
+  test('a PermissionRequest of AskUserQuestion gives the first question', () => {
+    expect(ask('AskUserQuestion', { questions: [{ question: 'Approve the spec?', header: 'Spec' }] })).toMatchObject({ event: 'PermissionRequest', toolName: 'AskUserQuestion', dialogQuestion: 'Approve the spec?' });
+    expect(ask('AskUserQuestion', { questions: [{ question: 'Approve the spec?' }, { question: 'Which name?' }] })).toMatchObject({ dialogQuestion: 'Approve the spec? (+1 more)' });
+  });
+  test('a PermissionRequest of ExitPlanMode asks to approve the plan', () => {
+    expect(ask('ExitPlanMode', { plan: 'do it' })).toMatchObject({ dialogQuestion: 'Approve the plan?' });
+  });
+  test.each([
+    ['Bash', { command: 'ls' }],
+    ['AskUserQuestion', { questions: [] }],
+    ['AskUserQuestion', { questions: 'x' }],
+    ['AskUserQuestion', { questions: [{ question: '  ' }] }],
+  ])('%s with %j has no dialogQuestion', (tool, input) => {
+    expect(ask(tool, input)).not.toHaveProperty('dialogQuestion');
+  });
+  test('a PreToolUse of AskUserQuestion has no dialogQuestion', () => {
+    expect(parseHookEvent({ ...base, hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Q?' }] } })).not.toHaveProperty('dialogQuestion');
+  });
+  test('isDialogTool', () => {
+    expect(['AskUserQuestion', 'ExitPlanMode', 'Bash'].map(isDialogTool)).toEqual([true, true, false]);
   });
   test('SessionStart', () => {
     expect(parseHookEvent({ ...base, hook_event_name: 'SessionStart', source: 'resume', session_title: 'Fix login' })).toEqual({
