@@ -1,0 +1,399 @@
+# Herd Pane on App Surfaces: Sidebar Look Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** On Claude Desktop and in the VS Code chat panel, the `/herd` pane shows each agent as the VS Code sidebar does: state icon with ring, chart, sub line, state bar, and an expanded card with KPIs and the task list. Read-only.
+
+**Architecture:** The pane keeps one frame (header, group headings, footer). The needs-you strip, the ribbon and the expanded card get a second version for app surfaces in a new file, `pane-app.tsx`. Drawings and card rules are pure functions in `packages/model`, so the sidebar and the pane use the same numbers and words.
+
+**Tech Stack:** TypeScript (strict), Claude Code mod API (`claude-code`, `claude-code/testing`), vitest, esbuild, pnpm workspace.
+
+**Spec:** `docs/superpowers/specs/2026-12-23-herd-desktop-pane-parity-design.md`
+
+## Global Constraints
+
+- App surfaces are `desktop`, `vscode` and any other surface whose element table has `Svg`. The `terminal` surface keeps today's tree.
+- Every terminal case in `claude-plugins/herd/hooks/pane.test.tsx` keeps its body and its assertions, word for word.
+- On app surfaces the pane never draws a monitor address as text. The address carries the `t=` token.
+- The pane never acts on another session: no stop, no answer, no permission.
+- No colour, glyph or label is written in the pane. Each comes from `packages/model` (`PALETTE`, `AGENT_STATE_GLYPH`, `TASK_STATE_GLYPH`, `GLYPH`, `CHART`, the word constants).
+- The pane uses `PALETTE.dark`, as today. If the builder finds a light or dark signal on the surface, it may use it (spec, "Left to the builder").
+- A `Button` holds only strings and `Text`.
+- An `Svg` source is at most 131072 characters and needs an `alt` text.
+- Strict TypeScript: no `any`, no casts.
+- The mod imports model code only through `claude-plugins/herd/hooks/lib/herd-view.js`. `pnpm build` regenerates it and `claude-plugins/herd/bin/herd-service.cjs`. Both are committed with the task that changes them.
+- Gates: `pnpm check` and `pnpm check:mod` pass at the end of every task that touches code.
+- Commits go to the feature branch only. Nothing is pushed without the owner's word.
+
+## Before Task 1
+
+State on 2026-12-23, by the owner's choice ("start now, branch from `fix/herd-desktop`"):
+
+- The work is on branch `feat/herd-pane-parity`, in the worktree `.claude/worktrees/feat-herd-pane-parity`. It was cut from `fix/herd-desktop`, which holds the detection fix. The fix is not on `main` yet.
+- `main` (`9906d00`) is merged into the branch. It holds the other session's change to `packages/model`: it adds `AGENTS_HEADING` and renames nothing this plan uses.
+- When the fix lands on `main`, merge `main` into this branch again before the last task.
+
+## Known from the spike (2026-12-23, surface-free part)
+
+- After `if (e.surface === 'terminal') return …`, `$.ui.resolve(e)` gives `Box`, `Text`, `Button`, `Svg`, `Link`, `Progress` with no cast. `claude plugin validate` reports no type error.
+- The test kit keeps `Svg` and `Link` as nodes: `ui.find({ type: 'Svg' })` returns `{ type, props: { source, alt, width, height } }`, and `ui.find({ type: 'Link' })` returns `props: { href, label }`.
+- The test kit expands `Progress` into `Box`es and `Text`: `ui.find({ type: 'Progress' })` is `undefined`. Test a `Progress` by its label and value text.
+
+## Review Focus
+
+1. A session with no tasks: no ring, no sub line, no state bar, no task list. Its card still shows the chart and the KPI grid. (Tasks 1, 5, 6)
+2. A session with no activity yet: `activityChartSvg` returns `null` and the pane draws no `Svg` for the chart. (Tasks 2, 5)
+3. One task of several hundred in a state: its part of the state bar is still at least 1 percent, and the parts sum to 100. (Task 3)
+4. A `ui` value stored by an older mod has no `doneOpen`: every done fold reads as closed, and the pane draws. (Task 7)
+5. A surface the mod does not know, without `Svg` in its table: the pane draws today's ribbon. (Task 5)
+
+---
+
+### Task 0: Spike on the real surfaces
+
+**Files:**
+- Create (throwaway, outside the repo): a mod with one pane, written with the `plugin-authoring` skill.
+
+**Interfaces:**
+- Produces: two facts, written into this plan under "Known from the spike": `GLYPH_IN_SVG` (`true` or `false`) and whether `openInBrowser` opens a page from Claude Desktop.
+
+- [ ] **Step 1: Draw the test pane.** It shows, side by side, a 20 px ring with the glyph inside as SVG `<text>`, for each of `✻ ? ⏸ ✓ ✕`, and one with `✋` on its top-right corner. Under them: a 24-bar chart as one `Svg`, and a button that runs what `openInBrowser` in `claude-plugins/herd/hooks/browser.ts` runs for a page (`open <address>` on macOS), with `https://claude.ai`.
+- [ ] **Step 2: The owner opens it in Claude Desktop and in the VS Code chat panel**, and says whether each glyph is sharp, centred and in its colour, and whether the button opened the page.
+- [ ] **Step 3: Record the result here.** Glyphs fine on both surfaces: `GLYPH_IN_SVG = true`. Otherwise `false`: the icon drawing holds only the ring, and the pane draws the glyph as `Text` after it. If the button did not open the page from Claude Desktop, stop: the opener gets its own fix first, outside this plan.
+- [ ] **Step 4: Delete the throwaway mod.**
+
+### Task 1: The state icon drawing
+
+**Files:**
+- Modify: `packages/model/src/design-tokens.ts` (add `RING`)
+- Create: `packages/model/src/pane-drawings.ts`
+- Modify: `packages/model/src/index.ts` (export the new names)
+- Modify: `packages/webview-agent-view/src/app.ts` (`icon()` reads `RING`, no literal 8, 20 or 50.3)
+- Test: `packages/model/src/pane-drawings.test.ts`
+
+**Interfaces:**
+- Produces:
+
+```ts
+// design-tokens.ts
+export const RING = { box: 20, radius: 8, stroke: 2, length: 50.3 } as const;
+// added to INK: the ring's track, the fallback of the sidebar's --line colour
+ringTrack: '#333333',
+
+// pane-drawings.ts
+export interface Drawing { readonly source: string; readonly alt: string; readonly width: number; readonly height: number }
+export function stateIconSvg(
+  state: AgentState,
+  tasks: { readonly done: number; readonly total: number } | undefined,
+  palette: Palette,
+  glyphInside: boolean,
+): Drawing;
+```
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+test('a running session with tasks has a ring for the share done', () => {
+  const d = stateIconSvg('running', { done: 3, total: 10 }, PALETTE.dark, true);
+  expect(d.width).toBe(RING.box);
+  expect(d.source).toContain(`stroke-dasharray="${(0.3 * RING.length).toFixed(1)} ${String(RING.length)}"`);
+  expect(d.source).toContain(PALETTE.dark[AGENT_STATE_TONE.running]);
+  expect(d.source).toContain(AGENT_STATE_GLYPH.running);
+  expect(d.alt).toBe('Running, 3 of 10 tasks done');
+});
+test.each(['needs-you', 'idle', 'shipped', 'failed'] as const)('%s has no ring', (state) => {
+  expect(stateIconSvg(state, { done: 3, total: 10 }, PALETTE.dark, true).source).not.toContain('stroke-dasharray');
+});
+test('no tasks: no ring', () => {
+  expect(stateIconSvg('running', undefined, PALETTE.dark, true).source).not.toContain('stroke-dasharray');
+  expect(stateIconSvg('running', { done: 0, total: 0 }, PALETTE.dark, true).source).not.toContain('stroke-dasharray');
+});
+test('needs-you carries the wait mark', () => {
+  expect(stateIconSvg('needs-you', undefined, PALETTE.dark, true).source).toContain(GLYPH.waitMark);
+});
+test('glyphInside false: the drawing holds no text', () => {
+  expect(stateIconSvg('running', { done: 3, total: 10 }, PALETTE.dark, false).source).not.toContain('<text');
+});
+test('the alt text of a state with a hint is "Label: hint"', () => {
+  expect(stateIconSvg('idle', undefined, PALETTE.dark, true).alt).toBe(`${AGENT_STATE_LABEL.idle}: ${AGENT_STATE_HINT.idle}`);
+});
+```
+
+- [ ] **Step 2: Run them.** `pnpm exec vitest run packages/model/src/pane-drawings.test.ts`. Expected: FAIL, `stateIconSvg` is not exported.
+- [ ] **Step 3: Implement.** The ring shows for `running`, `near` and `quiet` with `total > 0`, as `icon()` in `app.ts` does. The track uses `INK.ringTrack`, the fill the state's tone from `palette`. The alt text is the label, then `: hint` when the state has one, then `, d of t tasks done` when the ring shows.
+- [ ] **Step 4: Make the sidebar read `RING`.** `pnpm exec vitest run packages/webview-agent-view` stays green.
+- [ ] **Step 5: Run the gates and commit.** `git commit -m "feat(model): state icon drawing for the Herd pane"`
+
+### Task 2: The activity chart drawing
+
+**Files:**
+- Modify: `packages/model/src/design-tokens.ts` (`CHART.miniPx`, `CHART.fullPx`, `CHART.dotPx`: the heights and the dot size the sidebar's CSS uses for `.achart.mini`, `.achart.full` and `.ad`; move the numbers out of the CSS and feed the CSS from `chartCssVars()`)
+- Modify: `packages/model/src/pane-drawings.ts`
+- Test: `packages/model/src/pane-drawings.test.ts`
+
+**Interfaces:**
+- Consumes: `Drawing` (Task 1); `ActivityLevels`, `BarMarks`, `CHART`, `chartLabel`, `formatClock`, `CHART_TEXT` (model).
+- Produces:
+
+```ts
+export function activityChartSvg(
+  chart: ActivityLevels | undefined,
+  variant: 'mini' | 'full',
+  marks: readonly BarMarks[] | undefined,
+  nowMs: number,
+  palette: Palette,
+): Drawing | null;
+```
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+const chart = (bars: number[]): ActivityLevels => ({ bars, barMinutes: 2, fromMs: 0 });
+test('no chart or no bars: null', () => {
+  expect(activityChartSvg(undefined, 'mini', undefined, 0, PALETTE.dark)).toBeNull();
+  expect(activityChartSvg(chart([]), 'mini', undefined, 0, PALETTE.dark)).toBeNull();
+});
+test('mini keeps the newest CHART.taskBars bars; full keeps all', () => {
+  const bars = Array.from({ length: 40 }, () => 1);
+  const width = (n: number): number => n * CHART.barPx + (n - 1) * CHART.gapPx;
+  expect(activityChartSvg(chart(bars), 'mini', undefined, 0, PALETTE.dark)?.width).toBe(width(CHART.taskBars));
+  expect(activityChartSvg(chart(bars), 'full', undefined, 0, PALETTE.dark)?.width).toBe(width(40));
+});
+test('an idle bar is CHART.idlePx tall; a worked bar is at least CHART.minBarPx', () => {
+  const d = activityChartSvg(chart([0, 0.01]), 'mini', undefined, 0, PALETTE.dark);
+  expect(d?.source).toContain(`height="${String(CHART.idlePx)}"`);
+  expect(d?.source).toContain(`height="${String(CHART.minBarPx)}"`);
+});
+test('a waiting bar carries the review tone; a bar with subagents carries dots, three at most', () => {
+  const marks: BarMarks[] = [{ waiting: true, agents: 0 }, { waiting: false, agents: 5 }];
+  const d = activityChartSvg(chart([1, 1]), 'mini', marks, 0, PALETTE.dark);
+  expect(d?.source).toContain(PALETTE.dark.review);
+  expect(d?.source.match(/<circle/g)?.length).toBe(3);
+});
+test('the alt text is the sidebar chart label', () => {
+  const c = chart([1, 1]);
+  expect(activityChartSvg(c, 'full', undefined, 600_000, PALETTE.dark)?.alt).toBe(chartLabel(formatClock(0, 600_000), CHART_TEXT.open, 2));
+});
+test('a full session chart stays under the Svg limit', () => {
+  const bars = Array.from({ length: CHART.sessionBars }, () => 1);
+  const marks = bars.map(() => ({ waiting: true, agents: 9 }));
+  expect(activityChartSvg(chart(bars), 'full', marks, 0, PALETTE.dark)?.source.length).toBeLessThan(131072);
+});
+```
+
+- [ ] **Step 2: Run them.** Expected: FAIL, `activityChartSvg` is not exported.
+- [ ] **Step 3: Implement.** One `<rect>` for each bar, from the bottom. A worked bar has the `run` tone. An idle bar has the colour the sidebar's `.achart .b.idle` rule gives it; if that is a literal in the CSS, move it into `INK` first. With `marks` given, the drawing always keeps the dot band above the bars, as the sidebar's `.achart.dots` does, so the bars keep one scale.
+- [ ] **Step 4: Run the gates and commit.** `git commit -m "feat(model): activity chart drawing for the Herd pane"`
+
+### Task 3: Card rules move into the model
+
+**Files:**
+- Create: `packages/model/src/card-rules.ts`
+- Modify: `packages/model/src/index.ts`
+- Modify: `packages/webview-agent-view/src/card.ts` (`kpiGrid`, `stateBar`, `taskList`, `agentRow` call the rules; their own copies go)
+- Test: `packages/model/src/card-rules.test.ts`
+
+**Interfaces:**
+- Produces:
+
+```ts
+export const OPEN_ROWS = 20;
+export function kpiCells(kpis: SessionSummary['kpis'], nowMs: number): readonly (readonly [label: string, value: string])[];
+export function stateBarParts(counts: Readonly<Record<TaskState, number>>, total: number): readonly { readonly state: TaskState; readonly count: number; readonly percent: number }[];
+export interface TaskRowModel { readonly task: SessionTask; readonly title: string; readonly time: string; readonly waiting: boolean; readonly agents: readonly PictureAgent[] }
+export interface TaskListModel {
+  readonly milestone: { readonly name: string; readonly done: number; readonly total: number } | undefined;
+  readonly open: readonly TaskRowModel[];   // at most OPEN_ROWS
+  readonly more: number;                    // open tasks past OPEN_ROWS
+  readonly lone: number;                    // agents working with no task
+  readonly done: readonly TaskRowModel[];
+}
+export function taskListModel(s: SessionSummary, nowMs: number, sessionWaiting: boolean): TaskListModel;
+export function agentSpan(a: PictureAgent, nowMs: number): string;
+```
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+const ZERO_COUNTS: Record<TaskState, number> = { done: 0, review: 0, fixing: 0, running: 0, blocked: 0, failed: 0, pending: 0, skipped: 0 };
+test('kpiCells: four cells, a dash for a missing value', () => {
+  expect(kpiCells({ waitedMs: 180_000, subagents: 0 }, 0)).toEqual([
+    ['Waited on you', formatSpan(180_000)], ['Tokens · cost', '—'], ['Commits', '—'], ['Last done', '—'],
+  ]);
+  expect(kpiCells({ waitedMs: 0, subagents: 0, tokens: 182_400, cost: 1.2, commits: 2, lastDoneAt: 0 }, 240_000)[1]).toEqual(['Tokens · cost', `${formatTokens(182_400)} · ≈ $1.20`]);
+});
+test('stateBarParts: states in TASK_STATE_ORDER, whole percents that sum to 100, each at least 1', () => {
+  const counts = { ...ZERO_COUNTS, done: 299, running: 1 };
+  const parts = stateBarParts(counts, 300);
+  expect(parts.map((p) => p.state)).toEqual(['done', 'running']);
+  expect(parts.every((p) => Number.isInteger(p.percent) && p.percent >= 1)).toBe(true);
+  expect(parts.reduce((sum, p) => sum + p.percent, 0)).toBe(100);
+  expect(stateBarParts(ZERO_COUNTS, 0)).toEqual([]);
+});
+test('taskListModel: open tasks first, the limit, the fold, a done task with a running agent stays open', () => { /* 25 open tasks -> open.length 20, more 5; 3 done -> done.length 3; a done task with a running agent is in open */ });
+test('taskListModel: the time of a pending task is "pending"; of another, "state · span"', () => { /* 'pending' and `running · ${formatSpan(300_000)}` */ });
+test('taskListModel: the milestone only with named milestones', () => { /* undefined without names */ });
+```
+
+- [ ] **Step 2: Run them.** Expected: FAIL, the module does not exist.
+- [ ] **Step 3: Implement** by moving the logic out of `card.ts` (`kpiGrid`, `stateBar`, `taskList`, `taskRow`'s `time`, `agentRow`'s span). `stateBarParts` rounds down, gives each shown state at least 1, and takes the difference from the largest part.
+- [ ] **Step 4: Make `card.ts` call the rules.** The sidebar's own tests stay green with no edit: `pnpm exec vitest run packages/webview-agent-view`.
+- [ ] **Step 5: Run the gates and commit.** `git commit -m "refactor(model): card rules shared by the sidebar and the pane"`
+
+### Task 4: The mod can import the new names
+
+**Files:**
+- Modify: `packages/model/src/mod-entry.ts`
+- Modify: `claude-plugins/herd/hooks/lib/herd-view.d.ts`
+- Regenerate: `claude-plugins/herd/hooks/lib/herd-view.js`, `claude-plugins/herd/bin/herd-service.cjs`
+- Test: `claude-plugins/herd-tests/src/herd-view-types.test.ts` (existing; it fails when the two differ)
+
+**Interfaces:**
+- Produces, importable from `./lib/herd-view.js`: `stateIconSvg`, `activityChartSvg`, `sessionMarks`, `kpiCells`, `stateBarParts`, `taskListModel`, `agentSpan`, `OPEN_ROWS`, `AGENT_KIND_BADGE`, `GUESSED_WORD`, `DONE_WORD`, `NO_TASK_LINE_WORD`, `PICTURE_AGENT_STATE`, `AGENT_STATE_LABEL`, `barSizeText`, `formatClock`, `CHART_TEXT`, and the types `Drawing`, `TaskListModel`, `TaskRowModel`, `PictureAgent`.
+
+- [ ] **Step 1: Add the names to `mod-entry.ts`, run `pnpm build`.** Expected: `herd-view-types.test.ts` now FAILS, naming each export the `.d.ts` lacks.
+- [ ] **Step 2: Declare them in `herd-view.d.ts`.** Expected: the test passes.
+- [ ] **Step 3: Run the gates and commit** the entry, the `.d.ts` and both generated files. `git commit -m "build(herd): the mod can import the drawings and the card rules"`
+
+### Task 5: The app ribbon: head line and the lines under it
+
+**Files:**
+- Create: `claude-plugins/herd/hooks/pane-app.tsx`
+- Modify: `claude-plugins/herd/hooks/pane.tsx` (pick the ribbon by surface; export what `pane-app.tsx` needs; new header comment)
+- Modify: `claude-plugins/herd/hooks/pane.test.tsx` (split the surface loop)
+- Test: `claude-plugins/herd/hooks/pane-app.test.tsx`
+
+**Interfaces:**
+- Consumes: Task 4's names; `GLYPH_IN_SVG` from Task 0.
+- Produces:
+
+```ts
+// pane-app.tsx
+export type AppTable = Pick<ElementTable<'desktop'>, 'Box' | 'Text' | 'Button' | 'Svg' | 'Link' | 'Progress'>
+export interface AppPane {
+  readonly $: EngineInterface
+  readonly table: AppTable
+  readonly ui: HerdModUi
+  readonly snapshot: string
+  readonly agents: readonly Agent[]
+  readonly now: number
+  readonly setUi: (change: (u: HerdModUi) => HerdModUi) => Promise<void>
+}
+export function appRibbon(p: AppPane, r: ModRibbon): RenderElement
+```
+
+```ts
+// pane.tsx
+/** The new ribbon is for a surface that is not the terminal and whose table has `Svg`. */
+export function usesAppRibbon(surface: string, table: object): boolean
+```
+
+A `/* … */` after a test name in Tasks 5 to 8 lists that test's assertions. Fixtures follow the ones in `pane.test.tsx`.
+
+- [ ] **Step 1: Split the loop in `pane.test.tsx`.** For each test in the loop at line 60 that fixes the head line, the chart or the detail text, keep the test for `['terminal']` with its body unchanged. The cases for `desktop` and `vscode` of those tests are deleted here and replaced by Step 2. Tests that fix the header, the group headings, the footer and the not-connected lines keep all three surfaces. Run `pnpm check:mod`: green.
+- [ ] **Step 2: Write the failing tests** in `pane-app.test.tsx`, each for `desktop` and `vscode`, with the fixtures `agent`, `snapshot` and `stateFrom` copied from `pane.test.tsx`:
+
+```tsx
+test(`${surface}: the head line has the state icon and the mini chart as drawings`, /* two Svg: alt 'Running, 1 of 2 tasks done' with width 20; alt starts with the chart label */)
+test(`${surface}: what the agent does now is not in the code font, and is not cut by the chart`, /* the Text 'Edit: a.ts' has no mono prop */)
+test(`${surface}: a session that waits shows the "needs you" pill`, /* Text 'needs you' in PALETTE.dark.review */)
+test(`${surface}: a session with tasks shows "api · main · 50% done" and the state bar with 1/2`, /* Text; two Boxes with width '50%' and backgroundColor PALETTE.dark[TASK_STATE_TONE.done] and [TASK_STATE_TONE.running]; Text '1/2' */)
+test(`${surface}: a session with no tasks has no ring, no sub line and no state bar`, /* icon source has no stroke-dasharray; no Text matching /% done/ */)
+test(`${surface}: a session with no activity draws no chart`, /* exactly one Svg: the icon */)
+test(`${surface}: the summary shows under the head line, two lines at most`, /* Text with the task text, no manual wrapping: one Text, wrap 'wrap' */)
+test('usesAppRibbon: not the terminal, and only with Svg in the table', () => {
+  expect(usesAppRibbon('desktop', { Box: 1, Svg: 1 })).toBe(true)
+  expect(usesAppRibbon('terminal', { Box: 1, Svg: 1 })).toBe(false)
+  expect(usesAppRibbon('kiosk', { Box: 1, Text: 1 })).toBe(false)
+})
+```
+
+- [ ] **Step 3: Run them.** `pnpm check:mod`. Expected: the new tests FAIL (no `Svg` in the tree).
+- [ ] **Step 4: Implement `appRibbon`** (head line: icon `Svg`, avatar, name `Button` that toggles `expanded`, now text with `flexShrink`, pill, mini chart `Svg` with `flexShrink={0}` built from `sessionActivity` and `sessionMarks`, elapsed; then summary, sub line, state bar) and the pick in `pane.tsx`. The state bar is a row of `Box`es from `stateBarParts`, widths `${percent}%`.
+- [ ] **Step 5: Run the gates and commit.** `git commit -m "feat(herd): the pane's agent row looks like the sidebar on app surfaces"`
+
+### Task 6: The expanded card
+
+**Files:**
+- Modify: `claude-plugins/herd/hooks/pane-app.tsx`
+- Test: `claude-plugins/herd/hooks/pane-app.test.tsx`
+
+**Interfaces:**
+- Consumes: `AppPane`, `appRibbon` (Task 5); `openInBrowser($, url)` from `./browser`; `pageUrlOf(snapshot, sessionId)` from `./monitor-band`.
+- Produces: `appRibbon` draws the card when `p.ui.expanded` holds the agent's id. Button keys: `monitor:<agent id>`.
+
+- [ ] **Step 1: Write the failing tests** (each for `desktop` and `vscode`):
+
+```tsx
+test(`${surface}: the open card shows the chips`, /* Texts '⑂ main', '⚠ 2', '◔ 182,400' */)
+test(`${surface}: the open card shows the full chart with its start, bar size and end`, /* a third Svg; Texts formatClock(start), barSizeText(n), 'now' */)
+test(`${surface}: the open card shows the four KPI cells`, /* Texts 'Waited on you', 'Tokens · cost', 'Commits', 'Last done' and their values from kpiCells */)
+test(`${surface}: Monitor ↗ opens the session's page and draws no address`, /* ui.press({ key: 'monitor:Docs' }) -> process.run argv ends with page('Docs'); no Text matches /t=|localhost/ */)
+test(`${surface}: the task page is a link to claude.ai`, /* Link props { href: monitorUrl, label: 'Task page on claude.ai ↗' }; none without monitorUrl */)
+test(`${surface}: subagent rows show their icon and avatar`, /* one Svg for each subagent row */)
+test(`${surface}: an open card with nothing says "Nothing reported yet."`)
+test(`${surface}: a session with no tasks still shows the chart and the KPI cells, and no task list`)
+```
+
+- [ ] **Step 2: Run them.** Expected: FAIL.
+- [ ] **Step 3: Implement.** The KPI grid is two rows of two cells from `kpiCells`. The Monitor button shows only when `pageUrlOf` gives a page.
+- [ ] **Step 4: Run the gates and commit.** `git commit -m "feat(herd): the pane's expanded card on app surfaces"`
+
+### Task 7: The task list
+
+**Files:**
+- Modify: `claude-plugins/herd/types/index.d.ts` (`HerdModUi.doneOpen?: readonly string[]`, optional, so the stored shape `ui-1` stays)
+- Modify: `claude-plugins/herd/hooks/pane-app.tsx`
+- Test: `claude-plugins/herd/hooks/pane-app.test.tsx`
+
+**Interfaces:**
+- Consumes: `taskListModel`, `agentSpan`, word constants (Task 4).
+- Produces: button key `done:<session id>` toggles the session's id in `ui.doneOpen`.
+
+- [ ] **Step 1: Write the failing tests** (each for `desktop` and `vscode`):
+
+```tsx
+test(`${surface}: a task row shows its state glyph in its tone, its title and "running · 5m"`)
+test(`${surface}: a waiting task carries the wait mark`)
+test(`${surface}: an agent under its task shows the kind badge, its label, "guessed" and its span`)
+test(`${surface}: more than 20 open tasks end with "+ N more"`)
+test(`${surface}: agents with no task show "N working with no task"`)
+test(`${surface}: the milestone header shows only with named milestones`)
+test(`${surface}: done tasks fold into "✓ 2 done tasks"; a press shows them and "Hide done tasks"`, /* ui.press({ key: 'done:S' }) */)
+test(`${surface}: a stored ui with no doneOpen draws the fold closed`, /* stateFrom({ ui: { order: 'needs', expanded: ['S'] } }) */)
+```
+
+- [ ] **Step 2: Run them.** Expected: FAIL.
+- [ ] **Step 3: Implement** from `taskListModel`. No drill-down and no chart on a task row.
+- [ ] **Step 4: Run the gates and commit.** `git commit -m "feat(herd): the task list in the pane's card on app surfaces"`
+
+### Task 8: The needs-you strip, and no address anywhere
+
+**Files:**
+- Modify: `claude-plugins/herd/hooks/pane-app.tsx`, `claude-plugins/herd/hooks/pane.tsx`
+- Test: `claude-plugins/herd/hooks/pane-app.test.tsx`
+
+**Interfaces:**
+- Produces: `export function appStrip(p: AppPane, rows: readonly ModRibbon[]): RenderElement`. Button keys: `strip-monitor:<agent id>`.
+
+- [ ] **Step 1: Write the failing tests** (each for `desktop` and `vscode`):
+
+```tsx
+test(`${surface}: a strip row reads "needs you", then "name · repo: question", and ends with Monitor ↗`)
+test(`${surface}: the strip's Monitor ↗ opens that session's page`)
+test(`${surface}: no text in the whole pane holds a monitor address`, /* every agent expanded; no Text matches /t=|https?:\/\/(localhost|127\.)/; every Link href starts with 'https://' */)
+```
+
+- [ ] **Step 2: Run them.** Expected: FAIL.
+- [ ] **Step 3: Implement `appStrip`** and use it in `pane.tsx` for app surfaces. The terminal strip stays.
+- [ ] **Step 4: Run the gates and commit.** `git commit -m "feat(herd): the needs-you strip on app surfaces opens the monitor"`
+
+### Task 9: Docs and the final check
+
+**Files:**
+- Modify: `CHANGELOG.md` (`## Unreleased`, `New:`), `claude-plugins/herd/README.md` (what the pane shows on Claude Desktop and in the VS Code chat panel), the header comment of `claude-plugins/herd/hooks/pane.tsx`
+
+- [ ] **Step 1: Write the changelog entry and the README lines.** The changelog says: `Breaking: none.` The pane's stored `ui` value gains an optional `doneOpen`.
+- [ ] **Step 2: Run `pnpm check` and `pnpm check:mod`.** Expected: both exit 0, and `git status` shows no generated file left changed.
+- [ ] **Step 3: The owner opens the pane in Claude Desktop and in the VS Code chat panel** and compares it with the sidebar.
+- [ ] **Step 4: Commit.** `git commit -m "docs(herd): the pane on app surfaces"`
