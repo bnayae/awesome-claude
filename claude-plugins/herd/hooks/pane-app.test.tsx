@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { browserCommand } from './browser'
 import {
-  activityChartSvg, AGENT_KIND_BADGE, AGENT_STATE_GLYPH, agentSpan, barSizeText, doneFoldLine, formatClock, GLYPH, GUESSED_WORD, kpiCells, milestoneCount, modView, moreTasksLine,
+  activityChartSvg, AGENT_KIND_BADGE, AGENT_STATE_GLYPH, agentSpan, barSizeText, CHIP_GLYPH, doneFoldLine, formatClock, GLYPH, GUESSED_WORD, kpiCells, milestoneCount, modView, moreTasksLine,
   needsYouLine, noTaskLine, parseAgent, PALETTE, ROW_WORDS, sessionActivity, sessionMarks, sessionSummary, stateIconSvg, TASK_STATE_GLYPH, TASK_STATE_TONE,
 } from './lib/herd-view.js'
 import { usesAppRibbon } from './pane'
@@ -97,6 +97,16 @@ for (const surface of ['desktop', 'vscode'] as const) {
     const now = await ui.find({ type: 'Text', text: 'Edit: a.ts' })
     expect(now).toBeTruthy()
     expect(now?.props.mono).toBeUndefined()
+    // The kit lists the tree parent first, so the node before a lone child is its box. The chart's box never
+    // shrinks; the "now" text's box takes the room left and may shrink to nothing, so the text is cut, not the chart.
+    const nodes = await ui.findAll({})
+    const at = nodes.findIndex((n) => n.type === 'Text' && n.text === 'Edit: a.ts')
+    expect(nodes[at - 1]?.type).toBe('Box')
+    expect(nodes[at - 1]?.props).toMatchObject({ flexGrow: 1, flexShrink: 1, minWidth: 0 })
+    const chartAt = nodes.flatMap((n, i) => (n.type === 'Svg' ? [i] : []))[1] ?? -1
+    expect(chartAt).toBeGreaterThan(at)
+    expect(nodes[chartAt - 1]?.type).toBe('Box')
+    expect(nodes[chartAt - 1]?.props).toMatchObject({ flexShrink: 0 })
     await ui.unmount()
   })
 
@@ -194,7 +204,8 @@ for (const surface of ['desktop', 'vscode'] as const) {
   test(`${surface}: the open card shows the chips`, async ($, on) => {
     on('state.get', stateFrom({ ui: opened('Work'), connection: { status: 'ok' }, snapshot: snapshot([agent('Work', { errors: 2, tokens: 182_400 })]) }))
     const ui = await $.ui.mount({ ...PANE, surface })
-    for (const chip of ['⑂ main', '⚠ 2', '◔ 182,400']) expect(await ui.find({ type: 'Text', text: chip })).toBeTruthy()
+    // The number's form is the machine's locale, as the model writes it.
+    for (const chip of ['⑂ main', '⚠ 2', `${CHIP_GLYPH.tokens} ${(182_400).toLocaleString()}`]) expect(await ui.find({ type: 'Text', text: chip })).toBeTruthy()
     await ui.unmount()
   })
 
@@ -289,6 +300,30 @@ for (const surface of ['desktop', 'vscode'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     const links = await ui.findAll({ type: 'Link' })
     expect(links.map((l) => l.props)).toEqual([{ href: monitorUrl, label: ROW_WORDS.taskPage }])
+    await ui.unmount()
+  })
+
+  test(`${surface}: the card's links row draws Monitor ↗ first, then the task page link`, async ($, on) => {
+    on('state.get', stateFrom({ ui: opened('Docs'), connection: { status: 'ok' }, snapshot: snapshot([agent('Docs', { monitorUrl: 'https://claude.ai/artifact/example' })], 0, { Docs: page('Docs') }) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const nodes = await ui.findAll({})
+    const monitor = nodes.findIndex((n) => n.type === 'Button' && n.key === 'monitor:Docs')
+    const link = nodes.findIndex((n) => n.type === 'Link')
+    expect(monitor).toBeGreaterThan(-1)
+    expect(link).toBeGreaterThan(monitor)
+    await ui.unmount()
+  })
+
+  test(`${surface}: a subagent row's name sits in a box that may shrink, so a long name leaves room for the step and the time`, async ($, on) => {
+    const long = 'A subagent with a very long name that does not fit'
+    on('state.get', stateFrom({ ui: opened('Fix'), connection: { status: 'ok' }, snapshot: snapshot([agent('Fix'), agent('Fix-a', { kind: 'subagent', sessionId: 'Fix', name: long })]) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const nodes = await ui.findAll({})
+    const at = nodes.findIndex((n) => n.type === 'Text' && n.text === long)
+    expect(at).toBeGreaterThan(0)
+    expect(nodes[at]?.props.wrap).toBe('truncate-end')
+    expect(nodes[at - 1]?.type).toBe('Box')
+    expect(nodes[at - 1]?.props).toMatchObject({ flexShrink: 1, minWidth: 0 })
     await ui.unmount()
   })
 
@@ -486,6 +521,23 @@ for (const surface of ['desktop', 'vscode'] as const) {
     await ui.unmount()
   })
 
+  for (const [where, key, ui] of [['card', 'monitor:Ask', opened('Ask')], ['strip', 'strip-monitor:Ask', opened()]] as const) {
+    test(`${surface}: a failed open from the ${where}'s Monitor ↗ toasts the reason without the address`, async ($, on) => {
+      const href = page('Ask')
+      const toasts: string[] = []
+      on('process.run', (_, e) => ({ value: e.argv[0] === 'uname' ? { ...OKRUN, stdout: 'Darwin\n' } : { ...OKRUN, exitCode: 1, stderr: `LSOpenURLsWithRole() failed for ${href}\n` } }))
+      on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
+      on('state.get', stateFrom({ ui, connection: { status: 'ok' }, snapshot: snapshot([agent('Ask', { question: 'Go on?', waitingSince: Date.now() })], 0, { Ask: href }) }))
+      const mounted = await $.ui.mount({ ...PANE, surface })
+      await mounted.press({ key })
+      expect(toasts).toHaveLength(1)
+      const text = toasts[0] ?? ''
+      expect(text.startsWith('Could not open the browser')).toBe(true)
+      for (const part of ['localhost:4821', 'f'.repeat(16)]) expect(text.includes(part)).toBe(false)
+      await mounted.unmount()
+    })
+  }
+
   test(`${surface}: no text in the whole pane holds a monitor address`, async ($, on) => {
     const monitorUrl = 'https://claude.ai/artifact/example'
     const sub = agent('Ask-a', { kind: 'subagent', sessionId: 'Ask', name: 'Explore' })
@@ -501,7 +553,8 @@ for (const surface of ['desktop', 'vscode'] as const) {
       snapshot: snapshot(all, 0, { Ask: page('Ask'), Local: page('Local') }),
     }))
     const ui = await $.ui.mount({ ...PANE, surface })
-    const address = /t=|https?:\/\/(localhost|127\.)/
+    // The spec's pattern: no drawn text holds `t=` or `http://`.
+    const address = /t=|http:\/\//
     // The pane is drawn whole: the strip, the open cards and their Monitor ↗ buttons, the task page link.
     expect(await ui.find({ type: 'Button', key: 'strip-monitor:Ask' })).toBeTruthy()
     expect(await ui.find({ type: 'Button', key: 'monitor:Local' })).toBeTruthy()
@@ -509,9 +562,46 @@ for (const surface of ['desktop', 'vscode'] as const) {
     expect(elements.filter((el) => el.type === 'Text' && address.test(el.text)).map((el) => el.text)).toEqual([])
     // No address goes into a key or a drawing's alt text either.
     expect(elements.flatMap((el) => [el.key ?? '', typeof el.props['alt'] === 'string' ? el.props['alt'] : '']).filter((s) => address.test(s))).toEqual([])
+    // A drawing's source is markup: its SVG namespace holds `http://` and its `height=` holds `t=`, so the source is
+    // read for the local pages' host and token instead.
+    const svgs = await ui.findAll({ type: 'Svg' })
+    expect(svgs.length).toBeGreaterThan(0)
+    for (const svg of svgs) {
+      const source = typeof svg.props['source'] === 'string' ? svg.props['source'] : ''
+      const alt = typeof svg.props['alt'] === 'string' ? svg.props['alt'] : ''
+      expect(address.test(alt)).toBe(false)
+      for (const part of ['localhost', '127.0.0.1', 'f'.repeat(16)]) expect(source.includes(part)).toBe(false)
+    }
     const links = (await ui.findAll({ type: 'Link' })).map((l) => (typeof l.props['href'] === 'string' ? l.props['href'] : ''))
     expect(links).toEqual([monitorUrl])
     for (const href of links) expect(href.startsWith('https://')).toBe(true)
     await ui.unmount()
   })
 }
+
+test('terminal: a snapshot that gives the app surfaces drawings, a link and Monitor ↗ draws none of them in the terminal', async ($, on) => {
+  const all = [
+    busy('Ask', { ...twoTasks, question: 'Go on?', waitingSince: Date.now() }),
+    busy('Local', twoTasks),
+    agent('Task', { monitorUrl: 'https://claude.ai/artifact/example' }),
+  ]
+  const snap = snapshot(all, 0, { Ask: page('Ask'), Local: page('Local') })
+  const ids = all.map((a) => a.id)
+  on('state.get', stateFrom({ ui: opened(...ids), connection: { status: 'ok' }, snapshot: snap }))
+  // The same snapshot on an app surface draws all three.
+  const app = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await app.findAll({ type: 'Svg' })).length).toBeGreaterThan(0)
+  expect(await app.findAll({ type: 'Link' })).toHaveLength(1)
+  expect(await app.find({ type: 'Button', key: 'monitor:Local' })).toBeTruthy()
+  expect(await app.find({ type: 'Button', key: 'strip-monitor:Ask' })).toBeTruthy()
+  await app.unmount()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.findAll({ type: 'Svg' })).toEqual([])
+  expect(await ui.findAll({ type: 'Link' })).toEqual([])
+  const monitors = (await ui.findAll({ type: 'Button' })).flatMap((b) => {
+    const key = b.key ?? ''
+    return key.startsWith('monitor:') || key.startsWith('strip-monitor:') ? [key] : []
+  })
+  expect(monitors).toEqual([])
+  await ui.unmount()
+})

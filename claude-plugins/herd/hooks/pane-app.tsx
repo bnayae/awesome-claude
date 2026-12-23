@@ -124,8 +124,8 @@ function cardBody(p: AppPane, a: ModRibbon['agent'], session: Agent | undefined,
 }
 
 /**
- * The open row's card, in the sidebar's order: the chips, the session's card body, the claude.ai task page link (only
- * an address `isMonitorUrl` takes) with the Monitor button (only with a local page), then the subagent rows. With
+ * The open row's card, in the sidebar's order: the chips, the session's card body, the Monitor button (only with a
+ * local page) then the claude.ai task page link (only an address `isMonitorUrl` takes), then the subagent rows. With
  * nothing to show, `ROW_WORDS.nothing` and the links. The local page's address holds its token: it is never drawn,
  * only opened.
  */
@@ -138,12 +138,12 @@ function appCard(p: AppPane, r: ModRibbon, session: Agent | undefined, levels: A
   const taskPage = a.monitorUrl !== undefined && isMonitorUrl(a.monitorUrl) ? a.monitorUrl : null
   const links = taskPage === null && page === null ? null : (
     <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
-      {taskPage !== null && <Link href={taskPage} label={ROW_WORDS.taskPage} />}
       {page !== null && (
         <Button key={`monitor:${a.id}`} onPress={() => p.open(page)}>
           <Text>{ROW_WORDS.monitor}</Text>
         </Button>
       )}
+      {taskPage !== null && <Link href={taskPage} label={ROW_WORDS.taskPage} />}
     </Box>
   )
   if (cardIsEmpty(chips, r.subagents.length, summary)) {
@@ -165,7 +165,9 @@ function appCard(p: AppPane, r: ModRibbon, session: Agent | undefined, levels: A
             <Box key={`sub:${sub.agent.id}`} flexDirection="row" gap={1} alignItems="center">
               {stateIcon(p, sub)}
               {badge(Text, sub, sub.agent.repo.name)}
-              <Text wrap="truncate-end">{sub.agent.name}</Text>
+              <Box flexShrink={1} minWidth={0}>
+                <Text wrap="truncate-end">{sub.agent.name}</Text>
+              </Box>
               <Box flexGrow={1} flexShrink={1} minWidth={0}>
                 <Text color={INK.nowStep} wrap="truncate-end">{sub.now}</Text>
               </Box>

@@ -38,7 +38,7 @@ function taskRow(p: AppPane, id: string, row: TaskRowModel): RenderElement {
   )
 }
 
-/** One agent under its task: state icon, kind badge, label, `guessed` after a guessed link (the row is dimmed), span. */
+/** One agent under its task: state icon, kind badge, label (dimmed for a guessed link), `guessed` after a guessed link, span. */
 function agentRow(p: AppPane, id: string, taskId: string, a: PictureAgent): RenderElement {
   const { Box, Text } = p.table
   return (
