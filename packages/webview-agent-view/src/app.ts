@@ -1,4 +1,4 @@
-import { AGENT_STATE_GLYPH, CHIP_GLYPH, needsYouLine, pctDoneText, ROW_WORDS, agentStateTitle, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, GLYPH, headLineNow, isMonitorUrl, RING, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { AGENT_STATE_GLYPH, cardChips, cardIsEmpty, type CardChip, needsYouLine, pctDoneText, ROW_WORDS, agentStateTitle, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, GLYPH, headLineNow, isMonitorUrl, RING, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
@@ -584,29 +584,32 @@ export class AgentView extends LitElement {
    */
   private details(r: RibbonModel, summary: SessionSummary | null, session: SessionChart | undefined): TemplateResult {
     const a = r.agent;
-    const t = a.tasks;
-    const activity = a.activity.slice(-30);
-    const chips = [
-      a.place.name === '' && this.ui.grouping !== 'flat'
-        ? nothing
-        : html`<span class="ch" title=${`${a.place.kind === 'worktree' ? 'Worktree' : 'Branch'} ${a.place.name}`}>${this.ui.grouping === 'flat' ? html`<b>${a.repo.name}</b> ` : nothing}${a.place.kind === 'worktree' ? CHIP_GLYPH.worktree : CHIP_GLYPH.branch} ${a.place.name}</span>`,
-      // A session whose card body shows the state bar needs no second progress look.
-      t === undefined || t.total === 0 || (summary !== null && summary.total > 0)
-        ? nothing
-        : html`<span class="ch" title=${`Tasks: ${String(t.done)} of ${String(t.total)} done`}><span class="pb"><i ${cssom({ width: `${String(Math.round((t.done / t.total) * 100))}%` })}></i></span>${t.done}/${t.total}</span>`,
-      a.errors === 0 ? nothing : html`<span class="ch err" title="Errors">${CHIP_GLYPH.errors} ${a.errors}</span>`,
-      a.tokens === undefined ? nothing : html`<span class="ch" title=${`Tokens${a.model === undefined ? '' : ` · ${a.model}`}`}>${CHIP_GLYPH.tokens} ${a.tokens.toLocaleString()}</span>`,
-      // A session's card body has its own activity chart; the per-second sparkline is for the rest.
-      summary === null && activity.some((v) => v > 0) ? this.spark(activity) : nothing,
-    ].filter((c) => c !== nothing);
+    const shown = cardChips(a, this.ui.grouping, summary);
+    const chips = shown.map((c) => this.cardChip(c));
     const subagents = r.subagents;
-    if (chips.length === 0 && subagents.length === 0 && summary === null) return html`<div class="det"><span class="dim">${ROW_WORDS.nothing}</span>${this.claudePage(a)}</div>`;
+    if (cardIsEmpty(shown, subagents.length, summary)) return html`<div class="det"><span class="dim">${ROW_WORDS.nothing}</span>${this.claudePage(a)}</div>`;
     return html`<div class="det">
       ${chips.length === 0 ? nothing : html`<div class="chips">${chips}</div>`}
       ${summary === null ? nothing : this.cardBody(a, summary, session)}
       ${this.claudePage(a)}
       ${subagents.length === 0 ? nothing : html`<div class="subs">${subagents.map((sub) => html`<div class="subr">${this.icon(sub)}${this.avatar(sub.avatar, this.avatarTitle(sub.agent))}<span class="sn">${sub.agent.name}</span><span class="ss">${sub.now}</span><span class="el">${sub.elapsed}</span></div>`)}</div>`}
     </div>`;
+  }
+
+  /** One chip of the open card (`cardChips`). */
+  private cardChip(c: CardChip): TemplateResult {
+    switch (c.kind) {
+      case 'place':
+        return html`<span class="ch" title=${c.title}>${c.repo === undefined ? nothing : html`<b>${c.repo}</b> `}${c.text}</span>`;
+      case 'tasks':
+        return html`<span class="ch" title=${c.title}><span class="pb"><i ${cssom({ width: `${String(c.percent)}%` })}></i></span>${c.text}</span>`;
+      case 'errors':
+        return html`<span class="ch err" title=${c.title}>${c.text}</span>`;
+      case 'tokens':
+        return html`<span class="ch" title=${c.title}>${c.text}</span>`;
+      case 'spark':
+        return this.spark(c.activity);
+    }
   }
 
   /**

@@ -1063,6 +1063,29 @@ function noTaskLine(lone) {
 function milestoneCount(done, total) {
   return `${String(done)}/${String(total)} ${DONE_WORD}`;
 }
+var SPARK_SECONDS = 30;
+function cardChips(a, grouping, summary) {
+  const chips = [];
+  const flat = grouping === "flat";
+  if (a.place.name !== "" || flat) {
+    const worktree = a.place.kind === "worktree";
+    const text = `${worktree ? CHIP_GLYPH.worktree : CHIP_GLYPH.branch} ${a.place.name}`;
+    const title = `${worktree ? "Worktree" : "Branch"} ${a.place.name}`;
+    chips.push(flat ? { kind: "place", repo: a.repo.name, text, title } : { kind: "place", text, title });
+  }
+  const t = a.tasks;
+  if (t !== void 0 && t.total > 0 && !(summary !== null && summary.total > 0)) {
+    chips.push({ kind: "tasks", done: t.done, total: t.total, percent: Math.round(t.done / t.total * 100), text: `${String(t.done)}/${String(t.total)}`, title: `Tasks: ${String(t.done)} of ${String(t.total)} done` });
+  }
+  if (a.errors !== 0) chips.push({ kind: "errors", text: `${CHIP_GLYPH.errors} ${String(a.errors)}`, title: "Errors" });
+  if (a.tokens !== void 0) chips.push({ kind: "tokens", text: `${CHIP_GLYPH.tokens} ${a.tokens.toLocaleString()}`, title: `Tokens${a.model === void 0 ? "" : ` \xB7 ${a.model}`}` });
+  const activity = a.activity.slice(-SPARK_SECONDS);
+  if (summary === null && activity.some((v) => v > 0)) chips.push({ kind: "spark", activity });
+  return chips;
+}
+function cardIsEmpty(chips, subagents, summary) {
+  return chips.length === 0 && subagents === 0 && summary === null;
+}
 export {
   AGENT_KIND_BADGE,
   AGENT_STATE_GLYPH,
@@ -1090,6 +1113,9 @@ export {
   agentSpan,
   bandTasks,
   barSizeText,
+  cardChips,
+  cardIsEmpty,
+  chartEndText,
   doneFoldLine,
   formatClock,
   headLineNow,

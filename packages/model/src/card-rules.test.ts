@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Agent } from './agent.js';
-import { agentSpan, doneFoldLine, kpiCells, milestoneCount, moreTasksLine, noTaskLine, OPEN_ROWS, stateBarParts, taskListModel } from './card-rules.js';
-import { DONE_WORD, formatSpan, NO_TASK_LINE_WORD, TASK_STATE_GLYPH } from './design-tokens.js';
+import { agentSpan, cardChips, cardIsEmpty, doneFoldLine, kpiCells, milestoneCount, moreTasksLine, noTaskLine, OPEN_ROWS, stateBarParts, taskListModel } from './card-rules.js';
+import { CHIP_GLYPH, DONE_WORD, formatSpan, NO_TASK_LINE_WORD, TASK_STATE_GLYPH } from './design-tokens.js';
 import { formatTokens, sessionSummary, type SessionSummary } from './summary.js';
 import type { SessionTask, TaskState } from './task-list.js';
 
@@ -122,4 +122,45 @@ test('the lines of the list', () => {
   expect(doneFoldLine(4, true)).toBe('Hide done tasks');
   expect(noTaskLine(2)).toBe(`2 ${NO_TASK_LINE_WORD}`);
   expect(milestoneCount(2, 3)).toBe(`2/3 ${DONE_WORD}`);
+});
+
+describe('cardChips', () => {
+  test('the place, then the errors and the tokens, each only when reported', () => {
+    const a = agent({ errors: 2, tokens: 182_400, model: 'opus' });
+    expect(cardChips(a, 'repo', null)).toEqual([
+      { kind: 'place', text: `${CHIP_GLYPH.branch} main`, title: 'Branch main' },
+      { kind: 'errors', text: `${CHIP_GLYPH.errors} 2`, title: 'Errors' },
+      { kind: 'tokens', text: `${CHIP_GLYPH.tokens} ${(182_400).toLocaleString()}`, title: 'Tokens · opus' },
+    ]);
+    expect(cardChips(agent({ tokens: 5 }), 'repo', null).at(-1)).toMatchObject({ kind: 'tokens', title: 'Tokens' });
+  });
+
+  test('a worktree has its own glyph; Flat names the repo; no place and not Flat is no place chip', () => {
+    expect(cardChips(agent({ place: { kind: 'worktree', name: 'wt', path: '/w' } }), 'repo', null)).toEqual([{ kind: 'place', text: `${CHIP_GLYPH.worktree} wt`, title: 'Worktree wt' }]);
+    expect(cardChips(agent(), 'flat', null)).toEqual([{ kind: 'place', repo: 'r', text: `${CHIP_GLYPH.branch} main`, title: 'Branch main' }]);
+    expect(cardChips(agent({ place: { kind: 'branch', name: '', path: '/r' } }), 'repo', null)).toEqual([]);
+  });
+
+  test('a task chip only without a card body that shows the state bar', () => {
+    const tasks = { done: 1, total: 4 };
+    expect(cardChips(agent({ tasks }), 'repo', null)[1]).toEqual({ kind: 'tasks', done: 1, total: 4, percent: 25, text: '1/4', title: 'Tasks: 1 of 4 done' });
+    expect(cardChips(agent({ tasks }), 'repo', summaryOf([task('1', 'done'), task('2', 'running')])).map((c) => c.kind)).toEqual(['place']);
+    expect(cardChips(agent({ tasks: { done: 0, total: 0 } }), 'repo', null).map((c) => c.kind)).toEqual(['place']);
+  });
+
+  test('the last 30 seconds of activity as a spark, only without a card body and with some activity', () => {
+    const activity = [...Array.from({ length: 31 }, () => 0), 3];
+    expect(cardChips(agent({ activity }), 'repo', null).at(-1)).toEqual({ kind: 'spark', activity: activity.slice(-30) });
+    expect(cardChips(agent({ activity }), 'repo', summaryOf([])).map((c) => c.kind)).toEqual(['place']);
+    expect(cardChips(agent({ activity: [0, 0] }), 'repo', null).map((c) => c.kind)).toEqual(['place']);
+  });
+});
+
+describe('cardIsEmpty', () => {
+  test('empty only with no chips, no subagents and no card body', () => {
+    expect(cardIsEmpty([], 0, null)).toBe(true);
+    expect(cardIsEmpty([{ kind: 'errors', text: '', title: '' }], 0, null)).toBe(false);
+    expect(cardIsEmpty([], 1, null)).toBe(false);
+    expect(cardIsEmpty([], 0, summaryOf([]))).toBe(false);
+  });
 });

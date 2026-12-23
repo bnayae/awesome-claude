@@ -12,6 +12,7 @@ import type { ElementTable, EngineInterface, On, PluginOptions } from 'claude-co
 import type { HerdModUi } from '../types'
 import { appRibbon, type AppPane } from './pane-app'
 import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, headLineNow, INK, kpiLine, modView, ON_TONE, ORDERS, PALETTE, parseAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
+import { openInBrowser } from './browser'
 import { bandCells, pageUrlOf, taskCells } from './monitor-band'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
 import { splitAtWidth, textWidth } from './text-width'
@@ -235,12 +236,13 @@ export function registerPane(on: On, options: PluginOptions): void {
     // The snapshot's agents, read once per render: the details and the chart take the session from here.
     const agents = snapshotAgents(snapshot)
 
-    // App surfaces draw the sidebar's ribbon. An open row there shows nothing under it yet: never these
-    // details, whose monitor address carries the page's token.
+    // App surfaces draw the sidebar's ribbon. An open row there shows the sidebar's card (pane-app.tsx), never
+    // these details, whose monitor address carries the page's token: there Monitor opens it, unshown.
     const appTable = usesAppRibbon(e.surface, table) && 'Svg' in table ? table : null
     const app: AppPane | null = appTable === null ? null : {
       table: appTable, ui, snapshot, agents, now,
       setUi: async (change) => { await update($, uiAtom, (u) => change(cur(u))) },
+      open: (url) => openInBrowser($, url),
     }
 
     const details = (r: ModRibbon) => {

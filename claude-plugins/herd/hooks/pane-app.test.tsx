@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { activityChartSvg, parseAgent, PALETTE, ROW_WORDS, sessionActivity, sessionMarks, TASK_STATE_TONE } from './lib/herd-view.js'
+import { browserCommand } from './browser'
+import { activityChartSvg, barSizeText, doneFoldLine, formatClock, kpiCells, modView, noTaskLine, parseAgent, PALETTE, ROW_WORDS, sessionActivity, sessionMarks, sessionSummary, TASK_STATE_TONE } from './lib/herd-view.js'
 import { usesAppRibbon } from './pane'
 
 const PANE = {
@@ -36,6 +37,12 @@ const twoTasks = {
   tasks: { done: 1, total: 2 },
   taskList: [{ id: '1', state: 'done', since: 1, reviewRounds: 0, doneAt: 2 }, { id: '2', state: 'running', since: 1, reviewRounds: 0 }],
 }
+
+/** The ui state with these rows open. */
+const opened = (...ids: string[]) => ({ shape: 'ui-1', value: { order: 'needs', expanded: ids } })
+/** A made-up local page, with a made-up token, as the service lists one. */
+const page = (id: string) => `http://localhost:4821/m/${id}?t=${'f'.repeat(16)}`
+const OKRUN = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
 
 test('usesAppRibbon: not the terminal, and only with Svg in the table', () => {
   expect(usesAppRibbon('desktop', { Box: 1, Svg: 1 })).toBe(true)
@@ -160,6 +167,143 @@ for (const surface of ['desktop', 'vscode'] as const) {
     }))
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ type: 'Text', text: /Monitor: |Task page: |localhost|claude\.ai/ })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: the open card shows the chips`, async ($, on) => {
+    on('state.get', stateFrom({ ui: opened('Work'), connection: { status: 'ok' }, snapshot: snapshot([agent('Work', { errors: 2, tokens: 182_400 })]) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    for (const chip of ['⑂ main', '⚠ 2', '◔ 182,400']) expect(await ui.find({ type: 'Text', text: chip })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: in Flat the place chip names the repo, and tasks without a card body are a progress chip`, async ($, on) => {
+    on('state.get', stateFrom({
+      ui: { shape: 'ui-1', value: { order: 'needs', expanded: ['Work'], grouping: 'flat' } },
+      connection: { status: 'ok' },
+      snapshot: snapshot([agent('Work', { tasks: { done: 1, total: 4 } })]),
+    }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.findAll({ type: 'Text', text: 'api' })).some((t) => t.props.bold === true)).toBe(true)
+    expect(await ui.find({ type: 'Text', text: '⑂ main' })).toBeTruthy()
+    // The surface draws a Progress as Box and Text: its label and its figure.
+    expect(await ui.find({ type: 'Text', text: /Tasks: 1 of 4 done/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /1\/4/ })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: a card with only recent activity says "Nothing reported yet.", not a blank card`, async ($, on) => {
+    on('state.get', stateFrom({ ui: opened('Docs'), connection: { status: 'ok' }, snapshot: snapshot([agent('Docs', { place: { kind: 'branch', name: '', path: '/r/api' }, activity: [0, 3] })]) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: ROW_WORDS.nothing })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: the open card shows the full chart with its start, bar size and end`, async ($, on) => {
+    const fixture = busy('Work')
+    on('state.get', stateFrom({ ui: opened('Work'), connection: { status: 'ok' }, snapshot: snapshot([fixture]) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const now = Date.now()
+    const session = parseAgent(fixture)
+    const chart = session === null ? undefined : sessionActivity(session, now)
+    const full = session === null || chart === undefined ? null : activityChartSvg(chart, 'full', sessionMarks(session, chart, now), now, PALETTE.dark)
+    expect(full).not.toBeNull()
+    const svgs = await ui.findAll({ type: 'Svg' })
+    expect(svgs).toHaveLength(3)
+    expect(svgs[2]?.props.alt).toBe(full?.alt)
+    expect(svgs[2]?.props.width).toBe(full?.width)
+    expect(await ui.find({ type: 'Text', text: formatClock(chart?.fromMs ?? 0, now) })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: barSizeText(chart?.barMinutes ?? 0) })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'now' })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: the open card shows the four KPI cells`, async ($, on) => {
+    const fixture = busy('Work', twoTasks)
+    on('state.get', stateFrom({ ui: opened('Work'), connection: { status: 'ok' }, snapshot: snapshot([fixture]) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const now = Date.now()
+    const session = parseAgent(fixture)
+    const summary = session === null ? null : sessionSummary(session, [], now)
+    const cells = summary === null ? [] : kpiCells(summary.kpis, now)
+    expect(cells.map(([label]) => label)).toEqual(['Waited on you', 'Tokens · cost', 'Commits', 'Last done'])
+    for (const [label, value] of cells) {
+      expect(await ui.find({ type: 'Text', text: label })).toBeTruthy()
+      expect(await ui.find({ type: 'Text', text: value })).toBeTruthy()
+    }
+    await ui.unmount()
+  })
+
+  test(`${surface}: Monitor ↗ opens the session's page and draws no address`, async ($, on) => {
+    const runs: (readonly string[])[] = []
+    on('process.run', (_, e) => {
+      if (e.argv[0] === 'uname') return { value: { ...OKRUN, stdout: 'Darwin\n' } }
+      runs.push(e.argv)
+      return { value: OKRUN }
+    })
+    on('state.get', stateFrom({ ui: opened('Docs'), connection: { status: 'ok' }, snapshot: snapshot([agent('Docs')], 0, { Docs: page('Docs') }) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: ROW_WORDS.monitor })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /t=|localhost/ })).toBeFalsy()
+    expect(await ui.find({ type: 'Link' })).toBeFalsy()
+    await ui.press({ key: 'monitor:Docs' })
+    expect(runs).toEqual([browserCommand('darwin', page('Docs'))])
+    await ui.unmount()
+  })
+
+  test(`${surface}: no Monitor ↗ without a page`, async ($, on) => {
+    on('state.get', stateFrom({ ui: opened('Docs'), connection: { status: 'ok' }, snapshot: snapshot([agent('Docs')]) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: ROW_WORDS.monitor })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: the task page is a link to claude.ai`, async ($, on) => {
+    const monitorUrl = 'https://claude.ai/artifact/example'
+    on('state.get', stateFrom({
+      ui: opened('Docs', 'Plain', 'Odd'),
+      connection: { status: 'ok' },
+      snapshot: snapshot([agent('Docs', { monitorUrl }), agent('Plain'), agent('Odd', { monitorUrl: 'https://example.com/artifact/x' })]),
+    }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const links = await ui.findAll({ type: 'Link' })
+    expect(links.map((l) => l.props)).toEqual([{ href: monitorUrl, label: ROW_WORDS.taskPage }])
+    await ui.unmount()
+  })
+
+  test(`${surface}: subagent rows show their icon and avatar`, async ($, on) => {
+    const text = snapshot([agent('Fix'), agent('Fix-a', { kind: 'subagent', sessionId: 'Fix', agentType: 'Explore' }), agent('Fix-b', { kind: 'subagent', sessionId: 'Fix' })])
+    on('state.get', stateFrom({ ui: opened('Fix'), connection: { status: 'ok' }, snapshot: text }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // The session's icon, then one icon for each subagent row: no chart without activity.
+    const svgs = await ui.findAll({ type: 'Svg' })
+    expect(svgs.map((s) => s.props.width)).toEqual([20, 20, 20])
+    for (const name of ['Fix-a', 'Fix-b']) expect(await ui.find({ type: 'Text', text: name })).toBeTruthy()
+    // Each subagent row carries its avatar, the agent type's emoji, as the model gives it.
+    const view = modView(JSON.parse(text), { order: 'needs', expanded: ['Fix'] }, Date.now())
+    const avatars = 'error' in view ? [] : (view.ribbons[0]?.subagents ?? []).map((sub) => sub.avatar)
+    expect(avatars).toHaveLength(2)
+    for (const avatar of avatars) {
+      expect(avatar.kind).toBe('emoji')
+      if (avatar.kind === 'emoji') expect(await ui.find({ type: 'Text', text: avatar.emoji })).toBeTruthy()
+    }
+    await ui.unmount()
+  })
+
+  test(`${surface}: an open card with nothing says "Nothing reported yet."`, async ($, on) => {
+    on('state.get', stateFrom({ ui: opened('Docs'), connection: { status: 'ok' }, snapshot: snapshot([agent('Docs', { place: { kind: 'branch', name: '', path: '/r/api' } })]) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: ROW_WORDS.nothing })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: a session with no tasks still shows the chart and the KPI cells, and no task list`, async ($, on) => {
+    on('state.get', stateFrom({ ui: opened('Work'), connection: { status: 'ok' }, snapshot: snapshot([busy('Work')]) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.findAll({ type: 'Svg' })).toHaveLength(3)
+    for (const label of ['Waited on you', 'Tokens · cost', 'Commits', 'Last done']) expect(await ui.find({ type: 'Text', text: label })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: ROW_WORDS.nothing })).toBeFalsy()
+    for (const line of [doneFoldLine(0, false), doneFoldLine(0, true), noTaskLine(0)]) expect(await ui.find({ type: 'Text', text: line })).toBeFalsy()
     await ui.unmount()
   })
 }

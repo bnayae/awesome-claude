@@ -2,10 +2,12 @@
  * The rules behind an agent card, shared by the sidebar and the Herd pane: which KPI cells, which tasks show,
  * which fold, what each line says. Pure functions: data in, data and words out. Markup stays with the caller.
  */
-import { DONE_WORD, formatAgo, formatSpan, NO_TASK_LINE_WORD, plural, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER } from './design-tokens.js';
+import type { Agent } from './agent.js';
+import { CHIP_GLYPH, DONE_WORD, formatAgo, formatSpan, NO_TASK_LINE_WORD, plural, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER } from './design-tokens.js';
 import { formatTokens, type SessionSummary } from './summary.js';
 import { isFinished, taskWaits, type SessionTask, type TaskState } from './task-list.js';
 import type { PictureAgent } from './task-picture.js';
+import type { Grouping } from './view.js';
 
 /** Open task rows a card shows before `+ N more`. */
 export const OPEN_ROWS = 20;
@@ -124,4 +126,52 @@ export function noTaskLine(lone: number): string {
 /** `2/3 done`: the count in the milestone header. */
 export function milestoneCount(done: number, total: number): string {
   return `${String(done)}/${String(total)} ${DONE_WORD}`;
+}
+
+/** Seconds of activity a spark chip shows. */
+const SPARK_SECONDS = 30;
+
+/**
+ * One chip of an open agent card. `text` is what the chip reads, `title` what it says on hover. A `place` chip in Flat
+ * names its repo first (`repo`), drawn bold. A `tasks` chip is a progress bar and `text`; a `spark` chip draws its
+ * tool calls per second.
+ */
+export type CardChip =
+  | { readonly kind: 'place'; readonly repo?: string; readonly text: string; readonly title: string }
+  | { readonly kind: 'tasks'; readonly done: number; readonly total: number; readonly percent: number; readonly text: string; readonly title: string }
+  | { readonly kind: 'errors'; readonly text: string; readonly title: string }
+  | { readonly kind: 'tokens'; readonly text: string; readonly title: string }
+  | { readonly kind: 'spark'; readonly activity: readonly number[] };
+
+/** What the chips read of an agent. */
+export type ChipAgent = Pick<Agent, 'repo' | 'place' | 'tasks' | 'errors' | 'tokens' | 'model' | 'activity'>;
+
+/**
+ * The chips of an open card, in order: the place (none when it has no name, except in Flat), the tasks (only when no
+ * card body shows the state bar), the errors, the tokens, and the last 30 s of activity (only without a card body).
+ * Only what the agent reported: no zero chips. `summary`: the session's card body, or null.
+ */
+export function cardChips(a: ChipAgent, grouping: Grouping, summary: SessionSummary | null): readonly CardChip[] {
+  const chips: CardChip[] = [];
+  const flat = grouping === 'flat';
+  if (a.place.name !== '' || flat) {
+    const worktree = a.place.kind === 'worktree';
+    const text = `${worktree ? CHIP_GLYPH.worktree : CHIP_GLYPH.branch} ${a.place.name}`;
+    const title = `${worktree ? 'Worktree' : 'Branch'} ${a.place.name}`;
+    chips.push(flat ? { kind: 'place', repo: a.repo.name, text, title } : { kind: 'place', text, title });
+  }
+  const t = a.tasks;
+  if (t !== undefined && t.total > 0 && !(summary !== null && summary.total > 0)) {
+    chips.push({ kind: 'tasks', done: t.done, total: t.total, percent: Math.round((t.done / t.total) * 100), text: `${String(t.done)}/${String(t.total)}`, title: `Tasks: ${String(t.done)} of ${String(t.total)} done` });
+  }
+  if (a.errors !== 0) chips.push({ kind: 'errors', text: `${CHIP_GLYPH.errors} ${String(a.errors)}`, title: 'Errors' });
+  if (a.tokens !== undefined) chips.push({ kind: 'tokens', text: `${CHIP_GLYPH.tokens} ${a.tokens.toLocaleString()}`, title: `Tokens${a.model === undefined ? '' : ` · ${a.model}`}` });
+  const activity = a.activity.slice(-SPARK_SECONDS);
+  if (summary === null && activity.some((v) => v > 0)) chips.push({ kind: 'spark', activity });
+  return chips;
+}
+
+/** An open card with nothing to show: no chips, no subagents and no card body. It says `ROW_WORDS.nothing`. */
+export function cardIsEmpty(chips: readonly CardChip[], subagents: number, summary: SessionSummary | null): boolean {
+  return chips.length === 0 && subagents === 0 && summary === null;
 }

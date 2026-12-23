@@ -19,7 +19,12 @@ export interface ModAgent {
   readonly tasks?: { readonly done: number; readonly total: number }
   readonly toolCalls: number
   readonly errors: number
+  /** Only when a source gives it. */
+  readonly tokens?: number
+  readonly model?: string
   readonly recentSteps: readonly string[]
+  /** Tool calls per second, last 30 seconds. */
+  readonly activity: readonly number[]
 }
 export interface ModRibbon {
   readonly agent: ModAgent
@@ -186,6 +191,15 @@ export declare function doneFoldLine(done: number, open: boolean): string
 export declare function noTaskLine(lone: number): string
 export declare function milestoneCount(done: number, total: number): string
 export declare function isMonitorUrl(url: string): boolean
+/** One chip of an open agent card: what it reads and what it says on hover. In Flat a place chip names its repo first. */
+export type CardChip =
+  | { readonly kind: 'place'; readonly repo?: string; readonly text: string; readonly title: string }
+  | { readonly kind: 'tasks'; readonly done: number; readonly total: number; readonly percent: number; readonly text: string; readonly title: string }
+  | { readonly kind: 'errors'; readonly text: string; readonly title: string }
+  | { readonly kind: 'tokens'; readonly text: string; readonly title: string }
+  | { readonly kind: 'spark'; readonly activity: readonly number[] }
+export declare function cardChips(a: Pick<ModAgent, 'repo' | 'place' | 'tasks' | 'errors' | 'tokens' | 'model' | 'activity'>, grouping: Grouping, summary: SessionSummary | null): readonly CardChip[]
+export declare function cardIsEmpty(chips: readonly CardChip[], subagents: number, summary: SessionSummary | null): boolean
 // More design tokens: the words of an agent row, the picture's words and the chart's texts.
 export declare const ROW_WORDS: { readonly needsYou: 'needs you'; readonly waiting: 'Claude is waiting for you'; readonly monitor: 'Monitor ↗'; readonly taskPage: 'Task page on claude.ai ↗'; readonly nothing: 'Nothing reported yet.' }
 export declare const CHIP_GLYPH: { readonly worktree: '⎇'; readonly branch: '⑂'; readonly errors: '⚠'; readonly tokens: '◔' }
@@ -200,3 +214,5 @@ export declare const AGENT_STATE_LABEL: Readonly<Record<AgentState, string>>
 export declare const CHART_TEXT: { readonly open: 'now'; readonly range: ' – '; readonly join: ' · '; readonly barSize: '1 bar = {n} min' }
 export declare function barSizeText(barMinutes: number): string
 export declare function formatClock(ms: number, nowMs: number): string
+/** A chart's end: `now` while open, else its clock time. */
+export declare function chartEndText(toMs: number | undefined, nowMs: number): string
