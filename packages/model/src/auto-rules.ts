@@ -1,0 +1,78 @@
+import { bool, isRecord, str } from './guards.js';
+
+/** Where a rule file lives. Narrowest last: a later scope wins over an earlier one. */
+export type AutoScope = 'user' | 'project' | 'local';
+export const AUTO_SCOPES: readonly AutoScope[] = ['user', 'project', 'local'];
+
+export type AutoAction = 'approve';
+
+/** Longest `when` or `note` text. */
+export const RULE_TEXT_MAX = 300;
+
+export interface AutoRule {
+  readonly id: string;
+  readonly when: string;
+  readonly action: AutoAction;
+  readonly enabled: boolean;
+  readonly note?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface AutoRuleFile {
+  readonly version: 1;
+  readonly rules: readonly AutoRule[];
+}
+
+export interface ScopedRule extends AutoRule {
+  readonly scope: AutoScope;
+}
+
+function parseRule(value: unknown): AutoRule | undefined {
+  if (!isRecord(value)) return undefined;
+  const id = str(value, 'id');
+  const when = str(value, 'when');
+  const enabled = bool(value, 'enabled');
+  const createdAt = str(value, 'createdAt');
+  const updatedAt = str(value, 'updatedAt');
+  const note = str(value, 'note');
+  if (id === undefined || id === '' || when === undefined || enabled === undefined) return undefined;
+  if (createdAt === undefined || updatedAt === undefined) return undefined;
+  if (value['action'] !== 'approve') return undefined;
+  if (when.length > RULE_TEXT_MAX) return undefined;
+  if (value['note'] !== undefined && (note === undefined || note.length > RULE_TEXT_MAX)) return undefined;
+  const base: AutoRule = { id, when, action: 'approve', enabled, createdAt, updatedAt };
+  return note === undefined ? base : { ...base, note };
+}
+
+/** An Error when the file as a whole is wrong. A bad single rule is skipped, not fatal. */
+export function parseAutoRuleFile(json: unknown): AutoRuleFile | Error {
+  if (!isRecord(json)) return new Error('rule file is not an object');
+  if (json['version'] !== 1) return new Error('rule file version must be 1');
+  const raw = json['rules'];
+  if (!Array.isArray(raw)) return new Error('rule file has no rules array');
+  const seen = new Set<string>();
+  const rules: AutoRule[] = [];
+  const items: readonly unknown[] = raw;
+  for (const item of items) {
+    const rule = parseRule(item);
+    if (rule === undefined || seen.has(rule.id)) continue;
+    seen.add(rule.id);
+    rules.push(rule);
+  }
+  return { version: 1, rules };
+}
+
+/** Narrower scope wins by id: local over project over user. Disabled rules drop out. */
+export function mergeAutoRules(
+  files: readonly { readonly scope: AutoScope; readonly rules: readonly AutoRule[] }[],
+): readonly ScopedRule[] {
+  const byId = new Map<string, ScopedRule>();
+  for (const scope of AUTO_SCOPES) {
+    for (const file of files) {
+      if (file.scope !== scope) continue;
+      for (const rule of file.rules) byId.set(rule.id, { ...rule, scope });
+    }
+  }
+  return [...byId.values()].filter((rule) => rule.enabled);
+}
