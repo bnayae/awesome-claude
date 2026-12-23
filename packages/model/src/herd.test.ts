@@ -3,9 +3,10 @@ import type { Ask } from './ask.js';
 import { buildView } from './view.js';
 import { deriveState } from './state.js';
 import { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt } from './herd.js';
-import type { ShellJob } from './agent.js';
+import type { Agent, ShellJob } from './agent.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
+import { minuteOf } from './timeline.js';
 
 const resolve: PlaceResolver = (cwd) => ({
   repo: { name: 'api', root: '/r/api' },
@@ -1077,5 +1078,111 @@ describe('chat question', () => {
     expect(long?.length).toBeLessThanOrEqual(140);
     expect(long?.endsWith('…')).toBe(true);
     expect(q('  \n ')).toBe('Claude is waiting for you');
+  });
+
+  describe('how a session leaves the wait', () => {
+    const waiting = applyTurnQuestion(stopped, 's1', 'Approve the spec?', STOP);
+    const waitingDeferred = applyTurnQuestion(deferred, 's1', 'Which option?', DEFERRED_STOP);
+    const LATER = T0 + 60_000;
+    const gone = (a: Agent | undefined): void => {
+      expect(a?.question).toBeUndefined();
+      expect(a?.waitingSince).toBeUndefined();
+      expect(a?.turnQuestion).toBeUndefined();
+    };
+    test('the answer starts a new turn and the wait is not run time', () => {
+      const s = ev({ event: 'UserPromptSubmit', ...b }, waiting, LATER);
+      gone(s.agents['s1']);
+      expect(s.agents['s1']?.turnStartedAt).toBe(LATER);
+      expect(s.agents['s1']?.timeline?.waiting).toEqual([[minuteOf(STOP), minuteOf(LATER)]]);
+      const next = ev({ event: 'Stop', ...b }, s, LATER + 1000);
+      expect(next.today).toMatchObject({ shipped: 2, agentMs: 2000 });
+    });
+    test('the answer on a deferred turn keeps its turn start', () => {
+      const s = ev({ event: 'UserPromptSubmit', ...b }, waitingDeferred, LATER);
+      gone(s.agents['s1']);
+      expect(s.agents['s1']?.turnStartedAt).toBeUndefined();
+    });
+    test('a main-session tool call leaves the wait like a prompt', () => {
+      const s = ev({ event: 'PreToolUse', ...b, toolName: 'Bash', toolInput: { command: 'ls' } }, waiting, LATER);
+      gone(s.agents['s1']);
+      expect(s.agents['s1']).toMatchObject({ turnStartedAt: LATER, currentStep: 'Bash: ls' });
+    });
+    test('a Stop with no prompt sends a counted session back to history, not counted again', () => {
+      const s = ev({ event: 'Stop', ...b }, waiting, LATER);
+      expect(s.agents['s1']).toBeUndefined();
+      expect(s.history[0]).toMatchObject({ id: 's1', endedAt: LATER, stoppedAt: LATER });
+      gone(s.history[0]);
+      expect(s.today.shipped).toBe(1);
+    });
+    test('a Stop with no prompt on a deferred turn keeps the end deferred', () => {
+      const s = ev({ event: 'Stop', ...b }, waitingDeferred, LATER);
+      gone(s.agents['s1']);
+      expect(s.agents['s1']?.stoppedAt).toBe(LATER);
+      expect(s.turnEnded['s1']).toBe(true);
+    });
+    test('StopFailure ends a waiting session as failed', () => {
+      const s = ev({ event: 'StopFailure', ...b, error: 'rate_limit' }, waiting, LATER);
+      expect(s.history[0]).toMatchObject({ id: 's1', failReason: 'rate_limit' });
+      gone(s.history[0]);
+      expect(s.today).toMatchObject({ shipped: 1, failed: 1, agentMs: 1000 });
+    });
+    test('SessionStart and a question Notification leave the chat question as it is', () => {
+      for (const event of [{ event: 'SessionStart', ...b }, { event: 'Notification', ...b, notificationType: 'permission_prompt', message: 'Claude needs your permission' }] as const) {
+        expect(ev(event, waiting, LATER).agents['s1']).toMatchObject({ question: 'Approve the spec?', waitingSince: STOP, turnQuestion: { counted: true } });
+      }
+    });
+    test("a subagent's permission prompt sits over the chat question, and a denial brings it back", () => {
+      const tool = { toolName: 'Bash', toolInput: { command: 'ls' } };
+      const asked = ev({ event: 'PermissionRequest', ...sub, ...tool }, waitingDeferred, LATER);
+      expect(asked.agents['s1']).toMatchObject({ question: 'Allow Bash: ls?', turnQuestion: { text: 'Which option?' } });
+      const denied = ev({ event: 'PermissionDenied', ...sub, ...tool }, asked, LATER + 1000);
+      expect(denied.agents['s1']).toMatchObject({ question: 'Which option?', waitingSince: DEFERRED_STOP });
+    });
+    test('when the last subagent of a deferred turn stops, the turn is counted and the session keeps waiting', () => {
+      const s = ev({ event: 'SubagentStop', ...sub }, waitingDeferred, LATER);
+      expect(s.agents['s1']).toMatchObject({ question: 'Which option?', turnQuestion: { text: 'Which option?', endedAt: LATER, counted: true } });
+      expect(s.turnEnded['s1']).toBeUndefined();
+      expect(s.today.shipped).toBe(2);
+    });
+    test("when the last subagent stops, the chat question shows again over a subagent's permission prompt", () => {
+      const asked = ev({ event: 'PermissionRequest', ...sub, toolName: 'Bash', toolInput: { command: 'ls' } }, waitingDeferred, LATER);
+      const s = ev({ event: 'SubagentStop', ...sub }, asked, LATER + 1000);
+      expect(s.agents['s1']).toMatchObject({ question: 'Which option?', waitingSince: DEFERRED_STOP });
+    });
+    test('when the last shell job of a deferred turn ends, the turn is counted and the session keeps waiting', () => {
+      const bg: HookEvent = { event: 'PreToolUse', ...b, toolName: 'Bash', toolUseId: 'u1', toolInput: { command: 'make verify', description: 'Verify', run_in_background: true } };
+      const jobStopped = run([{ event: 'SessionStart', ...b }, bg, { event: 'Stop', ...b }]);
+      const asked = applyShellJobId(applyTurnQuestion(jobStopped, 's1', 'Which option?', T0 + 2000), 's1', 'u1', 'job1');
+      expect(asked.agents['s1']?.turnQuestion).toMatchObject({ counted: false });
+      const s = applyShellJobEnd(asked, 's1', 'job1', { state: 'done', exitCode: 0 }, LATER);
+      expect(s.agents['s1']).toMatchObject({ question: 'Which option?', turnQuestion: { text: 'Which option?', endedAt: LATER, counted: true } });
+      expect(s.turnEnded['s1']).toBeUndefined();
+      expect(s.today.shipped).toBe(1);
+    });
+    test('an ask that opens on a waiting session wins', () => {
+      const s = applyAskOpen(waiting, 's1', { id: 'k1', spec: { kind: 'text', question: 'Name?' }, openedAt: LATER }, LATER);
+      expect(s?.agents['s1']).toMatchObject({ question: 'Name?', turnStartedAt: LATER });
+      expect(s?.agents['s1']?.turnQuestion).toBeUndefined();
+    });
+    test('SessionEnd sends a waiting session to history as closed, not counted again', () => {
+      const s = ev({ event: 'SessionEnd', ...b }, waiting, LATER);
+      expect(s.agents['s1']).toBeUndefined();
+      expect(s.history[0]).toMatchObject({ id: 's1', endedAt: STOP, closedAt: LATER });
+      gone(s.history[0]);
+      expect(s.today.shipped).toBe(1);
+    });
+    test('pruneStale sends a waiting session whose process is gone to history', () => {
+      const withPid: HerdState = { ...waiting, pids: { s1: 7 } };
+      expect(pruneStale(withPid, T0 + 10 * 60_000, () => true).agents['s1']).toBeDefined();
+      const s = pruneStale(withPid, T0 + 10 * 60_000, () => false);
+      expect(s.agents['s1']).toBeUndefined();
+      expect(s.history[0]).toMatchObject({ id: 's1', endedAt: STOP });
+      expect(s.history[0]?.closedAt).toBeUndefined();
+      gone(s.history[0]);
+    });
+    test('a waiting session with no known process leaves the wait after 60 quiet minutes', () => {
+      expect(pruneStale(waiting, T0 + 59 * 60_000, () => false).agents['s1']).toBeDefined();
+      expect(pruneStale(waiting, T0 + 60 * 60_000, () => false).history[0]).toMatchObject({ id: 's1', endedAt: STOP });
+    });
   });
 });
