@@ -1,7 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
 import { browserCommand } from './browser'
-import { activityChartSvg, barSizeText, doneFoldLine, formatClock, kpiCells, modView, noTaskLine, parseAgent, PALETTE, ROW_WORDS, sessionActivity, sessionMarks, sessionSummary, TASK_STATE_TONE } from './lib/herd-view.js'
+import {
+  activityChartSvg, AGENT_KIND_BADGE, agentSpan, barSizeText, doneFoldLine, formatClock, GLYPH, GUESSED_WORD, kpiCells, milestoneCount, modView, moreTasksLine, noTaskLine,
+  parseAgent, PALETTE, ROW_WORDS, sessionActivity, sessionMarks, sessionSummary, TASK_STATE_GLYPH, TASK_STATE_TONE,
+} from './lib/herd-view.js'
 import { usesAppRibbon } from './pane'
 
 const PANE = {
@@ -42,6 +45,23 @@ const twoTasks = {
 const opened = (...ids: string[]) => ({ shape: 'ui-1', value: { order: 'needs', expanded: ids } })
 /** A made-up local page, with a made-up token, as the service lists one. */
 const page = (id: string) => `http://localhost:4821/m/${id}?t=${'f'.repeat(16)}`
+/** A task row as the service sends it. */
+const task = (id: string, state: string, over: Record<string, unknown> = {}) => ({ id, state, since: Date.now() - 5 * MIN - 1_000, reviewRounds: 0, ...over })
+/** A session with this task list. */
+const withTasks = (id: string, rows: ReturnType<typeof task>[], over: Record<string, unknown> = {}) => agent(id, { taskList: rows, tasks: { done: rows.filter((t) => t.state === 'done').length, total: rows.length }, ...over })
+/** A state store that keeps what the pane writes, so a press draws again with the new ui. */
+function store(values: Record<string, unknown>) {
+  const kept: Record<string, { value: unknown; version: number }> = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, { value: v, version: 1 }]))
+  return {
+    get: (_: unknown, e: { key: string }) => ({ value: kept[e.key] ?? { value: undefined, version: 0 } }),
+    set: (_: unknown, e: { key: string; value: unknown }) => {
+      const version = (kept[e.key]?.version ?? 0) + 1
+      kept[e.key] = { value: e.value, version }
+      return { value: { isSet: true, version } }
+    },
+    value: (key: string) => kept[key]?.value,
+  }
+}
 const OKRUN = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
 
 test('usesAppRibbon: not the terminal, and only with Svg in the table', () => {
@@ -304,6 +324,107 @@ for (const surface of ['desktop', 'vscode'] as const) {
     for (const label of ['Waited on you', 'Tokens · cost', 'Commits', 'Last done']) expect(await ui.find({ type: 'Text', text: label })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: ROW_WORDS.nothing })).toBeFalsy()
     for (const line of [doneFoldLine(0, false), doneFoldLine(0, true), noTaskLine(0)]) expect(await ui.find({ type: 'Text', text: line })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: a task row shows its state glyph in its tone, its title and "running · 5m"`, async ($, on) => {
+    on('state.get', stateFrom({ ui: opened('S'), connection: { status: 'ok' }, snapshot: snapshot([withTasks('S', [task('1', 'running', { subject: 'Write the parser' })])]) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const glyphs = await ui.findAll({ type: 'Text', text: TASK_STATE_GLYPH.running })
+    expect(glyphs.some((t) => t.props.color === PALETTE.dark[TASK_STATE_TONE.running])).toBe(true)
+    expect(await ui.find({ type: 'Text', text: 'Write the parser' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'running · 5m' })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: a waiting task carries the wait mark`, async ($, on) => {
+    const rows = [task('1', 'blocked', { subject: 'Ask' }), task('2', 'pending', { subject: 'Later' })]
+    on('state.get', stateFrom({ ui: opened('S', 'T'), connection: { status: 'ok' }, snapshot: snapshot([withTasks('S', rows, { question: 'Go on?', waitingSince: Date.now() }), withTasks('T', rows)]) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // One on the waiting session's icon, one on its blocked task; the session that does not wait has none.
+    expect(await ui.findAll({ type: 'Text', text: GLYPH.waitMark })).toHaveLength(2)
+    await ui.unmount()
+  })
+
+  test(`${surface}: an agent under its task shows the kind badge, its label, "guessed" and its span`, async ($, on) => {
+    const startedAt = Date.now() - 2 * MIN
+    const sub = agent('S-a', { kind: 'subagent', sessionId: 'S', name: 'Explore', startedAt, description: 'Look around', link: { taskId: '1', by: 'guess' } })
+    on('state.get', stateFrom({ ui: opened('S'), connection: { status: 'ok' }, snapshot: snapshot([withTasks('S', [task('1', 'running', { subject: 'Parse' })]), sub]) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const span = agentSpan({ id: 'S-a', kind: 'agent', label: 'Look around', state: 'running', guessed: true, startedAt }, Date.now())
+    // The agent's row in order, by whole texts: a string `text` would also match a part (the footer's " agents "), and
+    // the card's subagent row shows the same span.
+    const texts = (await ui.findAll({ type: 'Text' })).map((t) => t.text)
+    const at = texts.indexOf('Look around')
+    expect(texts.slice(at - 2, at + 3)).toEqual([TASK_STATE_GLYPH.running, AGENT_KIND_BADGE.agent, 'Look around', GUESSED_WORD, span])
+    expect(await ui.find({ type: 'Text', text: noTaskLine(1) })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: more than 20 open tasks end with "+ N more"`, async ($, on) => {
+    const rows = Array.from({ length: 22 }, (_, i) => task(String(i + 1), 'pending', { subject: `Step ${String(i + 1)}` }))
+    on('state.get', stateFrom({ ui: opened('S'), connection: { status: 'ok' }, snapshot: snapshot([withTasks('S', rows)]) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: moreTasksLine(2) })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'Step 20' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'Step 21' })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: agents with no task show "N working with no task"`, async ($, on) => {
+    const sub = agent('S-a', { kind: 'subagent', sessionId: 'S', name: 'Explore', description: 'Look around' })
+    on('state.get', stateFrom({ ui: opened('S'), connection: { status: 'ok' }, snapshot: snapshot([withTasks('S', [task('1', 'pending')]), sub]) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: noTaskLine(1) })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: the milestone header shows only with named milestones`, async ($, on) => {
+    on('state.get', stateFrom({
+      ui: opened('S', 'T'),
+      connection: { status: 'ok' },
+      snapshot: snapshot([withTasks('S', [task('1', 'done', { subject: 'Parser · Read' }), task('2', 'running', { subject: 'Parser · Write' })]), withTasks('T', [task('1', 'running'), task('2', 'pending')])]),
+    }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // `text` as a string matches a part of the text: the header is the one Text that is the name alone.
+    expect(await ui.findAll({ type: 'Text', text: /^Parser$/ })).toHaveLength(1)
+    expect(await ui.findAll({ type: 'Text', text: milestoneCount(1, 2) })).toHaveLength(1)
+    expect(await ui.find({ type: 'Text', text: milestoneCount(0, 2) })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: done tasks fold into "✓ 2 done tasks"; a press shows them and "Hide done tasks"`, async ($, on) => {
+    const rows = [task('1', 'done', { subject: 'Read' }), task('2', 'done', { subject: 'Write' }), task('3', 'running', { subject: 'Test' })]
+    const kept = store({ ui: opened('S', 'T'), connection: { status: 'ok' }, snapshot: snapshot([withTasks('S', rows), withTasks('T', rows)]) })
+    on('state.get', kept.get)
+    on('state.set', kept.set)
+    const closed = await $.ui.mount({ ...PANE, surface })
+    expect(await closed.findAll({ type: 'Text', text: doneFoldLine(2, false) })).toHaveLength(2)
+    expect(await closed.find({ type: 'Text', text: /^Read$/ })).toBeFalsy()
+    await closed.press({ key: 'done:S' })
+    expect(kept.value('ui')).toMatchObject({ value: { doneOpen: ['S'] } })
+    await closed.unmount()
+    // Drawn again from what the press stored: only S opens its fold, T keeps its own.
+    const shown = await $.ui.mount({ ...PANE, surface })
+    expect(await shown.findAll({ type: 'Text', text: doneFoldLine(2, true) })).toHaveLength(1)
+    expect(await shown.findAll({ type: 'Text', text: doneFoldLine(2, false) })).toHaveLength(1)
+    expect(await shown.findAll({ type: 'Text', text: /^Read$/ })).toHaveLength(1)
+    expect(await shown.findAll({ type: 'Text', text: /^Write$/ })).toHaveLength(1)
+    await shown.press({ key: 'done:S' })
+    expect(kept.value('ui')).toMatchObject({ value: { doneOpen: [] } })
+    await shown.unmount()
+  })
+
+  test(`${surface}: a stored ui with no doneOpen draws the fold closed`, async ($, on) => {
+    on('state.get', stateFrom({
+      // As an older mod stored it: no doneOpen.
+      ui: { shape: 'ui-1', value: { order: 'needs', expanded: ['S'] } },
+      connection: { status: 'ok' },
+      snapshot: snapshot([withTasks('S', [task('1', 'done', { subject: 'Read' }), task('2', 'done', { subject: 'Write' })])]),
+    }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: doneFoldLine(2, false) })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^Read$/ })).toBeFalsy()
     await ui.unmount()
   })
 }

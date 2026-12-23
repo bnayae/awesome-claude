@@ -645,6 +645,51 @@ function parseAgent(value) {
     activity: []
   };
 }
+function parseLink(value) {
+  if (!isRecord(value)) return void 0;
+  const taskId = str(value, "taskId");
+  const by = str(value, "by");
+  return taskId !== void 0 && (by === "tag" || by === "guess") ? { taskId, by } : void 0;
+}
+function jobState(value) {
+  return value === "running" || value === "done" || value === "failed" || value === "stopped" ? value : void 0;
+}
+function parseJob(value) {
+  if (!isRecord(value)) return void 0;
+  const toolUseId = str(value, "toolUseId");
+  const label = str(value, "label");
+  const startedAt = num(value, "startedAt");
+  const state = jobState(str(value, "state"));
+  if (toolUseId === void 0 || label === void 0 || startedAt === void 0 || state === void 0) return void 0;
+  const jobId = str(value, "jobId");
+  const link = parseLink(value["link"]);
+  const endedAt = num(value, "endedAt");
+  const exitCode = num(value, "exitCode");
+  return {
+    toolUseId,
+    label,
+    startedAt,
+    state,
+    ...jobId === void 0 ? {} : { jobId },
+    ...link === void 0 ? {} : { link },
+    ...endedAt === void 0 ? {} : { endedAt },
+    ...exitCode === void 0 ? {} : { exitCode }
+  };
+}
+function parseSnapshotAgent(value) {
+  const agent = parseAgent(value);
+  if (agent === null || !isRecord(value)) return null;
+  const description = str(value, "description");
+  const link = parseLink(value["link"]);
+  const rawJobs = value["shellJobs"];
+  const shellJobs = Array.isArray(rawJobs) ? rawJobs.flatMap((job) => parseJob(job) ?? []) : void 0;
+  return {
+    ...agent,
+    ...description === void 0 ? {} : { description },
+    ...link === void 0 ? {} : { link },
+    ...shellJobs === void 0 ? {} : { shellJobs }
+  };
+}
 
 // ../../packages/model/src/mod-view.ts
 var MIN_PROTOCOL = 3;
@@ -1129,6 +1174,7 @@ export {
   needsYouLine,
   noTaskLine,
   parseAgent,
+  parseSnapshotAgent,
   parseTaskList,
   pctDoneText,
   sessionActivity,

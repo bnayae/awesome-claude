@@ -1,8 +1,8 @@
 // The Herd pane's agent row on app surfaces (Claude Desktop, the VS Code chat panel, any surface but the
 // terminal whose table has `Svg`), drawn as the VS Code sidebar's ribbon: the state icon and the mini chart
 // as drawings from the model, the summary, and for a session with tasks the sub line and the state bar.
-// An open row shows the sidebar's card under it: chips, the full chart, the KPI grid, the task page link,
-// the Monitor button and the subagent rows. Every colour, glyph and word comes from the model
+// An open row shows the sidebar's card under it: chips, the full chart, the KPI grid, the task list
+// (pane-app-tasks.tsx), the task page link, the Monitor button and the subagent rows. Every colour, glyph and word comes from the model
 // (lib/herd-view.js). The pane never acts on another session: the name only opens and closes the row, and
 // Monitor only opens the session's page in the browser. pane.tsx picks this row; nothing here runs at load.
 import type { ElementTable, RenderElement } from 'claude-code'
@@ -15,6 +15,7 @@ import {
   type ActivityLevels, type Agent, type CardChip, type ModRibbon, type SessionSummary,
 } from './lib/herd-view.js'
 import { pageUrlOf } from './monitor-band'
+import { appTaskList } from './pane-app-tasks'
 import { badge, sessionOf, subagentsOf, SUMMARY_LINES, toggle } from './pane'
 
 /** The elements an app ribbon draws with. */
@@ -88,7 +89,7 @@ function chip(p: AppPane, c: CardChip, id: string): RenderElement | null {
   }
 }
 
-/** The session's card body, as the sidebar's: the full chart with its start, bar size and end, then the KPI grid. */
+/** The session's card body, as the sidebar's: the full chart with its start, bar size and end, the KPI grid, then the task list. */
 function cardBody(p: AppPane, a: ModRibbon['agent'], session: Agent | undefined, levels: ActivityLevels | undefined, summary: SessionSummary): RenderElement {
   const { Box, Text, Svg } = p.table
   const chart = session === undefined || levels === undefined ? null : activityChartSvg(levels, 'full', sessionMarks(session, levels, p.now), p.now, PALETTE.dark)
@@ -116,6 +117,7 @@ function cardBody(p: AppPane, a: ModRibbon['agent'], session: Agent | undefined,
           ))}
         </Box>
       ))}
+      {appTaskList(p, a, summary)}
     </Box>
   )
 }

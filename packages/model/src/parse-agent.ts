@@ -1,4 +1,5 @@
-import type { Agent } from './agent.js';
+import type { Agent, ShellJob } from './agent.js';
+import type { TaskLink } from './agent-link.js';
 import { isRecord, num, str } from './guards.js';
 import { TOOL_KINDS, type ToolKind } from './activity.js';
 import { TASK_STATES, type SessionTask, type StateChange, type TaskState } from './task-list.js';
@@ -168,3 +169,57 @@ export function parseAgent(value: unknown): Agent | null {
   };
 }
 
+
+function parseLink(value: unknown): TaskLink | undefined {
+  if (!isRecord(value)) return undefined;
+  const taskId = str(value, 'taskId');
+  const by = str(value, 'by');
+  return taskId !== undefined && (by === 'tag' || by === 'guess') ? { taskId, by } : undefined;
+}
+
+function jobState(value: string | undefined): ShellJob['state'] | undefined {
+  return value === 'running' || value === 'done' || value === 'failed' || value === 'stopped' ? value : undefined;
+}
+
+function parseJob(value: unknown): ShellJob | undefined {
+  if (!isRecord(value)) return undefined;
+  const toolUseId = str(value, 'toolUseId');
+  const label = str(value, 'label');
+  const startedAt = num(value, 'startedAt');
+  const state = jobState(str(value, 'state'));
+  if (toolUseId === undefined || label === undefined || startedAt === undefined || state === undefined) return undefined;
+  const jobId = str(value, 'jobId');
+  const link = parseLink(value['link']);
+  const endedAt = num(value, 'endedAt');
+  const exitCode = num(value, 'exitCode');
+  return {
+    toolUseId,
+    label,
+    startedAt,
+    state,
+    ...(jobId === undefined ? {} : { jobId }),
+    ...(link === undefined ? {} : { link }),
+    ...(endedAt === undefined ? {} : { endedAt }),
+    ...(exitCode === undefined ? {} : { exitCode }),
+  };
+}
+
+/**
+ * Parses an agent from the service's snapshot: `parseAgent`, plus the fields that live only in memory and that the
+ * snapshot holds (`description`, `link`, `shellJobs`), so a task list can show the agents on each task. A field with a
+ * wrong shape is left out; a bad shell job is dropped. `parseAgent` stays as it is: saved files never hold these.
+ */
+export function parseSnapshotAgent(value: unknown): Agent | null {
+  const agent = parseAgent(value);
+  if (agent === null || !isRecord(value)) return null;
+  const description = str(value, 'description');
+  const link = parseLink(value['link']);
+  const rawJobs = value['shellJobs'];
+  const shellJobs = Array.isArray(rawJobs) ? rawJobs.flatMap((job: unknown) => parseJob(job) ?? []) : undefined;
+  return {
+    ...agent,
+    ...(description === undefined ? {} : { description }),
+    ...(link === undefined ? {} : { link }),
+    ...(shellJobs === undefined ? {} : { shellJobs }),
+  };
+}

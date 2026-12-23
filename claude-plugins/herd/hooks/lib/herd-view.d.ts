@@ -90,6 +90,8 @@ export interface SessionSummary {
   }
 }
 export declare function parseAgent(value: unknown): Agent | null
+/** `parseAgent` plus the snapshot's in-memory fields (`description`, `link`, `shellJobs`), each checked. */
+export declare function parseSnapshotAgent(value: unknown): Agent | null
 /** The rows of a task list that parse; a bad row is dropped. */
 export declare function parseTaskList(value: readonly unknown[]): SessionTask[]
 /** What the band shows of a task list: the current milestone (none when its tasks have no group), the working tasks and the blocked ones. */

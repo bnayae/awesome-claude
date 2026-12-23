@@ -6,7 +6,7 @@ export { applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEv
 export { activityAt, ageTone, avatarFor, buildView, formatElapsed, headLineNow, nowText, ORDERS, WINDOWS, type Avatar, type ArchivedEntry, type Counts, type GroupModel, type Grouping, type Order, type RibbonModel, type ViewModel, type ViewOptions } from './view.js';
 export { badgeMarkdown, badgeStats, dayKey, parseDays, parseDayStats, streak, type BadgeStats, type DayKey, type DayStats, type StreakMode } from './stats.js';
 export { PROMPT_MAX, promptExcerpt, SUMMARY_MAX } from './prompt-excerpt.js';
-export { parseAgent, parseTaskList } from './parse-agent.js';
+export { parseAgent, parseSnapshotAgent, parseTaskList } from './parse-agent.js';
 export { modView, type ModUi, type ModViewModel } from './mod-view.js';
 export { addUsage, parseUsageDays, USAGE_KEEP_DAYS, usageKeyOf, type UsageDays } from './usage.js';
 export { isMonitorUrl } from './monitor-url.js';

@@ -37,6 +37,7 @@ export {
   ORDERS,
   PALETTE,
   parseAgent,
+  parseSnapshotAgent,
   parseTaskList,
   pctDoneText,
   PICTURE_AGENT_STATE,
