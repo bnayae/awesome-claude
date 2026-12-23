@@ -185,8 +185,12 @@ describe('a MATCH fails closed', () => {
     const risky = printing('MATCH plan-gate\nApprove the deploy?');
     expect(await claudeAutoJudge(risky, dir)('Approve it.', RULES)).toEqual({ kind: 'waiting', question: 'Approve the deploy?' });
   });
-  test('a risky word only in an earlier paragraph still matches', async () => {
-    expect(await claudeAutoJudge(matching(), dir)('I did not push anything.\n\nApprove the plan and I will start.', RULES)).toEqual({ kind: 'match', ruleId: 'plan-gate', question: 'Approve the plan?' });
+  test('a risky word in the second-to-last paragraph gives WAITING', async () => {
+    expect(await claudeAutoJudge(matching(), dir)('I will drop the users table.\n\nApprove?', RULES)).toEqual({ kind: 'waiting', question: 'Approve the plan?' });
+    expect(await claudeAutoJudge(matching(), dir)('The plan has 6 tasks; the last one pushes the branch.\n\nApprove the plan?', RULES)).toEqual({ kind: 'waiting', question: 'Approve the plan?' });
+  });
+  test('a risky word three or more paragraphs up still matches', async () => {
+    expect(await claudeAutoJudge(matching(), dir)('I will push at the end.\n\nThe plan has 6 tasks.\n\nApprove the plan?', RULES)).toEqual({ kind: 'match', ruleId: 'plan-gate', question: 'Approve the plan?' });
   });
 });
 
