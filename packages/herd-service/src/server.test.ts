@@ -1309,6 +1309,19 @@ describe('local session page (session monitor)', () => {
     server = undefined;
     expect(await (await again).json()).toEqual({ error: 'herd unavailable' });
   });
+  test('a typed answer to a choice ask comes back as other; a too long one leaves the ask open', async () => {
+    const info = await sessions('s1');
+    const page = await pageFor(info, 's1');
+    const held = post(info, '/ask', { sessionId: 's1', spec: { kind: 'choice', question: 'What now?', options: ['Commit', 'Not yet'] } });
+    const open = await page.next((m) => m.ask !== null);
+    const askId = open.ask?.id ?? '';
+    page.send({ type: 'ask-answer', askId, answer: { kind: 'choice', other: 'x'.repeat(4001) } });
+    page.send({ type: 'ask-answer', askId, answer: { kind: 'choice', choice: 'commit and merge' } });
+    page.send({ type: 'ask-answer', askId, answer: { kind: 'choice', other: 'commit and merge' } });
+    const res = await held;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ answer: { kind: 'choice', other: 'commit and merge' } });
+  });
   test('a page socket cannot ask for a claude.ai page, open Chrome or set the Chrome profile', async () => {
     writeProfiles(['Default', 'Work']);
     const info = await sessions('s1');

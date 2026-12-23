@@ -8,6 +8,8 @@ export type AskSpec =
 
 export type AskAnswer =
   | { readonly kind: 'choice'; readonly choice: string }
+  /** The user wrote their own answer in place of an option. */
+  | { readonly kind: 'choice'; readonly other: string }
   | { readonly kind: 'approval'; readonly decision: 'approve' }
   | { readonly kind: 'approval'; readonly decision: 'reject'; readonly reason: string }
   | { readonly kind: 'text'; readonly text: string };
@@ -81,7 +83,9 @@ export function parseAskAnswer(json: unknown, spec: AskSpec): AskAnswer | null {
   switch (spec.kind) {
     case 'choice': {
       const choice = str(json, 'choice');
-      return choice !== undefined && spec.options.includes(choice) ? { kind: 'choice', choice } : null;
+      if (choice !== undefined) return spec.options.includes(choice) ? { kind: 'choice', choice } : null;
+      const other = str(json, 'other');
+      return other !== undefined && within(other, 1, ANSWER_MAX) ? { kind: 'choice', other } : null;
     }
     case 'approval': {
       const decision = str(json, 'decision');

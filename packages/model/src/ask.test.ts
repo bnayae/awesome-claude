@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { parseAskAnswer, parseAskSpec, type AskSpec } from './ask.js';
+import { ANSWER_MAX, parseAskAnswer, parseAskSpec, type AskSpec } from './ask.js';
 
 const choice: AskSpec = { kind: 'choice', question: 'Which?', options: ['a', 'b'] };
 const approval: AskSpec = { kind: 'approval', question: 'Ship it?' };
@@ -31,6 +31,24 @@ describe('parseAskAnswer', () => {
   test('choice must be a listed label', () => {
     expect(parseAskAnswer({ kind: 'choice', choice: 'a' }, choice)).toEqual({ kind: 'choice', choice: 'a' });
     expect(parseAskAnswer({ kind: 'choice', choice: 'z' }, choice)).toBeNull();
+  });
+  test('choice: the user\'s own answer comes back as other', () => {
+    expect(parseAskAnswer({ kind: 'choice', other: 'commit and merge' }, choice)).toEqual({ kind: 'choice', other: 'commit and merge' });
+    expect(parseAskAnswer({ kind: 'choice', other: 'x'.repeat(ANSWER_MAX) }, choice)).toEqual({ kind: 'choice', other: 'x'.repeat(ANSWER_MAX) });
+  });
+  test('choice: a bad other is refused', () => {
+    expect(parseAskAnswer({ kind: 'choice', other: '' }, choice)).toBeNull();
+    expect(parseAskAnswer({ kind: 'choice', other: 'x'.repeat(ANSWER_MAX + 1) }, choice)).toBeNull();
+    expect(parseAskAnswer({ kind: 'choice', other: 5 }, choice)).toBeNull();
+    expect(parseAskAnswer({ kind: 'choice' }, choice)).toBeNull();
+  });
+  test('choice: when a choice key is present, only it counts', () => {
+    expect(parseAskAnswer({ kind: 'choice', choice: 'a', other: 'more' }, choice)).toEqual({ kind: 'choice', choice: 'a' });
+    expect(parseAskAnswer({ kind: 'choice', choice: 'z', other: 'more' }, choice)).toBeNull();
+  });
+  test('other answers only a choice', () => {
+    expect(parseAskAnswer({ kind: 'text', other: 'x' }, { kind: 'text', question: 'Name?' })).toBeNull();
+    expect(parseAskAnswer({ kind: 'approval', other: 'x' }, { kind: 'approval', question: 'Ship it?' })).toBeNull();
   });
   test('approval: approve, reject with an empty reason, and limits', () => {
     expect(parseAskAnswer({ kind: 'approval', decision: 'approve' }, approval)).toEqual({ kind: 'approval', decision: 'approve' });
