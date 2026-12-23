@@ -31,6 +31,13 @@ describe('parseToWebview', () => {
     expect(parseToWebview({ ...data, units: [{ ...unit, blockedBy: { nowhere: 'Skill' } }] })).toBeNull();
   });
 
+  test('accepts a unit with web, and drops a web that is not a string', () => {
+    const data = { type: 'data', units: [{ ...unit, web: 'https://github.com/o/r' }], usage: null, repos: [], repo: null, notes: [], refreshedAt: 0, scopeErrors: {}, undo: {}, userFile: '~/.claude/settings.json' };
+    expect(parseToWebview(data)).toEqual(data);
+    const bad = parseToWebview({ ...data, units: [{ ...unit, web: 3 }] });
+    expect(bad?.type === 'data' ? bad.units[0] : undefined).not.toHaveProperty('web');
+  });
+
   test('accepts data, ui and busy', () => {
     const data = { type: 'data', units: [unit], usage: { counts: { a: 1 }, partial: false }, repos: ['/r'], repo: '/r', notes: ['n'], refreshedAt: 5, scopeErrors: { project: 'bad json' }, undo: {}, userFile: '~/.claude/settings.json' };
     expect(parseToWebview(data)).toEqual(data);
@@ -85,6 +92,13 @@ describe('parseFromWebview', () => {
       { type: 'undo', unitId: 'x', repo: '/r' },
     ];
     for (const m of ok) expect(parseFromWebview(m)).toEqual(m);
+  });
+  test('open-link carries a unit id only', () => {
+    expect(parseFromWebview({ type: 'open-link', unitId: 'plugin:a@m' })).toEqual({ type: 'open-link', unitId: 'plugin:a@m' });
+    expect(parseFromWebview({ type: 'open-link' })).toBeNull();
+    const withUrl = parseFromWebview({ type: 'open-link', unitId: 'plugin:a@m', url: 'https://evil.example' });
+    expect(withUrl).toEqual({ type: 'open-link', unitId: 'plugin:a@m' });
+    expect(withUrl).not.toHaveProperty('url');
   });
   test('rejects the removed Move, Places and Clear messages', () => {
     expect(parseFromWebview({ type: 'move', unitId: 'x', from: 'user', to: 'project', repo: null })).toBeNull();

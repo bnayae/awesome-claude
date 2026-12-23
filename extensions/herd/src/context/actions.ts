@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync } from 'node:fs';
-import { pluginCommand, readScopeSettings, setDeniedAgent, setDeniedSkill, setEntry, setSkillOverride, settingsPath, type Exec, type ScopeName, type UserPlaces } from '@herd/claude-cli';
-import { describeOption, scopeOptions, type Target, type Unit } from '@herd/context-model';
+import { httpsUrl, pluginCommand, readScopeSettings, setDeniedAgent, setDeniedSkill, setEntry, setSkillOverride, settingsPath, type Exec, type ScopeName, type UserPlaces } from '@herd/claude-cli';
+import { describeOption, scopeOptions, webFor, type Target, type Unit } from '@herd/context-model';
 import { userFileText } from './data-message.js';
 
 export interface WriteDeps {
@@ -12,6 +12,12 @@ export interface WriteDeps {
 
 const SCOPES: readonly ScopeName[] = ['user', 'project', 'local'];
 const PLUGIN_PREFIX = 'plugin:';
+
+/** The page to open for a unit id, from the host's own data. Only an https page is ever opened. */
+export function linkToOpen(units: readonly Unit[], unitId: string): string | undefined {
+  const unit = units.find((u) => u.id === unitId);
+  return unit === undefined ? undefined : httpsUrl(webFor(unit, units));
+}
 
 /** A scope's settings file that does not parse, or that exists and is not writable. */
 function settingsRefusal(user: UserPlaces, repo: string | null, scope: ScopeName, file: string): Error | undefined {

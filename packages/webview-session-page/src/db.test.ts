@@ -66,7 +66,7 @@ describe('snapshots', () => {
     herd.receive(page({ session: agent({ taskList: twoTasks }), ask: choiceAsk }));
     const got = listen();
     expect(got.tasks).toHaveLength(1);
-    expect(got.asks).toEqual([{ open: true, question: 'Which DB?', options: [{ label: 'A' }, { label: 'B' }], reply: false }]);
+    expect(got.asks).toEqual([{ open: true, question: 'Which DB?', options: [{ label: 'A' }, { label: 'B' }], replyLabel: 'Or write your own answer' }]);
     // Task 1 runs: the main session works on it.
     expect(got.metas).toEqual([{ title: 'Fix login', subtitle: 'api · main · Running', main: ['1'] }]);
   });
@@ -144,9 +144,15 @@ describe('update', () => {
     await expect(herd.db.doc('asks/current').update({ answer: 'yes' })).rejects.toMatchObject({ code: 'no-ask' });
   });
 
+  test('a typed answer to a choice ask goes out as other', async () => {
+    herd.receive(page({ ask: choiceAsk }));
+    await expect(herd.db.doc('asks/current').update({ answer: 'C' })).resolves.toBeUndefined();
+    expect(sent).toEqual([{ type: 'ask-answer', askId: 'k1', answer: { kind: 'choice', other: 'C' } }]);
+  });
+
   test('rejects with bad-answer when the text does not answer the ask', async () => {
     herd.receive(page({ ask: choiceAsk }));
-    await expect(herd.db.doc('asks/current').update({ answer: 'C' })).rejects.toMatchObject({ code: 'bad-answer' });
+    await expect(herd.db.doc('asks/current').update({ answer: '   ' })).rejects.toMatchObject({ code: 'bad-answer' });
     await expect(herd.db.doc('asks/current').update({})).rejects.toMatchObject({ code: 'bad-answer' });
     expect(sent).toEqual([]);
   });

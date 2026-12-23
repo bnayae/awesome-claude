@@ -2,7 +2,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isRecord, type JsonRecord } from '@herd/model';
 import { isExactRuleName } from './rule-name.js';
+import type { Marketplace } from './plugins.js';
 import type { McpEntry, OwnItem, ScopeName, ScopeSettings } from './types.js';
+import { manifestPage, marketplaceWeb, type MarketplaceWeb } from './web.js';
 
 const EMPTY: ScopeSettings = { enabledPlugins: {}, skillOverrides: {}, deniedAgents: [], deniedSkills: [], widerSkillRules: [] };
 const AGENT_DENY = /^Agent\((.+)\)$/;
@@ -226,4 +228,17 @@ export function listOwnMcp(places: UserPlaces, repo: string | null): McpEntry[] 
     }
   }
   return out;
+}
+
+/** The plugin pages of a marketplace, from its cloned `marketplace.json`. A missing or broken file gives only the page. */
+export function readMarketplaceWeb(marketplace: Marketplace): MarketplaceWeb {
+  if (marketplace.installLocation === undefined) return marketplaceWeb(marketplace, undefined);
+  const json = readJsonObject(join(marketplace.installLocation, '.claude-plugin', 'marketplace.json'));
+  return marketplaceWeb(marketplace, json instanceof Error ? undefined : json);
+}
+
+/** The page named in an installed plugin's `plugin.json`. A missing or broken file gives undefined. */
+export function readPluginManifestWeb(installPath: string): string | undefined {
+  const json = readJsonObject(join(installPath, '.claude-plugin', 'plugin.json'));
+  return json instanceof Error ? undefined : manifestPage(json);
 }

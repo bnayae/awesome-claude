@@ -27,7 +27,7 @@ describe('listView', () => {
 
   it('own units on by default count as Active', () => {
     const units = buildUnits(
-      { installed: [], available: [], details: {}, scopes: { user: EMPTY, project: EMPTY, local: EMPTY }, ownSkills: [{ name: 'pr', description: '', scope: 'user', path: '/h/s/pr/SKILL.md' }], ownAgents: [{ name: 'helper', description: '', scope: 'user', path: '/h/a/helper.md' }], ownMcp: [], disabledMcp: [], favorites: [] },
+      { installed: [], available: [], details: {}, scopes: { user: EMPTY, project: EMPTY, local: EMPTY }, ownSkills: [{ name: 'pr', description: '', scope: 'user', path: '/h/s/pr/SKILL.md' }], ownAgents: [{ name: 'helper', description: '', scope: 'user', path: '/h/a/helper.md' }], ownMcp: [], disabledMcp: [], favorites: [], web: { marketplaces: new Map(), manifests: new Map() } },
       'per-entry',
     );
     const view = listView(units, q(''), null, null);

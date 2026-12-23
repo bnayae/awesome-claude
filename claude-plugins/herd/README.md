@@ -65,7 +65,7 @@ The Herd page is the task page:
 - **Activity charts.** Bar height is the number of tool calls, for the session, each group and each task.
 - **Task groups.** Every task as a row with its state, a one-line note such as a commit or a failing test, its activity chart, and its start, end and duration (the times show on wide pages; on a narrow page they are in the tooltip). A group heading shows its chart, then its own times.
 - **The `/herd:monitor` box.** A session with no task list that never got the start note's task part (it started before the plugin, or with an older plugin) and never ran `/herd:monitor` shows an orange box: type `/herd:monitor` in the session for the full monitor.
-- **The ask card.** Claude opens a blocking question, a choice or an approval with `scripts/ask.mjs`. You answer on the page or in the chat. Stopping the script closes the ask. A closed ask sets the session's blocked tasks back to running. While the card is open the session shows as Needs you on every Herd surface.
+- **The ask card.** Claude opens a blocking question, a choice or an approval with `scripts/ask.mjs`. A choice also has a box for your own answer. You answer on the page or in the chat. Stopping the script closes the ask. A closed ask sets the session's blocked tasks back to running. While the card is open the session shows as Needs you on every Herd surface.
 
 Pick the view that fits:
 

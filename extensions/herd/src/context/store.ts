@@ -1,4 +1,4 @@
-import type { AvailablePlugin, PluginDetails, PluginPartCost } from '@herd/claude-cli';
+import { httpsUrl, type AvailablePlugin, type PluginDetails, type PluginPartCost } from '@herd/claude-cli';
 import { isRecord, num, str } from '@herd/model';
 import { DEFAULT_UI, parseFromWebview, type CatalogUi } from '@herd/webview-context';
 import type { AvailableCache, DetailsCache } from './loader.js';
@@ -8,6 +8,9 @@ export interface Memento {
   get(key: string): unknown;
   update(key: string, value: unknown): PromiseLike<void>;
 }
+
+/** Rows carry `web`. An older record is read again, so the links show at once. */
+const AVAILABLE_VERSION = 2;
 
 const K = {
   favorites: 'context.favorites',
@@ -30,7 +33,8 @@ function parseAvailableItem(value: unknown): AvailablePlugin | undefined {
   const marketplace = str(value, 'marketplace');
   if (id === undefined || name === undefined || description === undefined || marketplace === undefined) return undefined;
   const installCount = num(value, 'installCount');
-  return { id, name, description, marketplace, ...(installCount === undefined ? {} : { installCount }) };
+  const web = httpsUrl(str(value, 'web'));
+  return { id, name, description, marketplace, ...(installCount === undefined ? {} : { installCount }), ...(web === undefined ? {} : { web }) };
 }
 
 function parsePart(value: unknown): PluginPartCost | undefined {
@@ -167,13 +171,14 @@ export class CatalogStore {
     return {
       get: () => {
         const raw = this.memento.get(K.available);
-        const at = isRecord(raw) ? num(raw, 'at') : undefined;
-        const list = isRecord(raw) && Array.isArray(raw['list']) ? raw['list'].map(parseAvailableItem) : undefined;
+        if (!isRecord(raw) || raw['v'] !== AVAILABLE_VERSION) return undefined;
+        const at = num(raw, 'at');
+        const list = Array.isArray(raw['list']) ? raw['list'].map(parseAvailableItem) : undefined;
         if (at === undefined || list === undefined || list.some((l) => l === undefined)) return undefined;
         return { at, list: list.filter((l): l is AvailablePlugin => l !== undefined) };
       },
       set: (at, list) => {
-        void this.memento.update(K.available, { at, list });
+        void this.memento.update(K.available, { v: AVAILABLE_VERSION, at, list });
       },
     };
   }
