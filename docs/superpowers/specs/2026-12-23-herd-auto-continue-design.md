@@ -132,6 +132,25 @@ rule for themself with a local rule of the same `id` and `enabled: false` (the d
 
 **Reading.** The service reads the files at each `Stop` that it judges. It caches each file by `mtime`.
 
+### 1b. Trust (the owner's decision, 2026-12-23)
+
+A security review found that a committed `.claude/herd-auto.json` in a cloned repo would auto-approve the
+owner's gates with no consent. The owner chose **one-time trust**:
+
+- A **project** file applies only when trusted. A **local** file needs trust only when git tracks it
+  (`git ls-files --error-unmatch`), because then it came from the repo. The **user** file needs no trust.
+- Trust is the SHA-256 of the file's bytes, stored in `<herd home>/auto-trust.json`
+  (`{ "version": 1, "files": { "<absolute path>": "<hex hash>" } }`, mode 0600). Any change to the file
+  changes the hash, so the file is untrusted again until the owner trusts the new content.
+- An untrusted file's rules are not in scope. Its disable entries still apply: they can only turn automation
+  off, never on (the designer's call).
+- The session page lists each untrusted file of the session's root: path, scope, and each rule's `id` and
+  `when`, with a **Trust** button. The button sends `{ type: 'trust-rules', path, hash }` with the hash the page
+  showed. The service trusts the file only when the file's current hash equals that hash, so the owner trusts
+  exactly what they read.
+- Known limit: the session's agent runs as the same OS user and could reach the service like the page does.
+  Trust stops a repo from enabling rules by itself; it does not stop an agent that is already compromised.
+
 ### 2. The `Stop` hook
 
 A new script, `claude-plugins/herd/scripts/auto.mjs`, is a second hook on `Stop`, next to `report.mjs`.

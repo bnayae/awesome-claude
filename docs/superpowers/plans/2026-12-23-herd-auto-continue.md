@@ -32,6 +32,7 @@ name this plan consumes from that work exists then: `claudeHelper` (`summarizer.
 - Signature: `HMAC-SHA256(answerKey, "<nonce>:continue:<reason>")`, hex, checked with `timingSafeEqual`.
 - Nothing new on disk holds message text. `forDisk` drops `autoContinues` and `autoSincePrompt`.
 - No `any`, no `unknown` beyond JSON entry points already typed as `unknown` in this repo, no untyped casts.
+- Trust (spec 1b): project file applies only when trusted; local file needs trust only when git tracks it; user file never. Trust = SHA-256 hex of file bytes in `<herd home>/auto-trust.json` = `{ "version": 1, "files": { "<absolute path>": "<hex>" } }`, mode 0600. Untrusted files contribute their disable entries only. The page trusts with `{ type: 'trust-rules', path, hash }`; the service stores it only if the current file hash equals `hash`.
 - Done = `pnpm check` and `pnpm check:mod` green.
 
 ## Plan decisions (beyond the spec)
@@ -83,13 +84,16 @@ name this plan consumes from that work exists then: `claudeHelper` (`summarizer.
 ### Task 2: Rule reader in the service
 
 **Files:**
-- Create: `packages/herd-service/src/auto-rules-store.ts`, `packages/herd-service/src/auto-rules-store.test.ts`
+- Create: `packages/herd-service/src/auto-rules-store.ts`, `packages/herd-service/src/auto-rules-store.test.ts`, `packages/herd-service/src/auto-trust-store.ts`, `packages/herd-service/src/auto-trust-store.test.ts`
 
 **Interfaces:**
 - Consumes: `parseAutoRuleFile`, `mergeAutoRules`, `ScopedRule`, `AutoScope` (Task 1); `resolvePlace`, `GitRun` (`@herd/git`).
 - Produces:
   - `rulePaths(userFile: string, root: string): Readonly<Record<AutoScope, string>>`
-  - `createRuleReader(options: { readonly userFile: string; readonly gitRun: GitRun; readonly log: (line: string) => void }): (cwd: string) => readonly ScopedRule[]`
+  - `interface UntrustedFile { readonly path: string; readonly scope: AutoScope; readonly hash: string; readonly rules: readonly { readonly id: string; readonly when: string }[] }` (only enabled rules listed)
+  - `interface RuleScan { readonly rules: readonly ScopedRule[]; readonly untrusted: readonly UntrustedFile[] }`
+  - `createRuleReader(options: { readonly userFile: string; readonly gitRun: GitRun; readonly trust: TrustStore; readonly log: (line: string) => void }): (cwd: string) => RuleScan`
+  - In `auto-trust-store.ts`: `interface TrustStore { isTrusted(path: string, hash: string): boolean; trust(path: string, hash: string): boolean }`; `createTrustStore(home: string): TrustStore`; `hashFile(bytes: Buffer): string` (SHA-256 hex). `trust` re-reads the file, compares its hash with `hash`, saves only on equal, and returns whether it saved.
 
 - [ ] **Step 1: Write the failing tests** (temp dirs under the vitest tmp, a fake `GitRun`):
   - `rulePaths('/u/auto.json', '/r')` gives `{ user: '/u/auto.json', project: '/r/.claude/herd-auto.json', local: '/r/.claude/herd-auto.local.json' }`.
@@ -97,10 +101,12 @@ name this plan consumes from that work exists then: `claudeHelper` (`summarizer.
   - With a fake `gitRun` whose top level is `/r`, a `cwd` of `/r/sub` reads `/r/.claude/...`.
   - Missing files give `[]`. A file with bad JSON gives the other files' rules and logs one line with the path. Reading the same unchanged bad file twice logs once. Rewriting it (new `mtime`) and breaking it again logs again.
   - An unchanged file is not read twice: spy on the read function or count parse calls via a changed file between calls.
+  - Trust: an untrusted project file gives no enabled rules and one `UntrustedFile` entry (path, `project`, hash, its enabled rules' `id`/`when`); after `trust.trust(path, hash)` the same file's rules are in scope; editing the file makes it untrusted again. An untrusted project file's disable entry still removes a user rule with that id. A local file that git does not track needs no trust; a tracked one does (fake `gitRun` answers `ls-files --error-unmatch`). The user file never needs trust.
+  - `auto-trust-store.test.ts`: `trust` with a stale hash returns `false` and saves nothing; with the current hash returns `true`, writes the JSON shape from Global Constraints with mode 0600, and a new store on the same home sees it; a corrupt trust file is treated as empty.
 - [ ] **Step 2: Run** `pnpm vitest run packages/herd-service/src/auto-rules-store.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Root = `resolvePlace(cwd, gitRun).place.path`. Cache per path by `mtimeMs`; a missing file is `[]` and clears its cache entry. The log line names the path and the Error message, never file text.
 - [ ] **Step 4: Run** the tests, `pnpm typecheck`, `pnpm lint`. Expected: PASS, clean.
-- [ ] **Step 5: Commit** `feat(herd): read automation rules for a session's scopes`.
+- [ ] **Step 5: Commit** `feat(herd): read automation rules for a session's scopes, with one-time trust`.
 
 ### Task 3: Auto judge (Haiku helper)
 
@@ -149,7 +155,8 @@ name this plan consumes from that work exists then: `claudeHelper` (`summarizer.
   - `applyAutoContinue(state: HerdState, sessionId: string, item: AutoContinue, stoppedAt: number): HerdState`
   - `signContinue(answerKey: string, nonce: string, reason: string): string`
   - `appendAutoLog(home: string, entry: { readonly at: number; readonly sessionId: string; readonly root: string; readonly ruleId: string; readonly scope: AutoScope }): void`
-  - `ServerOptions.judgeAuto?: JudgeAuto`; `ServerOptions.readRules?: (cwd: string) => readonly ScopedRule[]`; `ServerOptions.rootOf?: (cwd: string) => string` (for the log)
+  - `ServerOptions.judgeAuto?: JudgeAuto`; `ServerOptions.readRules?: (cwd: string) => RuleScan`; `ServerOptions.trustRules?: (path: string, hash: string) => boolean`; `ServerOptions.rootOf?: (cwd: string) => string` (for the log)
+  - Page handler `PageHandlers.trustRules(sessionId: string, path: string, hash: string): void`; page message `{ type: 'trust-rules', path, hash }` parsed in `parsePageClientMessage`. The handler trusts only a `path` that is in `readRules(session.cwd).untrusted` for that socket's session, then pushes the page.
   - Route `POST /auto` with header `x-herd-nonce`: body = hook input; answer `{}` or `{ decision: 'continue', ruleId, reason, sig }`
 
 - [ ] **Step 1: Write the failing model tests** in `herd.test.ts`:
@@ -161,6 +168,8 @@ name this plan consumes from that work exists then: `claudeHelper` (`summarizer.
   - An empty `item.question` is stored as `Claude is waiting for you` (the turn-end default text).
 - [ ] **Step 2: Write the failing service tests** in `server.test.ts` (fake `judgeAuto`, fake `readRules`, `judgeDelayMs: 0`, a fake turn-end judge that counts calls):
   - No rules for the `cwd` → `{}` at once, `judgeAuto` not called, the turn-end judge called once.
+  - Only untrusted rules for the `cwd` → the same as no rules.
+  - Page `trust-rules` for a path in the session's `untrusted` list calls `trustRules(path, hash)` once; for a path not in that list (another repo's file) it is not called.
   - A rule and verdict `match` → answer has `decision: 'continue'`, the exact reason text from Global Constraints, `sig === signContinue(answerKey, nonce, reason)`; the session is running in `agents`; one log line; the turn-end judge not called.
   - Verdict `waiting` → `{}`, the session shows the question (as `applyTurnQuestion`); `done` → `{}`, session idle, turn-end judge not called.
   - Verdict Error → `{}`, and the turn-end judge is called once for that `Stop` (its `waiting` then shows the question).
@@ -172,8 +181,8 @@ name this plan consumes from that work exists then: `claudeHelper` (`summarizer.
 - [ ] **Step 4: Run** `pnpm vitest run packages/model packages/herd-service`. Expected: the new tests FAIL.
 - [ ] **Step 5: Implement.**
   - Model: `applyAutoContinue` checks like `applyTurnQuestion` (same `stoppedAt`, no ask, not closed, not failed); history case uses `reopen(entry, item.at)` then `withoutDialogMark`, drops `turnQuestion`; `UserPromptSubmit` case drops `autoSincePrompt`.
-  - Service `/auto`: parse with `parseHookEvent`; non-`Stop` → `emit` and `{}`. Compute `rules = options.readRules?.(event.cwd) ?? []`. Judge only when `options.judgeAuto` is set, `agentId` is undefined, the message is non-empty, `rules.length > 0`, and the session's `autoSincePrompt` is below `AUTO_LOOP_CAP`. When judging, add the session id to `autoClaims` **before** `emit`; `checkTurnEnd` returns early for a claimed id. `emit` returns its `at`. After the verdict, act only if `stillStopped(id, at)` and the server did not stop. Remove the claim in `finally`. Use `summaries.signal` for the judge.
-  - `main.ts`: `judgeAuto: claudeAutoJudge(claude, helperReal)` and `readRules: createRuleReader({ userFile: path.join(homedir(), '.claude', 'herd', 'auto.json'), gitRun: gitRunner, log })` only when neither `HERD_AUTO` nor `HERD_SUMMARY` is `off`.
+  - Service `/auto`: parse with `parseHookEvent`; non-`Stop` → `emit` and `{}`. Compute `rules = options.readRules?.(event.cwd).rules ?? []`. Judge only when `options.judgeAuto` is set, `agentId` is undefined, the message is non-empty, `rules.length > 0`, and the session's `autoSincePrompt` is below `AUTO_LOOP_CAP`. When judging, add the session id to `autoClaims` **before** `emit`; `checkTurnEnd` returns early for a claimed id. `emit` returns its `at`. After the verdict, act only if `stillStopped(id, at)` and the server did not stop. Remove the claim in `finally`. Use `summaries.signal` for the judge.
+  - `main.ts`: `judgeAuto: claudeAutoJudge(claude, helperReal)` and `readRules: createRuleReader({ userFile: path.join(homedir(), '.claude', 'herd', 'auto.json'), gitRun: gitRunner, trust, log })` and `trustRules: trust.trust` with `const trust = createTrustStore(home)` only when neither `HERD_AUTO` nor `HERD_SUMMARY` is `off`.
 - [ ] **Step 6: Run** `pnpm vitest run packages/model packages/herd-service`, `pnpm typecheck`, `pnpm lint`. Expected: PASS, clean.
 - [ ] **Step 7: Commit** `feat(herd): /auto route continues a session when a rule matches`.
 
@@ -187,14 +196,14 @@ name this plan consumes from that work exists then: `claudeHelper` (`summarizer.
 
 **Interfaces:**
 - Consumes: `post`, `readServiceInfo`, `readStdin` (`scripts/lib.mjs`); `/auto` response shape and `signContinue` formula (Task 4); `Agent.autoContinues`.
-- Produces: page doc `auto/continues`: `{ readonly items: readonly { readonly at: string; readonly ruleId: string; readonly scope: AutoScope; readonly question: string }[] }`, newest first, `at` as ISO time.
+- Produces: page doc `auto/untrusted`: `{ readonly files: readonly UntrustedFile[] }` (from `readRules(session.cwd).untrusted`); page doc `auto/continues`: `{ readonly items: readonly { readonly at: string; readonly ruleId: string; readonly scope: AutoScope; readonly question: string }[] }`, newest first, `at` as ISO time.
 
 - [ ] **Step 1: Write the failing hook tests** (the reporter harness starts a fake service on a temp `HERD_HOME`):
   - A signed `continue` answer → stdout is exactly `{"decision":"block","reason":"<reason>"}`, exit 0.
   - A wrong `sig`, a `sig` for another reason, `{}`, a 500, a hang past the limit (set the limit by env `HERD_AUTO_WAIT_MS` for the test), no service file → stdout empty, exit 0.
   - Input with `agent_id` → no request to `/auto`, stdout empty.
   - `/auto` 404 → the same body is posted to `/hook`; stdout empty.
-- [ ] **Step 2: Write the failing page tests:** `page-clients.test.ts`: a session with two `autoContinues` gives `auto/continues` newest first with ISO times; none gives `{ items: [] }`. `template.test.ts`: with items the page shows one line per item as `Auto-approved by <id> (<scope>), <time>: <question>`; with none the section is not shown.
+- [ ] **Step 2: Write the failing page tests:** `page-clients.test.ts`: a session with two `autoContinues` gives `auto/continues` newest first with ISO times; none gives `{ items: [] }`. `template.test.ts`: with items the page shows one line per item as `Auto-approved by <id> (<scope>), <time>: <question>`; with none the section is not shown. With one `auto/untrusted` file the page shows its path, scope, each rule as `<id>: <when>`, and a **Trust** button; clicking it sends exactly `{ type: 'trust-rules', path, hash }` with the shown hash; with no files nothing is shown. Rule text is rendered as text, never as HTML.
 - [ ] **Step 3: Run** `pnpm vitest run claude-plugins/herd-tests packages/webview-session-page packages/herd-service/src/page-clients.test.ts`. Expected: FAIL.
 - [ ] **Step 4: Implement** `auto.mjs` on the pattern of `permission.mjs` (nonce, `timingSafeEqual`, catch-all, `process.exit(0)`); wait limit `Number(process.env.HERD_AUTO_WAIT_MS ?? 23_000)`. Implement the doc and its rendering on the pattern of `asks/current`.
 - [ ] **Step 5: Run** the same tests, `pnpm typecheck`, `pnpm lint`, `pnpm check:mod`. Expected: PASS, clean.
