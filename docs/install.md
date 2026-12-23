@@ -34,6 +34,24 @@ Or inside a Claude Code session:
 
 The first command adds this repository as a plugin marketplace named `awesome-claude`. The second installs the `herd` plugin from it for your user, so it works in every project.
 
+### In Claude Desktop
+
+Claude Desktop local sessions read the same settings as the terminal. If you already ran the two commands above, Herd is installed for Desktop too: check **+** next to the prompt box, then **Plugins > Manage plugins**.
+
+To install from Desktop instead:
+
+1. In a terminal, add the marketplace:
+
+   ```sh
+   claude plugin marketplace add bnayae/awesome-claude
+   ```
+
+2. In Desktop, open the **Code** tab and start a local session.
+3. Select **+** next to the prompt box, then **Add plugins** (or **Plugins > Browse plugins**).
+4. Pick `herd`, choose the **user** scope, and install.
+
+The plugin works in local sessions only. Cloud sessions do not get user-scope plugins, and Cowork takes its plugins from your claude.ai account, not from this install.
+
 Then load it:
 
 - Sessions that are already running need `/reload-plugins`, or a restart.
