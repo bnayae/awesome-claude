@@ -22,7 +22,7 @@
 - An `Svg` source is at most 131072 characters and needs an `alt` text.
 - Strict TypeScript: no `any`, no casts.
 - The mod imports model code only through `claude-plugins/herd/hooks/lib/herd-view.js`. `pnpm build` regenerates it and `claude-plugins/herd/bin/herd-service.cjs`. Both are committed with the task that changes them.
-- Gates: `pnpm check` and `pnpm check:mod` pass at the end of every task that touches code.
+- Gates: each task that touches code passes `pnpm lint`, `pnpm typecheck`, `pnpm build` and the tests that cover its change; `pnpm check:bars` too when it touches the sidebar; `pnpm check:mod` too when it touches the mod or its generated lib. The full `pnpm check` and `pnpm check:mod` pass after Task 4 and in Task 9.
 - Commits go to the feature branch only. Nothing is pushed without the owner's word.
 
 ## Before Task 1
@@ -58,6 +58,8 @@ Found by reading the code before Task 1. Each keeps the design; the task text be
 - Task 3: the sidebar's state bar keeps its exact widths. Whole percents are for the pane's `Box`es.
 - Task 2 (found while building it): the drawing shows one dot over a bar with subagents, not up to three. In the sidebar the dots sit in a slot one bar wide with hidden overflow, so one dot shows and the rest wrap out of sight. Three dots in the drawing would spill onto the bars beside it.
 - Task 2: the dot colour is a new token `INK.dim` (`'#8a8a8a'`), the fallback of the sidebar's `--dim` colour.
+- Tasks 3 and 4: the words of a row are literals in the sidebar's code today (`+ N more`, `Hide done tasks`, `needs you`, `Monitor ↗`, `Nothing reported yet.`, the chip glyphs). The pane may write no label, so they move into the model: the task list's lines in Task 3, the row's words in Task 4. The sidebar reads them from there.
+- Gates (the owner's choice, 2026-12-23): each task runs lint, typecheck, build and the tests that cover its change, plus `check:bars` when it touches the sidebar and `check:mod` when it touches the mod or its generated lib. The full `pnpm check` and `pnpm check:mod` run after Task 4 and in Task 9.
 
 ## Review Focus
 
@@ -238,6 +240,15 @@ export interface TaskListModel {
 }
 export function taskListModel(s: SessionSummary, nowMs: number, sessionWaiting: boolean): TaskListModel;
 export function agentSpan(a: PictureAgent, nowMs: number): string;
+// The words of the list's lines. They are literals in `taskList` in `card.ts` today.
+/** `+ 5 more`. */
+export function moreTasksLine(more: number): string;
+/** `✓ 4 done tasks` (`✓ 1 done task`), or `Hide done tasks` while the fold is open. */
+export function doneFoldLine(done: number, open: boolean): string;
+/** `2 working with no task`. */
+export function noTaskLine(lone: number): string;
+/** `2/3 done`: the count in the milestone header. */
+export function milestoneCount(done: number, total: number): string;
 ```
 
 - [ ] **Step 1: Write the failing tests**
@@ -261,6 +272,14 @@ test('stateBarParts: states in TASK_STATE_ORDER, whole percents that sum to 100,
 test('taskListModel: open tasks first, the limit, the fold, a done task with a running agent stays open', () => { /* 25 open tasks -> open.length 20, more 5; 3 done -> done.length 3; a done task with a running agent is in open */ });
 test('taskListModel: the time of a pending task is "pending"; of another, "state · span"', () => { /* 'pending' and `running · ${formatSpan(300_000)}` */ });
 test('taskListModel: the milestone only with named milestones', () => { /* undefined without names */ });
+test('the lines of the list', () => {
+  expect(moreTasksLine(5)).toBe('+ 5 more');
+  expect(doneFoldLine(4, false)).toBe(`${TASK_STATE_GLYPH.done} 4 done tasks`);
+  expect(doneFoldLine(1, false)).toBe(`${TASK_STATE_GLYPH.done} 1 done task`);
+  expect(doneFoldLine(4, true)).toBe('Hide done tasks');
+  expect(noTaskLine(2)).toBe(`2 ${NO_TASK_LINE_WORD}`);
+  expect(milestoneCount(2, 3)).toBe(`2/3 ${DONE_WORD}`);
+});
 ```
 
 - [ ] **Step 2: Run them.** Expected: FAIL, the module does not exist.
@@ -271,14 +290,51 @@ test('taskListModel: the milestone only with named milestones', () => { /* undef
 ### Task 4: The mod can import the new names
 
 **Files:**
+- Modify: `packages/model/src/design-tokens.ts`, `packages/model/src/index.ts` (the row's words, below)
+- Modify: `packages/webview-agent-view/src/app.ts`, `packages/webview-agent-view/src/profile-picker.ts` (they read the words from the model; `PAGE_LINK_TEXT` goes), `packages/model/src/herd.ts`, `packages/model/src/view.ts` (their `'Claude is waiting for you'` literal reads `ROW_WORDS.waiting`)
+- Test: `packages/model/src/design-tokens.test.ts`
 - Modify: `packages/model/src/mod-entry.ts`
 - Modify: `claude-plugins/herd/hooks/lib/herd-view.d.ts`
 - Regenerate: `claude-plugins/herd/hooks/lib/herd-view.js`, `claude-plugins/herd/bin/herd-service.cjs`
 - Test: `claude-plugins/herd-tests/src/herd-view-types.test.ts` (existing; it fails when the two differ)
 
 **Interfaces:**
-- Produces, importable from `./lib/herd-view.js`: `stateIconSvg`, `activityChartSvg`, `sessionMarks`, `kpiCells`, `stateBarParts`, `taskListModel`, `agentSpan`, `OPEN_ROWS`, `AGENT_KIND_BADGE`, `GUESSED_WORD`, `DONE_WORD`, `NO_TASK_LINE_WORD`, `PICTURE_AGENT_STATE`, `AGENT_STATE_LABEL`, `barSizeText`, `formatClock`, `CHART_TEXT`, and the types `Drawing`, `TaskListModel`, `TaskRowModel`, `PictureAgent`.
+- Produces, in the model:
 
+```ts
+/** Words of an agent row that the sidebar and the pane both show. */
+export const ROW_WORDS = {
+  needsYou: 'needs you',                 // the strip's label and the row's pill (app.ts)
+  waiting: 'Claude is waiting for you',  // a needs-you row with no question (app.ts, herd.ts, view.ts)
+  monitor: 'Monitor ↗',                  // the strip's button (app.ts)
+  taskPage: 'Task page on claude.ai ↗',  // PAGE_LINK_TEXT in profile-picker.ts today
+  nothing: 'Nothing reported yet.',      // an open card with nothing (app.ts)
+} as const;
+/** The glyph before each chip of the expanded card (`details` in app.ts). */
+export const CHIP_GLYPH = { worktree: '⎇', branch: '⑂', errors: '⚠', tokens: '◔' } as const;
+/** `40% done`: the end of the line under the head line (`subLine` in app.ts). */
+export function pctDoneText(pct: number): string;
+/** `name · repo: question`: a needs-you strip row (`stripRow` in app.ts). Without a question: `ROW_WORDS.waiting`. */
+export function needsYouLine(a: Pick<Agent, 'name' | 'repo' | 'question'>): string;
+```
+
+- Produces, importable from `./lib/herd-view.js`: `stateIconSvg`, `activityChartSvg`, `sessionMarks`, `kpiCells`, `stateBarParts`, `taskListModel`, `agentSpan`, `moreTasksLine`, `doneFoldLine`, `noTaskLine`, `milestoneCount`, `OPEN_ROWS`, `ROW_WORDS`, `CHIP_GLYPH`, `pctDoneText`, `needsYouLine`, `isMonitorUrl`, `AGENT_KIND_BADGE`, `GUESSED_WORD`, `DONE_WORD`, `NO_TASK_LINE_WORD`, `PICTURE_AGENT_STATE`, `AGENT_STATE_LABEL`, `barSizeText`, `formatClock`, `CHART_TEXT`, and the types `Drawing`, `TaskListModel`, `TaskRowModel`, `PictureAgent`.
+
+- [ ] **Step 0: The row's words move into the model.** Tests first, in `design-tokens.test.ts`:
+
+```ts
+test('the words of a row', () => {
+  expect(ROW_WORDS).toEqual({ needsYou: 'needs you', waiting: 'Claude is waiting for you', monitor: 'Monitor ↗', taskPage: 'Task page on claude.ai ↗', nothing: 'Nothing reported yet.' });
+  expect(CHIP_GLYPH).toEqual({ worktree: '⎇', branch: '⑂', errors: '⚠', tokens: '◔' });
+  expect(pctDoneText(40)).toBe(`40% ${DONE_WORD}`);
+});
+test('needsYouLine: name, repo and the question; the waiting words without one', () => {
+  expect(needsYouLine({ name: 'fix', repo: { name: 'api' }, question: 'Which scope?' })).toBe('fix · api: Which scope?');
+  expect(needsYouLine({ name: 'fix', repo: { name: 'api' } })).toBe(`fix · api: ${ROW_WORDS.waiting}`);
+});
+```
+
+Run them: FAIL, the names are not exported. Then add them, and make `app.ts`, `profile-picker.ts`, `herd.ts` and `view.ts` read them. Every text the sidebar shows stays the same. `pnpm exec vitest run packages/webview-agent-view packages/model` stays green with no edit to an existing test (an import of `PAGE_LINK_TEXT` in a test may follow the move).
 - [ ] **Step 1: Add the names to `mod-entry.ts`, run `pnpm build`.** Expected: `herd-view-types.test.ts` now FAILS, naming each export the `.d.ts` lacks.
 - [ ] **Step 2: Declare them in `herd-view.d.ts`.** Expected: the test passes.
 - [ ] **Step 3: Run the gates and commit** the entry, the `.d.ts` and both generated files. `git commit -m "build(herd): the mod can import the drawings and the card rules"`
