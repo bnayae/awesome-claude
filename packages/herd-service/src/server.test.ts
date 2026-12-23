@@ -291,18 +291,18 @@ describe('permission wait', () => {
     ['AskUserQuestion', { questions: [{ question: 'Approve the spec?' }] }, 'Approve the spec?'],
     ['ExitPlanMode', { plan: 'do it' }, 'Approve the plan?'],
   ])('%s gets no Allow and Deny from a view, and the session shows its question', async (tool_name, tool_input, question) => {
-    const info = await start();
+    // A held request would never answer inside this test, so an answer proves there is no wait.
+    const info = await start({ permissionWaitMs: 600_000 });
     const seen: ServerMessage[] = [];
     clients.push(connect(info, 'view', (m) => { seen.push(m); }));
     await waitFor(info, 'view', (m) => m.type === 'snapshot').message;
-    const t = Date.now();
     expect(await (await post(info, '/permission', { ...request, tool_name, tool_input })).json()).toEqual({});
-    expect(Date.now() - t).toBeLessThan(1_000);
+    const shownQuestion = (): string | null | undefined =>
+      seen.filter((m) => m.type === 'snapshot' || m.type === 'state').map(stateOf).at(-1)?.agents['s1']?.question;
+    while (shownQuestion() !== question) await new Promise((done) => setTimeout(done, 20));
     await new Promise((done) => setTimeout(done, 100));
     expect(seen.some((m) => m.type === 'permission')).toBe(false);
-    const state = seen.filter((m) => m.type === 'snapshot' || m.type === 'state').map(stateOf).at(-1);
-    expect(state?.agents['s1']?.question).toBe(question);
-  });
+  }, 20_000);
 });
 
 describe('idle stop', () => {
