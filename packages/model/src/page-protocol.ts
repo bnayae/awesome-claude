@@ -1,5 +1,6 @@
 import type { Agent } from './agent.js';
 import type { Ask } from './ask.js';
+import type { UntrustedRuleFile } from './auto-rules.js';
 import { isRecord, num, str, type JsonRecord } from './guards.js';
 
 /** What the service pushes to a monitor page. */
@@ -15,6 +16,8 @@ export type PageServerMessage = {
   readonly nowMs: number;
   /** The session's process is alive (the `claude agents` poll sees it). */
   readonly live: boolean;
+  /** The rule files of the session's root that wait for trust. An older service sends none. */
+  readonly untrusted?: readonly UntrustedRuleFile[];
 };
 
 /** The service checks `answer` with `parseAskAnswer` against its own spec. */
@@ -29,6 +32,15 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 /** Top-level shape only: agents come from our own service, like `isHerdState`. */
 function isAgent(value: unknown): value is Agent {
   return isRecord(value) && str(value, 'id') !== undefined && str(value, 'sessionId') !== undefined && (value['kind'] === 'session' || value['kind'] === 'subagent');
+}
+
+function isUntrustedRuleFile(value: unknown): value is UntrustedRuleFile {
+  if (!isRecord(value)) return false;
+  const { scope, rules } = value;
+  const path = str(value, 'path');
+  const hash = str(value, 'hash');
+  return path !== undefined && path !== '' && hash !== undefined && SHA256_HEX.test(hash) && (scope === 'project' || scope === 'local')
+    && Array.isArray(rules) && rules.every((rule) => isRecord(rule) && str(rule, 'id') !== undefined && str(rule, 'when') !== undefined);
 }
 
 function isAsk(value: unknown): value is Ask {
@@ -46,7 +58,11 @@ export function parsePageServerMessage(json: unknown): PageServerMessage | null 
   if (!Array.isArray(subagents) || !subagents.every(isAgent)) return null;
   if (!Array.isArray(finished) || !finished.every(isAgent)) return null;
   if (ask !== null && !isAsk(ask)) return null;
-  return { type: 'page', session, subagents, finished, ask, nowMs, live: json['live'] === true };
+  const base: PageServerMessage = { type: 'page', session, subagents, finished, ask, nowMs, live: json['live'] === true };
+  if (!('untrusted' in json)) return base;
+  // A bad entry drops out alone: the page shows only files it can trust exactly as sent.
+  const untrusted = json['untrusted'];
+  return { ...base, untrusted: Array.isArray(untrusted) ? untrusted.filter(isUntrustedRuleFile) : [] };
 }
 
 export function parsePageClientMessage(json: unknown): PageClientMessage | null {

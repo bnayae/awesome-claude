@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { AGENT_KIND_BADGE, AGENT_STATE_GLYPH, AGENTS_HEADING, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink } from '@herd/model';
+import { AGENT_KIND_BADGE, AGENT_STATE_GLYPH, AGENTS_HEADING, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, formatClock, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink, type UntrustedRuleFile } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
@@ -1062,6 +1062,67 @@ describe('a session with no task list', () => {
     expect(document.querySelector('#groups .empty')).not.toBeNull();
     await page2({ state: 'idle', startedAt: '2026-12-16T09:00:00.000Z' });
     expect(mainRow()).not.toBeNull();
+  });
+});
+
+describe('automation', () => {
+  const file: UntrustedRuleFile = {
+    path: '/r/api/.claude/herd-auto.json', scope: 'project', hash: 'f'.repeat(64),
+    rules: [{ id: 'plan-gate', when: 'the plan is approved' }, { id: 'evil', when: '<img src=x onerror="window.pwned=1">' }],
+  };
+  const lines = (): string[] => [...document.querySelectorAll('#autoLog li')].map((li) => li.textContent);
+
+  test('each auto-continue is one line, newest first: Auto-approved by <id> (<scope>), <time>: <question>', () => {
+    const at1 = Date.UTC(2026, 11, 23, 9, 5);
+    const at2 = Date.UTC(2026, 11, 23, 9, 40);
+    herd.receive(page({ session: agent({ autoContinues: [
+      { at: at1, ruleId: 'plan-gate', scope: 'project', question: 'Approve the plan?' },
+      { at: at2, ruleId: 'spec-gate', scope: 'local', question: '<b>Approve</b> the spec?' },
+    ] }) }));
+    expect(byId('autoLog').hidden).toBe(false);
+    expect(lines()).toEqual([
+      `Auto-approved by spec-gate (local), ${formatClock(at2, Date.now())}: <b>Approve</b> the spec?`,
+      `Auto-approved by plan-gate (project), ${formatClock(at1, Date.now())}: Approve the plan?`,
+    ]);
+    expect(byId('autoLog').querySelector('b')).toBeNull();
+  });
+
+  test('with no auto-continues the section is not shown', () => {
+    expect(byId('autoLog').hidden).toBe(true);
+    herd.receive(page());
+    expect(byId('autoLog').hidden).toBe(true);
+    expect(lines()).toEqual([]);
+  });
+
+  test('an untrusted file shows its path, scope, each rule as <id>: <when>, and a Trust button; rule text stays text', () => {
+    herd.receive(page({ untrusted: [file] }));
+    const box = byId('autoTrust');
+    expect(box.hidden).toBe(false);
+    const item = box.querySelector('.trust-file');
+    expect(item?.querySelector('.trust-path')?.textContent).toBe(file.path);
+    expect(item?.querySelector('.trust-scope')?.textContent).toBe('project');
+    expect([...(item?.querySelectorAll('.trust-rule') ?? [])].map((r) => r.textContent)).toEqual(['plan-gate: the plan is approved', 'evil: <img src=x onerror="window.pwned=1">']);
+    expect(box.querySelector('img')).toBeNull();
+    const button = item?.querySelector('button');
+    expect(button?.textContent).toBe('Trust');
+  });
+
+  test('Trust sends exactly the trust-rules message with the shown path and hash', async () => {
+    herd.receive(page({ untrusted: [file] }));
+    const button = byId('autoTrust').querySelector('button');
+    if (!(button instanceof HTMLButtonElement)) throw new Error('no Trust button');
+    button.click();
+    await settle();
+    expect(sent).toEqual([{ type: 'trust-rules', path: file.path, hash: file.hash }]);
+  });
+
+  test('with no untrusted files nothing is shown', () => {
+    herd.receive(page());
+    expect(byId('autoTrust').hidden).toBe(true);
+    expect(byId('autoTrust').querySelector('button')).toBeNull();
+    herd.receive(page({ untrusted: [file] }));
+    herd.receive(page({ untrusted: [] }));
+    expect(byId('autoTrust').hidden).toBe(true);
   });
 });
 

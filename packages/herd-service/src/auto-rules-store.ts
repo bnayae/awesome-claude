@@ -1,16 +1,11 @@
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { resolvePlace, type GitRun } from '@herd/git';
-import { AUTO_SCOPES, mergeAutoRules, parseAutoRuleFile, type AutoRule, type AutoScope, type ScopedRule } from '@herd/model';
+import { AUTO_SCOPES, mergeAutoRules, parseAutoRuleFile, type AutoRule, type AutoScope, type ScopedRule, type UntrustedRuleFile } from '@herd/model';
 import { hashFile, type TrustStore } from './auto-trust-store.js';
 
-export interface UntrustedFile {
-  readonly path: string;
-  readonly scope: AutoScope;
-  readonly hash: string;
-  /** The file's enabled rules only. */
-  readonly rules: readonly { readonly id: string; readonly when: string }[];
-}
+/** The page shows these, so the shape lives in the model. */
+export type UntrustedFile = UntrustedRuleFile;
 
 export interface RuleScan {
   readonly rules: readonly ScopedRule[];

@@ -7,7 +7,7 @@ import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyAutoContin
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { AutoVerdict, JudgeAuto } from './auto-judge.js';
 import { appendAutoLog } from './auto-log.js';
-import type { RuleScan } from './auto-rules-store.js';
+import type { RuleScan, UntrustedFile } from './auto-rules-store.js';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { pageHostFor, pageTicket, pageUrl, SESSION_ID, type PageHost } from './page-access.js';
@@ -98,6 +98,8 @@ const MAX_NOTE = 200;
 const GIT_EVERY_MS = 60_000;
 /** Client messages are small (hello, answer). Larger frames close that client. */
 const MAX_CLIENT_MESSAGE = 64 * 1024;
+/** How long the page keeps a session's list of rule files that wait for trust. */
+const UNTRUSTED_REFRESH_MS = 5_000;
 
 type StopEvent = Extract<HookEvent, { readonly event: 'Stop' }>;
 type MatchVerdict = Extract<AutoVerdict, { readonly kind: 'match' }>;
@@ -373,8 +375,25 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const setChromeProfile = (profile: string | null): void => {
     if (chromeOpener.setDefault(profile)) announceChrome();
   };
+  // Pages are pushed at every step, and a rule scan asks git for the root: the page list is read at most every few seconds.
+  const untrustedSeen = new Map<string, { readonly at: number; readonly files: readonly UntrustedFile[] }>();
+  const untrustedFor = (cwd: string): readonly UntrustedFile[] => {
+    const readRules = options.readRules;
+    if (readRules === undefined) return [];
+    const seen = untrustedSeen.get(cwd);
+    // The wall clock, not the service clock: a test's fixed clock must not keep a list forever.
+    if (seen !== undefined && Date.now() - seen.at < UNTRUSTED_REFRESH_MS) return seen.files;
+    let files: readonly UntrustedFile[] = [];
+    try {
+      files = readRules(cwd).untrusted;
+    } catch {
+      log('automation rules could not be read');
+    }
+    untrustedSeen.set(cwd, { at: Date.now(), files });
+    return files;
+  };
   const pages = createPageClients({
-    message: (sessionId) => pageMessage(state, sessionId, now()),
+    message: (sessionId) => pageMessage(state, sessionId, now(), untrustedFor),
     askAnswer: (sessionId, askId, raw) => {
       const held = asks.get(sessionId);
       const ask = state.agents[sessionId]?.ask;
@@ -399,6 +418,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }
       if (!listed) return;
       trust(file, hash);
+      untrustedSeen.delete(cwd);
       pages.push(sessionId);
     },
   });

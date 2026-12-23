@@ -103,3 +103,26 @@ describe('trust-rules page message', () => {
     }
   });
 });
+
+describe('untrusted rule files', () => {
+  const file = { path: '/r/.claude/herd-auto.json', scope: 'project', hash: 'c'.repeat(64), rules: [{ id: 'plan-gate', when: 'the plan is approved' }] };
+
+  test('kept as sent, the exact path and hash; missing (older service) stays missing', () => {
+    expect(parsePageServerMessage(JSON.parse(JSON.stringify({ ...page, untrusted: [file] })))?.untrusted).toEqual([file]);
+    expect(parsePageServerMessage(JSON.parse(JSON.stringify(page)))).not.toHaveProperty('untrusted');
+  });
+
+  test('a bad entry is dropped, the good ones stay; a field that is not a list reads as none', () => {
+    const bad = [
+      { ...file, scope: 'user' },
+      { ...file, scope: 'team' },
+      { ...file, path: 5 },
+      { ...file, hash: 'not-hex' },
+      { ...file, rules: [{ id: 'x' }] },
+      { ...file, rules: 'none' },
+      null,
+    ];
+    expect(parsePageServerMessage({ ...page, untrusted: [...bad, file] })?.untrusted).toEqual([file]);
+    expect(parsePageServerMessage({ ...page, untrusted: 'x' })?.untrusted).toEqual([]);
+  });
+});

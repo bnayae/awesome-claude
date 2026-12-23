@@ -1,6 +1,6 @@
 // The `db` the claude.ai task page template reads, fed from Herd's page socket instead of claude.ai.
 import type { PageClientMessage, PageServerMessage } from '@herd/model';
-import { agentDocs, answerFor, askDoc, metaDoc, taskDocs, type AgentDoc, type AskDoc, type MetaDoc, type TaskDoc } from './documents.js';
+import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, metaDoc, taskDocs, type AgentDoc, type AskDoc, type AutoContinuesDoc, type AutoUntrustedDoc, type MetaDoc, type TaskDoc } from './documents.js';
 
 export type DbErrorCode = 'herd-offline' | 'herd-untracked' | 'no-ask' | 'bad-answer';
 
@@ -44,6 +44,11 @@ export interface AskRef extends DocRef<AskDoc> {
   update(data: AskUpdate): Promise<void>;
 }
 
+export interface UntrustedRef extends DocRef<AutoUntrustedDoc> {
+  /** Trusts a rule file: sends the path and hash exactly as given, which are the ones the page showed. */
+  trust(path: string, hash: string): Promise<void>;
+}
+
 export interface Query<T> {
   onSnapshot(next: (snapshot: QuerySnapshot<T>) => void, error?: OnError): Unsubscribe;
 }
@@ -59,6 +64,8 @@ export type NoDoc = Readonly<Record<string, never>>;
 export interface Db {
   doc(path: 'asks/current'): AskRef;
   doc(path: 'meta/page'): DocRef<MetaDoc>;
+  doc(path: 'auto/continues'): DocRef<AutoContinuesDoc>;
+  doc(path: 'auto/untrusted'): UntrustedRef;
   doc(path: string): DocRef<NoDoc>;
   collection(name: 'tasks'): Collection<TaskDoc>;
   collection(name: 'agents'): Collection<AgentDoc>;
@@ -142,6 +149,8 @@ export function createDb(transport: Transport): HerdDb {
   const meta = new Channel<MetaDoc, DocSnapshot<MetaDoc>>(docSnapshot);
   // No errors: the page keeps its live state from the tasks collection; an untracked session has no agents.
   const agents = new Channel<readonly AgentDoc[], QuerySnapshot<AgentDoc>>(querySnapshot);
+  const continues = new Channel<AutoContinuesDoc, DocSnapshot<AutoContinuesDoc>>(docSnapshot);
+  const untrusted = new Channel<AutoUntrustedDoc, DocSnapshot<AutoUntrustedDoc>>(docSnapshot);
   let message: PageServerMessage | null = null;
   /** Why the tasks listeners got an error; cleared by the next message with a session. */
   let failure: DbError | undefined;
@@ -163,15 +172,24 @@ export function createDb(transport: Transport): HerdDb {
 
   const askRef: AskRef = { onSnapshot: (next, error) => ask.add({ next, error }, undefined), update };
   const metaRef: DocRef<MetaDoc> = { onSnapshot: (next, error) => meta.add({ next, error }, undefined) };
+  const continuesRef: DocRef<AutoContinuesDoc> = { onSnapshot: (next, error) => continues.add({ next, error }, undefined) };
+  const untrustedRef: UntrustedRef = {
+    onSnapshot: (next, error) => untrusted.add({ next, error }, undefined),
+    trust: (path, hash) => (transport.send({ type: 'trust-rules', path, hash }) ? Promise.resolve() : Promise.reject(new DbError('herd-offline'))),
+  };
   const tasksCollection: Collection<TaskDoc> = { orderBy: () => ({ onSnapshot: (next, error) => tasks.add({ next, error }, failure) }) };
   const agentsCollection: Collection<AgentDoc> = { orderBy: () => ({ onSnapshot: (next, error) => agents.add({ next, error }, undefined) }) };
 
   function doc(path: 'asks/current'): AskRef;
   function doc(path: 'meta/page'): DocRef<MetaDoc>;
+  function doc(path: 'auto/continues'): DocRef<AutoContinuesDoc>;
+  function doc(path: 'auto/untrusted'): UntrustedRef;
   function doc(path: string): DocRef<NoDoc>;
-  function doc(path: string): AskRef | DocRef<MetaDoc> | DocRef<NoDoc> {
+  function doc(path: string): AskRef | DocRef<MetaDoc> | DocRef<AutoContinuesDoc> | UntrustedRef | DocRef<NoDoc> {
     if (path === 'asks/current') return askRef;
     if (path === 'meta/page') return metaRef;
+    if (path === 'auto/continues') return continuesRef;
+    if (path === 'auto/untrusted') return untrustedRef;
     return noDoc;
   }
   function collection(name: 'tasks'): Collection<TaskDoc>;
@@ -191,6 +209,8 @@ export function createDb(transport: Transport): HerdDb {
       ask.set(askNow);
       meta.set(metaDoc(next));
       agents.set(agentDocs(next));
+      continues.set(autoContinuesDoc(next));
+      untrusted.set(autoUntrustedDoc(next));
       if (next.session === null) {
         fail('herd-untracked');
         return;

@@ -34,6 +34,15 @@ export interface ScopedRule extends AutoRule {
   readonly scope: AutoScope;
 }
 
+/** A project or local rule file that waits for the owner's trust: its exact path, the hash of its bytes, its enabled rules. */
+export interface UntrustedRuleFile {
+  readonly path: string;
+  readonly scope: AutoScope;
+  readonly hash: string;
+  /** The file's enabled rules only. */
+  readonly rules: readonly { readonly id: string; readonly when: string }[];
+}
+
 const ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
 function hasControlChar(text: string): boolean {

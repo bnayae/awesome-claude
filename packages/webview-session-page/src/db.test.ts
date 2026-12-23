@@ -1,7 +1,7 @@
-import type { Ask, PageClientMessage, SessionTask } from '@herd/model';
+import type { Ask, PageClientMessage, SessionTask, UntrustedRuleFile } from '@herd/model';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { createDb, OFFLINE_SUBTITLE, type DbError } from './db.js';
-import type { AgentDoc, AskDoc, MetaDoc, TaskDoc } from './documents.js';
+import type { AgentDoc, AskDoc, AutoContinuesDoc, AutoUntrustedDoc, MetaDoc, TaskDoc } from './documents.js';
 import { agent, NOW, page } from './fixtures.js';
 
 const choiceAsk: Ask = { id: 'k1', spec: { kind: 'choice', question: 'Which DB?', options: ['A', 'B'] }, openedAt: NOW };
@@ -154,6 +154,32 @@ describe('update', () => {
   test('the rejection is an Error', async () => {
     herd.receive(page());
     await expect(herd.db.doc('asks/current').update({ answer: 'B' })).rejects.toBeInstanceOf(Error);
+  });
+});
+
+describe('automation docs', () => {
+  const file: UntrustedRuleFile = { path: '/r/.claude/herd-auto.json', scope: 'project', hash: 'e'.repeat(64), rules: [{ id: 'plan-gate', when: 'the plan is approved' }] };
+
+  test('auto/continues and auto/untrusted follow the page messages', () => {
+    const continues: AutoContinuesDoc[] = [];
+    const untrusted: AutoUntrustedDoc[] = [];
+    herd.db.doc('auto/continues').onSnapshot((s) => { continues.push(s.data()); });
+    herd.db.doc('auto/untrusted').onSnapshot((s) => { untrusted.push(s.data()); });
+    herd.receive(page());
+    herd.receive(page({ untrusted: [file], session: agent({ autoContinues: [{ at: NOW, ruleId: 'plan-gate', scope: 'project', question: 'Go on?' }] }) }));
+    expect(continues).toEqual([{ items: [] }, { items: [{ at: new Date(NOW).toISOString(), ruleId: 'plan-gate', scope: 'project', question: 'Go on?' }] }]);
+    expect(untrusted).toEqual([{ files: [] }, { files: [file] }]);
+  });
+
+  test('trust sends exactly the trust-rules message with the path and hash given', async () => {
+    herd.receive(page({ untrusted: [file] }));
+    await expect(herd.db.doc('auto/untrusted').trust(file.path, file.hash)).resolves.toBeUndefined();
+    expect(sent).toEqual([{ type: 'trust-rules', path: file.path, hash: file.hash }]);
+  });
+
+  test('trust rejects with herd-offline when the message cannot be sent', async () => {
+    sendOk = false;
+    await expect(herd.db.doc('auto/untrusted').trust(file.path, file.hash)).rejects.toMatchObject({ code: 'herd-offline' });
   });
 });
 

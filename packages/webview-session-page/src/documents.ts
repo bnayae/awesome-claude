@@ -1,7 +1,7 @@
 // Pure mapping from a Herd page message to the documents the claude.ai task page template reads.
 import {
   AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, CHART, deriveState, groupActivity, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd, taskPicture, taskWaits,
-  type ActivityLevels, type Agent, type AgentState, type AskAnswer, type AskSpec, type PageServerMessage, type PictureAgent, type SessionTask, type TaskPicture, type TaskState,
+  type ActivityLevels, type Agent, type AgentState, type AskAnswer, type AskSpec, type PageServerMessage, type PictureAgent, type SessionTask, type TaskPicture, type TaskState, type AutoScope, type UntrustedRuleFile,
 } from '@herd/model';
 
 /** A bar chart of tool calls: one level (0 to 1) per bar, oldest first, over the span `from` to `to` (ISO). No `to`: the span ends now. */
@@ -303,6 +303,33 @@ export function metaDoc(message: PageServerMessage): MetaDoc {
     ...(earlier.length === 0 ? {} : { earlier }),
     ...((session.taskList ?? []).length === 0 ? { session: sessionDoc(session, state, message.live) } : {}),
   };
+}
+
+/** One `auto/continues` item: a rule let the session go on. `at` is ISO. */
+export interface AutoContinueDoc {
+  readonly at: string;
+  readonly ruleId: string;
+  readonly scope: AutoScope;
+  readonly question: string;
+}
+
+/** `auto/continues`: the session's auto-continues, newest first. Only the local Herd page fills it. */
+export interface AutoContinuesDoc {
+  readonly items: readonly AutoContinueDoc[];
+}
+
+/** `auto/untrusted`: the rule files of the session's root that wait for trust, as the service sent them. */
+export interface AutoUntrustedDoc {
+  readonly files: readonly UntrustedRuleFile[];
+}
+
+export function autoContinuesDoc(message: PageServerMessage): AutoContinuesDoc {
+  const items = message.session?.autoContinues ?? [];
+  return { items: [...items].reverse().map(({ at, ruleId, scope, question }) => ({ at: iso(at), ruleId, scope, question })) };
+}
+
+export function autoUntrustedDoc(message: PageServerMessage): AutoUntrustedDoc {
+  return { files: message.untrusted ?? [] };
 }
 
 /** The answer a text from the page gives to `spec`, or null when it does not answer it. */
