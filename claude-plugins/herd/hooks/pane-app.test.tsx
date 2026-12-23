@@ -442,6 +442,10 @@ for (const surface of ['desktop', 'vscode'] as const) {
     const at = texts.indexOf(line)
     expect(at).toBeGreaterThan(-1)
     expect(texts.slice(at - 3, at + 2)).toEqual([AGENT_STATE_GLYPH['needs-you'], GLYPH.waitMark, ROW_WORDS.needsYou, line, ROW_WORDS.monitor])
+    // A long question stays readable: the line wraps, at most two lines, as the summary does. The kit leaves out the default `wrap`.
+    const shown = await ui.find({ type: 'Text', text: line })
+    expect(shown?.props.maxLines).toBe(2)
+    expect(shown?.props.wrap).not.toBe('truncate-end')
     // The strip's words take the review tone, as the row's pill does.
     expect((await ui.findAll({ type: 'Text', text: ROW_WORDS.needsYou })).map((t) => t.props.color)).toEqual([PALETTE.dark.review, PALETTE.dark.review])
     await ui.unmount()
