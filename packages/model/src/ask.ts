@@ -82,8 +82,10 @@ export function parseAskAnswer(json: unknown, spec: AskSpec): AskAnswer | null {
   if (!isRecord(json) || str(json, 'kind') !== spec.kind) return null;
   switch (spec.kind) {
     case 'choice': {
-      const choice = str(json, 'choice');
-      if (choice !== undefined) return spec.options.includes(choice) ? { kind: 'choice', choice } : null;
+      if ('choice' in json) {
+        const choice = str(json, 'choice');
+        return choice !== undefined && spec.options.includes(choice) ? { kind: 'choice', choice } : null;
+      }
       const other = str(json, 'other');
       return other !== undefined && within(other, 1, ANSWER_MAX) ? { kind: 'choice', other } : null;
     }

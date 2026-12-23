@@ -4941,8 +4941,10 @@ function parseAskAnswer(json, spec) {
   if (!isRecord(json) || str(json, "kind") !== spec.kind) return null;
   switch (spec.kind) {
     case "choice": {
-      const choice = str(json, "choice");
-      if (choice !== void 0) return spec.options.includes(choice) ? { kind: "choice", choice } : null;
+      if ("choice" in json) {
+        const choice = str(json, "choice");
+        return choice !== void 0 && spec.options.includes(choice) ? { kind: "choice", choice } : null;
+      }
       const other = str(json, "other");
       return other !== void 0 && within(other, 1, ANSWER_MAX) ? { kind: "choice", other } : null;
     }

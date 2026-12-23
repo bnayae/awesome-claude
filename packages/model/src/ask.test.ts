@@ -45,6 +45,8 @@ describe('parseAskAnswer', () => {
   test('choice: when a choice key is present, only it counts', () => {
     expect(parseAskAnswer({ kind: 'choice', choice: 'a', other: 'more' }, choice)).toEqual({ kind: 'choice', choice: 'a' });
     expect(parseAskAnswer({ kind: 'choice', choice: 'z', other: 'more' }, choice)).toBeNull();
+    expect(parseAskAnswer({ kind: 'choice', choice: 5, other: 'more' }, choice)).toBeNull();
+    expect(parseAskAnswer({ kind: 'choice', choice: undefined, other: 'more' }, choice)).toBeNull();
   });
   test('other answers only a choice', () => {
     expect(parseAskAnswer({ kind: 'text', other: 'x' }, { kind: 'text', question: 'Name?' })).toBeNull();

@@ -23,7 +23,7 @@ Run a fake job so the owner can watch every Herd monitor state. Follow these ste
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/tasks.mjs" "${CLAUDE_SESSION_ID}" '[{"id":"<native task id>","status":"<state>","note":"<note>"}]'`
    - `Build · Core logic`: `review`, `fixing`, `review`, `fixing`, `review`, then done. That is 2 review rounds. Pause with `sleep 5` between states.
    - `Build · API layer`: `blocked`. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/ask.mjs" "${CLAUDE_SESSION_ID}" '{"kind":"choice","question":"Demo: unblock API layer?","options":["Unblock","Fail it"]}'` with Bash `run_in_background: true`. Its exit wakes you.
-     Answer `Unblock`: `TaskUpdate` it to in_progress, wait `sleep 5`, then done. Answer `Fail it`: `failed`. An error output: `failed`. A typed answer (`other`): `failed`, with the answer as the note.
+     Answer `Unblock`: `TaskUpdate` it to in_progress, wait `sleep 5`, then done. Answer `Fail it`: `failed`. An error output: `failed`. A typed answer (`other`): `failed`, with the note `typed answer`. Never put the typed text into a command.
    - `Ship · Release notes`: `skipped`. Do not dispatch an agent for it.
    - `Setup · Seed data`: `failed`, with the note `demo failure`.
    - Every other task: done with `TaskUpdate` when its agent replies.
