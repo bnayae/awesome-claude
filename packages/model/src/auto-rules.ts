@@ -15,8 +15,8 @@ export interface AutoRule {
   readonly action: AutoAction;
   readonly enabled: boolean;
   readonly note?: string;
-  readonly createdAt: string;
-  readonly updatedAt: string;
+  readonly createdAt?: string;
+  readonly updatedAt?: string;
 }
 
 export interface AutoRuleFile {
@@ -36,13 +36,21 @@ function parseRule(value: unknown): AutoRule | undefined {
   const createdAt = str(value, 'createdAt');
   const updatedAt = str(value, 'updatedAt');
   const note = str(value, 'note');
+  if (value['createdAt'] !== undefined && createdAt === undefined) return undefined;
+  if (value['updatedAt'] !== undefined && updatedAt === undefined) return undefined;
   if (id === undefined || id === '' || when === undefined || enabled === undefined) return undefined;
-  if (createdAt === undefined || updatedAt === undefined) return undefined;
   if (value['action'] !== 'approve') return undefined;
   if (when.length > RULE_TEXT_MAX) return undefined;
   if (value['note'] !== undefined && (note === undefined || note.length > RULE_TEXT_MAX)) return undefined;
-  const base: AutoRule = { id, when, action: 'approve', enabled, createdAt, updatedAt };
-  return note === undefined ? base : { ...base, note };
+  return {
+    id,
+    when,
+    action: 'approve',
+    enabled,
+    ...(note === undefined ? {} : { note }),
+    ...(createdAt === undefined ? {} : { createdAt }),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+  };
 }
 
 /** An Error when the file as a whole is wrong. A bad single rule is skipped, not fatal. */

@@ -22,8 +22,6 @@ const typed = (over: Partial<AutoRule> = {}): AutoRule => ({
   when: 'a',
   action: 'approve',
   enabled: true,
-  createdAt: 'c',
-  updatedAt: 'u',
   ...over,
 });
 
@@ -48,6 +46,8 @@ describe('parseAutoRuleFile', () => {
     ['bad action', { action: 'pick' }],
     ['bad enabled', { enabled: 'yes' }],
     ['long when', { when: 'x'.repeat(RULE_TEXT_MAX + 1) }],
+    ['bad createdAt', { createdAt: 5 }],
+    ['bad note type', { note: 5 }],
     ['long note', { note: 'x'.repeat(RULE_TEXT_MAX + 1) }],
   ])('skips a rule with %s and keeps the sibling', (_name, over) => {
     const rules = parsedRules([rule(over), rule({ id: 'ok' })]);
@@ -57,6 +57,13 @@ describe('parseAutoRuleFile', () => {
   it('keeps the first of a duplicate id', () => {
     const rules = parsedRules([rule({ when: 'first' }), rule({ when: 'second' })]);
     expect(rules.map((r) => r.when)).toEqual(['first']);
+  });
+
+  it('keeps a rule with no timestamps, without the keys', () => {
+    const [first] = parsedRules([rule({ createdAt: undefined, updatedAt: undefined })]);
+    expect(first).toBeDefined();
+    expect(first && 'createdAt' in first).toBe(false);
+    expect(first && 'updatedAt' in first).toBe(false);
   });
 
   it('gives a rule without note when note is missing', () => {
@@ -94,9 +101,15 @@ describe('mergeAutoRules', () => {
 
   it('does not depend on input order', () => {
     const files = [
-      { scope: 'user', rules: [typed({ when: 'a' })] },
-      { scope: 'project', rules: [typed({ when: 'b' })] },
+      { scope: 'user', rules: [typed({ id: 'u' }), typed({ id: 'shared', when: 'user' })] },
+      { scope: 'project', rules: [typed({ id: 'p' }), typed({ id: 'shared', when: 'project' })] },
+      { scope: 'local', rules: [typed({ id: 'l' }), typed({ id: 'shared', when: 'local' })] },
     ] as const;
-    expect(mergeAutoRules([...files].reverse())).toEqual(mergeAutoRules(files));
+    const forward = mergeAutoRules(files);
+    const sorted = (rules: readonly { readonly id: string }[]) => rules.map((r) => r.id).sort();
+    expect(sorted(forward)).toEqual(['l', 'p', 'shared', 'u']);
+    expect(forward.find((r) => r.id === 'shared')).toMatchObject({ when: 'local', scope: 'local' });
+    expect(mergeAutoRules([...files].reverse())).toEqual(forward);
+    expect(mergeAutoRules([files[1], files[2], files[0]])).toEqual(forward);
   });
 });
