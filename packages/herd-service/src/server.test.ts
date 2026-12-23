@@ -733,10 +733,16 @@ describe('review fixes (M2)', () => {
     const slowExec: Exec = (_file, args) =>
       args[0] === 'plugin' ? new Promise((r) => { releaseSetup = () => { r({ stdout: '[]' }); }; }) : Promise.resolve({ stdout: '[]' });
     const info = await start({ exec: slowExec });
+    let connected: () => void = () => undefined;
+    const snapshot = new Promise<void>((r) => { connected = r; });
     const pushed = new Promise<ServerMessage>((resolve) => {
-      clients.push(connect(info, 'view', (m) => { if (m.type === 'setup') resolve(m); }));
+      clients.push(connect(info, 'view', (m) => {
+        if (m.type === 'snapshot') connected();
+        if (m.type === 'setup') resolve(m);
+      }));
     });
-    await new Promise((r) => setTimeout(r, 100));
+    // Release only once the client is in: a push sent before it connects is folded into its snapshot.
+    await snapshot;
     releaseSetup();
     expect(await pushed).toEqual({ type: 'setup', setup: { extension: 'ready', reporter: 'missing', mod: 'missing', legacy: false } });
   });
