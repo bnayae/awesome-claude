@@ -58,6 +58,8 @@ A gives no link for a plugin of a marketplace that is not on disk. That is most 
 3. Installed: the `homepage`, else the `repository`, in the plugin's own `plugin.json` (C). Without this rule a link would show before "+ Add" and go away after the install.
 4. The repository page of the marketplace.
 
+As built, rule 2 reads the available row whenever one exists for the plugin id, also for an installed plugin. An installed plugin is normally not in the available list, so this changes nothing in practice.
+
 All sources are documented commands or documented files. The undocumented `plugin-directory-cache-v2.json` is not read.
 
 ## Design
@@ -75,7 +77,7 @@ SCOPES · /path/to/repo
 - The `.file` span and its style go away.
 - The tooltip of a button in the expanded row adds the file: `User: on. Applies everywhere. File: ~/.claude/settings.json. Click to change.` The file text is the one the host sends, so it is the real file when `CLAUDE_CONFIG_DIR` moves it.
 - The tooltip of a button in the collapsed row does not change.
-- The menu of the first button opens to the right, as today. The builder checks that the menu of the Local button does not leave the panel on a narrow panel.
+- The menu of a button opens under it, from the left edge of the button. In the expanded row the tooltip of a menu item opens under the menu, from the left edge of the menu. Measured in Chrome after the build: the Local menu with its tooltip ends at 460px. Before this change every tooltip ended at 461px.
 
 ### 2. Web link
 
@@ -94,7 +96,7 @@ Learn more: github.com/JuliusBrussee/caveman ↗
 
 - An object `source` with a `url`: the repository page. On `github.com`, with a `path`, the folder page: `https://github.com/<owner>/<repo>/tree/<ref or HEAD>/<path>`. An object `source` of kind `github` with a `repo` counts as `https://github.com/<repo>`.
 - A relative `source` such as `./plugins/x` (only in `marketplace.json`): the same folder in the repository of the marketplace (`repo`, or `url`). `./` gives the repository page. `metadata.pluginRoot` of the file, when set, comes before the relative path.
-- No page: a `directory` marketplace, a `command` source, a URL that is not `https:`, a path with a `..` part (the repository page is used).
+- No page: a `directory` marketplace, a `command` source, a URL that is not `https:`, a path with a `..` part (the repository page is used). A URL with a user name or a password gives no page.
 
 A `.git` ending is removed. A host other than `github.com` gets the repository page only.
 
