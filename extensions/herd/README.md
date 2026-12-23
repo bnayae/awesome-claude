@@ -2,7 +2,7 @@
 
 See every running Claude Code agent across your repositories and worktrees, know at once when one needs you, and choose what Claude can use.
 
-> Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. With the Claude plugin, herd sends nothing off your machine except the prompt summary: a long prompt goes to Anthropic's Haiku model through `claude -p`. Set `HERD_SUMMARY=off` to stop it.
+> Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. With the Claude plugin, herd sends nothing off your machine except two texts, both to Anthropic's Haiku model through `claude -p`: a long prompt, for its summary, and the end of a session's last message (up to 4,000 characters), at each turn end of a main session, to see if Claude waits for you. Set `HERD_SUMMARY=off` to stop both.
 
 Herd has two tabs, **Agents** and **Context**, and a link to **Monitor**. Install the Claude plugin too (`claude plugin marketplace add bnayae/awesome-claude`, then `claude plugin install herd@awesome-claude`) for the best experience; the extension works without it. The [install guide](https://github.com/bnayae/awesome-claude/blob/main/docs/install.md) has both steps, sharing with your team, updating and troubleshooting.
 

@@ -93,7 +93,7 @@ When teammates trust the project folder, Claude Code asks them to install the ma
 ## Options
 
 - **Turn the pane off:** set **Agent pane** to off with `/plugin configure herd@awesome-claude`, or set `pluginConfigs.herd.pane` to `false` in your settings. The hooks keep reporting; `/herd` and the pane go away.
-- **Turn the prompt summary's Haiku call off:** set `HERD_SUMMARY=off` in the environment of the Herd service. Herd then sends no prompt to Anthropic, and the page and the sidebar show the first lines of your prompt.
+- **Turn Herd's two Haiku calls off:** set `HERD_SUMMARY=off` in the environment of the Herd service. Herd then sends no prompt and no message end to Anthropic. The page and the sidebar show the first lines of your prompt, and a turn that ends with a question does not show as Needs you.
 - **VS Code settings** are listed in the [extension README](../extensions/herd/README.md#settings).
 
 ## Update
@@ -126,6 +126,6 @@ Herd keeps its local state in `~/.claude-herd/`: sessions, stats and history. De
 
 ## What Herd runs and sends
 
-The plugin runs hooks and a small local service. The service listens on loopback only (`127.0.0.1` and `::1`) and serves each session's Herd page there. Everything stays on this machine except two things: a claude.ai page, which Claude publishes only when you ask for it in the chat, and the prompt summary. The summary is on by default: when a main-session prompt is longer than its first lines show, the service sends it (up to 4000 characters) to Anthropic's Haiku model through `claude -p`. Set `HERD_SUMMARY=off` to stop it. A short note at the start of each session tells Claude how to ask you a question and how to report its task list on its Herd page. It does not hold the page URL. Herd treats Claude on this machine as trusted: a script Claude runs could read the service token. The details are in the [plugin README](../claude-plugins/herd/README.md#what-runs-and-what-is-sent).
+The plugin runs hooks and a small local service. The service listens on loopback only (`127.0.0.1` and `::1`) and serves each session's Herd page there. Everything stays on this machine except three things: a claude.ai page, which Claude publishes only when you ask for it in the chat, the prompt summary, and the turn-end check. Both Haiku calls are on by default and go to Anthropic's Haiku model through `claude -p`. For the summary, when a main-session prompt is longer than its first lines show, the service sends it (up to 4000 characters). For the turn-end check, at each turn end of a main session, the service sends the end of the session's last chat message (up to 4000 characters), to see if Claude waits for you. Set `HERD_SUMMARY=off` to stop both. A short note at the start of each session tells Claude how to ask you a question and how to report its task list on its Herd page. It does not hold the page URL. Herd treats Claude on this machine as trusted: a script Claude runs could read the service token. The details are in the [plugin README](../claude-plugins/herd/README.md#what-runs-and-what-is-sent).
 
 Questions and bugs: [open an issue](https://github.com/bnayae/awesome-claude/issues).

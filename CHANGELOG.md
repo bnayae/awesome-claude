@@ -5,6 +5,10 @@
 New:
 - Session page: a session with no task list shows no summary card (count, progress bar, legend). An "Agents" section takes the place of the placeholder text: first the main session with its state, its current step, the session chart and its run time, then its subagents and background shell jobs. Finished ones stay behind "+ N finished agents". A page with a task list did not change.
 
+- Needs you: a session whose turn ends with a question, or with a request only you can answer, shows as Needs you with that question, on every Herd view. Answer in the chat. At each turn end of a main session, Herd sends the end of the last chat message (up to 4,000 characters) to Anthropic's Haiku model through `claude -p`, to see if Claude waits for you. `HERD_SUMMARY=off` stops this call and the prompt summary call.
+- The question dialog and plan approval show their own question in Herd, not "Claude needs your permission".
+- Herd offers no Allow and Deny for the question dialog and plan approval. The session's own dialog handles them.
+
 Breaking: none.
 
 ## Herd 1.9.0 (extension) and Claude plugin 1.9.0

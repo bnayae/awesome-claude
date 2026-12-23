@@ -95,12 +95,14 @@ Each hook sends its event to the Herd service on `127.0.0.1` and exits at once. 
 
 | Events | What Herd shows |
 |---|---|
-| `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SessionEnd` | Sessions that run, end their turn, or fail |
+| `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SessionEnd` | Sessions that run, end their turn, or fail. A turn that ends with a question shows as Needs you |
 | `PreToolUse`, `PostToolUseFailure` | The current step, tool calls, errors |
 | `PermissionRequest`, `PermissionDenied`, `Notification` | "Needs you" and the question Claude asks |
 | `SubagentStart`, `SubagentStop` | Subagents under their session |
 | `TaskCreated`, `TaskCompleted` | Task progress |
 | `PostToolUse` (`TaskCreate`, `TaskUpdate`, `TodoWrite` only) | Task list and states |
+
+A turn that ends with a question shows as **Needs you**, with the question, on every Herd view. It counts when Claude cannot go on without you: it asks you to approve or review something, to choose, to answer a question it needs, or to do something only you can do. An optional offer at the end of finished work ("Want me to also add tests?") does not count. Answer in the chat. Herd has no answer button for it. A few seconds after the turn ends, the question shows. The question dialog and plan approval show their own question text. Herd offers no Allow and Deny for these two: the session's own dialog handles them.
 
 One exception to "exits at once": the `PermissionRequest` hook waits up to 120 seconds for Allow or Deny from an open VS Code Herd view. An open Herd page does not hold it. Your own permission dialog stays open and works while it waits; whichever answers first applies. With no VS Code view open, it exits at once. Change the limit with the `HERD_PERMISSION_WAIT_MS` environment variable.
 
@@ -118,10 +120,11 @@ One exception to "exits at once": the `PermissionRequest` hook waits up to 120 s
 
 - **A newer plugin replaces an older service.** The service reports its version in `/health`. When the plugin is newer, it stops the old service and starts its own. A newer service is never replaced by an older plugin.
 - **The summary sends your prompt to Anthropic.** It is on by default. When a main-session prompt is longer than its first lines show (more than 3 lines, or a line over 120 characters), the service runs `claude -p --model haiku` on this machine, in its own helper folder, with no tools, and sends that prompt (up to 4000 characters) to Anthropic's Haiku model, as any Claude Code request is sent. Subagent prompts and short prompts are never sent. The prompt text stays in memory and never goes to disk. Set `HERD_SUMMARY=off` in the service's environment to stop it; the first lines of the prompt then stay as the summary.
+- **The turn-end check sends the end of Claude's last message to Anthropic.** It is on by default. At each turn end of a main session, the service reads the end of the session's last chat message (up to 4000 characters) and, a moment later, runs `claude -p --model haiku` the same way, to ask one thing: does Claude now wait for you? A session that closes before the check is skipped. The text stays in memory and never goes to disk or to a log. Set `HERD_SUMMARY=off` in the service's environment to stop it; a turn that ends with a question then does not show as Needs you.
 - **`scripts/session-note.mjs`** also tells the service it sent the note (`/task-guide`). The service keeps the session ids that got it, or ran `/herd:monitor`, in `~/.claude-herd/task-guides.json` for 30 days, so the orange box stays away after a restart.
 - **`scripts/task-state.mjs`** posts one task state to the service on `127.0.0.1` and exits 0, also on failure.
 
-Apart from the summary, nothing leaves your machine. Herd collects no analytics.
+Apart from the summary and the turn-end check, nothing leaves your machine. Herd collects no analytics.
 
 ## Remove
 
