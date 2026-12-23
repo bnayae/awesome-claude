@@ -83,7 +83,7 @@ a form (`/herd:auto`), or by asking a Haiku agent to do it (phases 2 and 3).
 
 | Approach | Trade-off | Picked |
 | --- | --- | --- |
-| **A.** The `Stop` hook waits for the service. The service runs the auto judge and answers with a signed verdict. On a match the hook prints `decision: block`. | Uses a documented Claude Code mechanism. The service keeps one place for state, rules and Haiku calls. Cost: up to about 10 s wait at a turn end, only in a session that has rules in scope. | Yes |
+| **A.** The `Stop` hook waits for the service. The service runs the auto judge and answers with a signed verdict. On a match the hook prints `decision: block`. | Uses a documented Claude Code mechanism. The service keeps one place for state, rules and Haiku calls. Cost: up to 20 s wait at a turn end, only in a session that has rules in scope. | Yes |
 | **B.** The service sends the reply after `Stop`, with no wait. | No delay. But nothing lets a service type into a session. Not feasible. | No |
 | **C.** A `Stop` hook script runs Haiku by itself, with no service. | Works with the service down. Duplicates the judge and spawn code. The Needs-you state and the auto decision can disagree. | No |
 
@@ -135,12 +135,12 @@ rule for themself with a local rule of the same `id` and `enabled: false` (the d
 ### 2. The `Stop` hook
 
 A new script, `claude-plugins/herd/scripts/auto.mjs`, is a second hook on `Stop`, next to `report.mjs`.
-`report.mjs` does not change and stays non-blocking. The hook timeout of `auto.mjs` is 15 s.
+`report.mjs` does not change and stays non-blocking. The hook timeout of `auto.mjs` is 25 s.
 
 `auto.mjs`:
 
 1. Reads stdin. Exits with no output when `agent_id` is set (a subagent).
-2. Makes a nonce and posts the input to `/auto` with `x-herd-nonce`, with a 13 s limit.
+2. Makes a nonce and posts the input to `/auto` with `x-herd-nonce`, with a 23 s limit.
 3. On `{ "decision": "continue", "ruleId", "reason", "sig" }` with a valid signature, it prints
    `{"decision":"block","reason":"<reason>"}`.
 4. On anything else (no service, `{}`, a bad signature, a timeout, an error) it prints nothing. Exit code 0
@@ -162,7 +162,8 @@ a session continue.
 5. On a match: record it, apply it to the model, and answer with the signed `continue`. The reason text is:
    `Herd auto-approved this by the rule "<id>" (<scope>): <when>. Continue with the next step. Do not ask again for this approval.`
 6. On `WAITING`: apply the question as the turn-end design's `applyTurnQuestion` does, and answer `{}`.
-7. On `DONE`, an Error or a timeout: answer `{}`.
+7. On `DONE`: answer `{}`. On an Error or a timeout: answer `{}`, and run the turn-end judge for this `Stop` as
+   `/hook` would have, so the gate can still show Needs you.
 
 `/hook` still gets the same `Stop` from `report.mjs`. The service must then skip the async turn-end judge for a
 `Stop` that `/auto` handles. The builder picks how the two paths agree on that (for example a short claim per
@@ -170,7 +171,7 @@ session and `stoppedAt`). Both hooks run at the same time, so either can reach t
 
 ### 4. The auto judge
 
-A third helper next to `claudeSummarizer`, with the shared spawn code, the same flags and folder, and a 10 s
+A third helper next to `claudeSummarizer`, with the shared spawn code, the same flags and folder, and a 20 s
 timeout.
 
 - Type: `(lastMessage, rules, signal?) => Promise<AutoVerdict | Error>`, never throws.
