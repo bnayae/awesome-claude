@@ -92,6 +92,11 @@ button:disabled { cursor:default; }
 .detail { padding:6px 10px 10px 36px; font-size:12px; border-top:1px dashed var(--line); background:var(--panel); }
 .detail h5 { margin:8px 0 2px; font-size:10.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); font-weight:500; }
 .detail .desc { color:var(--hi); }
+.web { display:flex; gap:4px; align-items:baseline; margin:3px 0; font-size:11px; color:var(--dim); }
+.web .wl { white-space:nowrap; }
+.wlink { background:none; border:none; padding:0; font:inherit; color: var(--vscode-textLink-foreground, #6cb6ff); cursor:pointer; text-decoration:underline; min-width:0; display:inline-flex; gap:.3em; white-space:nowrap; text-align:left; }
+.wlink .wu { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.wlink:hover, .wlink:focus { color: var(--vscode-textLink-activeForeground, #6cb6ff); }
 .parts { margin:0; padding:0; list-style:none; font-size:11px; }
 .parts li { display:flex; gap:8px; }
 .parts .pc { margin-left:auto; color:var(--dim); }

@@ -502,7 +502,7 @@ describe('catalog view', () => {
 
   test('every button and menu item has a tooltip', async () => {
     const extra = Array.from({ length: 205 }, (_, i) => unit({ id: `plugin:z${String(i).padStart(3, '0')}@mk`, kind: 'plugin', name: `z${String(i).padStart(3, '0')}`, marketplace: 'mk' }));
-    await show(dataMsg({ units: [caveman, review, own, ownAgent, github, managed, codeReview, ...extra] }));
+    await show(dataMsg({ units: [{ ...caveman, web: 'https://github.com/o/caveman' }, review, own, ownAgent, github, managed, codeReview, ...extra] }));
     const untitled = (): string[] => [
       ...qa('button, [role="button"]').filter((b) => (b.getAttribute('title') ?? '').trim() === '').map((b) => `${b.className} ${b.textContent.trim()}`),
       ...qa('.mi').filter((m) => (m.querySelector('.info')?.getAttribute('data-tip') ?? '').trim() === '').map((m) => `mi ${m.textContent.trim()}`),
@@ -1041,5 +1041,38 @@ describe('row undo', () => {
     await show(dataMsg({ units: [caveman, part], undo: { [part.id]: [{ scope: 'project', from: 'off', to: 'unset' }, { scope: 'local', from: 'unset', to: 'off' }] } }));
     await click(`.row[data-id="${part.id}"] .undo`);
     expect(qa('.confirm.undoing .change').map((c) => c.textContent.trim())).toEqual(['Project: blocked → not set (.claude/settings.json)', 'Local: not set → blocked (.claude/settings.local.json)']);
+  });
+});
+
+describe('the Learn more link', () => {
+  const linked = { ...caveman, web: 'https://github.com/JuliusBrussee/caveman' };
+  test('a plugin row shows its page and posts open-link with the unit id', async () => {
+    await show(dataMsg({ units: [linked, review] }));
+    await click(`.row[data-id="${linked.id}"] .tgl`);
+    expect(text('.detail .web')).toBe('Learn more: github.com/JuliusBrussee/caveman ↗');
+    expect(el('.detail .wlink').title).toBe('Opens https://github.com/JuliusBrussee/caveman in your browser.');
+    await click('.detail .wlink');
+    expect(sent).toContainEqual({ type: 'open-link', unitId: linked.id });
+    expect(q('.detail')).not.toBeNull();
+  });
+  test('a part shows the page of its plugin', async () => {
+    await show(dataMsg({ units: [linked, review] }));
+    await click(`.row[data-id="${review.id}"] .tgl`);
+    expect(text('.detail .web')).toBe('Learn more (plugin caveman): github.com/JuliusBrussee/caveman ↗');
+    await click('.detail .wlink');
+    expect(sent).toContainEqual({ type: 'open-link', unitId: review.id });
+  });
+  test('a plugin that is not installed shows its page', async () => {
+    await show(dataMsg({ units: [{ ...codeReview, web: 'https://github.com/o/code-review' }] }));
+    await click('[data-chip="state:not-installed"]');
+    await click(`.row[data-id="${codeReview.id}"] .tgl`);
+    expect(text('.detail .web')).toBe('Learn more: github.com/o/code-review ↗');
+  });
+  test('no line for an own skill or a plugin with no page', async () => {
+    await show(dataMsg({ units: [caveman, own] }));
+    await click(`.row[data-id="${own.id}"] .tgl`);
+    expect(q('.detail .web')).toBeNull();
+    await click(`.row[data-id="${caveman.id}"] .tgl`);
+    expect(q('.detail .web')).toBeNull();
   });
 });

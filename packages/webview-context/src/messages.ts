@@ -55,6 +55,8 @@ export type FromWebview =
   | { readonly type: 'import-usage' }
   /** `repo`: the repository the confirm was opened for. The host refuses it when that is no longer the current one. */
   | { readonly type: 'undo'; readonly unitId: string; readonly repo: string | null }
+  /** Open the web page of this unit. The host looks the URL up; the webview never sends one. */
+  | { readonly type: 'open-link'; readonly unitId: string }
   /** The webview could not parse a message of this type. The host logs it. */
   | { readonly type: 'dropped'; readonly messageType: string };
 
@@ -137,6 +139,7 @@ function parseUnit(value: unknown): Unit | null {
   if (hooks === null) return null;
   const installCount = num(value, 'installCount');
   const addedAt = str(value, 'addedAt');
+  const web = str(value, 'web');
   return {
     id,
     kind,
@@ -158,6 +161,7 @@ function parseUnit(value: unknown): Unit | null {
     ...(hooks === undefined ? {} : { hooks }),
     ...(installCount === undefined ? {} : { installCount }),
     ...(addedAt === undefined ? {} : { addedAt }),
+    ...(web === undefined ? {} : { web }),
   };
 }
 
@@ -307,6 +311,8 @@ export function parseFromWebview(json: unknown): FromWebview | null {
     }
     case 'favorite':
       return unitId === undefined ? null : { type: 'favorite', unitId };
+    case 'open-link':
+      return unitId === undefined ? null : { type: 'open-link', unitId };
     case 'repo': {
       const repo = repoOf(json);
       return repo === undefined ? null : { type: 'repo', repo };
