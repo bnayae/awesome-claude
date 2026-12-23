@@ -390,15 +390,32 @@ describe('meta', () => {
 });
 
 describe('asks', () => {
-  test('a choice ask: two buttons, no reply box; a click sends the answer', async () => {
+  test('a choice ask: two buttons and a reply box; a click sends the answer', async () => {
     herd.receive(page({ ask: choiceAsk }));
     expect(byId('ask').hidden).toBe(false);
     const buttons = [...byId('askOpts').querySelectorAll('button')];
     expect(buttons.map((b) => b.textContent)).toEqual(['Postgres', 'SQLite']);
-    expect(byId('askReply').hidden).toBe(true);
+    expect(byId('askReply').hidden).toBe(false);
+    expect(byId('askReply').querySelector('label')?.textContent).toBe('Or write your own answer');
     buttons[0]?.click();
     await settle();
     expect(sent).toEqual([{ type: 'ask-answer', askId: 'k1', answer: { kind: 'choice', choice: 'Postgres' } }]);
+  });
+
+  test('a typed answer to a choice ask is sent as other, also with task rows on the page', async () => {
+    herd.receive(page({ session: agent({ taskList: [task('1')] }), ask: choiceAsk }));
+    textArea('askText').value = 'postgres, in a container';
+    byId('askSend').click();
+    await settle();
+    expect(sent).toEqual([{ type: 'ask-answer', askId: 'k1', answer: { kind: 'choice', other: 'postgres, in a container' } }]);
+  });
+
+  test('typed text that equals a label is sent as that option', async () => {
+    herd.receive(page({ ask: choiceAsk }));
+    textArea('askText').value = ' SQLite ';
+    byId('askSend').click();
+    await settle();
+    expect(sent).toEqual([{ type: 'ask-answer', askId: 'k1', answer: { kind: 'choice', choice: 'SQLite' } }]);
   });
 
   test('an approval ask: the reason label and the link', () => {

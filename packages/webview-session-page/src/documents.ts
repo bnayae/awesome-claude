@@ -143,6 +143,7 @@ const DEFAULT_GROUP = 'Tasks';
 const APPROVE = 'Approve';
 const REJECT = 'Reject';
 const REJECT_LABEL = 'Or reject with a reason';
+const OTHER_LABEL = 'Or write your own answer';
 
 function activityDoc(levels: ActivityLevels | undefined): { activity: ActivityDoc } | Record<string, never> {
   if (levels === undefined) return {};
@@ -244,7 +245,7 @@ export function askDoc(message: PageServerMessage): AskDoc {
   const base = { open: true as const, question: spec.question, ...(spec.detail === undefined ? {} : { detail: spec.detail }) };
   switch (spec.kind) {
     case 'choice':
-      return { ...base, options: spec.options.map((label) => ({ label })), reply: false };
+      return { ...base, options: spec.options.map((label) => ({ label })), replyLabel: OTHER_LABEL };
     case 'approval':
       return { ...base, options: [{ label: APPROVE }, { label: REJECT }], replyLabel: REJECT_LABEL, ...(spec.link === undefined ? {} : { link: spec.link }) };
     case 'text':
@@ -310,9 +311,9 @@ export function answerFor(spec: AskSpec, text: string): AskAnswer | null {
   if (text.trim() === '' || text.length > ANSWER_MAX) return null;
   switch (spec.kind) {
     case 'choice': {
-      // The template trims a label before it sends it.
+      // The template trims a label before it sends it. Other text is the user's own answer.
       const choice = spec.options.find((o) => o === text || o.trim() === text.trim());
-      return choice === undefined ? null : { kind: 'choice', choice };
+      return choice === undefined ? { kind: 'choice', other: text } : { kind: 'choice', choice };
     }
     case 'approval':
       if (text === APPROVE) return { kind: 'approval', decision: 'approve' };
