@@ -437,6 +437,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     for (const sessionId of [...newestPrompt.keys()]) {
       if (!isKnown(sessionId)) newestPrompt.delete(sessionId);
     }
+    for (const sessionId of [...promptSeen]) {
+      if (!isKnown(sessionId)) promptSeen.delete(sessionId);
+    }
     // A session that left (ended, pruned) cannot be answered any more: let its held ask go.
     for (const [sessionId, held] of [...asks]) {
       if (state.agents[sessionId] === undefined) held.finish({ error: 'herd unavailable' });
@@ -460,6 +463,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   };
   /** The number of each session's newest prompt. A summary applies only while its number is the newest. */
   const newestPrompt = new Map<string, number>();
+  /**
+   * Sessions whose own prompt this service run has seen. The loop count lives in memory only, so a session the service
+   * met after a restart or a prune has an unknown count: it is not auto-judged until its next prompt.
+   */
+  const promptSeen = new Set<string>();
   let promptCount = 0;
   /** Aborted on stop: a running summary helper is killed with the service. */
   const summaries = new AbortController();
@@ -499,15 +507,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       log(`turn-end check failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  /** Sessions whose `Stop` the auto judge decides, with the number of that claim. The turn-end judge skips them. */
+  /** Sessions whose `Stop` the auto judge decides, with that `Stop`'s time. The turn-end judge skips that `Stop` only. */
   const autoClaims = new Map<string, number>();
-  let autoClaimCount = 0;
   /** `/auto` responses that wait for a verdict. `stop()` answers them `{}`. */
   const autoWaits = new Set<ServerResponse>();
   /** After a main session's `Stop`: waits, checks again, and asks the judge off the hook path. */
   const checkTurnEnd = (sessionId: string, stoppedAt: number, message: string | undefined): void => {
     const judge = options.judgeTurnEnd;
-    if (judge === undefined || autoClaims.has(sessionId) || message === undefined || message.trim() === '' || !stillStopped(sessionId, stoppedAt)) return;
+    if (judge === undefined || autoClaims.get(sessionId) === stoppedAt || message === undefined || message.trim() === '' || !stillStopped(sessionId, stoppedAt)) return;
     const delay = options.judgeDelayMs ?? 1_000;
     if (delay <= 0) {
       void judgeTurn(judge, sessionId, stoppedAt, message);
@@ -584,8 +591,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     // A rebuilt job that still runs ends through the tail. It starts where the rebuild started; reading a line twice changes nothing.
     if (hasRunningJob(sessionId) && !transcripts.has(sessionId)) transcripts.set(sessionId, { path: transcriptPath, offset: size, rest: '' });
   };
-  /** Applies a hook event. Gives the event's time, or undefined when the event was dropped (the helper's own). */
-  const emit = (event: HookEvent): number | undefined => {
+  /**
+   * Applies a hook event at `at` (default: now). Gives that time, or undefined when the event was dropped (the
+   * helper's own).
+   */
+  const emit = (event: HookEvent, at: number = now()): number | undefined => {
     if (options.helperCwd !== undefined && event.cwd === options.helperCwd) return undefined;
     countUsage(event);
     // The turn's last commits: count them before the session moves to history, past the throttle.
@@ -595,7 +605,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const transcriptPath = event.agentId === undefined ? event.transcriptPath : undefined;
     const rebuild = transcriptPath !== undefined && !rebuilt.has(event.sessionId) && pictureMissing(state, event.sessionId);
     // One time for the event: a main session's `Stop` stamps the session with it, and the judge checks that stamp.
-    const at = now();
     update(applyHookEvent(state, event, at, resolve));
     // Only a running session: one the event left in history (a stray PostToolUse after a restart) waits for its next turn.
     if (rebuild && state.agents[event.sessionId] !== undefined) {
@@ -607,6 +616,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     // Shell jobs belong to the main session: a subagent's events do not move the tail.
     if (event.agentId === undefined && event.transcriptPath !== undefined) watchTranscript(event.sessionId, event.transcriptPath);
     refreshCommits(event.sessionId, stepBefore);
+    if (event.event === 'UserPromptSubmit' && event.agentId === undefined && isKnown(event.sessionId)) promptSeen.add(event.sessionId);
     if (event.event === 'UserPromptSubmit' && event.agentId === undefined && event.prompt !== undefined && isKnown(event.sessionId)) {
       promptCount += 1;
       newestPrompt.set(event.sessionId, promptCount);
@@ -625,8 +635,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return [];
     }
   };
-  /** True while the session has had fewer than `AUTO_LOOP_CAP` auto-continues since the user's last prompt. */
+  /**
+   * True while the session has had fewer than `AUTO_LOOP_CAP` auto-continues since the user's last prompt, and this
+   * service run saw that prompt (else the count is unknown: fail closed).
+   */
   const belowLoopCap = (sessionId: string): boolean => {
+    if (!promptSeen.has(sessionId)) return false;
     const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
     return (session?.autoSincePrompt ?? 0) < AUTO_LOOP_CAP;
   };
@@ -638,13 +652,21 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return new Error('auto judge failed');
     }
   };
-  /** A match: the session goes on, the log gets a line, and `auto.mjs` gets the signed reason. */
+  /** The gate shows as Needs you, as the turn-end judge's `waiting` would. */
+  const showQuestion = (sessionId: string, question: string, stoppedAt: number): AutoAnswer => {
+    update(applyTurnQuestion(state, sessionId, question, stoppedAt));
+    return {};
+  };
+  /**
+   * A match: the session goes on, the log gets a line, and `auto.mjs` gets the signed reason. When the continue cannot
+   * apply, the gate shows as Needs you instead.
+   */
   const continueSession = (event: StopEvent, verdict: MatchVerdict, rules: readonly ScopedRule[], stoppedAt: number, nonce: string): AutoAnswer => {
     const rule = rules.find((r) => r.id === verdict.ruleId);
-    if (rule === undefined) return {};
+    if (rule === undefined) return showQuestion(event.sessionId, verdict.question, stoppedAt);
     const item: AutoContinue = { at: now(), ruleId: rule.id, scope: rule.scope, question: verdict.question };
     const next = applyAutoContinue(state, event.sessionId, item, stoppedAt);
-    if (next === state) return {};
+    if (next === state) return showQuestion(event.sessionId, verdict.question, stoppedAt);
     update(next);
     const root = options.rootOf?.(event.cwd) ?? resolve(event.cwd).place.path;
     try {
@@ -670,19 +692,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       emit(event);
       return {};
     }
-    // Claimed before the `Stop` is applied, so the turn-end judge does not run for it.
-    autoClaimCount += 1;
-    const claim = autoClaimCount;
-    autoClaims.set(sessionId, claim);
+    // Claimed before the `Stop` is applied, so the turn-end judge does not run for this `Stop`. A newer `Stop` has
+    // another time, so a claim that is still pending never blocks it.
+    const at = now();
+    autoClaims.set(sessionId, at);
     const release = (): void => {
-      if (autoClaims.get(sessionId) === claim) autoClaims.delete(sessionId);
+      if (autoClaims.get(sessionId) === at) autoClaims.delete(sessionId);
     };
     try {
-      const at = emit(event);
       // An open ask, a closed or failed session: nothing to judge.
-      if (at === undefined || !stillStopped(sessionId, at)) return {};
+      if (emit(event, at) === undefined || !stillStopped(sessionId, at)) return {};
       const verdict = await askAutoJudge(judge, message, rules);
-      if (stopped !== undefined || gone() || !stillStopped(sessionId, at)) return {};
+      if (stopped !== undefined || !stillStopped(sessionId, at)) return {};
       if (verdict instanceof Error) {
         log(`auto check failed: ${verdict.message}`);
         // The turn-end judge can still show Needs you for this `Stop`.
@@ -690,11 +711,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         checkTurnEnd(sessionId, at, message);
         return {};
       }
-      if (verdict.kind === 'waiting') {
-        update(applyTurnQuestion(state, sessionId, verdict.question, at));
-        return {};
-      }
       if (verdict.kind === 'done') return {};
+      // The hook went away: nobody gets the continue, so a match shows as Needs you too.
+      if (verdict.kind === 'waiting' || gone()) return showQuestion(sessionId, verdict.question, at);
       return continueSession(event, verdict, rules, at, nonce);
     } finally {
       release();
