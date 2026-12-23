@@ -3911,15 +3911,9 @@ var RULE_TEXT_MAX = 300;
 var AUTO_LOOP_CAP = 5;
 var AUTO_CONTINUES_MAX = 20;
 var ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
-function hasControlChar(text3) {
-  for (let i = 0; i < text3.length; i += 1) {
-    const code = text3.charCodeAt(i);
-    if (code < 32 || code === 127) return true;
-  }
-  return false;
-}
+var HIDDEN_CHAR = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u;
 function validText(text3) {
-  return text3.length <= RULE_TEXT_MAX && !hasControlChar(text3);
+  return text3.length <= RULE_TEXT_MAX && !HIDDEN_CHAR.test(text3);
 }
 function parseRule(value) {
   if (!isRecord(value)) return void 0;
@@ -6926,15 +6920,17 @@ async function startServer(options) {
   const untrustedFor = (cwd) => {
     const readRules2 = options.readRules;
     if (readRules2 === void 0) return [];
+    const nowMs = Date.now();
+    for (const [key, entry] of untrustedSeen) if (nowMs - entry.at >= UNTRUSTED_REFRESH_MS) untrustedSeen.delete(key);
     const seen = untrustedSeen.get(cwd);
-    if (seen !== void 0 && Date.now() - seen.at < UNTRUSTED_REFRESH_MS) return seen.files;
+    if (seen !== void 0) return seen.files;
     let files2 = [];
     try {
       files2 = readRules2(cwd).untrusted;
     } catch {
       log("automation rules could not be read");
     }
-    untrustedSeen.set(cwd, { at: Date.now(), files: files2 });
+    untrustedSeen.set(cwd, { at: nowMs, files: files2 });
     return files2;
   };
   const pages = createPageClients({
@@ -6957,10 +6953,9 @@ async function startServer(options) {
         listed = readRules2(cwd).untrusted.some((f) => f.path === file);
       } catch {
         log("automation rules could not be read");
-        return;
+        listed = false;
       }
-      if (!listed) return;
-      trust(file, hash);
+      if (listed) trust(file, hash);
       untrustedSeen.delete(cwd);
       pages.push(sessionId);
     }

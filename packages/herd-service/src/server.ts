@@ -380,16 +380,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const untrustedFor = (cwd: string): readonly UntrustedFile[] => {
     const readRules = options.readRules;
     if (readRules === undefined) return [];
-    const seen = untrustedSeen.get(cwd);
     // The wall clock, not the service clock: a test's fixed clock must not keep a list forever.
-    if (seen !== undefined && Date.now() - seen.at < UNTRUSTED_REFRESH_MS) return seen.files;
+    const nowMs = Date.now();
+    // Old entries go, so the map does not grow with every cwd a session ever had.
+    for (const [key, entry] of untrustedSeen) if (nowMs - entry.at >= UNTRUSTED_REFRESH_MS) untrustedSeen.delete(key);
+    const seen = untrustedSeen.get(cwd);
+    if (seen !== undefined) return seen.files;
     let files: readonly UntrustedFile[] = [];
     try {
       files = readRules(cwd).untrusted;
     } catch {
       log('automation rules could not be read');
     }
-    untrustedSeen.set(cwd, { at: Date.now(), files });
+    untrustedSeen.set(cwd, { at: nowMs, files });
     return files;
   };
   const pages = createPageClients({
@@ -414,10 +417,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         listed = readRules(cwd).untrusted.some((f) => f.path === file);
       } catch {
         log('automation rules could not be read');
-        return;
+        listed = false;
       }
-      if (!listed) return;
-      trust(file, hash);
+      if (listed) trust(file, hash);
+      // Trusted or refused, the page draws again: its Trust button is enabled again and the list is fresh.
       untrustedSeen.delete(cwd);
       pages.push(sessionId);
     },

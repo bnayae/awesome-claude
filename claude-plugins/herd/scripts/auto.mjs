@@ -4,7 +4,10 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { post, readServiceInfo, readStdin } from './lib.mjs';
 
-const waitMs = Number(process.env.HERD_AUTO_WAIT_MS ?? 23_000);
+const DEFAULT_WAIT_MS = 23_000;
+const askedWaitMs = Number(process.env.HERD_AUTO_WAIT_MS ?? DEFAULT_WAIT_MS);
+// A bad value must not skip the request: AbortSignal.timeout throws on NaN or Infinity.
+const waitMs = Number.isFinite(askedWaitMs) && askedWaitMs > 0 ? askedWaitMs : DEFAULT_WAIT_MS;
 const REPORT_WAIT_MS = 800;
 
 function signed(answerKey, nonce, reason, sig) {

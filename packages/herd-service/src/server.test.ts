@@ -1334,6 +1334,28 @@ describe('local session page (session monitor)', () => {
     expect(trusted).toHaveLength(1);
   });
 
+  test('a refused trust-rules still pushes the page once, so the page draws again and re-enables Trust', async () => {
+    const hash = 'b'.repeat(64);
+    const own = '/r/s1-repo/.claude/herd-auto.json';
+    const readRules = (): RuleScan => ({ rules: [], untrusted: [{ path: own, scope: 'project', hash, rules: [{ id: 'plan-gate', when: 'a plan' }] }] });
+    // The file changed since the page showed it: the store refuses.
+    const info = await start({ readRules, trustRules: () => false });
+    await hook(info, { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'SessionStart' });
+    const page = await pageFor(info, 's1');
+    await page.next(() => true);
+    const before = page.messages.length;
+    page.send({ type: 'trust-rules', path: own, hash });
+    await page.next(() => true, before);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(page.messages.length - before).toBe(1);
+    // A path the scan does not list is refused too, and pushes once.
+    const unlisted = page.messages.length;
+    page.send({ type: 'trust-rules', path: '/r/other/.claude/herd-auto.json', hash });
+    await page.next(() => true, unlisted);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(page.messages.length - unlisted).toBe(1);
+  });
+
   test('a page ask-answer resolves the held ask; a second answer finds no ask', async () => {
     const info = await sessions('s1');
     const page = await pageFor(info, 's1');

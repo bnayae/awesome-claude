@@ -131,6 +131,15 @@ test('auto: a service that hangs past the wait limit prints nothing and the hook
   expect(seen.map((s) => s.route)).not.toContain('/hook');
 }, SLOW);
 
+test.each(['abc', '0', '-5', 'Infinity'])('auto: HERD_AUTO_WAIT_MS=%s falls back to the default wait; the Stop still reaches the service', async (wait) => {
+  const seen = await fakeService((_req, res, nonce) => {
+    json(res, 200, { decision: 'continue', ruleId: 'plan-gate', reason: REASON, sig: sign(ANSWER_KEY, nonce, REASON) });
+  });
+  const r = await runAuto(stop, { HERD_AUTO_WAIT_MS: wait });
+  expect(seen.map((s) => s.route)).toEqual(['/auto']);
+  expect(r).toMatchObject({ code: 0, stdout: JSON.stringify({ decision: 'block', reason: REASON }) });
+}, SLOW);
+
 test('auto: no service file prints nothing, exit 0', async () => {
   expect(await runAuto(stop)).toMatchObject({ code: 0, stdout: '' });
 }, SLOW);

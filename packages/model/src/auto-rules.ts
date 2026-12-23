@@ -45,16 +45,14 @@ export interface UntrustedRuleFile {
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
-function hasControlChar(text: string): boolean {
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
+/**
+ * Controls, format chars (bidi overrides, zero-width, tags), private use, unassigned code points and the line and
+ * paragraph separators. Each can make the text the owner reads on the trust box differ from the text the judge gets.
+ */
+const HIDDEN_CHAR = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u;
 
 function validText(text: string): boolean {
-  return text.length <= RULE_TEXT_MAX && !hasControlChar(text);
+  return text.length <= RULE_TEXT_MAX && !HIDDEN_CHAR.test(text);
 }
 
 /**

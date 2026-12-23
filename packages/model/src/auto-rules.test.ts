@@ -53,9 +53,26 @@ describe('parseAutoRuleFile', () => {
     ['when with newline', { when: 'a\nb' }],
     ['note with tab', { note: 'a\tb' }],
     ['long note', { note: 'x'.repeat(RULE_TEXT_MAX + 1) }],
+    ['when with a right-to-left override (U+202E)', { when: 'docs only \u202Eevil' }],
+    ['when with a zero-width space (U+200B)', { when: 'docs\u200Bonly' }],
+    ['when with a tag char (U+E0041)', { when: 'docs only \u{E0041}' }],
+    ['when with a line separator (U+2028)', { when: 'docs\u2028only' }],
+    ['when with a paragraph separator (U+2029)', { when: 'docs\u2029only' }],
+    ['when with a private-use char (U+E000)', { when: 'docs \uE000' }],
+    ['when with an unassigned code point (U+0378)', { when: 'docs \u0378' }],
+    ['when with a C1 control (U+0085)', { when: 'docs\u0085only' }],
+    ['note with a zero-width joiner (U+200D)', { note: 'a\u200Db' }],
   ])('skips a rule with %s and keeps the sibling', (_name, over) => {
     const rules = parsedRules([rule(over), rule({ id: 'ok' })]);
     expect(rules.map((r) => r.id)).toEqual(['ok']);
+  });
+
+  it.each([
+    ['accents', 'le plan est approuvé, café déjà vu'],
+    ['emoji', 'the plan is approved 🚀 ✅'],
+    ['Hebrew', 'התוכנית אושרה'],
+  ])('keeps a rule whose text has %s', (_name, when) => {
+    expect(parsedRules([rule({ when, note: when })]).map((r) => r.when)).toEqual([when]);
   });
 
   it('keeps the first of a duplicate id', () => {
