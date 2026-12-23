@@ -9,13 +9,13 @@ export const SUMMARY_SYSTEM_PROMPT =
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 /**
- * Summarizes with a headless `claude -p` call on Haiku, run in `cwd`. The prompt goes to stdin only:
- * a prompt may start with `--`, so it is never an argument. No shell, no tools, no settings, no session file.
+ * Runs a headless `claude -p` call on Haiku with `systemPrompt`, in `cwd`. Gives the trimmed stdout, or an Error. Never throws.
+ * The input goes to stdin only: it may start with `--`, so it is never an argument. No shell, no tools, no settings, no session file.
  * An abort of `signal` (the service stops) kills the helper; an already aborted signal starts none.
  */
-export function claudeSummarizer(claude: string, cwd: string, timeoutMs: number = DEFAULT_TIMEOUT_MS): Summarize {
-  const args = ['-p', '--model', 'haiku', '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config', '--tools', '', '--system-prompt', SUMMARY_SYSTEM_PROMPT];
-  return (prompt, signal) =>
+export function claudeHelper(claude: string, cwd: string, systemPrompt: string, timeoutMs: number = DEFAULT_TIMEOUT_MS): (input: string, signal?: AbortSignal) => Promise<string | Error> {
+  const args = ['-p', '--model', 'haiku', '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config', '--tools', '', '--system-prompt', systemPrompt];
+  return (input, signal) =>
     new Promise<string | Error>((resolve) => {
       if (signal?.aborted === true) {
         resolve(new Error('summary stopped'));
@@ -57,6 +57,11 @@ export function claudeSummarizer(claude: string, cwd: string, timeoutMs: number 
       });
       // The child may exit before reading its stdin: that is the exit code's business, not a crash.
       child.stdin.on('error', () => undefined);
-      child.stdin.end(prompt);
+      child.stdin.end(input);
     });
+}
+
+/** Summarizes with the helper and `SUMMARY_SYSTEM_PROMPT`. */
+export function claudeSummarizer(claude: string, cwd: string, timeoutMs: number = DEFAULT_TIMEOUT_MS): Summarize {
+  return claudeHelper(claude, cwd, SUMMARY_SYSTEM_PROMPT, timeoutMs);
 }
