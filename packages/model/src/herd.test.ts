@@ -1195,3 +1195,38 @@ describe('chat question', () => {
     });
   });
 });
+
+describe('dialog question', () => {
+  const dialog = { event: 'PermissionRequest', ...b, toolName: 'AskUserQuestion', toolInput: {}, dialogQuestion: 'Approve the spec?' } as const;
+  const note = { event: 'Notification', ...b, notificationType: 'permission_prompt', message: 'Claude needs your permission' } as const;
+  const bash = { event: 'PermissionRequest', ...b, toolName: 'Bash', toolInput: { command: 'ls' } } as const;
+
+  test('a dialog PermissionRequest shows its own question and the notification does not replace it', () => {
+    const s = run([dialog, note]);
+    expect(s.agents['s1']).toMatchObject({ question: 'Approve the spec?', waitingSince: T0, dialogQuestion: true });
+  });
+  test('a tool permission prompt is still replaced by its notification', () => {
+    expect(run([bash, note]).agents['s1']?.question).toBe('Claude needs your permission');
+  });
+  test('the mark goes when the question goes or changes', () => {
+    expect(run([dialog, { event: 'PreToolUse', ...b, toolName: 'Bash', toolInput: {} }]).agents['s1']?.dialogQuestion).toBeUndefined();
+    expect(run([dialog, bash]).agents['s1']).toMatchObject({ question: 'Allow Bash: ls?' });
+    expect(run([dialog, bash]).agents['s1']?.dialogQuestion).toBeUndefined();
+    expect(run([dialog, { event: 'Stop', ...b }, { event: 'UserPromptSubmit', ...b }]).agents['s1']?.dialogQuestion).toBeUndefined();
+  });
+  test('a long dialog question is cut to one line of 140 characters', () => {
+    const q = run([{ ...dialog, dialogQuestion: `first ${'word '.repeat(60)}\nsecond` }]).agents['s1']?.question;
+    expect(q?.length).toBeLessThanOrEqual(140);
+    expect(q?.includes('second')).toBe(false);
+  });
+  test('an ask card and a chat question also remove the mark', () => {
+    const ask: Ask = { id: 'a1', spec: { kind: 'text', question: 'Which?' }, openedAt: T0 };
+    const opened = applyAskOpen(run([dialog]), 's1', ask, T0 + 5000);
+    expect(opened?.agents['s1']).toMatchObject({ question: 'Which?' });
+    expect(opened?.agents['s1']?.dialogQuestion).toBeUndefined();
+    const deferred = run([{ event: 'SessionStart', ...b }, { event: 'SubagentStart', ...b, agentId: 'a1', agentType: 'Plan' }, dialog, { event: 'Stop', ...b }]);
+    const chat = applyTurnQuestion(deferred, 's1', 'Shall I go on?', T0 + 3000);
+    expect(chat.agents['s1']).toMatchObject({ question: 'Shall I go on?' });
+    expect(chat.agents['s1']?.dialogQuestion).toBeUndefined();
+  });
+});

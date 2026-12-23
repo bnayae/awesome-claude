@@ -283,7 +283,7 @@ function closeWait(agent: Agent, now: number): Agent {
 }
 
 function clearQuestion(agent: Agent, now: number): Agent {
-  const { question: _question, waitingSince: _since, ...rest } = closeWait(agent, now);
+  const { question: _question, waitingSince: _since, dialogQuestion: _dialog, ...rest } = closeWait(agent, now);
   return rest;
 }
 
@@ -311,11 +311,17 @@ function withTaskChange(agent: Agent, change: TaskChange, now: number): Agent {
  */
 function settleQuestion(agent: Agent, now: number): Agent {
   // The wait counts from when the ask opened, also after a permission prompt set its own start.
-  if (agent.ask !== undefined) return { ...agent, question: agent.ask.spec.question, waitingSince: agent.ask.openedAt };
+  if (agent.ask !== undefined) return { ...withoutDialogMark(agent), question: agent.ask.spec.question, waitingSince: agent.ask.openedAt };
   // A chat wait counts from the turn end.
   const marker = agent.turnQuestion;
-  if (marker !== undefined) return { ...agent, question: marker.text, waitingSince: agent.stoppedAt ?? marker.endedAt };
+  if (marker !== undefined) return { ...withoutDialogMark(agent), question: marker.text, waitingSince: agent.stoppedAt ?? marker.endedAt };
   return clearQuestion(agent, now);
+}
+
+/** The agent without the mark of a dialog question: the question is about to change. */
+function withoutDialogMark(agent: Agent): Agent {
+  const { dialogQuestion: _dialog, ...rest } = agent;
+  return rest;
 }
 
 function subagentId(sessionId: string, agentId: string): string {
@@ -393,9 +399,12 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       return put(state, isUpkeep(event.toolName, event.toolInput) ? failed : work(failed, now, undefined, subagentCount(state, event.sessionId)));
     }
     case 'PermissionRequest':
-      return put(state, { ...agent, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, waitingSince: now });
+      // The question dialog and plan approval show their own question, and the notification does not replace it.
+      if (event.dialogQuestion !== undefined) return put(state, { ...agent, question: shownQuestion(event.dialogQuestion), waitingSince: now, dialogQuestion: true });
+      return put(state, { ...withoutDialogMark(agent), question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, waitingSince: now });
     case 'Notification':
-      // A question notification does not replace the chat question.
+      // A question notification does not replace the dialog question or the chat question.
+      if (agent.dialogQuestion === true) return state;
       if (agent.turnQuestion !== undefined && agent.question === agent.turnQuestion.text) return state;
       return put(state, { ...agent, question: event.message ?? 'Claude is waiting for you', waitingSince: agent.waitingSince ?? now });
     case 'PermissionDenied':
@@ -668,10 +677,16 @@ export function applyTaskSummary(state: HerdState, sessionId: string, text: stri
   return { ...state, history: state.history.map((h) => (h === entry ? { ...h, task } : h)) };
 }
 
-/** The longest chat question shown. */
+/** The longest chat or dialog question shown. */
 const TURN_QUESTION_MAX = 140;
 /** The question shown when the verdict gives no text. */
 const TURN_QUESTION_FALLBACK = 'Claude is waiting for you';
+
+/** The question as shown: its first non-empty line, cut to 140 characters. No text gives the fallback. */
+function shownQuestion(question: string): string {
+  const line = question.split('\n').map((l) => l.trim()).find((l) => l !== '') ?? '';
+  return line === '' ? TURN_QUESTION_FALLBACK : cutAtWord(line, TURN_QUESTION_MAX);
+}
 
 /**
  * Applies a "waiting" verdict on the last message of the turn that ended at `stoppedAt` (spec Part 1, step 5).
@@ -680,18 +695,17 @@ const TURN_QUESTION_FALLBACK = 'Claude is waiting for you';
  * verdict: the same state comes back.
  */
 export function applyTurnQuestion(state: HerdState, sessionId: string, question: string, stoppedAt: number): HerdState {
-  const line = question.split('\n').map((l) => l.trim()).find((l) => l !== '') ?? '';
-  const text = line === '' ? TURN_QUESTION_FALLBACK : cutAtWord(line, TURN_QUESTION_MAX);
+  const text = shownQuestion(question);
   const running = state.agents[sessionId];
   if (running !== undefined) {
     if (running.kind !== 'session' || running.stoppedAt !== stoppedAt || state.turnEnded[sessionId] !== true || running.ask !== undefined || running.turnQuestion !== undefined) return state;
-    return put(state, { ...running, question: text, waitingSince: stoppedAt, turnQuestion: { text, endedAt: stoppedAt, counted: false } });
+    return put(state, { ...withoutDialogMark(running), question: text, waitingSince: stoppedAt, turnQuestion: { text, endedAt: stoppedAt, counted: false } });
   }
   const entry = state.history.find((h) => h.id === sessionId);
   if (entry === undefined || entry.kind !== 'session' || entry.stoppedAt !== stoppedAt || entry.failReason !== undefined || entry.closedAt !== undefined) return state;
   // The turn is already in today's counts: it comes back as it ended, only without its end time.
   const { endedAt, ...rest } = entry;
-  const back: Agent = { ...rest, question: text, waitingSince: stoppedAt, turnQuestion: { text, endedAt: endedAt ?? stoppedAt, counted: true } };
+  const back: Agent = { ...withoutDialogMark(rest), question: text, waitingSince: stoppedAt, turnQuestion: { text, endedAt: endedAt ?? stoppedAt, counted: true } };
   const next: HerdState = { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: 'hook' } };
   return put(next, back);
 }
@@ -717,7 +731,7 @@ export function applyAskOpen(state: HerdState, sessionId: string, ask: Ask, now:
     ended === undefined
       ? state
       : { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: 'hook' } };
-  return put(next, { ...base, ask, question: ask.spec.question, waitingSince: now });
+  return put(next, { ...withoutDialogMark(base), ask, question: ask.spec.question, waitingSince: now });
 }
 
 /**
