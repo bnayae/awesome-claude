@@ -7,7 +7,7 @@ import { AGENT_STATE_STYLES, CARD_STYLES } from './card.js';
  * Loaded as a constructable stylesheet, so the webview CSP needs no inline styles.
  */
 export const STYLES = `
-:root { --txt: var(--vscode-foreground, #cccccc); --dim: var(--vscode-descriptionForeground, #8a8a8a);
+:root { --txt: var(--vscode-foreground, #cccccc); --dim: var(--vscode-descriptionForeground, ${INK.dim});
   --hi: var(--vscode-editor-foreground, #e8e8e8); --rib: var(--vscode-sideBar-background, #252526);
   --line: var(--vscode-panel-border, ${INK.line}); --hover: var(--vscode-list-hoverBackground, #2a2d2e);
   --focus: var(--vscode-focusBorder, #3794ff); --mono: var(--vscode-editor-font-family, Menlo, Consolas, monospace); }

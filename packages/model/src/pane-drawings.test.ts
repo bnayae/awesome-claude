@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
-import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, AGENT_STATE_TONE, GLYPH, PALETTE, RING } from './design-tokens.js';
-import { stateIconSvg } from './pane-drawings.js';
+import type { ActivityLevels, BarMarks } from './activity-chart.js';
+import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, AGENT_STATE_TONE, CHART, CHART_TEXT, chartLabel, formatClock, GLYPH, PALETTE, RING } from './design-tokens.js';
+import { activityChartSvg, stateIconSvg } from './pane-drawings.js';
 
 test('a running session with tasks has a ring for the share done', () => {
   const d = stateIconSvg('running', { done: 3, total: 10 }, PALETTE.dark, true);
@@ -25,4 +26,44 @@ test('glyphInside false: the drawing holds no text', () => {
 });
 test('the alt text of a state with a hint is "Label: hint"', () => {
   expect(stateIconSvg('idle', undefined, PALETTE.dark, true).alt).toBe(`${AGENT_STATE_LABEL.idle}: ${AGENT_STATE_HINT.idle}`);
+});
+test.each(['running', 'near', 'quiet'] as const)('%s with tasks shows the ring', (state) => {
+  expect(stateIconSvg(state, { done: 3, total: 10 }, PALETTE.dark, true).source).toContain('stroke-dasharray');
+});
+
+const chart = (bars: number[]): ActivityLevels => ({ bars, barMinutes: 2, fromMs: 0 });
+test('no chart or no bars: null', () => {
+  expect(activityChartSvg(undefined, 'mini', undefined, 0, PALETTE.dark)).toBeNull();
+  expect(activityChartSvg(chart([]), 'mini', undefined, 0, PALETTE.dark)).toBeNull();
+});
+test('mini keeps the newest CHART.taskBars bars; full keeps all', () => {
+  const bars = Array.from({ length: 40 }, () => 1);
+  const width = (n: number): number => n * CHART.barPx + (n - 1) * CHART.gapPx;
+  expect(activityChartSvg(chart(bars), 'mini', undefined, 0, PALETTE.dark)?.width).toBe(width(CHART.taskBars));
+  expect(activityChartSvg(chart(bars), 'full', undefined, 0, PALETTE.dark)?.width).toBe(width(40));
+});
+test('an idle bar is CHART.idlePx tall; a worked bar is at least CHART.minBarPx', () => {
+  const d = activityChartSvg(chart([0, 0.01]), 'mini', undefined, 0, PALETTE.dark);
+  expect(d?.source).toContain(`height="${String(CHART.idlePx)}"`);
+  expect(d?.source).toContain(`height="${String(CHART.minBarPx)}"`);
+});
+test('a waiting bar carries the review tone; a bar with subagents carries dots, three at most', () => {
+  const marks: BarMarks[] = [{ waiting: true, agents: 0 }, { waiting: false, agents: 5 }];
+  const d = activityChartSvg(chart([1, 1]), 'mini', marks, 0, PALETTE.dark);
+  expect(d?.source).toContain(PALETTE.dark.review);
+  expect(d?.source.match(/<circle/g)?.length).toBe(3);
+});
+test('mini cuts the marks like the bars, so each mark stays on its bar', () => {
+  const bars = Array.from({ length: CHART.taskBars + 1 }, () => 1);
+  const marks: BarMarks[] = bars.map((_, i) => ({ waiting: i === 0, agents: 0 }));
+  expect(activityChartSvg(chart(bars), 'mini', marks, 0, PALETTE.dark)?.source).not.toContain(PALETTE.dark.review);
+});
+test('the alt text is the sidebar chart label', () => {
+  const c = chart([1, 1]);
+  expect(activityChartSvg(c, 'full', undefined, 600_000, PALETTE.dark)?.alt).toBe(chartLabel(formatClock(0, 600_000), CHART_TEXT.open, 2));
+});
+test('a full session chart stays under the Svg limit', () => {
+  const bars = Array.from({ length: CHART.sessionBars }, () => 1);
+  const marks = bars.map(() => ({ waiting: true, agents: 9 }));
+  expect(activityChartSvg(chart(bars), 'full', marks, 0, PALETTE.dark)?.source.length).toBeLessThan(131072);
 });

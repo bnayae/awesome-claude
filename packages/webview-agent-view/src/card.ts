@@ -3,7 +3,7 @@
  * Plain data and callbacks in, Lit templates out, so the Herd page can use them too.
  * Widths and heights go through CSSOM, never a `style` attribute (the CSP forbids inline styles).
  */
-import { AGENT_KIND_BADGE, AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, formatAgo, formatClock, formatSpan, formatTokens, DONE_WORD, GLYPH, GUESSED_WORD, INK, isFinished, NO_TASK_LINE_WORD, ON_TONE, PALETTE, PICTURE_AGENT_STATE, STATE_ICON, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, taskEnd, taskWaits, TONES, WAIT_LABEL, type ActivityLevels, type BarMarks, type Palette, type PictureAgent, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { AGENT_KIND_BADGE, AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartEndText, chartLabel, formatAgo, formatClock, formatSpan, formatTokens, DONE_WORD, GLYPH, GUESSED_WORD, INK, isFinished, NO_TASK_LINE_WORD, ON_TONE, PALETTE, PICTURE_AGENT_STATE, STATE_ICON, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, taskEnd, taskWaits, TONES, WAIT_LABEL, type ActivityLevels, type BarMarks, type Palette, type PictureAgent, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { html, nothing, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
@@ -58,9 +58,6 @@ export function stateBar(counts: Readonly<Record<TaskState, number>>, total: num
   )}</div>`;
 }
 
-/** Most agent dots drawn above one bar. More show a `+`. */
-const MAX_DOTS = 3;
-
 /** `12:04 – 12:06 · busy · waiting on you · 3 subagents`: the bar's time, whether it worked, and its marks (`CHART_TEXT` range and join). */
 export function barTitle(minute: number, barMinutes: number, level: number, mark: BarMarks | undefined, nowMs: number): string {
   const range = `${formatClock(minute * MIN, nowMs)}${CHART_TEXT.range}${formatClock((minute + barMinutes) * MIN, nowMs)}`;
@@ -86,9 +83,9 @@ export interface TaskTimes {
 }
 
 function barSlot(minute: number, barMinutes: number, level: number, mark: BarMarks | undefined, nowMs: number): TemplateResult {
-  const shown = Math.min(mark?.agents ?? 0, MAX_DOTS);
+  const shown = Math.min(mark?.agents ?? 0, CHART.maxDots);
   return html`<span class="bs" title=${barTitle(minute, barMinutes, level, mark, nowMs)}>
-    ${shown > 0 ? html`<span class="ads">${Array.from({ length: shown }, () => html`<i class="ad"></i>`)}${(mark?.agents ?? 0) > MAX_DOTS ? html`<i class="ad-more">+</i>` : nothing}</span>` : nothing}
+    ${shown > 0 ? html`<span class="ads">${Array.from({ length: shown }, () => html`<i class="ad"></i>`)}${(mark?.agents ?? 0) > CHART.maxDots ? html`<i class="ad-more">+</i>` : nothing}</span>` : nothing}
     ${level > 0 ? html`<i class="b" ${cssom({ height: `${String(Math.round(Math.min(1, level) * 100))}%` })}></i>` : html`<i class="b idle"></i>`}
     ${mark?.waiting === true ? html`<i class="ws"></i>` : nothing}
   </span>`;
@@ -111,7 +108,7 @@ export function activityChart(chart: ActivityLevels | undefined, variant: 'mini'
   // A session chart always keeps the dot band, so its bars keep one scale when the first subagent starts.
   const dots = shownMarks !== undefined;
   const start = formatClock(chart.fromMs, nowMs);
-  const end = chart.toMs === undefined ? CHART_TEXT.open : formatClock(chart.toMs, nowMs);
+  const end = chartEndText(chart.toMs, nowMs);
   const label = chartLabel(start, end, chart.barMinutes);
   const times = variant === 'full' ? html`<div class="times"><span>${start}</span><span>${barSizeText(chart.barMinutes)}</span><span>${end}</span></div>` : nothing;
   return html`<div class="achart ${variant}${dots ? ' dots' : ''}" role="img" aria-label=${label} title=${label}>
@@ -170,7 +167,7 @@ function timesOf(t: SessionTask, sessionEndedAt: number | undefined): TaskTimes 
 
 /** `09:05 – 14:30 · 5h 25m`, or `09:05 – now · 30m` while open: the page's span text, for the row's time tooltip. */
 function spanText(times: TaskTimes, nowMs: number): string {
-  const end = times.endedAt === undefined ? CHART_TEXT.open : formatClock(times.endedAt, nowMs);
+  const end = chartEndText(times.endedAt, nowMs);
   return `${formatClock(times.startedAt, nowMs)}${CHART_TEXT.range}${end}${CHART_TEXT.join}${formatSpan((times.endedAt ?? nowMs) - times.startedAt)}`;
 }
 
@@ -267,19 +264,19 @@ ${TASK_STATE_ORDER.map((s) => `.hcard .ic.s-${s} { color:var(--${TASK_STATE_TONE
 .hcard .achart .bars { box-sizing:border-box; display:flex; flex-wrap:nowrap; align-items:stretch; justify-content:flex-end; gap:var(--gap); overflow:hidden; max-width:100%; padding-bottom:var(--bar); }
 .hcard .achart .bars > .bs { flex:0 0 var(--bar); width:var(--bar); min-width:var(--bar); max-width:var(--bar); box-sizing:border-box; position:relative; display:flex; flex-direction:column; justify-content:flex-end; }
 /* Dots sit in a band above the bars, never on a bar: bars take the slot height under the band. */
-.hcard .achart.dots .bars > .bs { padding-top:4px; }
+.hcard .achart.dots .bars > .bs { padding-top:${String(CHART.dotBandPx)}px; }
 .hcard .achart .bs > i.b { display:block; min-height:var(--bar-min); background:var(--run); border-radius:1px 1px 0 0; }
 .hcard .achart .bs > i.b.idle { height:var(--bar-idle); min-height:0; background:var(--idle); border-radius:0; }
 /* The amber mark: under a bar where the session waited for you, in the band the bars leave free. */
-.hcard .achart .bs > i.ws { position:absolute; left:0; right:0; top:100%; margin-top:1px; height:2px; background:var(--review); }
+.hcard .achart .bs > i.ws { position:absolute; left:0; right:0; top:100%; margin-top:${String(CHART.waitGapPx)}px; height:${String(CHART.waitMarkPx)}px; background:var(--review); }
 /* One row of dots in the band. A narrow slot shows the dots that fit; the rest wrap out of sight. */
 .hcard .achart .ads { position:absolute; top:0; left:0; right:0; height:var(--bar); overflow:hidden; display:flex; flex-wrap:wrap; justify-content:center; gap:0 var(--gap); pointer-events:none; }
 .hcard .achart .ad { display:block; flex:none; width:var(--bar); height:var(--bar); border-radius:50%; background:var(--dim); }
 .hcard .achart .ad-more { flex:none; font-style:normal; font-size:7px; line-height:var(--bar); color:var(--dim); }
 .hcard .achart.mini { flex:0 1 auto; }
-.hcard .achart.mini .bars { height:14px; }
+.hcard .achart.mini .bars { height:${String(CHART.miniPx)}px; }
 .hcard .achart.full { margin:6px 0; }
-.hcard .achart.full .bars { height:28px; }
+.hcard .achart.full .bars { height:${String(CHART.fullPx)}px; }
 .hcard .achart.task { flex:0 1 auto; }
 .hcard .achart.task .bars { height:12px; padding-bottom:0; }
 /* Under a chart: the start at the left, the end (or now) at the right. The row takes the chart's width and wraps when it is too narrow. */

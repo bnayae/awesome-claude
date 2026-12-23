@@ -75,7 +75,7 @@ describe('design tokens hold the spec section 10 values', () => {
     expect(AGENT_STATE_GLYPH).toEqual({ running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', idle: '⏸', shipped: '✓', failed: '✕' });
     expect(TASK_STATE_ORDER).toEqual(['done', 'review', 'fixing', 'running', 'blocked', 'failed', 'pending', 'skipped']);
     expect(ON_TONE).toEqual({ dark: '#11161d', light: '#ffffff' });
-    expect(INK).toEqual({ nowStep: '#7aa7c7', nowLine: '#9cdcfe', badgeLabel: '#555555', badgeCount: '#3a3a3a', onBadge: '#ffffff', line: '#333' });
+    expect(INK).toEqual({ nowStep: '#7aa7c7', nowLine: '#9cdcfe', badgeLabel: '#555555', badgeCount: '#3a3a3a', onBadge: '#ffffff', line: '#333', dim: '#8a8a8a' });
   });
 
   test('the page row of the main session: the Agents heading and the session state marks reach the page script block', () => {
@@ -88,7 +88,7 @@ describe('design tokens hold the spec section 10 values', () => {
   });
 
   test('chart sizes and glyphs', () => {
-    expect(CHART).toEqual({ barPx: 3, gapPx: 1, idlePx: 2, minBarPx: 3, taskBars: 24, rowBars: 12, sessionBars: 60, sizeStepsMin: [1, 2, 5, 10, 15, 30] });
+    expect(CHART).toEqual({ barPx: 3, gapPx: 1, idlePx: 2, minBarPx: 3, taskBars: 24, rowBars: 12, sessionBars: 60, miniPx: 14, fullPx: 28, dotBandPx: 4, waitMarkPx: 2, waitGapPx: 1, maxDots: 3, sizeStepsMin: [1, 2, 5, 10, 15, 30] });
     expect(GLYPH).toEqual({ cell: '■', waitMark: '✋' });
   });
 

@@ -131,6 +131,8 @@ export const INK = {
   onBadge: '#ffffff',
   /** The fallback of the sidebar's `--line` colour. It draws the state ring's track and an idle chart bar. */
   line: '#333',
+  /** The fallback of the sidebar's `--dim` colour. It draws the agent dots over a chart bar. */
+  dim: '#8a8a8a',
 } as const;
 
 /** The state icon's progress ring: a 20px box, the circle's radius, its stroke width and its length (2 * pi * radius). */
@@ -150,6 +152,18 @@ export const CHART = {
   rowBars: 12,
   /** A session chart has at most this many bars. */
   sessionBars: 60,
+  /** The sidebar's mini chart is this tall (border box): the bars, the dot band and the band under the bars. */
+  miniPx: 14,
+  /** The sidebar's full chart is this tall (border box). */
+  fullPx: 28,
+  /** A chart with marks keeps this band above its bars for the agent dots. */
+  dotBandPx: 4,
+  /** The wait mark under a bar is this tall. */
+  waitMarkPx: 2,
+  /** The wait mark sits this far under its bar. */
+  waitGapPx: 1,
+  /** The most agent dots over one bar. */
+  maxDots: 3,
   /** Bar sizes in minutes. The smallest that fits the span is used. */
   sizeStepsMin: [1, 2, 5, 10, 15, 30],
 } as const;
@@ -168,6 +182,11 @@ export const CHART_TEXT = { open: 'now', range: ' – ', join: ' · ', barSize: 
 /** `1 bar = 5 min`. */
 export function barSizeText(barMinutes: number): string {
   return CHART_TEXT.barSize.replace('{n}', String(barMinutes));
+}
+
+/** The end of a chart's span: `now` while the span is open, else the clock time. */
+export function chartEndText(toMs: number | undefined, nowMs: number): string {
+  return toMs === undefined ? CHART_TEXT.open : formatClock(toMs, nowMs);
 }
 
 /** A chart's label from its clock texts: `11:00 – now · 1 bar = 2 min`. */
