@@ -4,6 +4,8 @@
 
 New:
 - Session page: a session with no task list shows no summary card (count, progress bar, legend). An "Agents" section takes the place of the placeholder text: first the main session with its state, its current step, the session chart and its run time, then its subagents and background shell jobs. Finished ones stay behind "+ N finished agents". A page with a task list did not change.
+- Context: the expanded row shows the User, Project and Local buttons on one line. The settings file path moved into the tooltip of each button.
+- Context: the expanded row has a "Learn more" link to the plugin's page on the web. A skill, subagent or MCP server of a plugin shows the link of its plugin. Your own skills, subagents and MCP servers have no link.
 
 Breaking: none.
 
