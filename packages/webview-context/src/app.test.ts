@@ -500,6 +500,12 @@ describe('catalog view', () => {
     expect(STYLES).not.toMatch(/\.st\s*\{[^}]*overflow:\s*hidden/);
   });
 
+  test('in the expanded row the tooltip bubble opens under the menu, from its left edge', () => {
+    expect(STYLES).toMatch(/\.detail \.smenu \.info\s*\{[^}]*position:\s*static/);
+    expect(STYLES).toMatch(/\.detail \.info:hover::after,\s*\.detail \.info:focus::after\s*\{[^}]*left:\s*0;[^}]*top:\s*calc\(100% \+ 4px\);[^}]*transform:\s*none/);
+    expect(STYLES).not.toMatch(/\.detail \.info:hover::after[^{]*\{[^}]*left:\s*calc\(100% \+ 8px\)/);
+  });
+
   test('every button and menu item has a tooltip', async () => {
     const extra = Array.from({ length: 205 }, (_, i) => unit({ id: `plugin:z${String(i).padStart(3, '0')}@mk`, kind: 'plugin', name: `z${String(i).padStart(3, '0')}`, marketplace: 'mk' }));
     await show(dataMsg({ units: [{ ...caveman, web: 'https://github.com/o/caveman' }, review, own, ownAgent, github, managed, codeReview, ...extra] }));

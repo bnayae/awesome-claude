@@ -74,7 +74,9 @@ button:disabled { cursor:default; }
 .info { position:relative; color:var(--dim); cursor:help; }
 .info:hover, .info:focus { color:var(--hi); }
 .info:hover::after, .info:focus::after { content:attr(data-tip); position:absolute; right:calc(100% + 8px); top:50%; transform:translateY(-50%); width:max-content; max-width:260px; white-space:normal; text-align:left; background: var(--vscode-editorHoverWidget-background, #1f1f1f); color: var(--vscode-editorHoverWidget-foreground, #ddd); border:1px solid var(--line); border-radius:4px; padding:5px 8px; font-size:11px; line-height:1.4; box-shadow:0 4px 12px #000a; z-index:20; pointer-events:none; }
-.detail .info:hover::after, .detail .info:focus::after { right:auto; left:calc(100% + 8px); }
+/* A static .info puts the bubble against .smenu, so it starts at the left edge of the menu and sits under it. */
+.detail .smenu .info { position:static; }
+.detail .info:hover::after, .detail .info:focus::after { right:auto; left:0; top:calc(100% + 4px); transform:none; }
 .sline { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:3px 0; }
 .sline .seg > button { border:1px solid var(--line); border-radius:4px; padding:1px 8px; font-size:11px; }
 .tag-blocked { margin-left:6px; font-size:9.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--red); background:var(--redbg); border-radius:8px; padding:0 5px; white-space:nowrap; }
