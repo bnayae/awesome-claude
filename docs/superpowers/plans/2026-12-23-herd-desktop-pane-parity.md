@@ -39,6 +39,24 @@ State on 2026-12-23, by the owner's choice ("start now, branch from `fix/herd-de
 - The test kit keeps `Svg` and `Link` as nodes: `ui.find({ type: 'Svg' })` returns `{ type, props: { source, alt, width, height } }`, and `ui.find({ type: 'Link' })` returns `props: { href, label }`.
 - The test kit expands `Progress` into `Box`es and `Text`: `ui.find({ type: 'Progress' })` is `undefined`. Test a `Progress` by its label and value text.
 
+## Known from the spike (2026-12-23, the owner's look)
+
+- **`GLYPH_IN_SVG = false`.** The owner saw the test pane in the VS Code chat panel and chose: "Row 2 is better: glyph as text after the ring". The icon drawing holds only the ring. The pane draws the state glyph as `Text` after it.
+- What the pane draws for the state icon, in this order: the icon `Svg` (always, also with no ring: its fixed box keeps the names in one column, and its `alt` text says the state), then the state glyph as `Text` in the state's tone, then `GLYPH.waitMark` as `Text` for a needs-you session. `stateIconSvg` keeps its `glyphInside` parameter, so the choice is one constant in `pane-app.tsx`.
+- **Not seen in Claude Desktop.** A test mod written in a session loads only in that session. Nobody has seen an `Svg` in Claude Desktop yet. The first look there is Task 9.
+- **The opener from Claude Desktop: not confirmed.** The owner is asked on the Herd page to press "Open monitor ↗" on the band in Claude Desktop (the installed 1.9.0 has it). The answer "did not open" stops the work before Task 6, as Step 3 of Task 0 says. No answer does not stop it: Tasks 6 and 8 reuse the opener unchanged.
+
+## Changes to this plan during the work (2026-12-23)
+
+Found by reading the code before Task 1. Each keeps the design; the task text below already holds them.
+
+- Task 1: the track colour is `INK.line` (`'#333'`), not `INK.ringTrack`. The sidebar's `--line` variable feeds the ring's track and the idle chart bar, so one token serves both.
+- Task 1: the alt text rule is the sidebar's `stateTitle` (`app.ts`). It moves into the model. It is not written a second time.
+- Tasks 1 and 2 also change the two generated files, because both hold `INK` and `CHART`. Each task commits them.
+- Task 2: `chartCssVars()` keeps its output. It also feeds the task page (`monitor.html`), which this work does not touch. The sidebar's CSS reads the new sizes directly.
+- Task 2: no `CHART.dotPx`. The sidebar's dot is `CHART.barPx` wide. The task adds tokens for the dot band and the wait mark instead.
+- Task 3: the sidebar's state bar keeps its exact widths. Whole percents are for the pane's `Box`es.
+
 ## Review Focus
 
 1. A session with no tasks: no ring, no sub line, no state bar, no task list. Its card still shows the chart and the KPI grid. (Tasks 1, 5, 6)
@@ -57,10 +75,10 @@ State on 2026-12-23, by the owner's choice ("start now, branch from `fix/herd-de
 **Interfaces:**
 - Produces: two facts, written into this plan under "Known from the spike": `GLYPH_IN_SVG` (`true` or `false`) and whether `openInBrowser` opens a page from Claude Desktop.
 
-- [ ] **Step 1: Draw the test pane.** It shows, side by side, a 20 px ring with the glyph inside as SVG `<text>`, for each of `✻ ? ⏸ ✓ ✕`, and one with `✋` on its top-right corner. Under them: a 24-bar chart as one `Svg`, and a button that runs what `openInBrowser` in `claude-plugins/herd/hooks/browser.ts` runs for a page (`open <address>` on macOS), with `https://claude.ai`.
-- [ ] **Step 2: The owner opens it in Claude Desktop and in the VS Code chat panel**, and says whether each glyph is sharp, centred and in its colour, and whether the button opened the page.
-- [ ] **Step 3: Record the result here.** Glyphs fine on both surfaces: `GLYPH_IN_SVG = true`. Otherwise `false`: the icon drawing holds only the ring, and the pane draws the glyph as `Text` after it. If the button did not open the page from Claude Desktop, stop: the opener gets its own fix first, outside this plan.
-- [ ] **Step 4: Delete the throwaway mod.**
+- [x] **Step 1: Draw the test pane.** It shows, side by side, a 20 px ring with the glyph inside as SVG `<text>`, for each of `✻ ? ⏸ ✓ ✕`, and one with `✋` on its top-right corner. Under them: a 24-bar chart as one `Svg`, and a button that runs what `openInBrowser` in `claude-plugins/herd/hooks/browser.ts` runs for a page (`open <address>` on macOS), with `https://claude.ai`.
+- [x] **Step 2 (VS Code chat panel only, see "Known from the spike"): The owner opens it in Claude Desktop and in the VS Code chat panel**, and says whether each glyph is sharp, centred and in its colour, and whether the button opened the page.
+- [x] **Step 3: Record the result here.** Glyphs fine on both surfaces: `GLYPH_IN_SVG = true`. Otherwise `false`: the icon drawing holds only the ring, and the pane draws the glyph as `Text` after it. If the button did not open the page from Claude Desktop, stop: the opener gets its own fix first, outside this plan.
+- [x] **Step 4: Delete the throwaway mod.**
 
 ### Task 1: The state icon drawing
 
@@ -68,7 +86,10 @@ State on 2026-12-23, by the owner's choice ("start now, branch from `fix/herd-de
 - Modify: `packages/model/src/design-tokens.ts` (add `RING`)
 - Create: `packages/model/src/pane-drawings.ts`
 - Modify: `packages/model/src/index.ts` (export the new names)
-- Modify: `packages/webview-agent-view/src/app.ts` (`icon()` reads `RING`, no literal 8, 20 or 50.3)
+- Modify: `packages/webview-agent-view/src/app.ts` (`icon()` reads `RING`, no literal 8, 20 or 50.3; `stateTitle` moves to the model and is imported)
+- Modify: `packages/webview-agent-view/src/styles.ts` (the `--line` fallback reads `INK.line`; the `.ring` rules read `RING.stroke`; the CSS text they give stays the same, byte for byte)
+- Modify: `claude-plugins/herd/hooks/lib/herd-view.d.ts` (the `INK` declaration gains `line`)
+- Regenerate and commit: `claude-plugins/herd/hooks/lib/herd-view.js`, `claude-plugins/herd/bin/herd-service.cjs` (both hold `INK`)
 - Test: `packages/model/src/pane-drawings.test.ts`
 
 **Interfaces:**
@@ -77,8 +98,10 @@ State on 2026-12-23, by the owner's choice ("start now, branch from `fix/herd-de
 ```ts
 // design-tokens.ts
 export const RING = { box: 20, radius: 8, stroke: 2, length: 50.3 } as const;
-// added to INK: the ring's track, the fallback of the sidebar's --line colour
-ringTrack: '#333333',
+// added to INK: the fallback of the sidebar's --line colour. It draws the ring's track and (Task 2) an idle chart bar.
+line: '#333',
+/** The state icon's tooltip and alt text: the label, then what it means (`Idle: turn ended, waiting for your prompt`). Moved from the sidebar's `stateTitle`. */
+export function agentStateTitle(state: AgentState): string;
 
 // pane-drawings.ts
 export interface Drawing { readonly source: string; readonly alt: string; readonly width: number; readonly height: number }
@@ -120,14 +143,16 @@ test('the alt text of a state with a hint is "Label: hint"', () => {
 ```
 
 - [ ] **Step 2: Run them.** `pnpm exec vitest run packages/model/src/pane-drawings.test.ts`. Expected: FAIL, `stateIconSvg` is not exported.
-- [ ] **Step 3: Implement.** The ring shows for `running`, `near` and `quiet` with `total > 0`, as `icon()` in `app.ts` does. The track uses `INK.ringTrack`, the fill the state's tone from `palette`. The alt text is the label, then `: hint` when the state has one, then `, d of t tasks done` when the ring shows.
-- [ ] **Step 4: Make the sidebar read `RING`.** `pnpm exec vitest run packages/webview-agent-view` stays green.
+- [ ] **Step 3: Implement.** The ring shows for `running`, `near` and `quiet` with `total > 0`, as `icon()` in `app.ts` does. The track uses `INK.line`, the fill the state's tone from `palette`. A drawing cannot read the sidebar's CSS, so what `.ring`, `.rt` and `.rf` give in `styles.ts` goes into the SVG itself: the turn of -90 degrees, `stroke-width` from `RING.stroke`, the round line cap. The alt text is `agentStateTitle(state)`, then `, d of t tasks done` when the ring shows. With `glyphInside` false and no ring, the drawing is an empty box of `RING.box`: it still has its alt text.
+- [ ] **Step 4: Make the sidebar read `RING`, `INK.line` and `agentStateTitle`.** `pnpm exec vitest run packages/webview-agent-view` stays green with no edit to a test.
 - [ ] **Step 5: Run the gates and commit.** `git commit -m "feat(model): state icon drawing for the Herd pane"`
 
 ### Task 2: The activity chart drawing
 
 **Files:**
-- Modify: `packages/model/src/design-tokens.ts` (`CHART.miniPx`, `CHART.fullPx`, `CHART.dotPx`: the heights and the dot size the sidebar's CSS uses for `.achart.mini`, `.achart.full` and `.ad`; move the numbers out of the CSS and feed the CSS from `chartCssVars()`)
+- Modify: `packages/model/src/design-tokens.ts` (`CHART.miniPx` 14 and `CHART.fullPx` 28: the heights the sidebar's CSS gives `.achart.mini .bars` and `.achart.full .bars`, border box, so each holds the band under the bars and the dot band. Also one token each for the dot band above the bars (4), the wait mark's height (2), its gap under the bar (1), and the most dots over one bar (3, `MAX_DOTS` in `card.ts` today). No `dotPx`: a dot is `CHART.barPx` wide, as `.ad` says.)
+- Modify: `packages/webview-agent-view/src/card.ts` (`CARD_STYLES` and the dot limit read the new tokens; no such number stays a literal there. `chartCssVars()` keeps its output: it also feeds the task page, which stays untouched.)
+- Regenerate and commit: `claude-plugins/herd/hooks/lib/herd-view.js`, `claude-plugins/herd/bin/herd-service.cjs` (both hold `CHART`)
 - Modify: `packages/model/src/pane-drawings.ts`
 - Test: `packages/model/src/pane-drawings.test.ts`
 
@@ -182,7 +207,7 @@ test('a full session chart stays under the Svg limit', () => {
 ```
 
 - [ ] **Step 2: Run them.** Expected: FAIL, `activityChartSvg` is not exported.
-- [ ] **Step 3: Implement.** One `<rect>` for each bar, from the bottom. A worked bar has the `run` tone. An idle bar has the colour the sidebar's `.achart .b.idle` rule gives it; if that is a literal in the CSS, move it into `INK` first. With `marks` given, the drawing always keeps the dot band above the bars, as the sidebar's `.achart.dots` does, so the bars keep one scale.
+- [ ] **Step 3: Implement.** One `<rect>` for each bar, from the bottom. A worked bar has the `run` tone. An idle bar has `INK.line`: the sidebar's rule is `--idle: var(--line)`. With `marks` given, the drawing always keeps the dot band above the bars, as the sidebar's `.achart.dots` does, so the bars keep one scale.
 - [ ] **Step 4: Run the gates and commit.** `git commit -m "feat(model): activity chart drawing for the Herd pane"`
 
 ### Task 3: Card rules move into the model
@@ -236,7 +261,7 @@ test('taskListModel: the milestone only with named milestones', () => { /* undef
 ```
 
 - [ ] **Step 2: Run them.** Expected: FAIL, the module does not exist.
-- [ ] **Step 3: Implement** by moving the logic out of `card.ts` (`kpiGrid`, `stateBar`, `taskList`, `taskRow`'s `time`, `agentRow`'s span). `stateBarParts` rounds down, gives each shown state at least 1, and takes the difference from the largest part.
+- [ ] **Step 3: Implement** by moving the logic out of `card.ts` (`kpiGrid`, `stateBar`, `taskList`, `taskRow`'s `time`, `agentRow`'s span). `stateBarParts` rounds down, gives each shown state at least 1, and takes the difference from the largest part. The sidebar's `stateBar` takes the shown states and their counts from `stateBarParts` and keeps its own exact widths (`count / total`): the sidebar's look does not change.
 - [ ] **Step 4: Make `card.ts` call the rules.** The sidebar's own tests stay green with no edit: `pnpm exec vitest run packages/webview-agent-view`.
 - [ ] **Step 5: Run the gates and commit.** `git commit -m "refactor(model): card rules shared by the sidebar and the pane"`
 
@@ -309,7 +334,7 @@ test('usesAppRibbon: not the terminal, and only with Svg in the table', () => {
 ```
 
 - [ ] **Step 3: Run them.** `pnpm check:mod`. Expected: the new tests FAIL (no `Svg` in the tree).
-- [ ] **Step 4: Implement `appRibbon`** (head line: icon `Svg`, avatar, name `Button` that toggles `expanded`, now text with `flexShrink`, pill, mini chart `Svg` with `flexShrink={0}` built from `sessionActivity` and `sessionMarks`, elapsed; then summary, sub line, state bar) and the pick in `pane.tsx`. The state bar is a row of `Box`es from `stateBarParts`, widths `${percent}%`.
+- [ ] **Step 4: Implement `appRibbon`** (head line: icon `Svg` and the glyph after it as "Known from the spike" says, avatar, name `Button` that toggles `expanded`, now text with `flexShrink`, pill, mini chart `Svg` with `flexShrink={0}` built from `sessionActivity` and `sessionMarks`, elapsed; then summary, sub line, state bar) and the pick in `pane.tsx`. The state bar is a row of `Box`es from `stateBarParts`, widths `${percent}%`.
 - [ ] **Step 5: Run the gates and commit.** `git commit -m "feat(herd): the pane's agent row looks like the sidebar on app surfaces"`
 
 ### Task 6: The expanded card
