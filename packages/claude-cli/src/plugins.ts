@@ -2,10 +2,14 @@ import { bool, isRecord, num, str } from '@herd/model';
 import { parsePluginDetails } from './details.js';
 import { claudeJson, claudeText, type Exec } from './run.js';
 import type { AvailablePlugin, InstalledPlugin, PluginDetails } from './types.js';
+import { sourcePage } from './web.js';
 
 export interface Marketplace {
   readonly name: string;
   readonly source: string;
+  readonly repo?: string;
+  readonly url?: string;
+  readonly installLocation?: string;
 }
 
 export function parsePluginList(json: unknown): InstalledPlugin[] {
@@ -16,6 +20,7 @@ export function parsePluginList(json: unknown): InstalledPlugin[] {
     const id = str(row, 'id');
     if (id === undefined) continue;
     const projectPath = str(row, 'projectPath');
+    const installPath = str(row, 'installPath');
     const servers = row['mcpServers'];
     out.push({
       id,
@@ -25,6 +30,7 @@ export function parsePluginList(json: unknown): InstalledPlugin[] {
       installedAt: str(row, 'installedAt') ?? '',
       lastUpdated: str(row, 'lastUpdated') ?? '',
       ...(projectPath === undefined ? {} : { projectPath }),
+      ...(installPath === undefined ? {} : { installPath }),
       mcpServers: isRecord(servers) ? Object.keys(servers) : [],
     });
   }
@@ -41,12 +47,14 @@ export function parseAvailable(json: unknown): AvailablePlugin[] {
     const name = str(row, 'name');
     if (id === undefined || name === undefined) continue;
     const installCount = num(row, 'installCount');
+    const web = sourcePage(row['source']);
     out.push({
       id,
       name,
       description: str(row, 'description') ?? '',
       marketplace: str(row, 'marketplaceName') ?? '',
       ...(installCount === undefined ? {} : { installCount }),
+      ...(web === undefined ? {} : { web }),
     });
   }
   return out;
@@ -58,7 +66,17 @@ export function parseMarketplaceList(json: unknown): Marketplace[] {
   for (const row of json) {
     if (!isRecord(row)) continue;
     const name = str(row, 'name');
-    if (name !== undefined) out.push({ name, source: str(row, 'source') ?? '' });
+    if (name === undefined) continue;
+    const repo = str(row, 'repo');
+    const url = str(row, 'url');
+    const installLocation = str(row, 'installLocation');
+    out.push({
+      name,
+      source: str(row, 'source') ?? '',
+      ...(repo === undefined ? {} : { repo }),
+      ...(url === undefined ? {} : { url }),
+      ...(installLocation === undefined ? {} : { installLocation }),
+    });
   }
   return out;
 }

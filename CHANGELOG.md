@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+New:
+- Context: the expanded row shows the User, Project and Local buttons on one line. The settings file path moved into the tooltip of each button.
+- Context: the expanded row has a "Learn more" link to the plugin's page on the web. A skill, subagent or MCP server of a plugin shows the link of its plugin. Your own skills, subagents and MCP servers have no link.
+
+Breaking: none.
+
 ## Claude plugin 1.9.1
 
 The extension is unchanged, still 1.9.0.

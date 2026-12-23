@@ -74,10 +74,11 @@ button:disabled { cursor:default; }
 .info { position:relative; color:var(--dim); cursor:help; }
 .info:hover, .info:focus { color:var(--hi); }
 .info:hover::after, .info:focus::after { content:attr(data-tip); position:absolute; right:calc(100% + 8px); top:50%; transform:translateY(-50%); width:max-content; max-width:260px; white-space:normal; text-align:left; background: var(--vscode-editorHoverWidget-background, #1f1f1f); color: var(--vscode-editorHoverWidget-foreground, #ddd); border:1px solid var(--line); border-radius:4px; padding:5px 8px; font-size:11px; line-height:1.4; box-shadow:0 4px 12px #000a; z-index:20; pointer-events:none; }
-.detail .info:hover::after, .detail .info:focus::after { right:auto; left:calc(100% + 8px); }
-.sline { display:flex; gap:10px; align-items:center; margin:3px 0; }
+/* A static .info puts the bubble against .smenu, so it starts at the left edge of the menu and sits under it. */
+.detail .smenu .info { position:static; }
+.detail .info:hover::after, .detail .info:focus::after { right:auto; left:0; top:calc(100% + 4px); transform:none; }
+.sline { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:3px 0; }
 .sline .seg > button { border:1px solid var(--line); border-radius:4px; padding:1px 8px; font-size:11px; }
-.sline .file { color:var(--dim); font-family:var(--mono); font-size:11px; }
 .tag-blocked { margin-left:6px; font-size:9.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--red); background:var(--redbg); border-radius:8px; padding:0 5px; white-space:nowrap; }
 .plink { color:var(--dim); font-size:10.5px; white-space:nowrap; cursor:pointer; text-decoration:underline; margin-right:8px; }
 .plink:hover, .plink:focus { color:var(--hi); }
@@ -93,6 +94,11 @@ button:disabled { cursor:default; }
 .detail { padding:6px 10px 10px 36px; font-size:12px; border-top:1px dashed var(--line); background:var(--panel); }
 .detail h5 { margin:8px 0 2px; font-size:10.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); font-weight:500; }
 .detail .desc { color:var(--hi); }
+.web { display:flex; gap:4px; align-items:baseline; margin:3px 0; font-size:11px; color:var(--dim); }
+.web .wl { white-space:nowrap; }
+.wlink { background:none; border:none; padding:0; font:inherit; color: var(--vscode-textLink-foreground, #6cb6ff); cursor:pointer; text-decoration:underline; min-width:0; display:inline-flex; gap:.3em; white-space:nowrap; text-align:left; }
+.wlink .wu { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.wlink:hover, .wlink:focus { color: var(--vscode-textLink-activeForeground, #6cb6ff); }
 .parts { margin:0; padding:0; list-style:none; font-size:11px; }
 .parts li { display:flex; gap:8px; }
 .parts .pc { margin-left:auto; color:var(--dim); }

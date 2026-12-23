@@ -434,7 +434,14 @@ describe('catalog view', () => {
     await show(dataMsg({ units: [caveman] }));
     await click(`.row[data-id="${caveman.id}"] .tgl`);
     expect(qa('.detail [data-where="detail"]').map((b) => b.textContent.replace(/\s+/g, ' ').trim())).toEqual(['User ✓ ▾', 'Project ▾', 'Local ▾']);
-    expect(qa('.detail .sline .file').map((x) => x.textContent)).toEqual(['~/.claude/settings.json', '.claude/settings.json', '.claude/settings.local.json']);
+    expect(qa('.detail .sline')).toHaveLength(1);
+    expect(qa('.detail .sline > .seg')).toHaveLength(3);
+    expect(q('.detail .file')).toBeNull();
+    expect(el('.detail [data-scope="user"]').title).toBe('User: on. Applies everywhere. File: ~/.claude/settings.json. Click to change.');
+    expect(el('.detail [data-scope="project"]').title).toBe('Project: not set. Applies for this repository, for everyone. File: .claude/settings.json. Click to change.');
+    expect(el('.detail [data-scope="local"]').title).toBe('Local: not set. Applies for this repository, just for you. File: .claude/settings.local.json. Click to change.');
+    expect(el('.detail [data-scope="user"]').getAttribute('aria-label')).toBe(el('.detail [data-scope="user"]').title);
+    expect(el('.row .st [data-scope="user"]').title).toBe('User: on. Applies everywhere. Click to change.');
     await click('.detail [data-scope="local"]');
     expect(qa('.row .st .smenu')).toHaveLength(0);
     expect(itemLabels()).toEqual(['On', 'Off', 'Not set']);
@@ -442,11 +449,11 @@ describe('catalog view', () => {
     expect(sent).toContainEqual({ type: 'set', unitId: caveman.id, scope: 'local', target: 'on', repo: '/r/api' });
   });
 
-  test('a user file from the host shows in the User line, the User item tooltips, the Add choice and the Undo confirm', async () => {
+  test('a user file from the host shows in the User button tooltip, the User item tooltips, the Add choice and the Undo confirm', async () => {
     const userFile = '/x/cfg/settings.json';
     await show(dataMsg({ units: [caveman], userFile }));
     await click(`.row[data-id="${caveman.id}"] .tgl`);
-    expect(qa('.detail .sline .file').map((x) => x.textContent)).toEqual([userFile, '.claude/settings.json', '.claude/settings.local.json']);
+    expect(el('.detail [data-scope="user"]').title).toBe(`User: on. Applies everywhere. File: ${userFile}. Click to change.`);
     await click('.detail [data-scope="user"]');
     expect(tipOf('off')).toBe(`Turns caveman off everywhere. Writes ${userFile}.`);
     expect(tipOf('unset')).toContain(`Removes the entry from ${userFile}.`);
@@ -493,9 +500,15 @@ describe('catalog view', () => {
     expect(STYLES).not.toMatch(/\.st\s*\{[^}]*overflow:\s*hidden/);
   });
 
+  test('in the expanded row the tooltip bubble opens under the menu, from its left edge', () => {
+    expect(STYLES).toMatch(/\.detail \.smenu \.info\s*\{[^}]*position:\s*static/);
+    expect(STYLES).toMatch(/\.detail \.info:hover::after,\s*\.detail \.info:focus::after\s*\{[^}]*left:\s*0;[^}]*top:\s*calc\(100% \+ 4px\);[^}]*transform:\s*none/);
+    expect(STYLES).not.toMatch(/\.detail \.info:hover::after[^{]*\{[^}]*left:\s*calc\(100% \+ 8px\)/);
+  });
+
   test('every button and menu item has a tooltip', async () => {
     const extra = Array.from({ length: 205 }, (_, i) => unit({ id: `plugin:z${String(i).padStart(3, '0')}@mk`, kind: 'plugin', name: `z${String(i).padStart(3, '0')}`, marketplace: 'mk' }));
-    await show(dataMsg({ units: [caveman, review, own, ownAgent, github, managed, codeReview, ...extra] }));
+    await show(dataMsg({ units: [{ ...caveman, web: 'https://github.com/o/caveman' }, review, own, ownAgent, github, managed, codeReview, ...extra] }));
     const untitled = (): string[] => [
       ...qa('button, [role="button"]').filter((b) => (b.getAttribute('title') ?? '').trim() === '').map((b) => `${b.className} ${b.textContent.trim()}`),
       ...qa('.mi').filter((m) => (m.querySelector('.info')?.getAttribute('data-tip') ?? '').trim() === '').map((m) => `mi ${m.textContent.trim()}`),
@@ -663,8 +676,8 @@ describe('catalog view', () => {
     await click('.row[data-id="plugin:caveman@mk"] .l1');
     expect(lastUi()?.ui.expanded).toBe('plugin:caveman@mk');
     expect(text('.detail')).toContain('Short answers');
-    expect(qa('.detail .sline')).toHaveLength(3);
-    expect(text('.detail .sline')).toContain('~/.claude/settings.json');
+    expect(qa('.detail .sline')).toHaveLength(1);
+    expect(qa('.detail .sline button').map((b) => b.textContent.replace(/\s+/g, ' ').trim())).toEqual(['User ✓ ▾', 'Project ▾', 'Local ▾']);
     expect(qa('.detail .parts li').map((li) => li.textContent.replace(/\s+/g, ' ').trim())).toEqual(['skill caveman-review ~60 tok']);
     expect(text('.detail .usage')).toBe('4 calls in 30 days');
     await click('.row[data-id="plugin:caveman@mk"] .l1');
@@ -1034,5 +1047,38 @@ describe('row undo', () => {
     await show(dataMsg({ units: [caveman, part], undo: { [part.id]: [{ scope: 'project', from: 'off', to: 'unset' }, { scope: 'local', from: 'unset', to: 'off' }] } }));
     await click(`.row[data-id="${part.id}"] .undo`);
     expect(qa('.confirm.undoing .change').map((c) => c.textContent.trim())).toEqual(['Project: blocked → not set (.claude/settings.json)', 'Local: not set → blocked (.claude/settings.local.json)']);
+  });
+});
+
+describe('the Learn more link', () => {
+  const linked = { ...caveman, web: 'https://github.com/JuliusBrussee/caveman' };
+  test('a plugin row shows its page and posts open-link with the unit id', async () => {
+    await show(dataMsg({ units: [linked, review] }));
+    await click(`.row[data-id="${linked.id}"] .tgl`);
+    expect(text('.detail .web')).toBe('Learn more: github.com/JuliusBrussee/caveman ↗');
+    expect(el('.detail .wlink').title).toBe('Opens https://github.com/JuliusBrussee/caveman in your browser.');
+    await click('.detail .wlink');
+    expect(sent).toContainEqual({ type: 'open-link', unitId: linked.id });
+    expect(q('.detail')).not.toBeNull();
+  });
+  test('a part shows the page of its plugin', async () => {
+    await show(dataMsg({ units: [linked, review] }));
+    await click(`.row[data-id="${review.id}"] .tgl`);
+    expect(text('.detail .web')).toBe('Learn more (plugin caveman): github.com/JuliusBrussee/caveman ↗');
+    await click('.detail .wlink');
+    expect(sent).toContainEqual({ type: 'open-link', unitId: review.id });
+  });
+  test('a plugin that is not installed shows its page', async () => {
+    await show(dataMsg({ units: [{ ...codeReview, web: 'https://github.com/o/code-review' }] }));
+    await click('[data-chip="state:not-installed"]');
+    await click(`.row[data-id="${codeReview.id}"] .tgl`);
+    expect(text('.detail .web')).toBe('Learn more: github.com/o/code-review ↗');
+  });
+  test('no line for an own skill or a plugin with no page', async () => {
+    await show(dataMsg({ units: [caveman, own] }));
+    await click(`.row[data-id="${own.id}"] .tgl`);
+    expect(q('.detail .web')).toBeNull();
+    await click(`.row[data-id="${caveman.id}"] .tgl`);
+    expect(q('.detail .web')).toBeNull();
   });
 });

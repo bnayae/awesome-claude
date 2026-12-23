@@ -15,7 +15,7 @@ describe('parsers', () => {
   });
   test('parsePluginList reads id, version, scope, enabled, dates', () => {
     expect(parsePluginList([pluginRow, { id: 3 }])).toEqual([
-      { id: 'herd@awesome-claude', version: '0.0.1', scope: 'user', enabled: true, installedAt: '2026', lastUpdated: '2026', mcpServers: [] },
+      { id: 'herd@awesome-claude', version: '0.0.1', scope: 'user', enabled: true, installedAt: '2026', lastUpdated: '2026', installPath: '/x', mcpServers: [] },
     ]);
   });
   test('parsePluginList keeps duplicate ids and reads projectPath and mcpServers keys', () => {
@@ -33,8 +33,16 @@ describe('parsers', () => {
     ]);
     expect(parseAvailable([])).toEqual([]);
   });
-  test('parseMarketplaceList reads name and source', () => {
-    expect(parseMarketplaceList([{ name: 'awesome-claude', source: 'directory', installLocation: '/x' }, null])).toEqual([{ name: 'awesome-claude', source: 'directory' }]);
+  test('parseMarketplaceList reads name, source, repo, url and installLocation', () => {
+    expect(parseMarketplaceList([{ name: 'awesome-claude', source: 'directory', installLocation: '/x' }, { name: 'caveman', source: 'github', repo: 'JuliusBrussee/caveman', installLocation: '/y' }, { name: 'animate', source: 'git', url: 'https://github.com/cth9191/animate.git' }, null])).toEqual([
+      { name: 'awesome-claude', source: 'directory', installLocation: '/x' },
+      { name: 'caveman', source: 'github', repo: 'JuliusBrussee/caveman', installLocation: '/y' },
+      { name: 'animate', source: 'git', url: 'https://github.com/cth9191/animate.git' },
+    ]);
+  });
+  test('parseAvailable keeps the page of an object source as web, never the source', () => {
+    const row = { pluginId: 'fd@dir', name: 'fd', description: 'd', marketplaceName: 'dir', source: { source: 'git-subdir', url: 'https://github.com/anthropics/claude-plugins-official', path: 'plugins/frontend-design', sha: 'c93' } };
+    expect(parseAvailable({ installed: [], available: [row] })).toEqual([{ id: 'fd@dir', name: 'fd', description: 'd', marketplace: 'dir', web: 'https://github.com/anthropics/claude-plugins-official/tree/HEAD/plugins/frontend-design' }]);
   });
 });
 

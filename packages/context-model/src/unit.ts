@@ -1,5 +1,5 @@
 import { isExactRuleName } from '@herd/claude-cli/rule-name';
-import type { AvailablePlugin, InstalledPlugin, McpEntry, OwnItem, PluginDetails, ScopeName, ScopeSettings } from '@herd/claude-cli';
+import type { AvailablePlugin, InstalledPlugin, MarketplaceWeb, McpEntry, OwnItem, PluginDetails, ScopeName, ScopeSettings } from '@herd/claude-cli';
 
 export type Kind = 'plugin' | 'skill' | 'mcp' | 'agent';
 export type Seg = 'on' | 'off' | 'unset' | 'locked';
@@ -34,8 +34,17 @@ export interface Unit {
   readonly hooks?: readonly string[];
   readonly installCount?: number;
   readonly addedAt?: string;
+  /** A plugin's page on the web. Only on plugin units; a part uses its plugin's (see `webFor`). */
+  readonly web?: string;
   readonly usageKey: string;
   readonly favorite: boolean;
+}
+
+export interface WebSources {
+  /** By marketplace name. */
+  readonly marketplaces: ReadonlyMap<string, MarketplaceWeb>;
+  /** By installed plugin id (`name@marketplace`). */
+  readonly manifests: ReadonlyMap<string, string>;
 }
 
 export interface Sources {
@@ -50,6 +59,7 @@ export interface Sources {
   readonly disabledMcp: readonly string[];
   /** Unit ids. */
   readonly favorites: readonly string[];
+  readonly web: WebSources;
 }
 
 const SPECIFIC_FIRST: readonly ScopeName[] = ['local', 'project', 'user'];
@@ -96,6 +106,7 @@ interface Draft {
   readonly hooks?: readonly string[];
   readonly installCount?: number;
   readonly addedAt?: string;
+  readonly web?: string;
   /** Replaces the `effective` that the segments would give. */
   readonly effective?: boolean | null;
 }
@@ -182,6 +193,12 @@ function mcpEffective(plugin: boolean | null, project: Seg | undefined): boolean
   return project === undefined ? plugin : project === 'on';
 }
 
+/** The page for a plugin: its marketplace entry, then its available row, then its manifest, then the marketplace page. */
+function pluginWeb(sources: Sources, id: string, name: string, marketplace: string | undefined, info: AvailablePlugin | undefined): string | undefined {
+  const market = marketplace === undefined ? undefined : sources.web.marketplaces.get(marketplace);
+  return market?.plugins.get(name) ?? info?.web ?? sources.web.manifests.get(id) ?? market?.page;
+}
+
 function pluginUnits(sources: Sources, merge: Merge): Unit[] {
   const rowsById = new Map<string, InstalledPlugin[]>();
   for (const row of sources.installed) rowsById.set(row.id, [...(rowsById.get(row.id) ?? []), row]);
@@ -196,6 +213,7 @@ function pluginUnits(sources: Sources, merge: Merge): Unit[] {
     const segments = segmentsFrom(sources.scopes, (s) => pluginSeg(s, id));
     const reason = readOnlyFor(rows);
     const addedAt = newest(rows);
+    const web = pluginWeb(sources, id, name, marketplace, info);
     const detailed = details === undefined || details instanceof Error ? undefined : details;
     const cost = detailed?.alwaysOn;
     out.push(
@@ -215,6 +233,7 @@ function pluginUnits(sources: Sources, merge: Merge): Unit[] {
           ...(detailed === undefined || detailed.hooks.length === 0 ? {} : { hooks: detailed.hooks }),
           ...(info?.installCount === undefined ? {} : { installCount: info.installCount }),
           ...(addedAt === undefined ? {} : { addedAt }),
+          ...(web === undefined ? {} : { web }),
         },
         sources,
         merge,
@@ -253,6 +272,7 @@ function pluginUnits(sources: Sources, merge: Merge): Unit[] {
   for (const info of sources.available) {
     if (seen.has(info.id)) continue;
     seen.add(info.id);
+    const web = pluginWeb(sources, info.id, info.name, info.marketplace, info);
     out.push(
       unit(
         {
@@ -265,6 +285,7 @@ function pluginUnits(sources: Sources, merge: Merge): Unit[] {
           segments: {},
           switchable: 'yes',
           ...(info.installCount === undefined ? {} : { installCount: info.installCount }),
+          ...(web === undefined ? {} : { web }),
         },
         sources,
         merge,
