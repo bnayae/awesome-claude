@@ -12,13 +12,14 @@ const DEFAULT_TIMEOUT_MS = 10_000;
  * Runs a headless `claude -p` call on Haiku with `systemPrompt`, in `cwd`. Gives the trimmed stdout, or an Error. Never throws.
  * The input goes to stdin only: it may start with `--`, so it is never an argument. No shell, no tools, no settings, no session file.
  * An abort of `signal` (the service stops) kills the helper; an already aborted signal starts none.
+ * `what` names the caller in the Error texts.
  */
-export function claudeHelper(claude: string, cwd: string, systemPrompt: string, timeoutMs: number = DEFAULT_TIMEOUT_MS): (input: string, signal?: AbortSignal) => Promise<string | Error> {
+export function claudeHelper(claude: string, cwd: string, systemPrompt: string, timeoutMs: number = DEFAULT_TIMEOUT_MS, what: string = 'summary'): (input: string, signal?: AbortSignal) => Promise<string | Error> {
   const args = ['-p', '--model', 'haiku', '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config', '--tools', '', '--system-prompt', systemPrompt];
   return (input, signal) =>
     new Promise<string | Error>((resolve) => {
       if (signal?.aborted === true) {
-        resolve(new Error('helper stopped'));
+        resolve(new Error(`${what} stopped`));
         return;
       }
       let out = '';
@@ -33,13 +34,13 @@ export function claudeHelper(claude: string, cwd: string, systemPrompt: string, 
       };
       const onAbort = (): void => {
         child.kill('SIGKILL');
-        finish(new Error('helper stopped'));
+        finish(new Error(`${what} stopped`));
       };
       const child = spawn(claude, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
       signal?.addEventListener('abort', onAbort, { once: true });
       const timer = setTimeout(() => {
         child.kill('SIGKILL');
-        finish(new Error(`helper timed out after ${String(timeoutMs)} ms`));
+        finish(new Error(`${what} timed out after ${String(timeoutMs)} ms`));
       }, timeoutMs);
       child.stdout.setEncoding('utf8');
       child.stderr.setEncoding('utf8');

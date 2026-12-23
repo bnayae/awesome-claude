@@ -30,7 +30,7 @@ export const JUDGE_TIMEOUT_MS = 30_000;
 
 /** Judges the end of a turn with a headless Haiku call, run in `cwd`. The message goes to stdin only. */
 export function claudeTurnJudge(claude: string, cwd: string, timeoutMs: number = JUDGE_TIMEOUT_MS): JudgeTurnEnd {
-  const helper = claudeHelper(claude, cwd, JUDGE_SYSTEM_PROMPT, timeoutMs);
+  const helper = claudeHelper(claude, cwd, JUDGE_SYSTEM_PROMPT, timeoutMs, 'judge');
   return async (lastMessage, signal) => {
     const output = await helper(lastMessage, signal);
     return output instanceof Error ? output : parseVerdict(output);

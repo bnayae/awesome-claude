@@ -70,6 +70,14 @@ describe('claudeHelper', () => {
     if (!isRecord(seen)) throw new Error('the helper output is not an object');
     expect(String(seen['cwd'])).toContain(path.basename(dir));
   });
+
+  test('the Error texts name the caller: summary by default, judge when given', async () => {
+    const aborted = AbortSignal.abort();
+    const byDefault = await claudeHelper('/unused', dir, JUDGE_SYSTEM_PROMPT)('x', aborted);
+    expect(byDefault instanceof Error ? byDefault.message : '').toBe('summary stopped');
+    const named = await claudeHelper('/unused', dir, JUDGE_SYSTEM_PROMPT, undefined, 'judge')('x', aborted);
+    expect(named instanceof Error ? named.message : '').toBe('judge stopped');
+  });
 });
 
 describe('claudeTurnJudge', () => {
@@ -104,7 +112,7 @@ process.stdin.on('end', () => {
     const judge = claudeTurnJudge(fake(`require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`), dir, 1_000);
     const result = await judge('hello');
     expect(result).toBeInstanceOf(Error);
-    expect(result instanceof Error ? result.message : '').toBe('helper timed out after 1000 ms');
+    expect(result instanceof Error ? result.message : '').toBe('judge timed out after 1000 ms');
     const pid = Number(readFileSync(pidFile, 'utf8'));
     await new Promise((done) => setTimeout(done, 100));
     expect(() => process.kill(pid, 0)).toThrow();
@@ -123,7 +131,7 @@ process.stdin.on('end', () => {
     stop.abort();
     const result = await pending;
     expect(result).toBeInstanceOf(Error);
-    expect(result instanceof Error ? result.message : '').toBe('helper stopped');
+    expect(result instanceof Error ? result.message : '').toBe('judge stopped');
     await new Promise((done) => setTimeout(done, 100));
     expect(() => process.kill(pid, 0)).toThrow();
   });
