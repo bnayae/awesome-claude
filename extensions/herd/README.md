@@ -177,7 +177,7 @@ To follow one long job task by task, run `/herd:monitor` in Claude (or ask for a
 
 ## Privacy
 
-Herd runs on your machine only. It sends nothing to any server. The Herd service listens on loopback only (`127.0.0.1` and `::1`) and needs a token stored in `~/.claude-herd/service.json`, readable only by you. Claude's tools run as you too, so a script Claude starts could read that token and answer Allow/Deny itself: Herd treats Claude on this machine as trusted. A key that Claude cannot read is planned.
+Herd runs on your machine. With the Claude plugin, it sends two texts to Anthropic's Haiku model through `claude -p`: a long prompt, for its summary, and the end of a session's last chat message. Set `HERD_SUMMARY=off` to stop both. Apart from these, Herd sends nothing to any server. The Herd service listens on loopback only (`127.0.0.1` and `::1`) and needs a token stored in `~/.claude-herd/service.json`, readable only by you. Claude's tools run as you too, so a script Claude starts could read that token and answer Allow/Deny itself: Herd treats Claude on this machine as trusted. A key that Claude cannot read is planned.
 
 ## Moving from Fleet
 
