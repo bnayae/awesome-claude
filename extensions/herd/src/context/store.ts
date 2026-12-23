@@ -1,4 +1,4 @@
-import type { AvailablePlugin, PluginDetails, PluginPartCost } from '@herd/claude-cli';
+import { httpsUrl, type AvailablePlugin, type PluginDetails, type PluginPartCost } from '@herd/claude-cli';
 import { isRecord, num, str } from '@herd/model';
 import { DEFAULT_UI, parseFromWebview, type CatalogUi } from '@herd/webview-context';
 import type { AvailableCache, DetailsCache } from './loader.js';
@@ -33,7 +33,7 @@ function parseAvailableItem(value: unknown): AvailablePlugin | undefined {
   const marketplace = str(value, 'marketplace');
   if (id === undefined || name === undefined || description === undefined || marketplace === undefined) return undefined;
   const installCount = num(value, 'installCount');
-  const web = str(value, 'web');
+  const web = httpsUrl(str(value, 'web'));
   return { id, name, description, marketplace, ...(installCount === undefined ? {} : { installCount }), ...(web === undefined ? {} : { web }) };
 }
 

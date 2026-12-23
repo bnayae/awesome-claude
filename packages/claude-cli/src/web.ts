@@ -7,11 +7,12 @@ export interface MarketplaceWeb {
   readonly plugins: ReadonlyMap<string, string>;
 }
 
-/** The URL when it is a valid `https:` URL, else undefined. Never throws. */
+/** The URL when it is a valid `https:` URL with no user name or password, else undefined. Never throws. */
 export function httpsUrl(text: string | undefined): string | undefined {
   if (text === undefined) return undefined;
   try {
     const url = new URL(text);
+    if (url.username !== '' || url.password !== '') return undefined;
     return url.protocol === 'https:' ? url.href : undefined;
   } catch {
     return undefined;

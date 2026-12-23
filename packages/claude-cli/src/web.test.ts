@@ -6,6 +6,12 @@ describe('httpsUrl and repoPage', () => {
     expect(httpsUrl('https://42crunch.com')).toBe('https://42crunch.com/');
     for (const bad of ['http://x.y', 'javascript:alert(1)', 'file:///etc/passwd', 'not a url', '', undefined]) expect(httpsUrl(bad)).toBeUndefined();
   });
+  it('rejects a URL with a user name or a password', () => {
+    expect(httpsUrl('https://github.com@evil.example/')).toBeUndefined();
+    expect(httpsUrl('https://user:token@github.com/o/r')).toBeUndefined();
+    expect(repoPage('https://token@github.com/o/r.git')).toBeUndefined();
+    expect(httpsUrl('https://github.com/o/r')).toBe('https://github.com/o/r');
+  });
   it('drops .git and the ending slash; refuses ssh', () => {
     expect(repoPage('https://github.com/neo4j-contrib/neo4j-skills.git')).toBe('https://github.com/neo4j-contrib/neo4j-skills');
     expect(repoPage('https://github.com/o/r/')).toBe('https://github.com/o/r');
@@ -73,5 +79,7 @@ describe('manifestPage', () => {
     expect(manifestPage({ repository: 'https://github.com/vercel/vercel-plugin.git' })).toBe('https://github.com/vercel/vercel-plugin');
     expect(manifestPage({ homepage: 'http://x.y' })).toBeUndefined();
     expect(manifestPage(null)).toBeUndefined();
+    expect(manifestPage({ homepage: 'http://x.y', repository: 'https://github.com/o/r' })).toBe('https://github.com/o/r');
+    expect(manifestPage({ repository: 'git@github.com:o/r.git' })).toBeUndefined();
   });
 });
