@@ -44,7 +44,7 @@ State on 2026-12-23, by the owner's choice ("start now, branch from `fix/herd-de
 - **`GLYPH_IN_SVG = false`.** The owner saw the test pane in the VS Code chat panel and chose: "Row 2 is better: glyph as text after the ring". The icon drawing holds only the ring. The pane draws the state glyph as `Text` after it.
 - What the pane draws for the state icon, in this order: the icon `Svg` (always, also with no ring: its fixed box keeps the names in one column, and its `alt` text says the state), then the state glyph as `Text` in the state's tone, then `GLYPH.waitMark` as `Text` for a needs-you session. `stateIconSvg` keeps its `glyphInside` parameter, so the choice is one constant in `pane-app.tsx`.
 - **Not seen in Claude Desktop.** A test mod written in a session loads only in that session. Nobody has seen an `Svg` in Claude Desktop yet. The first look there is Task 9.
-- **The opener from Claude Desktop: not confirmed.** The owner is asked on the Herd page to press "Open monitor ↗" on the band in Claude Desktop (the installed 1.9.0 has it). The answer "did not open" stops the work before Task 6, as Step 3 of Task 0 says. No answer does not stop it: Tasks 6 and 8 reuse the opener unchanged.
+- **The opener works from Claude Desktop.** The owner pressed "Open monitor ↗" on the band in Claude Desktop (plugin 1.9.0) and answered on the Herd page: "Yes: the page opened in my browser". Tasks 6 and 8 reuse that opener unchanged.
 
 ## Changes to this plan during the work (2026-12-23)
 

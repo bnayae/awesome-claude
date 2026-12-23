@@ -1,6 +1,6 @@
 # Herd pane in Claude Desktop: the same look as the VS Code sidebar
 
-Date: 2026-12-23. Status: approved by the owner on 2026-12-23, as written (answer on the Herd page). Open points 1 and 3 are accepted with it. Open point 2 is still open.
+Date: 2026-12-23. Status: approved by the owner on 2026-12-23, as written (answer on the Herd page). Open points 1 and 3 are accepted with it. Open point 2 was answered on 2026-12-23: the button opens the page from Claude Desktop.
 
 ## Intent
 
@@ -162,7 +162,7 @@ The ring numbers (radius 8, length 50.3) are in the sidebar's `app.ts` today. Th
 ## Open points for the owner
 
 1. **The one-tree rule.** Approach 1 ends it for the needs-you strip, the ribbon and the card. Is that accepted?
-2. **"Open monitor ↗" in Claude Desktop.** The Monitor button reuses the opener of the band above the prompt. Did that band's button open the page from Claude Desktop?
+2. **"Open monitor ↗" in Claude Desktop.** The Monitor button reuses the opener of the band above the prompt. Did that band's button open the page from Claude Desktop? **Answered 2026-12-23: yes.** The owner pressed it in Claude Desktop and the page opened in the browser.
 3. **A tested behaviour changes.** Today a test fixes the text `Monitor: <page url>` in the expanded row on `desktop` and `vscode`. This design replaces that text with the Monitor ↗ button there, and rewrites those two cases. Is that accepted?
 
 ## Calls made while writing this document
