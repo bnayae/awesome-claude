@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
+  AGENTS_HEADING,
   AGENT_STATE_GLYPH,
   AGENT_STATE_HINT,
   AGENT_STATE_LABEL,
@@ -75,6 +76,15 @@ describe('design tokens hold the spec section 10 values', () => {
     expect(TASK_STATE_ORDER).toEqual(['done', 'review', 'fixing', 'running', 'blocked', 'failed', 'pending', 'skipped']);
     expect(ON_TONE).toEqual({ dark: '#11161d', light: '#ffffff' });
     expect(INK).toEqual({ nowStep: '#7aa7c7', nowLine: '#9cdcfe', badgeLabel: '#555555', badgeCount: '#3a3a3a', onBadge: '#ffffff' });
+  });
+
+  test('the page row of the main session: the Agents heading and the session state marks reach the page script block', () => {
+    expect(AGENTS_HEADING).toBe('Agents');
+    expect(pageTokenScript()).toContain(`const AGENTS_HEADING = ${JSON.stringify(AGENTS_HEADING)};`);
+    expect(pageTokenScript()).toContain(`const SESSION_LABEL = ${JSON.stringify(AGENT_STATE_LABEL)};`);
+    expect(pageTokenScript()).toContain(`const SESSION_ICON = ${JSON.stringify(AGENT_STATE_GLYPH)};`);
+    const vars = { running: '--run', near: '--ok', 'needs-you': '--review', quiet: '--wait', idle: '--wait', shipped: '--ok', failed: '--block' };
+    expect(pageTokenScript()).toContain(`const SESSION_VAR = ${JSON.stringify(vars)};`);
   });
 
   test('chart sizes and glyphs', () => {

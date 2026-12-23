@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+New:
+- Session page: a session with no task list shows no summary card (count, progress bar, legend). An "Agents" section takes the place of the placeholder text: first the main session with its state, its current step, the session chart and its run time, then its subagents and background shell jobs. Finished ones stay behind "+ N finished agents". A page with a task list did not change.
+
 Fixed:
 - Claude plugin: Herd for VS Code is no longer reported as missing when `code --list-extensions` is slow. On a busy machine that command could outlast its 3 second limit. `/herd:context` then printed the install command, and the `/herd` pane offered "get Herd for VS Code" for the whole session. This was seen in Claude Desktop. Now the plugin first looks for Herd in VS Code's own list of installed extensions (`~/.vscode/extensions/extensions.json`), which starts no process. A run of `code` that gives no answer counts as "not known", not as "not installed": `/herd:context` still tries to open the view, and the pane offers nothing and looks again after 30 seconds and after 5 minutes.
 

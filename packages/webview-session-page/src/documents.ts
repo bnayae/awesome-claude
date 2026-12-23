@@ -1,7 +1,7 @@
 // Pure mapping from a Herd page message to the documents the claude.ai task page template reads.
 import {
   AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, CHART, deriveState, groupActivity, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd, taskPicture, taskWaits,
-  type ActivityLevels, type Agent, type AskAnswer, type AskSpec, type PageServerMessage, type PictureAgent, type SessionTask, type TaskPicture, type TaskState,
+  type ActivityLevels, type Agent, type AgentState, type AskAnswer, type AskSpec, type PageServerMessage, type PictureAgent, type SessionTask, type TaskPicture, type TaskState,
 } from '@herd/model';
 
 /** A bar chart of tool calls: one level (0 to 1) per bar, oldest first, over the span `from` to `to` (ISO). No `to`: the span ends now. */
@@ -86,6 +86,16 @@ export interface EarlierDoc {
   readonly total: number;
 }
 
+/** `meta/page.session`: the row of the main session, on a page with no task list. */
+export interface SessionDoc {
+  readonly state: AgentState;
+  /** What the session does now, after its state label: its current step, what an idle session waits for, why it failed. */
+  readonly text?: string;
+  readonly startedAt: string;
+  /** Only once the session really ended (`sessionEnd`): an idle session's run time counts to now. */
+  readonly endedAt?: string;
+}
+
 /** `meta/page`. */
 export interface MetaDoc {
   readonly title: string;
@@ -101,6 +111,11 @@ export interface MetaDoc {
   readonly main?: readonly string[];
   /** The session's earlier milestones, one line each. Their tasks have no rows. None when there are none. */
   readonly earlier?: readonly EarlierDoc[];
+  /**
+   * The main session's own row. Only for a session with no task list: with one, the session shows as the main mark on
+   * its tasks (`main`), and this field would draw the page again at every step.
+   */
+  readonly session?: SessionDoc;
 }
 
 export interface NoticeDoc {
@@ -237,6 +252,35 @@ export function askDoc(message: PageServerMessage): AskDoc {
   }
 }
 
+/** What the main session does now, after its state label on its row. None when the state says it all. */
+function sessionText(session: Agent, state: AgentState): string | undefined {
+  switch (state) {
+    case 'running':
+    case 'near':
+    case 'quiet':
+      return session.currentStep;
+    case 'idle':
+      return AGENT_STATE_PAGE_NOTE.idle;
+    case 'failed':
+      return session.failReason;
+    // The ask card holds the question; a shipped session has nothing to add.
+    case 'needs-you':
+    case 'shipped':
+      return undefined;
+  }
+}
+
+function sessionDoc(session: Agent, state: AgentState, live: boolean): SessionDoc {
+  const text = sessionText(session, state);
+  const end = sessionEnd(session, live);
+  return {
+    state,
+    ...(text === undefined || text === '' ? {} : { text }),
+    startedAt: iso(session.startedAt),
+    ...(end === undefined ? {} : { endedAt: iso(end) }),
+  };
+}
+
 /** Title, `repo · place · state`, the summary of the current work, and the charts. Depends on `nowMs` only through the state label and its minute. */
 export function metaDoc(message: PageServerMessage): MetaDoc {
   const session = message.session;
@@ -257,6 +301,7 @@ export function metaDoc(message: PageServerMessage): MetaDoc {
     ...(needsMonitorNotice(session, message.live) ? { notice: MONITOR_NOTICE } : {}),
     ...(main.length === 0 ? {} : { main }),
     ...(earlier.length === 0 ? {} : { earlier }),
+    ...((session.taskList ?? []).length === 0 ? { session: sessionDoc(session, state, message.live) } : {}),
   };
 }
 
