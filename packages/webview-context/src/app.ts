@@ -1,4 +1,4 @@
-import { defaultStates, describeOption, formatQuery, listView, parseQuery, SCOPE_FILES, SCOPE_REACH, SCOPE_TITLES, scopeOptions, type Kind, type OptionContext, type Query, type Row, type ScopeName, type ScopeOption, type Seg, type SortId, type StateChip, type Target, type Unit, type Usage } from '@herd/context-model';
+import { defaultStates, describeOption, formatQuery, listView, parseQuery, SCOPE_FILES, SCOPE_REACH, SCOPE_TITLES, scopeOptions, webFor, type Kind, type OptionContext, type Query, type Row, type ScopeName, type ScopeOption, type Seg, type SortId, type StateChip, type Target, type Unit, type Usage } from '@herd/context-model';
 import { isRecord, str } from '@herd/model';
 import { html, LitElement, nothing, type TemplateResult } from 'lit';
 import { ifDefined } from 'lit/directives/if-defined.js';
@@ -550,7 +550,9 @@ export class CatalogView extends LitElement {
     const open = this.menu?.unitId === u.id && this.menu.scope === s && this.menu.where === where;
     const label = where === 'detail' ? SCOPE_TITLES[s] : LETTER[s];
     const text = [label, blocked ? BLOCK_ICON.off : SEG_ICON[seg], '▾'].filter((part) => part !== '').join(' ');
-    const title = `${SCOPE_TITLES[s]}: ${blocked ? 'blocked' : SEG_WORD[seg]}. Applies ${SCOPE_REACH[s]}. Click to change.`;
+    const word = blocked ? 'blocked' : SEG_WORD[seg];
+    const file = where === 'detail' ? ` File: ${this.fileOf(s)}.` : '';
+    const title = `${SCOPE_TITLES[s]}: ${word}. Applies ${SCOPE_REACH[s]}.${file} Click to change.`;
     const refused = options.every((o) => o.refusal !== undefined);
     return html`<span class="seg"><button class=${refused ? `${seg} dis` : seg} data-scope=${s} data-where=${ifDefined(where === 'detail' ? 'detail' : undefined)} aria-haspopup="menu" aria-expanded=${open ? 'true' : 'false'} title=${title} aria-label=${title} @click=${stop(() => {
       if (open) this.closeMenu(false);
@@ -648,17 +650,26 @@ export class CatalogView extends LitElement {
     </div>`;
   }
 
+  /** The page of a plugin, or of the plugin a part belongs to. The host looks the URL up. */
+  private renderWeb(u: Unit): TemplateResult | typeof nothing {
+    const url = webFor(u, this.units);
+    if (url === undefined) return nothing;
+    const label = u.kind === 'plugin' ? 'Learn more:' : `Learn more (plugin ${u.plugin ?? ''}):`;
+    return html`<div class="web"><span class="wl">${label}</span> <button class="wlink" data-act="open-link" title=${`Opens ${url} in your browser.`} @click=${stop(() => { this.post({ type: 'open-link', unitId: u.id }); })}><span class="wu">${url.replace(/^https:\/\//, '')}</span> ↗</button></div>`;
+  }
+
   private renderDetail(u: Unit): TemplateResult {
     const parts = u.kind === 'plugin' && u.installed ? this.units.filter((p) => p.plugin === u.name && p.marketplace === u.marketplace) : [];
     const hooks = u.kind === 'plugin' && u.installed ? (u.hooks ?? []) : [];
     const scopes = u.installed && (u.switchable !== 'plugin-only' || u.block !== undefined) ? this.scopesOf(u) : [];
     return html`<div class="detail">
       <div class="desc">${u.description === '' ? 'No description.' : u.description}</div>
+      ${this.renderWeb(u)}
       ${u.kind === 'plugin' && !u.installed ? html`<div class="via">Parts are listed after install.</div>` : nothing}
       ${u.detailsError === true ? html`<div class="via">Parts unavailable: details failed</div>` : nothing}
       ${scopes.length > 0
         ? html`<h5>Scopes · ${this.repo ?? 'no repository'}</h5>
-            ${scopes.map((s) => html`<div class="sline">${this.renderScope(u, s, 'detail')}<span class="file">${this.fileOf(s)}</span></div>`)}`
+            <div class="sline">${scopes.map((s) => this.renderScope(u, s, 'detail'))}</div>`
         : nothing}
       ${u.block !== undefined ? html`<div class="via">${this.renderPluginLink(u)}</div>` : nothing}
       ${parts.length + hooks.length > 0

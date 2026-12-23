@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { userPlaces, type Exec, type ExecOptions, type UserPlaces } from '@herd/claude-cli';
 import type { Unit } from '@herd/context-model';
-import { addPlugin, sameDialogRepo, scopeErrors, setSegment, WriteTracker, type WriteDeps } from './actions.js';
+import { addPlugin, linkToOpen, sameDialogRepo, scopeErrors, setSegment, WriteTracker, type WriteDeps } from './actions.js';
 
 interface Call {
   readonly args: readonly string[];
@@ -273,5 +273,19 @@ describe('dialog repository', () => {
     expect(sameDialogRepo(null, null)).toBeUndefined();
     expect(sameDialogRepo('/a', '/b')?.message).toBe('The repository changed; open the dialog again');
     expect(sameDialogRepo(null, '/b')).toBeInstanceOf(Error);
+  });
+});
+
+describe('linkToOpen', () => {
+  const page = plugin({ web: 'https://github.com/JuliusBrussee/caveman' });
+  const part = unitOf({ id: 'skill:p@m/pr', kind: 'skill', name: 'pr', plugin: 'p', marketplace: 'm' });
+  it('gives the page of a plugin, and of a part through its plugin', () => {
+    expect(linkToOpen([page, part], page.id)).toBe('https://github.com/JuliusBrussee/caveman');
+    expect(linkToOpen([page, part], part.id)).toBe('https://github.com/JuliusBrussee/caveman');
+  });
+  it('gives nothing for an unknown unit, an own unit, or a page that is not https', () => {
+    expect(linkToOpen([page], 'plugin:none@mk')).toBeUndefined();
+    expect(linkToOpen([page, skill()], skill().id)).toBeUndefined();
+    for (const web of ['http://x.y', 'javascript:alert(1)', 'file:///etc/passwd']) expect(linkToOpen([{ ...page, web }], page.id)).toBeUndefined();
   });
 });

@@ -83,7 +83,7 @@ See every plugin, skill, subagent and MCP server Claude Code can use. Find them 
 - **Chips with counts**: kind (All, Plugins, Skills, MCP, Agents), state (Active, Inactive, Not installed), plugin, marketplace and scope. Counts follow the other active filters.
 - **Seven sort orders**: Best match, A-Z, Popularity, Most used, Context cost, Least used, Recently added or updated. Each row shows the number its order uses.
 - **Favorites shelf.** Star a unit. The shelf folds to one line, and Herd remembers it.
-- **Expanded row**: description, where it is on in every scope, its parts, and their cost.
+- **Expanded row**: description, a "Learn more" link to the plugin's page on the web, where it is on in every scope, its parts, and their cost.
 
 Empty search sorts A-Z and hides "Not installed". With search text, it sorts by best match.
 
@@ -99,7 +99,7 @@ Each switchable unit shows three scope buttons:
 
 A button shows the letter, an icon and a `▾`: `✓` is on, `✕` is off. Not set has no icon. A click opens a menu with **On**, **Off** and **Not set**. The current value has a small "current" tag. Each item has an `ⓘ`. Point at it to see what the item does. An item that cannot be picked is greyed, and its `ⓘ` says why.
 
-A pick shows "saving…" on the row, then the result, for example "Project: off". An error shows on the row and as a toast. The expanded row shows the same controls as three lines, User, Project and Local, with the settings file next to each.
+A pick shows "saving…" on the row, then the result, for example "Project: off". An error shows on the row and as a toast. The expanded row shows the same controls on one line, User, Project and Local. The tooltip of each button names its settings file.
 
 Claude Code's precedence decides the effective state: local over project over user. An installed plugin with no entry in any scope is off.
 

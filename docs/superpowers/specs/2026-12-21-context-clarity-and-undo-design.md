@@ -142,6 +142,8 @@ One pure function decides, per unit and scope, the state of the three items and 
 
 ### 3. Expanded row
 
+Replaced on 2026-12-23 by 2026-12-23-context-scope-line-and-web-link-design.md: the three controls are on one line and the file path is in the tooltip.
+
 The scopes table and the Move and Clear buttons go away. In their place the expanded row shows three lines:
 
 ```text

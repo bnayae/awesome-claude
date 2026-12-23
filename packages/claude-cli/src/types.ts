@@ -25,6 +25,8 @@ export interface InstalledPlugin {
   readonly installedAt: string;
   readonly lastUpdated: string;
   readonly projectPath?: string;
+  /** The plugin's install folder. Its `plugin.json` can name a web page. */
+  readonly installPath?: string;
   /** Names of the MCP servers the plugin declares (the keys of `mcpServers`). */
   readonly mcpServers: readonly string[];
 }
@@ -35,6 +37,8 @@ export interface AvailablePlugin {
   readonly description: string;
   readonly marketplace: string;
   readonly installCount?: number;
+  /** The web page of the plugin, read from an object `source`. */
+  readonly web?: string;
 }
 
 export type ScopeName = 'user' | 'project' | 'local';

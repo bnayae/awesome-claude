@@ -22,7 +22,7 @@ const DETAILS: PluginDetails = {
 
 function sources(over: Partial<Sources> = {}): Sources {
   const scopes: Record<ScopeName, ScopeSettings | null> = { user: EMPTY, project: EMPTY, local: EMPTY };
-  return { installed: [], available: [], details: {}, scopes, ownSkills: [], ownAgents: [], ownMcp: [], disabledMcp: [], favorites: [], ...over };
+  return { installed: [], available: [], details: {}, scopes, ownSkills: [], ownAgents: [], ownMcp: [], disabledMcp: [], favorites: [], web: { marketplaces: new Map(), manifests: new Map() }, ...over };
 }
 
 function find(units: Unit[], id: string): Unit {
@@ -288,5 +288,33 @@ describe('buildUnits', () => {
     expect(ids).toContain('skill:mp@official/wizard');
     expect(ids).toContain('skill:mp@other/wizard');
     expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe('web links', () => {
+  const ID = 'superpowers@claude-plugins-official';
+  const market = (plugins: [string, string][], page?: string) => new Map([['claude-plugins-official', { ...(page === undefined ? {} : { page }), plugins: new Map(plugins) }]]);
+  const avail: AvailablePlugin = { id: 'other@dir', name: 'other', description: '', marketplace: 'dir', web: 'https://github.com/o/other' };
+
+  it('an installed plugin takes its marketplace entry; its parts carry no web', () => {
+    const units = buildUnits(sources({ installed: [row()], details: { [ID]: DETAILS }, web: { marketplaces: market([['superpowers', 'https://github.com/obra/superpowers']]), manifests: new Map([[ID, 'https://manifest.example/']]) } }), 'per-entry');
+    expect(find(units, `plugin:${ID}`).web).toBe('https://github.com/obra/superpowers');
+    expect('web' in find(units, `skill:${ID}/writing-plans`)).toBe(false);
+  });
+  it('falls back in order: available row, manifest, marketplace page', () => {
+    const web = (over: Partial<Sources>): string | undefined => find(buildUnits(sources({ installed: [row()], ...over }), 'per-entry'), `plugin:${ID}`).web;
+    const page = 'https://github.com/anthropics/claude-plugins-official';
+    expect(web({ available: [{ ...avail, id: ID, name: 'superpowers', marketplace: 'claude-plugins-official' }], web: { marketplaces: market([], page), manifests: new Map([[ID, 'https://manifest.example/']]) } })).toBe('https://github.com/o/other');
+    expect(web({ web: { marketplaces: market([], page), manifests: new Map([[ID, 'https://manifest.example/']]) } })).toBe('https://manifest.example/');
+    expect(web({ web: { marketplaces: market([], page), manifests: new Map() } })).toBe(page);
+    expect(web({})).toBeUndefined();
+  });
+  it('a plugin that is not installed takes the page of its available row', () => {
+    expect(find(buildUnits(sources({ available: [avail] }), 'per-entry'), 'plugin:other@dir').web).toBe('https://github.com/o/other');
+  });
+  it('a plugin named constructor and an own skill get no link', () => {
+    const units = buildUnits(sources({ available: [{ id: 'constructor@dir', name: 'constructor', description: '', marketplace: 'dir' }], ownSkills: [{ name: 'pr', description: '', scope: 'user', path: '/h/pr/SKILL.md' }] }), 'per-entry');
+    expect('web' in find(units, 'plugin:constructor@dir')).toBe(false);
+    expect('web' in find(units, 'skill:own/user/pr')).toBe(false);
   });
 });

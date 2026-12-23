@@ -212,8 +212,10 @@ describe('askDoc', () => {
     expect(askDoc(page({ session: null }))).toEqual({ open: false });
   });
 
-  test('a choice ask: options, no reply box', () => {
-    expect(askDoc(page({ ask: ask(choice) }))).toEqual({ open: true, question: 'Which DB?', detail: 'Pick one', options: [{ label: 'A' }, { label: 'B' }], reply: false });
+  test('a choice ask: options, and a box for the user\'s own answer', () => {
+    expect(askDoc(page({ ask: ask(choice) }))).toEqual({
+      open: true, question: 'Which DB?', detail: 'Pick one', options: [{ label: 'A' }, { label: 'B' }], replyLabel: 'Or write your own answer',
+    });
   });
 
   test('an approval ask: Approve and Reject, a reason box, the link', () => {
@@ -268,9 +270,11 @@ describe('metaDoc', () => {
 });
 
 describe('answerFor', () => {
-  test('choice: one of the options', () => {
+  test('choice: one of the options, else the user\'s own answer', () => {
     expect(answerFor(choice, 'B')).toEqual({ kind: 'choice', choice: 'B' });
-    expect(answerFor(choice, 'C')).toBeNull();
+    expect(answerFor(choice, 'C')).toEqual({ kind: 'choice', other: 'C' });
+    expect(answerFor(choice, 'b')).toEqual({ kind: 'choice', other: 'b' });
+    expect(answerFor(choice, 'x'.repeat(ANSWER_MAX))).toEqual({ kind: 'choice', other: 'x'.repeat(ANSWER_MAX) });
   });
 
   test('choice: a trimmed label still finds its option', () => {

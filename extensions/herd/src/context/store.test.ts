@@ -48,6 +48,37 @@ describe('CatalogStore', () => {
     expect(store.detailsCache().get('a@m@1')).toEqual(details);
   });
 
+  it('keeps web in the available list, and reads an older record as missing', () => {
+    const m = memento();
+    const store = new CatalogStore(m);
+    const row = { id: 'a@m', name: 'a', description: 'd', marketplace: 'm', web: 'https://github.com/o/a' };
+    store.availableCache().set(5, [row]);
+    expect(store.availableCache().get()).toEqual({ at: 5, list: [row] });
+    m.data.set('context.available', { at: 5, list: [row] });
+    expect(store.availableCache().get()).toBeUndefined();
+  });
+
+  it('drops a stored web that is not https', () => {
+    const m = memento();
+    const base = { name: 'a', description: 'd', marketplace: 'm' };
+    m.data.set('context.available', {
+      v: 2,
+      at: 5,
+      list: [
+        { id: 'a@m', ...base, web: 'http://x.y' },
+        { id: 'b@m', ...base, web: 'javascript:alert(1)' },
+      ],
+    });
+    const store = new CatalogStore(m);
+    expect(store.availableCache().get()).toEqual({
+      at: 5,
+      list: [
+        { id: 'a@m', ...base },
+        { id: 'b@m', ...base },
+      ],
+    });
+  });
+
   it('treats a damaged value as missing', () => {
     const m = memento();
     m.data.set('context.available', { at: 'x', list: 3 });
