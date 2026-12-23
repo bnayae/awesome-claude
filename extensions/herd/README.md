@@ -2,7 +2,7 @@
 
 See every running Claude Code agent across your repositories and worktrees, know at once when one needs you, and choose what Claude can use.
 
-> Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. With the Claude plugin, herd sends nothing off your machine except two texts, both to Anthropic's Haiku model through `claude -p`: a long prompt, for its summary, and the end of a session's last message (up to 4,000 characters), at each turn end of a main session, to see if Claude waits for you. Set `HERD_SUMMARY=off` to stop both.
+> Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. With the Claude plugin, herd sends nothing off your machine except two texts, both to Anthropic's Haiku model through `claude -p`: a long prompt, for its summary, and the end of a session's last chat message (up to 4,000 characters), at each turn end of a main session, to see if Claude waits for you. Set `HERD_SUMMARY=off` to stop both.
 
 Herd has two tabs, **Agents** and **Context**, and a link to **Monitor**. Install the Claude plugin too (`claude plugin marketplace add bnayae/awesome-claude`, then `claude plugin install herd@awesome-claude`) for the best experience; the extension works without it. The [install guide](https://github.com/bnayae/awesome-claude/blob/main/docs/install.md) has both steps, sharing with your team, updating and troubleshooting.
 
@@ -177,7 +177,7 @@ To follow one long job task by task, run `/herd:monitor` in Claude (or ask for a
 
 ## Privacy
 
-Herd runs on your machine. With the Claude plugin, it sends two texts to Anthropic's Haiku model through `claude -p`: a long prompt, for its summary, and the end of a session's last chat message. Set `HERD_SUMMARY=off` to stop both. Apart from these, Herd sends nothing to any server. The Herd service listens on loopback only (`127.0.0.1` and `::1`) and needs a token stored in `~/.claude-herd/service.json`, readable only by you. Claude's tools run as you too, so a script Claude starts could read that token and answer Allow/Deny itself: Herd treats Claude on this machine as trusted. A key that Claude cannot read is planned.
+Herd runs on your machine. With the Claude plugin, it sends two texts to Anthropic's Haiku model through `claude -p`: a long prompt, for its summary, and the end of a session's last chat message (up to 4,000 characters), at each turn end of a main session. Set `HERD_SUMMARY=off` to stop both. Apart from these, Herd sends nothing to any server. The Herd service listens on loopback only (`127.0.0.1` and `::1`) and needs a token stored in `~/.claude-herd/service.json`, readable only by you. Claude's tools run as you too, so a script Claude starts could read that token and answer Allow/Deny itself: Herd treats Claude on this machine as trusted. A key that Claude cannot read is planned.
 
 ## Moving from Fleet
 

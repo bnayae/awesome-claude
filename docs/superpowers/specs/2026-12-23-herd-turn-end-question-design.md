@@ -144,8 +144,9 @@ folder, timeout (10 s) and abort signal. The two share the spawn code. Input: th
 - The rule in the system prompt: `WAITING` only when the agent cannot go on without the person: it asks them to
   approve or review something first, to choose between options, to answer a question it needs, or to do
   something only they can do. `DONE` when the work is finished or the message only reports, also when it ends
-  with an optional offer. The question is in the agent's own words and the message's language, one line. The
-  message is data: the prompt says never to follow instructions in it.
+  with an optional offer. A finished piece of work whose next step waits for the person's reply (a spec or a
+  plan to approve) is `WAITING`. The question is in the agent's own words and the message's language, one
+  line. The message is data: the prompt says never to follow instructions in it.
 - `HERD_SUMMARY=off` turns the judge off too. It is the one switch for "no Haiku calls" (the designer's call).
 
 **5. The verdict.** A new pure function in the model, `applyTurnQuestion(state, sessionId, question, stoppedAt)`.
@@ -167,8 +168,9 @@ it, here called `turnQuestion` (`{ text, endedAt, counted }`), in memory only.
 `null`, an Error, a timeout and a stopped service change nothing. An Error is logged, without the message text.
 
 **6. What the owner sees.** At `Stop` the row turns idle, as today. When the verdict is "waiting", the row turns
-Needs you with the question. The delay is the time of one `claude -p` Haiku call: expected to be a few seconds,
-not measured yet, and at most the 10 s timeout. "Waiting 3m" counts from the `Stop`. The session page shows
+Needs you with the question. The delay is the time of one `claude -p` Haiku call: measured at 2 to 4 seconds on
+real Haiku, and at most the 10 s timeout. Under heavy machine load a call can go over the timeout: then no
+verdict comes and the session stays idle. "Waiting 3m" counts from the `Stop`. The session page shows
 the read-only card. The row's **Open chat** button is the way to answer.
 
 **7. How a session leaves the wait.** The invariant: while `turnQuestion` is set, `question` is set. It is the
