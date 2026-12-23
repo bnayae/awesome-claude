@@ -62,6 +62,7 @@ Found by reading the code before Task 1. Each keeps the design; the task text be
 - Gates (the owner's choice, 2026-12-23): each task runs lint, typecheck, build and the tests that cover its change, plus `check:bars` when it touches the sidebar and `check:mod` when it touches the mod or its generated lib. The full `pnpm check` and `pnpm check:mod` run after Task 4 and in Task 9.
 - Task 5 (found while building it): `AppPane` holds no `$`. `claude plugin validate` refuses `$` put in an object. An act on `$` comes in as a function: `setUi` now, and `open` in Task 6, which Task 8 uses too.
 - Task 5: the state bar on app surfaces is thin, `height` 0.3 of a cell. That is the engine's own rule for a level bar on a graphical surface, and the sidebar's bar is 8 px. The terminal keeps one cell.
+- Task 7 (found while building it): the pane read the snapshot with `parseAgent`, which drops `description`, `link` and `shellJobs` (in memory only, never saved). Without them no agent is under its task, and a tagged agent counts as "working with no task". A new reader, `parseSnapshotAgent`, keeps them. Only app surfaces use it; the terminal keeps `parseAgent`, so its tree is the same. The terminal pane has the same gap: a follow-up for the owner, not part of this work.
 - Task 7 (found after Task 6): the task list is its own file, `pane-app-tasks.tsx`. `pane-app.tsx` holds the row and the card and is 231 lines after Task 6.
 - Task 5: the engine completes every element table with every element name, so `'Svg' in table` is true on each surface at run time. The surface name decides the ribbon. The table check stays as a type guard.
 
@@ -433,11 +434,14 @@ test(`${surface}: a session with no tasks still shows the chart and the KPI cell
 **Files:**
 - Modify: `claude-plugins/herd/types/index.d.ts` (`HerdModUi.doneOpen?: readonly string[]`, optional, so the stored shape `ui-1` stays)
 - Create: `claude-plugins/herd/hooks/pane-app-tasks.tsx` (the task list, one file for one part of the card)
+- Modify: `packages/model/src/parse-agent.ts` and its test (`parseSnapshotAgent`), `packages/model/src/mod-entry.ts`, `packages/model/src/index.ts`, `claude-plugins/herd/hooks/lib/herd-view.d.ts`, and the generated files
+- Modify: `claude-plugins/herd/hooks/pane.tsx` (app surfaces read the snapshot with `parseSnapshotAgent`; the terminal keeps `parseAgent`)
 - Modify: `claude-plugins/herd/hooks/pane-app.tsx` (the card calls the task list after the KPI cells, as the sidebar does)
 - Test: `claude-plugins/herd/hooks/pane-app.test.tsx`
 
 **Interfaces:**
 - Consumes: `taskListModel`, `agentSpan`, word constants (Task 4); `AppPane` (Tasks 5 and 6).
+- Produces: `export function parseSnapshotAgent(value: unknown): Agent | null` in the model: `parseAgent` plus the three fields that live only in memory and that the service's snapshot holds: `description`, `link` and `shellJobs`, each checked. `parseAgent` does not change: it reads saved files, where these fields are never saved.
 - Produces: `export function appTaskList(p: AppPane, a: ModRibbon['agent'], summary: SessionSummary): RenderElement | null` in `pane-app-tasks.tsx`. It gives `null` for a session with no tasks.
 - Produces: button key `done:<session id>` toggles the session's id in `ui.doneOpen`.
 
