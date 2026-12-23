@@ -10,8 +10,8 @@ import { atom, read, update } from 'claude-code'
 import type { ElementTable, EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { HerdModUi } from '../types'
-import { appRibbon, type AppPane } from './pane-app'
-import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, headLineNow, INK, kpiLine, modView, ON_TONE, ORDERS, PALETTE, parseAgent, parseSnapshotAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
+import { appRibbon, appStrip, type AppPane } from './pane-app'
+import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, headLineNow, INK, kpiLine, modView, needsYouLine, ON_TONE, ORDERS, PALETTE, parseAgent, parseSnapshotAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
 import { openInBrowser } from './browser'
 import { bandCells, pageUrlOf, taskCells } from './monitor-band'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
@@ -364,10 +364,11 @@ export function registerPane(on: On, options: PluginOptions): void {
     return (
       <Box flexDirection="column">
         {header}
-        {view.needsYou.length > 0 && (
+        {view.needsYou.length > 0 && app !== null && appStrip(app, view.needsYou)}
+        {view.needsYou.length > 0 && app === null && (
           <Box flexDirection="column" borderStyle="round" borderColor={REVIEW} paddingX={1} marginTop={1}>
             {view.needsYou.map((r) => (
-              <Text color={REVIEW}>{`${AGENT_STATE_GLYPH['needs-you']} ${r.agent.name} · ${r.agent.repo.name}: ${r.agent.question ?? 'Claude is waiting for you'}`}</Text>
+              <Text color={REVIEW}>{`${AGENT_STATE_GLYPH['needs-you']} ${needsYouLine(r.agent)}`}</Text>
             ))}
           </Box>
         )}

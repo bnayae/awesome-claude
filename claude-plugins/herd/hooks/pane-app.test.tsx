@@ -2,8 +2,8 @@ import { expect, test } from 'claude-code/testing'
 
 import { browserCommand } from './browser'
 import {
-  activityChartSvg, AGENT_KIND_BADGE, agentSpan, barSizeText, doneFoldLine, formatClock, GLYPH, GUESSED_WORD, kpiCells, milestoneCount, modView, moreTasksLine, noTaskLine,
-  parseAgent, PALETTE, ROW_WORDS, sessionActivity, sessionMarks, sessionSummary, TASK_STATE_GLYPH, TASK_STATE_TONE,
+  activityChartSvg, AGENT_KIND_BADGE, AGENT_STATE_GLYPH, agentSpan, barSizeText, doneFoldLine, formatClock, GLYPH, GUESSED_WORD, kpiCells, milestoneCount, modView, moreTasksLine,
+  needsYouLine, noTaskLine, parseAgent, PALETTE, ROW_WORDS, sessionActivity, sessionMarks, sessionSummary, stateIconSvg, TASK_STATE_GLYPH, TASK_STATE_TONE,
 } from './lib/herd-view.js'
 import { usesAppRibbon } from './pane'
 
@@ -109,8 +109,9 @@ for (const surface of ['desktop', 'vscode'] as const) {
       ]),
     }))
     const ui = await $.ui.mount({ ...PANE, surface })
+    // One in the needs-you strip, one on the waiting row; the row that does not wait has none.
     const pills = await ui.findAll({ type: 'Text', text: ROW_WORDS.needsYou })
-    expect(pills.map((t) => t.props.color)).toEqual([PALETTE.dark.review])
+    expect(pills.map((t) => t.props.color)).toEqual([PALETTE.dark.review, PALETTE.dark.review])
     await ui.unmount()
   })
 
@@ -341,8 +342,9 @@ for (const surface of ['desktop', 'vscode'] as const) {
     const rows = [task('1', 'blocked', { subject: 'Ask' }), task('2', 'pending', { subject: 'Later' })]
     on('state.get', stateFrom({ ui: opened('S', 'T'), connection: { status: 'ok' }, snapshot: snapshot([withTasks('S', rows, { question: 'Go on?', waitingSince: Date.now() }), withTasks('T', rows)]) }))
     const ui = await $.ui.mount({ ...PANE, surface })
-    // One on the waiting session's icon, one on its blocked task; the session that does not wait has none.
-    expect(await ui.findAll({ type: 'Text', text: GLYPH.waitMark })).toHaveLength(2)
+    // One on the waiting session's icon in the strip, one on its row's icon, one on its blocked task; the session
+    // that does not wait has none.
+    expect(await ui.findAll({ type: 'Text', text: GLYPH.waitMark })).toHaveLength(3)
     await ui.unmount()
   })
 
@@ -425,6 +427,69 @@ for (const surface of ['desktop', 'vscode'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ type: 'Text', text: doneFoldLine(2, false) })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /^Read$/ })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`${surface}: a strip row reads "needs you", then "name · repo: question", and ends with Monitor ↗`, async ($, on) => {
+    const ask = agent('Ask', { question: 'Allow Bash?', waitingSince: Date.now(), tasks: { done: 1, total: 2 } })
+    on('state.get', stateFrom({ connection: { status: 'ok' }, snapshot: snapshot([ask, agent('Docs')], 0, { Ask: page('Ask') }) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // The strip comes before the rows: its icon is the pane's first drawing, as the model draws the state.
+    const icon = stateIconSvg('needs-you', { done: 1, total: 2 }, PALETTE.dark, false)
+    expect((await ui.findAll({ type: 'Svg' }))[0]?.props).toMatchObject({ source: icon.source, alt: icon.alt })
+    const line = needsYouLine({ name: 'Ask', repo: { name: 'api' }, question: 'Allow Bash?' })
+    const texts = (await ui.findAll({ type: 'Text' })).map((t) => t.text)
+    const at = texts.indexOf(line)
+    expect(at).toBeGreaterThan(-1)
+    expect(texts.slice(at - 3, at + 2)).toEqual([AGENT_STATE_GLYPH['needs-you'], GLYPH.waitMark, ROW_WORDS.needsYou, line, ROW_WORDS.monitor])
+    // The strip's words take the review tone, as the row's pill does.
+    expect((await ui.findAll({ type: 'Text', text: ROW_WORDS.needsYou })).map((t) => t.props.color)).toEqual([PALETTE.dark.review, PALETTE.dark.review])
+    await ui.unmount()
+  })
+
+  test(`${surface}: the strip's Monitor ↗ opens that session's page`, async ($, on) => {
+    const runs: (readonly string[])[] = []
+    on('process.run', (_, e) => {
+      if (e.argv[0] === 'uname') return { value: { ...OKRUN, stdout: 'Darwin\n' } }
+      runs.push(e.argv)
+      return { value: OKRUN }
+    })
+    const waits = { question: 'Go on?', waitingSince: Date.now() }
+    on('state.get', stateFrom({ connection: { status: 'ok' }, snapshot: snapshot([agent('Ask', waits), agent('Bare', waits)], 0, { Ask: page('Ask') }) }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // Only the session with a page has the button; the other waits with no Monitor ↗.
+    expect((await ui.findAll({ type: 'Button' })).flatMap((b) => (b.key?.startsWith('strip-monitor:') === true ? [b.key] : []))).toEqual(['strip-monitor:Ask'])
+    await ui.press({ key: 'strip-monitor:Ask' })
+    expect(runs).toEqual([browserCommand('darwin', page('Ask'))])
+    await ui.unmount()
+  })
+
+  test(`${surface}: no text in the whole pane holds a monitor address`, async ($, on) => {
+    const monitorUrl = 'https://claude.ai/artifact/example'
+    const sub = agent('Ask-a', { kind: 'subagent', sessionId: 'Ask', name: 'Explore' })
+    const all = [
+      withTasks('Ask', [task('1', 'blocked', { subject: 'Ask' })], { question: 'Go on?', waitingSince: Date.now() }),
+      busy('Local', twoTasks),
+      agent('Task', { monitorUrl }),
+      sub,
+    ]
+    on('state.get', stateFrom({
+      ui: opened(...all.map((a) => a.id)),
+      connection: { status: 'ok' },
+      snapshot: snapshot(all, 0, { Ask: page('Ask'), Local: page('Local') }),
+    }))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const address = /t=|https?:\/\/(localhost|127\.)/
+    // The pane is drawn whole: the strip, the open cards and their Monitor ↗ buttons, the task page link.
+    expect(await ui.find({ type: 'Button', key: 'strip-monitor:Ask' })).toBeTruthy()
+    expect(await ui.find({ type: 'Button', key: 'monitor:Local' })).toBeTruthy()
+    const elements = await ui.findAll({})
+    expect(elements.filter((el) => el.type === 'Text' && address.test(el.text)).map((el) => el.text)).toEqual([])
+    // No address goes into a key or a drawing's alt text either.
+    expect(elements.flatMap((el) => [el.key ?? '', typeof el.props['alt'] === 'string' ? el.props['alt'] : '']).filter((s) => address.test(s))).toEqual([])
+    const links = (await ui.findAll({ type: 'Link' })).map((l) => (typeof l.props['href'] === 'string' ? l.props['href'] : ''))
+    expect(links).toEqual([monitorUrl])
+    for (const href of links) expect(href.startsWith('https://')).toBe(true)
     await ui.unmount()
   })
 }

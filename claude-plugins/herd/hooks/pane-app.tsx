@@ -3,14 +3,15 @@
 // as drawings from the model, the summary, and for a session with tasks the sub line and the state bar.
 // An open row shows the sidebar's card under it: chips, the full chart, the KPI grid, the task list
 // (pane-app-tasks.tsx), the task page link, the Monitor button and the subagent rows. Every colour, glyph and word comes from the model
-// (lib/herd-view.js). The pane never acts on another session: the name only opens and closes the row, and
-// Monitor only opens the session's page in the browser. pane.tsx picks this row; nothing here runs at load.
+// (lib/herd-view.js). Over the rows, the needs-you strip (`appStrip`). The pane never acts on another session: the
+// name only opens and closes the row, and Monitor only opens the session's page in the browser. pane.tsx picks this
+// row; nothing here runs at load.
 import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { HerdModUi } from '../types'
 import {
   activityChartSvg, AGENT_STATE_GLYPH, AGENT_STATE_TONE, BAND_WORDS, barSizeText, cardChips, cardIsEmpty, chartEndText, formatClock, GLYPH,
-  headLineNow, INK, isMonitorUrl, kpiCells, PALETTE, pctDoneText, ROW_WORDS, sessionActivity, sessionMarks, sessionSummary, stateBarParts,
+  headLineNow, INK, isMonitorUrl, kpiCells, needsYouLine, PALETTE, pctDoneText, ROW_WORDS, sessionActivity, sessionMarks, sessionSummary, stateBarParts,
   stateIconSvg, TASK_STATE_TONE,
   type ActivityLevels, type Agent, type CardChip, type ModRibbon, type SessionSummary,
 } from './lib/herd-view.js'
@@ -173,6 +174,39 @@ function appCard(p: AppPane, r: ModRibbon, session: Agent | undefined, levels: A
           ))}
         </Box>
       )}
+    </Box>
+  )
+}
+
+/**
+ * The needs-you strip, as the sidebar's (`stripRow`): per waiting session its state icon, `ROW_WORDS.needsYou`, the
+ * line `name · repo: question`, and the Monitor button when the session has a local page. The sidebar's Allow, Deny
+ * and Open chat are left out: the pane never acts on another session. The page's address holds its token: it is
+ * only opened, never drawn.
+ */
+export function appStrip(p: AppPane, rows: readonly ModRibbon[]): RenderElement {
+  const { Box, Text, Button } = p.table
+  const palette = PALETTE.dark
+  return (
+    <Box flexDirection="column" borderStyle="round" borderColor={palette.review} paddingX={1} marginTop={1}>
+      {rows.map((r) => {
+        const a = r.agent
+        const page = a.kind === 'session' ? pageUrlOf(p.snapshot, a.sessionId) : null
+        return (
+          <Box key={`strip:${a.id}`} flexDirection="row" gap={1} alignItems="center">
+            {stateIcon(p, r)}
+            <Text color={palette.review} size="caption">{ROW_WORDS.needsYou}</Text>
+            <Box flexGrow={1} flexShrink={1} minWidth={0}>
+              <Text wrap="truncate-end">{needsYouLine(a)}</Text>
+            </Box>
+            {page !== null && (
+              <Button key={`strip-monitor:${a.id}`} onPress={() => p.open(page)}>
+                <Text>{ROW_WORDS.monitor}</Text>
+              </Button>
+            )}
+          </Box>
+        )
+      })}
     </Box>
   )
 }
