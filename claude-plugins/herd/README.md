@@ -4,6 +4,15 @@ Reports every Claude Code session on this machine to the local Herd service. Wit
 
 > **Status: 1.0.0.** The hooks report every session, and the Herd pane shows your agents inside Claude itself.
 
+## Track your work
+
+<img width="350" height="586" alt="image" src="https://github.com/user-attachments/assets/af9ed3fb-8675-465e-9502-0d2326be3f0f" />
+
+### Herd Monitor for spec-driven development
+
+<img width="817" height="766" alt="image" src="https://github.com/user-attachments/assets/661e6e89-5bd9-4928-955b-3c8c79b308c5" />
+
+
 ## Install
 
 Add the marketplace and install the plugin:
