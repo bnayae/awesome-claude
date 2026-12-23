@@ -64,7 +64,7 @@ export function parseAutoVerdict(output: string, ruleIds: ReadonlySet<string>): 
   return new Error('no verdict in the helper output');
 }
 
-const RISKY = /\b(?:delete|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production)|\brm\s+-/i;
+const RISKY = /\b(?:delet|remov|eras|overwrit|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production)|\brm\s+-/i;
 
 /** True when `text` holds a risky-action word at a word start. English only; the prompt covers other languages. */
 export function riskyText(text: string): boolean {

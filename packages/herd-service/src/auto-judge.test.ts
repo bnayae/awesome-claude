@@ -191,7 +191,7 @@ describe('a MATCH fails closed', () => {
 });
 
 describe('riskyText', () => {
-  test.each(['Delete', 'MIGRATION', 'payment', 'rm -rf /', 'rm -r dir', 'git reset --hard', 'production', 'force push'])('%s is risky', (text) => {
+  test.each(['Delete', 'deleting', 'removes', 'erase', 'overwriting', 'revert', 'email', 'API key', 'MIGRATION', 'payment', 'rm -rf /', 'rm -r dir', 'git reset --hard', 'production', 'force push'])('%s is risky', (text) => {
     expect(riskyText(text)).toBe(true);
   });
   test.each(['plan', 'display', 'approve', 'reproduction'])('%s is not risky', (text) => {
