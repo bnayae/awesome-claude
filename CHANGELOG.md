@@ -6,7 +6,10 @@ New:
 - Context: the expanded row shows the User, Project and Local buttons on one line. The settings file path moved into the tooltip of each button.
 - Context: the expanded row has a "Learn more" link to the plugin's page on the web. A skill, subagent or MCP server of a plugin shows the link of its plugin. Your own skills, subagents and MCP servers have no link.
 
-Breaking: none.
+Fixed:
+- Claude plugin: Herd for VS Code is no longer reported as missing when `code --list-extensions` is slow. On a busy machine that command could outlast its 3 second limit. `/herd:context` then printed the install command, and the `/herd` pane offered "get Herd for VS Code" for the whole session. This was seen in Claude Desktop. Now the plugin first looks for Herd in VS Code's own list of installed extensions (`~/.vscode/extensions/extensions.json`), which starts no process. A run of `code` that gives no answer counts as "not known", not as "not installed": `/herd:context` still tries to open the view, and the pane offers nothing and looks again after 30 seconds and after 5 minutes.
+
+Breaking: none. The plugin state value `vscode` (`HerdVsCode`) keeps its shape.
 
 ## Claude plugin 1.9.1
 

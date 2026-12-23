@@ -22,6 +22,8 @@ const OPEN_POLL_MS = 2_000
 const CLOSED_POLL_MS = 10_000
 const MAX_BACKOFF_MS = 30_000
 const START_EVERY_MS = 60_000
+/** The waits before the second and the third look for VS Code, when `code` gave no answer. */
+const VSCODE_RETRY_MS = [30_000, 300_000] as const
 
 /**
  * One poll: find the service, check it, fetch the snapshot. `mayStart` is false on the first poll of
@@ -91,6 +93,21 @@ async function loop($: EngineInterface, id: string): Promise<void> {
   }
 }
 
+/**
+ * Looks for VS Code and keeps the answer. When `code` gives no answer (a busy machine can outlast
+ * its limit), nothing is kept and it looks again after each wait, then stops until the next session.
+ */
+async function lookForVsCode($: EngineInterface): Promise<void> {
+  for (const wait of [0, ...VSCODE_RETRY_MS]) {
+    if (wait > 0) await $.clock.sleep(wait)
+    const found = await detectVsCode($)
+    if (found !== null) {
+      await update($, vscodeAtom, () => found)
+      return
+    }
+  }
+}
+
 export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     const id = `${String(await $.clock.now())}-${String(Math.random())}`
@@ -98,13 +115,10 @@ export const register: Register = (on, options) => {
     // Not awaited: Claude's own start must never wait for Herd. An unload (reload, session end) ends
     // the loop by rejecting its sleep; that is not an error.
     void loop($, id).catch(() => undefined)
-    // VS Code is looked for once per session (a reload keeps the answer), never while drawing.
+    // VS Code is looked for until it answers, three times a session at most (a reload keeps the
+    // answer), never while drawing.
     const known = await $.state.get({ plugin: 'herd', key: 'vscode' } as const)
-    if (known.value?.checked !== true) {
-      void detectVsCode($)
-        .then((found) => update($, vscodeAtom, () => found))
-        .catch(() => undefined)
-    }
+    if (known.value?.checked !== true) void lookForVsCode($).catch(() => undefined)
     // The status line is this session's own tasks; a reload or a resume brings it back.
     await restoreStatus($).catch(() => undefined)
     // The /herd command is extra: if registering it fails, polling and the status line go on.

@@ -172,7 +172,7 @@ export function registerPane(on: On, options: PluginOptions): void {
             </Button>
           )}
         </Box>
-        {vscode.code && !vscode.extension && (
+        {vscode.checked && vscode.code && !vscode.extension && (
           <Button key="get-extension" plain onPress={() => installExtension($)}>
             <Text dimColor>◐ See every agent in a VS Code sidebar: get Herd for VS Code</Text>
           </Button>
