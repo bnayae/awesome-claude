@@ -3,7 +3,7 @@
 export type Order = 'needs' | 'near' | 'started' | 'active'
 export type Grouping = 'repo' | 'flat'
 export type Avatar = { readonly kind: 'emoji'; readonly emoji: string } | { readonly kind: 'letter'; readonly letter: string; readonly colour: string }
-export type AgentState = 'running' | 'near' | 'needs-you' | 'quiet' | 'shipped' | 'failed'
+export type AgentState = 'running' | 'near' | 'needs-you' | 'quiet' | 'idle' | 'shipped' | 'failed'
 export interface ModAgent {
   readonly id: string
   readonly kind: 'session' | 'subagent'
@@ -113,8 +113,7 @@ export interface TerminalBar {
 export declare function terminalBars(chart: ActivityLevels | undefined, cells: number): readonly TerminalBar[]
 /** A ribbon's head-line text: its now text, or only its step when quiet (the chart takes the quiet age's place). */
 export declare function headLineNow(r: ModRibbon): string
-// Design tokens (packages/model/src/design-tokens.ts). `AGENT_STATE_TONE` also maps `idle` at run time;
-// this file's `AgentState` leaves it out, as the mod never draws it.
+// Design tokens (packages/model/src/design-tokens.ts).
 export type Tone = 'ok' | 'run' | 'review' | 'fix' | 'block' | 'wait'
 export type Palette = Readonly<Record<Tone, string>>
 export declare const PALETTE: { readonly dark: Palette; readonly light: Palette }
