@@ -62,6 +62,7 @@ Found by reading the code before Task 1. Each keeps the design; the task text be
 - Gates (the owner's choice, 2026-12-23): each task runs lint, typecheck, build and the tests that cover its change, plus `check:bars` when it touches the sidebar and `check:mod` when it touches the mod or its generated lib. The full `pnpm check` and `pnpm check:mod` run after Task 4 and in Task 9.
 - Task 5 (found while building it): `AppPane` holds no `$`. `claude plugin validate` refuses `$` put in an object. An act on `$` comes in as a function: `setUi` now, and `open` in Task 6, which Task 8 uses too.
 - Task 5: the state bar on app surfaces is thin, `height` 0.3 of a cell. That is the engine's own rule for a level bar on a graphical surface, and the sidebar's bar is 8 px. The terminal keeps one cell.
+- Task 7 (found after Task 6): the task list is its own file, `pane-app-tasks.tsx`. `pane-app.tsx` holds the row and the card and is 231 lines after Task 6.
 - Task 5: the engine completes every element table with every element name, so `'Svg' in table` is true on each surface at run time. The surface name decides the ribbon. The table check stays as a type guard.
 
 ## Review Focus
@@ -431,11 +432,13 @@ test(`${surface}: a session with no tasks still shows the chart and the KPI cell
 
 **Files:**
 - Modify: `claude-plugins/herd/types/index.d.ts` (`HerdModUi.doneOpen?: readonly string[]`, optional, so the stored shape `ui-1` stays)
-- Modify: `claude-plugins/herd/hooks/pane-app.tsx`
+- Create: `claude-plugins/herd/hooks/pane-app-tasks.tsx` (the task list, one file for one part of the card)
+- Modify: `claude-plugins/herd/hooks/pane-app.tsx` (the card calls the task list after the KPI cells, as the sidebar does)
 - Test: `claude-plugins/herd/hooks/pane-app.test.tsx`
 
 **Interfaces:**
-- Consumes: `taskListModel`, `agentSpan`, word constants (Task 4).
+- Consumes: `taskListModel`, `agentSpan`, word constants (Task 4); `AppPane` (Tasks 5 and 6).
+- Produces: `export function appTaskList(p: AppPane, a: ModRibbon['agent'], summary: SessionSummary): RenderElement | null` in `pane-app-tasks.tsx`. It gives `null` for a session with no tasks.
 - Produces: button key `done:<session id>` toggles the session's id in `ui.doneOpen`.
 
 - [ ] **Step 1: Write the failing tests** (each for `desktop` and `vscode`):
