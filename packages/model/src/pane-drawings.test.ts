@@ -47,11 +47,15 @@ test('an idle bar is CHART.idlePx tall; a worked bar is at least CHART.minBarPx'
   expect(d?.source).toContain(`height="${String(CHART.idlePx)}"`);
   expect(d?.source).toContain(`height="${String(CHART.minBarPx)}"`);
 });
-test('a waiting bar carries the review tone; a bar with subagents carries dots, three at most', () => {
+test('a waiting bar carries the review tone; a bar with subagents carries one dot', () => {
   const marks: BarMarks[] = [{ waiting: true, agents: 0 }, { waiting: false, agents: 5 }];
   const d = activityChartSvg(chart([1, 1]), 'mini', marks, 0, PALETTE.dark);
   expect(d?.source).toContain(PALETTE.dark.review);
-  expect(d?.source.match(/<circle/g)?.length).toBe(3);
+  expect(d?.source.match(/<circle/g)?.length).toBe(1);
+});
+test('a bar with no subagents has no dot', () => {
+  const marks: BarMarks[] = [{ waiting: false, agents: 0 }];
+  expect(activityChartSvg(chart([1]), 'mini', marks, 0, PALETTE.dark)?.source).not.toContain('<circle');
 });
 test('mini cuts the marks like the bars, so each mark stays on its bar', () => {
   const bars = Array.from({ length: CHART.taskBars + 1 }, () => 1);

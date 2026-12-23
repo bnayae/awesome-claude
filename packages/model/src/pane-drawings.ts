@@ -64,7 +64,7 @@ const px = (n: number): string => String(Math.round(n * 100) / 100);
 
 /**
  * The activity chart of a session or task, drawn as the sidebar's `.achart` is: one bar per level, from the bottom, a
- * wait mark under a bar where the session waited for you, and up to `CHART.maxDots` agent dots over a bar. The height is the
+ * wait mark under a bar where the session waited for you, and one agent dot over a bar with subagents (the sidebar's slot is one bar wide, so one dot of its row shows). The height is the
  * sidebar's (border box): it holds the band under the bars, and with `marks` given the dot band above them, so the bars keep one scale.
  * `mini` keeps the newest `CHART.taskBars` bars and the marks of those bars. Null without bars.
  */
@@ -97,11 +97,8 @@ export function activityChartSvg(
         `<rect x="${px(x)}" y="${px(floor + CHART.waitGapPx)}" width="${String(CHART.barPx)}" height="${String(CHART.waitMarkPx)}" fill="${palette.review}"/>`,
       );
     }
-    const dots = Math.min(mark.agents, CHART.maxDots);
-    const rowWidth = dots * CHART.barPx + (dots - 1) * CHART.gapPx;
-    for (let d = 0; d < dots; d++) {
-      const cx = x + CHART.barPx / 2 - rowWidth / 2 + d * (CHART.barPx + CHART.gapPx) + CHART.barPx / 2;
-      parts.push(`<circle cx="${px(cx)}" cy="${px(CHART.barPx / 2)}" r="${px(CHART.barPx / 2)}" fill="${INK.dim}"/>`);
+    if (mark.agents >= 1) {
+      parts.push(`<circle cx="${px(x + CHART.barPx / 2)}" cy="${px(CHART.barPx / 2)}" r="${px(CHART.barPx / 2)}" fill="${INK.dim}"/>`);
     }
   });
   return {
