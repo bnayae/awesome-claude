@@ -31,7 +31,7 @@ interface Call {
 }
 
 /** A fake `claude`: plugin list, plugin list --available (can fail) and plugin details. */
-function fakeExec(calls: Call[], opts: { availableFails?: boolean; rows?: readonly object[] } = {}): Exec {
+function fakeExec(calls: Call[], opts: { availableFails?: boolean; rows?: readonly object[]; marketplaces?: readonly object[]; marketplacesFail?: boolean } = {}): Exec {
   return (_file, args, options) => {
     calls.push({ args, options });
     const key = args.join(' ');
@@ -42,6 +42,10 @@ function fakeExec(calls: Call[], opts: { availableFails?: boolean; rows?: readon
     if (key === 'plugin list --available --json') {
       if (opts.availableFails === true) return Promise.reject(new Error('offline'));
       return Promise.resolve({ stdout: JSON.stringify({ installed: [], available: [{ pluginId: 'other@claude-plugins-official', name: 'other', description: 'Another one', marketplaceName: 'claude-plugins-official' }] }) });
+    }
+    if (key === 'plugin marketplace list --json') {
+      if (opts.marketplacesFail === true) return Promise.reject(new Error('offline'));
+      return Promise.resolve({ stdout: JSON.stringify(opts.marketplaces ?? []) });
     }
     if (key === `plugin details ${ID}`) return Promise.resolve({ stdout: DETAILS_TEXT });
     return Promise.reject(new Error(`unexpected: ${key}`));
@@ -87,6 +91,28 @@ function unitIds(result: LoadResult): string[] {
 }
 
 describe('load', () => {
+  it('links an installed plugin through its marketplace file', async () => {
+    const at = join(root, 'mk');
+    put(join(at, '.claude-plugin', 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'agent-sdk-dev', source: './plugins/agent-sdk-dev' }] }));
+    const result = await load(deps(fakeExec([], { marketplaces: [{ name: 'claude-plugins-official', source: 'github', repo: 'anthropics/claude-plugins-official', installLocation: at }] })));
+    expect(result.units.find((u) => u.id === `plugin:${ID}`)?.web).toBe('https://github.com/anthropics/claude-plugins-official/tree/HEAD/plugins/agent-sdk-dev');
+    expect(result.notes).toEqual([]);
+  });
+
+  it('reads plugin.json for an installed plugin whose marketplace gives no link', async () => {
+    const installPath = join(root, 'cache', 'agent-sdk-dev');
+    put(join(installPath, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'agent-sdk-dev', homepage: 'https://example.com/sdk' }));
+    const rows = [{ id: ID, version: '1.0.1', scope: 'user', enabled: true, installedAt: '2026-01-01T00:00:00Z', lastUpdated: '2026-01-01T00:00:00Z', installPath }];
+    const result = await load(deps(fakeExec([], { rows })));
+    expect(result.units.find((u) => u.id === `plugin:${ID}`)?.web).toBe('https://example.com/sdk');
+  });
+
+  it('a failed marketplace list is a note and the units still load', async () => {
+    const result = await load(deps(fakeExec([], { marketplacesFail: true })));
+    expect(result.notes).toEqual(['Marketplaces: offline']);
+    expect(result.units.some((u) => u.id === `plugin:${ID}`)).toBe(true);
+  });
+
   it('a failing available list leaves installed units and adds a note', async () => {
     const result = await load(deps(fakeExec([], { availableFails: true })));
     expect(unitIds(result)).toContain(`plugin:${ID}`);

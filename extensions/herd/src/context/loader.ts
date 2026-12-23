@@ -2,20 +2,24 @@ import { resolve } from 'node:path';
 import {
   disabledMcp,
   listAvailable,
+  listMarketplaces,
   listOwnAgents,
   listOwnMcp,
   listOwnSkills,
   listPlugins,
   pluginDetails,
+  readMarketplaceWeb,
+  readPluginManifestWeb,
   readScopeSettings,
   type AvailablePlugin,
   type Exec,
   type InstalledPlugin,
+  type Marketplace,
   type PluginDetails,
   type ScopeName,
   type UserPlaces,
 } from '@herd/claude-cli';
-import { buildUnits, type Merge, type Sources, type Unit } from '@herd/context-model';
+import { buildUnits, type Merge, type Sources, type Unit, type WebSources } from '@herd/context-model';
 
 /** Spike S15 verdict: a scope's entry overrides only that entry. See docs/spikes/s15-scope-merge.md. */
 const MERGE: Merge = 'per-entry';
@@ -88,6 +92,24 @@ function firstRows(installed: readonly InstalledPlugin[]): InstalledPlugin[] {
   return installed.filter((row) => !seen.has(row.id) && seen.add(row.id));
 }
 
+/**
+ * Where each installed plugin's page comes from. One read per marketplace. A plugin.json is read only for an
+ * installed plugin whose marketplace gives no link for its name.
+ */
+export function webSources(marketplaces: readonly Marketplace[], installed: readonly InstalledPlugin[]): WebSources {
+  const byMarketplace = new Map(marketplaces.map((m) => [m.name, readMarketplaceWeb(m)] as const));
+  const manifests = new Map<string, string>();
+  for (const row of firstRows(installed)) {
+    if (row.installPath === undefined) continue;
+    const at = row.id.lastIndexOf('@');
+    const marketplace = byMarketplace.get(row.id.slice(at + 1));
+    if (marketplace?.plugins.has(row.id.slice(0, at)) === true) continue;
+    const url = readPluginManifestWeb(row.installPath);
+    if (url !== undefined) manifests.set(row.id, url);
+  }
+  return { marketplaces: byMarketplace, manifests };
+}
+
 async function available(deps: LoadDeps, notes: string[]): Promise<{ list: readonly AvailablePlugin[]; at: number }> {
   const now = deps.now();
   const cached = deps.availableCache?.get();
@@ -146,7 +168,9 @@ export function applyCliEnabled(units: readonly Unit[], installed: readonly Inst
 export async function load(deps: LoadDeps): Promise<LoadResult> {
   const notes: string[] = [];
   const cwd = deps.repo ?? deps.user.home;
-  const [installedOrError, avail] = await Promise.all([listPlugins(deps.exec, cwd), available(deps, notes)]);
+  const [installedOrError, avail, marketplacesOrError] = await Promise.all([listPlugins(deps.exec, cwd), available(deps, notes), listMarketplaces(deps.exec)]);
+  if (marketplacesOrError instanceof Error) notes.push(`Marketplaces: ${message(marketplacesOrError)}`);
+  const marketplaces = marketplacesOrError instanceof Error ? [] : marketplacesOrError;
   const installed = installedOrError instanceof Error ? [] : installedOrError.filter((row) => rowAppliesTo(row, deps.repo));
   if (installedOrError instanceof Error) notes.push(`Installed plugins: ${message(installedOrError)}`);
   const scopes = readScopeSettings(deps.user, deps.repo);
@@ -174,7 +198,7 @@ export async function load(deps: LoadDeps): Promise<LoadResult> {
     ownMcp: listOwnMcp(deps.user, deps.repo),
     disabledMcp: disabledMcp(deps.user, deps.repo),
     favorites: deps.favorites,
-    web: { marketplaces: new Map(), manifests: new Map() },
+    web: webSources(marketplaces, installed),
   };
   const result = (): LoadResult => ({ units: applyCliEnabled(buildUnits({ ...base, details }, MERGE), installed), notes: [...notes], refreshedAt: avail.at });
   const first = result();
