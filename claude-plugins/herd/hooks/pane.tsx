@@ -1,9 +1,9 @@
 // The Herd pane inside Claude (spec 6.9), drawn like the agent tab in VS Code: the header with the
 // Sessions/Agents and By repo/Flat switches and the order, the needs-you strip, ribbons grouped by
-// repository with letter badges, and the badge footer. The frame (header, headings, strip, footer) is
-// drawn with the elements every surface has (Box, Text, Button). The agent rows have two looks: the
-// terminal's text tree here, and on app surfaces (any surface but the terminal whose table has `Svg`:
-// Claude Desktop, the VS Code chat panel) the sidebar's ribbon from pane-app.tsx, with its drawings.
+// repository with letter badges, and the badge footer. The frame (header, headings, footer) is drawn
+// with the elements every surface has (Box, Text, Button). The strip and the agent rows have two looks:
+// the terminal's text here, and on app surfaces (any surface but the terminal whose table has `Svg`:
+// Claude Desktop, the VS Code chat panel) the sidebar's strip and ribbon from pane-app.tsx, with its drawings.
 // A Button holds only strings and Text: a Button around a Box is a card, which VS Code draws as its
 // label alone. It never opens by itself: /herd opens it.
 import { atom, read, update } from 'claude-code'
