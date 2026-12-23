@@ -138,7 +138,7 @@ A file looks like this:
 ```
 
 - `id`: letters, digits, `-` and `_`, up to 64 characters, starting with a letter or digit.
-- `when`: which gate the rule covers, in plain words. `note` is optional. Each is at most 300 characters. Control, invisible and bidirectional characters are rejected (so are emoji joined with a zero-width joiner).
+- `when`: which gate the rule covers, in plain words. `note` is optional. Each is at most 300 characters. Control, invisible, bidirectional and blank characters, and variation selectors, are rejected (so are emoji joined with a zero-width joiner or followed by U+FE0F).
 - `createdAt` and `updatedAt` are optional.
 - A rule applies only when `enabled` is `true`. A record with a valid `id` and any other `enabled` value is a disable entry.
 - A file that does not parse is skipped. Other files still apply.

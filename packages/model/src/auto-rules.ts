@@ -49,7 +49,7 @@ const ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
  * Controls, format chars (bidi overrides, zero-width, tags), private use, unassigned code points and the line and
  * paragraph separators. Each can make the text the owner reads on the trust box differ from the text the judge gets.
  */
-const HIDDEN_CHAR = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u;
+const HIDDEN_CHAR = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
 function validText(text: string): boolean {
   return text.length <= RULE_TEXT_MAX && !HIDDEN_CHAR.test(text);

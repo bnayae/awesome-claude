@@ -62,6 +62,12 @@ describe('parseAutoRuleFile', () => {
     ['when with an unassigned code point (U+0378)', { when: 'docs \u0378' }],
     ['when with a C1 control (U+0085)', { when: 'docs\u0085only' }],
     ['note with a zero-width joiner (U+200D)', { note: 'a\u200Db' }],
+    ['when with a variation selector (U+FE01)', { when: 'docs\uFE01only' }],
+    ['when with a variation selector supplement (U+E0100)', { when: 'docs\u{E0100}only' }],
+    ['when with a combining grapheme joiner (U+034F)', { when: 'docs\u034Fonly' }],
+    ['when with a hangul filler (U+3164)', { when: 'docs\u3164only' }],
+    ['when with a braille blank (U+2800)', { when: 'docs\u2800only' }],
+    ['when with an emoji variation selector (U+FE0F)', { when: 'docs \u2705\uFE0F' }],
   ])('skips a rule with %s and keeps the sibling', (_name, over) => {
     const rules = parsedRules([rule(over), rule({ id: 'ok' })]);
     expect(rules.map((r) => r.id)).toEqual(['ok']);
@@ -70,6 +76,7 @@ describe('parseAutoRuleFile', () => {
   it.each([
     ['accents', 'le plan est approuvé, café déjà vu'],
     ['emoji', 'the plan is approved 🚀 ✅'],
+    ['a simple emoji without FE0F', '🚀'],
     ['Hebrew', 'התוכנית אושרה'],
   ])('keeps a rule whose text has %s', (_name, when) => {
     expect(parsedRules([rule({ when, note: when })]).map((r) => r.when)).toEqual([when]);
@@ -87,6 +94,16 @@ describe('parseAutoRuleFile', () => {
   ])('keeps a broken disable entry (%s) as enabled false', (_name, entry) => {
     const [first] = parsedRules([entry]);
     expect(first).toMatchObject({ id: 'plan-gate', enabled: false });
+  });
+
+  it('keeps a disable entry whose when has a hidden character, and it hides a broader rule', () => {
+    const local = parsedRules([{ id: 'plan-gate', enabled: false, when: 'x\u200By' }]);
+    expect(local).toMatchObject([{ id: 'plan-gate', enabled: false }]);
+    const merged = mergeAutoRules([
+      { scope: 'project', rules: [typed()] },
+      { scope: 'local', rules: local },
+    ]);
+    expect(merged).toEqual([]);
   });
 
   it('does not make a disable entry from an invalid id', () => {
