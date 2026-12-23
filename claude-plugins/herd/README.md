@@ -91,7 +91,7 @@ Type `/herd:demo` to run a short fake job (10 tasks, a few minutes, haiku subage
 
 ## What the hooks report
 
-Each hook sends its event to the Herd service on `127.0.0.1` and exits at once, except the `Stop` hook. It waits up to 23 s for the auto judge (see below) The other hooks print nothing, except the `SessionStart` note (`additionalContext`) that teaches a session to ask and to report tasks. They never block your session. The `Stop` hook blocks a turn end only for a signed auto verdict. If the service is not running, they do nothing.
+Each hook sends its event to the Herd service on `127.0.0.1` and exits at once, except the `Stop` hook. It waits up to 23 s for the auto judge (see below). The other hooks print nothing, except the `SessionStart` note (`additionalContext`) that teaches a session to ask and to report tasks. They never block your session. The `Stop` hook blocks a turn end only for a signed auto verdict. If the service is not running, they do nothing.
 
 | Events | What Herd shows |
 |---|---|
@@ -137,7 +137,7 @@ A file looks like this:
 }
 ```
 
-- `id`: letters, digits, `-` and `_`, up to 64 characters, starting with a letter or digit.
+- `id`: letters, digits, `-` and `_`, up to 64 characters, starting with a letter or digit. Case does not matter: Herd reads every id in lowercase, and the page and log show it in lowercase.
 - `when`: which gate the rule covers, in plain words. `note` is optional. Each is at most 300 characters. Control, invisible, bidirectional and blank characters, and variation selectors, are rejected (so are emoji joined with a zero-width joiner or followed by U+FE0F).
 - `createdAt` and `updatedAt` are optional.
 - A rule applies only when `enabled` is `true`. A record with a valid `id` and any other `enabled` value is a disable entry.
