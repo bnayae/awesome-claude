@@ -46,7 +46,12 @@ export function createTrustStore(home: string, log: (line: string) => void): Tru
       if (current !== hash) return false;
       const { files, writable } = loadFiles(home, log);
       if (!writable) return false;
-      saveVersioned(home, SPEC, { files: { ...files, [path]: hash } });
+      try {
+        saveVersioned(home, SPEC, { files: { ...files, [path]: hash } });
+      } catch {
+        log('auto-trust.json could not be saved');
+        return false;
+      }
       return true;
     },
   };

@@ -190,7 +190,7 @@ name this plan consumes from that work exists then: `claudeHelper` (`summarizer.
 
 **Files:**
 - Create: `claude-plugins/herd/scripts/auto.mjs`
-- Modify: `claude-plugins/herd/hooks/hooks.json` (`Stop` runs `auto.mjs`, timeout 15, instead of `report.mjs`)
+- Modify: `claude-plugins/herd/hooks/hooks.json` (`Stop` runs `auto.mjs`, timeout 25, instead of `report.mjs`)
 - Modify: `packages/webview-session-page/src/documents.ts` (new doc), `claude-plugins/herd/skills/monitor/assets/monitor.html` (render it), `packages/herd-service/src/page-clients.ts` (fill it)
 - Test: `claude-plugins/herd-tests/src/reporter.test.ts` (or a new `auto-hook.test.ts` beside it, same harness), `packages/webview-session-page/src/documents.test.ts`, `packages/webview-session-page/src/template.test.ts`, `packages/herd-service/src/page-clients.test.ts`
 

@@ -138,6 +138,16 @@ describe('mergeAutoRules', () => {
     expect(merged.map((r) => [r.id, r.scope])).toEqual([['a', 'user'], ['b', 'project']]);
   });
 
+  it('matches ids case-insensitively: local "plan-gate" disables project "Plan-Gate"', () => {
+    const project = parsedRules([rule({ id: 'Plan-Gate' })]);
+    const local = parsedRules([{ id: 'plan-gate', enabled: false }]);
+    const merged = mergeAutoRules([
+      { scope: 'project', rules: project },
+      { scope: 'local', rules: local },
+    ]);
+    expect(merged).toEqual([]);
+  });
+
   it('drops a rule a narrower scope disables', () => {
     const merged = mergeAutoRules([
       { scope: 'project', rules: [typed()] },

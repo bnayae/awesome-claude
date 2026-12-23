@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, statSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -67,4 +67,19 @@ test('a corrupt trust file logs once', () => {
   const store = createTrustStore(home, (line) => lines.push(line));
   store.isTrusted(target, current());
   expect(lines).toHaveLength(1);
+});
+
+test('a failed save returns false, logs a fixed line and trusts nothing', () => {
+  const lines: string[] = [];
+  const store = createTrustStore(home, (line) => lines.push(line));
+  const hash = current();
+  chmodSync(home, 0o500);
+  try {
+    expect(() => store.trust(target, hash)).not.toThrow();
+    expect(store.trust(target, hash)).toBe(false);
+  } finally {
+    chmodSync(home, 0o700);
+  }
+  expect(store.isTrusted(target, hash)).toBe(false);
+  expect(lines).toContain('auto-trust.json could not be saved');
 });

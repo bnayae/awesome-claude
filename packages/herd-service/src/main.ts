@@ -11,6 +11,7 @@ import { claudeAutoJudge } from './auto-judge.js';
 import { createRuleReader } from './auto-rules-store.js';
 import { createTrustStore } from './auto-trust-store.js';
 import { herdHome } from './discovery.js';
+import { autoEnabled, summaryEnabled } from './kill-switch.js';
 import { startFakeSource } from './fake-source.js';
 import { prepareHome } from './legacy-home.js';
 import { startServer } from './server.js';
@@ -43,8 +44,7 @@ async function main(): Promise<void> {
   const helperReal = realpathSync(helperCwd);
   const fake = process.argv.includes('--fake');
   // HERD_AUTO=off turns off the auto judge; HERD_SUMMARY=off turns off every Haiku call, so it too. Then `/auto` answers `{}` at once.
-  const autoOff = process.env['HERD_AUTO'] === 'off' || process.env['HERD_SUMMARY'] === 'off';
-  const trust = autoOff ? undefined : createTrustStore(home, log);
+  const trust = autoEnabled(process.env) ? createTrustStore(home, log) : undefined;
   const auto =
     trust === undefined
       ? {}
@@ -63,7 +63,7 @@ async function main(): Promise<void> {
     permissionWaitMs: Number(process.env['HERD_PERMISSION_WAIT_MS'] ?? 120_000),
     helperCwd: helperReal,
     // HERD_SUMMARY=off turns off both Haiku calls: the prompt summary and the turn-end judge.
-    ...(process.env['HERD_SUMMARY'] === 'off' ? {} : { summarize: claudeSummarizer(claude, helperReal), judgeTurnEnd: claudeTurnJudge(claude, helperReal) }),
+    ...(summaryEnabled(process.env) ? { summarize: claudeSummarizer(claude, helperReal), judgeTurnEnd: claudeTurnJudge(claude, helperReal) } : {}),
     ...auto,
     pageAsset: () => sessionPageScript,
     pageTemplate: () => pageTemplate,

@@ -3917,8 +3917,9 @@ function validText(text3) {
 }
 function parseRule(value) {
   if (!isRecord(value)) return void 0;
-  const id = str(value, "id");
-  if (id === void 0 || !ID_PATTERN.test(id)) return void 0;
+  const rawId = str(value, "id");
+  if (rawId === void 0 || !ID_PATTERN.test(rawId)) return void 0;
+  const id = rawId.toLowerCase();
   const full = parseFullRule(value, id);
   if (full !== void 0) return full;
   if (value["enabled"] === true) return void 0;
@@ -5553,7 +5554,12 @@ function createTrustStore(home, log) {
       if (current !== hash) return false;
       const { files: files2, writable } = loadFiles(home, log);
       if (!writable) return false;
-      saveVersioned(home, SPEC, { files: { ...files2, [path10]: hash } });
+      try {
+        saveVersioned(home, SPEC, { files: { ...files2, [path10]: hash } });
+      } catch {
+        log("auto-trust.json could not be saved");
+        return false;
+      }
       return true;
     }
   };
@@ -5662,6 +5668,14 @@ function readServiceInfo(home) {
 }
 function removeServiceInfo(home, pid) {
   if (readServiceInfo(home)?.pid === pid) (0, import_node_fs4.rmSync)(import_node_path4.default.join(home, FILE), { force: true });
+}
+
+// src/kill-switch.ts
+function summaryEnabled(env) {
+  return env["HERD_SUMMARY"] !== "off";
+}
+function autoEnabled(env) {
+  return env["HERD_AUTO"] !== "off" && summaryEnabled(env);
 }
 
 // src/fake-source.ts
@@ -7678,8 +7692,7 @@ async function main() {
   (0, import_node_fs11.mkdirSync)(helperCwd, { recursive: true });
   const helperReal = (0, import_node_fs11.realpathSync)(helperCwd);
   const fake = process.argv.includes("--fake");
-  const autoOff = process.env["HERD_AUTO"] === "off" || process.env["HERD_SUMMARY"] === "off";
-  const trust = autoOff ? void 0 : createTrustStore(home, log);
+  const trust = autoEnabled(process.env) ? createTrustStore(home, log) : void 0;
   const auto = trust === void 0 ? {} : {
     judgeAuto: claudeAutoJudge(claude, helperReal),
     readRules: createRuleReader({ userFile: import_node_path9.default.join((0, import_node_os4.homedir)(), ".claude", "herd", "auto.json"), gitRun: gitRunner, trust, log }),
@@ -7695,7 +7708,7 @@ async function main() {
     permissionWaitMs: Number(process.env["HERD_PERMISSION_WAIT_MS"] ?? 12e4),
     helperCwd: helperReal,
     // HERD_SUMMARY=off turns off both Haiku calls: the prompt summary and the turn-end judge.
-    ...process.env["HERD_SUMMARY"] === "off" ? {} : { summarize: claudeSummarizer(claude, helperReal), judgeTurnEnd: claudeTurnJudge(claude, helperReal) },
+    ...summaryEnabled(process.env) ? { summarize: claudeSummarizer(claude, helperReal), judgeTurnEnd: claudeTurnJudge(claude, helperReal) } : {},
     ...auto,
     pageAsset: () => session_page_default,
     pageTemplate: () => monitor_default,

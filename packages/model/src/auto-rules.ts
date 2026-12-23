@@ -62,8 +62,10 @@ function validText(text: string): boolean {
  */
 function parseRule(value: unknown): AutoRule | undefined {
   if (!isRecord(value)) return undefined;
-  const id = str(value, 'id');
-  if (id === undefined || !ID_PATTERN.test(id)) return undefined;
+  const rawId = str(value, 'id');
+  if (rawId === undefined || !ID_PATTERN.test(rawId)) return undefined;
+  // Ids match without case, so `Plan-Gate` and `plan-gate` are one id in a merge.
+  const id = rawId.toLowerCase();
   const full = parseFullRule(value, id);
   if (full !== undefined) return full;
   if (value['enabled'] === true) return undefined;

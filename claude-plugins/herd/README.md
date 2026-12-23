@@ -91,7 +91,7 @@ Type `/herd:demo` to run a short fake job (10 tasks, a few minutes, haiku subage
 
 ## What the hooks report
 
-Each hook sends its event to the Herd service on `127.0.0.1` and exits at once. Hooks print nothing, except the `SessionStart` note (`additionalContext`) that teaches a session to ask and to report tasks. They never block your session. If the service is not running, they do nothing.
+Each hook sends its event to the Herd service on `127.0.0.1` and exits at once, except the `Stop` hook. It waits up to 23 s for the auto judge (see below) The other hooks print nothing, except the `SessionStart` note (`additionalContext`) that teaches a session to ask and to report tasks. They never block your session. The `Stop` hook blocks a turn end only for a signed auto verdict. If the service is not running, they do nothing.
 
 | Events | What Herd shows |
 |---|---|
@@ -106,7 +106,7 @@ A turn that ends with a question shows as **Needs you**, with the question, on e
 
 The question dialog and plan approval show their own question text. Herd offers no Allow and Deny for these two: the session's own dialog handles them.
 
-One exception to "exits at once": the `PermissionRequest` hook waits up to 120 seconds for Allow or Deny from an open VS Code Herd view. An open Herd page does not hold it. Your own permission dialog stays open and works while it waits; whichever answers first applies. With no VS Code view open, it exits at once. Change the limit with the `HERD_PERMISSION_WAIT_MS` environment variable.
+Two exceptions to "exits at once": the `Stop` hook waits up to 23 seconds for the auto judge, and the `PermissionRequest` hook waits up to 120 seconds for Allow or Deny from an open VS Code Herd view. An open Herd page does not hold it. Your own permission dialog stays open and works while it waits; whichever answers first applies. With no VS Code view open, it exits at once. Change the limit with the `HERD_PERMISSION_WAIT_MS` environment variable.
 
 ## Automation rules: approve a gate by itself
 
