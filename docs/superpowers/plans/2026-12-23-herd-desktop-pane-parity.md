@@ -56,6 +56,8 @@ Found by reading the code before Task 1. Each keeps the design; the task text be
 - Task 2: `chartCssVars()` keeps its output. It also feeds the task page (`monitor.html`), which this work does not touch. The sidebar's CSS reads the new sizes directly.
 - Task 2: no `CHART.dotPx`. The sidebar's dot is `CHART.barPx` wide. The task adds tokens for the dot band and the wait mark instead.
 - Task 3: the sidebar's state bar keeps its exact widths. Whole percents are for the pane's `Box`es.
+- Task 2 (found while building it): the drawing shows one dot over a bar with subagents, not up to three. In the sidebar the dots sit in a slot one bar wide with hidden overflow, so one dot shows and the rest wrap out of sight. Three dots in the drawing would spill onto the bars beside it.
+- Task 2: the dot colour is a new token `INK.dim` (`'#8a8a8a'`), the fallback of the sidebar's `--dim` colour.
 
 ## Review Focus
 
@@ -189,11 +191,12 @@ test('an idle bar is CHART.idlePx tall; a worked bar is at least CHART.minBarPx'
   expect(d?.source).toContain(`height="${String(CHART.idlePx)}"`);
   expect(d?.source).toContain(`height="${String(CHART.minBarPx)}"`);
 });
-test('a waiting bar carries the review tone; a bar with subagents carries dots, three at most', () => {
+test('a waiting bar carries the review tone; a bar with subagents carries one dot', () => {
   const marks: BarMarks[] = [{ waiting: true, agents: 0 }, { waiting: false, agents: 5 }];
   const d = activityChartSvg(chart([1, 1]), 'mini', marks, 0, PALETTE.dark);
   expect(d?.source).toContain(PALETTE.dark.review);
-  expect(d?.source.match(/<circle/g)?.length).toBe(3);
+  // The sidebar's slot is one bar wide: of the dots it holds, one shows. The drawing shows that one.
+  expect(d?.source.match(/<circle/g)?.length).toBe(1);
 });
 test('the alt text is the sidebar chart label', () => {
   const c = chart([1, 1]);
