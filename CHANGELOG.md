@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+Fixed:
+- Claude plugin: Herd for VS Code is no longer reported as missing when `code --list-extensions` is slow. On a busy machine that command could outlast its 3 second limit. `/herd:context` then printed the install command, and the `/herd` pane offered "get Herd for VS Code" for the whole session. This was seen in Claude Desktop. Now the plugin first looks for Herd in VS Code's own list of installed extensions (`~/.vscode/extensions/extensions.json`), which starts no process. A run of `code` that gives no answer counts as "not known", not as "not installed": `/herd:context` still tries to open the view, and the pane offers nothing and looks again after 30 seconds and after 5 minutes.
+
+Breaking: none. The plugin state value `vscode` (`HerdVsCode`) keeps its shape.
+
 ## Herd 1.9.0 (extension) and Claude plugin 1.9.0
 
 New:
