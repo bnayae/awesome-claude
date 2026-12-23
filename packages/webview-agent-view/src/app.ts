@@ -1,7 +1,7 @@
-import { AGENT_STATE_GLYPH, agentStateTitle, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, GLYPH, headLineNow, isMonitorUrl, RING, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { AGENT_STATE_GLYPH, CHIP_GLYPH, needsYouLine, pctDoneText, ROW_WORDS, agentStateTitle, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, GLYPH, headLineNow, isMonitorUrl, RING, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
-import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
+import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
 import { chipLabel, readyCount, setupCard, setupVisible } from './setup-card.js';
 import { DEFAULT_UI, NO_EXTRAS, parseHostMessage, type Extras, type KeyAction, type SetupState, type UiState, type ViewMessage } from './messages.js';
 
@@ -463,11 +463,11 @@ export class AgentView extends LitElement {
   private stripRow(r: RibbonModel): TemplateResult {
     const permission = this.answerFromView ? this.permissionFor(r.agent.sessionId) : undefined;
     return html`<div class="sr">
-        ${this.icon(r)}<span class="at">needs you</span>
-        <span class="ap" title=${r.agent.question ?? ''}>${r.agent.name} · ${r.agent.repo.name}: ${r.agent.question ?? 'Claude is waiting for you'}</span>
+        ${this.icon(r)}<span class="at">${ROW_WORDS.needsYou}</span>
+        <span class="ap" title=${r.agent.question ?? ''}>${needsYouLine(r.agent)}</span>
         <span class="sb">
           ${permission === undefined ? nothing : html`<button class="btn pri" data-act="allow" @click=${() => { this.answer(r.agent.sessionId, 'allow'); }}>Allow</button><button class="btn dng" data-act="deny" @click=${() => { this.answer(r.agent.sessionId, 'deny'); }}>Deny</button>`}
-          <button class="btn" data-act="open-monitor" title="Monitor in browser" @click=${() => { this.post({ type: 'open-monitor', agentId: r.agent.id }); }}>Monitor ↗</button>
+          <button class="btn" data-act="open-monitor" title="Monitor in browser" @click=${() => { this.post({ type: 'open-monitor', agentId: r.agent.id }); }}>${ROW_WORDS.monitor}</button>
           <button class="btn" data-act="open-chat" @click=${() => { this.post({ type: 'open-chat', sessionId: r.agent.sessionId }); }}>Open chat</button>
         </span>
       </div>
@@ -507,7 +507,7 @@ export class AgentView extends LitElement {
       <div class="l1" @click=${() => { this.focusId = id; this.setUi({ ...this.ui, expanded: this.toggle(this.ui.expanded, id) }); }}>
         ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
         ${r.pinned ? html`<span class="pinm" title="Pinned: stays open">📌</span>` : nothing}
-        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${now}>${now}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}${session === undefined ? nothing : activityChart(session.chart, 'mini', { nowMs: this.nowMs, marks: session.marks })}<span class="el">${r.elapsed}</span>
+        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${now}>${now}</span>${needsYou ? html`<span class="pill">${ROW_WORDS.needsYou}</span>` : nothing}${session === undefined ? nothing : activityChart(session.chart, 'mini', { nowMs: this.nowMs, marks: session.marks })}<span class="el">${r.elapsed}</span>
         ${this.rowActions(r)}
       </div>
       ${r.agent.kind === 'session' && r.agent.task !== undefined ? html`<div class="task" title=${r.agent.task}>${r.agent.task}</div>` : nothing}
@@ -528,7 +528,7 @@ export class AgentView extends LitElement {
   private subLine(r: RibbonModel, summary: SessionSummary): TemplateResult {
     const a = r.agent;
     return html`<div class="sub">
-      <span>${a.repo.name}</span>${a.place.name === '' ? nothing : html`<span class="sw" title=${a.place.name}> · ${a.place.name}</span>`}<span> · ${summary.pct}% done</span>
+      <span>${a.repo.name}</span>${a.place.name === '' ? nothing : html`<span class="sw" title=${a.place.name}> · ${a.place.name}</span>`}<span> · ${pctDoneText(summary.pct)}</span>
     </div>`;
   }
 
@@ -589,18 +589,18 @@ export class AgentView extends LitElement {
     const chips = [
       a.place.name === '' && this.ui.grouping !== 'flat'
         ? nothing
-        : html`<span class="ch" title=${`${a.place.kind === 'worktree' ? 'Worktree' : 'Branch'} ${a.place.name}`}>${this.ui.grouping === 'flat' ? html`<b>${a.repo.name}</b> ` : nothing}${a.place.kind === 'worktree' ? '⎇' : '⑂'} ${a.place.name}</span>`,
+        : html`<span class="ch" title=${`${a.place.kind === 'worktree' ? 'Worktree' : 'Branch'} ${a.place.name}`}>${this.ui.grouping === 'flat' ? html`<b>${a.repo.name}</b> ` : nothing}${a.place.kind === 'worktree' ? CHIP_GLYPH.worktree : CHIP_GLYPH.branch} ${a.place.name}</span>`,
       // A session whose card body shows the state bar needs no second progress look.
       t === undefined || t.total === 0 || (summary !== null && summary.total > 0)
         ? nothing
         : html`<span class="ch" title=${`Tasks: ${String(t.done)} of ${String(t.total)} done`}><span class="pb"><i ${cssom({ width: `${String(Math.round((t.done / t.total) * 100))}%` })}></i></span>${t.done}/${t.total}</span>`,
-      a.errors === 0 ? nothing : html`<span class="ch err" title="Errors">⚠ ${a.errors}</span>`,
-      a.tokens === undefined ? nothing : html`<span class="ch" title=${`Tokens${a.model === undefined ? '' : ` · ${a.model}`}`}>◔ ${a.tokens.toLocaleString()}</span>`,
+      a.errors === 0 ? nothing : html`<span class="ch err" title="Errors">${CHIP_GLYPH.errors} ${a.errors}</span>`,
+      a.tokens === undefined ? nothing : html`<span class="ch" title=${`Tokens${a.model === undefined ? '' : ` · ${a.model}`}`}>${CHIP_GLYPH.tokens} ${a.tokens.toLocaleString()}</span>`,
       // A session's card body has its own activity chart; the per-second sparkline is for the rest.
       summary === null && activity.some((v) => v > 0) ? this.spark(activity) : nothing,
     ].filter((c) => c !== nothing);
     const subagents = r.subagents;
-    if (chips.length === 0 && subagents.length === 0 && summary === null) return html`<div class="det"><span class="dim">Nothing reported yet.</span>${this.claudePage(a)}</div>`;
+    if (chips.length === 0 && subagents.length === 0 && summary === null) return html`<div class="det"><span class="dim">${ROW_WORDS.nothing}</span>${this.claudePage(a)}</div>`;
     return html`<div class="det">
       ${chips.length === 0 ? nothing : html`<div class="chips">${chips}</div>`}
       ${summary === null ? nothing : this.cardBody(a, summary, session)}
@@ -631,13 +631,13 @@ export class AgentView extends LitElement {
    */
   private pageLink(agentId: string, url: string): TemplateResult {
     const chrome = this.connected ? profileChoice(this.chrome) : undefined;
-    if (chrome === undefined) return html`<div class="pgrow"><a href=${url}>${PAGE_LINK_TEXT}</a></div>`;
+    if (chrome === undefined) return html`<div class="pgrow"><a href=${url}>${ROW_WORDS.taskPage}</a></div>`;
     const picker = this.picker?.agentId === agentId ? this.picker.state : undefined;
     const click = (): void => {
       if (defaultProfile(chrome) !== undefined) this.openPage(agentId, {});
       else this.togglePicker(agentId, chrome, false);
     };
-    return html`<div class="pgrow"><button class="pglink" data-act="open-page" aria-expanded=${picker !== undefined && !picker.editing ? 'true' : 'false'} @click=${click}>${PAGE_LINK_TEXT}</button>${editButton(chrome, picker?.editing === true, () => { this.togglePicker(agentId, chrome, true); })}</div>${picker === undefined
+    return html`<div class="pgrow"><button class="pglink" data-act="open-page" aria-expanded=${picker !== undefined && !picker.editing ? 'true' : 'false'} @click=${click}>${ROW_WORDS.taskPage}</button>${editButton(chrome, picker?.editing === true, () => { this.togglePicker(agentId, chrome, true); })}</div>${picker === undefined
       ? nothing
       : profilePicker(chrome, picker, `pp-${agentId}`, {
           select: (dir) => { this.updatePicker((p) => ({ ...p, selected: dir })); },

@@ -1,9 +1,6 @@
 import type { ChromeInfo, ChromeProfile } from '@herd/model';
 import { html, nothing, type TemplateResult } from 'lit';
 
-/** The claude.ai page link's text, in the sidebar and on the Herd page. */
-export const PAGE_LINK_TEXT = 'Task page on claude.ai ↗';
-
 /**
  * After an open, how long a second click sends nothing. Above the service's 5 s limit for starting Chrome,
  * so a cold start is not asked twice; the same as the sidebar host's wait for an answer.

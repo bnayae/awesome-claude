@@ -3882,24 +3882,6 @@ function summarizeTool(toolName, input) {
   return toolName;
 }
 
-// ../model/src/agent-link.ts
-var TAG = /^\[([A-Za-z0-9._-]{1,64})\][ \t]*/;
-var WORKING = /* @__PURE__ */ new Set(["running", "review", "fixing"]);
-var HERD_JOB = /\bherd\b[^\s"']*[\\/]scripts[\\/](ask|tasks)\.mjs/;
-function linkAgent(description, tasks) {
-  const tag2 = TAG.exec(description);
-  const tagged = tag2?.[1];
-  if (tag2 && tagged !== void 0 && tasks.some((task) => task.id === tagged)) {
-    return { label: description.slice(tag2[0].length), link: { taskId: tagged, by: "tag" } };
-  }
-  const working = tasks.filter((task) => WORKING.has(task.state));
-  const only = working.length === 1 ? working[0] : void 0;
-  return only ? { label: description, link: { taskId: only.id, by: "guess" } } : { label: description };
-}
-function isHerdJob(command) {
-  return HERD_JOB.test(command);
-}
-
 // ../model/src/design-tokens.ts
 var FINISHED_STATES = ["done", "skipped"];
 var CHART = {
@@ -3930,6 +3912,13 @@ var CHART = {
   /** Bar sizes in minutes. The smallest that fits the span is used. */
   sizeStepsMin: [1, 2, 5, 10, 15, 30]
 };
+var ROW_WORDS = {
+  needsYou: "needs you",
+  waiting: "Claude is waiting for you",
+  monitor: "Monitor \u2197",
+  taskPage: "Task page on claude.ai \u2197",
+  nothing: "Nothing reported yet."
+};
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 var PAGE_TIME_SCRIPT = [
   `const MONTHS = ${JSON.stringify(MONTHS)};`,
@@ -3948,6 +3937,24 @@ var TIME_FIXTURES = [
   { kind: "span", ms: 125 * 6e4, text: "2h 05m" },
   { kind: "span", ms: 65 * 6e4, text: "1h 05m" }
 ];
+
+// ../model/src/agent-link.ts
+var TAG = /^\[([A-Za-z0-9._-]{1,64})\][ \t]*/;
+var WORKING = /* @__PURE__ */ new Set(["running", "review", "fixing"]);
+var HERD_JOB = /\bherd\b[^\s"']*[\\/]scripts[\\/](ask|tasks)\.mjs/;
+function linkAgent(description, tasks) {
+  const tag2 = TAG.exec(description);
+  const tagged = tag2?.[1];
+  if (tag2 && tagged !== void 0 && tasks.some((task) => task.id === tagged)) {
+    return { label: description.slice(tag2[0].length), link: { taskId: tagged, by: "tag" } };
+  }
+  const working = tasks.filter((task) => WORKING.has(task.state));
+  const only = working.length === 1 ? working[0] : void 0;
+  return only ? { label: description, link: { taskId: only.id, by: "guess" } } : { label: description };
+}
+function isHerdJob(command) {
+  return HERD_JOB.test(command);
+}
 
 // ../model/src/stats.ts
 function parseDayStats(value) {
@@ -4443,7 +4450,7 @@ function applyHookEvent(input, event, now, resolve) {
     case "PermissionRequest":
       return put(state, { ...agent, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, waitingSince: now });
     case "Notification":
-      return put(state, { ...agent, question: event.message ?? "Claude is waiting for you", waitingSince: agent.waitingSince ?? now });
+      return put(state, { ...agent, question: event.message ?? ROW_WORDS.waiting, waitingSince: agent.waitingSince ?? now });
     case "PermissionDenied":
       return put(state, settleQuestion(untrack(agent, event), now));
     case "SubagentStart": {

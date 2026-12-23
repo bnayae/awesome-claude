@@ -127,3 +127,77 @@ export declare const TASK_STATE_GLYPH: Readonly<Record<TaskState, string>>
 export declare const AGENT_STATE_GLYPH: Readonly<Record<AgentState, string>>
 export declare const ON_TONE: { readonly dark: string; readonly light: string }
 export declare const INK: { readonly nowStep: string; readonly nowLine: string; readonly badgeLabel: string; readonly badgeCount: string; readonly onBadge: string; readonly line: string; readonly dim: string }
+// The pane's drawings (packages/model/src/pane-drawings.ts): SVG source, its alt text and its size.
+export interface Drawing {
+  readonly source: string
+  readonly alt: string
+  readonly width: number
+  readonly height: number
+}
+export declare function stateIconSvg(state: AgentState, tasks: { readonly done: number; readonly total: number } | undefined, palette: Palette, glyphInside: boolean): Drawing
+export declare function activityChartSvg(chart: ActivityLevels | undefined, variant: 'mini' | 'full', marks: readonly BarMarks[] | undefined, nowMs: number, palette: Palette): Drawing | null
+/** What else happened in one bar of a session chart: whether the session waited for you, and the most subagents running at once. */
+export interface BarMarks {
+  readonly waiting: boolean
+  readonly agents: number
+}
+export declare function sessionMarks(session: Agent, chart: ActivityLevels, nowMs: number): readonly BarMarks[]
+// The card rules (packages/model/src/card-rules.ts).
+export type PictureAgent = {
+  readonly id: string
+  readonly kind: 'agent' | 'shell'
+  readonly label: string
+  readonly state: 'running' | 'done' | 'failed' | 'stopped'
+  /** The link to its task is a guess, not a tag. */
+  readonly guessed: boolean
+  readonly startedAt: number
+  readonly endedAt?: number
+  /** Shell jobs only, when the job ended with one. */
+  readonly exitCode?: number
+}
+export interface StateBarPart {
+  readonly state: TaskState
+  readonly count: number
+  readonly percent: number
+}
+export interface TaskRowModel {
+  readonly task: SessionTask
+  readonly title: string
+  readonly time: string
+  readonly waiting: boolean
+  readonly agents: readonly PictureAgent[]
+}
+export interface TaskListModel {
+  readonly milestone: { readonly name: string; readonly done: number; readonly total: number } | undefined
+  /** At most `OPEN_ROWS`. */
+  readonly open: readonly TaskRowModel[]
+  /** Open tasks past `OPEN_ROWS`. */
+  readonly more: number
+  /** Agents working with no task. */
+  readonly lone: number
+  readonly done: readonly TaskRowModel[]
+}
+export declare const OPEN_ROWS: 20
+export declare function kpiCells(kpis: SessionSummary['kpis'], nowMs: number): readonly (readonly [label: string, value: string])[]
+export declare function stateBarParts(counts: Readonly<Record<TaskState, number>>, total: number): readonly StateBarPart[]
+export declare function taskListModel(s: SessionSummary, nowMs: number, sessionWaiting: boolean): TaskListModel
+export declare function agentSpan(a: PictureAgent, nowMs: number): string
+export declare function moreTasksLine(more: number): string
+export declare function doneFoldLine(done: number, open: boolean): string
+export declare function noTaskLine(lone: number): string
+export declare function milestoneCount(done: number, total: number): string
+export declare function isMonitorUrl(url: string): boolean
+// More design tokens: the words of an agent row, the picture's words and the chart's texts.
+export declare const ROW_WORDS: { readonly needsYou: 'needs you'; readonly waiting: 'Claude is waiting for you'; readonly monitor: 'Monitor ↗'; readonly taskPage: 'Task page on claude.ai ↗'; readonly nothing: 'Nothing reported yet.' }
+export declare const CHIP_GLYPH: { readonly worktree: '⎇'; readonly branch: '⑂'; readonly errors: '⚠'; readonly tokens: '◔' }
+export declare function pctDoneText(pct: number): string
+export declare function needsYouLine(a: { readonly name: string; readonly repo: { readonly name: string }; readonly question?: string }): string
+export declare const AGENT_KIND_BADGE: { readonly main: 'main'; readonly agent: 'agent'; readonly shell: 'shell' }
+export declare const GUESSED_WORD: 'guessed'
+export declare const DONE_WORD: 'done'
+export declare const NO_TASK_LINE_WORD: 'working with no task'
+export declare const PICTURE_AGENT_STATE: { readonly running: 'running'; readonly done: 'done'; readonly failed: 'failed'; readonly stopped: 'skipped' }
+export declare const AGENT_STATE_LABEL: Readonly<Record<AgentState, string>>
+export declare const CHART_TEXT: { readonly open: 'now'; readonly range: ' – '; readonly join: ' · '; readonly barSize: '1 bar = {n} min' }
+export declare function barSizeText(barMinutes: number): string
+export declare function formatClock(ms: number, nowMs: number): string

@@ -1,4 +1,5 @@
 import type { Agent, AgentCall, ShellJob } from './agent.js';
+import { ROW_WORDS } from './design-tokens.js';
 import { isHerdJob, linkAgent, type TaskLink } from './agent-link.js';
 import type { Ask } from './ask.js';
 import { isRecord } from './guards.js';
@@ -350,7 +351,7 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
     case 'PermissionRequest':
       return put(state, { ...agent, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, waitingSince: now });
     case 'Notification':
-      return put(state, { ...agent, question: event.message ?? 'Claude is waiting for you', waitingSince: agent.waitingSince ?? now });
+      return put(state, { ...agent, question: event.message ?? ROW_WORDS.waiting, waitingSince: agent.waitingSince ?? now });
     case 'PermissionDenied':
       return put(state, settleQuestion(untrack(agent, event), now));
     case 'SubagentStart': {

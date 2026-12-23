@@ -3,7 +3,7 @@
  * Plain data and callbacks in, Lit templates out, so the Herd page can use them too.
  * Widths and heights go through CSSOM, never a `style` attribute (the CSP forbids inline styles).
  */
-import { agentSpan, AGENT_KIND_BADGE, AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartEndText, chartLabel, DASH, doneFoldLine, formatClock, formatSpan, GLYPH, GUESSED_WORD, INK, kpiCells, milestoneCount, moreTasksLine, noTaskLine, ON_TONE, PALETTE, PICTURE_AGENT_STATE, STATE_ICON, stateBarParts, stateWord, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, taskEnd, taskListModel, TONES, WAIT_LABEL, type TaskRowModel, type ActivityLevels, type BarMarks, type Palette, type PictureAgent, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { agentSpan, AGENT_KIND_BADGE, AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartEndText, chartLabel, DASH, doneFoldLine, formatClock, formatSpan, GLYPH, GUESSED_WORD, INK, kpiCells, milestoneCount, moreTasksLine, noTaskLine, ON_TONE, PALETTE, PICTURE_AGENT_STATE, plural, STATE_ICON, stateBarParts, stateWord, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, taskEnd, taskListModel, TONES, WAIT_LABEL, type TaskRowModel, type ActivityLevels, type BarMarks, type Palette, type PictureAgent, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { html, nothing, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
@@ -41,7 +41,6 @@ const FLOW: readonly TaskState[] = ['pending', 'running', 'review', 'done'];
 /** The flow step a state stands on. Blocked and failed stop while running. */
 const FLOW_STEP: Readonly<Record<TaskState, number>> = { pending: 0, running: 1, blocked: 1, failed: 1, review: 2, fixing: 2, done: 3, skipped: 3 };
 
-const plural = (n: number, word: string): string => `${String(n)} ${word}${n === 1 ? '' : 's'}`;
 
 /** Task states as one stacked bar. Nothing when there are no tasks. */
 export function stateBar(counts: Readonly<Record<TaskState, number>>, total: number): TemplateResult | typeof nothing {

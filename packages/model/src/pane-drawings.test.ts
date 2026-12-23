@@ -62,6 +62,13 @@ test('mini cuts the marks like the bars, so each mark stays on its bar', () => {
   const marks: BarMarks[] = bars.map((_, i) => ({ waiting: i === 0, agents: 0 }));
   expect(activityChartSvg(chart(bars), 'mini', marks, 0, PALETTE.dark)?.source).not.toContain(PALETTE.dark.review);
 });
+test('a kept wait mark stays on its own bar', () => {
+  const bars = Array.from({ length: CHART.taskBars + 3 }, () => 1);
+  const marks: BarMarks[] = bars.map((_, i) => ({ waiting: i === bars.length - 1, agents: 0 }));
+  const source = activityChartSvg(chart(bars), 'mini', marks, 0, PALETTE.dark)?.source ?? '';
+  const markX = new RegExp(`<rect x="([\\d.]+)" y="[\\d.]+" width="\\d+" height="${String(CHART.waitMarkPx)}" fill="${PALETTE.dark.review}"/>`).exec(source)?.[1];
+  expect(markX).toBe(String((CHART.taskBars - 1) * (CHART.barPx + CHART.gapPx)));
+});
 test('the alt text is the sidebar chart label', () => {
   const c = chart([1, 1]);
   expect(activityChartSvg(c, 'full', undefined, 600_000, PALETTE.dark)?.alt).toBe(chartLabel(formatClock(0, 600_000), CHART_TEXT.open, 2));

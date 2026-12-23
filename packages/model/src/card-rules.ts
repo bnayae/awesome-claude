@@ -2,7 +2,7 @@
  * The rules behind an agent card, shared by the sidebar and the Herd pane: which KPI cells, which tasks show,
  * which fold, what each line says. Pure functions: data in, data and words out. Markup stays with the caller.
  */
-import { DONE_WORD, formatAgo, formatSpan, NO_TASK_LINE_WORD, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER } from './design-tokens.js';
+import { DONE_WORD, formatAgo, formatSpan, NO_TASK_LINE_WORD, plural, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER } from './design-tokens.js';
 import { formatTokens, type SessionSummary } from './summary.js';
 import { isFinished, taskWaits, type SessionTask, type TaskState } from './task-list.js';
 import type { PictureAgent } from './task-picture.js';
@@ -16,8 +16,6 @@ export const DASH = '—';
 export function stateWord(s: TaskState): string {
   return TASK_STATE_LABEL[s].toLowerCase();
 }
-
-const plural = (n: number, word: string): string => `${String(n)} ${word}${n === 1 ? '' : 's'}`;
 
 function costText(cost: number): string {
   return cost >= 10 ? String(Math.round(cost)) : cost.toFixed(2);
@@ -48,6 +46,7 @@ export interface StateBarPart {
 export function stateBarParts(counts: Readonly<Record<TaskState, number>>, total: number): readonly StateBarPart[] {
   if (total === 0) return [];
   const parts = TASK_STATE_ORDER.filter((s) => counts[s] > 0).map((state): StateBarPart => ({ state, count: counts[state], percent: Math.max(1, Math.floor((counts[state] / total) * 100)) }));
+  if (parts.length === 0) return [];
   const diff = 100 - parts.reduce((sum, p) => sum + p.percent, 0);
   const largest = parts.reduce((best, p) => (p.count > best.count ? p : best));
   return parts.map((p) => (p === largest ? { ...p, percent: p.percent + diff } : p));

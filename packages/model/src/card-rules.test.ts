@@ -53,7 +53,18 @@ describe('stateBarParts', () => {
   test('the rounding difference goes to the largest part', () => {
     const parts = stateBarParts({ ...ZERO_COUNTS, done: 1, running: 1, pending: 1 }, 3);
     expect(parts.map((p) => p.count)).toEqual([1, 1, 1]);
+    expect(parts.map((p) => p.percent)).toEqual([34, 33, 33]);
     expect(parts.reduce((sum, p) => sum + p.percent, 0)).toBe(100);
+  });
+
+  test('the sum correction takes from the largest part when the minimums push the sum over 100', () => {
+    const parts = stateBarParts({ ...ZERO_COUNTS, done: 1000, running: 1, pending: 1 }, 1002);
+    expect(parts.map((p) => p.state)).toEqual(['done', 'running', 'pending']);
+    expect(parts.map((p) => p.percent)).toEqual([98, 1, 1]);
+  });
+
+  test('a total with every count at 0 gives no parts', () => {
+    expect(stateBarParts(ZERO_COUNTS, 5)).toEqual([]);
   });
 });
 

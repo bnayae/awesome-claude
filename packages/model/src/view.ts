@@ -1,7 +1,7 @@
 import type { Agent } from './agent.js';
 import type { HerdState } from './herd.js';
 import { DEFAULT_STATE_SETTINGS, deriveState, type AgentState, type StateSettings } from './state.js';
-import { formatSince } from './design-tokens.js';
+import { formatSince, ROW_WORDS } from './design-tokens.js';
 
 export type Grouping = 'repo' | 'flat';
 export type Order = 'needs' | 'near' | 'started' | 'active';
@@ -139,7 +139,7 @@ export function nowText(agent: Agent, state: AgentState, nowMs: number): string 
   switch (state) {
     case 'needs-you':
       // Whole minutes: no head line shows seconds (owner, 2026-12-16).
-      return `Waiting ${formatSince(nowMs - (agent.waitingSince ?? agent.lastStepAt))} · ${agent.question ?? 'Claude is waiting for you'}`;
+      return `Waiting ${formatSince(nowMs - (agent.waitingSince ?? agent.lastStepAt))} · ${agent.question ?? ROW_WORDS.waiting}`;
     case 'quiet': {
       const quiet = formatSince(nowMs - agent.lastStepAt);
       return agent.currentStep === undefined ? quiet : `${agent.currentStep} · ${quiet}`;

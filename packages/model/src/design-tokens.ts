@@ -1,6 +1,7 @@
 // One design system for every Herd surface: the page, the sidebar, the band and the pane (spec section 10).
 // No surface keeps its own copy of a state colour, a state label, a chart size, a glyph or a time format.
 // This file has no runtime imports: `scripts/gen-page-tokens.mjs` loads it with Node's type stripping.
+import type { Agent } from './agent.js';
 import type { AgentState } from './state.js';
 import type { TaskState } from './task-list.js';
 import type { PictureAgent } from './task-picture.js';
@@ -215,8 +216,35 @@ export const AGENT_KIND_BADGE = { main: 'main', agent: 'agent', shell: 'shell' }
 /** The word after an agent whose link to its task is a guess, not a tag. */
 export const GUESSED_WORD = 'guessed';
 
+/** `1 commit`, `3 commits`: the count, then the word, with an `s` unless the count is 1. */
+export function plural(n: number, word: string): string {
+  return `${String(n)} ${word}${n === 1 ? '' : 's'}`;
+}
+
+/** Words of an agent row that the sidebar and the pane both show. */
+export const ROW_WORDS = {
+  needsYou: 'needs you',
+  waiting: 'Claude is waiting for you',
+  monitor: 'Monitor ↗',
+  taskPage: 'Task page on claude.ai ↗',
+  nothing: 'Nothing reported yet.',
+} as const;
+
+/** The glyph before each chip of the expanded card. */
+export const CHIP_GLYPH = { worktree: '⎇', branch: '⑂', errors: '⚠', tokens: '◔' } as const;
+
 /** The word after a done count (`4/7 done`) in the page's group count, its done fold line and the sidebar's milestone header. */
 export const DONE_WORD = 'done';
+
+/** `40% done`: the end of the line under the head line. */
+export function pctDoneText(pct: number): string {
+  return `${String(pct)}% ${DONE_WORD}`;
+}
+
+/** `name · repo: question`: a needs-you strip row. Without a question: `ROW_WORDS.waiting`. */
+export function needsYouLine(a: Pick<Agent, 'name' | 'question'> & { readonly repo: Pick<Agent['repo'], 'name'> }): string {
+  return `${a.name} · ${a.repo.name}: ${a.question ?? ROW_WORDS.waiting}`;
+}
 
 /** The words after the count on the page's line over a task's finished agents: `+ 1 finished agent`, `+ 3 finished agents`. */
 export const FINISHED_AGENTS_WORDS = { one: 'finished agent', many: 'finished agents' } as const;
