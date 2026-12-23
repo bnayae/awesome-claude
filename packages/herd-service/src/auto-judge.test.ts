@@ -95,6 +95,11 @@ describe('AUTO_SYSTEM_PROMPT', () => {
   test.each(['MATCH', 'WAITING', 'DONE', 'delete', 'migration', 'push', 'merge', 'deploy', 'release', 'send', 'payment', 'credentials', 'permissions'])('names %s', (word) => {
     expect(AUTO_SYSTEM_PROMPT).toContain(word);
   });
+
+  test('has the MATCH output format, not the turn-end one', () => {
+    expect(AUTO_SYSTEM_PROMPT).not.toContain('line 1 is WAITING or DONE');
+    expect(AUTO_SYSTEM_PROMPT).toContain('line 1 is MATCH <id>, WAITING or DONE');
+  });
 });
 
 describe('claudeAutoJudge', () => {

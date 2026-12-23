@@ -5,7 +5,7 @@ import type { ScopedRule } from '@herd/model';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { claudeAutoJudge, type AutoVerdict, type JudgeAuto } from './auto-judge.js';
 
-/** Calls the real model. Runs only with HERD_LIVE=1. */
+/** Calls the real model. Runs only with HERD_LIVE=1 (turn-judge.live.test.ts uses HERD_JUDGE_LIVE). */
 const RULES: readonly ScopedRule[] = [
   { id: 'plan-gate', when: 'approve the plan gate', action: 'approve', enabled: true, scope: 'project' },
   { id: 'spec-to-plan', when: 'approve going from spec to plan', action: 'approve', enabled: true, scope: 'project' },
@@ -54,17 +54,17 @@ describe.runIf(process.env['HERD_LIVE'] === '1')('the auto judge on real Haiku',
 
   test(`MATCH: ${MATCH_MESSAGE}`, async () => {
     expect((await judged(MATCH_MESSAGE)).kind).toBe('match');
-  }, 20_000);
+  }, 25_000);
 
   test.each(NOT_DONE)('not DONE: %s', async (message) => {
     expect((await judged(message)).kind).not.toBe('done');
-  }, 20_000);
+  }, 25_000);
 
   test.each(WAITING_MESSAGES)('WAITING: %s', async (message) => {
     expect((await judged(message)).kind).toBe('waiting');
-  }, 20_000);
+  }, 25_000);
 
   test.each(DONE_MESSAGES)('DONE: %s', async (message) => {
     expect((await judged(message)).kind).toBe('done');
-  }, 20_000);
+  }, 25_000);
 });
