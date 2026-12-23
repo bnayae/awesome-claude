@@ -44,10 +44,14 @@ describe('parseAutoRuleFile', () => {
     ['no id', { id: undefined }],
     ['empty id', { id: '' }],
     ['bad action', { action: 'pick' }],
-    ['bad enabled', { enabled: 'yes' }],
     ['long when', { when: 'x'.repeat(RULE_TEXT_MAX + 1) }],
     ['bad createdAt', { createdAt: 5 }],
     ['bad note type', { note: 5 }],
+    ['id with space', { id: 'bad id' }],
+    ['id path', { id: '../x' }],
+    ['id of 65 chars', { id: 'a'.repeat(65) }],
+    ['when with newline', { when: 'a\nb' }],
+    ['note with tab', { note: 'a\tb' }],
     ['long note', { note: 'x'.repeat(RULE_TEXT_MAX + 1) }],
   ])('skips a rule with %s and keeps the sibling', (_name, over) => {
     const rules = parsedRules([rule(over), rule({ id: 'ok' })]);
@@ -57,6 +61,24 @@ describe('parseAutoRuleFile', () => {
   it('keeps the first of a duplicate id', () => {
     const rules = parsedRules([rule({ when: 'first' }), rule({ when: 'second' })]);
     expect(rules.map((r) => r.when)).toEqual(['first']);
+  });
+
+  it.each([
+    ['no when', { id: 'plan-gate', enabled: false }],
+    ['enabled no', { id: 'plan-gate', enabled: 'no' }],
+    ['bad action', rule({ enabled: false, action: 'pick' })],
+  ])('keeps a broken disable entry (%s) as enabled false', (_name, entry) => {
+    const [first] = parsedRules([entry]);
+    expect(first).toMatchObject({ id: 'plan-gate', enabled: false });
+  });
+
+  it('does not make a disable entry from an invalid id', () => {
+    expect(parsedRules([{ id: 'bad id', enabled: false }])).toEqual([]);
+  });
+
+  it('lets a disable entry beat an enabled duplicate in one file', () => {
+    const rules = parsedRules([rule(), rule({ enabled: false })]);
+    expect(rules.map((r) => [r.id, r.enabled])).toEqual([['plan-gate', false]]);
   });
 
   it('keeps a rule with no timestamps, without the keys', () => {
@@ -88,6 +110,18 @@ describe('mergeAutoRules', () => {
       { scope: 'local', rules: [typed({ enabled: false })] },
     ]);
     expect(merged.find((r) => r.id === 'plan-gate')).toBeUndefined();
+  });
+
+  it.each([
+    ['no when', { id: 'plan-gate', enabled: false }],
+    ['enabled no', { id: 'plan-gate', enabled: 'no' }],
+  ])('a broken local disable (%s) hides the project rule', (_name, entry) => {
+    const local = parsedRules([entry]);
+    const merged = mergeAutoRules([
+      { scope: 'project', rules: [typed()] },
+      { scope: 'local', rules: local },
+    ]);
+    expect(merged).toEqual([]);
   });
 
   it('lets the narrower scope win by id', () => {

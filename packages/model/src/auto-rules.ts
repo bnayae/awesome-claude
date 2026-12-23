@@ -28,9 +28,36 @@ export interface ScopedRule extends AutoRule {
   readonly scope: AutoScope;
 }
 
+const ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+
+function hasControlChar(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function validText(text: string): boolean {
+  return text.length <= RULE_TEXT_MAX && !hasControlChar(text);
+}
+
+/**
+ * A record with a valid id whose `enabled` is not exactly `true` is a disable entry, even when
+ * its other fields are broken. It is kept as `enabled: false` (empty `when`) so a merge can
+ * hide that id from broader scopes. A broken disable never fails open.
+ */
 function parseRule(value: unknown): AutoRule | undefined {
   if (!isRecord(value)) return undefined;
   const id = str(value, 'id');
+  if (id === undefined || !ID_PATTERN.test(id)) return undefined;
+  const full = parseFullRule(value, id);
+  if (full !== undefined) return full;
+  if (value['enabled'] === true) return undefined;
+  return { id, when: '', action: 'approve', enabled: false };
+}
+
+function parseFullRule(value: Readonly<Record<string, unknown>>, id: string): AutoRule | undefined {
   const when = str(value, 'when');
   const enabled = bool(value, 'enabled');
   const createdAt = str(value, 'createdAt');
@@ -38,10 +65,10 @@ function parseRule(value: unknown): AutoRule | undefined {
   const note = str(value, 'note');
   if (value['createdAt'] !== undefined && createdAt === undefined) return undefined;
   if (value['updatedAt'] !== undefined && updatedAt === undefined) return undefined;
-  if (id === undefined || id === '' || when === undefined || enabled === undefined) return undefined;
+  if (when === undefined || enabled === undefined) return undefined;
   if (value['action'] !== 'approve') return undefined;
-  if (when.length > RULE_TEXT_MAX) return undefined;
-  if (value['note'] !== undefined && (note === undefined || note.length > RULE_TEXT_MAX)) return undefined;
+  if (!validText(when)) return undefined;
+  if (value['note'] !== undefined && (note === undefined || !validText(note))) return undefined;
   return {
     id,
     when,
@@ -59,16 +86,16 @@ export function parseAutoRuleFile(json: unknown): AutoRuleFile | Error {
   if (json['version'] !== 1) return new Error('rule file version must be 1');
   const raw = json['rules'];
   if (!Array.isArray(raw)) return new Error('rule file has no rules array');
-  const seen = new Set<string>();
-  const rules: AutoRule[] = [];
+  const byId = new Map<string, AutoRule>();
   const items: readonly unknown[] = raw;
   for (const item of items) {
     const rule = parseRule(item);
-    if (rule === undefined || seen.has(rule.id)) continue;
-    seen.add(rule.id);
-    rules.push(rule);
+    if (rule === undefined) continue;
+    const first = byId.get(rule.id);
+    // The first duplicate wins, except a disable entry beats an enabled one.
+    if (first === undefined || (first.enabled && !rule.enabled)) byId.set(rule.id, rule);
   }
-  return { version: 1, rules };
+  return { version: 1, rules: [...byId.values()] };
 }
 
 /** Narrower scope wins by id: local over project over user. Disabled rules drop out. */
