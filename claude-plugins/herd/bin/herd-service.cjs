@@ -7182,7 +7182,8 @@ function parseVerdict(output) {
   if (first === "DONE") return null;
   return new Error("no verdict in the helper output");
 }
-function claudeTurnJudge(claude, cwd, timeoutMs) {
+var JUDGE_TIMEOUT_MS = 3e4;
+function claudeTurnJudge(claude, cwd, timeoutMs = JUDGE_TIMEOUT_MS) {
   const helper = claudeHelper(claude, cwd, JUDGE_SYSTEM_PROMPT, timeoutMs);
   return async (lastMessage, signal) => {
     const output = await helper(lastMessage, signal);

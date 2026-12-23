@@ -4,7 +4,11 @@ import path from 'node:path';
 import { isRecord } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { claudeHelper } from './summarizer.js';
-import { claudeTurnJudge, JUDGE_SYSTEM_PROMPT, parseVerdict } from './turn-judge.js';
+import { claudeTurnJudge, JUDGE_SYSTEM_PROMPT, JUDGE_TIMEOUT_MS, parseVerdict } from './turn-judge.js';
+
+test('the judge may take 30 seconds', () => {
+  expect(JUDGE_TIMEOUT_MS).toBe(30_000);
+});
 
 let dir: string;
 beforeEach(() => {

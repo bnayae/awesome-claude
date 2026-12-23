@@ -25,8 +25,11 @@ export function parseVerdict(output: string): string | null | Error {
   return new Error('no verdict in the helper output');
 }
 
+/** How long one judge call may take. Longer than the summary's limit: a slow verdict still raises the hand, and a late one is dropped by its stamp. */
+export const JUDGE_TIMEOUT_MS = 30_000;
+
 /** Judges the end of a turn with a headless Haiku call, run in `cwd`. The message goes to stdin only. */
-export function claudeTurnJudge(claude: string, cwd: string, timeoutMs?: number): JudgeTurnEnd {
+export function claudeTurnJudge(claude: string, cwd: string, timeoutMs: number = JUDGE_TIMEOUT_MS): JudgeTurnEnd {
   const helper = claudeHelper(claude, cwd, JUDGE_SYSTEM_PROMPT, timeoutMs);
   return async (lastMessage, signal) => {
     const output = await helper(lastMessage, signal);

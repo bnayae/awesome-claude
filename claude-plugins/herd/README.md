@@ -102,7 +102,7 @@ Each hook sends its event to the Herd service on `127.0.0.1` and exits at once. 
 | `TaskCreated`, `TaskCompleted` | Task progress |
 | `PostToolUse` (`TaskCreate`, `TaskUpdate`, `TodoWrite` only) | Task list and states |
 
-A turn that ends with a question shows as **Needs you**, with the question, on every Herd view. It counts when Claude cannot go on without you: it asks you to approve or review something, to choose, to answer a question it needs, or to do something only you can do. An optional offer at the end of finished work ("Want me to also add tests?") does not count. Answer in the chat. Herd has no answer button for it. The question shows a few seconds after the turn ends. If the check takes too long or fails, the session shows as idle, as before.
+A turn that ends with a question shows as **Needs you**, with the question, on every Herd view. It counts when Claude cannot go on without you: it asks you to approve or review something, to choose, to answer a question it needs, or to do something only you can do. An optional offer at the end of finished work ("Want me to also add tests?") does not count. Answer in the chat. Herd has no answer button for it. The question shows a few seconds after the turn ends. If the check takes more than 30 seconds or fails, the session shows as idle, as before.
 
 The question dialog and plan approval show their own question text. Herd offers no Allow and Deny for these two: the session's own dialog handles them.
 

@@ -135,7 +135,9 @@ closed. A one-shot `claude -p` session closes right after its `Stop`, so it cost
 answer its question anyway. The hand shows 1 second later for this (the designer's call).
 
 **4. The judge.** A second helper next to `claudeSummarizer`, with the same `claude -p --model haiku` flags,
-folder, timeout (10 s) and abort signal. The two share the spawn code. Input: the message tail on stdin.
+folder and abort signal, and its own timeout of 30 s (the summary keeps 10 s). The owner raised it from 10 s on
+2026-12-23: in a real session under machine load, 1 of 3 turn ends took more than 10 s. The two share the spawn
+code. Input: the message tail on stdin.
 
 - Type: `(lastMessage, signal?) => Promise<string | null | Error>`. A string is the question, `null` means
   the turn is complete, an Error means no verdict. It never throws.
@@ -169,7 +171,7 @@ it, here called `turnQuestion` (`{ text, endedAt, counted }`), in memory only.
 
 **6. What the owner sees.** At `Stop` the row turns idle, as today. When the verdict is "waiting", the row turns
 Needs you with the question. The delay is the time of one `claude -p` Haiku call: measured at 2 to 4 seconds on
-real Haiku, and at most the 10 s timeout. Under heavy machine load a call can go over the timeout: then no
+real Haiku, and at most the 30 s timeout. Under heavy machine load a call can go over the timeout: then no
 verdict comes and the session stays idle. "Waiting 3m" counts from the `Stop`. The session page shows
 the read-only card. The row's **Open chat** button is the way to answer.
 
