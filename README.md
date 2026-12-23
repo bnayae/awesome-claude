@@ -12,6 +12,9 @@ Herd is not made by Anthropic. It works beside the official Claude Code extensio
 
 Herd ships as two packages, the VS Code extension and the Claude plugin. Each works alone. Together they give the best experience.
 
+<img width="335" height="822" alt="image" src="https://github.com/user-attachments/assets/98617908-71a3-43dc-a188-8edceeeeed17" />
+
+
 ## Install
 
 **→ [Install guide](docs/install.md)**: what you need, both parts, sharing with your team, updating, and troubleshooting.
