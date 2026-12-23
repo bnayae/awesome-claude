@@ -1144,6 +1144,15 @@ describe('chat question', () => {
       expect(s.turnEnded['s1']).toBeUndefined();
       expect(s.today.shipped).toBe(2);
     });
+    test('a deferred turn that keeps waiting drops its unpaired Agent calls', () => {
+      const call: HookEvent = { event: 'PreToolUse', ...b, toolName: 'Agent', toolUseId: 'c1', toolInput: { description: 'Review', subagent_type: 'Explore' } };
+      const withCall = run([{ event: 'SessionStart', ...b }, { event: 'SubagentStart', ...sub }, call, { event: 'Stop', ...b }]);
+      const asked = applyTurnQuestion(withCall, 's1', 'Which option?', T0 + 3000);
+      expect(asked.agents['s1']?.agentCalls).toHaveLength(1);
+      const s = ev({ event: 'SubagentStop', ...sub }, asked, LATER);
+      expect(s.agents['s1']?.agentCalls).toBeUndefined();
+      expect(s.agents['s1']).toMatchObject({ question: 'Which option?', turnQuestion: { text: 'Which option?', endedAt: LATER, counted: true } });
+    });
     test("when the last subagent stops, the chat question shows again over a subagent's permission prompt", () => {
       const asked = ev({ event: 'PermissionRequest', ...sub, toolName: 'Bash', toolInput: { command: 'ls' } }, waitingDeferred, LATER);
       const s = ev({ event: 'SubagentStop', ...sub }, asked, LATER + 1000);

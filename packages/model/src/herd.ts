@@ -164,7 +164,9 @@ function end(state: HerdState, agent: Agent, now: number, failReason?: string): 
 function finishDeferred(state: HerdState, agent: Agent, now: number): HerdState {
   const marker = agent.turnQuestion;
   if (marker === undefined) return end(state, agent, now);
-  const waiting = settleQuestion({ ...agent, turnQuestion: { text: marker.text, endedAt: now, counted: true } }, now);
+  // As in `end()`: an `Agent` call no subagent took by now can never pair, so a later turn must not inherit it.
+  const { agentCalls: _calls, ...rest } = agent;
+  const waiting = settleQuestion({ ...rest, turnQuestion: { text: marker.text, endedAt: now, counted: true } }, now);
   return { ...put(state, waiting), turnEnded: withoutKey(state.turnEnded, agent.id), today: countEnd(state.today, now - (agent.turnStartedAt ?? agent.startedAt), true) };
 }
 
