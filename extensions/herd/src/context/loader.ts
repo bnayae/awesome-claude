@@ -174,6 +174,7 @@ export async function load(deps: LoadDeps): Promise<LoadResult> {
     ownMcp: listOwnMcp(deps.user, deps.repo),
     disabledMcp: disabledMcp(deps.user, deps.repo),
     favorites: deps.favorites,
+    web: { marketplaces: new Map(), manifests: new Map() },
   };
   const result = (): LoadResult => ({ units: applyCliEnabled(buildUnits({ ...base, details }, MERGE), installed), notes: [...notes], refreshedAt: avail.at });
   const first = result();

@@ -28,6 +28,7 @@ const sources: Sources = {
   ownMcp: [{ name: 'github', scope: 'project', disabled: false }],
   disabledMcp: [],
   favorites: [],
+  web: { marketplaces: new Map(), manifests: new Map() },
 };
 
 function input(over: Partial<DataInput> = {}): DataInput {
