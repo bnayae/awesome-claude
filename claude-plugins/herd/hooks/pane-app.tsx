@@ -35,6 +35,9 @@ export interface AppPane {
  */
 const GLYPH_IN_SVG: boolean = false
 
+/** The state bar's height in cells: the engine's thin level bar on a graphical surface (the sidebar's is 8 px). */
+const BAR_HEIGHT = 0.3
+
 /**
  * One agent row: the head line (icon, avatar, name to press, what it does now, the needs-you pill, the mini chart,
  * elapsed), then the summary, then for a session with tasks `repo · place · N% done` and the state bar with
@@ -82,9 +85,9 @@ export function appRibbon(p: AppPane, r: ModRibbon): RenderElement {
         <Box flexDirection="column">
           <Text dimColor wrap="truncate-end">{[a.repo.name, ...place, pctDoneText(summary.pct)].join(BAND_WORDS.join)}</Text>
           <Box flexDirection="row" gap={1} alignItems="center">
-            <Box flexDirection="row" flexGrow={1} height={1}>
+            <Box flexDirection="row" flexGrow={1} height={BAR_HEIGHT}>
               {stateBarParts(summary.counts, summary.total).map((part) => (
-                <Box key={`bar:${a.id}:${part.state}`} width={`${String(part.percent)}%`} height={1} backgroundColor={palette[TASK_STATE_TONE[part.state]]} />
+                <Box key={`bar:${a.id}:${part.state}`} width={`${String(part.percent)}%`} height={BAR_HEIGHT} backgroundColor={palette[TASK_STATE_TONE[part.state]]} />
               ))}
             </Box>
             <Text tabular>{`${String(summary.done)}/${String(summary.total)}`}</Text>

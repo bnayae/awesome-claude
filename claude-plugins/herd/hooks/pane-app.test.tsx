@@ -91,8 +91,10 @@ for (const surface of ['desktop', 'vscode'] as const) {
     on('state.get', stateFrom({ connection: { status: 'ok' }, snapshot: snapshot([agent('Work', twoTasks)]) }))
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ type: 'Text', text: 'api · main · 50% done' })).toBeTruthy()
-    const parts = (await ui.findAll({ type: 'Box' })).filter((b) => b.props.width === '50%').map((b) => b.props.backgroundColor)
-    expect(parts).toEqual([PALETTE.dark[TASK_STATE_TONE.done], PALETTE.dark[TASK_STATE_TONE.running]])
+    const parts = (await ui.findAll({ type: 'Box' })).filter((b) => b.props.width === '50%')
+    expect(parts.map((b) => b.props.backgroundColor)).toEqual([PALETTE.dark[TASK_STATE_TONE.done], PALETTE.dark[TASK_STATE_TONE.running]])
+    // A thin level bar, as the engine draws one on a graphical surface.
+    expect(parts.map((b) => b.props.height)).toEqual([0.3, 0.3])
     expect(await ui.find({ type: 'Text', text: '1/2' })).toBeTruthy()
     await ui.unmount()
   })
