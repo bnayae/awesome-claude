@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { disabledMcp, listOwnAgents, listOwnMcp, listOwnSkills, readScopeSettings, settingsPath, userPlaces, type UserPlaces } from './local.js';
+import { disabledMcp, listOwnAgents, listOwnMcp, listOwnSkills, readMarketplaceWeb, readPluginManifestWeb, readScopeSettings, settingsPath, userPlaces, type UserPlaces } from './local.js';
 
 let root = '';
 let home = '';
@@ -259,5 +259,26 @@ describe('CLAUDE_CONFIG_DIR set to another folder', () => {
     put(join(dir, 'agents/moved.md'), 'text');
     expect(listOwnSkills(home, null).map((i) => i.name)).toEqual(['pr']);
     expect(listOwnAgents(home, null).map((i) => i.name)).toEqual(['helper']);
+  });
+});
+
+describe('web link readers', () => {
+  it('readMarketplaceWeb reads <installLocation>/.claude-plugin/marketplace.json', () => {
+    const at = join(root, 'mk');
+    put(join(at, '.claude-plugin', 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'herd', source: './claude-plugins/herd' }] }));
+    const row = { name: 'awesome-claude', source: 'github', repo: 'bnayae/awesome-claude', installLocation: at };
+    expect(readMarketplaceWeb(row).plugins.get('herd')).toBe('https://github.com/bnayae/awesome-claude/tree/HEAD/claude-plugins/herd');
+  });
+  it('readMarketplaceWeb gives only the page with no location, no file or a broken file', () => {
+    const page = { page: 'https://github.com/o/r', plugins: new Map() };
+    expect(readMarketplaceWeb({ name: 'm', source: 'github', repo: 'o/r' })).toEqual(page);
+    expect(readMarketplaceWeb({ name: 'm', source: 'github', repo: 'o/r', installLocation: join(root, 'none') })).toEqual(page);
+    put(join(root, 'bad', '.claude-plugin', 'marketplace.json'), '{ not json');
+    expect(readMarketplaceWeb({ name: 'm', source: 'github', repo: 'o/r', installLocation: join(root, 'bad') })).toEqual(page);
+  });
+  it('readPluginManifestWeb reads <installPath>/.claude-plugin/plugin.json', () => {
+    put(join(root, 'p', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'p', repository: 'https://github.com/vercel/vercel-plugin' }));
+    expect(readPluginManifestWeb(join(root, 'p'))).toBe('https://github.com/vercel/vercel-plugin');
+    expect(readPluginManifestWeb(join(root, 'none'))).toBeUndefined();
   });
 });
