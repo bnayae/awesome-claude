@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { LAST_MESSAGE_MAX, type ScopedRule } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { AUTO_JUDGE_TIMEOUT_MS, AUTO_SYSTEM_PROMPT, autoInput, claudeAutoJudge, parseAutoVerdict } from './auto-judge.js';
+import { AUTO_JUDGE_TIMEOUT_MS, AUTO_SYSTEM_PROMPT, autoInput, claudeAutoJudge, parseAutoVerdict, riskyText } from './auto-judge.js';
 
 const rule = (id: string, when: string): ScopedRule => ({ id, when, action: 'approve', enabled: true, scope: 'project' });
 const RULES = [rule('plan-gate', 'approve the plan gate'), rule('spec-to-plan', 'approve going from spec to plan')];
@@ -159,5 +159,32 @@ process.stdin.on('end', () => {
     expect(result instanceof Error ? result.message : '').toBe('helper stopped');
     await new Promise((done) => setTimeout(done, 100));
     expect(() => process.kill(pid, 0)).toThrow();
+  });
+});
+
+describe('a MATCH fails closed', () => {
+  const matching = (): string => printing('MATCH plan-gate\nApprove the plan?');
+  test('a message of 4000 characters may be cut: WAITING; 3999 matches', async () => {
+    expect(await claudeAutoJudge(matching(), dir)('x'.repeat(LAST_MESSAGE_MAX), RULES)).toEqual({ kind: 'waiting', question: 'Approve the plan?' });
+    expect(await claudeAutoJudge(matching(), dir)('x'.repeat(LAST_MESSAGE_MAX - 1), RULES)).toEqual({ kind: 'match', ruleId: 'plan-gate', question: 'Approve the plan?' });
+  });
+  test('a risky word in the last paragraph gives WAITING', async () => {
+    expect(await claudeAutoJudge(matching(), dir)('Plan ready.\n\nApprove and I will push the branch.', RULES)).toEqual({ kind: 'waiting', question: 'Approve the plan?' });
+  });
+  test('a risky word in the question gives WAITING', async () => {
+    const risky = printing('MATCH plan-gate\nApprove the deploy?');
+    expect(await claudeAutoJudge(risky, dir)('Approve it.', RULES)).toEqual({ kind: 'waiting', question: 'Approve the deploy?' });
+  });
+  test('a risky word only in an earlier paragraph still matches', async () => {
+    expect(await claudeAutoJudge(matching(), dir)('I did not push anything.\n\nApprove the plan and I will start.', RULES)).toEqual({ kind: 'match', ruleId: 'plan-gate', question: 'Approve the plan?' });
+  });
+});
+
+describe('riskyText', () => {
+  test.each(['Delete', 'MIGRATION', 'payment', 'rm -rf /', 'force push'])('%s is risky', (text) => {
+    expect(riskyText(text)).toBe(true);
+  });
+  test.each(['plan', 'display', 'approve'])('%s is not risky', (text) => {
+    expect(riskyText(text)).toBe(false);
   });
 });

@@ -64,11 +64,32 @@ export function parseAutoVerdict(output: string, ruleIds: ReadonlySet<string>): 
   return new Error('no verdict in the helper output');
 }
 
-/** Judges a turn end against the owner's rules with a headless Haiku call, run in `cwd`. The input goes to stdin only. */
+const RISKY = /\b(?:delete|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force)|\brm\s+-rf/i;
+
+/** True when `text` holds a risky-action word at a word start. English only; the prompt covers other languages. */
+export function riskyText(text: string): boolean {
+  return RISKY.test(text);
+}
+
+/** The text after the last blank line of the message tail (all of the tail if there is none). */
+function lastParagraph(lastMessage: string): string {
+  const tail = lastMessage.slice(-LAST_MESSAGE_MAX);
+  return tail.split(/\n[^\S\n]*\n/).at(-1) ?? tail;
+}
+
+/**
+ * Judges a turn end against the owner's rules with a headless Haiku call, run in `cwd`. The input goes to stdin only.
+ * A MATCH fails closed to WAITING when the message may be cut (it has the hook's maximum length) or when the question
+ * or the last paragraph holds a risky word.
+ */
 export function claudeAutoJudge(claude: string, cwd: string, timeoutMs: number = AUTO_JUDGE_TIMEOUT_MS): JudgeAuto {
   const helper = claudeHelper(claude, cwd, AUTO_SYSTEM_PROMPT, timeoutMs);
   return async (lastMessage, rules, signal) => {
     const output = await helper(autoInput(lastMessage, rules), signal);
-    return output instanceof Error ? output : parseAutoVerdict(output, new Set(rules.map((r) => r.id)));
+    if (output instanceof Error) return output;
+    const verdict = parseAutoVerdict(output, new Set(rules.map((r) => r.id)));
+    if (verdict instanceof Error || verdict.kind !== 'match') return verdict;
+    const unsafe = lastMessage.length >= LAST_MESSAGE_MAX || riskyText(verdict.question) || riskyText(lastParagraph(lastMessage));
+    return unsafe ? { kind: 'waiting', question: verdict.question } : verdict;
   };
 }
