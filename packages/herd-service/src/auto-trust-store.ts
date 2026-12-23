@@ -21,8 +21,8 @@ export function hashFile(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-function loadFiles(home: string): { files: Record<string, string>; writable: boolean } {
-  const { data, writable } = loadVersioned(home, SPEC, () => undefined);
+function loadFiles(home: string, log: (line: string) => void): { files: Record<string, string>; writable: boolean } {
+  const { data, writable } = loadVersioned(home, SPEC, log);
   const raw = data === null ? undefined : data['files'];
   const files: Record<string, string> = {};
   if (isRecord(raw)) {
@@ -33,9 +33,9 @@ function loadFiles(home: string): { files: Record<string, string>; writable: boo
   return { files, writable };
 }
 
-export function createTrustStore(home: string): TrustStore {
+export function createTrustStore(home: string, log: (line: string) => void): TrustStore {
   return {
-    isTrusted: (path, hash) => loadFiles(home).files[path] === hash,
+    isTrusted: (path, hash) => loadFiles(home, log).files[path] === hash,
     trust: (path, hash) => {
       let current: string;
       try {
@@ -44,7 +44,7 @@ export function createTrustStore(home: string): TrustStore {
         return false;
       }
       if (current !== hash) return false;
-      const { files, writable } = loadFiles(home);
+      const { files, writable } = loadFiles(home, log);
       if (!writable) return false;
       saveVersioned(home, SPEC, { files: { ...files, [path]: hash } });
       return true;

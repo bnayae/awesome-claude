@@ -21,7 +21,7 @@ const gitAt =
     if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return top;
     if (args[0] === 'rev-parse') return path.join(top, '.git');
     if (args[0] === 'branch') return 'main';
-    if (args[0] === 'ls-files') return tracked.includes(args[2] ?? '') && cwd === top ? (args[2] ?? '') : null;
+    if (args[0] === 'ls-files') return cwd !== top ? null : tracked.includes(args[2] ?? '') ? (args[2] ?? '') : '';
     return null;
   };
 const noGit: GitRun = () => null;
@@ -41,7 +41,7 @@ beforeEach(() => {
   userFile = path.join(dir, 'u', 'auto.json');
   lines = [];
   tracked = [];
-  trust = createTrustStore(path.join(dir, 'home'));
+  trust = createTrustStore(path.join(dir, 'home'), () => undefined);
 });
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
@@ -55,9 +55,12 @@ test('rulePaths', () => {
   });
 });
 
-test('outside git reads project and local from cwd', () => {
-  write(path.join(root, '.claude/herd-auto.local.json'), body(rule('a')));
-  expect(reader(noGit)(root).rules.map((r) => r.id)).toEqual(['a']);
+test('outside git reads project and local from cwd (local needs trust: git cannot say untracked)', () => {
+  const file = path.join(root, '.claude/herd-auto.local.json');
+  write(file, body(rule('a')));
+  const scan = reader(noGit)(root);
+  expect(scan.rules).toEqual([]);
+  expect(scan.untrusted.map((u) => u.path)).toEqual([file]);
 });
 
 test('inside git reads from the top level', () => {
@@ -146,6 +149,38 @@ test('local file needs trust only when git tracks it', () => {
   const scan = reader(git)(root);
   expect(scan.rules).toEqual([]);
   expect(scan.untrusted.map((u) => u.scope)).toEqual(['local']);
+});
+
+test('a failing ls-files means the local file needs trust', () => {
+  write(path.join(root, '.claude/herd-auto.local.json'), body(rule('l')));
+  const failing: GitRun = (args, cwd) => (args[0] === 'ls-files' ? null : gitAt(root)(args, cwd));
+  const scan = reader(failing)(root);
+  expect(scan.rules).toEqual([]);
+  expect(scan.untrusted).toHaveLength(1);
+});
+
+test('log lines never hold file text', () => {
+  const bad = path.join(root, '.claude/herd-auto.local.json');
+  write(bad, 'nope2', 1000);
+  const read = reader(noGit);
+  read(root);
+  write(bad, 'Xsecret-token', 2000);
+  read(root);
+  expect(lines).toHaveLength(2);
+  expect(lines.join('\n')).not.toMatch(/nope2|secret-token/);
+});
+
+test('a same-mtime edit of a different size is read again', () => {
+  write(userFile, body(rule('a')), 1000);
+  const read = reader(noGit);
+  read(root);
+  write(userFile, body(rule('a'), rule('b')), 1000);
+  expect(read(root).rules.map((r) => r.id)).toEqual(['a', 'b']);
+});
+
+test('a bad project file is never listed or in scope', () => {
+  write(path.join(root, '.claude/herd-auto.json'), '{nope');
+  expect(reader(noGit)(root)).toEqual({ rules: [], untrusted: [] });
 });
 
 test('the user file never needs trust', () => {

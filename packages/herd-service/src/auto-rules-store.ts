@@ -27,6 +27,7 @@ export function rulePaths(userFile: string, root: string): Readonly<Record<AutoS
 
 interface Cached {
   readonly mtimeMs: number;
+  readonly size: number;
   readonly hash: string;
   /** Empty for a bad file. */
   readonly rules: readonly AutoRule[];
@@ -35,10 +36,17 @@ interface Cached {
 function readRules(file: string): { hash: string; rules: readonly AutoRule[] } | Error {
   try {
     const bytes = readFileSync(file);
-    const parsed = parseAutoRuleFile(JSON.parse(bytes.toString('utf8')));
+    let json: unknown;
+    try {
+      json = JSON.parse(bytes.toString('utf8'));
+    } catch {
+      // A SyntaxError message can quote file text, so the log gets a fixed text.
+      return new Error('rule file is not valid JSON');
+    }
+    const parsed = parseAutoRuleFile(json);
     return parsed instanceof Error ? parsed : { hash: hashFile(bytes), rules: parsed.rules };
-  } catch (error) {
-    return error instanceof Error ? error : new Error('rule file could not be read');
+  } catch {
+    return new Error('rule file could not be read');
   }
 }
 
@@ -53,22 +61,23 @@ export function createRuleReader(options: {
 
   function load(file: string): Cached | undefined {
     let mtimeMs: number;
+    let size: number;
     try {
-      mtimeMs = statSync(file).mtimeMs;
+      ({ mtimeMs, size } = statSync(file));
     } catch {
       cache.delete(file);
       return undefined;
     }
     const hit = cache.get(file);
-    if (hit?.mtimeMs === mtimeMs) return hit;
+    if (hit?.mtimeMs === mtimeMs && hit.size === size) return hit;
     const read = readRules(file);
     if (read instanceof Error) {
       options.log(`automation rule file ${file} was skipped: ${read.message}`);
-      const bad: Cached = { mtimeMs, hash: '', rules: [] };
+      const bad: Cached = { mtimeMs, size, hash: '', rules: [] };
       cache.set(file, bad);
       return bad;
     }
-    const fresh: Cached = { mtimeMs, ...read };
+    const fresh: Cached = { mtimeMs, size, ...read };
     cache.set(file, fresh);
     return fresh;
   }
@@ -82,8 +91,8 @@ export function createRuleReader(options: {
       const file = paths[scope];
       const loaded = load(file);
       if (loaded === undefined) continue;
-      const needsTrust =
-        scope === 'project' || (scope === 'local' && options.gitRun(['ls-files', '--error-unmatch', file], root) !== null);
+      // Local skips trust only when git positively says the file is untracked (empty output).
+      const needsTrust = scope === 'project' || (scope === 'local' && options.gitRun(['ls-files', '--', file], root) !== '');
       if (!needsTrust || options.trust.isTrusted(file, loaded.hash)) {
         files.push({ scope, rules: loaded.rules });
         continue;
