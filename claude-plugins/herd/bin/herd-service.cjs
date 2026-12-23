@@ -5050,6 +5050,7 @@ function parsePluginList(json) {
     const id = str(row, "id");
     if (id === void 0) continue;
     const projectPath = str(row, "projectPath");
+    const installPath = str(row, "installPath");
     const servers = row["mcpServers"];
     out.push({
       id,
@@ -5059,6 +5060,7 @@ function parsePluginList(json) {
       installedAt: str(row, "installedAt") ?? "",
       lastUpdated: str(row, "lastUpdated") ?? "",
       ...projectPath === void 0 ? {} : { projectPath },
+      ...installPath === void 0 ? {} : { installPath },
       mcpServers: isRecord(servers) ? Object.keys(servers) : []
     });
   }
