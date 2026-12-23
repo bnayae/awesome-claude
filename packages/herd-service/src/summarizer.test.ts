@@ -51,6 +51,7 @@ describe('claudeSummarizer', () => {
     const summarize = claudeSummarizer(fake(`require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`), dir, 1_000);
     const result = await summarize('hello');
     expect(result).toBeInstanceOf(Error);
+    expect(result instanceof Error ? result.message : '').toBe('helper timed out after 1000 ms');
     const pid = Number(readFileSync(pidFile, 'utf8'));
     await new Promise((done) => setTimeout(done, 100));
     expect(() => process.kill(pid, 0)).toThrow();
@@ -67,7 +68,9 @@ describe('claudeSummarizer', () => {
     }
     const pid = Number(readFileSync(pidFile, 'utf8'));
     stop.abort();
-    expect(await pending).toBeInstanceOf(Error);
+    const result = await pending;
+    expect(result).toBeInstanceOf(Error);
+    expect(result instanceof Error ? result.message : '').toBe('helper stopped');
     await new Promise((done) => setTimeout(done, 100));
     expect(() => process.kill(pid, 0)).toThrow();
   });

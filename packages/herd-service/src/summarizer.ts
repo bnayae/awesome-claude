@@ -18,7 +18,7 @@ export function claudeHelper(claude: string, cwd: string, systemPrompt: string, 
   return (input, signal) =>
     new Promise<string | Error>((resolve) => {
       if (signal?.aborted === true) {
-        resolve(new Error('summary stopped'));
+        resolve(new Error('helper stopped'));
         return;
       }
       let out = '';
@@ -33,13 +33,13 @@ export function claudeHelper(claude: string, cwd: string, systemPrompt: string, 
       };
       const onAbort = (): void => {
         child.kill('SIGKILL');
-        finish(new Error('summary stopped'));
+        finish(new Error('helper stopped'));
       };
       const child = spawn(claude, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
       signal?.addEventListener('abort', onAbort, { once: true });
       const timer = setTimeout(() => {
         child.kill('SIGKILL');
-        finish(new Error(`summary timed out after ${String(timeoutMs)} ms`));
+        finish(new Error(`helper timed out after ${String(timeoutMs)} ms`));
       }, timeoutMs);
       child.stdout.setEncoding('utf8');
       child.stderr.setEncoding('utf8');

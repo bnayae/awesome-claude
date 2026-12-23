@@ -1,6 +1,7 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { isRecord } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { claudeHelper } from './summarizer.js';
 import { claudeTurnJudge, JUDGE_SYSTEM_PROMPT, parseVerdict } from './turn-judge.js';
@@ -58,11 +59,12 @@ describe('claudeHelper', () => {
     const result = await claudeHelper(fake(echo), dir, JUDGE_SYSTEM_PROMPT)(input);
     if (result instanceof Error) throw result;
     const seen: unknown = JSON.parse(result);
-    expect(seen).toEqual({
+    expect(seen).toMatchObject({
       args: ['-p', '--model', 'haiku', '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config', '--tools', '', '--system-prompt', JUDGE_SYSTEM_PROMPT],
       stdin: input,
-      cwd: expect.stringContaining(path.basename(dir)) as string,
     });
+    if (!isRecord(seen)) throw new Error('the helper output is not an object');
+    expect(String(seen['cwd'])).toContain(path.basename(dir));
   });
 });
 
@@ -96,7 +98,9 @@ process.stdin.on('end', () => {
   test('a timeout gives an Error and kills the process', async () => {
     const pidFile = path.join(dir, 'pid');
     const judge = claudeTurnJudge(fake(`require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`), dir, 1_000);
-    expect(await judge('hello')).toBeInstanceOf(Error);
+    const result = await judge('hello');
+    expect(result).toBeInstanceOf(Error);
+    expect(result instanceof Error ? result.message : '').toBe('helper timed out after 1000 ms');
     const pid = Number(readFileSync(pidFile, 'utf8'));
     await new Promise((done) => setTimeout(done, 100));
     expect(() => process.kill(pid, 0)).toThrow();
@@ -113,7 +117,9 @@ process.stdin.on('end', () => {
     }
     const pid = Number(readFileSync(pidFile, 'utf8'));
     stop.abort();
-    expect(await pending).toBeInstanceOf(Error);
+    const result = await pending;
+    expect(result).toBeInstanceOf(Error);
+    expect(result instanceof Error ? result.message : '').toBe('helper stopped');
     await new Promise((done) => setTimeout(done, 100));
     expect(() => process.kill(pid, 0)).toThrow();
   });
