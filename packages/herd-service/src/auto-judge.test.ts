@@ -164,12 +164,22 @@ process.stdin.on('end', () => {
 
 describe('a MATCH fails closed', () => {
   const matching = (): string => printing('MATCH plan-gate\nApprove the plan?');
-  test('a message of 4000 characters may be cut: WAITING; 3999 matches', async () => {
+  test('a message of 3999 or more characters may be cut: WAITING; 3998 matches', async () => {
     expect(await claudeAutoJudge(matching(), dir)('x'.repeat(LAST_MESSAGE_MAX), RULES)).toEqual({ kind: 'waiting', question: 'Approve the plan?' });
-    expect(await claudeAutoJudge(matching(), dir)('x'.repeat(LAST_MESSAGE_MAX - 1), RULES)).toEqual({ kind: 'match', ruleId: 'plan-gate', question: 'Approve the plan?' });
+    expect(await claudeAutoJudge(matching(), dir)('x'.repeat(LAST_MESSAGE_MAX - 1), RULES)).toEqual({ kind: 'waiting', question: 'Approve the plan?' });
+    expect(await claudeAutoJudge(matching(), dir)('x'.repeat(LAST_MESSAGE_MAX - 2), RULES)).toEqual({ kind: 'match', ruleId: 'plan-gate', question: 'Approve the plan?' });
   });
   test('a risky word in the last paragraph gives WAITING', async () => {
     expect(await claudeAutoJudge(matching(), dir)('Plan ready.\n\nApprove and I will push the branch.', RULES)).toEqual({ kind: 'waiting', question: 'Approve the plan?' });
+  });
+  test('trailing blank lines do not hide the last paragraph', async () => {
+    expect(await claudeAutoJudge(matching(), dir)('Approve and I will push the branch.\n\n\n', RULES)).toEqual({ kind: 'waiting', question: 'Approve the plan?' });
+  });
+  test('a message of only whitespace gives WAITING', async () => {
+    expect(await claudeAutoJudge(matching(), dir)('  \n\n \n', RULES)).toEqual({ kind: 'waiting', question: 'Approve the plan?' });
+  });
+  test('an empty question gives WAITING with an empty question', async () => {
+    expect(await claudeAutoJudge(printing('MATCH plan-gate'), dir)('Approve the plan.', RULES)).toEqual({ kind: 'waiting', question: '' });
   });
   test('a risky word in the question gives WAITING', async () => {
     const risky = printing('MATCH plan-gate\nApprove the deploy?');
@@ -181,10 +191,10 @@ describe('a MATCH fails closed', () => {
 });
 
 describe('riskyText', () => {
-  test.each(['Delete', 'MIGRATION', 'payment', 'rm -rf /', 'force push'])('%s is risky', (text) => {
+  test.each(['Delete', 'MIGRATION', 'payment', 'rm -rf /', 'rm -r dir', 'git reset --hard', 'production', 'force push'])('%s is risky', (text) => {
     expect(riskyText(text)).toBe(true);
   });
-  test.each(['plan', 'display', 'approve'])('%s is not risky', (text) => {
+  test.each(['plan', 'display', 'approve', 'reproduction'])('%s is not risky', (text) => {
     expect(riskyText(text)).toBe(false);
   });
 });

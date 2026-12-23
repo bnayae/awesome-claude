@@ -208,8 +208,12 @@ timeout.
 - **Risky gate.** The judge gives `WAITING`, not `MATCH`, when the message asks to approve something that is
   hard to undo or leaves the machine: deleting data, a migration, a push, a merge, a deploy, a release, sending
   a message, a payment, a change to credentials or permissions. This is part of the system prompt.
-  Code also downgrades a `MATCH` to `WAITING` when the message is 4,000+ characters (it may be cut) or the
-  question or the last paragraph has a risky word (English only; the prompt covers other languages).
+  Code also downgrades a `MATCH` to `WAITING` when the message is 3,999+ characters (it may be cut), when the
+  question is empty, or when the last paragraph (trailing blank lines ignored) is empty or the question or last
+  paragraph has a risky word at a word start: delete, drop, migrat, push, merge, deploy, release, publish, send,
+  pay, credential, password, secret, token, permission, force, destroy, truncat, wipe, reset, revoke, grant,
+  sudo, chmod, chown, production, `rm -`. The guard does not scan the whole message (plan summaries mention
+  push or merge); the prompt covers the body. English only; the prompt covers other languages.
 - **Loop cap.** At most 5 auto-continues per session since the last `UserPromptSubmit`. After that the gate
   shows Needs you. (The designer's call: 5 covers spec to plan to build with room to spare.)
 - **Kill switch.** `HERD_AUTO=off` turns the engine off. `HERD_SUMMARY=off` turns it off too, as it is the one
