@@ -85,8 +85,11 @@ var INK = {
   nowLine: "#9cdcfe",
   badgeLabel: "#555555",
   badgeCount: "#3a3a3a",
-  onBadge: "#ffffff"
+  onBadge: "#ffffff",
+  /** The fallback of the sidebar's `--line` colour. It draws the state ring's track and an idle chart bar. */
+  line: "#333"
 };
+var RING = { box: 20, radius: 8, stroke: 2, length: 50.3 };
 var CHART = {
   barPx: 3,
   gapPx: 1,
@@ -821,6 +824,9 @@ function terminalBars(chart, cells) {
     (level) => level > 0 ? { glyph: TERMINAL_CHART.blocks.charAt(Math.min(top, Math.max(1, Math.round(level * top)))), tone: TERMINAL_CHART.work } : { glyph: TERMINAL_CHART.blocks.charAt(0), tone: TERMINAL_CHART.idle }
   );
 }
+
+// ../../packages/model/src/pane-drawings.ts
+var CENTER = RING.box / 2;
 export {
   AGENT_STATE_GLYPH,
   AGENT_STATE_TONE,

@@ -93,6 +93,12 @@ export const AGENT_STATE_HINT = {
   failed: 'error, or stopped by you',
 } as const satisfies Readonly<Partial<Record<AgentState, string>>>;
 
+/** The state icon's tooltip and alt text: the label, then what it means (`Idle: turn ended, waiting for your prompt`). */
+export function agentStateTitle(state: AgentState): string {
+  const hint: string | undefined = state === 'running' ? undefined : AGENT_STATE_HINT[state];
+  return hint === undefined ? AGENT_STATE_LABEL[state] : `${AGENT_STATE_LABEL[state]}: ${hint}`;
+}
+
 /** What the task page subtitle adds after a state label (`Idle · waiting for your prompt`). */
 export const AGENT_STATE_PAGE_NOTE = {
   idle: 'waiting for your prompt',
@@ -123,7 +129,12 @@ export const INK = {
   badgeLabel: '#555555',
   badgeCount: '#3a3a3a',
   onBadge: '#ffffff',
+  /** The fallback of the sidebar's `--line` colour. It draws the state ring's track and an idle chart bar. */
+  line: '#333',
 } as const;
+
+/** The state icon's progress ring: a 20px box, the circle's radius, its stroke width and its length (2 * pi * radius). */
+export const RING = { box: 20, radius: 8, stroke: 2, length: 50.3 } as const;
 
 /** Chart sizes on every surface. A bar never stretches: a chart with more bars is wider. */
 export const CHART = {

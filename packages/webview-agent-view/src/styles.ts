@@ -1,3 +1,4 @@
+import { INK, RING } from '@herd/model';
 import { AGENT_STATE_STYLES, CARD_STYLES } from './card.js';
 
 /**
@@ -8,7 +9,7 @@ import { AGENT_STATE_STYLES, CARD_STYLES } from './card.js';
 export const STYLES = `
 :root { --txt: var(--vscode-foreground, #cccccc); --dim: var(--vscode-descriptionForeground, #8a8a8a);
   --hi: var(--vscode-editor-foreground, #e8e8e8); --rib: var(--vscode-sideBar-background, #252526);
-  --line: var(--vscode-panel-border, #333); --hover: var(--vscode-list-hoverBackground, #2a2d2e);
+  --line: var(--vscode-panel-border, ${INK.line}); --hover: var(--vscode-list-hoverBackground, #2a2d2e);
   --focus: var(--vscode-focusBorder, #3794ff); --mono: var(--vscode-editor-font-family, Menlo, Consolas, monospace); }
 * { box-sizing:border-box; }
 body { margin:0; padding:0; background: var(--vscode-editor-background, #1e1e1e); color:var(--txt); font: var(--vscode-font-size, 13px)/1.45 var(--vscode-font-family, -apple-system, "Segoe UI", sans-serif); overflow:hidden; }
@@ -83,8 +84,8 @@ ${AGENT_STATE_STYLES}
 /* The hand of a session that waits for you: on the icon's top-right corner, as on a waiting task's icon (.hcard .ic > .wm in the card styles). */
 .ico > .wm { position:absolute; right:-4px; top:-4px; font-style:normal; font-size:8px; line-height:1; filter:drop-shadow(0 0 1px var(--rib)) drop-shadow(0 0 1px var(--rib)); }
 .ring { position:absolute; inset:0; transform:rotate(-90deg); }
-.ring .rt { fill:none; stroke:var(--line); stroke-width:2; }
-.ring .rf { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; }
+.ring .rt { fill:none; stroke:var(--line); stroke-width:${String(RING.stroke)}; }
+.ring .rf { fill:none; stroke:currentColor; stroke-width:${String(RING.stroke)}; stroke-linecap:round; }
 .st-needs-you .g { background:var(--review); color:var(--on-tone); width:14px; height:14px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:10px; }
 .st-shipped, .st-failed { font-weight:700; }
 /* Motion (spec 6.6): only the spinner and the needs-you bob loop; off with reduce motion. */

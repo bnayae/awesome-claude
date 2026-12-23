@@ -126,4 +126,4 @@ export declare const TASK_STATE_LABEL: Readonly<Record<TaskState, string>>
 export declare const TASK_STATE_GLYPH: Readonly<Record<TaskState, string>>
 export declare const AGENT_STATE_GLYPH: Readonly<Record<AgentState, string>>
 export declare const ON_TONE: { readonly dark: string; readonly light: string }
-export declare const INK: { readonly nowStep: string; readonly nowLine: string; readonly badgeLabel: string; readonly badgeCount: string; readonly onBadge: string }
+export declare const INK: { readonly nowStep: string; readonly nowLine: string; readonly badgeLabel: string; readonly badgeCount: string; readonly onBadge: string; readonly line: string }

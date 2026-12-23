@@ -1,4 +1,4 @@
-import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, GLYPH, headLineNow, isMonitorUrl, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { AGENT_STATE_GLYPH, agentStateTitle, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, GLYPH, headLineNow, isMonitorUrl, RING, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
@@ -16,12 +16,6 @@ interface Permission {
   readonly sessionId: string;
   readonly question: string;
   readonly detail: string;
-}
-
-/** The state icon's tooltip: the token label, then what it means (`Idle: turn ended, waiting for your prompt`). */
-function stateTitle(state: RibbonModel['state']): string {
-  const hint: string | undefined = state === 'running' ? undefined : AGENT_STATE_HINT[state];
-  return hint === undefined ? AGENT_STATE_LABEL[state] : `${AGENT_STATE_LABEL[state]}: ${hint}`;
 }
 
 /** Actions the row draws itself (📌, Open ▾): the menu lists the other actions (Stop, add-ons) after a separator. */
@@ -484,12 +478,12 @@ export class AgentView extends LitElement {
     const t = r.agent.tasks;
     const ring =
       t !== undefined && t.total > 0 && (r.state === 'running' || r.state === 'near' || r.state === 'quiet')
-        ? svg`<svg class="ring" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" class="rt"/><circle cx="10" cy="10" r="8" class="rf" stroke-dasharray="${((t.done / t.total) * 50.3).toFixed(1)} 50.3"/></svg>`
+        ? svg`<svg class="ring" viewBox="0 0 ${RING.box} ${RING.box}"><circle cx=${RING.box / 2} cy=${RING.box / 2} r=${RING.radius} class="rt"/><circle cx=${RING.box / 2} cy=${RING.box / 2} r=${RING.radius} class="rf" stroke-dasharray="${((t.done / t.total) * RING.length).toFixed(1)} ${RING.length}"/></svg>`
         : nothing;
     // A session that waits for you carries the hand on its icon's corner, as a waiting task does (`stateIcon`). The tooltip already says it waits.
     // By state, not by `sessionWaits`: an ended session keeps its last question in memory, and it does not wait.
     const hand = r.state === 'needs-you' ? html`<i class="wm" aria-hidden="true">${GLYPH.waitMark}</i>` : nothing;
-    return html`<span class="ico st-${r.state}" title=${stateTitle(r.state)}>${ring}<span class="g">${AGENT_STATE_GLYPH[r.state]}</span>${hand}</span>`;
+    return html`<span class="ico st-${r.state}" title=${agentStateTitle(r.state)}>${ring}<span class="g">${AGENT_STATE_GLYPH[r.state]}</span>${hand}</span>`;
   }
 
   /** Every icon says what it is on hover: the repository for a letter, the agent type for an emoji. */

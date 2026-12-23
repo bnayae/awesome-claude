@@ -75,7 +75,7 @@ describe('design tokens hold the spec section 10 values', () => {
     expect(AGENT_STATE_GLYPH).toEqual({ running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', idle: '⏸', shipped: '✓', failed: '✕' });
     expect(TASK_STATE_ORDER).toEqual(['done', 'review', 'fixing', 'running', 'blocked', 'failed', 'pending', 'skipped']);
     expect(ON_TONE).toEqual({ dark: '#11161d', light: '#ffffff' });
-    expect(INK).toEqual({ nowStep: '#7aa7c7', nowLine: '#9cdcfe', badgeLabel: '#555555', badgeCount: '#3a3a3a', onBadge: '#ffffff' });
+    expect(INK).toEqual({ nowStep: '#7aa7c7', nowLine: '#9cdcfe', badgeLabel: '#555555', badgeCount: '#3a3a3a', onBadge: '#ffffff', line: '#333' });
   });
 
   test('the page row of the main session: the Agents heading and the session state marks reach the page script block', () => {
