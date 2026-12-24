@@ -5447,7 +5447,7 @@ function lastParagraphs(lastMessage) {
   return tail.split(/\n[^\S\n]*\n/).filter((part) => part.trim() !== "").slice(-2).join("\n\n");
 }
 function claudeAutoJudge(claude, cwd, timeoutMs = AUTO_JUDGE_TIMEOUT_MS) {
-  const helper = claudeHelper(claude, cwd, AUTO_SYSTEM_PROMPT, timeoutMs);
+  const helper = claudeHelper(claude, cwd, AUTO_SYSTEM_PROMPT, timeoutMs, "auto judge");
   return async (lastMessage, rules, signal) => {
     const output = await helper(autoInput(lastMessage, rules), signal);
     if (output instanceof Error) return output;

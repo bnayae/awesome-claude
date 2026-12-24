@@ -83,7 +83,7 @@ function lastParagraphs(lastMessage: string): string {
  * surrogate), when the question is empty, or when the question or the last two paragraphs are empty or hold a risky word.
  */
 export function claudeAutoJudge(claude: string, cwd: string, timeoutMs: number = AUTO_JUDGE_TIMEOUT_MS): JudgeAuto {
-  const helper = claudeHelper(claude, cwd, AUTO_SYSTEM_PROMPT, timeoutMs);
+  const helper = claudeHelper(claude, cwd, AUTO_SYSTEM_PROMPT, timeoutMs, 'auto judge');
   return async (lastMessage, rules, signal) => {
     const output = await helper(autoInput(lastMessage, rules), signal);
     if (output instanceof Error) return output;

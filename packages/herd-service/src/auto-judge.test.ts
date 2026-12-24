@@ -143,7 +143,7 @@ process.stdin.on('end', () => {
     const judge = claudeAutoJudge(fake(`require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`), dir, 3_000);
     const result = await judge('hello', RULES);
     expect(result).toBeInstanceOf(Error);
-    expect(result instanceof Error ? result.message : '').toBe('helper timed out after 3000 ms');
+    expect(result instanceof Error ? result.message : '').toBe('auto judge timed out after 3000 ms');
     const pid = Number(readFileSync(pidFile, 'utf8'));
     await new Promise((done) => setTimeout(done, 100));
     expect(() => process.kill(pid, 0)).toThrow();
@@ -162,7 +162,7 @@ process.stdin.on('end', () => {
     stop.abort();
     const result = await pending;
     expect(result).toBeInstanceOf(Error);
-    expect(result instanceof Error ? result.message : '').toBe('helper stopped');
+    expect(result instanceof Error ? result.message : '').toBe('auto judge stopped');
     await new Promise((done) => setTimeout(done, 100));
     expect(() => process.kill(pid, 0)).toThrow();
   });
