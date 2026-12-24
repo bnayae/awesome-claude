@@ -110,8 +110,26 @@ function session(state: HerdState, event: HookEvent, now: number, resolve: Place
 }
 
 function reopen(ended: Agent, now: number): Agent {
-  const { endedAt: _ended, failReason: _reason, question: _question, waitingSince: _since, currentStep: _step, closedAt: _closed, ...rest } = ended;
+  const { endedAt: _ended, failReason: _reason, question: _question, waitingSince: _since, currentStep: _step, closedAt: _closed, stoppedAt: _stopped, dialogQuestion: _dialog, ...rest } = ended;
   return { ...rest, lastStepAt: now, turnStartedAt: now, ...(rest.shellJobs === undefined ? {} : { shellJobs: capJobs(rest.shellJobs) }) };
+}
+
+/**
+ * A new turn began: the stamp of the last `Stop` no longer names the newest turn end. A chat question is answered:
+ * it goes, and its wait goes on the timeline. A turn that was already counted starts now, so the wait is not run time.
+ */
+function newTurn(agent: Agent, now: number): Agent {
+  const { stoppedAt: _stopped, ...rest } = agent;
+  const marker = rest.turnQuestion;
+  if (marker === undefined) return rest;
+  const plain = leaveChat(rest, now);
+  return marker.counted ? { ...plain, turnStartedAt: now } : plain;
+}
+
+/** Ends a chat wait: the question and the marker go, and the wait goes on the timeline. */
+function leaveChat(agent: Agent, now: number): Agent {
+  const { turnQuestion: _marker, ...rest } = clearQuestion(agent, now);
+  return rest;
 }
 
 function dropSession(state: HerdState, sessionId: string): HerdState {
@@ -140,15 +158,30 @@ function end(state: HerdState, agent: Agent, now: number, failReason?: string): 
 }
 
 /**
+ * The turn ended, and its last running work ended now. With no chat question the session ends. With one, the turn
+ * is counted now and the session stays, still waiting on the chat question.
+ */
+function finishDeferred(state: HerdState, agent: Agent, now: number): HerdState {
+  const marker = agent.turnQuestion;
+  if (marker === undefined) return end(state, agent, now);
+  // As in `end()`: an `Agent` call no subagent took by now can never pair, so a later turn must not inherit it.
+  const { agentCalls: _calls, ...rest } = agent;
+  const waiting = settleQuestion({ ...rest, turnQuestion: { text: marker.text, endedAt: now, counted: true } }, now);
+  return { ...put(state, waiting), turnEnded: withoutKey(state.turnEnded, agent.id), today: countEnd(state.today, now - (agent.turnStartedAt ?? agent.startedAt), true) };
+}
+
+/**
  * Drops a live session and its subagents, uncounted. A session with a running shell job goes to history instead,
- * its running jobs stopped, so the picture still shows them. `closedAt` marks a session that `SessionEnd` closed.
+ * its running jobs stopped, so the picture still shows them. A session waiting on a chat question goes to history
+ * too, with the end time of its turn and without the question. `closedAt` marks a session that `SessionEnd` closed.
  */
 function retire(state: HerdState, sessionId: string, now: number, closedAt?: number): HerdState {
   const live = state.agents[sessionId];
   const dropped = dropSession(state, sessionId);
-  if (live?.kind !== 'session' || !hasRunningJob(live)) return dropped;
-  const { ask: _ask, agentCalls: _calls, ...plain } = stopJobs(closeWait(live, now), now);
-  const entry: Agent = { ...plain, endedAt: now, ...(closedAt === undefined ? {} : { closedAt }) };
+  if (live?.kind !== 'session' || (!hasRunningJob(live) && live.turnQuestion === undefined)) return dropped;
+  const marker = live.turnQuestion;
+  const { ask: _ask, agentCalls: _calls, ...plain } = stopJobs(marker === undefined ? closeWait(live, now) : leaveChat(live, now), now);
+  const entry: Agent = { ...plain, endedAt: marker?.endedAt ?? now, ...(closedAt === undefined ? {} : { closedAt }) };
   return { ...dropped, history: [entry, ...dropped.history.filter((h) => h.id !== sessionId)].slice(0, HISTORY_LIMIT) };
 }
 
@@ -250,7 +283,7 @@ function closeWait(agent: Agent, now: number): Agent {
 }
 
 function clearQuestion(agent: Agent, now: number): Agent {
-  const { question: _question, waitingSince: _since, ...rest } = closeWait(agent, now);
+  const { question: _question, waitingSince: _since, dialogQuestion: _dialog, ...rest } = closeWait(agent, now);
   return rest;
 }
 
@@ -272,11 +305,23 @@ function withTaskChange(agent: Agent, change: TaskChange, now: number): Agent {
   return { ...agent, taskList, tasks: taskCounts(taskList), ...(pastGroups === undefined ? {} : { pastGroups }) };
 }
 
-/** Ends a wait that Claude moved past. An open ask still waits for the user, so its question stays (or comes back). */
+/**
+ * Ends a wait that Claude moved past. An open ask still waits for the user, so its question stays (or comes back).
+ * A chat question also still waits: it comes back from its marker.
+ */
 function settleQuestion(agent: Agent, now: number): Agent {
-  if (agent.ask === undefined) return clearQuestion(agent, now);
   // The wait counts from when the ask opened, also after a permission prompt set its own start.
-  return { ...agent, question: agent.ask.spec.question, waitingSince: agent.ask.openedAt };
+  if (agent.ask !== undefined) return { ...withoutDialogMark(agent), question: agent.ask.spec.question, waitingSince: agent.ask.openedAt };
+  // A chat wait counts from the turn end.
+  const marker = agent.turnQuestion;
+  if (marker !== undefined) return { ...withoutDialogMark(agent), question: marker.text, waitingSince: agent.stoppedAt ?? marker.endedAt };
+  return clearQuestion(agent, now);
+}
+
+/** The agent without the mark of a dialog question: the question is about to change. */
+function withoutDialogMark(agent: Agent): Agent {
+  const { dialogQuestion: _dialog, ...rest } = agent;
+  return rest;
 }
 
 function subagentId(sessionId: string, agentId: string): string {
@@ -316,6 +361,11 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
   // A finished tool call changes nothing for a session Herd does not track: it must not create or revive one.
   if (event.event === 'PostToolUse' && rolled.agents[event.sessionId] === undefined) return rolled;
   const endedTurn = rolled.agents[event.sessionId] === undefined && rolled.history.some((h) => h.id === event.sessionId);
+  // A second `Stop` of an ended turn only stamps the entry, when it is not closed and not failed. It counts nothing.
+  if (endedTurn && event.event === 'Stop' && event.agentId === undefined) {
+    const history = rolled.history.map((h) => (h.id === event.sessionId && h.closedAt === undefined && h.failReason === undefined ? { ...h, stoppedAt: now } : h));
+    return { ...rolled, history };
+  }
   if (endedTurn && !REVIVERS.has(event.event)) return rolled;
   const { state, agent: found } = session(rolled, event, now, resolve);
   const agent: Agent = opensMonitor(event) && found.taskGuide === undefined ? { ...found, taskGuide: true } : found;
@@ -327,13 +377,14 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
       // Only the user's own prompt sets the task: a subagent's prompt does not, and an empty one keeps the old text.
       const excerpt = event.agentId === undefined && event.prompt !== undefined ? promptExcerpt(event.prompt).text : '';
-      return put(next, work({ ...settleQuestion(agent, now), lastStepAt: now, ...(excerpt === '' ? {} : { task: excerpt }), ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) }, now, undefined, subagentCount(next, event.sessionId)));
+      const own = event.agentId === undefined ? newTurn(agent, now) : agent;
+      return put(next, work({ ...settleQuestion(own, now), lastStepAt: now, ...(excerpt === '' ? {} : { task: excerpt }), ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) }, now, undefined, subagentCount(next, event.sessionId)));
     }
     case 'PreToolUse': {
       const summary = summarizeTool(event.toolName, event.toolInput);
       const kind = isUpkeep(event.toolName, event.toolInput) ? undefined : toolKind(event.toolName);
       const mark = (target: Agent, from: HerdState): Agent => (kind === undefined ? target : work(target, now, kind, subagentCount(from, event.sessionId)));
-      if (event.agentId === undefined) return put(state, mark(track(step(agent, summary, now), event.toolName, event.toolInput, event.toolUseId, now), state));
+      if (event.agentId === undefined) return put(state, mark(track(step(newTurn(agent, now), summary, now), event.toolName, event.toolInput, event.toolUseId, now), state));
       const id = subagentId(event.sessionId, event.agentId);
       const sub = state.agents[id] ?? newAgent(id, 'subagent', event.sessionId, event.agentType ?? 'agent', agent, now);
       const withSub = put(state, { ...step(sub, summary, now), ...(event.agentType === undefined ? {} : { agentType: event.agentType }) });
@@ -348,8 +399,13 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       return put(state, isUpkeep(event.toolName, event.toolInput) ? failed : work(failed, now, undefined, subagentCount(state, event.sessionId)));
     }
     case 'PermissionRequest':
-      return put(state, { ...agent, question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, waitingSince: now });
+      // The question dialog and plan approval show their own question, and the notification does not replace it.
+      if (event.dialogQuestion !== undefined) return put(state, { ...agent, question: shownQuestion(event.dialogQuestion), waitingSince: now, dialogQuestion: true });
+      return put(state, { ...withoutDialogMark(agent), question: `Allow ${summarizeTool(event.toolName, event.toolInput)}?`, waitingSince: now });
     case 'Notification':
+      // A question notification does not replace the dialog question or the chat question.
+      if (agent.dialogQuestion === true) return state;
+      if (agent.turnQuestion !== undefined && agent.question === agent.turnQuestion.text) return state;
       return put(state, { ...agent, question: event.message ?? 'Claude is waiting for you', waitingSince: agent.waitingSince ?? now });
     case 'PermissionDenied':
       return put(state, settleQuestion(untrack(agent, event), now));
@@ -375,7 +431,7 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       const next = end(state, sub, now);
       const session = next.agents[event.sessionId];
       // The turn already ended and this was its last subagent: the session ends now.
-      if (session !== undefined && next.turnEnded[event.sessionId] && !hasRunningWork(next, event.sessionId)) return end(next, session, now);
+      if (session !== undefined && next.turnEnded[event.sessionId] && !hasRunningWork(next, event.sessionId)) return finishDeferred(next, session, now);
       return next;
     }
     case 'TaskCreated': {
@@ -388,12 +444,20 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       const tasks = agent.tasks ?? { done: 0, total: 0 };
       return put(state, { ...agent, tasks: { done: tasks.done + 1, total: Math.max(tasks.total, tasks.done + 1) } });
     }
-    case 'Stop':
+    case 'Stop': {
+      // A turn with no prompt and no tool call ends a chat wait. The new last message gets its own verdict.
+      const marker = agent.turnQuestion;
+      const left = marker === undefined ? agent : leaveChat(agent, now);
+      // The main session's `Stop` stamps the session, so a verdict on its last message can find this turn end.
+      const stamped: Agent = event.agentId === undefined ? { ...left, stoppedAt: now } : left;
       // An open ask also defers the end: the user still has a card to answer.
-      if (hasRunningWork(state, event.sessionId) || agent.ask !== undefined) return { ...state, turnEnded: { ...state.turnEnded, [event.sessionId]: true } };
-      return end(state, agent, now);
+      if (hasRunningWork(state, event.sessionId) || agent.ask !== undefined) return { ...put(state, stamped), turnEnded: { ...state.turnEnded, [event.sessionId]: true } };
+      // A turn counted when it first ended goes back to history uncounted.
+      if (marker?.counted === true) return { ...end(state, stamped, now), today: state.today };
+      return end(state, stamped, now);
+    }
     case 'StopFailure':
-      return end(state, agent, now, event.error ?? 'failed');
+      return end(state, newTurn(agent, now), now, event.error ?? 'failed');
   }
 }
 
@@ -416,7 +480,7 @@ export function applyShellJobEnd(state: HerdState, sessionId: string, jobId: str
   const ended = (job: ShellJob): ShellJob => ({ ...job, state: jobEnd.state, endedAt: now, ...(jobEnd.exitCode === undefined ? {} : { exitCode: jobEnd.exitCode }) });
   const updated: Agent = { ...agent, shellJobs: capJobs(jobs.map((job) => (job.jobId === jobId && isRunning(job) ? ended(job) : job))) };
   const next = put(state, updated);
-  return next.turnEnded[sessionId] && !hasRunningWork(next, sessionId) && updated.ask === undefined ? end(next, updated, now) : next;
+  return next.turnEnded[sessionId] && !hasRunningWork(next, sessionId) && updated.ask === undefined ? finishDeferred(next, updated, now) : next;
 }
 
 /** A subagent the transcript shows: its `Agent` call, and its end when the transcript has one. */
@@ -613,6 +677,39 @@ export function applyTaskSummary(state: HerdState, sessionId: string, text: stri
   return { ...state, history: state.history.map((h) => (h === entry ? { ...h, task } : h)) };
 }
 
+/** The longest chat or dialog question shown. */
+const TURN_QUESTION_MAX = 140;
+/** The question shown when the verdict gives no text. */
+const TURN_QUESTION_FALLBACK = 'Claude is waiting for you';
+
+/** The question as shown: its first non-empty line, cut to 140 characters. No text gives the fallback. */
+function shownQuestion(question: string): string {
+  const line = question.split('\n').map((l) => l.trim()).find((l) => l !== '') ?? '';
+  return line === '' ? TURN_QUESTION_FALLBACK : cutAtWord(line, TURN_QUESTION_MAX);
+}
+
+/**
+ * Applies a "waiting" verdict on the last message of the turn that ended at `stoppedAt` (spec Part 1, step 5).
+ * The question is its first non-empty line, cut to 140 characters. An ended session comes back to `agents`,
+ * already counted. A session whose end is deferred gets the question, not counted yet. Any other case is a late
+ * verdict: the same state comes back.
+ */
+export function applyTurnQuestion(state: HerdState, sessionId: string, question: string, stoppedAt: number): HerdState {
+  const text = shownQuestion(question);
+  const running = state.agents[sessionId];
+  if (running !== undefined) {
+    if (running.kind !== 'session' || running.stoppedAt !== stoppedAt || state.turnEnded[sessionId] !== true || running.ask !== undefined || running.turnQuestion !== undefined) return state;
+    return put(state, { ...withoutDialogMark(running), question: text, waitingSince: stoppedAt, turnQuestion: { text, endedAt: stoppedAt, counted: false } });
+  }
+  const entry = state.history.find((h) => h.id === sessionId);
+  if (entry === undefined || entry.kind !== 'session' || entry.stoppedAt !== stoppedAt || entry.failReason !== undefined || entry.closedAt !== undefined) return state;
+  // The turn is already in today's counts: it comes back as it ended, only without its end time.
+  const { endedAt, ...rest } = entry;
+  const back: Agent = { ...withoutDialogMark(rest), question: text, waitingSince: stoppedAt, turnQuestion: { text, endedAt: endedAt ?? stoppedAt, counted: true } };
+  const next: HerdState = { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: 'hook' } };
+  return put(next, back);
+}
+
 /** Sets the commit count of a running session. Any other session leaves the state as it was. */
 export function applyCommits(state: HerdState, sessionId: string, commits: number): HerdState {
   const agent = state.agents[sessionId];
@@ -627,13 +724,14 @@ export function applyCommits(state: HerdState, sessionId: string, commits: numbe
 export function applyAskOpen(state: HerdState, sessionId: string, ask: Ask, now: number): HerdState | null {
   const running = state.agents[sessionId];
   const ended = running === undefined ? state.history.find((h) => h.id === sessionId) : undefined;
-  const base = running ?? (ended === undefined ? undefined : reopen(ended, now));
+  // The ask wins over a chat question: a live session starts a new turn.
+  const base = running === undefined ? (ended === undefined ? undefined : reopen(ended, now)) : newTurn(running, now);
   if (base === undefined || base.kind !== 'session') return null;
   const next: HerdState =
     ended === undefined
       ? state
       : { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: 'hook' } };
-  return put(next, { ...base, ask, question: ask.spec.question, waitingSince: now });
+  return put(next, { ...withoutDialogMark(base), ask, question: ask.spec.question, waitingSince: now });
 }
 
 /**
@@ -656,7 +754,7 @@ export function applyAskClose(state: HerdState, sessionId: string, askId: string
   const { ask: _ask, ...withoutAsk } = agent;
   const rest = unblockTasks(clearQuestion(withoutAsk, now), now);
   const next = put(state, rest);
-  return next.turnEnded[sessionId] && !hasRunningWork(next, sessionId) ? end(next, rest, now) : next;
+  return next.turnEnded[sessionId] && !hasRunningWork(next, sessionId) ? finishDeferred(next, rest, now) : next;
 }
 
 /** Merges one `claude agents` poll. Hook sessions keep their data; poll-only sessions follow the poll. */

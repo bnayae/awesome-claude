@@ -128,3 +128,9 @@ test('a session that went through a rebuild after its turn ended saves no label,
   expect(text).not.toContain('"agentCalls"');
   expect(text).not.toContain('"pastGroups"');
 });
+
+test('the stamp, the chat question and the dialog mark are not saved', () => {
+  saveHistory(home, [{ ...ended('a'), stoppedAt: 5, turnQuestion: { text: 'the secret question', endedAt: 2, counted: true }, dialogQuestion: true }]);
+  const saved = readFileSync(file(), 'utf8');
+  for (const word of ['secret', 'stoppedAt', 'turnQuestion', 'dialogQuestion']) expect(saved).not.toContain(word);
+});

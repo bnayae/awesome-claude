@@ -5,6 +5,9 @@
 New:
 - Context: the expanded row shows the User, Project and Local buttons on one line. The settings file path moved into the tooltip of each button.
 - Context: the expanded row has a "Learn more" link to the plugin's page on the web. A skill, subagent or MCP server of a plugin shows the link of its plugin. Your own skills, subagents and MCP servers have no link.
+- Needs you: a session whose turn ends with a question, or with a request only you can answer, shows as Needs you with that question, on every Herd view. Answer in the chat. At each turn end of a main session, Herd sends the end of the last chat message (up to 4,000 characters) to Anthropic's Haiku model through `claude -p`, to see if Claude waits for you. `HERD_SUMMARY=off` stops this call and the prompt summary call.
+- The question dialog and plan approval show their own question in Herd, not "Claude needs your permission".
+- Herd offers no Allow and Deny for the question dialog and plan approval. The session's own dialog handles them.
 
 Fixed:
 - Claude plugin: Herd for VS Code is no longer reported as missing when `code --list-extensions` is slow. On a busy machine that command could outlast its 3 second limit. `/herd:context` then printed the install command, and the `/herd` pane offered "get Herd for VS Code" for the whole session. This was seen in Claude Desktop. Now the plugin first looks for Herd in VS Code's own list of installed extensions (`~/.vscode/extensions/extensions.json`), which starts no process. A run of `code` that gives no answer counts as "not known", not as "not installed": `/herd:context` still tries to open the view, and the pane offers nothing and looks again after 30 seconds and after 5 minutes.

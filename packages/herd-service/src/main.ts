@@ -11,6 +11,7 @@ import { startFakeSource } from './fake-source.js';
 import { prepareHome } from './legacy-home.js';
 import { startServer } from './server.js';
 import { claudeSummarizer } from './summarizer.js';
+import { claudeTurnJudge } from './turn-judge.js';
 
 function isAlive(pid: number): boolean {
   try {
@@ -46,7 +47,8 @@ async function main(): Promise<void> {
     idleStopMs: fake ? Number.POSITIVE_INFINITY : Number(process.env['HERD_IDLE_STOP_MS'] ?? '') || 10 * 60_000,
     permissionWaitMs: Number(process.env['HERD_PERMISSION_WAIT_MS'] ?? 120_000),
     helperCwd: helperReal,
-    ...(process.env['HERD_SUMMARY'] === 'off' ? {} : { summarize: claudeSummarizer(claude, helperReal) }),
+    // HERD_SUMMARY=off turns off both Haiku calls: the prompt summary and the turn-end judge.
+    ...(process.env['HERD_SUMMARY'] === 'off' ? {} : { summarize: claudeSummarizer(claude, helperReal), judgeTurnEnd: claudeTurnJudge(claude, helperReal) }),
     pageAsset: () => sessionPageScript,
     pageTemplate: () => pageTemplate,
     pageFonts: () => pageFonts,

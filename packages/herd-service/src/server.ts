@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, promptExcerpt, dayKey, EMPTY_HERD, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, promptExcerpt, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
@@ -15,6 +15,7 @@ import { freshGuides, loadTaskGuides, saveTaskGuides, type TaskGuides } from './
 import { loadHistory, saveHistory } from './history-store.js';
 import { loadStats, saveStats } from './stats-store.js';
 import type { Summarize } from './summarizer.js';
+import type { JudgeTurnEnd } from './turn-judge.js';
 import { loadUsage, saveUsage } from './usage-store.js';
 import { rebuildFromTranscript } from './rebuild.js';
 import { parseTranscriptLine, readNewLines, type ReadPoint } from './transcript.js';
@@ -55,6 +56,10 @@ export interface ServerOptions {
    * and hook events with this `cwd` are dropped: no card, no history entry.
    */
   readonly helperCwd?: string;
+  /** Says whether a turn's last message waits for the user. Absent: no check. */
+  readonly judgeTurnEnd?: JudgeTurnEnd;
+  /** Wait before the judge call, so a session that closes right after its `Stop` costs no call. Default 1000. 0: call at once. */
+  readonly judgeDelayMs?: number;
 }
 
 /** How a held `/ask` ends. */
@@ -434,6 +439,42 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       log(`prompt summary failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
+  /** Judge calls that wait for their delay. Cleared on stop. */
+  const judgeTimers = new Set<NodeJS.Timeout>();
+  /** True while the session still has the stamp of this `Stop`, has no open ask, and did not close or fail. */
+  const stillStopped = (sessionId: string, stoppedAt: number): boolean => {
+    const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
+    return session !== undefined && session.stoppedAt === stoppedAt && session.ask === undefined && session.failReason === undefined && session.closedAt === undefined;
+  };
+  /** Asks the judge about the turn's last message. A question brings the session back as Needs you. Never logs the message or the verdict. */
+  const judgeTurn = async (judge: JudgeTurnEnd, sessionId: string, stoppedAt: number, message: string): Promise<void> => {
+    try {
+      const verdict = await judge(message, summaries.signal);
+      if (verdict instanceof Error) {
+        log(`turn-end check failed: ${verdict.message}`);
+        return;
+      }
+      if (verdict === null || stopped !== undefined) return;
+      update(applyTurnQuestion(state, sessionId, verdict, stoppedAt));
+    } catch (error) {
+      log(`turn-end check failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  /** After a main session's `Stop`: waits, checks again, and asks the judge off the hook path. */
+  const checkTurnEnd = (sessionId: string, stoppedAt: number, message: string | undefined): void => {
+    const judge = options.judgeTurnEnd;
+    if (judge === undefined || message === undefined || message.trim() === '' || !stillStopped(sessionId, stoppedAt)) return;
+    const delay = options.judgeDelayMs ?? 1_000;
+    if (delay <= 0) {
+      void judgeTurn(judge, sessionId, stoppedAt, message);
+      return;
+    }
+    const timer = setTimeout(() => {
+      judgeTimers.delete(timer);
+      if (stillStopped(sessionId, stoppedAt)) void judgeTurn(judge, sessionId, stoppedAt, message);
+    }, delay);
+    judgeTimers.add(timer);
+  };
   /** Each session's transcript while it has a running shell job: where the last read stopped. */
   const transcripts = new Map<string, ReadPoint & { readonly path: string }>();
   /** Sessions whose transcript read failed: logged once. */
@@ -508,7 +549,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     // Judged before the event: the event's own job, call or task must not hide a missing picture.
     const transcriptPath = event.agentId === undefined ? event.transcriptPath : undefined;
     const rebuild = transcriptPath !== undefined && !rebuilt.has(event.sessionId) && pictureMissing(state, event.sessionId);
-    update(applyHookEvent(state, event, now(), resolve));
+    // One time for the event: a main session's `Stop` stamps the session with it, and the judge checks that stamp.
+    const at = now();
+    update(applyHookEvent(state, event, at, resolve));
     // Only a running session: one the event left in history (a stray PostToolUse after a restart) waits for its next turn.
     if (rebuild && state.agents[event.sessionId] !== undefined) {
       rebuilt.add(event.sessionId);
@@ -524,6 +567,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       newestPrompt.set(event.sessionId, promptCount);
       if (promptExcerpt(event.prompt).cut) void summarizePrompt(event.sessionId, promptCount, event.prompt);
     }
+    if (event.event === 'Stop' && event.agentId === undefined) checkTurnEnd(event.sessionId, at, event.lastAssistantMessage);
   };
 
   const authorized = (req: IncomingMessage): boolean => {
@@ -559,6 +603,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   const waitForAnswer = (event: HookEvent & { event: 'PermissionRequest' }, detail: string, gone: Promise<void>): Promise<Behavior | undefined> => {
     if (!viewConnected()) return Promise.resolve(undefined);
+    // An Allow from a hook does not close these dialogs, so the session's own dialog answers.
+    if (isDialogTool(event.toolName)) return Promise.resolve(undefined);
     const requestId = randomBytes(8).toString('hex');
     return new Promise((done) => {
       const timer = setTimeout(() => {
@@ -939,6 +985,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearInterval(pollTimer);
       clearInterval(idleTimer);
       stopSource?.();
+      for (const timer of judgeTimers) clearTimeout(timer);
+      judgeTimers.clear();
       summaries.abort();
       for (const { finish } of pending.values()) finish(undefined);
       for (const { finish } of [...asks.values()]) finish({ error: 'herd unavailable' });

@@ -29,14 +29,14 @@ export type HookEvent =
   | (ToolBase & { readonly event: 'PreToolUse' })
   | (ToolBase & { readonly event: 'PostToolUse'; readonly taskChange?: TaskChange })
   | (ToolBase & { readonly event: 'PostToolUseFailure'; readonly error?: string })
-  | (ToolBase & { readonly event: 'PermissionRequest' })
+  | (ToolBase & { readonly event: 'PermissionRequest'; readonly dialogQuestion?: string })
   | (ToolBase & { readonly event: 'PermissionDenied'; readonly reason?: string })
   | (Base & { readonly event: 'Notification'; readonly message?: string; readonly notificationType?: string })
   | (Base & { readonly event: 'SubagentStart' })
   | (Base & { readonly event: 'SubagentStop'; readonly lastAssistantMessage?: string })
   | (Base & { readonly event: 'TaskCreated'; readonly taskId?: string })
   | (Base & { readonly event: 'TaskCompleted'; readonly taskId?: string })
-  | (Base & { readonly event: 'Stop' })
+  | (Base & { readonly event: 'Stop'; readonly lastAssistantMessage?: string })
   | (Base & { readonly event: 'StopFailure'; readonly error?: string })
   | (Base & { readonly event: 'SessionEnd'; readonly reason?: string });
 
@@ -104,6 +104,32 @@ export function taskChange(toolName: string, input: JsonRecord): TaskChange | un
   }
 }
 
+/** The most characters of the last chat message that a Stop event keeps. */
+export const LAST_MESSAGE_MAX = 4000;
+
+/** Tools that open a dialog and wait for the user. */
+export function isDialogTool(toolName: string): boolean {
+  return toolName === 'AskUserQuestion' || toolName === 'ExitPlanMode';
+}
+
+/** The end of a message, at most LAST_MESSAGE_MAX characters. The cut never leaves half a surrogate pair. */
+function tailOf(message: string): string {
+  return message.slice(-LAST_MESSAGE_MAX).replace(/^[\uDC00-\uDFFF]/, '');
+}
+
+/** The question a dialog tool shows. Undefined for other tools or when no question text is found. */
+function dialogQuestion(toolName: string, raw: JsonRecord): string | undefined {
+  if (toolName === 'ExitPlanMode') return 'Approve the plan?';
+  if (toolName !== 'AskUserQuestion') return undefined;
+  const toolIn = isRecord(raw['tool_input']) ? raw['tool_input'] : {};
+  const questions = toolIn['questions'];
+  if (!Array.isArray(questions)) return undefined;
+  const first: unknown = questions[0];
+  const text = isRecord(first) ? str(first, 'question')?.trim() : undefined;
+  if (text === undefined || text === '') return undefined;
+  return questions.length > 1 ? `${text} (+${String(questions.length - 1)} more)` : text;
+}
+
 /** Parses one hook's stdin JSON. Returns null for anything Herd does not use. */
 export function parseHookEvent(input: unknown): HookEvent | null {
   if (!isRecord(input)) return null;
@@ -124,8 +150,9 @@ export function parseHookEvent(input: unknown): HookEvent | null {
     case 'UserPromptSubmit':
       return ({ event, ...base, ...opt('sessionTitle', str(input, 'session_title')), ...opt('prompt', str(input, 'prompt')?.slice(0, PROMPT_MAX)) });
     case 'PreToolUse':
-    case 'PermissionRequest':
       return { event, ...tool() };
+    case 'PermissionRequest':
+      return { event, ...tool(), ...opt('dialogQuestion', dialogQuestion(str(input, 'tool_name') ?? '', input)) };
     case 'PostToolUse': {
       const change = taskChange(str(input, 'tool_name') ?? '', input);
       return { event, ...tool(), ...(change === undefined ? {} : { taskChange: change }) };
@@ -137,8 +164,11 @@ export function parseHookEvent(input: unknown): HookEvent | null {
     case 'Notification':
       return ({ event, ...base, ...opt('message', str(input, 'message')), ...opt('notificationType', str(input, 'notification_type')) });
     case 'SubagentStart':
-    case 'Stop':
       return { event, ...base };
+    case 'Stop': {
+      const message = str(input, 'last_assistant_message');
+      return { event, ...base, ...opt('lastAssistantMessage', message === undefined ? undefined : tailOf(message)) };
+    }
     case 'SubagentStop':
       return ({ event, ...base, ...opt('lastAssistantMessage', str(input, 'last_assistant_message')) });
     case 'TaskCreated':
