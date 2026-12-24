@@ -10,22 +10,28 @@ import {
   barSizeText,
   CHART,
   CHART_TEXT,
+  CHIP_GLYPH,
   chartCssVars,
+  chartEndText,
   chartLabel,
+  DONE_WORD,
   formatClock,
   formatAgo,
   formatSince,
   formatSpan,
   GLYPH,
   INK,
+  needsYouLine,
   NOTE_MARK,
   ON_TONE,
   PAGE_TOKEN_MARKERS,
   pageTokenCss,
   pageTokenScript,
+  pctDoneText,
   EXIT_WORD,
   FINISHED_AGENTS_WORDS,
   PALETTE,
+  ROW_WORDS,
   STATE_ICON,
   TASK_STATE_GLYPH,
   TASK_STATE_LABEL,
@@ -75,7 +81,7 @@ describe('design tokens hold the spec section 10 values', () => {
     expect(AGENT_STATE_GLYPH).toEqual({ running: '✻', near: '✻', 'needs-you': '?', quiet: '⏸', idle: '⏸', shipped: '✓', failed: '✕' });
     expect(TASK_STATE_ORDER).toEqual(['done', 'review', 'fixing', 'running', 'blocked', 'failed', 'pending', 'skipped']);
     expect(ON_TONE).toEqual({ dark: '#11161d', light: '#ffffff' });
-    expect(INK).toEqual({ nowStep: '#7aa7c7', nowLine: '#9cdcfe', badgeLabel: '#555555', badgeCount: '#3a3a3a', onBadge: '#ffffff' });
+    expect(INK).toEqual({ nowStep: '#7aa7c7', nowLine: '#9cdcfe', badgeLabel: '#555555', badgeCount: '#3a3a3a', onBadge: '#ffffff', line: '#333', dim: '#8a8a8a' });
   });
 
   test('the page row of the main session: the Agents heading and the session state marks reach the page script block', () => {
@@ -88,7 +94,7 @@ describe('design tokens hold the spec section 10 values', () => {
   });
 
   test('chart sizes and glyphs', () => {
-    expect(CHART).toEqual({ barPx: 3, gapPx: 1, idlePx: 2, minBarPx: 3, taskBars: 24, rowBars: 12, sessionBars: 60, sizeStepsMin: [1, 2, 5, 10, 15, 30] });
+    expect(CHART).toEqual({ barPx: 3, gapPx: 1, idlePx: 2, minBarPx: 3, taskBars: 24, rowBars: 12, sessionBars: 60, miniPx: 14, fullPx: 28, dotBandPx: 4, waitMarkPx: 2, waitGapPx: 1, maxDots: 3, sizeStepsMin: [1, 2, 5, 10, 15, 30] });
     expect(GLYPH).toEqual({ cell: '■', waitMark: '✋' });
   });
 
@@ -146,6 +152,21 @@ describe('time formats', () => {
   test.each(TIME_FIXTURES)('$kind $text', (f) => {
     expect(f.kind === 'clock' ? formatClock(f.ms, f.nowMs) : formatSpan(f.ms)).toBe(f.text);
   });
+});
+
+test('the words of a row', () => {
+  expect(ROW_WORDS).toEqual({ needsYou: 'needs you', waiting: 'Claude is waiting for you', monitor: 'Monitor ↗', taskPage: 'Task page on claude.ai ↗', nothing: 'Nothing reported yet.' });
+  expect(CHIP_GLYPH).toEqual({ worktree: '⎇', branch: '⑂', errors: '⚠', tokens: '◔' });
+  expect(pctDoneText(40)).toBe(`40% ${DONE_WORD}`);
+});
+test('needsYouLine: name, repo and the question; the waiting words without one', () => {
+  expect(needsYouLine({ name: 'fix', repo: { name: 'api' }, question: 'Which scope?' })).toBe('fix · api: Which scope?');
+  expect(needsYouLine({ name: 'fix', repo: { name: 'api' } })).toBe(`fix · api: ${ROW_WORDS.waiting}`);
+});
+test('chartEndText: now while open, the clock text of a closed span end', () => {
+  const nowMs = Date.UTC(2026, 0, 15, 12, 0);
+  expect(chartEndText(undefined, nowMs)).toBe(CHART_TEXT.open);
+  expect(chartEndText(nowMs - 60_000, nowMs)).toBe(formatClock(nowMs - 60_000, nowMs));
 });
 
 /** Every state colour, lower case. */

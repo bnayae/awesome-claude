@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { browserCommand, webHref } from './browser'
+import { browserCommand, openFailureText, webHref } from './browser'
 import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, PALETTE, TASK_STATE_TONE, TASK_STATES, type TaskState } from './lib/herd-view.js'
 
 /** Any text that holds the wait hand, and the marker line: spaces and hands only. */
@@ -445,6 +445,37 @@ for (const [label, value] of [['javascript:', 'javascript:alert(1)'], ['file:', 
     expect(webHref(value)).toBeNull()
   })
 }
+
+const TOKEN = 'b'.repeat(16)
+const HREF = `http://localhost:4821/m/me?t=${TOKEN}`
+/** Holds no part of HREF: no scheme mark, no host, no token. */
+const hidesHref = (text: string) => {
+  expect(text.startsWith('Could not open the browser: ')).toBe(true)
+  for (const part of ['://', 'localhost', TOKEN]) expect(text.includes(part)).toBe(false)
+}
+
+test('openFailureText without hideAddress: today\'s text, the address kept', () => {
+  expect(openFailureText(`cannot open ${HREF}\n`, HREF, false)).toBe(`Could not open the browser: cannot open ${HREF}`)
+})
+
+test('openFailureText with hideAddress: a stderr that repeats the whole href shows none of it', () => {
+  const text = openFailureText(`LSOpenURLsWithRole() failed for ${HREF} with error -10814.\n`, HREF, true)
+  hidesHref(text)
+  expect(text).toBe('Could not open the browser: LSOpenURLsWithRole() failed for the address with error -10814.')
+})
+
+test('openFailureText with hideAddress: a stderr that repeats the address without its scheme shows none of it', () => {
+  hidesHref(openFailureText(`no handler for localhost:4821/m/me?t=${TOKEN}`, HREF, true))
+  hidesHref(openFailureText(`bad token ${TOKEN}`, HREF, true))
+})
+
+test('openFailureText with hideAddress: a reason with no address is unchanged', () => {
+  expect(openFailureText('  no browser\n', HREF, true)).toBe('Could not open the browser: no browser')
+})
+
+test('openFailureText: an empty stderr reads "the opener gave no reason"', () => {
+  for (const hide of [false, true]) expect(openFailureText(' \n', HREF, hide)).toBe('Could not open the browser: the opener gave no reason')
+})
 
 test('webHref gives the canonical href of a web link', () => {
   expect(webHref('HTTP://LOCALHOST:4821/m/me?t=1&x=2')).toBe('http://localhost:4821/m/me?t=1&x=2')

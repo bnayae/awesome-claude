@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { parseAgent } from './parse-agent.js';
+import { parseAgent, parseSnapshotAgent } from './parse-agent.js';
 
 const base = {
   id: 's1', sessionId: 's1', name: 'api', kind: 'session', startedAt: 1, lastStepAt: 2,
@@ -60,5 +60,42 @@ describe('parseAgent optional fields', () => {
   test('keeps a finite closedAt and drops a bad one', () => {
     expect(parseAgent({ ...base, closedAt: 9 })?.closedAt).toBe(9);
     expect(parseAgent({ ...base, closedAt: 'x' })).not.toHaveProperty('closedAt');
+  });
+});
+
+describe('parseSnapshotAgent', () => {
+  const sub = { ...base, id: 'a1', kind: 'subagent', name: 'Explore' };
+  const job = { toolUseId: 'u1', jobId: 'j1', label: 'make lint', link: { taskId: '1', by: 'tag' }, startedAt: 3, endedAt: 4, state: 'failed', exitCode: 2 };
+  test('a subagent with a link and a description keeps them', () => {
+    const a = parseSnapshotAgent({ ...sub, description: 'Look around', link: { taskId: '1', by: 'guess' } });
+    expect(a?.description).toBe('Look around');
+    expect(a?.link).toEqual({ taskId: '1', by: 'guess' });
+  });
+  test('a session keeps its shell jobs', () => {
+    expect(parseSnapshotAgent({ ...base, shellJobs: [job, { toolUseId: 'u2', label: 'tsc', startedAt: 5, state: 'running' }] })?.shellJobs).toEqual([
+      job,
+      { toolUseId: 'u2', label: 'tsc', startedAt: 5, state: 'running' },
+    ]);
+  });
+  test('a wrong-shaped link, description or shell job is dropped and the agent still parses', () => {
+    const a = parseSnapshotAgent({ ...sub, description: 7, link: { taskId: '1', by: 'hunch' } });
+    expect(a).not.toBeNull();
+    expect(a).not.toHaveProperty('description');
+    expect(a).not.toHaveProperty('link');
+    expect(parseSnapshotAgent({ ...sub, link: 'x' })).not.toHaveProperty('link');
+    const s = parseSnapshotAgent({ ...base, shellJobs: [job, { ...job, state: 'lost' }, { ...job, label: 1 }, 'x', { ...job, toolUseId: 'u3', link: { taskId: 2, by: 'tag' } }] });
+    // A job with a wrong field is dropped; a job whose link alone is wrong keeps the rest, without the link.
+    expect(s?.shellJobs).toEqual([job, { toolUseId: 'u3', jobId: 'j1', label: 'make lint', startedAt: 3, endedAt: 4, state: 'failed', exitCode: 2 }]);
+    expect(parseSnapshotAgent({ ...base, shellJobs: 'x' })).not.toHaveProperty('shellJobs');
+  });
+  test('a value parseAgent refuses is still null', () => {
+    expect(parseSnapshotAgent({ ...base, id: undefined })).toBeNull();
+    expect(parseSnapshotAgent('x')).toBeNull();
+  });
+  test('parseAgent still leaves the three fields out', () => {
+    const a = parseAgent({ ...sub, description: 'Look', link: { taskId: '1', by: 'guess' }, shellJobs: [job] });
+    expect(a).not.toHaveProperty('description');
+    expect(a).not.toHaveProperty('link');
+    expect(a).not.toHaveProperty('shellJobs');
   });
 });

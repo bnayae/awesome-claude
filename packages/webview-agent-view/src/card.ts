@@ -3,7 +3,7 @@
  * Plain data and callbacks in, Lit templates out, so the Herd page can use them too.
  * Widths and heights go through CSSOM, never a `style` attribute (the CSP forbids inline styles).
  */
-import { AGENT_KIND_BADGE, AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, formatAgo, formatClock, formatSpan, formatTokens, DONE_WORD, GLYPH, GUESSED_WORD, INK, isFinished, NO_TASK_LINE_WORD, ON_TONE, PALETTE, PICTURE_AGENT_STATE, STATE_ICON, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, taskEnd, taskWaits, TONES, WAIT_LABEL, type ActivityLevels, type BarMarks, type Palette, type PictureAgent, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
+import { agentSpan, AGENT_KIND_BADGE, AGENT_STATE_TONE, barSizeText, CHART, CHART_TEXT, chartCssVars, chartEndText, chartLabel, DASH, doneFoldLine, formatClock, formatSpan, GLYPH, GUESSED_WORD, INK, kpiCells, milestoneCount, moreTasksLine, noTaskLine, ON_TONE, PALETTE, PICTURE_AGENT_STATE, plural, STATE_ICON, stateBarParts, stateWord, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, taskEnd, taskListModel, TONES, WAIT_LABEL, type TaskRowModel, type ActivityLevels, type BarMarks, type Palette, type PictureAgent, type SessionSummary, type SessionTask, type TaskState } from '@herd/model';
 import { html, nothing, type TemplateResult } from 'lit';
 import type { DirectiveResult } from 'lit/directive.js';
 import { ref, type RefOrCallback } from 'lit/directives/ref.js';
@@ -21,11 +21,6 @@ export function cssom(styles: Readonly<Record<string, string>>): DirectiveResult
 }
 
 const MIN = 60_000;
-const OPEN_ROWS = 20;
-const DASH = '—';
-
-/** How a state reads in counts and task rows: the token label, lower case. */
-const stateLabel = (s: TaskState): string => TASK_STATE_LABEL[s].toLowerCase();
 
 /** What a waiting task's icon says to screen readers. */
 const WAIT_TEXT = WAIT_LABEL.toLowerCase();
@@ -46,20 +41,16 @@ const FLOW: readonly TaskState[] = ['pending', 'running', 'review', 'done'];
 /** The flow step a state stands on. Blocked and failed stop while running. */
 const FLOW_STEP: Readonly<Record<TaskState, number>> = { pending: 0, running: 1, blocked: 1, failed: 1, review: 2, fixing: 2, done: 3, skipped: 3 };
 
-const plural = (n: number, word: string): string => `${String(n)} ${word}${n === 1 ? '' : 's'}`;
 
 /** Task states as one stacked bar. Nothing when there are no tasks. */
 export function stateBar(counts: Readonly<Record<TaskState, number>>, total: number): TemplateResult | typeof nothing {
   if (total === 0) return nothing;
-  const shown = TASK_STATE_ORDER.filter((s) => counts[s] > 0);
-  const label = `${shown.map((s) => `${String(counts[s])} ${stateLabel(s)}`).join(', ')}, of ${String(total)} tasks`;
+  const shown = stateBarParts(counts, total);
+  const label = `${shown.map(({ state, count }) => `${String(count)} ${stateWord(state)}`).join(', ')}, of ${String(total)} tasks`;
   return html`<div class="sbar" role="img" aria-label=${label}>${shown.map(
-    (s) => html`<i class="st-${s}" title=${`${String(counts[s])} ${stateLabel(s)}`} ${cssom({ width: `${String((counts[s] / total) * 100)}%`, 'min-width': '1px' })}></i>`,
+    ({ state, count }) => html`<i class="st-${state}" title=${`${String(count)} ${stateWord(state)}`} ${cssom({ width: `${String((count / total) * 100)}%`, 'min-width': '1px' })}></i>`,
   )}</div>`;
 }
-
-/** Most agent dots drawn above one bar. More show a `+`. */
-const MAX_DOTS = 3;
 
 /** `12:04 – 12:06 · busy · waiting on you · 3 subagents`: the bar's time, whether it worked, and its marks (`CHART_TEXT` range and join). */
 export function barTitle(minute: number, barMinutes: number, level: number, mark: BarMarks | undefined, nowMs: number): string {
@@ -86,9 +77,9 @@ export interface TaskTimes {
 }
 
 function barSlot(minute: number, barMinutes: number, level: number, mark: BarMarks | undefined, nowMs: number): TemplateResult {
-  const shown = Math.min(mark?.agents ?? 0, MAX_DOTS);
+  const shown = Math.min(mark?.agents ?? 0, CHART.maxDots);
   return html`<span class="bs" title=${barTitle(minute, barMinutes, level, mark, nowMs)}>
-    ${shown > 0 ? html`<span class="ads">${Array.from({ length: shown }, () => html`<i class="ad"></i>`)}${(mark?.agents ?? 0) > MAX_DOTS ? html`<i class="ad-more">+</i>` : nothing}</span>` : nothing}
+    ${shown > 0 ? html`<span class="ads">${Array.from({ length: shown }, () => html`<i class="ad"></i>`)}${(mark?.agents ?? 0) > CHART.maxDots ? html`<i class="ad-more">+</i>` : nothing}</span>` : nothing}
     ${level > 0 ? html`<i class="b" ${cssom({ height: `${String(Math.round(Math.min(1, level) * 100))}%` })}></i>` : html`<i class="b idle"></i>`}
     ${mark?.waiting === true ? html`<i class="ws"></i>` : nothing}
   </span>`;
@@ -111,7 +102,7 @@ export function activityChart(chart: ActivityLevels | undefined, variant: 'mini'
   // A session chart always keeps the dot band, so its bars keep one scale when the first subagent starts.
   const dots = shownMarks !== undefined;
   const start = formatClock(chart.fromMs, nowMs);
-  const end = chart.toMs === undefined ? CHART_TEXT.open : formatClock(chart.toMs, nowMs);
+  const end = chartEndText(chart.toMs, nowMs);
   const label = chartLabel(start, end, chart.barMinutes);
   const times = variant === 'full' ? html`<div class="times"><span>${start}</span><span>${barSizeText(chart.barMinutes)}</span><span>${end}</span></div>` : nothing;
   return html`<div class="achart ${variant}${dots ? ' dots' : ''}" role="img" aria-label=${label} title=${label}>
@@ -120,20 +111,9 @@ export function activityChart(chart: ActivityLevels | undefined, variant: 'mini'
   </div>`;
 }
 
-function costText(cost: number): string {
-  return cost >= 10 ? String(Math.round(cost)) : cost.toFixed(2);
-}
-
 /** Waited on you, tokens · cost, commits, last done. A missing value shows a dash. */
 export function kpiGrid(kpis: SessionSummary['kpis'], nowMs: number): TemplateResult {
-  const tokens = kpis.tokens === undefined ? DASH : `${formatTokens(kpis.tokens)}${kpis.cost === undefined ? '' : ` · ≈ $${costText(kpis.cost)}`}`;
-  const cells: readonly (readonly [string, string])[] = [
-    ['Waited on you', formatSpan(kpis.waitedMs)],
-    ['Tokens · cost', tokens],
-    ['Commits', kpis.commits === undefined ? DASH : String(kpis.commits)],
-    ['Last done', kpis.lastDoneAt === undefined ? DASH : formatAgo(nowMs - kpis.lastDoneAt)],
-  ];
-  return html`<div class="kpis">${cells.map(([k, v]) => html`<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div></div>`)}</div>`;
+  return html`<div class="kpis">${kpiCells(kpis, nowMs).map(([k, v]) => html`<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div></div>`)}</div>`;
 }
 
 /** Which drill-down and done fold are open (view state), and how to change them. */
@@ -144,14 +124,12 @@ export interface TaskListUi {
   readonly onToggleDone: () => void;
 }
 
-const titleOf = (t: SessionTask): string => t.subject ?? `Task ${t.id}`;
-
 /** A task's drill-down: state flow, time in state, review rounds, blocked reason. `waiting`: the task waits for you. */
 export function taskDrill(t: SessionTask, nowMs: number, waiting = false): TemplateResult {
   const step = FLOW_STEP[t.state];
   return html`<div class="drill">
     <div class="flow">${FLOW.map((s, i) => html`<span class=${i > step ? '' : `on st-${i === step ? t.state : s}`} title=${s}></span>`)}</div>
-    <div>${stateIcon(t.state, waiting)} ${stateLabel(t.state)} for ${formatSpan(nowMs - t.since)}</div>
+    <div>${stateIcon(t.state, waiting)} ${stateWord(t.state)} for ${formatSpan(nowMs - t.since)}</div>
     <div>Review rounds: ${t.reviewRounds}</div>
     ${t.state === 'blocked' ? html`<div>Blocked: ${t.blockedReason ?? DASH}</div>` : nothing}
     <div>Commits: ${DASH}</div>
@@ -170,13 +148,12 @@ function timesOf(t: SessionTask, sessionEndedAt: number | undefined): TaskTimes 
 
 /** `09:05 – 14:30 · 5h 25m`, or `09:05 – now · 30m` while open: the page's span text, for the row's time tooltip. */
 function spanText(times: TaskTimes, nowMs: number): string {
-  const end = times.endedAt === undefined ? CHART_TEXT.open : formatClock(times.endedAt, nowMs);
+  const end = chartEndText(times.endedAt, nowMs);
   return `${formatClock(times.startedAt, nowMs)}${CHART_TEXT.range}${end}${CHART_TEXT.join}${formatSpan((times.endedAt ?? nowMs) - times.startedAt)}`;
 }
 
-function taskRow(t: SessionTask, chartOf: TaskChartOf, nowMs: number, ui: TaskListUi, sessionEndedAt: number | undefined, sessionWaiting: boolean): TemplateResult {
+function taskRow({ task: t, title, time, waiting }: TaskRowModel, chartOf: TaskChartOf, nowMs: number, ui: TaskListUi, sessionEndedAt: number | undefined): TemplateResult {
   const times = timesOf(t, sessionEndedAt);
-  const waiting = taskWaits(t.state, sessionWaiting);
   const open = ui.openTaskId === t.id;
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -189,8 +166,6 @@ function taskRow(t: SessionTask, chartOf: TaskChartOf, nowMs: number, ui: TaskLi
       if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus();
     }
   };
-  const title = titleOf(t);
-  const time = t.state === 'pending' ? stateLabel('pending') : `${stateLabel(t.state)} · ${formatSpan(nowMs - t.since)}`;
   return html`<div class="trow ${open ? 'sel' : ''}" data-task=${t.id} role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} title=${title} @click=${() => { ui.onToggleTask(t.id); }} @keydown=${onKey}>
       ${stateIcon(t.state, waiting)}<span class="tn" title=${title}>${title}</span>${activityChart(chartOf(t), 'task', { nowMs })}<span class="tt" title=${times === undefined ? nothing : spanText(times, nowMs)}>${time}</span>
     </div>
@@ -200,7 +175,7 @@ function taskRow(t: SessionTask, chartOf: TaskChartOf, nowMs: number, ui: TaskLi
 /** One running agent under its task: state icon, kind badge, label, `guessed` after a guessed link (the row is dimmed), duration. */
 function agentRow(a: PictureAgent, nowMs: number): TemplateResult {
   const state = PICTURE_AGENT_STATE[a.state];
-  return html`<div class="agent${a.guessed ? ' guessed' : ''}" data-agent=${a.id}>${stateIcon(state)}<span class="ic-sr">${TASK_STATE_LABEL[state]},</span><span class="kind">${AGENT_KIND_BADGE[a.kind]}</span><span class="al" title=${a.label}>${a.label}</span>${a.guessed ? html`<span class="gw">${GUESSED_WORD}</span>` : nothing}<span class="ad">${formatSpan((a.endedAt ?? nowMs) - a.startedAt)}</span></div>`;
+  return html`<div class="agent${a.guessed ? ' guessed' : ''}" data-agent=${a.id}>${stateIcon(state)}<span class="ic-sr">${TASK_STATE_LABEL[state]},</span><span class="kind">${AGENT_KIND_BADGE[a.kind]}</span><span class="al" title=${a.label}>${a.label}</span>${a.guessed ? html`<span class="gw">${GUESSED_WORD}</span>` : nothing}<span class="ad">${agentSpan(a, nowMs)}</span></div>`;
 }
 
 /**
@@ -209,22 +184,14 @@ function agentRow(a: PictureAgent, nowMs: number): TemplateResult {
  * Under each open task: the agents running on it (`s.picture`). After the tasks: `N working with no task`.
  */
 export function taskList(s: SessionSummary, nowMs: number, ui: TaskListUi, chartOf: TaskChartOf, sessionEndedAt: number | undefined, sessionWaiting: boolean): TemplateResult {
-  const { picture } = s;
-  const agentsOf = new Map(picture.milestones.flatMap((m) => m.tasks.map((row) => [row.task.id, row.running] as const)));
-  // A finished task with an agent still running on it is not folded: it shows its row and the agent.
-  const shown = (t: SessionTask): boolean => !isFinished(t.state) || (agentsOf.get(t.id)?.length ?? 0) > 0;
-  const open = [...s.tasks.filter((t) => !isFinished(t.state)), ...s.tasks.filter((t) => isFinished(t.state) && shown(t))];
-  const done = s.tasks.filter((t) => !shown(t));
-  const more = open.length - OPEN_ROWS;
-  const current = s.groups.some((g) => g.name !== undefined) ? picture.milestones.find((m) => m.name === picture.current) : undefined;
-  const lone = picture.unlinked.running.length;
+  const { milestone, open, more, lone, done } = taskListModel(s, nowMs, sessionWaiting);
   return html`<div class="tasks">
-    ${current === undefined ? nothing : html`<div class="mhead"><span class="mn">${current.name}</span><span class="mc">${current.done}/${current.total} ${DONE_WORD}</span></div>`}
-    ${open.slice(0, OPEN_ROWS).map((t) => html`${taskRow(t, chartOf, nowMs, ui, sessionEndedAt, sessionWaiting)}${(agentsOf.get(t.id) ?? []).map((a) => agentRow(a, nowMs))}`)}
-    ${more > 0 ? html`<div class="more">+ ${more} more</div>` : nothing}
-    ${lone === 0 ? nothing : html`<div class="notask">${lone} ${NO_TASK_LINE_WORD}</div>`}
-    ${ui.doneOpen ? done.map((t) => taskRow(t, chartOf, nowMs, ui, sessionEndedAt, sessionWaiting)) : nothing}
-    ${done.length === 0 ? nothing : html`<button class="fold" @click=${() => { ui.onToggleDone(); }}>${ui.doneOpen ? 'Hide done tasks' : `${TASK_STATE_GLYPH.done} ${plural(done.length, 'done task')}`}</button>`}
+    ${milestone === undefined ? nothing : html`<div class="mhead"><span class="mn">${milestone.name}</span><span class="mc">${milestoneCount(milestone.done, milestone.total)}</span></div>`}
+    ${open.map((row) => html`${taskRow(row, chartOf, nowMs, ui, sessionEndedAt)}${row.agents.map((a) => agentRow(a, nowMs))}`)}
+    ${more > 0 ? html`<div class="more">${moreTasksLine(more)}</div>` : nothing}
+    ${lone === 0 ? nothing : html`<div class="notask">${noTaskLine(lone)}</div>`}
+    ${ui.doneOpen ? done.map((row) => taskRow(row, chartOf, nowMs, ui, sessionEndedAt)) : nothing}
+    ${done.length === 0 ? nothing : html`<button class="fold" @click=${() => { ui.onToggleDone(); }}>${doneFoldLine(done.length, ui.doneOpen)}</button>`}
   </div>`;
 }
 
@@ -267,19 +234,19 @@ ${TASK_STATE_ORDER.map((s) => `.hcard .ic.s-${s} { color:var(--${TASK_STATE_TONE
 .hcard .achart .bars { box-sizing:border-box; display:flex; flex-wrap:nowrap; align-items:stretch; justify-content:flex-end; gap:var(--gap); overflow:hidden; max-width:100%; padding-bottom:var(--bar); }
 .hcard .achart .bars > .bs { flex:0 0 var(--bar); width:var(--bar); min-width:var(--bar); max-width:var(--bar); box-sizing:border-box; position:relative; display:flex; flex-direction:column; justify-content:flex-end; }
 /* Dots sit in a band above the bars, never on a bar: bars take the slot height under the band. */
-.hcard .achart.dots .bars > .bs { padding-top:4px; }
+.hcard .achart.dots .bars > .bs { padding-top:${String(CHART.dotBandPx)}px; }
 .hcard .achart .bs > i.b { display:block; min-height:var(--bar-min); background:var(--run); border-radius:1px 1px 0 0; }
 .hcard .achart .bs > i.b.idle { height:var(--bar-idle); min-height:0; background:var(--idle); border-radius:0; }
 /* The amber mark: under a bar where the session waited for you, in the band the bars leave free. */
-.hcard .achart .bs > i.ws { position:absolute; left:0; right:0; top:100%; margin-top:1px; height:2px; background:var(--review); }
+.hcard .achart .bs > i.ws { position:absolute; left:0; right:0; top:100%; margin-top:${String(CHART.waitGapPx)}px; height:${String(CHART.waitMarkPx)}px; background:var(--review); }
 /* One row of dots in the band. A narrow slot shows the dots that fit; the rest wrap out of sight. */
 .hcard .achart .ads { position:absolute; top:0; left:0; right:0; height:var(--bar); overflow:hidden; display:flex; flex-wrap:wrap; justify-content:center; gap:0 var(--gap); pointer-events:none; }
 .hcard .achart .ad { display:block; flex:none; width:var(--bar); height:var(--bar); border-radius:50%; background:var(--dim); }
 .hcard .achart .ad-more { flex:none; font-style:normal; font-size:7px; line-height:var(--bar); color:var(--dim); }
 .hcard .achart.mini { flex:0 1 auto; }
-.hcard .achart.mini .bars { height:14px; }
+.hcard .achart.mini .bars { height:${String(CHART.miniPx)}px; }
 .hcard .achart.full { margin:6px 0; }
-.hcard .achart.full .bars { height:28px; }
+.hcard .achart.full .bars { height:${String(CHART.fullPx)}px; }
 .hcard .achart.task { flex:0 1 auto; }
 .hcard .achart.task .bars { height:12px; padding-bottom:0; }
 /* Under a chart: the start at the left, the end (or now) at the right. The row takes the chart's width and wraps when it is too narrow. */

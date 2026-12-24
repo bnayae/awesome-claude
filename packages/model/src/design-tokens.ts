@@ -1,6 +1,7 @@
 // One design system for every Herd surface: the page, the sidebar, the band and the pane (spec section 10).
 // No surface keeps its own copy of a state colour, a state label, a chart size, a glyph or a time format.
 // This file has no runtime imports: `scripts/gen-page-tokens.mjs` loads it with Node's type stripping.
+import type { Agent } from './agent.js';
 import type { AgentState } from './state.js';
 import type { TaskState } from './task-list.js';
 import type { PictureAgent } from './task-picture.js';
@@ -93,6 +94,12 @@ export const AGENT_STATE_HINT = {
   failed: 'error, or stopped by you',
 } as const satisfies Readonly<Partial<Record<AgentState, string>>>;
 
+/** The state icon's tooltip and alt text: the label, then what it means (`Idle: turn ended, waiting for your prompt`). */
+export function agentStateTitle(state: AgentState): string {
+  const hint: string | undefined = state === 'running' ? undefined : AGENT_STATE_HINT[state];
+  return hint === undefined ? AGENT_STATE_LABEL[state] : `${AGENT_STATE_LABEL[state]}: ${hint}`;
+}
+
 /** What the task page subtitle adds after a state label (`Idle · waiting for your prompt`). */
 export const AGENT_STATE_PAGE_NOTE = {
   idle: 'waiting for your prompt',
@@ -123,7 +130,14 @@ export const INK = {
   badgeLabel: '#555555',
   badgeCount: '#3a3a3a',
   onBadge: '#ffffff',
+  /** The fallback of the sidebar's `--line` colour. It draws the state ring's track and an idle chart bar. */
+  line: '#333',
+  /** The fallback of the sidebar's `--dim` colour. It draws the agent dots over a chart bar. */
+  dim: '#8a8a8a',
 } as const;
+
+/** The state icon's progress ring: a 20px box, the circle's radius, its stroke width and its length (2 * pi * radius). */
+export const RING = { box: 20, radius: 8, stroke: 2, length: 50.3 } as const;
 
 /** Chart sizes on every surface. A bar never stretches: a chart with more bars is wider. */
 export const CHART = {
@@ -139,6 +153,18 @@ export const CHART = {
   rowBars: 12,
   /** A session chart has at most this many bars. */
   sessionBars: 60,
+  /** The sidebar's mini chart is this tall (border box): the bars, the dot band and the band under the bars. */
+  miniPx: 14,
+  /** The sidebar's full chart is this tall (border box). */
+  fullPx: 28,
+  /** A chart with marks keeps this band above its bars for the agent dots. */
+  dotBandPx: 4,
+  /** The wait mark under a bar is this tall. */
+  waitMarkPx: 2,
+  /** The wait mark sits this far under its bar. */
+  waitGapPx: 1,
+  /** The most agent dots over one bar. */
+  maxDots: 3,
   /** Bar sizes in minutes. The smallest that fits the span is used. */
   sizeStepsMin: [1, 2, 5, 10, 15, 30],
 } as const;
@@ -157,6 +183,11 @@ export const CHART_TEXT = { open: 'now', range: ' – ', join: ' · ', barSize: 
 /** `1 bar = 5 min`. */
 export function barSizeText(barMinutes: number): string {
   return CHART_TEXT.barSize.replace('{n}', String(barMinutes));
+}
+
+/** The end of a chart's span: `now` while the span is open, else the clock time. */
+export function chartEndText(toMs: number | undefined, nowMs: number): string {
+  return toMs === undefined ? CHART_TEXT.open : formatClock(toMs, nowMs);
 }
 
 /** A chart's label from its clock texts: `11:00 – now · 1 bar = 2 min`. */
@@ -185,8 +216,35 @@ export const AGENT_KIND_BADGE = { main: 'main', agent: 'agent', shell: 'shell' }
 /** The word after an agent whose link to its task is a guess, not a tag. */
 export const GUESSED_WORD = 'guessed';
 
+/** `1 commit`, `3 commits`: the count, then the word, with an `s` unless the count is 1. */
+export function plural(n: number, word: string): string {
+  return `${String(n)} ${word}${n === 1 ? '' : 's'}`;
+}
+
+/** Words of an agent row that the sidebar and the pane both show. */
+export const ROW_WORDS = {
+  needsYou: 'needs you',
+  waiting: 'Claude is waiting for you',
+  monitor: 'Monitor ↗',
+  taskPage: 'Task page on claude.ai ↗',
+  nothing: 'Nothing reported yet.',
+} as const;
+
+/** The glyph before each chip of the expanded card. */
+export const CHIP_GLYPH = { worktree: '⎇', branch: '⑂', errors: '⚠', tokens: '◔' } as const;
+
 /** The word after a done count (`4/7 done`) in the page's group count, its done fold line and the sidebar's milestone header. */
 export const DONE_WORD = 'done';
+
+/** `40% done`: the end of the line under the head line. */
+export function pctDoneText(pct: number): string {
+  return `${String(pct)}% ${DONE_WORD}`;
+}
+
+/** `name · repo: question`: a needs-you strip row. Without a question: `ROW_WORDS.waiting`. */
+export function needsYouLine(a: Pick<Agent, 'name' | 'question'> & { readonly repo: Pick<Agent['repo'], 'name'> }): string {
+  return `${a.name} · ${a.repo.name}: ${a.question ?? ROW_WORDS.waiting}`;
+}
 
 /** The words after the count on the page's line over a task's finished agents: `+ 1 finished agent`, `+ 3 finished agents`. */
 export const FINISHED_AGENTS_WORDS = { one: 'finished agent', many: 'finished agents' } as const;

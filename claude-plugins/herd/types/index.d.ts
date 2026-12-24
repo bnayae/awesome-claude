@@ -8,6 +8,8 @@ export type HerdModUi = {
   readonly grouping?: 'repo' | 'flat';
   /** Repository groups folded shut, by repo name. */
   readonly collapsed?: readonly string[];
+  /** Sessions whose done tasks are unfolded, by session id. Optional: a value stored by an older mod has none, and every fold reads as closed. */
+  readonly doneOpen?: readonly string[];
 };
 export type HerdTaskStatus = 'pending' | 'in_progress' | 'completed';
 /** This session's own tasks, as its task tools reported them: TodoWrite's whole list, and TaskCreate/TaskUpdate by id. */

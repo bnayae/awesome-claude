@@ -6,7 +6,7 @@ export { applyAgentsPoll, applyAskClose, applyAskOpen, applyAutoContinue, applyC
 export { activityAt, ageTone, avatarFor, buildView, formatElapsed, headLineNow, nowText, ORDERS, WINDOWS, type Avatar, type ArchivedEntry, type Counts, type GroupModel, type Grouping, type Order, type RibbonModel, type ViewModel, type ViewOptions } from './view.js';
 export { badgeMarkdown, badgeStats, dayKey, parseDays, parseDayStats, streak, type BadgeStats, type DayKey, type DayStats, type StreakMode } from './stats.js';
 export { PROMPT_MAX, promptExcerpt, SUMMARY_MAX } from './prompt-excerpt.js';
-export { parseAgent, parseTaskList } from './parse-agent.js';
+export { parseAgent, parseSnapshotAgent, parseTaskList } from './parse-agent.js';
 export { modView, type ModUi, type ModViewModel } from './mod-view.js';
 export { addUsage, parseUsageDays, USAGE_KEEP_DAYS, usageKeyOf, type UsageDays } from './usage.js';
 export { isMonitorUrl } from './monitor-url.js';
@@ -21,5 +21,7 @@ export { groupActivity, sessionActivity, sessionMarks, taskActivity, taskEnd, te
 export { estimateCost } from './price.js';
 export { isUpkeep, TOOL_KINDS, toolKind, type ToolKind } from './activity.js';
 export { CHROME_NOT_FOUND, chromeInfo, parseChromeInfo, parseOpenPageResult, type ChromeInfo, type ChromeProfile, type OpenPageResult } from './chrome-profile.js';
-export { AGENT_KIND_BADGE, AGENTS_HEADING, AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, AGENT_STATE_TONE, BAND_WORDS, barSizeText, CHART, CHART_TEXT, chartCssVars, chartLabel, DONE_WORD, EXIT_WORD, FINISHED_AGENTS_WORDS, FINISHED_STATES, formatAgo, formatClock, formatSince, formatSpan, GLYPH, GUESSED_WORD, INK, NO_TASK_HEADING, NO_TASK_LINE_WORD, NOTE_MARK, ON_TONE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, PALETTE, PICTURE_AGENT_STATE, STATE_ICON, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TERMINAL_CHART, TIME_FIXTURES, TONES, WAIT_LABEL, type BarMinutes, type Palette, type TimeFixture, type Tone } from './design-tokens.js';
+export { activityChartSvg, stateIconSvg, type Drawing } from './pane-drawings.js';
+export { agentSpan, cardChips, cardIsEmpty, DASH, doneFoldLine, kpiCells, milestoneCount, moreTasksLine, noTaskLine, OPEN_ROWS, stateBarParts, stateWord, taskListModel, type CardChip, type ChipAgent, type StateBarPart, type TaskListModel, type TaskRowModel } from './card-rules.js';
+export { AGENT_KIND_BADGE, AGENTS_HEADING, AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, AGENT_STATE_TONE, agentStateTitle, BAND_WORDS, barSizeText, CHART, CHART_TEXT, chartCssVars, chartEndText, chartLabel, CHIP_GLYPH, DONE_WORD, EXIT_WORD, FINISHED_AGENTS_WORDS, FINISHED_STATES, formatAgo, formatClock, formatSince, formatSpan, GLYPH, GUESSED_WORD, INK, NO_TASK_HEADING, NO_TASK_LINE_WORD, needsYouLine, NOTE_MARK, ON_TONE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, PALETTE, pctDoneText, PICTURE_AGENT_STATE, plural, RING, ROW_WORDS, STATE_ICON, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TERMINAL_CHART, TIME_FIXTURES, TONES, WAIT_LABEL, type BarMinutes, type Palette, type TimeFixture, type Tone } from './design-tokens.js';
 export { AUTO_CONTINUES_MAX, AUTO_LOOP_CAP, AUTO_SCOPES, mergeAutoRules, parseAutoRuleFile, RULE_TEXT_MAX, type AutoAction, type AutoRule, type AutoRuleFile, type AutoScope, type ScopedRule, type UntrustedRuleFile } from './auto-rules.js';

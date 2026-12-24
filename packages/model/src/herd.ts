@@ -1,5 +1,6 @@
 import type { Agent, AgentCall, AutoContinue, ShellJob } from './agent.js';
 import { AUTO_CONTINUES_MAX } from './auto-rules.js';
+import { ROW_WORDS } from './design-tokens.js';
 import { isHerdJob, linkAgent, type TaskLink } from './agent-link.js';
 import type { Ask } from './ask.js';
 import { isRecord } from './guards.js';
@@ -408,7 +409,7 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       // A question notification does not replace the dialog question or the chat question.
       if (agent.dialogQuestion === true) return state;
       if (agent.turnQuestion !== undefined && agent.question === agent.turnQuestion.text) return state;
-      return put(state, { ...agent, question: event.message ?? 'Claude is waiting for you', waitingSince: agent.waitingSince ?? now });
+      return put(state, { ...agent, question: event.message ?? ROW_WORDS.waiting, waitingSince: agent.waitingSince ?? now });
     case 'PermissionDenied':
       return put(state, settleQuestion(untrack(agent, event), now));
     case 'SubagentStart': {

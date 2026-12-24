@@ -1,7 +1,7 @@
-import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, GLYPH, headLineNow, isMonitorUrl, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { AGENT_STATE_GLYPH, cardChips, cardIsEmpty, type CardChip, needsYouLine, pctDoneText, ROW_WORDS, agentStateTitle, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, GLYPH, headLineNow, isMonitorUrl, RING, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
-import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, PAGE_LINK_TEXT, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
+import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
 import { chipLabel, readyCount, setupCard, setupVisible } from './setup-card.js';
 import { DEFAULT_UI, NO_EXTRAS, parseHostMessage, type Extras, type KeyAction, type SetupState, type UiState, type ViewMessage } from './messages.js';
 
@@ -16,12 +16,6 @@ interface Permission {
   readonly sessionId: string;
   readonly question: string;
   readonly detail: string;
-}
-
-/** The state icon's tooltip: the token label, then what it means (`Idle: turn ended, waiting for your prompt`). */
-function stateTitle(state: RibbonModel['state']): string {
-  const hint: string | undefined = state === 'running' ? undefined : AGENT_STATE_HINT[state];
-  return hint === undefined ? AGENT_STATE_LABEL[state] : `${AGENT_STATE_LABEL[state]}: ${hint}`;
 }
 
 /** Actions the row draws itself (📌, Open ▾): the menu lists the other actions (Stop, add-ons) after a separator. */
@@ -469,11 +463,11 @@ export class AgentView extends LitElement {
   private stripRow(r: RibbonModel): TemplateResult {
     const permission = this.answerFromView ? this.permissionFor(r.agent.sessionId) : undefined;
     return html`<div class="sr">
-        ${this.icon(r)}<span class="at">needs you</span>
-        <span class="ap" title=${r.agent.question ?? ''}>${r.agent.name} · ${r.agent.repo.name}: ${r.agent.question ?? 'Claude is waiting for you'}</span>
+        ${this.icon(r)}<span class="at">${ROW_WORDS.needsYou}</span>
+        <span class="ap" title=${r.agent.question ?? ''}>${needsYouLine(r.agent)}</span>
         <span class="sb">
           ${permission === undefined ? nothing : html`<button class="btn pri" data-act="allow" @click=${() => { this.answer(r.agent.sessionId, 'allow'); }}>Allow</button><button class="btn dng" data-act="deny" @click=${() => { this.answer(r.agent.sessionId, 'deny'); }}>Deny</button>`}
-          <button class="btn" data-act="open-monitor" title="Monitor in browser" @click=${() => { this.post({ type: 'open-monitor', agentId: r.agent.id }); }}>Monitor ↗</button>
+          <button class="btn" data-act="open-monitor" title="Monitor in browser" @click=${() => { this.post({ type: 'open-monitor', agentId: r.agent.id }); }}>${ROW_WORDS.monitor}</button>
           <button class="btn" data-act="open-chat" @click=${() => { this.post({ type: 'open-chat', sessionId: r.agent.sessionId }); }}>Open chat</button>
         </span>
       </div>
@@ -484,12 +478,12 @@ export class AgentView extends LitElement {
     const t = r.agent.tasks;
     const ring =
       t !== undefined && t.total > 0 && (r.state === 'running' || r.state === 'near' || r.state === 'quiet')
-        ? svg`<svg class="ring" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" class="rt"/><circle cx="10" cy="10" r="8" class="rf" stroke-dasharray="${((t.done / t.total) * 50.3).toFixed(1)} 50.3"/></svg>`
+        ? svg`<svg class="ring" viewBox="0 0 ${RING.box} ${RING.box}"><circle cx=${RING.box / 2} cy=${RING.box / 2} r=${RING.radius} class="rt"/><circle cx=${RING.box / 2} cy=${RING.box / 2} r=${RING.radius} class="rf" stroke-dasharray="${((t.done / t.total) * RING.length).toFixed(1)} ${RING.length}"/></svg>`
         : nothing;
     // A session that waits for you carries the hand on its icon's corner, as a waiting task does (`stateIcon`). The tooltip already says it waits.
     // By state, not by `sessionWaits`: an ended session keeps its last question in memory, and it does not wait.
     const hand = r.state === 'needs-you' ? html`<i class="wm" aria-hidden="true">${GLYPH.waitMark}</i>` : nothing;
-    return html`<span class="ico st-${r.state}" title=${stateTitle(r.state)}>${ring}<span class="g">${AGENT_STATE_GLYPH[r.state]}</span>${hand}</span>`;
+    return html`<span class="ico st-${r.state}" title=${agentStateTitle(r.state)}>${ring}<span class="g">${AGENT_STATE_GLYPH[r.state]}</span>${hand}</span>`;
   }
 
   /** Every icon says what it is on hover: the repository for a letter, the agent type for an emoji. */
@@ -513,7 +507,7 @@ export class AgentView extends LitElement {
       <div class="l1" @click=${() => { this.focusId = id; this.setUi({ ...this.ui, expanded: this.toggle(this.ui.expanded, id) }); }}>
         ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
         ${r.pinned ? html`<span class="pinm" title="Pinned: stays open">📌</span>` : nothing}
-        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${now}>${now}</span>${needsYou ? html`<span class="pill">needs you</span>` : nothing}${session === undefined ? nothing : activityChart(session.chart, 'mini', { nowMs: this.nowMs, marks: session.marks })}<span class="el">${r.elapsed}</span>
+        <span class="inl ${r.state === 'quiet' ? `age-${String(ageTone(this.nowMs - r.agent.lastStepAt))}` : ''}" title=${now}>${now}</span>${needsYou ? html`<span class="pill">${ROW_WORDS.needsYou}</span>` : nothing}${session === undefined ? nothing : activityChart(session.chart, 'mini', { nowMs: this.nowMs, marks: session.marks })}<span class="el">${r.elapsed}</span>
         ${this.rowActions(r)}
       </div>
       ${r.agent.kind === 'session' && r.agent.task !== undefined ? html`<div class="task" title=${r.agent.task}>${r.agent.task}</div>` : nothing}
@@ -534,7 +528,7 @@ export class AgentView extends LitElement {
   private subLine(r: RibbonModel, summary: SessionSummary): TemplateResult {
     const a = r.agent;
     return html`<div class="sub">
-      <span>${a.repo.name}</span>${a.place.name === '' ? nothing : html`<span class="sw" title=${a.place.name}> · ${a.place.name}</span>`}<span> · ${summary.pct}% done</span>
+      <span>${a.repo.name}</span>${a.place.name === '' ? nothing : html`<span class="sw" title=${a.place.name}> · ${a.place.name}</span>`}<span> · ${pctDoneText(summary.pct)}</span>
     </div>`;
   }
 
@@ -590,29 +584,32 @@ export class AgentView extends LitElement {
    */
   private details(r: RibbonModel, summary: SessionSummary | null, session: SessionChart | undefined): TemplateResult {
     const a = r.agent;
-    const t = a.tasks;
-    const activity = a.activity.slice(-30);
-    const chips = [
-      a.place.name === '' && this.ui.grouping !== 'flat'
-        ? nothing
-        : html`<span class="ch" title=${`${a.place.kind === 'worktree' ? 'Worktree' : 'Branch'} ${a.place.name}`}>${this.ui.grouping === 'flat' ? html`<b>${a.repo.name}</b> ` : nothing}${a.place.kind === 'worktree' ? '⎇' : '⑂'} ${a.place.name}</span>`,
-      // A session whose card body shows the state bar needs no second progress look.
-      t === undefined || t.total === 0 || (summary !== null && summary.total > 0)
-        ? nothing
-        : html`<span class="ch" title=${`Tasks: ${String(t.done)} of ${String(t.total)} done`}><span class="pb"><i ${cssom({ width: `${String(Math.round((t.done / t.total) * 100))}%` })}></i></span>${t.done}/${t.total}</span>`,
-      a.errors === 0 ? nothing : html`<span class="ch err" title="Errors">⚠ ${a.errors}</span>`,
-      a.tokens === undefined ? nothing : html`<span class="ch" title=${`Tokens${a.model === undefined ? '' : ` · ${a.model}`}`}>◔ ${a.tokens.toLocaleString()}</span>`,
-      // A session's card body has its own activity chart; the per-second sparkline is for the rest.
-      summary === null && activity.some((v) => v > 0) ? this.spark(activity) : nothing,
-    ].filter((c) => c !== nothing);
+    const shown = cardChips(a, this.ui.grouping, summary);
+    const chips = shown.map((c) => this.cardChip(c));
     const subagents = r.subagents;
-    if (chips.length === 0 && subagents.length === 0 && summary === null) return html`<div class="det"><span class="dim">Nothing reported yet.</span>${this.claudePage(a)}</div>`;
+    if (cardIsEmpty(shown, subagents.length, summary)) return html`<div class="det"><span class="dim">${ROW_WORDS.nothing}</span>${this.claudePage(a)}</div>`;
     return html`<div class="det">
       ${chips.length === 0 ? nothing : html`<div class="chips">${chips}</div>`}
       ${summary === null ? nothing : this.cardBody(a, summary, session)}
       ${this.claudePage(a)}
       ${subagents.length === 0 ? nothing : html`<div class="subs">${subagents.map((sub) => html`<div class="subr">${this.icon(sub)}${this.avatar(sub.avatar, this.avatarTitle(sub.agent))}<span class="sn">${sub.agent.name}</span><span class="ss">${sub.now}</span><span class="el">${sub.elapsed}</span></div>`)}</div>`}
     </div>`;
+  }
+
+  /** One chip of the open card (`cardChips`). */
+  private cardChip(c: CardChip): TemplateResult {
+    switch (c.kind) {
+      case 'place':
+        return html`<span class="ch" title=${c.title}>${c.repo === undefined ? nothing : html`<b>${c.repo}</b> `}${c.text}</span>`;
+      case 'tasks':
+        return html`<span class="ch" title=${c.title}><span class="pb"><i ${cssom({ width: `${String(c.percent)}%` })}></i></span>${c.text}</span>`;
+      case 'errors':
+        return html`<span class="ch err" title=${c.title}>${c.text}</span>`;
+      case 'tokens':
+        return html`<span class="ch" title=${c.title}>${c.text}</span>`;
+      case 'spark':
+        return this.spark(c.activity);
+    }
   }
 
   /**
@@ -637,13 +634,13 @@ export class AgentView extends LitElement {
    */
   private pageLink(agentId: string, url: string): TemplateResult {
     const chrome = this.connected ? profileChoice(this.chrome) : undefined;
-    if (chrome === undefined) return html`<div class="pgrow"><a href=${url}>${PAGE_LINK_TEXT}</a></div>`;
+    if (chrome === undefined) return html`<div class="pgrow"><a href=${url}>${ROW_WORDS.taskPage}</a></div>`;
     const picker = this.picker?.agentId === agentId ? this.picker.state : undefined;
     const click = (): void => {
       if (defaultProfile(chrome) !== undefined) this.openPage(agentId, {});
       else this.togglePicker(agentId, chrome, false);
     };
-    return html`<div class="pgrow"><button class="pglink" data-act="open-page" aria-expanded=${picker !== undefined && !picker.editing ? 'true' : 'false'} @click=${click}>${PAGE_LINK_TEXT}</button>${editButton(chrome, picker?.editing === true, () => { this.togglePicker(agentId, chrome, true); })}</div>${picker === undefined
+    return html`<div class="pgrow"><button class="pglink" data-act="open-page" aria-expanded=${picker !== undefined && !picker.editing ? 'true' : 'false'} @click=${click}>${ROW_WORDS.taskPage}</button>${editButton(chrome, picker?.editing === true, () => { this.togglePicker(agentId, chrome, true); })}</div>${picker === undefined
       ? nothing
       : profilePicker(chrome, picker, `pp-${agentId}`, {
           select: (dir) => { this.updatePicker((p) => ({ ...p, selected: dir })); },

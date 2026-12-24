@@ -32,14 +32,14 @@ After you install, sessions that already run need `/reload-plugins` or a restart
 
 Type `/herd` to open the pane. It never opens by itself. It works in the terminal, in Claude Desktop, and in the VS Code chat panel, with or without VS Code and the Herd extension.
 
-- **Needs you** at the top: who waits, where, and what Claude asks.
-- **One line per agent**: state, name, what it does now, time since it started. Press a line to see where it runs, its progress, its health, and its last steps.
+- **Needs you** at the top: who waits, where, and what Claude asks. In Claude Desktop and the VS Code chat panel, each row also has a **Monitor ↗** button when the session has a Herd page. It opens that page in your browser.
+- **One line per agent**: state, name, what it does now, time since it started. Press a line to see where it runs, its progress, its health, and its last steps. In Claude Desktop and the VS Code chat panel, a line has a state icon. A session with tasks also has a ring around it when its state is Running, Near done or Quiet. The ring fills as the tasks get done. A small activity chart shows once the session has activity. A session with tasks has a progress bar with `done/total`. Its card has the chips, the activity chart, the task list with the agents on each task, the links, and the session's subagents. Done tasks fold behind "✓ N done tasks".
 - **⇅** changes the order: needs you first, near done first, started first, latest activity.
 - **Badge line** at the bottom: `agents | N running | N shipped | N ✕`.
 - **Status line**: this session's own tasks, `◉ 38% · 3/8 done · 1 in progress · 4 pending`, from its task list (TodoWrite, or TaskCreate and TaskUpdate). Nothing shows while the session has no tasks. Every session at once is in the `/herd` pane.
 - **⧉** opens the full agent view in VS Code (in the Herd sidebar), when VS Code and the Herd extension are installed. When VS Code is installed without the extension, the pane shows how to get it. Nothing installs without your press.
 
-The plugin starts the local Herd service itself when none runs, so the pane works with VS Code closed. It reads `~/.claude-herd/service.json` and asks the service for its state every 2 seconds once you have opened the pane in a session (every 10 seconds before that). If the service cannot start, the pane says why, for example when `node` is not on the PATH Claude Code sees. It answers no permission prompts.
+The plugin starts the local Herd service itself when none runs, so the pane works with VS Code closed. It reads `~/.claude-herd/service.json` and asks the service for its state every 2 seconds once you have opened the pane in a session (every 10 seconds before that). If the service cannot start, the pane says why, for example when `node` is not on the PATH Claude Code sees. It answers no permission prompts and stops no session, on every surface. In Claude Desktop and the VS Code chat panel the pane never prints the monitor address, because it holds the page's token. The **Monitor ↗** button opens it.
 
 ### Turn the pane off
 
@@ -51,11 +51,11 @@ Each session card shows the big picture: a task-state bar with done/total, an ac
 
 Task data comes from `TodoWrite`, or from `TaskCreate` and `TaskUpdate`. Claude Code has those two only with `CLAUDE_CODE_ENABLE_TASKS=1`. A session with no task tool, and the states the native tools lack (`review`, `fixing`, `blocked`, `failed`, `skipped`), use `scripts/tasks.mjs <session> '<json array>'`. It sends the full list once, then only changes. It prints a line only when Herd needs the list again, and it always exits 0. The `SessionStart` note teaches every session this.
 
-The Claude Code band and the `/herd` pane draw each task as a `■` coloured by its state.
+The Claude Code band and the terminal `/herd` pane draw each task as a `■` coloured by its state. In Claude Desktop and the VS Code chat panel, the pane's task list shows a state glyph, the title, the state and the time for each task.
 
 ## Watch one job in detail: the monitor skill
 
-The pane is drawn like the agent view in VS Code: By repo or Flat, the order, the needs-you strip, a heading per repository and one line per agent. To follow one long job task by task, ask Claude for a task monitor ("track this plan on a live progress page"). The `herd:monitor` skill makes the Herd page the monitor: Claude tracks the job with `TaskCreate` and `TaskUpdate`, names tasks `<Group> · <title>` (the page groups on ` · `), and posts one chat line, `▸ Monitor running · open it from the Herd band below`. Open the page from the Herd band. Claude never prints its URL. Ask in the chat for a claude.ai page ("also put it on a claude.ai page") and the skill publishes a private claude.ai Artifact page too. The Herd page does not need it.
+In Claude Desktop and the VS Code chat panel, the pane is drawn like the agent view in VS Code. In the terminal it is drawn as text rows. Both have: By repo or Flat, the order, the needs-you strip, a heading per repository and one line per agent. To follow one long job task by task, ask Claude for a task monitor ("track this plan on a live progress page"). The `herd:monitor` skill makes the Herd page the monitor: Claude tracks the job with `TaskCreate` and `TaskUpdate`, names tasks `<Group> · <title>` (the page groups on ` · `), and posts one chat line, `▸ Monitor running · open it from the Herd band below`. Open the page from the Herd band. Claude never prints its URL. Ask in the chat for a claude.ai page ("also put it on a claude.ai page") and the skill publishes a private claude.ai Artifact page too. The Herd page does not need it.
 
 The Herd page is the task page:
 

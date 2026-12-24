@@ -39,6 +39,7 @@ var TASK_STATE_TONE = {
   pending: "wait",
   skipped: "wait"
 };
+var TASK_STATE_ORDER = ["done", "review", "fixing", "running", "blocked", "failed", "pending", "skipped"];
 var TASK_STATE_LABEL = {
   done: "Done",
   running: "Running",
@@ -69,6 +70,27 @@ var AGENT_STATE_TONE = {
   shipped: "ok",
   failed: "block"
 };
+var AGENT_STATE_LABEL = {
+  running: "Running",
+  near: "Near done",
+  "needs-you": "Needs you",
+  quiet: "Quiet",
+  idle: "Idle",
+  shipped: "Shipped",
+  failed: "Failed"
+};
+var AGENT_STATE_HINT = {
+  near: "75%+ of its tasks",
+  "needs-you": "Claude waits for your answer",
+  quiet: "no step for a while",
+  idle: "turn ended, waiting for your prompt",
+  shipped: "finished successfully",
+  failed: "error, or stopped by you"
+};
+function agentStateTitle(state) {
+  const hint = state === "running" ? void 0 : AGENT_STATE_HINT[state];
+  return hint === void 0 ? AGENT_STATE_LABEL[state] : `${AGENT_STATE_LABEL[state]}: ${hint}`;
+}
 var AGENT_STATE_GLYPH = {
   running: "\u273B",
   near: "\u273B",
@@ -85,8 +107,13 @@ var INK = {
   nowLine: "#9cdcfe",
   badgeLabel: "#555555",
   badgeCount: "#3a3a3a",
-  onBadge: "#ffffff"
+  onBadge: "#ffffff",
+  /** The fallback of the sidebar's `--line` colour. It draws the state ring's track and an idle chart bar. */
+  line: "#333",
+  /** The fallback of the sidebar's `--dim` colour. It draws the agent dots over a chart bar. */
+  dim: "#8a8a8a"
 };
+var RING = { box: 20, radius: 8, stroke: 2, length: 50.3 };
 var CHART = {
   barPx: 3,
   gapPx: 1,
@@ -100,14 +127,64 @@ var CHART = {
   rowBars: 12,
   /** A session chart has at most this many bars. */
   sessionBars: 60,
+  /** The sidebar's mini chart is this tall (border box): the bars, the dot band and the band under the bars. */
+  miniPx: 14,
+  /** The sidebar's full chart is this tall (border box). */
+  fullPx: 28,
+  /** A chart with marks keeps this band above its bars for the agent dots. */
+  dotBandPx: 4,
+  /** The wait mark under a bar is this tall. */
+  waitMarkPx: 2,
+  /** The wait mark sits this far under its bar. */
+  waitGapPx: 1,
+  /** The most agent dots over one bar. */
+  maxDots: 3,
   /** Bar sizes in minutes. The smallest that fits the span is used. */
   sizeStepsMin: [1, 2, 5, 10, 15, 30]
 };
+var CHART_TEXT = { open: "now", range: " \u2013 ", join: " \xB7 ", barSize: "1 bar = {n} min" };
+function barSizeText(barMinutes) {
+  return CHART_TEXT.barSize.replace("{n}", String(barMinutes));
+}
+function chartEndText(toMs, nowMs) {
+  return toMs === void 0 ? CHART_TEXT.open : formatClock(toMs, nowMs);
+}
+function chartLabel(from, to, barMinutes) {
+  return `${from}${CHART_TEXT.range}${to}${CHART_TEXT.join}${barSizeText(barMinutes)}`;
+}
 var TERMINAL_CHART = { blocks: "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588", work: "run", idle: "wait" };
 var GLYPH = { cell: "\u25A0", waitMark: "\u270B" };
+var AGENT_KIND_BADGE = { main: "main", agent: "agent", shell: "shell" };
+var GUESSED_WORD = "guessed";
+function plural(n, word) {
+  return `${String(n)} ${word}${n === 1 ? "" : "s"}`;
+}
+var ROW_WORDS = {
+  needsYou: "needs you",
+  waiting: "Claude is waiting for you",
+  monitor: "Monitor \u2197",
+  taskPage: "Task page on claude.ai \u2197",
+  nothing: "Nothing reported yet."
+};
+var CHIP_GLYPH = { worktree: "\u2387", branch: "\u2442", errors: "\u26A0", tokens: "\u25D4" };
+var DONE_WORD = "done";
+function pctDoneText(pct) {
+  return `${String(pct)}% ${DONE_WORD}`;
+}
+function needsYouLine(a) {
+  return `${a.name} \xB7 ${a.repo.name}: ${a.question ?? ROW_WORDS.waiting}`;
+}
+var NO_TASK_LINE_WORD = "working with no task";
 var BAND_WORDS = { waits: "waits on you", working: "working", idle: "nothing running", join: " \xB7 " };
+var PICTURE_AGENT_STATE = { running: "running", done: "done", failed: "failed", stopped: "skipped" };
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 var pad2 = (n) => String(n).padStart(2, "0");
+function formatClock(ms, nowMs) {
+  const d = new Date(ms);
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  if (d.toDateString() === new Date(nowMs).toDateString()) return time;
+  return `${MONTHS[d.getMonth()] ?? ""} ${String(d.getDate())}, ${time}`;
+}
 function formatSpan(ms) {
   const m = Math.max(0, Math.floor(ms / 6e4));
   return m < 60 ? `${String(m)}m` : `${String(Math.floor(m / 60))}h ${pad2(m % 60)}m`;
@@ -295,7 +372,7 @@ function formatElapsed(ms) {
 function nowText(agent, state, nowMs) {
   switch (state) {
     case "needs-you":
-      return `Waiting ${formatSince(nowMs - (agent.waitingSince ?? agent.lastStepAt))} \xB7 ${agent.question ?? "Claude is waiting for you"}`;
+      return `Waiting ${formatSince(nowMs - (agent.waitingSince ?? agent.lastStepAt))} \xB7 ${agent.question ?? ROW_WORDS.waiting}`;
     case "quiet": {
       const quiet = formatSince(nowMs - agent.lastStepAt);
       return agent.currentStep === void 0 ? quiet : `${agent.currentStep} \xB7 ${quiet}`;
@@ -568,6 +645,51 @@ function parseAgent(value) {
     activity: []
   };
 }
+function parseLink(value) {
+  if (!isRecord(value)) return void 0;
+  const taskId = str(value, "taskId");
+  const by = str(value, "by");
+  return taskId !== void 0 && (by === "tag" || by === "guess") ? { taskId, by } : void 0;
+}
+function jobState(value) {
+  return value === "running" || value === "done" || value === "failed" || value === "stopped" ? value : void 0;
+}
+function parseJob(value) {
+  if (!isRecord(value)) return void 0;
+  const toolUseId = str(value, "toolUseId");
+  const label = str(value, "label");
+  const startedAt = num(value, "startedAt");
+  const state = jobState(str(value, "state"));
+  if (toolUseId === void 0 || label === void 0 || startedAt === void 0 || state === void 0) return void 0;
+  const jobId = str(value, "jobId");
+  const link = parseLink(value["link"]);
+  const endedAt = num(value, "endedAt");
+  const exitCode = num(value, "exitCode");
+  return {
+    toolUseId,
+    label,
+    startedAt,
+    state,
+    ...jobId === void 0 ? {} : { jobId },
+    ...link === void 0 ? {} : { link },
+    ...endedAt === void 0 ? {} : { endedAt },
+    ...exitCode === void 0 ? {} : { exitCode }
+  };
+}
+function parseSnapshotAgent(value) {
+  const agent = parseAgent(value);
+  if (agent === null || !isRecord(value)) return null;
+  const description = str(value, "description");
+  const link = parseLink(value["link"]);
+  const rawJobs = value["shellJobs"];
+  const shellJobs = Array.isArray(rawJobs) ? rawJobs.flatMap((job) => parseJob(job) ?? []) : void 0;
+  return {
+    ...agent,
+    ...description === void 0 ? {} : { description },
+    ...link === void 0 ? {} : { link },
+    ...shellJobs === void 0 ? {} : { shellJobs }
+  };
+}
 
 // ../../packages/model/src/mod-view.ts
 var MIN_PROTOCOL = 3;
@@ -582,6 +704,20 @@ function modView(snapshot, ui, nowMs) {
   const c = view.counts;
   const badgeLine = `agents | ${String(c.running)} running | ${String(c.shipped)} shipped${c.failed > 0 ? ` | ${String(c.failed)} \u2715` : ""}`;
   return { needsYou: view.needsYou, ribbons: view.groups.flatMap((g) => g.ribbons), groups: view.groups, counts: c, badge, badgeLine };
+}
+
+// ../../packages/model/src/monitor-url.ts
+var MAX_LENGTH = 512;
+var PATH = /^\/(artifact|artifacts|public\/artifacts)\/[A-Za-z0-9_-]+\/?$/;
+function isMonitorUrl(url) {
+  if (url.length > MAX_LENGTH) return false;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === "https:" && parsed.hostname === "claude.ai" && parsed.username === "" && parsed.password === "" && parsed.port === "" && PATH.test(parsed.pathname);
 }
 
 // ../../packages/model/src/task-picture.ts
@@ -766,7 +902,6 @@ function stateBarCells(s, cells) {
   const filled = s.total === 0 ? 0 : Math.round(s.done / s.total * n);
   return { filled, empty: n - filled };
 }
-var plural = (n, word) => `${String(n)} ${word}${n === 1 ? "" : "s"}`;
 function kpiLine(s, nowMs) {
   const { kpis } = s;
   return [
@@ -813,6 +948,20 @@ function sessionActivity(session, nowMs) {
   const endMin = Math.max(startMin, endMinuteOf(session, nowMs));
   return levels(detail, [startMin, endMin], SESSION_MAX_BARS, session.endedAt);
 }
+function sessionMarks(session, chart, nowMs) {
+  const openWait = session.waitingSince !== void 0 && session.endedAt === void 0 ? [[minuteOf(session.waitingSince), endMinuteOf(session, nowMs)]] : [];
+  const waits = [...session.timeline?.waiting ?? [], ...openWait];
+  const detail = session.timeline?.detail ?? [];
+  const startMin = minuteOf(chart.fromMs);
+  return chart.bars.map((_, i) => {
+    const first = startMin + i * chart.barMinutes;
+    const last = first + chart.barMinutes - 1;
+    return {
+      waiting: waits.some(([a, b]) => a <= last && b >= first),
+      agents: detail.reduce((most, d) => d.minute >= first && d.minute <= last ? Math.max(most, d.agents) : most, 0)
+    };
+  });
+}
 function terminalBars(chart, cells) {
   const keep = Math.min(CHART.taskBars, Math.max(0, Math.floor(cells)));
   if (chart === void 0 || keep === 0) return [];
@@ -821,29 +970,220 @@ function terminalBars(chart, cells) {
     (level) => level > 0 ? { glyph: TERMINAL_CHART.blocks.charAt(Math.min(top, Math.max(1, Math.round(level * top)))), tone: TERMINAL_CHART.work } : { glyph: TERMINAL_CHART.blocks.charAt(0), tone: TERMINAL_CHART.idle }
   );
 }
+
+// ../../packages/model/src/pane-drawings.ts
+var RING_STATES = ["running", "near", "quiet"];
+var GLYPH_SIZE = 11;
+var MARK_SIZE = 8;
+function stateIconSvg(state, tasks, palette, glyphInside) {
+  const tone = palette[AGENT_STATE_TONE[state]];
+  const center = String(RING.box / 2);
+  const ring = tasks !== void 0 && tasks.total > 0 && RING_STATES.includes(state) ? tasks : void 0;
+  const parts = [];
+  if (ring !== void 0) {
+    const circle = `cx="${center}" cy="${center}" r="${String(RING.radius)}" fill="none" stroke-width="${String(RING.stroke)}"`;
+    const dash = `${(ring.done / ring.total * RING.length).toFixed(1)} ${String(RING.length)}`;
+    parts.push(
+      `<g transform="rotate(-90 ${center} ${center})">`,
+      `<circle ${circle} stroke="${INK.line}"/>`,
+      `<circle ${circle} stroke="${tone}" stroke-linecap="round" stroke-dasharray="${dash}"/>`,
+      "</g>"
+    );
+  }
+  if (glyphInside) {
+    parts.push(
+      `<text x="${center}" y="${center}" fill="${tone}" font-size="${String(GLYPH_SIZE)}" text-anchor="middle" dominant-baseline="central">${AGENT_STATE_GLYPH[state]}</text>`
+    );
+    if (state === "needs-you") {
+      parts.push(
+        `<text x="${String(RING.box)}" y="${String(MARK_SIZE)}" font-size="${String(MARK_SIZE)}" text-anchor="end">${GLYPH.waitMark}</text>`
+      );
+    }
+  }
+  const size = String(RING.box);
+  const alt = ring === void 0 ? agentStateTitle(state) : `${agentStateTitle(state)}, ${String(ring.done)} of ${String(ring.total)} tasks done`;
+  return {
+    source: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${parts.join("")}</svg>`,
+    alt,
+    width: RING.box,
+    height: RING.box
+  };
+}
+var px = (n) => String(Math.round(n * 100) / 100);
+function activityChartSvg(chart, variant, marks, nowMs, palette) {
+  if (chart === void 0 || chart.bars.length === 0) return null;
+  const skip = variant === "mini" ? Math.max(0, chart.bars.length - CHART.taskBars) : 0;
+  const levels2 = chart.bars.slice(skip);
+  const shownMarks = marks?.slice(skip);
+  const height = variant === "mini" ? CHART.miniPx : CHART.fullPx;
+  const width = levels2.length * CHART.barPx + (levels2.length - 1) * CHART.gapPx;
+  const top = shownMarks === void 0 ? 0 : CHART.dotBandPx;
+  const floor = height - CHART.barPx;
+  const room = floor - top;
+  const parts = [];
+  levels2.forEach((level, i) => {
+    const x = i * (CHART.barPx + CHART.gapPx);
+    const barHeight = level > 0 ? Math.max(CHART.minBarPx, room * Math.round(Math.min(1, level) * 100) / 100) : CHART.idlePx;
+    const fill = level > 0 ? palette.run : INK.line;
+    parts.push(`<rect x="${px(x)}" y="${px(floor - barHeight)}" width="${String(CHART.barPx)}" height="${px(barHeight)}" fill="${fill}"/>`);
+    const mark = shownMarks?.[i];
+    if (mark === void 0) return;
+    if (mark.waiting) {
+      parts.push(
+        `<rect x="${px(x)}" y="${px(floor + CHART.waitGapPx)}" width="${String(CHART.barPx)}" height="${String(CHART.waitMarkPx)}" fill="${palette.review}"/>`
+      );
+    }
+    if (mark.agents >= 1) {
+      parts.push(`<circle cx="${px(x + CHART.barPx / 2)}" cy="${px(CHART.barPx / 2)}" r="${px(CHART.barPx / 2)}" fill="${INK.dim}"/>`);
+    }
+  });
+  return {
+    source: `<svg xmlns="http://www.w3.org/2000/svg" width="${String(width)}" height="${String(height)}" viewBox="0 0 ${String(width)} ${String(height)}">${parts.join("")}</svg>`,
+    alt: chartLabel(formatClock(chart.fromMs, nowMs), chartEndText(chart.toMs, nowMs), chart.barMinutes),
+    width,
+    height
+  };
+}
+
+// ../../packages/model/src/card-rules.ts
+var OPEN_ROWS = 20;
+var DASH = "\u2014";
+function stateWord(s) {
+  return TASK_STATE_LABEL[s].toLowerCase();
+}
+function costText(cost) {
+  return cost >= 10 ? String(Math.round(cost)) : cost.toFixed(2);
+}
+function kpiCells(kpis, nowMs) {
+  const tokens = kpis.tokens === void 0 ? DASH : `${formatTokens(kpis.tokens)}${kpis.cost === void 0 ? "" : ` \xB7 \u2248 $${costText(kpis.cost)}`}`;
+  return [
+    ["Waited on you", formatSpan(kpis.waitedMs)],
+    ["Tokens \xB7 cost", tokens],
+    ["Commits", kpis.commits === void 0 ? DASH : String(kpis.commits)],
+    ["Last done", kpis.lastDoneAt === void 0 ? DASH : formatAgo(nowMs - kpis.lastDoneAt)]
+  ];
+}
+function stateBarParts(counts, total) {
+  if (total === 0) return [];
+  const parts = TASK_STATE_ORDER.filter((s) => counts[s] > 0).map((state) => ({ state, count: counts[state], percent: Math.max(1, Math.floor(counts[state] / total * 100)) }));
+  if (parts.length === 0) return [];
+  const diff = 100 - parts.reduce((sum, p) => sum + p.percent, 0);
+  const largest = parts.reduce((best, p) => p.count > best.count ? p : best);
+  return parts.map((p) => p === largest ? { ...p, percent: p.percent + diff } : p);
+}
+function taskListModel(s, nowMs, sessionWaiting) {
+  const { picture } = s;
+  const agentsOf = new Map(picture.milestones.flatMap((m) => m.tasks.map((row) => [row.task.id, row.running])));
+  const rowOf = (t) => ({
+    task: t,
+    title: t.subject ?? `Task ${t.id}`,
+    time: t.state === "pending" ? stateWord("pending") : `${stateWord(t.state)} \xB7 ${formatSpan(nowMs - t.since)}`,
+    waiting: taskWaits(t.state, sessionWaiting),
+    agents: agentsOf.get(t.id) ?? []
+  });
+  const shown = (t) => !isFinished(t.state) || (agentsOf.get(t.id)?.length ?? 0) > 0;
+  const open = [...s.tasks.filter((t) => !isFinished(t.state)), ...s.tasks.filter((t) => isFinished(t.state) && shown(t))];
+  const done = s.tasks.filter((t) => !shown(t));
+  const current = s.groups.some((g) => g.name !== void 0) ? picture.milestones.find((m) => m.name === picture.current) : void 0;
+  return {
+    milestone: current === void 0 ? void 0 : { name: current.name, done: current.done, total: current.total },
+    open: open.slice(0, OPEN_ROWS).map(rowOf),
+    more: Math.max(0, open.length - OPEN_ROWS),
+    lone: picture.unlinked.running.length,
+    done: done.map(rowOf)
+  };
+}
+function agentSpan(a, nowMs) {
+  return formatSpan((a.endedAt ?? nowMs) - a.startedAt);
+}
+function moreTasksLine(more) {
+  return `+ ${String(more)} more`;
+}
+function doneFoldLine(done, open) {
+  return open ? "Hide done tasks" : `${TASK_STATE_GLYPH.done} ${plural(done, "done task")}`;
+}
+function noTaskLine(lone) {
+  return `${String(lone)} ${NO_TASK_LINE_WORD}`;
+}
+function milestoneCount(done, total) {
+  return `${String(done)}/${String(total)} ${DONE_WORD}`;
+}
+var SPARK_SECONDS = 30;
+function cardChips(a, grouping, summary) {
+  const chips = [];
+  const flat = grouping === "flat";
+  if (a.place.name !== "" || flat) {
+    const worktree = a.place.kind === "worktree";
+    const text = `${worktree ? CHIP_GLYPH.worktree : CHIP_GLYPH.branch} ${a.place.name}`;
+    const title = `${worktree ? "Worktree" : "Branch"} ${a.place.name}`;
+    chips.push(flat ? { kind: "place", repo: a.repo.name, text, title } : { kind: "place", text, title });
+  }
+  const t = a.tasks;
+  if (t !== void 0 && t.total > 0 && !(summary !== null && summary.total > 0)) {
+    chips.push({ kind: "tasks", done: t.done, total: t.total, percent: Math.round(t.done / t.total * 100), text: `${String(t.done)}/${String(t.total)}`, title: `Tasks: ${String(t.done)} of ${String(t.total)} done` });
+  }
+  if (a.errors !== 0) chips.push({ kind: "errors", text: `${CHIP_GLYPH.errors} ${String(a.errors)}`, title: "Errors" });
+  if (a.tokens !== void 0) chips.push({ kind: "tokens", text: `${CHIP_GLYPH.tokens} ${a.tokens.toLocaleString()}`, title: `Tokens${a.model === void 0 ? "" : ` \xB7 ${a.model}`}` });
+  const activity = a.activity.slice(-SPARK_SECONDS);
+  if (summary === null && activity.some((v) => v > 0)) chips.push({ kind: "spark", activity });
+  return chips;
+}
+function cardIsEmpty(chips, subagents, summary) {
+  return chips.length === 0 && subagents === 0 && summary === null;
+}
 export {
+  AGENT_KIND_BADGE,
   AGENT_STATE_GLYPH,
+  AGENT_STATE_LABEL,
   AGENT_STATE_TONE,
   BAND_WORDS,
+  CHART_TEXT,
+  CHIP_GLYPH,
+  DONE_WORD,
   GLYPH,
+  GUESSED_WORD,
   INK,
+  NO_TASK_LINE_WORD,
   ON_TONE,
+  OPEN_ROWS,
   ORDERS,
   PALETTE,
+  PICTURE_AGENT_STATE,
+  ROW_WORDS,
   TASK_STATES,
   TASK_STATE_GLYPH,
   TASK_STATE_LABEL,
   TASK_STATE_TONE,
+  activityChartSvg,
+  agentSpan,
   bandTasks,
+  barSizeText,
+  cardChips,
+  cardIsEmpty,
+  chartEndText,
+  doneFoldLine,
+  formatClock,
   headLineNow,
   isFinished,
+  isMonitorUrl,
+  kpiCells,
   kpiLine,
+  milestoneCount,
   modView,
+  moreTasksLine,
+  needsYouLine,
+  noTaskLine,
   parseAgent,
+  parseSnapshotAgent,
   parseTaskList,
+  pctDoneText,
   sessionActivity,
+  sessionMarks,
   sessionSummary,
   stateBarCells,
+  stateBarParts,
+  stateIconSvg,
+  taskListModel,
   taskWaits,
   terminalBars
 };

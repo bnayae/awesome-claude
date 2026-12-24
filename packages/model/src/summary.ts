@@ -1,6 +1,6 @@
 import type { Agent } from './agent.js';
 import { estimateCost } from './price.js';
-import { formatAgo, formatSpan } from './design-tokens.js';
+import { formatAgo, formatSpan, plural } from './design-tokens.js';
 import { isFinished, splitSubject, taskCounts, type SessionTask, type TaskState } from './task-list.js';
 import { taskPicture, type TaskPicture } from './task-picture.js';
 import { MS_PER_MINUTE, minuteOf, type MinuteRun } from './timeline.js';
@@ -132,8 +132,6 @@ export function stateBarCells(s: { readonly done: number; readonly total: number
   const filled = s.total === 0 ? 0 : Math.round((s.done / s.total) * n);
   return { filled, empty: n - filled };
 }
-
-const plural = (n: number, word: string): string => `${String(n)} ${word}${n === 1 ? '' : 's'}`;
 
 /** `waited 20m · 1 subagent · 4.1M tok · 12 commits · last done 2h 05m ago` (durations in the shared form); parts with an unknown value are left out. */
 export function kpiLine(s: SessionSummary, nowMs: number): string {

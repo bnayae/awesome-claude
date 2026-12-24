@@ -3,7 +3,7 @@
 export type Order = 'needs' | 'near' | 'started' | 'active'
 export type Grouping = 'repo' | 'flat'
 export type Avatar = { readonly kind: 'emoji'; readonly emoji: string } | { readonly kind: 'letter'; readonly letter: string; readonly colour: string }
-export type AgentState = 'running' | 'near' | 'needs-you' | 'quiet' | 'shipped' | 'failed'
+export type AgentState = 'running' | 'near' | 'needs-you' | 'quiet' | 'idle' | 'shipped' | 'failed'
 export interface ModAgent {
   readonly id: string
   readonly kind: 'session' | 'subagent'
@@ -19,7 +19,12 @@ export interface ModAgent {
   readonly tasks?: { readonly done: number; readonly total: number }
   readonly toolCalls: number
   readonly errors: number
+  /** Only when a source gives it. */
+  readonly tokens?: number
+  readonly model?: string
   readonly recentSteps: readonly string[]
+  /** Tool calls per second, last 30 seconds. */
+  readonly activity: readonly number[]
 }
 export interface ModRibbon {
   readonly agent: ModAgent
@@ -85,6 +90,8 @@ export interface SessionSummary {
   }
 }
 export declare function parseAgent(value: unknown): Agent | null
+/** `parseAgent` plus the snapshot's in-memory fields (`description`, `link`, `shellJobs`), each checked. */
+export declare function parseSnapshotAgent(value: unknown): Agent | null
 /** The rows of a task list that parse; a bad row is dropped. */
 export declare function parseTaskList(value: readonly unknown[]): SessionTask[]
 /** What the band shows of a task list: the current milestone (none when its tasks have no group), the working tasks and the blocked ones. */
@@ -113,8 +120,7 @@ export interface TerminalBar {
 export declare function terminalBars(chart: ActivityLevels | undefined, cells: number): readonly TerminalBar[]
 /** A ribbon's head-line text: its now text, or only its step when quiet (the chart takes the quiet age's place). */
 export declare function headLineNow(r: ModRibbon): string
-// Design tokens (packages/model/src/design-tokens.ts). `AGENT_STATE_TONE` also maps `idle` at run time;
-// this file's `AgentState` leaves it out, as the mod never draws it.
+// Design tokens (packages/model/src/design-tokens.ts).
 export type Tone = 'ok' | 'run' | 'review' | 'fix' | 'block' | 'wait'
 export type Palette = Readonly<Record<Tone, string>>
 export declare const PALETTE: { readonly dark: Palette; readonly light: Palette }
@@ -126,4 +132,89 @@ export declare const TASK_STATE_LABEL: Readonly<Record<TaskState, string>>
 export declare const TASK_STATE_GLYPH: Readonly<Record<TaskState, string>>
 export declare const AGENT_STATE_GLYPH: Readonly<Record<AgentState, string>>
 export declare const ON_TONE: { readonly dark: string; readonly light: string }
-export declare const INK: { readonly nowStep: string; readonly nowLine: string; readonly badgeLabel: string; readonly badgeCount: string; readonly onBadge: string }
+export declare const INK: { readonly nowStep: string; readonly nowLine: string; readonly badgeLabel: string; readonly badgeCount: string; readonly onBadge: string; readonly line: string; readonly dim: string }
+// The pane's drawings (packages/model/src/pane-drawings.ts): SVG source, its alt text and its size.
+export interface Drawing {
+  readonly source: string
+  readonly alt: string
+  readonly width: number
+  readonly height: number
+}
+export declare function stateIconSvg(state: AgentState, tasks: { readonly done: number; readonly total: number } | undefined, palette: Palette, glyphInside: boolean): Drawing
+export declare function activityChartSvg(chart: ActivityLevels | undefined, variant: 'mini' | 'full', marks: readonly BarMarks[] | undefined, nowMs: number, palette: Palette): Drawing | null
+/** What else happened in one bar of a session chart: whether the session waited for you, and the most subagents running at once. */
+export interface BarMarks {
+  readonly waiting: boolean
+  readonly agents: number
+}
+export declare function sessionMarks(session: Agent, chart: ActivityLevels, nowMs: number): readonly BarMarks[]
+// The card rules (packages/model/src/card-rules.ts).
+export type PictureAgent = {
+  readonly id: string
+  readonly kind: 'agent' | 'shell'
+  readonly label: string
+  readonly state: 'running' | 'done' | 'failed' | 'stopped'
+  /** The link to its task is a guess, not a tag. */
+  readonly guessed: boolean
+  readonly startedAt: number
+  readonly endedAt?: number
+  /** Shell jobs only, when the job ended with one. */
+  readonly exitCode?: number
+}
+export interface StateBarPart {
+  readonly state: TaskState
+  readonly count: number
+  readonly percent: number
+}
+export interface TaskRowModel {
+  readonly task: SessionTask
+  readonly title: string
+  readonly time: string
+  readonly waiting: boolean
+  readonly agents: readonly PictureAgent[]
+}
+export interface TaskListModel {
+  readonly milestone: { readonly name: string; readonly done: number; readonly total: number } | undefined
+  /** At most `OPEN_ROWS`. */
+  readonly open: readonly TaskRowModel[]
+  /** Open tasks past `OPEN_ROWS`. */
+  readonly more: number
+  /** Agents working with no task. */
+  readonly lone: number
+  readonly done: readonly TaskRowModel[]
+}
+export declare const OPEN_ROWS: 20
+export declare function kpiCells(kpis: SessionSummary['kpis'], nowMs: number): readonly (readonly [label: string, value: string])[]
+export declare function stateBarParts(counts: Readonly<Record<TaskState, number>>, total: number): readonly StateBarPart[]
+export declare function taskListModel(s: SessionSummary, nowMs: number, sessionWaiting: boolean): TaskListModel
+export declare function agentSpan(a: PictureAgent, nowMs: number): string
+export declare function moreTasksLine(more: number): string
+export declare function doneFoldLine(done: number, open: boolean): string
+export declare function noTaskLine(lone: number): string
+export declare function milestoneCount(done: number, total: number): string
+export declare function isMonitorUrl(url: string): boolean
+/** One chip of an open agent card: what it reads and what it says on hover. In Flat a place chip names its repo first. */
+export type CardChip =
+  | { readonly kind: 'place'; readonly repo?: string; readonly text: string; readonly title: string }
+  | { readonly kind: 'tasks'; readonly done: number; readonly total: number; readonly percent: number; readonly text: string; readonly title: string }
+  | { readonly kind: 'errors'; readonly text: string; readonly title: string }
+  | { readonly kind: 'tokens'; readonly text: string; readonly title: string }
+  | { readonly kind: 'spark'; readonly activity: readonly number[] }
+export declare function cardChips(a: Pick<ModAgent, 'repo' | 'place' | 'tasks' | 'errors' | 'tokens' | 'model' | 'activity'>, grouping: Grouping, summary: SessionSummary | null): readonly CardChip[]
+export declare function cardIsEmpty(chips: readonly CardChip[], subagents: number, summary: SessionSummary | null): boolean
+// More design tokens: the words of an agent row, the picture's words and the chart's texts.
+export declare const ROW_WORDS: { readonly needsYou: 'needs you'; readonly waiting: 'Claude is waiting for you'; readonly monitor: 'Monitor ↗'; readonly taskPage: 'Task page on claude.ai ↗'; readonly nothing: 'Nothing reported yet.' }
+export declare const CHIP_GLYPH: { readonly worktree: '⎇'; readonly branch: '⑂'; readonly errors: '⚠'; readonly tokens: '◔' }
+export declare function pctDoneText(pct: number): string
+export declare function needsYouLine(a: { readonly name: string; readonly repo: { readonly name: string }; readonly question?: string }): string
+export declare const AGENT_KIND_BADGE: { readonly main: 'main'; readonly agent: 'agent'; readonly shell: 'shell' }
+export declare const GUESSED_WORD: 'guessed'
+export declare const DONE_WORD: 'done'
+export declare const NO_TASK_LINE_WORD: 'working with no task'
+export declare const PICTURE_AGENT_STATE: { readonly running: 'running'; readonly done: 'done'; readonly failed: 'failed'; readonly stopped: 'skipped' }
+export declare const AGENT_STATE_LABEL: Readonly<Record<AgentState, string>>
+export declare const CHART_TEXT: { readonly open: 'now'; readonly range: ' – '; readonly join: ' · '; readonly barSize: '1 bar = {n} min' }
+export declare function barSizeText(barMinutes: number): string
+export declare function formatClock(ms: number, nowMs: number): string
+/** A chart's end: `now` while open, else its clock time. */
+export declare function chartEndText(toMs: number | undefined, nowMs: number): string
