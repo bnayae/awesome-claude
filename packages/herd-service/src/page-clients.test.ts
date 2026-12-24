@@ -1,5 +1,5 @@
-import { applyHookEvent, applyTurnQuestion, EMPTY_HERD, type Agent, type HerdState, type HookEvent } from '@herd/model';
-import { expect, test } from 'vitest';
+import { applyHookEvent, applyTurnQuestion, EMPTY_HERD, type Agent, type AutoContinue, type HerdState, type HookEvent, type UntrustedRuleFile } from '@herd/model';
+import { describe, expect, test } from 'vitest';
 import { pageMessage } from './page-clients.js';
 
 function agent(id: string, kind: Agent['kind'], sessionId: string, over: Partial<Agent> = {}): Agent {
@@ -35,4 +35,38 @@ test('a session back from a chat question gives the page its question and no ask
   const message = pageMessage(state, 's1', 2000);
   expect(message.ask).toBeNull();
   expect(message.session?.question).toBe('Approve the spec?');
+});
+
+describe('automation on the page message', () => {
+  const file: UntrustedRuleFile = { path: '/r/.claude/herd-auto.json', scope: 'project', hash: 'c'.repeat(64), rules: [{ id: 'plan-gate', when: 'the plan is approved' }] };
+
+  test('untrusted holds the files the reader lists for the session cwd, exact path and hash', () => {
+    const state: HerdState = { ...EMPTY_HERD, agents: { s1: agent('s1', 'session', 's1', { cwd: '/r/api' }) } };
+    const asked: string[] = [];
+    const message = pageMessage(state, 's1', 10, (cwd) => { asked.push(cwd); return [file]; });
+    expect(asked).toEqual(['/r/api']);
+    expect(message.untrusted).toEqual([file]);
+  });
+
+  test('a session in history gets its files too', () => {
+    const state: HerdState = { ...EMPTY_HERD, history: [agent('s1', 'session', 's1', { cwd: '/r/api', endedAt: 3 })] };
+    expect(pageMessage(state, 's1', 10, () => [file]).untrusted).toEqual([file]);
+  });
+
+  test('no reader, no cwd, no session, or a reader that throws: no files', () => {
+    const state: HerdState = { ...EMPTY_HERD, agents: { s1: agent('s1', 'session', 's1', { cwd: '/r/api' }), s2: agent('s2', 'session', 's2') } };
+    expect(pageMessage(state, 's1', 10).untrusted).toEqual([]);
+    expect(pageMessage(state, 's2', 10, () => [file]).untrusted).toEqual([]);
+    expect(pageMessage(state, 's9', 10, () => [file]).untrusted).toEqual([]);
+    expect(pageMessage(state, 's1', 10, () => { throw new Error('bad'); }).untrusted).toEqual([]);
+  });
+
+  test('the session carries its auto-continues to the page, oldest first as stored', () => {
+    const items: readonly AutoContinue[] = [
+      { at: 1_000, ruleId: 'plan-gate', scope: 'project', question: 'Approve the plan?' },
+      { at: 2_000, ruleId: 'spec-gate', scope: 'local', question: 'Approve the spec?' },
+    ];
+    const state: HerdState = { ...EMPTY_HERD, agents: { s1: agent('s1', 'session', 's1', { autoContinues: items }) } };
+    expect(pageMessage(state, 's1', 10).session?.autoContinues).toEqual(items);
+  });
 });

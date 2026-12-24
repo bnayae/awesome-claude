@@ -1,4 +1,5 @@
-import type { Agent, AgentCall, ShellJob } from './agent.js';
+import type { Agent, AgentCall, AutoContinue, ShellJob } from './agent.js';
+import { AUTO_CONTINUES_MAX } from './auto-rules.js';
 import { isHerdJob, linkAgent, type TaskLink } from './agent-link.js';
 import type { Ask } from './ask.js';
 import { isRecord } from './guards.js';
@@ -377,7 +378,8 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
       // Only the user's own prompt sets the task: a subagent's prompt does not, and an empty one keeps the old text.
       const excerpt = event.agentId === undefined && event.prompt !== undefined ? promptExcerpt(event.prompt).text : '';
-      const own = event.agentId === undefined ? newTurn(agent, now) : agent;
+      // The user's own prompt also starts the auto-continue count again.
+      const own = event.agentId === undefined ? withoutAutoCount(newTurn(agent, now)) : agent;
       return put(next, work({ ...settleQuestion(own, now), lastStepAt: now, ...(excerpt === '' ? {} : { task: excerpt }), ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) }, now, undefined, subagentCount(next, event.sessionId)));
     }
     case 'PreToolUse': {
@@ -708,6 +710,39 @@ export function applyTurnQuestion(state: HerdState, sessionId: string, question:
   const back: Agent = { ...withoutDialogMark(rest), question: text, waitingSince: stoppedAt, turnQuestion: { text, endedAt: endedAt ?? stoppedAt, counted: true } };
   const next: HerdState = { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: 'hook' } };
   return put(next, back);
+}
+
+/** The agent without its auto-continue count: the user typed a prompt. */
+function withoutAutoCount(agent: Agent): Agent {
+  const { autoSincePrompt: _count, ...rest } = agent;
+  return rest;
+}
+
+/** The agent with one more auto-continue: the item appended (oldest dropped past the cap) and the count up by 1. */
+function withAutoContinue(agent: Agent, item: AutoContinue): Agent {
+  const shown: AutoContinue = { ...item, question: shownQuestion(item.question) };
+  return { ...agent, autoContinues: [...(agent.autoContinues ?? []), shown].slice(-AUTO_CONTINUES_MAX), autoSincePrompt: (agent.autoSincePrompt ?? 0) + 1 };
+}
+
+/**
+ * A rule let the session go on after the turn that ended at `stoppedAt` (auto-continue spec, section 6). The `Stop`
+ * was applied and counted before. An ended session comes back to `agents` running, as a new turn from `item.at`.
+ * A session whose end is deferred stays and is no longer ending: like a typed prompt, its turn goes on. Either way
+ * the stamp goes, so a late turn-end verdict is dropped. Checks as `applyTurnQuestion`; any other case gives the
+ * same state.
+ */
+export function applyAutoContinue(state: HerdState, sessionId: string, item: AutoContinue, stoppedAt: number): HerdState {
+  const running = state.agents[sessionId];
+  if (running !== undefined) {
+    if (running.kind !== 'session' || running.stoppedAt !== stoppedAt || state.turnEnded[sessionId] !== true || running.ask !== undefined || running.turnQuestion !== undefined) return state;
+    const { stoppedAt: _stopped, ...rest } = clearQuestion(running, item.at);
+    return { ...put(state, withAutoContinue({ ...rest, lastStepAt: item.at }, item)), turnEnded: withoutKey(state.turnEnded, sessionId) };
+  }
+  const entry = state.history.find((h) => h.id === sessionId);
+  if (entry === undefined || entry.kind !== 'session' || entry.stoppedAt !== stoppedAt || entry.failReason !== undefined || entry.closedAt !== undefined) return state;
+  const { turnQuestion: _marker, ...back } = withoutDialogMark(reopen(entry, item.at));
+  const next: HerdState = { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: 'hook' } };
+  return put(next, withAutoContinue(back, item));
 }
 
 /** Sets the commit count of a running session. Any other session leaves the state as it was. */

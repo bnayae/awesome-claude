@@ -1,6 +1,6 @@
-import { ANSWER_MAX, CHART, type Agent, type AskSpec, type MinuteDetail, type SessionTask, type ShellJob, type TaskLink } from '@herd/model';
+import { ANSWER_MAX, CHART, type Agent, type AskSpec, type MinuteDetail, type SessionTask, type ShellJob, type TaskLink, type UntrustedRuleFile } from '@herd/model';
 import { describe, expect, test } from 'vitest';
-import { agentDocs, answerFor, askDoc, metaDoc, taskDocs } from './documents.js';
+import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, metaDoc, taskDocs } from './documents.js';
 import { agent, NOW, page } from './fixtures.js';
 
 const SINCE = Date.UTC(2026, 11, 16, 9, 30);
@@ -398,5 +398,34 @@ describe('metaDoc: the task picture', () => {
     const meta = metaDoc(page({ session: agent({ taskList: [task('1', { subject: 'M6 · a' })] }) }));
     expect(meta).not.toHaveProperty('main');
     expect(meta).not.toHaveProperty('earlier');
+  });
+});
+
+describe('automation docs', () => {
+  const file: UntrustedRuleFile = { path: '/r/.claude/herd-auto.local.json', scope: 'local', hash: 'd'.repeat(64), rules: [{ id: 'plan-gate', when: 'the plan is approved' }] };
+
+  test('auto/continues lists the session\'s auto-continues newest first, with ISO times', () => {
+    const session = agent({
+      autoContinues: [
+        { at: Date.UTC(2026, 11, 23, 9, 0), ruleId: 'plan-gate', scope: 'project', question: 'Approve the plan?' },
+        { at: Date.UTC(2026, 11, 23, 10, 0), ruleId: 'spec-gate', scope: 'user', question: 'Approve the spec?' },
+      ],
+    });
+    expect(autoContinuesDoc(page({ session }))).toEqual({
+      items: [
+        { at: '2026-12-23T10:00:00.000Z', ruleId: 'spec-gate', scope: 'user', question: 'Approve the spec?' },
+        { at: '2026-12-23T09:00:00.000Z', ruleId: 'plan-gate', scope: 'project', question: 'Approve the plan?' },
+      ],
+    });
+  });
+
+  test('auto/continues is { items: [] } with none, or with no session', () => {
+    expect(autoContinuesDoc(page())).toEqual({ items: [] });
+    expect(autoContinuesDoc(page({ session: null }))).toEqual({ items: [] });
+  });
+
+  test('auto/untrusted holds the message\'s files as sent; none (older service) is no files', () => {
+    expect(autoUntrustedDoc(page({ untrusted: [file] }))).toEqual({ files: [file] });
+    expect(autoUntrustedDoc(page())).toEqual({ files: [] });
   });
 });

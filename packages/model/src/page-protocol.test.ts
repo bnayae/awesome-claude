@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import type { Agent } from './agent.js';
 import { parseChromeInfo, parseOpenPageResult } from './chrome-profile.js';
 import { parsePageClientMessage, parsePageServerMessage } from './page-protocol.js';
@@ -90,4 +90,39 @@ test('open-page-result parses ok, message and session id', () => {
   expect(parseOpenPageResult({ type: 'open-page-result', sessionId: 's1', ok: false, message: 'choose a profile' })).toEqual({ type: 'open-page-result', sessionId: 's1', ok: false, message: 'choose a profile' });
   expect(parseOpenPageResult({ type: 'open-page-result', sessionId: 's1' })).toBeNull();
   expect(parseOpenPageResult({ type: 'page', sessionId: 's1', ok: true })).toBeNull();
+});
+
+describe('trust-rules page message', () => {
+  const hash = 'a'.repeat(64);
+  test('a path and a 64 hex hash parse', () => {
+    expect(parsePageClientMessage({ type: 'trust-rules', path: '/r/.claude/herd-auto.json', hash })).toEqual({ type: 'trust-rules', path: '/r/.claude/herd-auto.json', hash });
+  });
+  test('a bad path or hash is refused', () => {
+    for (const bad of [{ path: '', hash }, { path: 5, hash }, { path: '/x', hash: 'A'.repeat(64) }, { path: '/x', hash: 'a'.repeat(63) }, { path: '/x' }]) {
+      expect(parsePageClientMessage({ type: 'trust-rules', ...bad })).toBeNull();
+    }
+  });
+});
+
+describe('untrusted rule files', () => {
+  const file = { path: '/r/.claude/herd-auto.json', scope: 'project', hash: 'c'.repeat(64), rules: [{ id: 'plan-gate', when: 'the plan is approved' }] };
+
+  test('kept as sent, the exact path and hash; missing (older service) stays missing', () => {
+    expect(parsePageServerMessage(JSON.parse(JSON.stringify({ ...page, untrusted: [file] })))?.untrusted).toEqual([file]);
+    expect(parsePageServerMessage(JSON.parse(JSON.stringify(page)))).not.toHaveProperty('untrusted');
+  });
+
+  test('a bad entry is dropped, the good ones stay; a field that is not a list reads as none', () => {
+    const bad = [
+      { ...file, scope: 'user' },
+      { ...file, scope: 'team' },
+      { ...file, path: 5 },
+      { ...file, hash: 'not-hex' },
+      { ...file, rules: [{ id: 'x' }] },
+      { ...file, rules: 'none' },
+      null,
+    ];
+    expect(parsePageServerMessage({ ...page, untrusted: [...bad, file] })?.untrusted).toEqual([file]);
+    expect(parsePageServerMessage({ ...page, untrusted: 'x' })?.untrusted).toEqual([]);
+  });
 });

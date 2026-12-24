@@ -133,6 +133,15 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 .needs-item { display: grid; gap: 2px; }
 .needs-item + .needs-item { margin-top: 8px; }
 .ask.answered { border-color: var(--ok); }
+/* Automation (only Herd's local page fills it): rule files that wait for trust, and the auto-continues of the session. */
+.trust-file { display: grid; gap: 4px; border-top: 1px solid var(--line); padding-top: 8px; }
+.trust-path { font-family: var(--font-mono); font-size: .85rem; overflow-wrap: anywhere; }
+.trust-scope { color: var(--muted); font-size: .82rem; }
+.trust-rules { margin: 0; padding-left: 18px; font-size: .9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.trust-file .btn { justify-self: start; }
+.auto-log { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; display: grid; gap: 6px; }
+.auto-log h2 { margin: 0; font-size: .9rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+.auto-log ul { margin: 0; padding-left: 18px; font-size: .9rem; overflow-wrap: anywhere; }
 .ask.answered .ask-head { color: var(--ok); }
 .ask.answered .pulse { background: var(--ok); animation: none; }
 /* Activity charts: one bar per <i>, every bar --bar wide with a --gap gap, in every layout (chart tokens). A chart is as wide
@@ -206,6 +215,13 @@ td.activity .act { margin-left: 0; }
     <div class="ask-status">No question is open on this page: answer in the Claude chat.</div>
   </div>
 
+  <!-- Rule files of this repository that wait for your trust (only Herd's local page fills it). -->
+  <div class="notice" id="autoTrust" hidden role="note">
+    <div class="notice-head">Automation rules wait for your trust</div>
+    <div>These rules apply only once you trust the file. Trust covers the file as shown here: any change needs trust again.</div>
+    <div id="autoTrustList"></div>
+  </div>
+
   <!-- Only with tasks: with none, its bar could only be empty. -->
   <div class="summary" id="summaryCard" aria-live="polite" hidden>
     <div class="summary-row">
@@ -218,6 +234,12 @@ td.activity .act { margin-left: 0; }
 
   <div id="groups">
     <div class="empty">The task list appears here as soon as Claude records it. Each row updates live as the task moves from pending to done.</div>
+  </div>
+
+  <!-- What Herd auto-approved in this session, newest first (only Herd's local page fills it). -->
+  <div class="auto-log" id="autoLog" hidden aria-live="polite">
+    <h2>Auto-approvals</h2>
+    <ul id="autoLogList"></ul>
   </div>
 </div>
 
@@ -244,6 +266,11 @@ td.activity .act { margin-left: 0; }
 //   meta/page.session {state, text?, startedAt, endedAt?} (optional; Herd fills it while the session has no task list): the
 //     main session's own row. With it and no tasks, an "Agents" section takes the placeholder's place: the main row (state
 //     icon, "main", the state label and `text`, the session chart, the run time), then every agent.
+//   Automation, all optional (only Herd's local page fills it):
+//   auto/continues {items: [{at, ruleId, scope, question}]} newest first, at ISO: one line each,
+//     "Auto-approved by <ruleId> (<scope>), <time>: <question>". No items: no section.
+//   auto/untrusted {files: [{path, scope, hash, rules: [{id, when}]}]}: each file with a Trust button. The button calls
+//     the doc ref's trust(path, hash) with the path and hash as shown. No files, or a db without trust(): no box.
 // The summary card (count, bar, legend) shows only while the list has tasks.
 // State order, labels, state icons, the note mark, the wait mark and its label, the agent kind badges, the guessed word,
 // the done word, the finished agents words, the exit word, the no-task heading, the agents heading, the task state of each agent state,
@@ -701,6 +728,44 @@ function setLive(on, text) {
     earlierGroups = (Array.isArray(m.earlier) ? m.earlier : []).filter(g => g && typeof g.name === "string")
       .map(g => ({ name: g.name, done: Number(g.done) || 0, total: Number(g.total) || 0 }));
     render(lastRows);
+  }, () => {});
+
+  // Automation. Every text goes in as text: rule text and questions come from files and messages, never markup.
+  db.doc("auto/continues").onSnapshot(snap => {
+    const c = snap.exists ? (snap.data() || {}) : {};
+    const items = (Array.isArray(c.items) ? c.items : []).filter(i => i && typeof i.ruleId === "string" && toDate(i.at));
+    const list = document.getElementById("autoLogList");
+    list.replaceChildren(...items.map(i => {
+      const at = toDate(i.at);
+      return el("li", null, `Auto-approved by ${i.ruleId} (${String(i.scope || "")}), ${clock(at, !isToday(at))}: ${String(i.question || "")}`);
+    }));
+    document.getElementById("autoLog").hidden = items.length === 0;
+  }, () => {});
+
+  const untrustedRef = db.doc("auto/untrusted");
+  untrustedRef.onSnapshot(snap => {
+    const u = snap.exists ? (snap.data() || {}) : {};
+    const canTrust = typeof untrustedRef.trust === "function";
+    const files = canTrust ? (Array.isArray(u.files) ? u.files : []).filter(f => f && typeof f.path === "string" && typeof f.hash === "string") : [];
+    const list = document.getElementById("autoTrustList");
+    list.replaceChildren(...files.map(f => {
+      const box = el("div", "trust-file");
+      box.appendChild(el("div", "trust-path", f.path));
+      box.appendChild(el("div", "trust-scope", String(f.scope || "")));
+      const rules = el("ul", "trust-rules");
+      (Array.isArray(f.rules) ? f.rules : []).forEach(r => rules.appendChild(el("li", "trust-rule", `${String(r && r.id || "")}: ${String(r && r.when || "")}`)));
+      box.appendChild(rules);
+      const button = el("button", "btn", "Trust"); button.type = "button";
+      // The exact path and hash this box shows: the service trusts only bytes whose hash still matches.
+      const path = f.path, hash = f.hash;
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try { await untrustedRef.trust(path, hash); } catch { button.disabled = false; }
+      });
+      box.appendChild(button);
+      return box;
+    }));
+    document.getElementById("autoTrust").hidden = files.length === 0;
   }, () => {});
 
   // The task picture's agents. A db without them (claude.ai) gives none; an error there leaves the page as it is.

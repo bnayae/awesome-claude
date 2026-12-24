@@ -154,6 +154,11 @@ export function signAnswer(answerKey: string, nonce: string, behavior: Behavior)
   return createHmac('sha256', answerKey).update(`${nonce}:${behavior}`).digest('hex');
 }
 
+/** Signs an auto-continue for `auto.mjs`: HMAC over `<nonce>:continue:<reason>`, hex. */
+export function signContinue(answerKey: string, nonce: string, reason: string): string {
+  return createHmac('sha256', answerKey).update(`${nonce}:continue:${reason}`).digest('hex');
+}
+
 /** Proof that a service knows the answer key: HMAC over `challenge:<challenge>`. */
 export function proveChallenge(answerKey: string, challenge: string): string {
   return createHmac('sha256', answerKey).update(`challenge:${challenge}`).digest('hex');
