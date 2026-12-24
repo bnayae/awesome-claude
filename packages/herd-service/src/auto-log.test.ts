@@ -1,0 +1,36 @@
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { appendAutoLog, AUTO_LOG_MAX } from './auto-log.js';
+
+let home: string;
+const file = (): string => path.join(home, 'auto-log.jsonl');
+const entry = (i: number) => ({ at: i, sessionId: `s${String(i)}`, root: '/r/api', ruleId: 'plan-gate', scope: 'project' as const });
+
+beforeEach(() => {
+  home = mkdtempSync(path.join(tmpdir(), 'herd-auto-log-'));
+});
+afterEach(() => {
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('one JSON line per call, exactly the five keys, mode 0600', () => {
+  appendAutoLog(home, { ...entry(1), ...{ question: 'never saved' } });
+  appendAutoLog(home, entry(2));
+  const lines = readFileSync(file(), 'utf8').trim().split('\n');
+  expect(lines).toHaveLength(2);
+  expect(JSON.parse(lines[0] ?? '')).toEqual(entry(1));
+  expect(Object.keys(JSON.parse(lines[1] ?? '') as object).sort()).toEqual(['at', 'root', 'ruleId', 'scope', 'sessionId']);
+  expect(statSync(file()).mode & 0o777).toBe(0o600);
+});
+
+// 1,001 file writes: slow file systems (or a scanner on writes) need more than the default 5 s.
+test('1,001 calls keep the newest 1,000 lines', { timeout: 60_000 }, () => {
+  expect(AUTO_LOG_MAX).toBe(1_000);
+  for (let i = 0; i < 1_001; i += 1) appendAutoLog(home, entry(i));
+  const lines = readFileSync(file(), 'utf8').trim().split('\n');
+  expect(lines).toHaveLength(1_000);
+  expect(JSON.parse(lines[0] ?? '')).toMatchObject({ at: 1 });
+  expect(JSON.parse(lines.at(-1) ?? '')).toMatchObject({ at: 1_000 });
+});

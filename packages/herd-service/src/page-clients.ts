@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { parsePageClientMessage, type Agent, type HerdState, type PageServerMessage } from '@herd/model';
+import { parsePageClientMessage, type Agent, type HerdState, type PageServerMessage, type UntrustedRuleFile } from '@herd/model';
 import type { WebSocket } from 'ws';
 import { cookieTicket, hostAllowed, originAllowed, SESSION_ID, ticketValid } from './page-access.js';
 import type { PageFonts } from './page-shell.js';
@@ -107,18 +107,40 @@ export function pageSocketSession(req: IncomingMessage, route: string, access: P
   return cookieValid(req, access, path.sessionId) ? path.sessionId : null;
 }
 
-/** One session's view: the running agent or its newest history entry, its running and ended subagents, and its ask. */
-export function pageMessage(state: HerdState, sessionId: string, nowMs: number): PageServerMessage {
+/** The rule files of a `cwd` that wait for trust. */
+export type UntrustedReader = (cwd: string) => readonly UntrustedRuleFile[];
+
+/** The session's untrusted rule files. None without a reader or a `cwd`, or when the reader throws. */
+function untrustedOf(session: Agent | null, read: UntrustedReader | undefined): readonly UntrustedRuleFile[] {
+  const cwd = session?.cwd;
+  if (read === undefined || cwd === undefined) return [];
+  try {
+    return read(cwd);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * One session's view: the running agent or its newest history entry, its running and ended subagents, its ask,
+ * and the rule files of its root that wait for trust.
+ */
+export function pageMessage(state: HerdState, sessionId: string, nowMs: number, untrusted?: UntrustedReader): PageServerMessage {
   const running = state.agents[sessionId];
   const session: Agent | null = running ?? state.history.find((h) => h.id === sessionId) ?? null;
   const subagents = Object.values(state.agents).filter((a) => a.kind === 'subagent' && a.sessionId === sessionId);
   const finished = state.history.filter((a) => a.kind === 'subagent' && a.sessionId === sessionId);
-  return { type: 'page', session, subagents, finished, ask: running?.ask ?? null, nowMs, live: state.pids[sessionId] !== undefined };
+  return {
+    type: 'page', session, subagents, finished, ask: running?.ask ?? null, nowMs, live: state.pids[sessionId] !== undefined,
+    untrusted: untrustedOf(session, untrusted),
+  };
 }
 
 export interface PageHandlers {
   readonly message: (sessionId: string) => PageServerMessage;
   readonly askAnswer: (sessionId: string, askId: string, answer: unknown) => void;
+  /** The page trusts a rule file. The handler checks the path against its own scan for this session. */
+  readonly trustRules: (sessionId: string, path: string, hash: string) => void;
 }
 
 /** Page sockets, each bound to one session. Kept apart from the service clients: no idle hold, no full state. */
@@ -137,6 +159,7 @@ export function createPageClients(handlers: PageHandlers) {
         // Only page messages, and only for the socket's own session: a page never says hello or stops a session.
         const message = parsePageClientMessage(parseText(rawText(data)));
         if (message?.type === 'ask-answer') handlers.askAnswer(sessionId, message.askId, message.answer);
+        else if (message?.type === 'trust-rules') handlers.trustRules(sessionId, message.path, message.hash);
       });
       ws.on('close', () => {
         sockets.delete(ws);

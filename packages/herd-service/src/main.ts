@@ -1,16 +1,22 @@
 // Entry of the bundled herd service: `node herd-service.cjs [--fake]`.
 import { mkdirSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { execFileRunner, type Exec } from '@herd/claude-cli';
 import { gitRunner } from '@herd/git';
 import pageTemplate from 'monitor-template';
 import pageFonts from 'page-fonts';
 import sessionPageScript from 'session-page-bundle';
+import { claudeAutoJudge } from './auto-judge.js';
+import { createRuleReader } from './auto-rules-store.js';
+import { createTrustStore } from './auto-trust-store.js';
 import { herdHome } from './discovery.js';
+import { autoEnabled, summaryEnabled } from './kill-switch.js';
 import { startFakeSource } from './fake-source.js';
 import { prepareHome } from './legacy-home.js';
 import { startServer } from './server.js';
 import { claudeSummarizer } from './summarizer.js';
+import { claudeTurnJudge } from './turn-judge.js';
 
 function isAlive(pid: number): boolean {
   try {
@@ -37,6 +43,16 @@ async function main(): Promise<void> {
   mkdirSync(helperCwd, { recursive: true });
   const helperReal = realpathSync(helperCwd);
   const fake = process.argv.includes('--fake');
+  // HERD_AUTO=off turns off the auto judge; HERD_SUMMARY=off turns off every Haiku call, so it too. Then `/auto` answers `{}` at once.
+  const trust = autoEnabled(process.env) ? createTrustStore(home, log) : undefined;
+  const auto =
+    trust === undefined
+      ? {}
+      : {
+          judgeAuto: claudeAutoJudge(claude, helperReal),
+          readRules: createRuleReader({ userFile: path.join(homedir(), '.claude', 'herd', 'auto.json'), gitRun: gitRunner, trust, log }),
+          trustRules: (file: string, hash: string): boolean => trust.trust(file, hash),
+        };
   const server = await startServer({
     home,
     exec,
@@ -46,7 +62,9 @@ async function main(): Promise<void> {
     idleStopMs: fake ? Number.POSITIVE_INFINITY : Number(process.env['HERD_IDLE_STOP_MS'] ?? '') || 10 * 60_000,
     permissionWaitMs: Number(process.env['HERD_PERMISSION_WAIT_MS'] ?? 120_000),
     helperCwd: helperReal,
-    ...(process.env['HERD_SUMMARY'] === 'off' ? {} : { summarize: claudeSummarizer(claude, helperReal) }),
+    // HERD_SUMMARY=off turns off both Haiku calls: the prompt summary and the turn-end judge.
+    ...(summaryEnabled(process.env) ? { summarize: claudeSummarizer(claude, helperReal), judgeTurnEnd: claudeTurnJudge(claude, helperReal) } : {}),
+    ...auto,
     pageAsset: () => sessionPageScript,
     pageTemplate: () => pageTemplate,
     pageFonts: () => pageFonts,
