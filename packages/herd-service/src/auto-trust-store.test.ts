@@ -105,8 +105,22 @@ test('trustAhead trusts bytes that are not on disk yet; its undo puts the old re
   expect(store.isTrusted(missing, 'new-2')).toBe(true);
   expect(store.isTrusted(other, hashFile(Buffer.from('other')))).toBe(true);
 
-  undo?.();
+  undo?.([target, missing]);
   expect(recorded()).toEqual(before);
+});
+
+test('the undo of trustAhead leaves the trust of the paths it is not given', () => {
+  const store = createTrustStore(home, log);
+  const other = path.join(home, 'other.json');
+  const old = current();
+  store.trust(target, old);
+  const undo = store.trustAhead([
+    { path: target, hash: 'new-1' },
+    { path: other, hash: 'new-2' },
+  ]);
+  undo?.([target]);
+  expect(store.isTrusted(target, old)).toBe(true);
+  expect(store.isTrusted(other, 'new-2')).toBe(true);
 });
 
 test('trustAhead with a record that cannot be written gives null and trusts nothing', () => {
@@ -134,7 +148,7 @@ test('an undo that cannot be saved throws', () => {
   const undo = store.trustAhead([{ path: target, hash: 'new' }]);
   chmodSync(home, 0o500);
   try {
-    expect(() => undo?.()).toThrow('auto-trust.json');
+    expect(() => undo?.([target])).toThrow('auto-trust.json');
   } finally {
     chmodSync(home, 0o700);
   }

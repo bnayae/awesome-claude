@@ -16,10 +16,10 @@ export interface TrustStore {
   trust(path: string, hash: string): boolean;
   /**
    * Trusts bytes that are about to be written, in one save. Only the change route calls it, and only for a file that was
-   * trusted or missing. Returns a function that puts the old record back, or null when the save failed. That function
-   * throws when it cannot save.
+   * trusted or missing. Returns null when the save failed, or a function that puts the old trust back for the paths it is
+   * given, and leaves the others. That function throws when it cannot save.
    */
-  trustAhead(files: readonly { readonly path: string; readonly hash: string }[]): (() => void) | null;
+  trustAhead(files: readonly { readonly path: string; readonly hash: string }[]): ((paths: readonly string[]) => void) | null;
 }
 
 interface TrustEntry {
@@ -77,8 +77,8 @@ export function createTrustStore(home: string, log: (line: string) => void): Tru
       if (files.length === 0) return () => undefined;
       const replaced = save(files);
       if (replaced === null) return null;
-      return () => {
-        if (save(replaced) === null) throw new Error('the old trust could not be put back in auto-trust.json');
+      return (paths) => {
+        if (save(replaced.filter(({ path }) => paths.includes(path))) === null) throw new Error('the old trust could not be put back in auto-trust.json');
       };
     },
   };

@@ -513,3 +513,52 @@ test('a change in a folder that does not exist gives null', () => {
   for (const cwd of [gone, '.']) expect(admin().change({ cwd, expected: { project: null }, changes: [add('project', 'a')] })).toBeNull();
   expect(existsSync(gone)).toBe(false);
 });
+
+describe.each<[string, AutoScope]>([
+  ['project', 'project'],
+  ['local', 'local'],
+])('a user file that is a link to the %s file', (_name, scope) => {
+  const linked = (): string => (scope === 'project' ? projectFile : localFile);
+  beforeEach(() => {
+    writeTrusted(linked(), body(rule('a')));
+    mkdirSync(path.dirname(userFile));
+    symlinkSync(linked(), userFile);
+  });
+
+  test.each<[string, AutoRuleChange[]]>([
+    ['both scopes', [add('user', 'u1'), add(scope, 'p1')]],
+    ['the user scope alone', [add('user', 'u1')]],
+    ['the linked scope alone', [add(scope, 'p1')]],
+    ['the third scope alone', [add(scope === 'project' ? 'local' : 'project', 'x')]],
+  ])('refuses a change of %s, and still lists', (_change, changes) => {
+    const answer = expectNoWrite(() => change(changes), 'unsafe-path');
+    expect(statusesOf(answer.view, scope)).toEqual(['a:on']);
+  });
+});
+
+test('a user link to a project file that is not there yet refuses a project change', () => {
+  mkdirSync(path.dirname(projectFile));
+  mkdirSync(path.dirname(userFile));
+  symlinkSync(projectFile, userFile);
+  expectNoWrite(() => change([add('project', 'a')]), 'unsafe-path');
+});
+
+test('after a failed rollback each file has the trust of its bytes, and no broader rule turns on', () => {
+  write(userFile, body(rule('a', 'broad')));
+  writeTrusted(projectFile, body(rule('a')));
+  writeTrusted(localFile, body(rule('l')));
+  const oldLocal = textOf(localFile);
+  let calls = 0;
+  const rename = (from: string, to: string): void => {
+    calls += 1;
+    if (calls > 1) throw new Error('rename failed');
+    renameSync(from, to);
+  };
+  const answer = change([{ kind: 'edit', scope: 'project', id: 'a', set: { note: 'n' } }, add('local', 'c')], {}, { rename });
+  expect(answer).toMatchObject({ ok: false, code: 'partial-write', paths: [projectFile] });
+  expect(fileOf(answer.view, 'project').trusted).toBe(true);
+  expect(statusesOf(answer.view, 'project')).toEqual(['a:on']);
+  expect(statusesOf(answer.view, 'user')).toEqual(['a:overridden']);
+  expect(textOf(localFile)).toBe(oldLocal);
+  expect(statusesOf(answer.view, 'local')).toEqual(['l:on']);
+});

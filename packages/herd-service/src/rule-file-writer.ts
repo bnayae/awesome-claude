@@ -1,6 +1,6 @@
 /** Replaces rule files: all of them, or none. The temporary files come first, then the trust, then the renames. */
 import { randomBytes } from 'node:crypto';
-import { closeSync, fchmodSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, fchmodSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AutoScope } from '@herd/model';
 
@@ -48,6 +48,29 @@ export function safeTarget(scope: AutoScope, file: string, root: string): string
     return isInside(realpathSync(folder), realpathSync(root)) ? file : null;
   } catch {
     return null;
+  }
+}
+
+/** The path with all links followed, also when the file at its end is missing. Throws when it cannot be followed. */
+function realFile(file: string): string {
+  try {
+    // The native form also gives the case on disk, where names match without case.
+    return realpathSync.native(file);
+  } catch (error) {
+    // A loop is another error, so the calls below end.
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+  }
+  const folder = path.dirname(file);
+  if (kindAt(file) === 'link') return realFile(path.resolve(realpathSync.native(folder), readlinkSync(file)));
+  return folder === file ? file : path.join(realFile(folder), path.basename(file));
+}
+
+/** Whether a write to one path changes what is read at the other. False when a path cannot be followed: nothing is read there. */
+export function isSameFile(first: string, second: string): boolean {
+  try {
+    return realFile(first) === realFile(second);
+  } catch {
+    return false;
   }
 }
 
@@ -118,11 +141,12 @@ function succeeds(action: () => void): boolean {
 
 /**
  * `saveTrust` runs before the first rename: with the other order, a crash could leave a new file untrusted, and a
- * broader rule with the same id would take over. It returns the function that puts the old trust back, or null.
+ * broader rule with the same id would take over. It returns null, or the function that puts the old trust back for the
+ * targets it is given: those with their old bytes. A file that keeps its new bytes keeps the trust of those bytes.
  */
 export function writeRuleFiles(
   writes: readonly PlannedWrite[],
-  saveTrust: () => (() => void) | null,
+  saveTrust: () => ((targets: readonly string[]) => void) | null,
   rename: Rename = renameSync,
 ): WriteResult {
   const staged: StagedWrite[] = [];
@@ -139,7 +163,8 @@ export function writeRuleFiles(
     });
     if (renamed) return { ok: true };
     const paths = replaced.filter((item) => !putBack(item, rename)).map((item) => item.target);
-    const trustIsBack = succeeds(undoTrust);
+    const restored = staged.map((item) => item.target).filter((target) => !paths.includes(target));
+    const trustIsBack = succeeds(() => { undoTrust(restored); });
     return paths.length === 0 && trustIsBack ? { ok: false, code: 'write-failed' } : { ok: false, code: 'partial-write', paths };
   } finally {
     for (const { temp } of staged) removeTemp(temp);

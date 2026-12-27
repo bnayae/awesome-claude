@@ -25,7 +25,7 @@ import {
 import { readAutoLog } from './auto-log.js';
 import { parseRuleBytes, rulePaths } from './auto-rules-store.js';
 import type { TrustStore } from './auto-trust-store.js';
-import { safeTarget, writeRuleFiles, type PlannedWrite, type WriteResult } from './rule-file-writer.js';
+import { isSameFile, safeTarget, writeRuleFiles, type PlannedWrite, type WriteResult } from './rule-file-writer.js';
 
 const RECENT_MAX = 10;
 
@@ -205,6 +205,9 @@ export function createRuleAdmin(options: {
     if (untrusted !== undefined) return { code: 'untrusted', message: `${untrusted.file} is not trusted` };
     const bad = touched.find(({ current }) => current.state === 'bad');
     if (bad !== undefined) return badRefusal(bad.file);
+    // One file in two scopes: a write for one scope would change the other with no check, or be lost under its write.
+    const twin = [reads.project, reads.local].find(({ file }) => isSameFile(reads.user.file, file));
+    if (twin !== undefined) return { code: 'unsafe-path', message: `${reads.user.file} and ${twin.file} are the same file` };
     const targets: (ScopeRead & { readonly target: string })[] = [];
     for (const read of touched) {
       const target = safeTarget(read.scope, read.file, root);
@@ -227,7 +230,7 @@ export function createRuleAdmin(options: {
       if (!parsed.ok) return badRefusal(file);
       after.set(scope, { scope, trusted: true, rules: parsed.rules });
       writes.push({ scope, target, bytes, before: current.state === 'ok' ? current.bytes : null });
-      // By the path the reader uses, never by the target of a link.
+      // By the path the reader uses, never by the target of a link. For these scopes `target` is that path too.
       if (scope !== 'user') toTrust.push({ path: file, hash: parsed.hash });
     }
 

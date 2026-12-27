@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { AutoScope } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { safeTarget, writeRuleFiles, type PlannedWrite } from './rule-file-writer.js';
+import { isSameFile, safeTarget, writeRuleFiles, type PlannedWrite } from './rule-file-writer.js';
 
 let dir: string;
 let root: string;
@@ -130,7 +130,8 @@ describe('writeRuleFiles', () => {
     const paths = result.ok || result.code !== 'partial-write' ? [] : result.paths;
     expect(paths).toHaveLength(1);
     expect([userFile, projectFile, localFile].filter((file) => textOf(file) === 'new')).toEqual(paths);
-    expect(undo).toHaveBeenCalledTimes(1);
+    // The old trust comes back only for the files that have their old bytes.
+    expect(undo.mock.calls).toEqual([[[userFile, projectFile, localFile].filter((file) => textOf(file) === 'old')]]);
     expect(readdirSync(folder)).toEqual(['herd-auto.json', 'herd-auto.local.json']);
     expect(readdirSync(path.dirname(userFile))).toEqual(['auto.json']);
   });
@@ -193,5 +194,24 @@ describe('safeTarget', () => {
     symlinkSync(root, linkedRoot);
     const file = path.join(linkedRoot, '.claude', 'herd-auto.json');
     expect(safeTarget('project', file, linkedRoot)).toBe(file);
+  });
+});
+
+describe('isSameFile', () => {
+  test('follows links on both sides, also to a file that is not there yet', () => {
+    const userFile = path.join(dir, 'u', 'auto.json');
+    mkdirSync(path.dirname(userFile));
+    symlinkSync(path.join('..', 'r', '.claude', 'herd-auto.json'), userFile);
+    expect(isSameFile(userFile, projectFile)).toBe(true);
+    put(projectFile, '');
+    expect(isSameFile(userFile, projectFile)).toBe(true);
+    expect(isSameFile(userFile, localFile)).toBe(false);
+  });
+
+  test('different, missing and looping files are not the same', () => {
+    expect(isSameFile(path.join(dir, 'gone', 'a.json'), projectFile)).toBe(false);
+    const loop = path.join(dir, 'loop.json');
+    symlinkSync(loop, loop);
+    expect(isSameFile(loop, projectFile)).toBe(false);
   });
 });

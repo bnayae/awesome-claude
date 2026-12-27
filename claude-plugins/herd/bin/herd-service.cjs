@@ -5602,8 +5602,8 @@ function createTrustStore(home, log) {
       if (files2.length === 0) return () => void 0;
       const replaced = save(files2);
       if (replaced === null) return null;
-      return () => {
-        if (save(replaced) === null) throw new Error("the old trust could not be put back in auto-trust.json");
+      return (paths) => {
+        if (save(replaced.filter(({ path: path10 }) => paths.includes(path10))) === null) throw new Error("the old trust could not be put back in auto-trust.json");
       };
     }
   };
