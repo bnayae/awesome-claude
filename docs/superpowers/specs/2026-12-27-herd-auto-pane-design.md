@@ -168,6 +168,8 @@ The service does these steps in order, with no wait between them:
 4. Compare the active rules before and after. When a rule that no change names becomes active, refuse with
    `activates` and the list of those rules (scope and id), unless `accept` names each of them.
    Example: deleting a local "off" entry turns the project rule with the same id back on.
+   A change names only the one rule it writes: an added rule, or an edited or moved rule that the change turns on or that
+   was active before. So an edit of a note does not hide that another change in the call turns that rule on.
 5. Write a temporary file for each touched file.
 6. Save the trust of the new hashes of all touched project and local files, in one write of the trust record. When that
    fails, delete the temporary files and refuse (`trust-not-saved`). No rule file has changed.
