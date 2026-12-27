@@ -211,6 +211,15 @@ test('an unreadable record is counted, and an off entry with no text is not comp
   ]);
 });
 
+test('an off entry with a text the list does not show is not complete, and turns on only with a new text', () => {
+  const hidden = { id: 'a', when: 'UNSEEN TEXT', action: 'approve', enabled: 'no' };
+  write(userFile, body(hidden));
+  expect(fileOf(viewOf(root), 'user').rules).toEqual([{ id: 'a', when: '', action: 'approve', enabled: false, status: 'off', complete: false }]);
+  const answer = expectNoWrite(() => change([{ kind: 'edit', scope: 'user', id: 'a', set: { enabled: true } }]), 'incomplete-rule');
+  expect(JSON.stringify(answer)).not.toContain('UNSEEN');
+  expect(statusesOf(change([{ kind: 'edit', scope: 'user', id: 'a', set: { enabled: true, when: 'seen' } }]).view, 'user')).toEqual(['a:on']);
+});
+
 test.each([
   ['ignored', '', true],
   ['not ignored', null, false],

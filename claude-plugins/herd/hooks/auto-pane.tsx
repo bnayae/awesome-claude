@@ -8,7 +8,7 @@ import type { EngineInterface, On, PluginOptions } from 'claude-code'
 import type { HerdAutoDraft, HerdAutoUi } from '../types'
 import { changeRules, listRules, stopService, trustRules, type AutoCall } from './auto-client'
 import { autoPane, takesChanges } from './auto-pane-view'
-import { parseAutoRulesView, type AutoChangeAnswer, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RulePatch, type RuleRef } from './lib/herd-view.js'
+import { parseAutoRulesView, type AutoChangeAnswer, type AutoChangeCode, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RulePatch, type RuleRef } from './lib/herd-view.js'
 import { paneEnabled } from './pane'
 
 const IDLE: HerdAutoUi = { busy: false }
@@ -87,14 +87,18 @@ async function showList($: EngineInterface, call: number, got: AutoCall<AutoRule
   await settle($, call, { problem: got.kind === 'old' ? OLD : down(got.reason) })
 }
 
-const STALE_SAVE = ' The pane now has the new content: check it, then try again.'
+/** What the owner can do about a refused save, after the service's own message. */
+const SAVE_HINTS: Partial<Record<AutoChangeCode, string>> = {
+  stale: ' The pane now has the new content: check it, then try again.',
+  'incomplete-rule': ' To turn a rule on, type its text in When. If Herd still refuses it, fix the entry in the file by hand.',
+}
 
-/** Every answer carries a fresh list, also a refusal. `staleHint` is added to a `stale` refusal. */
-async function showAnswer($: EngineInterface, call: number, got: AutoCall<AutoChangeAnswer>, staleHint = ''): Promise<void> {
+/** Every answer carries a fresh list, also a refusal. `hints`: what to add to a refusal, by its code. */
+async function showAnswer($: EngineInterface, call: number, got: AutoCall<AutoChangeAnswer>, hints: Partial<Record<AutoChangeCode, string>> = {}): Promise<void> {
   if (got.kind !== 'ok') return showList($, call, got)
   const answer = got.value
   if (answer.ok) return settle($, call, { view: answer.view, isSaved: true })
-  const text = `Herd refused this: ${answer.message}.${answer.code === 'stale' ? staleHint : ''}`
+  const text = `Herd refused this: ${answer.message}.${hints[answer.code] ?? ''}`
   await settle($, call, { view: answer.view, problem: { kind: 'refused', text } })
 }
 
@@ -122,7 +126,7 @@ async function save($: EngineInterface, view: AutoRulesView, change: AutoRuleCha
   const call = await claim($)
   if (call === null) return
   const got = await changeRules($, { root: view.root, expected: expectedOf(view, change), changes: [change], ...(accept === undefined ? {} : { accept }) })
-  await showAnswer($, call, got, STALE_SAVE)
+  await showAnswer($, call, got, SAVE_HINTS)
 }
 
 /** What the owner changed in the form, against the values it opened with. Text goes as typed. */
@@ -154,6 +158,11 @@ async function closeForm($: EngineInterface): Promise<void> {
   await update($, autoUiAtom, closed)
 }
 
+/** Save with nothing to save. While a call runs the form stays: a refusal that is still to come belongs to it. */
+async function closeUnchanged($: EngineInterface): Promise<void> {
+  await update($, autoUiAtom, (ui) => (ui.busy ? ui : closed(ui)))
+}
+
 async function openNew($: EngineInterface, view: AutoRulesView): Promise<void> {
   const first = view.files.find(takesChanges)
   if (first !== undefined) await openForm($, { scope: first.scope, id: '', when: '', note: '', enabled: true })
@@ -178,7 +187,7 @@ async function saveForm($: EngineInterface, view: AutoRulesView): Promise<void> 
   const { draft } = await read($, autoUiAtom)
   if (draft === undefined) return
   const change = changeOf(draft)
-  await (change === null ? closeForm($) : save($, view, change))
+  await (change === null ? closeUnchanged($) : save($, view, change))
 }
 
 /**

@@ -178,24 +178,28 @@ function textField({ Box, Text, Input }: AutoPaneElements, key: string, label: s
   )
 }
 
-/** What the file has now, when it is not what the form opened with. The form keeps the owner's text, so without this they would save over a text they never saw. */
+/** What the file has now, when it is not what the form opened with, and whether Herd can read all of it. The form keeps the owner's text, so without this they would save over a text they never saw. */
 function changedLines({ Box, Text }: AutoPaneElements, view: AutoRulesView, from: NonNullable<HerdAutoDraft['from']>): RenderElement | null {
   const now = view.files.find((file) => file.scope === from.scope)?.rules.find((rule) => rule.id === from.id)
   if (now === undefined) return <Text color={WARN}>⚠ This rule is no longer in the file.</Text>
   const note = now.note ?? ''
-  if (now.when !== from.when || note !== from.note || now.enabled !== from.enabled) {
-    return (
-      <Box flexDirection="column">
-        <Text color={WARN}>⚠ This rule changed in the file after you opened this form. A field that you did not change keeps what the file has now:</Text>
-        <Box flexDirection="column" marginLeft={INDENT}>
-          <Text>{now.enabled ? 'on' : 'off'}</Text>
-          <Text>{now.when === '' ? 'no text' : drawableText(now.when)}</Text>
-          {note === '' ? null : <Text dimColor>{drawableText(note)}</Text>}
+  const isChanged = now.when !== from.when || note !== from.note || now.enabled !== from.enabled
+  return (
+    <Box flexDirection="column">
+      {isChanged ? (
+        <Box flexDirection="column">
+          <Text color={WARN}>⚠ This rule changed in the file after you opened this form. A field that you did not change keeps what the file has now:</Text>
+          <Box flexDirection="column" marginLeft={INDENT}>
+            <Text>{now.enabled ? 'on' : 'off'}</Text>
+            <Text>{now.when === '' ? 'no text' : drawableText(now.when)}</Text>
+            {note === '' ? null : <Text dimColor>{drawableText(note)}</Text>}
+          </Box>
         </Box>
-      </Box>
-    )
-  }
-  return now.complete ? null : <Text dimColor>Herd cannot read all of this entry. A field that you do not change stays as it is in the file.</Text>
+      ) : null}
+      {/* The list cannot tell an entry with no text from one whose text Herd does not show. */}
+      {now.complete ? null : <Text dimColor>Herd cannot read all of this entry. A field that you do not change stays as it is in the file.</Text>}
+    </Box>
+  )
 }
 
 function scopeLines({ Box, Text }: AutoPaneElements, scope: AutoScope, file: AutoFileView | undefined): RenderElement {

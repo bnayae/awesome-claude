@@ -895,3 +895,76 @@ test('auto: a session that moved to another project: Save and Trust name the pro
   expect(world.requests.at(-1)?.body).toEqual({ cwd: CWD, root: '/work/billing', scope: 'project', hash: HASH.project })
   await ui.unmount()
 })
+
+test('auto: incomplete-rule asks for the text of the rule, and the draft stays', async ($, on) => {
+  const unseen = planView({ when: '', enabled: false, status: 'off', complete: false })
+  const world = fake(on, routes(unseen, refusal('incomplete-rule', 'the rule is not complete, so it cannot be saved like this', unseen)))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'toggle:user:plan-gate' })
+  expect(changesOf(world)).toEqual([])
+  await type(ui, 'note', 'only a note')
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world)).toHaveLength(1)
+  expect(await formText(ui)).toContain('To turn a rule on, type its text in When')
+  expect(await formText(ui)).toContain('Herd cannot read all of this entry')
+  expect(await valueOf(ui, 'note')).toBe('only a note')
+  await ui.unmount()
+})
+
+test('auto: a rule that changed into an entry Herd cannot read whole gets both lines', async ($, on) => {
+  const world = fake(on, () => ok(planView()))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  world.answer = () => ok(planView({ when: '', enabled: false, status: 'off', complete: false }))
+  await ui.press({ key: 'refresh' })
+  expect(await formText(ui)).toContain('This rule changed in the file')
+  expect(await formText(ui)).toContain('Herd cannot read all of this entry')
+  await ui.unmount()
+})
+
+test('auto: Save with no change does nothing while a call runs, so a refusal still finds its form', async ($, on) => {
+  const world = fake(on, () => ok(planView()))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await type(ui, 'when', 'A new text')
+  const save = held()
+  world.answer = save.answer
+  const saving = ui.press({ key: 'form:save' })
+  await save.reached
+  await type(ui, 'when', planGate.when)
+  await ui.press({ key: 'form:save' })
+  expect(await isFormOpen(ui)).toBe(true)
+  save.send(refusal('duplicate-id', 'the file already has a rule with this id', planView()))
+  await saving
+  expect(await formText(ui)).toContain('already has a rule with this id')
+  expect(changesOf(world)).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('auto: a keystroke that lands after Cancel does not bring the form back', async ($, on) => {
+  fake(on, () => ok(planView()))
+  let release: () => void = () => undefined
+  const released = new Promise<void>((resolve) => { release = resolve })
+  let hold: () => void = () => undefined
+  const holding = new Promise<void>((resolve) => { hold = resolve })
+  let isHeld = false
+  on('state.set', async (_, e, next) => {
+    // The keystroke read the open form; its write waits until Cancel is done.
+    if (!isHeld && e.key === 'autoUi' && JSON.stringify(e.value).includes('Late text')) {
+      isHeld = true
+      hold()
+      await released
+    }
+    return next(e)
+  })
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  const late = type(ui, 'when', 'Late text')
+  await holding
+  await ui.press({ key: 'form:cancel' })
+  release()
+  await late
+  expect(await isFormOpen(ui)).toBe(false)
+  expect(await ui.find({ key: 'rule:user:plan-gate' })).toBeTruthy()
+  await ui.unmount()
+})

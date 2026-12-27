@@ -5241,6 +5241,9 @@ function isValid(record) {
   const rule = readRecord(record);
   return rule !== void 0 && (!rule.enabled || rule.when.trim() !== "");
 }
+function showsNoText(record) {
+  return (readRecord(record)?.when ?? "").trim() === "";
+}
 function patched(record, set, nowIso) {
   const when = set.when?.trim();
   if (when !== void 0 && !validText(when)) return "bad-when";
@@ -5261,7 +5264,7 @@ function placed(record, id, set, others, nowIso) {
   if (others.some((other) => hasId(other, id.toLowerCase()))) return "duplicate-id";
   return patched(record, set, nowIso);
 }
-function applyChange(files2, change, nowIso) {
+function applyChange(files2, change, nowIso, unseen) {
   const broken = touchedScopes([change]).some((scope) => files2[scope] !== null && parseAutoRuleFile(files2[scope]) instanceof Error);
   if (broken) return "incomplete-rule";
   const file = files2[change.scope];
@@ -5284,6 +5287,10 @@ function applyChange(files2, change, nowIso) {
   const others = to === change.scope ? rest : recordsOf(files2[to]);
   const next = placed(record, set.id ?? id, set, others, nowIso);
   if (typeof next === "string") return next;
+  if (set.when === void 0 && (unseen.has(record) || showsNoText(record))) {
+    if (set.enabled === true) return "incomplete-rule";
+    unseen.add(next);
+  }
   if (change.kind === "move") {
     const source = { ...files2, [change.scope]: withRecords(file, rest) };
     return { ...source, [to]: withRecords(source[to], [...others, next]) };
@@ -5298,8 +5305,9 @@ function touchedScopes(changes) {
 }
 function applyRuleChanges(files2, changes, nowIso) {
   let current = files2;
+  const unseen = /* @__PURE__ */ new Set();
   for (const [index, change] of changes.entries()) {
-    const next = applyChange(current, change, nowIso);
+    const next = applyChange(current, change, nowIso, unseen);
     if (typeof next === "string") return { ok: false, code: next, change: index };
     current = next;
   }
@@ -5332,7 +5340,7 @@ function unreadableCount(file) {
 function isComplete(file, id) {
   const records = recordsOf(file);
   const record = records[usedRecordIndex(records, id)];
-  return isRecord(record) && isValid({ ...record, enabled: true });
+  return isRecord(record) && !showsNoText(record) && isValid({ ...record, enabled: true });
 }
 
 // ../model/src/auto-rules-api.ts

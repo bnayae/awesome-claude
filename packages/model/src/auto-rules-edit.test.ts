@@ -6,6 +6,7 @@ import {
   isComplete,
   newlyActive,
   type RawRuleFiles,
+  type RulePatch,
   touchedScopes,
   unreadableCount,
 } from './auto-rules-edit.js';
@@ -342,6 +343,47 @@ describe('newlyActive', () => {
   });
 });
 
+describe('an off entry with a text that phase 1 does not show', () => {
+  const unseen: readonly (readonly [string, JsonRecord])[] = [
+    ['no enabled', { id: 'x', when: 'UNSEEN TEXT', action: 'approve' }],
+    ['a broken enabled', rule({ when: 'UNSEEN TEXT', enabled: 'no' })],
+    ['a broken note', rule({ when: 'UNSEEN TEXT', enabled: false, note: 5 })],
+  ];
+  const kinds: readonly (readonly [string, (set: RulePatch) => AutoRuleChange])[] = [
+    ['edit', (set) => ({ kind: 'edit', scope: 'user', id: 'x', set })],
+    ['move', (set) => ({ kind: 'move', scope: 'user', id: 'x', to: 'local', set })],
+  ];
+  const cases = unseen.flatMap(([name, record]) => kinds.map(([kind, change]) => ({ name, record, kind, change })));
+
+  it.each(cases)('$kind, $name: cannot turn it on without a new text', ({ record, change }) => {
+    const files = only('user', file(record));
+    for (const set of [{ enabled: true }, { enabled: true, note: 'n' }, { enabled: true, note: null }]) {
+      expect(applyRuleChanges(files, [change(set)], NOW)).toEqual(refused('incomplete-rule'));
+    }
+  });
+
+  it.each(cases)('$kind, $name: a new text turns it on', ({ record, change, kind }) => {
+    const { files } = applied(only('user', file(record)), change({ enabled: true, when: 'seen', note: 'n' }));
+    const target = files[kind === 'move' ? 'local' : 'user'];
+    expect(parseAutoRuleFile(target)).toMatchObject({ rules: [{ id: 'x', when: 'seen', enabled: true }] });
+  });
+
+  it.each(cases)('$kind, $name: a note alone leaves the text in the file, and the rule off', ({ record, change, kind }) => {
+    const { files } = applied(only('user', file(record)), change({ note: 'n' }));
+    expect(files[kind === 'move' ? 'local' : 'user']).toStrictEqual(file({ ...record, note: 'n', updatedAt: NOW }));
+  });
+
+  it.each(cases)('$kind, $name: an earlier change in the same call does not make the text seen', ({ record, change, kind }) => {
+    const scope = kind === 'move' ? 'local' : 'user';
+    const repair = change({ enabled: false, note: null });
+    const turnOn: AutoRuleChange = { kind: 'edit', scope, id: 'x', set: { enabled: true } };
+    const files = only('user', file(record));
+    expect(applyRuleChanges(files, [repair, turnOn], NOW)).toEqual(refused('incomplete-rule', 1));
+    expect(applyRuleChanges(files, [repair, { ...turnOn, set: { note: 'n' } }, turnOn], NOW)).toEqual(refused('incomplete-rule', 2));
+    expect(applyRuleChanges(files, [repair, { ...turnOn, set: { when: 'seen' } }, turnOn], NOW).ok).toBe(true);
+  });
+});
+
 describe('unreadableCount', () => {
   it('counts what phase 1 drops, but no duplicate', () => {
     expect(unreadableCount(file(rule(), rule(), { id: 'y', enabled: false }, unreadable(), 'junk', { when: 'no id' }))).toBe(3);
@@ -355,6 +397,9 @@ describe('isComplete', () => {
     ['a bare off entry', false, { id: 'x', enabled: false }],
     ['an empty when', false, rule({ when: '', enabled: false })],
     ['another action', false, unreadable({ enabled: false })],
+    ['a text with no enabled', false, { id: 'x', when: 'UNSEEN TEXT', action: 'approve' }],
+    ['a text with a broken enabled', false, rule({ when: 'UNSEEN TEXT', enabled: 'no' })],
+    ['a text with a broken note', false, rule({ when: 'UNSEEN TEXT', enabled: false, note: 5 })],
   ])('%s: %s', (_name, expected, record) => {
     expect(isComplete(file(record), 'X')).toBe(expected);
   });

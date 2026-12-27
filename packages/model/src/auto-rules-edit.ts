@@ -65,6 +65,14 @@ function isValid(record: JsonRecord): boolean {
   return rule !== undefined && (!rule.enabled || rule.when.trim() !== '');
 }
 
+/**
+ * Phase 1 shows no text for this record. The raw record can still hold one: phase 1 reads the text of a broken off
+ * entry as empty.
+ */
+function showsNoText(record: JsonRecord): boolean {
+  return (readRecord(record)?.when ?? '').trim() === '';
+}
+
 /** The record with the patch on it. Keys that the patch does not name stay as they are. */
 function patched(record: JsonRecord, set: RulePatch, nowIso: string): JsonRecord | EditCode {
   const when = set.when?.trim();
@@ -89,7 +97,11 @@ function placed(record: JsonRecord, id: string, set: RulePatch, others: readonly
   return patched(record, set, nowIso);
 }
 
-function applyChange(files: RawRuleFiles, change: AutoRuleChange, nowIso: string): RawRuleFiles | EditCode {
+/**
+ * `unseen` holds the records whose text no caller was shown, and grows with this change. A change that repairs such a
+ * record makes its text readable, but a later change in the same call still must not turn the rule on with it.
+ */
+function applyChange(files: RawRuleFiles, change: AutoRuleChange, nowIso: string, unseen: Set<JsonRecord>): RawRuleFiles | EditCode {
   // A file that phase 1 rejects as a whole takes no change: new records would replace what is in it.
   const broken = touchedScopes([change]).some((scope) => files[scope] !== null && parseAutoRuleFile(files[scope]) instanceof Error);
   if (broken) return 'incomplete-rule';
@@ -117,6 +129,10 @@ function applyChange(files: RawRuleFiles, change: AutoRuleChange, nowIso: string
   const others = to === change.scope ? rest : recordsOf(files[to]);
   const next = placed(record, set.id ?? id, set, others, nowIso);
   if (typeof next === 'string') return next;
+  if (set.when === undefined && (unseen.has(record) || showsNoText(record))) {
+    if (set.enabled === true) return 'incomplete-rule';
+    unseen.add(next);
+  }
   if (change.kind === 'move') {
     const source = { ...files, [change.scope]: withRecords(file, rest) };
     return { ...source, [to]: withRecords(source[to], [...others, next]) };
@@ -135,8 +151,9 @@ export function touchedScopes(changes: readonly AutoRuleChange[]): readonly Auto
 /** Each change works on the result of the one before, and is checked there. One failure refuses all. */
 export function applyRuleChanges(files: RawRuleFiles, changes: readonly AutoRuleChange[], nowIso: string): EditResult {
   let current = files;
+  const unseen = new Set<JsonRecord>();
   for (const [index, change] of changes.entries()) {
-    const next = applyChange(current, change, nowIso);
+    const next = applyChange(current, change, nowIso, unseen);
     if (typeof next === 'string') return { ok: false, code: next, change: index };
     current = next;
   }
@@ -185,9 +202,9 @@ export function unreadableCount(file: JsonRecord): number {
   return recordsOf(file).filter((record) => readRecord(record) === undefined).length;
 }
 
-/** True when the used record of this id would be a valid rule if it were turned on. */
+/** True when the used record of this id can be turned on as it is: it would be a valid rule, and its text is one that phase 1 shows. */
 export function isComplete(file: JsonRecord, id: string): boolean {
   const records = recordsOf(file);
   const record = records[usedRecordIndex(records, id)];
-  return isRecord(record) && isValid({ ...record, enabled: true });
+  return isRecord(record) && !showsNoText(record) && isValid({ ...record, enabled: true });
 }
