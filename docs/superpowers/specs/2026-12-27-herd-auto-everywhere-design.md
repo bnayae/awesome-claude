@@ -57,7 +57,8 @@ Tested on 2026-12-27 with Claude Code 2.1.358 and a small test plugin in a scrat
   answer came from the automation rule and not from the owner.
 - Each undo case ran once, with Sonnet and very small work. More runs are part of the testing below.
 - Herd already has a `PermissionRequest` hook, for all tools. It gives no answer for these two dialogs today.
-- **Not tested yet:** the VS Code extension and Claude Desktop themselves. The host protocol is the closest test so far.
+- The owner ran the automatic answer and the undo in the VS Code extension (2 runs), the terminal (1) and Claude Desktop
+  (1). All 4 runs worked: the dialog closed by itself, the undo stopped Claude, and the question came back and waited.
 
 ## Approaches
 
@@ -117,18 +118,21 @@ How it works:
 
 ### The answer and the undo
 
-After 20 s the rule's answer is given and Claude goes on. The card turns neutral, as nobody has to act:
+After 20 s the rule's answer is given and Claude goes on. The card does not disappear. It moves just below the open
+question, if there is one, and gets a gray border, as nobody has to act:
 
 ```text
-ANSWERED FOR YOU
+ANSWERED FOR YOU                                                ✕
 Which storage should the notes app use?
 JSON file
 Claude marked it as recommended. Your rule: take-recommended.
 Claude goes on with it                                       Undo
 ```
 
-- If the owner agrees, there is nothing to do. The card stays until the next question. The recent list keeps the last
-  answers of the session, each with its own **Undo**.
+- If the owner agrees, there is nothing to do. The card stays, also when a new question opens, until the owner closes it
+  with **✕**. Closing keeps the answer. An open question is always on top, with its orange border.
+- Several answers stack, newest first. At most 3 cards show. Older and closed ones are in the recent list of the session,
+  each with its own **Undo**.
 - **Undo** opens the message that goes to Claude, ready to send and free to edit: "Stop. I do not agree with this answer:
   … Undo the work that used it. Tell me if something cannot be undone. Then ask me the question again."
 - Claude goes on until the owner sends it. Then Herd stops the running turn and sends the message as a prompt. If Claude

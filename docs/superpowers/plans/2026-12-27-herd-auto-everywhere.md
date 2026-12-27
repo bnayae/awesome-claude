@@ -214,11 +214,13 @@ export interface Undos {
 }
 ```
 
+- Page and view message `{ type: 'auto-close', answerId }` and route `POST /auto-close`: sets `AutoContinue.closed?: true`.
 - Page and view message `{ type: 'auto-undo', answerId, text }`; route `POST /auto-undo` for the mod's pane; route `POST /auto-undo/next` with `{ sessionId }` answers `{ undoable: boolean, undo?: { answerId, text } }`. `Agent.undoReady?: true` tells the views that the mod is present.
 - `undo.ts`: asks `next` every 1 s while `undoable`, else every 5 s. On an undo: `$.turn.abort({ turnId })` for the held main turn (a refusal is fine: the turn has ended), then `$.prompt.submit({ text })`. One loop per session, as `loop` in `mod.tsx`.
 
 - [ ] **Step 1: Failing tests**
-  - The card: `Answered for you`, question, answer, reason, rule id, then `Claude goes on with it` or `Claude finished the work`, and `Undo`. Neutral border and dot. It goes when the next question opens.
+  - The card: `Answered for you`, question, answer, reason, rule id, then `Claude goes on with it` or `Claude finished the work`, `Undo`, and a close button `✕` (accessible name `Close`). Gray 1 px `--line` border, gray dot. It stays when the next question opens, directly below that question's card, which keeps the orange border. Newest first, at most 3; older ones only in the recent list.
+  - `✕` closes the card in every view and after a reload of the page. It changes nothing in the session. The item stays in the recent list with its `Undo`.
   - `Undo` opens a text box with `undoText`, `Undo and ask me again` and `Keep the answer`. With no mod present, the button is `Copy the message`.
   - Each item of the recent list has its own `Undo`. After it is sent: `Undoing`, then the item shows `Undone`.
   - Service: unknown answer, another session's answer, text over the limit, sent twice, session closed.
