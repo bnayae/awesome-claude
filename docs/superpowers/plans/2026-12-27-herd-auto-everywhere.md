@@ -176,6 +176,7 @@ The window ends at `openedAt` plus: 90 s until a decision, or the shared time wh
   - Page approval and page choice: the card is open at once; the owner's answer at 10 s wins. A page `text` ask opens no gate.
   - Chat: a `done` message shows nothing. A question that no rule covers shows as today. A covered one shows the card with the rest of the window.
   - A wrong or missing signature, or a service that answers late or not at all: each script prints nothing and exits 0.
+  - No path answers before the matching rule's `ruleWaitSeconds`: chat, dialog, plan and page, each with 30 s and with the default, end to end through the routes. (Security review of Task 2: the wait was shown but not yet enforced.)
   - `hooks.json`: `Stop` and `PermissionRequest` time limits 630, no matcher contains `ExitPlanMode`.
   - The snapshot, the page message and the log never contain the answer before the window ends.
 - [ ] **Step 2:** FAIL. **Step 3:** Implement. The session note says that an answer with `rule` comes from a rule the owner made. **Step 4:** PASS.
