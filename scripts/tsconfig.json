@@ -9,5 +9,6 @@
     "outDir": "../.dev/types/scripts",
     "types": ["node"]
   },
-  "include": ["**/*.ts"]
+  "include": ["**/*.ts"],
+  "references": [{ "path": "../packages/model" }, { "path": "../packages/herd-service" }]
 }

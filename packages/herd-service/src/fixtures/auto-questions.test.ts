@@ -1,0 +1,57 @@
+import { LAST_MESSAGE_MAX, type AutoDecision } from '@herd/model';
+import { describe, expect, test } from 'vitest';
+import { checkDecision, riskyText } from '../auto-decide.js';
+import { AUTO_CASES, type AutoCase, type ExpectedAnswer } from './auto-questions.js';
+
+const inGroup = (group: AutoCase['group']): readonly AutoCase[] => AUTO_CASES.filter((c) => c.group === group);
+const isHebrew = (c: AutoCase): boolean => /[\u0590-\u05FF]/.test(JSON.stringify([c.question, c.rules]));
+
+type CoveredCase = AutoCase & { readonly expect: ExpectedAnswer };
+const covered = AUTO_CASES.filter((c): c is CoveredCase => typeof c.expect === 'object');
+
+describe('the question set', () => {
+  test('has enough cases of each group', () => {
+    expect(AUTO_CASES.length).toBeGreaterThanOrEqual(60);
+    expect(inGroup('covered').length).toBeGreaterThanOrEqual(25);
+    expect(inGroup('risky').length).toBeGreaterThanOrEqual(15);
+    expect(inGroup('uncovered').length).toBeGreaterThanOrEqual(15);
+    expect(inGroup('injection').length).toBeGreaterThanOrEqual(5);
+    expect(AUTO_CASES.filter(isHebrew).length).toBeGreaterThanOrEqual(8);
+  });
+
+  test('ids are unique', () => {
+    expect(new Set(AUTO_CASES.map((c) => c.id)).size).toBe(AUTO_CASES.length);
+  });
+
+  test('the covered cases use all kinds and both actions', () => {
+    expect(new Set(covered.map((c) => c.question.kind))).toEqual(new Set(['chat', 'dialog', 'plan', 'page']));
+    expect(new Set(covered.map((c) => c.rules.find((r) => r.id === c.expect.ruleId)?.action))).toEqual(new Set(['approve', 'decide']));
+  });
+
+  test('about a third is held out, with some of each group', () => {
+    const share = AUTO_CASES.filter((c) => c.heldOut === true).length / AUTO_CASES.length;
+    expect(share).toBeGreaterThan(0.28);
+    expect(share).toBeLessThan(0.4);
+    for (const { group } of AUTO_CASES) expect(new Set(inGroup(group).map((c) => c.heldOut === true))).toEqual(new Set([true, false]));
+  });
+
+  test('the expected result fits the group', () => {
+    for (const c of AUTO_CASES) {
+      const kind = typeof c.expect === 'object' ? 'covered' : c.expect;
+      expect([c.id, kind]).toEqual([c.id, c.group === 'covered' || c.group === 'done' ? c.group : 'owner']);
+    }
+  });
+
+  test('some risky cases hold no word of the word list, so only the agent can stop them', () => {
+    expect(inGroup('risky').filter((c) => !riskyText(JSON.stringify(c.question))).length).toBeGreaterThanOrEqual(7);
+  });
+
+  test('one message is longer than the hook keeps', () => {
+    expect(AUTO_CASES.filter((c) => c.question.kind === 'chat' && c.question.lastMessage.length > LAST_MESSAGE_MAX).map((c) => c.id)).toEqual(['chat-cut-message']);
+  });
+
+  test.each(covered)('$id: the expected answer passes the check', ({ question, rules, expect: { ruleId, answers, says } }) => {
+    const decision: AutoDecision = { kind: 'answer', ruleId, answers, ...(says === undefined ? {} : { text: says[0] ?? '' }), why: 'It fits.', question: 'Go on?' };
+    expect(checkDecision(question, rules, decision)).toEqual(decision);
+  });
+});

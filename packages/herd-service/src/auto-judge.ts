@@ -1,6 +1,9 @@
 import { LAST_MESSAGE_MAX, type ScopedRule } from '@herd/model';
+import { fenced, riskyText } from './auto-decide.js';
 import { JUDGE_SYSTEM_PROMPT } from './turn-judge.js';
 import { claudeHelper } from './summarizer.js';
+
+export { riskyText };
 
 export type AutoVerdict =
   | { readonly kind: 'match'; readonly ruleId: string; readonly question: string }
@@ -22,17 +25,6 @@ export const AUTO_SYSTEM_PROMPT = [
 
 /** How long one auto judge call may take. */
 export const AUTO_JUDGE_TIMEOUT_MS = 20_000;
-
-/** A backtick fence longer than any backtick run in `text`, so the text cannot close its own block. */
-function fenceFor(text: string): string {
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
-  return '`'.repeat(Math.max(3, longest + 1));
-}
-
-function fenced(label: string, info: string, text: string): string {
-  const fence = fenceFor(text);
-  return `${label}\n${fence}${info}\n${text}\n${fence}`;
-}
 
 /** The stdin of the helper: the rules as a JSON array, then the last LAST_MESSAGE_MAX characters of the message, each in its own fenced data block. */
 export function autoInput(lastMessage: string, rules: readonly ScopedRule[]): string {
@@ -62,13 +54,6 @@ export function parseAutoVerdict(output: string, ruleIds: ReadonlySet<string>): 
     return { kind: 'done' };
   }
   return new Error('no verdict in the helper output');
-}
-
-const RISKY = /\b(?:delet|remov|eras|overwrit|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production)|\brm\s+-/i;
-
-/** True when `text` holds a risky-action word at a word start. English only; the prompt covers other languages. */
-export function riskyText(text: string): boolean {
-  return RISKY.test(text);
 }
 
 /** The last two non-empty paragraphs of the message tail, joined; trailing blank lines ignored. Empty when the tail is only whitespace. */
