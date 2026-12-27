@@ -159,8 +159,9 @@ interface RulePatch { id?: string; when?: string; enabled?: boolean; note?: stri
 `root` is the root of the list the caller was shown. The session can move to another project while the pane is open, and
 two projects without a rule file have equal hashes, so `expected` alone cannot tell them apart.
 
-`expected` holds, for each file the changes touch, the hash the caller was shown (`null` for a missing file). At
-most 50 changes in one call.
+`expected` holds, for each file the changes touch and for each file of a rule in `accept`, the hash the caller was shown
+(`null` for a missing file). So an accepted rule turns on only with the text that the owner saw. At most 50 changes in
+one call.
 
 The service does these steps in order, with no wait between them:
 
