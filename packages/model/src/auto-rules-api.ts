@@ -57,7 +57,7 @@ export interface AutoChangeRequest {
   readonly cwd: string;
   /** The root of the list the caller was shown. The session can move to another project, where the hashes can be equal. */
   readonly root: string;
-  /** For each file the changes touch, the hash the caller was shown; null for a missing file. */
+  /** For each file the changes touch, and each file of a rule in `accept`, the hash the caller was shown; null for a missing file. */
   readonly expected: Readonly<Partial<Record<AutoScope, string | null>>>;
   readonly changes: readonly AutoRuleChange[];
   readonly accept?: readonly RuleRef[];
@@ -211,9 +211,9 @@ function parseChange(json: unknown): AutoRuleChange | null {
   return set === null ? null : { kind, scope, id, to, set };
 }
 
-/** Must name every touched scope. A key that is no scope is dropped. */
-function parseExpected(json: unknown, touched: readonly AutoScope[]): AutoChangeRequest['expected'] | null {
-  if (!isRecord(json) || !touched.every((scope) => Object.hasOwn(json, scope))) return null;
+/** Must name every scope in `needed`. A key that is no scope is dropped. */
+function parseExpected(json: unknown, needed: readonly AutoScope[]): AutoChangeRequest['expected'] | null {
+  if (!isRecord(json) || !needed.every((scope) => Object.hasOwn(json, scope))) return null;
   const expected: Partial<Record<AutoScope, string | null>> = {};
   for (const scope of AUTO_SCOPES) {
     if (!Object.hasOwn(json, scope)) continue;
@@ -237,11 +237,11 @@ export function parseAutoChangeRequest(json: unknown): AutoChangeRequest | null 
   const root = pathOf(json, 'root');
   const changes = listOf(json['changes'], parseChange);
   if (cwd === null || root === null || changes === null || changes.length === 0 || changes.length > AUTO_CHANGES_MAX) return null;
-  const expected = parseExpected(json['expected'], touchedScopes(changes));
-  if (expected === null) return null;
-  if (json['accept'] === undefined) return { cwd, root, expected, changes };
-  const accept = listOf(json['accept'], parseRef);
-  return accept === null ? null : { cwd, root, expected, changes, accept };
+  const accept = json['accept'] === undefined ? undefined : listOf(json['accept'], parseRef);
+  if (accept === null) return null;
+  // Without the hash of its file, an accepted rule could turn on with a text the owner never saw.
+  const expected = parseExpected(json['expected'], [...touchedScopes(changes), ...(accept ?? []).map(({ scope }) => scope)]);
+  return expected === null ? null : { cwd, root, expected, changes, ...(accept === undefined ? {} : { accept }) };
 }
 
 export function parseAutoTrustRequest(json: unknown): AutoTrustRequest | null {

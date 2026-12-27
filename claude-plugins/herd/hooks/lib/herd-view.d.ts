@@ -281,7 +281,7 @@ export interface AutoChangeRequest {
   readonly cwd: string
   /** The root of the list the caller was shown. The session can move to another project, where the hashes can be equal. */
   readonly root: string
-  /** For each file the changes touch, the hash the caller was shown; null for a missing file. */
+  /** For each file the changes touch, and each file of a rule in `accept`, the hash the caller was shown; null for a missing file. */
   readonly expected: Readonly<Partial<Record<AutoScope, string | null>>>
   readonly changes: readonly AutoRuleChange[]
   readonly accept?: readonly RuleRef[]

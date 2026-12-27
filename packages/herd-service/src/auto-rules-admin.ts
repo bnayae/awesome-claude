@@ -201,7 +201,9 @@ export function createRuleAdmin(options: {
     const reads = readScopes(root);
     const touched = touchedScopes(changes).map((scope) => reads[scope]);
 
-    const stale = touched.find(({ scope, current }) => current.hash !== expected[scope]);
+    // Also the files of the accepted rules: those rules turn on only with the text the owner was shown.
+    const seen = [...touched, ...accept.map(({ scope }) => reads[scope])];
+    const stale = seen.find(({ scope, current }) => current.hash !== expected[scope]);
     if (stale !== undefined) return staleRefusal(stale.file);
     const untrusted = touched.find(({ trusted }) => !trusted);
     if (untrusted !== undefined) return { code: 'untrusted', message: `${untrusted.file} is not trusted` };

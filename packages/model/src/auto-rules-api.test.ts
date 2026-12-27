@@ -40,6 +40,11 @@ describe('parseAutoChangeRequest', () => {
     expect(parseAutoChangeRequest(good)).toStrictEqual(good);
   });
 
+  it('takes an accepted rule of an untouched file when expected holds that file, also a missing one', () => {
+    const good = { ...request([remove], { user: HASH, project: null, local: HASH }), accept: [{ scope: 'user', id: 'a' }, { scope: 'project', id: 'a' }] };
+    expect(parseAutoChangeRequest(good)).toStrictEqual(good);
+  });
+
   it('returns new objects with only the known keys', () => {
     const raw = {
       ...request([add], { user: HASH, other: 1 }),
@@ -101,6 +106,7 @@ describe('parseAutoChangeRequest', () => {
     ['a bad hash of an untouched scope', request([add], { user: HASH, local: 'x' })],
     ['an expected without a touched scope', request([add], { project: HASH })],
     ['an expected without the target of a move', request([move], { user: HASH })],
+    ['an expected without the scope of an accepted rule', { ...request([remove], { local: HASH }), accept: [{ scope: 'local', id: 'b' }, { scope: 'user', id: 'a' }] }],
     ['an accept that is no array', { ...request([add]), accept: {} }],
     ['an accept with an unknown scope', { ...request([add]), accept: [{ scope: 'x', id: 'a' }] }],
     ['an accept with no id', { ...request([add]), accept: [{ scope: 'user' }] }],

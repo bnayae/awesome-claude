@@ -5427,8 +5427,8 @@ function parseChange(json) {
   const set = parsePatch(json["set"]);
   return set === null ? null : { kind, scope, id, to, set };
 }
-function parseExpected(json, touched) {
-  if (!isRecord(json) || !touched.every((scope) => Object.hasOwn(json, scope))) return null;
+function parseExpected(json, needed) {
+  if (!isRecord(json) || !needed.every((scope) => Object.hasOwn(json, scope))) return null;
   const expected = {};
   for (const scope of AUTO_SCOPES) {
     if (!Object.hasOwn(json, scope)) continue;
@@ -5449,11 +5449,10 @@ function parseAutoChangeRequest(json) {
   const root = pathOf(json, "root");
   const changes = listOf(json["changes"], parseChange);
   if (cwd === null || root === null || changes === null || changes.length === 0 || changes.length > AUTO_CHANGES_MAX) return null;
-  const expected = parseExpected(json["expected"], touchedScopes(changes));
-  if (expected === null) return null;
-  if (json["accept"] === void 0) return { cwd, root, expected, changes };
-  const accept = listOf(json["accept"], parseRef);
-  return accept === null ? null : { cwd, root, expected, changes, accept };
+  const accept = json["accept"] === void 0 ? void 0 : listOf(json["accept"], parseRef);
+  if (accept === null) return null;
+  const expected = parseExpected(json["expected"], [...touchedScopes(changes), ...(accept ?? []).map(({ scope }) => scope)]);
+  return expected === null ? null : { cwd, root, expected, changes, ...accept === void 0 ? {} : { accept } };
 }
 function parseAutoTrustRequest(json) {
   if (!isRecord(json)) return null;
@@ -6232,7 +6231,8 @@ function createRuleAdmin(options) {
   function changeFiles(root, { expected, changes, accept = [] }) {
     const reads = readScopes(root);
     const touched = touchedScopes(changes).map((scope) => reads[scope]);
-    const stale = touched.find(({ scope, current }) => current.hash !== expected[scope]);
+    const seen = [...touched, ...accept.map(({ scope }) => reads[scope])];
+    const stale = seen.find(({ scope, current }) => current.hash !== expected[scope]);
     if (stale !== void 0) return staleRefusal(stale.file);
     const untrusted = touched.find(({ trusted }) => !trusted);
     if (untrusted !== void 0) return { code: "untrusted", message: `${untrusted.file} is not trusted` };

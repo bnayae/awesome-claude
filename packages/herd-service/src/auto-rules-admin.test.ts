@@ -272,17 +272,17 @@ const writeTrusted = (file: string, text: string): void => {
   write(file, text);
   trust.trust(file, hashOf(text));
 };
-/** The hashes a caller sees now, for the files that the changes touch. */
-const shown = (changes: readonly AutoRuleChange[]): AutoChangeRequest['expected'] => {
+/** The hashes a caller sees now, for the files that the changes touch and those of the accepted rules. */
+const shown = (changes: readonly AutoRuleChange[], accept: AutoChangeRequest['accept'] = []): AutoChangeRequest['expected'] => {
   const view = viewOf(root);
-  return Object.fromEntries(touchedScopes(changes).map((scope) => [scope, fileOf(view, scope).hash]));
+  return Object.fromEntries([...touchedScopes(changes), ...accept.map(({ scope }) => scope)].map((scope) => [scope, fileOf(view, scope).hash]));
 };
 const change = (
   changes: readonly AutoRuleChange[],
   request: Partial<AutoChangeRequest> = {},
   options: Parameters<typeof admin>[0] = {},
 ): AutoChangeAnswer => {
-  const answer = admin(options).change({ cwd: root, root, expected: shown(changes), changes, ...request });
+  const answer = admin(options).change({ cwd: root, root, expected: shown(changes, request.accept), changes, ...request });
   if (answer === null) throw new Error('no answer');
   return answer;
 };
@@ -455,6 +455,39 @@ describe('a change that turns on another rule', () => {
       'activates',
     );
     expect(answer).toMatchObject({ activates: [{ scope: 'user', id: 'b' }, { scope: 'project', id: 'a' }] });
+  });
+
+  describe('in the user file', () => {
+    const accept: AutoChangeRequest['accept'] = [{ scope: 'user', id: 'b' }];
+    const removeB: AutoRuleChange = { kind: 'delete', scope: 'project', id: 'b' };
+    beforeEach(() => {
+      write(userFile, body(rule('b', 'the text that was shown')));
+      writeTrusted(projectFile, body(rule('b', '', false)));
+    });
+
+    test('is stale when its text changed since it was shown', () => {
+      const expected = shown([removeB], accept);
+      write(userFile, body(rule('b', 'ANOTHER TEXT')));
+      const answer = expectNoWrite(() => change([removeB], { expected, accept }), 'stale');
+      expect(answer).toMatchObject({ message: `what is at ${userFile} now is not what was shown` });
+    });
+
+    test('is stale when the request names no hash for its file', () => {
+      expectNoWrite(() => change([removeB], { expected: shown([removeB]), accept }), 'stale');
+    });
+
+    test('is done when its text is the one that was shown, and its file is not written', () => {
+      const answer = change([removeB], { accept });
+      expect(answer.ok).toBe(true);
+      expect(statusesOf(answer.view, 'user')).toEqual(['b:on']);
+      expect(textOf(userFile)).toBe(body(rule('b', 'the text that was shown')));
+    });
+  });
+
+  test('only the hash is checked for a file that no change touches: an accept of an untrusted or a bad file refuses nothing', () => {
+    write(projectFile, body(rule('a')));
+    write(userFile, '{nope');
+    expect(change([removeOff], { accept: [{ scope: 'project', id: 'a' }, { scope: 'user', id: 'a' }] }).ok).toBe(true);
   });
 
   test('is done when the other rule is in an untrusted file, as it stays off', () => {
