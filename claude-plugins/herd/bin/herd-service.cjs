@@ -3915,10 +3915,13 @@ var HIDDEN_CHAR = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorab
 function validText(text3) {
   return text3.length <= RULE_TEXT_MAX && !HIDDEN_CHAR.test(text3);
 }
+function validRuleId(id) {
+  return ID_PATTERN.test(id);
+}
 function parseRule(value) {
   if (!isRecord(value)) return void 0;
   const rawId = str(value, "id");
-  if (rawId === void 0 || !ID_PATTERN.test(rawId)) return void 0;
+  if (rawId === void 0 || !validRuleId(rawId)) return void 0;
   const id = rawId.toLowerCase();
   const full = parseFullRule(value, id);
   if (full !== void 0) return full;
@@ -3947,6 +3950,9 @@ function parseFullRule(value, id) {
     ...updatedAt === void 0 ? {} : { updatedAt }
   };
 }
+function takesOver(next, used) {
+  return used === void 0 || used.enabled && !next.enabled;
+}
 function parseAutoRuleFile(json) {
   if (!isRecord(json)) return new Error("rule file is not an object");
   if (json["version"] !== 1) return new Error("rule file version must be 1");
@@ -3956,21 +3962,32 @@ function parseAutoRuleFile(json) {
   const items = raw;
   for (const item of items) {
     const rule = parseRule(item);
-    if (rule === void 0) continue;
-    const first = byId.get(rule.id);
-    if (first === void 0 || first.enabled && !rule.enabled) byId.set(rule.id, rule);
+    if (rule !== void 0 && takesOver(rule, byId.get(rule.id))) byId.set(rule.id, rule);
   }
   return { version: 1, rules: [...byId.values()] };
 }
+function ruleStatuses(files2) {
+  const entries = AUTO_SCOPES.flatMap(
+    (scope) => files2.filter((file) => file.scope === scope).flatMap(({ trusted, rules }) => rules.map((rule) => ({ scope, trusted, rule })))
+  );
+  const winners = new Map(entries.filter((entry) => entry.trusted || !entry.rule.enabled).map((entry) => [entry.rule.id, entry]));
+  return entries.map((entry) => {
+    const { scope, rule } = entry;
+    if (!rule.enabled) return { scope, rule, status: "off" };
+    if (!entry.trusted) return { scope, rule, status: "untrusted" };
+    const winner = winners.get(rule.id);
+    if (winner === void 0 || winner === entry) return { scope, rule, status: "on" };
+    return { scope, rule, status: winner.rule.enabled ? "overridden" : "turned-off", by: winner.scope };
+  });
+}
 function mergeAutoRules(files2) {
-  const byId = /* @__PURE__ */ new Map();
-  for (const scope of AUTO_SCOPES) {
-    for (const file of files2) {
-      if (file.scope !== scope) continue;
-      for (const rule of file.rules) byId.set(rule.id, { ...rule, scope });
-    }
-  }
-  return [...byId.values()].filter((rule) => rule.enabled);
+  const statuses = ruleStatuses(files2.map((file) => ({ ...file, trusted: true })));
+  const on = new Map(statuses.filter((item) => item.status === "on").map((item) => [item.rule.id, item]));
+  const ids = new Set(statuses.map((item) => item.rule.id));
+  return [...ids].flatMap((id) => {
+    const item = on.get(id);
+    return item === void 0 ? [] : [{ ...item.rule, scope: item.scope }];
+  });
 }
 
 // ../model/src/design-tokens.ts

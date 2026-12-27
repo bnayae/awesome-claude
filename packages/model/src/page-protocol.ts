@@ -27,7 +27,7 @@ export type PageClientMessage =
   | { readonly type: 'trust-rules'; readonly path: string; readonly hash: string };
 
 /** A SHA-256 hex digest. */
-const SHA256_HEX = /^[0-9a-f]{64}$/;
+export const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /** Top-level shape only: agents come from our own service, like `isHerdState`. */
 function isAgent(value: unknown): value is Agent {

@@ -218,3 +218,89 @@ export declare function barSizeText(barMinutes: number): string
 export declare function formatClock(ms: number, nowMs: number): string
 /** A chart's end: `now` while open, else its clock time. */
 export declare function chartEndText(toMs: number | undefined, nowMs: number): string
+// The automation rules (packages/model/src/auto-rules.ts, auto-rules-edit.ts and auto-rules-api.ts).
+export type AutoScope = 'user' | 'project' | 'local'
+export declare const AUTO_SCOPES: readonly AutoScope[]
+export declare const RULE_TEXT_MAX: 300
+export type AutoAction = 'approve'
+export interface AutoRule {
+  readonly id: string
+  readonly when: string
+  readonly action: AutoAction
+  readonly enabled: boolean
+  readonly note?: string
+  readonly createdAt?: string
+  readonly updatedAt?: string
+}
+/** `note: null` removes the note. */
+export interface RulePatch {
+  readonly id?: string
+  readonly when?: string
+  readonly enabled?: boolean
+  readonly note?: string | null
+}
+export type AutoRuleChange =
+  | { readonly kind: 'add'; readonly scope: AutoScope; readonly rule: { readonly id: string; readonly when: string; readonly enabled: boolean; readonly note?: string } }
+  | { readonly kind: 'edit'; readonly scope: AutoScope; readonly id: string; readonly set: RulePatch }
+  | { readonly kind: 'delete'; readonly scope: AutoScope; readonly id: string }
+  | { readonly kind: 'move'; readonly scope: AutoScope; readonly id: string; readonly to: AutoScope; readonly set?: RulePatch }
+export interface RuleRef {
+  readonly scope: AutoScope
+  readonly id: string
+}
+export type EditCode = 'duplicate-id' | 'not-found' | 'bad-id' | 'bad-when' | 'bad-note' | 'incomplete-rule' | 'unreadable-twin'
+export type AutoChangeCode = EditCode | 'stale' | 'untrusted' | 'bad-file' | 'activates' | 'trust-not-saved' | 'write-failed' | 'partial-write' | 'unsafe-path'
+export interface AutoRulesView {
+  readonly root: string
+  readonly engineOn: boolean
+  readonly files: readonly AutoFileView[] // user, project, local
+  readonly recent: readonly AutoLogView[] // newest first, at most 10, all projects
+}
+export interface AutoLogView {
+  readonly at: number
+  readonly ruleId: string
+  readonly scope: AutoScope
+  readonly root: string
+}
+export interface AutoFileView {
+  readonly scope: AutoScope
+  readonly path: string
+  readonly state: 'missing' | 'ok' | 'bad' // bad: not readable, not JSON, or an unknown version
+  readonly hash: string | null // null when missing or not readable
+  readonly trusted: boolean // always true for user, and for a missing file
+  readonly gitIgnored?: boolean // local only, and only inside git
+  readonly rules: readonly AutoRuleView[]
+  readonly unreadable: number
+}
+export interface AutoRuleView extends AutoRule {
+  readonly status: 'on' | 'off' | 'untrusted' | 'overridden' | 'turned-off'
+  readonly by?: AutoScope // for overridden and turned-off
+  readonly complete: boolean // false: an off entry that cannot be turned on as it is
+}
+export interface AutoChangeRequest {
+  readonly cwd: string
+  /** For each file the changes touch, the hash the caller was shown; null for a missing file. */
+  readonly expected: Readonly<Partial<Record<AutoScope, string | null>>>
+  readonly changes: readonly AutoRuleChange[]
+  readonly accept?: readonly RuleRef[]
+}
+export interface AutoTrustRequest {
+  readonly cwd: string
+  readonly scope: 'project' | 'local'
+  readonly hash: string
+}
+export type AutoChangeAnswer =
+  | { readonly ok: true; readonly view: AutoRulesView }
+  | {
+      readonly ok: false
+      readonly code: AutoChangeCode
+      readonly message: string
+      readonly view: AutoRulesView
+      readonly change?: number
+      readonly activates?: readonly RuleRef[]
+      readonly paths?: readonly string[]
+    }
+export declare function parseAutoRulesView(json: unknown): AutoRulesView | null
+export declare function parseAutoChangeAnswer(json: unknown): AutoChangeAnswer | null
+/** Text that is safe to draw: each hidden character becomes U+FFFD. For paths, which no rule check covers. */
+export declare function drawableText(text: string): string

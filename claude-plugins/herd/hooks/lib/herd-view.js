@@ -23,6 +23,15 @@ function num(record, key) {
   const value = record[key];
   return typeof value === "number" && Number.isFinite(value) ? value : void 0;
 }
+function bool(record, key) {
+  const value = record[key];
+  return typeof value === "boolean" ? value : void 0;
+}
+
+// ../../packages/model/src/auto-rules.ts
+var AUTO_SCOPES = ["user", "project", "local"];
+var RULE_TEXT_MAX = 300;
+var HIDDEN_CHAR = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
 // ../../packages/model/src/design-tokens.ts
 var PALETTE = {
@@ -354,9 +363,9 @@ var AVATARS = {
   "docs-writer": "\u{1F4DD}"
 };
 var REPO_COLOURS = ["#c4a7ff", "#7ee0c8", "#f4d35e", "#8ab4f8", "#f28b82", "#a8dab5", "#fdcfe8", "#fbbc04"];
-function hash(text) {
+function hash(text2) {
   let h = 0;
-  for (const ch of text) h = h * 31 + (ch.codePointAt(0) ?? 0) >>> 0;
+  for (const ch of text2) h = h * 31 + (ch.codePointAt(0) ?? 0) >>> 0;
   return h;
 }
 function avatarFor(agent) {
@@ -1114,9 +1123,9 @@ function cardChips(a, grouping, summary) {
   const flat = grouping === "flat";
   if (a.place.name !== "" || flat) {
     const worktree = a.place.kind === "worktree";
-    const text = `${worktree ? CHIP_GLYPH.worktree : CHIP_GLYPH.branch} ${a.place.name}`;
+    const text2 = `${worktree ? CHIP_GLYPH.worktree : CHIP_GLYPH.branch} ${a.place.name}`;
     const title = `${worktree ? "Worktree" : "Branch"} ${a.place.name}`;
-    chips.push(flat ? { kind: "place", repo: a.repo.name, text, title } : { kind: "place", text, title });
+    chips.push(flat ? { kind: "place", repo: a.repo.name, text: text2, title } : { kind: "place", text: text2, title });
   }
   const t = a.tasks;
   if (t !== void 0 && t.total > 0 && !(summary !== null && summary.total > 0)) {
@@ -1131,11 +1140,144 @@ function cardChips(a, grouping, summary) {
 function cardIsEmpty(chips, subagents, summary) {
   return chips.length === 0 && subagents === 0 && summary === null;
 }
+
+// ../../packages/model/src/auto-rules-api.ts
+var CHANGE_CODES = {
+  "duplicate-id": true,
+  "not-found": true,
+  "bad-id": true,
+  "bad-when": true,
+  "bad-note": true,
+  "incomplete-rule": true,
+  "unreadable-twin": true,
+  stale: true,
+  untrusted: true,
+  "bad-file": true,
+  activates: true,
+  "trust-not-saved": true,
+  "write-failed": true,
+  "partial-write": true,
+  "unsafe-path": true
+};
+var RULE_STATUSES = { on: true, off: true, untrusted: true, overridden: true, "turned-off": true };
+function isChangeCode(value) {
+  return Object.hasOwn(CHANGE_CODES, value);
+}
+function isRuleStatus(value) {
+  return Object.hasOwn(RULE_STATUSES, value);
+}
+function isScope(value) {
+  return AUTO_SCOPES.some((scope) => scope === value);
+}
+function listOf(value, parse) {
+  if (!Array.isArray(value)) return null;
+  const items = value;
+  const parsed = [];
+  for (const item of items) {
+    const next = parse(item);
+    if (next === null) return null;
+    parsed.push(next);
+  }
+  return parsed;
+}
+var text = (value) => typeof value === "string" ? value : null;
+function parseRef(json) {
+  if (!isRecord(json)) return null;
+  const { scope } = json;
+  const id = str(json, "id");
+  return isScope(scope) && id !== void 0 ? { scope, id } : null;
+}
+function parseRuleView(json) {
+  if (!isRecord(json)) return null;
+  const id = str(json, "id");
+  const when = str(json, "when");
+  const enabled = bool(json, "enabled");
+  const status = str(json, "status");
+  const complete = bool(json, "complete");
+  const note = str(json, "note");
+  const createdAt = str(json, "createdAt");
+  const updatedAt = str(json, "updatedAt");
+  const { action, by } = json;
+  if (id === void 0 || when === void 0 || action !== "approve" || enabled === void 0) return null;
+  if (status === void 0 || !isRuleStatus(status) || complete === void 0) return null;
+  if (by !== void 0 && !isScope(by)) return null;
+  if (json["note"] !== void 0 && note === void 0) return null;
+  if (json["createdAt"] !== void 0 && createdAt === void 0) return null;
+  if (json["updatedAt"] !== void 0 && updatedAt === void 0) return null;
+  return {
+    id,
+    when,
+    action,
+    enabled,
+    ...note === void 0 ? {} : { note },
+    ...createdAt === void 0 ? {} : { createdAt },
+    ...updatedAt === void 0 ? {} : { updatedAt },
+    status,
+    ...by === void 0 ? {} : { by },
+    complete
+  };
+}
+function parseFileView(json) {
+  if (!isRecord(json)) return null;
+  const { scope, state, hash: hash2 } = json;
+  const path = str(json, "path");
+  const trusted = bool(json, "trusted");
+  const gitIgnored = bool(json, "gitIgnored");
+  const rules = listOf(json["rules"], parseRuleView);
+  const unreadable = num(json, "unreadable");
+  if (!isScope(scope) || path === void 0 || state !== "missing" && state !== "ok" && state !== "bad") return null;
+  if (hash2 !== null && typeof hash2 !== "string" || trusted === void 0 || rules === null || unreadable === void 0) return null;
+  if (json["gitIgnored"] !== void 0 && gitIgnored === void 0) return null;
+  return { scope, path, state, hash: hash2, trusted, ...gitIgnored === void 0 ? {} : { gitIgnored }, rules, unreadable };
+}
+function parseLogView(json) {
+  if (!isRecord(json)) return null;
+  const at2 = num(json, "at");
+  const ruleId = str(json, "ruleId");
+  const { scope } = json;
+  const root = str(json, "root");
+  return at2 === void 0 || ruleId === void 0 || !isScope(scope) || root === void 0 ? null : { at: at2, ruleId, scope, root };
+}
+function parseAutoRulesView(json) {
+  if (!isRecord(json)) return null;
+  const root = str(json, "root");
+  const engineOn = bool(json, "engineOn");
+  const files = listOf(json["files"], parseFileView);
+  const recent = listOf(json["recent"], parseLogView);
+  return root === void 0 || engineOn === void 0 || files === null || recent === null ? null : { root, engineOn, files, recent };
+}
+function parseAutoChangeAnswer(json) {
+  if (!isRecord(json)) return null;
+  const ok = bool(json, "ok");
+  const view = parseAutoRulesView(json["view"]);
+  if (ok === void 0 || view === null) return null;
+  if (ok) return { ok, view };
+  const code = str(json, "code");
+  const message = str(json, "message");
+  if (code === void 0 || !isChangeCode(code) || message === void 0) return null;
+  const change = num(json, "change");
+  const activates = json["activates"] === void 0 ? void 0 : listOf(json["activates"], parseRef);
+  const paths = json["paths"] === void 0 ? void 0 : listOf(json["paths"], text);
+  if (json["change"] !== void 0 && change === void 0 || activates === null || paths === null) return null;
+  return {
+    ok,
+    code,
+    message,
+    view,
+    ...change === void 0 ? {} : { change },
+    ...activates === void 0 ? {} : { activates },
+    ...paths === void 0 ? {} : { paths }
+  };
+}
+function drawableText(text2) {
+  return text2.replace(new RegExp(HIDDEN_CHAR.source, "gu"), "\uFFFD");
+}
 export {
   AGENT_KIND_BADGE,
   AGENT_STATE_GLYPH,
   AGENT_STATE_LABEL,
   AGENT_STATE_TONE,
+  AUTO_SCOPES,
   BAND_WORDS,
   CHART_TEXT,
   CHIP_GLYPH,
@@ -1150,6 +1292,7 @@ export {
   PALETTE,
   PICTURE_AGENT_STATE,
   ROW_WORDS,
+  RULE_TEXT_MAX,
   TASK_STATES,
   TASK_STATE_GLYPH,
   TASK_STATE_LABEL,
@@ -1162,6 +1305,7 @@ export {
   cardIsEmpty,
   chartEndText,
   doneFoldLine,
+  drawableText,
   formatClock,
   headLineNow,
   isFinished,
@@ -1174,6 +1318,8 @@ export {
   needsYouLine,
   noTaskLine,
   parseAgent,
+  parseAutoChangeAnswer,
+  parseAutoRulesView,
   parseSnapshotAgent,
   parseTaskList,
   pctDoneText,
