@@ -188,7 +188,9 @@ show the file as not trusted.
 
 When a rename in step 7 fails, the service puts back the old bytes of the files it already replaced (or removes a file
 that did not exist) and the old trust record, and answers `write-failed`. Only when that also fails does it answer
-`partial-write`, with the paths, so the owner can look.
+`partial-write`, with the paths, so the owner can look. The old trust then goes back only for the files that have their
+old bytes. A file that kept its new bytes keeps the trust of those bytes: without it, a broader rule could turn on.
+`paths` is empty when all files have their old bytes and only the trust record could not be put back.
 
 Rules for step 3:
 
@@ -236,6 +238,9 @@ answers like the change route.
 - **User file:** when it is a symbolic link (common with dotfile managers), the service writes to its target.
 - **Project and local files:** the service refuses (`unsafe-path`) when the file is a symbolic link, or when the real
   path of `.claude` is outside the real path of the root. A cloned repo must not make Herd write elsewhere.
+- **One file in two scopes:** when any two of the three rule files are the same real file, the service refuses every
+  change (`unsafe-path`), also for the third scope. A write for one scope would change the other with no check. Listing
+  still works.
 - Known limit: another program can write between the hash check and the rename. The gap is a few milliseconds.
 
 ### 5. The engine switch
