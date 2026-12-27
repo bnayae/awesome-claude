@@ -252,6 +252,16 @@ answers like the change route.
   change (`unsafe-path`), also for the third scope. A write for one scope would change the other with no check. Listing
   still works.
 - Known limit: another program can write between the hash check and the rename. The gap is a few milliseconds.
+- Known limit: a save writes the whole JSON again, so bytes that are not valid UTF-8 and numbers too big for a JSON
+  parser do not stay exactly as they were in unknown fields.
+
+**Limits for reading.** The rule reader and these routes read a rule file only when it is a regular file, of at most
+256 KB and 500 records. Anything else counts as a bad file, and a save that would pass a limit is refused (`bad-file`).
+A repo's file must not be able to block the service.
+
+**The root.** The git top level counts only when the session's folder is inside it (real paths). Otherwise the root is
+the session's folder itself. A repo's git config can name another folder as its work tree, and Herd must not read or
+write rules there. Git runs with `core.fsmonitor` off, as that setting can name a program to start.
 
 ### 5. The engine switch
 
@@ -264,7 +274,8 @@ The judge and the session page's Trust box keep today's behavior: with the engin
 - Before each call the mod runs `verify`, as the poll loop does, so a stranger on the port gets no rule and
   shows none. The path sent is `$.session.cwd()`.
 - A 404 means that an older service still runs. The pane says so and shows a **Restart Herd service** button. It uses
-  `askToStop`, and the poll loop then starts the bundled service. Nothing restarts without that press.
+  `askToStop`, waits until that service is gone, starts the bundled one and lists again. When an older service came back
+  first (the VS Code extension can start its own), the pane says what to update. Nothing restarts without that press.
 - The form's draft lives in `$.state`, so a redraw or a refusal does not lose the typed text.
 - While a save runs, Save does nothing.
 - On `stale`, the pane takes the fresh list, keeps the draft, and asks the owner to check and save again.
