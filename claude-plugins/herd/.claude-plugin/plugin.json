@@ -14,7 +14,7 @@
     "pane": {
       "type": "boolean",
       "title": "Agent pane",
-      "description": "Show the Herd agent pane and the /herd command inside Claude.",
+      "description": "Show the Herd panes inside Claude: your agents (/herd) and the automation rules (/herd:auto).",
       "default": true
     }
   },

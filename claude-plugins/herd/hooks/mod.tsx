@@ -1,10 +1,11 @@
 // The Herd mod (spec 5.3): Herd inside Claude itself, without VS Code. One plugin with the reporter
-// hooks (spike S10). This file: the poll loop. The pane is in pane.tsx; the status line, this
-// session's own tasks, in session-tasks.ts.
+// hooks (spike S10). This file: the poll loop. The pane is in pane.tsx, the automation rules
+// pane in auto-pane.tsx; the status line, this session's own tasks, in session-tasks.ts.
 import { atom, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { HerdConnection } from '../types'
+import { registerAutoPane } from './auto-pane'
 import { askToStop, fetchSnapshot, readServiceInfo, startService, verify, type Verdict } from './connection'
 import { registerMonitorBand } from './monitor-band'
 import { paneEnabled, registerPane, startPane } from './pane'
@@ -126,6 +127,8 @@ export const register: Register = (on, options) => {
     return next(e)
   })
   registerPane(on, options)
+  // The automation rules pane, opened by /herd:auto.
+  registerAutoPane(on, options)
   // The task monitor's row above the prompt: drawn only while this session has a monitor page.
   registerMonitorBand(on)
   // The status line under the prompt: this session's tasks (done, in progress, pending, share done).

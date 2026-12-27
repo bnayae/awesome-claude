@@ -15,6 +15,27 @@ export type HerdTaskStatus = 'pending' | 'in_progress' | 'completed';
 /** This session's own tasks, as its task tools reported them: TodoWrite's whole list, and TaskCreate/TaskUpdate by id. */
 export type HerdSessionTasks = { readonly todos: readonly HerdTaskStatus[]; readonly tasks: Readonly<Record<string, HerdTaskStatus>> };
 export type HerdVsCode = { readonly checked: boolean; readonly code: boolean; readonly extension: boolean };
+/** The rule form's text, kept while the pane redraws or a save is refused. `from`: the rule it edits; none for a new one. */
+export type HerdAutoDraft = {
+  readonly from?: { readonly scope: 'user' | 'project' | 'local'; readonly id: string };
+  readonly scope: 'user' | 'project' | 'local';
+  readonly id: string;
+  readonly when: string;
+  readonly note: string;
+  readonly enabled: boolean;
+};
+/** The automation rules pane. */
+export type HerdAutoUi = {
+  /** A call to the service runs: no other one starts. */
+  readonly busy: boolean;
+  readonly problem?: { readonly kind: 'old' | 'down' | 'refused'; readonly text: string };
+  /** Set: the form is shown. */
+  readonly draft?: HerdAutoDraft;
+  /** The rule a delete question is open for. */
+  readonly deleting?: { readonly scope: 'user' | 'project' | 'local'; readonly id: string };
+  /** A change (as JSON) that would also turn on `rules`, waiting for the owner's answer. */
+  readonly confirm?: { readonly request: string; readonly rules: readonly { readonly scope: string; readonly id: string }[] };
+};
 
 declare module 'claude-code' {
   interface PluginState {
@@ -32,6 +53,9 @@ declare module 'claude-code' {
       vscode: HerdVsCode;
       /** This session's tasks, for the status line under the prompt. */
       sessionTasks: HerdSessionTasks;
+      autoUi: Shaped<HerdAutoUi>;
+      /** The last automation rules list the service sent, as text (parsed while drawing); empty before the first one. */
+      autoView: string;
     };
   }
 }
