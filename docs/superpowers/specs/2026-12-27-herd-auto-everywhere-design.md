@@ -13,8 +13,10 @@ automation may answer, and a way to turn it off for one question. Automation ser
 will have the option to disable it and have the countdown".
 
 About the answer itself: the owner does not want to see what the agent would answer while thinking about the question.
-After the 20 seconds, when the answer has taken place, there is an undo: a prompt to Claude, and then "the user will get
+After the wait, when the answer has taken place, there is an undo: a prompt to Claude, and then "the user will get
 the question again".
+
+The owner then set the wait: 90 seconds before an automatic answer, and each rule can set its own time.
 
 ## Goals
 
@@ -92,7 +94,7 @@ Which storage should the notes app use?
 
 The owner: "It should be noticeable, but not too noisy", so that people can focus on the text.
 
-- **The card never shows the agent's answer before it is given.** It does not show that the agent has decided, either.
+- **The card never shows the agent's answer before it is given.**
 - The question stays the strongest thing on the card. The line sits below it, in small, muted text.
 - The countdown is a thin ring that empties slowly. There is no number that ticks. The seconds left are in the tooltip.
 - No blinking, bouncing, sound, warning color or pop-up, also not in the last seconds. The card's blinking dot stands
@@ -104,21 +106,26 @@ The owner: "It should be noticeable, but not too noisy", so that people can focu
 
 How it works:
 
-- The countdown is 20 s from the moment that the question opens. The agent decides during this time. No automatic
+- The countdown is 90 s from the moment that the question opens, or the time that the matching rule sets (5 to 600 s).
+  While the agent has not decided, the ring uses 90 s, or the rules' own time when all rules in scope share it. Then it
+  moves to the time of the rule that fits. This can show that a rule fits, never what it will answer. If the rule's time
+  is already over, the answer is given at once. The agent decides during this time. No automatic
   answer is given before the end, so the owner always has time to stop it.
 - **I'll answer** stops automation for this question only. The next question gets it again. The count of 5 is unchanged.
 - If no rule fits, the line fades out as soon as the agent knows. The question stays with the owner.
 - The agent has 15 s. With no decision by then, the line fades out and the question stays with the owner.
-- The 20 s apply in every app, also when no Herd view is open. Claude's own dialogs show no countdown. There, the owner
+- The wait applies in every app, also when no Herd view is open. Claude's own dialogs show no countdown. There, the owner
   stops automation by answering in time.
-- For a question in the chat, Claude waits in its `Stop` hook during the countdown. The button ends the wait at once.
-  The hook's own time limit is 25 s today. It goes up to 40 s, so that it cannot cut off an answer.
+- **A question in the chat:** 90 s is too long to keep Claude busy, as the owner could not type an answer. So the turn ends
+  as usual, and the owner can type at any time. After the wait, Herd's mod sends the answer as a prompt, in the same way
+  as an undo. Where the mod does not run, Claude waits in its `Stop` hook, and the button ends that wait at once. The time
+  limits of both hooks go up to 630 s, so that they cannot cut off an answer.
 - A dialog question can be stopped from the card. It is still answered in its own dialog, as today. Only the page
   questions can be answered on the card, and only those show their choices there.
 
 ### The answer and the undo
 
-After 20 s the rule's answer is given and Claude goes on. The card does not disappear. It moves just below the open
+After the wait the rule's answer is given and Claude goes on. The card does not disappear. It moves just below the open
 question, if there is one, and gets a gray border, as nobody has to act:
 
 ```text
@@ -165,7 +172,9 @@ Claude goes on with it                                       Undo
   recommended", then "take the recommended one". This brings the core of phase 4 forward.
 - Existing rules keep their meaning. An `approve` rule never picks an option.
 - `/herd:auto` gets the new action and the "how to answer" field.
-- Changing the "how" text of a rule in a shared file needs trust again, as its "when" text does today.
+- **`waitSeconds`** (new, optional): how long Herd waits before this rule answers. Whole seconds, 5 to 600. Without it: 90.
+- Changing the "how" text or the wait of a rule in a shared file needs trust again, as its "when" text does today. The
+  trust box shows both.
 
 ### 4. What always waits for the owner
 
@@ -215,7 +224,7 @@ real runs. If the agent does not pass its question set, we stop there and talk.
 
 - **Plans in the `/plan` sidebar are not caught.** The docs say that the sidebar does not use the plan dialog. To catch
   them, Herd would have to turn the sidebar off for every user. This design leaves the sidebar as it is.
-- **Without a Herd view there is no warning** that a rule will answer. The dialog closes after about 20 s. The owner may be
+- **Without a Herd view there is no warning** that a rule will answer. The dialog closes after 90 s, or the rule's time. The owner may be
   reading it at that moment.
 - **The undo message is text from the Herd page that becomes a prompt.** It uses the same secret token as the answers
   on the page today, it goes only to the session that asked, and only for an answer that a rule gave.

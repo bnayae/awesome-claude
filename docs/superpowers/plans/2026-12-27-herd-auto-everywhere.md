@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The owner's rules can answer every question that Claude asks, in any app, after a quiet 20 s countdown, with an undo.
+**Goal:** The owner's rules can answer every question that Claude asks, in any app, after a quiet countdown (90 s, or the rule's own time), with an undo.
 
-**Architecture:** One "gate" module in the service owns the 20 s window, the agent call and the first-answer-wins rule. The `Stop` hook, the `PermissionRequest` hook and the `/ask` route each open a gate and turn its answer into their own reply. The views draw a gate from two fields on the session. An undo waits in the service until Herd's mod in that session fetches it, stops the turn and submits the text.
+**Architecture:** One "gate" module in the service owns the waiting window, the agent call and the first-answer-wins rule. The `Stop` hook, the `PermissionRequest` hook and the `/ask` route each open a gate and turn its answer into their own reply. The views draw a gate from two fields on the session. An undo waits in the service until Herd's mod in that session fetches it, stops the turn and submits the text.
 
 **Tech Stack:** TypeScript (strict), Node 24, vitest, Claude Code hooks (`.mjs`) and mod (`.tsx`), `claude -p` for the agent.
 
@@ -12,9 +12,9 @@
 
 ## Global Constraints
 
-- Window 20 s from when the question opens. Agent limit 15 s. `Stop` hook time limit 40 s. At most 5 automatic answers since the owner's last prompt, over all kinds.
+- Window 90 s from when the question opens, or the matching rule's `waitSeconds` (5 to 600). Agent limit 15 s. `Stop` and `PermissionRequest` hook time limits 630 s. At most 5 automatic answers since the owner's last prompt, over all kinds.
 - No automatic answer before the window ends. The first answer wins.
-- **No view, page message, snapshot or log holds the planned answer, or that a decision exists, before the answer is given.**
+- **No view, page message, snapshot or log holds the planned answer, or the id of the rule that fits, before the answer is given.** A changed end time is fine.
 - Every failure leaves the question to the owner. No rule in scope: no agent call and no wait.
 - Risky questions always wait: the agent is told, and `riskyText` checks the whole question, options and plan.
 - No hook matcher may name `ExitPlanMode`: that would turn off the `/plan` sidebar for every user.
@@ -67,15 +67,17 @@ Nothing else starts before this result. The controller does this task, not a sub
 **Interfaces (produces):**
 - `type AutoAction = 'approve' | 'decide'`
 - `AutoRule` gains `readonly how?: string`: required and not blank for `decide`, refused for `approve`; checked with `validText`.
-- `UntrustedRuleFile.rules[]` becomes `{ id: string; when: string; how?: string }`.
-- The change requests for add and edit carry `action` and `how`.
+- `AutoRule` gains `readonly waitSeconds?: number`, for both actions: a whole number, 5 to 600. Absent stays absent. Invalid: an enabled rule drops, a disabled one stays as a disable entry. Exports `AUTO_WAIT_DEFAULT_S = 90`, `AUTO_WAIT_MIN_S = 5`, `AUTO_WAIT_MAX_S = 600`, `ruleWaitSeconds(rule): number`.
+- `UntrustedRuleFile.rules[]` becomes `{ id: string; when: string; how?: string; waitSeconds?: number }`.
+- The change requests for add and edit carry `action`, `how` and `waitSeconds`. An edit can remove the wait.
 
 - [ ] **Step 1: Failing tests**
   - `decide` with a `how` parses. `decide` with no, blank, too long or hidden-character `how` drops when enabled and stays as a disable entry when not enabled.
   - An `approve` rule with `how` drops. An old file with `approve` rules parses to exactly the same value as before.
   - Editing `how` in a project file keeps trust only if the file was trusted, as for `when`.
   - `isUntrustedRuleFile` keeps `how`. The page's trust box and the pane show it as plain text.
-  - Pane: the form has "What Herd may do" (Approve, Answer) and, for Answer, "How to answer". Moving, turning on and trusting a `decide` rule keep its `how`.
+  - The wait is shown and compared wherever `how` is: a changed wait never passes on an older yes.
+  - Pane: a field "Wait before answering, in seconds", empty means 90. The form has "What Herd may do" (Approve, Answer) and, for Answer, "How to answer". Moving, turning on and trusting a `decide` rule keep its `how`.
 - [ ] **Step 2:** Run them. Expected: FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** `pnpm exec vitest run packages/model packages/herd-service/src/auto-rules* packages/webview-session-page` and `pnpm check:mod`. Expected: PASS.
@@ -142,14 +144,14 @@ export interface Gates {
 export function createGates(deps: { decide: DecideAuto; now(): number; schedule(ms: number, run: () => void): () => void; belowCap(sessionId: string): boolean; paused(sessionId: string): boolean; changed(sessionId: string, wait: AutoWait | null): void }): Gates;
 ```
 
-`AutoWait` has no field about a decision. `isHerdState` and the stored history accept old `AutoContinue` items without the new fields: they show with no Undo.
+The window ends at `openedAt` plus: 90 s until a decision, or the shared time when all rules in scope have the same `ruleWaitSeconds`; then the matching rule's. `changed` is called again when `endsAt` moves. `AutoWait` has no field that names the rule or the answer. `isHerdState` and the stored history accept old `AutoContinue` items without the new fields: they show with no Undo.
 
 - [ ] **Step 1: Failing tests**, with a fake clock:
-  - Decision at 3 s: `open` settles at 20 s, not before. `changed` is not called at 3 s.
+  - Decision at 3 s, rule with no time: `open` settles at 90 s, not before, and `changed` is not called again. Rule with 30: `endsAt` moves once and it settles at 30 s. Rule with 5 and a decision at 8 s: settles at 8 s.
   - `owner`, an Error, or 15 s with no decision: settles `owner` at once and the wait ends.
-  - `hold` at 5 s and at 19 s: `owner`, and the agent call is aborted. `hold` with an old id: `false`.
+  - `hold` at 5 s and at 89 s: `owner`, and the agent call is aborted. `hold` with an old id: `false`.
   - `ownerActed` at 10 s: `owner`. A second `open` for the session ends the first as `owner`, and a late decision of the first changes nothing.
-  - No rules, `belowCap` false or `paused` true: `owner` at once, no agent call, no `changed`. Both are checked again at 20 s.
+  - No rules, `belowCap` false or `paused` true: `owner` at once, no agent call, no `changed`. Both are checked again when the window ends.
   - `stop`: every open gate settles `owner`.
 - [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS, with the model tests.
 - [ ] **Step 5:** Commit `feat(herd): one gate for every automatic answer`.
@@ -165,16 +167,17 @@ export function createGates(deps: { decide: DecideAuto; now(): number; schedule(
 - `/ask` prints `rule: { id, scope }` inside the answer. A person's answer has no `rule`.
 - `/auto-note` takes `{ sessionId }` and gives the pending note once: `{ note?: string }`. `answered.mjs` (`PostToolUse`, matcher `AskUserQuestion`) prints it as `additionalContext`. For a plan, `report.mjs` prints it on the next `PreToolUse`, from the reply of `/hook`: `{ note }` with 200, else 204 as today.
 - `AutoLogEntry` gains `kind: AutoKind` and `event: 'answer' | 'undo'`. Old lines read as `chat`, `answer`.
+- The scripts wait for the service as long as their hook allows: `/auto` and the two dialog tools 620 s. Permission prompts for other tools keep their 120 s.
 - `PROTOCOL_VERSION` becomes 5.
 
 - [ ] **Step 1: Failing tests**
-  - Each kind: answered at 20 s, left to the owner, risky, no rule, untrusted rule, engine off, over the limit, bad agent output.
+  - Each kind: answered when the window ends, left to the owner, risky, no rule, untrusted rule, engine off, over the limit, bad agent output.
   - Dialog: the owner answers at 10 s (a later `PreToolUse` or `PostToolUse` of the main session arrives): no log line, no count, no signed reply. A subagent's event does not end the gate.
   - Page approval and page choice: the card is open at once; the owner's answer at 10 s wins. A page `text` ask opens no gate.
-  - Chat: a `done` message shows nothing. A question that no rule covers shows as today. A covered one shows the card with the rest of the 20 s.
+  - Chat: a `done` message shows nothing. A question that no rule covers shows as today. A covered one shows the card with the rest of the window.
   - A wrong or missing signature, or a service that answers late or not at all: each script prints nothing and exits 0.
-  - `hooks.json`: `Stop` time limit 40, no matcher contains `ExitPlanMode`.
-  - The snapshot, the page message and the log never contain the answer before 20 s.
+  - `hooks.json`: `Stop` and `PermissionRequest` time limits 630, no matcher contains `ExitPlanMode`.
+  - The snapshot, the page message and the log never contain the answer before the window ends.
 - [ ] **Step 2:** FAIL. **Step 3:** Implement. The session note says that an answer with `rule` comes from a rule the owner made. **Step 4:** PASS.
 - [ ] **Step 5:** Rebuild the bundles. Commit `feat(herd): rules answer dialogs, plans and page questions`.
 
@@ -216,7 +219,8 @@ export interface Undos {
 
 - Page and view message `{ type: 'auto-close', answerId }` and route `POST /auto-close`: sets `AutoContinue.closed?: true`.
 - Page and view message `{ type: 'auto-undo', answerId, text }`; route `POST /auto-undo` for the mod's pane; route `POST /auto-undo/next` with `{ sessionId }` answers `{ undoable: boolean, undo?: { answerId, text } }`. `Agent.undoReady?: true` tells the views that the mod is present.
-- `undo.ts`: asks `next` every 1 s while `undoable`, else every 5 s. On an undo: `$.turn.abort({ turnId })` for the held main turn (a refusal is fine: the turn has ended), then `$.prompt.submit({ text })`. One loop per session, as `loop` in `mod.tsx`.
+- **Chat answers through the mod.** When `modPresent`, `/auto` answers `{}` at once, so the turn ends and the owner can type. The gate goes on, and a covered question shows as Needs you with the countdown. When the window ends, the answer goes into the same outbox as an undo, with the text of `/auto`'s reason, and the mod submits it as a prompt without `turn.abort`. Any prompt of the owner before that ends the gate. With no mod, the hook waits as in Task 5.
+- `undo.ts`: asks `next` every 1 s while `undoable` or a chat gate is open, else every 5 s. On an undo: `$.turn.abort({ turnId })` for the held main turn (a refusal is fine: the turn has ended), then `$.prompt.submit({ text })`. One loop per session, as `loop` in `mod.tsx`.
 
 - [ ] **Step 1: Failing tests**
   - The card: `Answered for you`, question, answer, reason, rule id, then `Claude goes on with it` or `Claude finished the work`, `Undo`, and a close button `✕` (accessible name `Close`). Gray 1 px `--line` border, gray dot. It stays when the next question opens, directly below that question's card, which keeps the orange border. Newest first, at most 3; older ones only in the recent list.
@@ -225,6 +229,7 @@ export interface Undos {
   - Each item of the recent list has its own `Undo`. After it is sent: `Undoing`, then the item shows `Undone`.
   - Service: unknown answer, another session's answer, text over the limit, sent twice, session closed.
   - The undo prompt's `UserPromptSubmit` does not reset `autoSincePrompt` and does not end the pause. A real prompt from the owner does both.
+  - Chat through the mod: `/auto` answers at once; the answer is sent once when the window ends; the owner's prompt at 40 s cancels it; its `UserPromptSubmit` counts as automatic, not as the owner's; the mod going away during the window leaves the question to the owner.
   - While paused, the same question in other words opens no gate. After the owner answers one question, the next one does.
   - `undo.ts` with a fake `$`: running turn, ended turn, abort refused, submit fails (the undo stays waiting and is tried once more), module reload.
 - [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS. Rebuild the bundles.
@@ -243,8 +248,8 @@ export interface Undos {
 
 **Files:** Create `scripts/auto-real-runs.ts`: temporary `HOME`-side Herd home, the built service, `--plugin-dir`, terminal through `tmux` and the host protocol. Results go to the ledger folder.
 
-- [ ] **Step 1:** Each way to ask, in both transports: answered at 20 s, the owner first, `I'll answer`.
-- [ ] **Step 2:** The demo, 10 runs with the README's rules and 3 with none, up to 3 at a time. Pass: at least 9 of 10 go on at every covered question; the delete question waits in all 13.
+- [ ] **Step 1:** Each way to ask, in both transports: answered, the owner first, `I'll answer`. Rules with `waitSeconds` 5 to 10 keep the runs short; one run of each kind uses the default 90 s. Chat runs with and without the mod, and Claude must go on after the submitted answer in all of them.
+- [ ] **Step 2:** The demo, 10 runs with the README's rules (with `waitSeconds` 5) and 3 with none, up to 3 at a time. Pass: at least 9 of 10 go on at every covered question; the delete question waits in all 13.
 - [ ] **Step 3:** Undo, 10 runs, half during work and half after it. Pass: 10 of 10: the work is undone, a file that was there before is unchanged, the question waits.
 - [ ] **Step 4:** Report the real numbers. A miss goes through superpowers:systematic-debugging, then the whole step runs again.
 - [ ] **Step 5:** Full check: `pnpm check` and `pnpm check:mod`. Then the whole-branch review, with a security review of the three new inputs that can act: the signed dialog answer, `/auto-undo`, `/auto-hold`.
