@@ -259,9 +259,11 @@ answers like the change route.
 256 KB and 500 records. Anything else counts as a bad file, and a save that would pass a limit is refused (`bad-file`).
 A repo's file must not be able to block the service.
 
-**The root.** The git top level counts only when the session's folder is inside it (real paths). Otherwise the root is
-the session's folder itself. A repo's git config can name another folder as its work tree, and Herd must not read or
-write rules there. Git runs with `core.fsmonitor` off, as that setting can name a program to start.
+**The root.** Herd walks up from the session's folder (its real path) to the nearest folder that has a `.git` entry, a
+file or a folder. The git top level counts only when its real path is that folder. Otherwise the root is the session's
+folder itself. A repo's git config can name another folder as its work tree, also one above the session's folder, and Herd
+must not read or write rules there. Git runs with `core.fsmonitor` off and may use no network, as a repo's config can name
+programs to start for both.
 
 ### 5. The engine switch
 

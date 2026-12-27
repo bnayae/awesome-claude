@@ -9,7 +9,7 @@ let root: string;
 let repo: string;
 let worktree: string;
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t.invalid' };
-const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env });
+const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, stdio: ['ignore', 'pipe', 'ignore'] });
 
 beforeAll(() => {
   root = realpathSync(mkdtempSync(path.join(tmpdir(), 'herd-git-')));
@@ -88,4 +88,38 @@ test('a program that the git config of a repository names as its fsmonitor is no
   // The script does run for a git call without the switch, so the check above means something.
   git(watched, 'status', '--short');
   expect(existsSync(marker)).toBe(true);
+});
+
+test('a partial clone with a missing commit: no fetch starts a program that its config names', () => {
+  const partial = path.join(root, 'partial');
+  const marker = path.join(root, 'fetch-ran');
+  const script = path.join(root, 'fetch.sh');
+  git(root, 'init', '--initial-branch=main', partial);
+  git(partial, 'commit', '--allow-empty', '-m', 'one');
+  git(partial, 'checkout', '-b', 'x');
+  git(partial, 'commit', '--allow-empty', '-m', 'two');
+  const missing = git(partial, 'rev-parse', 'HEAD').toString().trim();
+  rmSync(path.join(partial, '.git', 'objects', missing.slice(0, 2), missing.slice(2)));
+  writeFileSync(script, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
+  const config = {
+    'core.repositoryformatversion': '1',
+    'extensions.partialClone': 'origin',
+    'remote.origin.promisor': 'true',
+    'remote.origin.uploadpack': script,
+    'core.sshCommand': script,
+    'protocol.ext.allow': 'always',
+  };
+  for (const [key, value] of Object.entries(config)) git(partial, 'config', key, value);
+  const urls = [partial, `file://${partial}`, 'ssh://host.invalid/r', `ext::${script}`];
+  for (const url of urls) {
+    git(partial, 'config', 'remote.origin.url', url);
+    expect(countBranchCommits(partial, gitRunner)).toBeNull();
+    resolvePlace(partial, gitRunner);
+    gitRunner(['check-ignore', '-q', '--', 'a'], partial);
+    expect(existsSync(marker)).toBe(false);
+    // The script does run for the same call without the limits, so the check above means something.
+    expect(() => git(partial, 'rev-list', '--count', 'main..HEAD')).toThrow();
+    expect(existsSync(marker)).toBe(true);
+    rmSync(marker);
+  }
 });

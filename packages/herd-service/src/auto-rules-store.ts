@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from 'node:fs';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { resolvePlace, type GitRun } from '@herd/git';
 import {
@@ -16,7 +16,6 @@ import {
 } from '@herd/model';
 import { hashFile, type TrustStore } from './auto-trust-store.js';
 import { readRuleFile, RULE_FILE_MAX_BYTES, TOO_BIG } from './rule-file-read.js';
-import { isInside } from './rule-file-writer.js';
 
 /** The page shows these, so the shape lives in the model. */
 export type UntrustedFile = UntrustedRuleFile;
@@ -29,14 +28,23 @@ export interface RuleScan {
 /** Most records in `rules`. */
 export const RULE_RECORDS_MAX = 500;
 
+/** The nearest folder, from `folder` up, that has a `.git` entry: a folder, or a file in a linked worktree or a submodule. */
+function repositoryFolder(folder: string): string | null {
+  if (lstatSync(path.join(folder, '.git'), { throwIfNoEntry: false }) !== undefined) return folder;
+  const parent = path.dirname(folder);
+  return parent === folder ? null : repositoryFolder(parent);
+}
+
 /**
  * The folder whose project and local files count for `cwd`: the git top level, or `cwd` itself outside git. A repository's
- * git config can name any folder as its work tree (`core.worktree`), so the top level counts only when `cwd` is inside it.
+ * git config can name any folder as its work tree (`core.worktree`), so git's answer counts only when it is the folder
+ * that holds the repository.
  */
 export function ruleRoot(cwd: string, gitRun: GitRun): string {
   const top = resolvePlace(cwd, gitRun).place.path;
   try {
-    return isInside(realpathSync(cwd), realpathSync(top)) ? top : cwd;
+    // The native form also gives the letter case on disk.
+    return repositoryFolder(realpathSync.native(cwd)) === realpathSync.native(top) ? top : cwd;
   } catch {
     return cwd;
   }

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gitRunner, type GitRun } from '@herd/git';
@@ -36,7 +36,8 @@ const hashOf = (text: string): string => hashFile(Buffer.from(text));
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), 'herd-rules-'));
   root = path.join(dir, 'r');
-  mkdirSync(root);
+  // The entry that makes `root` a git top level, also for the fake git.
+  mkdirSync(path.join(root, '.git'), { recursive: true });
   userFile = path.join(dir, 'u', 'auto.json');
   lines = [];
   trust = createTrustStore(path.join(dir, 'home'), () => undefined);
@@ -278,6 +279,39 @@ describe('the root, with real repositories', () => {
     write(path.join(evil, '.claude/herd-auto.json'), body(rule('own')));
     expect(ruleRoot(evil, gitRunner)).toBe(evil);
     expect(reader(gitRunner)(evil).untrusted.map((u) => u.path)).toEqual([path.join(evil, '.claude/herd-auto.json')]);
+  });
+
+  test('a work tree set to the parent folder or to a folder beside it is not used', () => {
+    const inner = repo('parent/inner');
+    const parent = path.dirname(inner);
+    const beside = realpathSync(folder('parent', 'beside'));
+    write(path.join(parent, '.claude/herd-auto.json'), body(rule('theirs')));
+    for (const workTree of [parent, '../..', beside]) {
+      git(inner, 'config', 'core.worktree', workTree);
+      expect(ruleRoot(inner, gitRunner)).toBe(inner);
+      expect(reader(gitRunner)(inner)).toEqual({ rules: [], untrusted: [] });
+    }
+    // Also when the parent is a repository itself.
+    git(parent, 'init', '--initial-branch=main');
+    git(inner, 'config', 'core.worktree', parent);
+    expect(ruleRoot(inner, gitRunner)).toBe(inner);
+  });
+
+  test('a submodule is its own root, also from its subfolder', () => {
+    const library = repo('library');
+    git(library, 'commit', '--allow-empty', '-m', 'init');
+    const main = repo('main');
+    git(main, '-c', 'protocol.file.allow=always', 'submodule', 'add', library, 'lib');
+    expect(ruleRoot(path.join(main, 'lib'), gitRunner)).toBe(path.join(main, 'lib'));
+    expect(ruleRoot(folder('main', 'lib', 'sub'), gitRunner)).toBe(path.join(main, 'lib'));
+    expect(ruleRoot(main, gitRunner)).toBe(main);
+  });
+
+  test('a session folder in another letter case, where the disk takes it', () => {
+    const main = repo('main');
+    folder('main', 'sub');
+    const other = path.join(main, 'SUB');
+    if (existsSync(other)) expect(ruleRoot(other, gitRunner)).toBe(main);
   });
 
   test('a subfolder, a linked worktree, a folder behind a link and one outside git', () => {

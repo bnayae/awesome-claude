@@ -57,7 +57,8 @@ const statusesOf = (view: AutoRulesView | undefined, scope: AutoScope): string[]
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), 'herd-rules-admin-'));
   root = path.join(dir, 'r');
-  mkdirSync(root);
+  // The entry that makes `root` a git top level, also for the fake git.
+  mkdirSync(path.join(root, '.git'), { recursive: true });
   home = path.join(dir, 'home');
   userFile = path.join(dir, 'u', 'auto.json');
   projectFile = path.join(root, '.claude', 'herd-auto.json');

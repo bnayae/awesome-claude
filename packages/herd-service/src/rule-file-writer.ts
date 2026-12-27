@@ -30,8 +30,7 @@ function kindAt(file: string): 'missing' | 'link' | 'other' {
   return stat.isSymbolicLink() ? 'link' : 'other';
 }
 
-/** Both paths must be real paths. Also true for the folder itself. */
-export function isInside(target: string, folder: string): boolean {
+function isInside(target: string, folder: string): boolean {
   const relative = path.relative(folder, target);
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }

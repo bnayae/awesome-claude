@@ -2,15 +2,22 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import type { Place } from '@herd/model';
 
-/** Runs `git <args>` in `cwd`; returns trimmed stdout, or null on any failure. */
+/** Runs `git <args>` in `cwd`, without the network; returns trimmed stdout, or null on any failure. */
 export type GitRun = (args: readonly string[], cwd: string) => string | null;
 
 /** A repository's own config can name a program as its fsmonitor, and git starts it when it reads the index. So it is off. */
 const SAFE_CONFIG = ['-c', 'core.fsmonitor=false'] as const;
 
+/**
+ * Herd reads local data only. In a partial clone git fetches a missing object, and the repository's config can name the
+ * program that does it (`core.sshCommand`, `uploadpack`, an `ext::` URL). An empty list of protocols allows none, also in
+ * a git that does not know `GIT_NO_LAZY_FETCH`.
+ */
+const NO_NETWORK = { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_TERMINAL_PROMPT: '0' } as const;
+
 export const gitRunner: GitRun = (args, cwd) => {
   try {
-    return execFileSync('git', [...SAFE_CONFIG, ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 }).trim();
+    return execFileSync('git', [...SAFE_CONFIG, ...args], { cwd, env: { ...process.env, ...NO_NETWORK }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 }).trim();
   } catch {
     return null;
   }

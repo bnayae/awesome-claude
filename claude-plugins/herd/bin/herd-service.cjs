@@ -5560,9 +5560,10 @@ function pluginState(plugins, expectedVersion) {
 var import_node_child_process2 = require("node:child_process");
 var import_node_path = __toESM(require("node:path"), 1);
 var SAFE_CONFIG = ["-c", "core.fsmonitor=false"];
+var NO_NETWORK = { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_TERMINAL_PROMPT: "0" };
 var gitRunner = (args, cwd) => {
   try {
-    return (0, import_node_child_process2.execFileSync)("git", [...SAFE_CONFIG, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5e3 }).trim();
+    return (0, import_node_child_process2.execFileSync)("git", [...SAFE_CONFIG, ...args], { cwd, env: { ...process.env, ...NO_NETWORK }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5e3 }).trim();
   } catch {
     return null;
   }
@@ -5796,8 +5797,8 @@ function readAutoLog(home, limit) {
 }
 
 // src/auto-rules-store.ts
-var import_node_fs6 = require("node:fs");
-var import_node_path5 = __toESM(require("node:path"), 1);
+var import_node_fs5 = require("node:fs");
+var import_node_path4 = __toESM(require("node:path"), 1);
 
 // src/auto-trust-store.ts
 var import_node_crypto = require("node:crypto");
@@ -5958,138 +5959,17 @@ function readRuleFile(file) {
   }
 }
 
-// src/rule-file-writer.ts
-var import_node_crypto2 = require("node:crypto");
-var import_node_fs5 = require("node:fs");
-var import_node_path4 = __toESM(require("node:path"), 1);
-var NEW_FILE_MODE = { user: 384, project: 420, local: 384 };
-function kindAt(file) {
-  const stat3 = (0, import_node_fs5.lstatSync)(file, { throwIfNoEntry: false });
-  if (stat3 === void 0) return "missing";
-  return stat3.isSymbolicLink() ? "link" : "other";
-}
-function isInside(target, folder) {
-  const relative = import_node_path4.default.relative(folder, target);
-  return relative !== ".." && !relative.startsWith(`..${import_node_path4.default.sep}`) && !import_node_path4.default.isAbsolute(relative);
-}
-function safeTarget(scope, file, root) {
-  try {
-    const isLink = kindAt(file) === "link";
-    if (scope === "user") return isLink ? (0, import_node_fs5.realpathSync)(file) : file;
-    if (isLink) return null;
-    const folder = import_node_path4.default.dirname(file);
-    if (kindAt(folder) === "missing") return file;
-    return isInside((0, import_node_fs5.realpathSync)(folder), (0, import_node_fs5.realpathSync)(root)) ? file : null;
-  } catch {
-    return null;
-  }
-}
-var LINKS_MAX = 40;
-function realFile(file, links = LINKS_MAX) {
-  try {
-    return import_node_fs5.realpathSync.native(file);
-  } catch (error) {
-    if (errorCode(error) !== "ENOENT") throw error;
-  }
-  const folder = import_node_path4.default.dirname(file);
-  if (kindAt(file) === "link") {
-    if (links === 0) throw new Error("too many links");
-    return realFile(import_node_path4.default.resolve(import_node_fs5.realpathSync.native(folder), (0, import_node_fs5.readlinkSync)(file)), links - 1);
-  }
-  return folder === file ? file : import_node_path4.default.join(realFile(folder, links), import_node_path4.default.basename(file));
-}
-function isSameFile(first, second) {
-  try {
-    return realFile(first) === realFile(second);
-  } catch {
-    return false;
-  }
-}
-function writeTemp(target, bytes, mode) {
-  const temp = `${target}.tmp-${(0, import_node_crypto2.randomBytes)(6).toString("hex")}`;
-  const fd = (0, import_node_fs5.openSync)(temp, "wx", 384);
-  try {
-    try {
-      (0, import_node_fs5.writeFileSync)(fd, bytes);
-      (0, import_node_fs5.fchmodSync)(fd, mode);
-    } finally {
-      (0, import_node_fs5.closeSync)(fd);
-    }
-  } catch (error) {
-    removeTemp(temp);
-    throw error;
-  }
-  return temp;
-}
-function removeTemp(temp) {
-  try {
-    (0, import_node_fs5.rmSync)(temp, { force: true });
-  } catch {
-  }
-}
-function stage(write) {
-  (0, import_node_fs5.mkdirSync)(import_node_path4.default.dirname(write.target), { recursive: true });
-  const mode = write.before === null ? NEW_FILE_MODE[write.scope] : (0, import_node_fs5.statSync)(write.target).mode & 511;
-  return { ...write, mode, temp: writeTemp(write.target, write.bytes, mode) };
-}
-function putBack({ target, before, mode }, rename, report) {
-  let temp;
-  try {
-    if (before === null) {
-      (0, import_node_fs5.rmSync)(target, { force: true });
-    } else {
-      temp = writeTemp(target, before, mode);
-      rename(temp, target);
-    }
-    return true;
-  } catch (error) {
-    report(errorCode(error));
-    if (temp !== void 0) removeTemp(temp);
-    return false;
-  }
-}
-function succeeds(action, report) {
-  try {
-    action();
-    return true;
-  } catch (error) {
-    report(errorCode(error));
-    return false;
-  }
-}
-function writeRuleFiles(writes, saveTrust, rename = import_node_fs5.renameSync, report = () => void 0) {
-  const staged = [];
-  try {
-    if (!succeeds(() => {
-      for (const write of writes) staged.push(stage(write));
-    }, report)) return { ok: false, code: "write-failed" };
-    const undoTrust = saveTrust();
-    if (undoTrust === null) return { ok: false, code: "trust-not-saved" };
-    const replaced = [];
-    const renamed = succeeds(() => {
-      for (const item of staged) {
-        rename(item.temp, item.target);
-        replaced.push(item);
-      }
-    }, report);
-    if (renamed) return { ok: true };
-    const paths = replaced.filter((item) => !putBack(item, rename, report)).map((item) => item.target);
-    const restored = staged.map((item) => item.target).filter((target) => !paths.includes(target));
-    const trustIsBack = succeeds(() => {
-      undoTrust(restored);
-    }, () => void 0);
-    return paths.length === 0 && trustIsBack ? { ok: false, code: "write-failed" } : { ok: false, code: "partial-write", paths };
-  } finally {
-    for (const { temp } of staged) removeTemp(temp);
-  }
-}
-
 // src/auto-rules-store.ts
 var RULE_RECORDS_MAX = 500;
+function repositoryFolder(folder) {
+  if ((0, import_node_fs5.lstatSync)(import_node_path4.default.join(folder, ".git"), { throwIfNoEntry: false }) !== void 0) return folder;
+  const parent = import_node_path4.default.dirname(folder);
+  return parent === folder ? null : repositoryFolder(parent);
+}
 function ruleRoot(cwd, gitRun) {
   const top = resolvePlace(cwd, gitRun).place.path;
   try {
-    return isInside((0, import_node_fs6.realpathSync)(cwd), (0, import_node_fs6.realpathSync)(top)) ? top : cwd;
+    return repositoryFolder(import_node_fs5.realpathSync.native(cwd)) === import_node_fs5.realpathSync.native(top) ? top : cwd;
   } catch {
     return cwd;
   }
@@ -6097,8 +5977,8 @@ function ruleRoot(cwd, gitRun) {
 function rulePaths(userFile, root) {
   return {
     user: userFile,
-    project: import_node_path5.default.join(root, ".claude", "herd-auto.json"),
-    local: import_node_path5.default.join(root, ".claude", "herd-auto.local.json")
+    project: import_node_path4.default.join(root, ".claude", "herd-auto.json"),
+    local: import_node_path4.default.join(root, ".claude", "herd-auto.local.json")
   };
 }
 function parseRuleBytes(bytes) {
@@ -6135,7 +6015,7 @@ function createRuleReader(options) {
     let size;
     let ino;
     try {
-      ({ mtimeMs, size, ino } = (0, import_node_fs6.statSync)(file));
+      ({ mtimeMs, size, ino } = (0, import_node_fs5.statSync)(file));
     } catch {
       cache.delete(file);
       return void 0;
@@ -6172,6 +6052,132 @@ function createRuleReader(options) {
     }
     return { rules: activeRules(ruleStatuses(files2)), untrusted };
   };
+}
+
+// src/rule-file-writer.ts
+var import_node_crypto2 = require("node:crypto");
+var import_node_fs6 = require("node:fs");
+var import_node_path5 = __toESM(require("node:path"), 1);
+var NEW_FILE_MODE = { user: 384, project: 420, local: 384 };
+function kindAt(file) {
+  const stat3 = (0, import_node_fs6.lstatSync)(file, { throwIfNoEntry: false });
+  if (stat3 === void 0) return "missing";
+  return stat3.isSymbolicLink() ? "link" : "other";
+}
+function isInside(target, folder) {
+  const relative = import_node_path5.default.relative(folder, target);
+  return relative !== ".." && !relative.startsWith(`..${import_node_path5.default.sep}`) && !import_node_path5.default.isAbsolute(relative);
+}
+function safeTarget(scope, file, root) {
+  try {
+    const isLink = kindAt(file) === "link";
+    if (scope === "user") return isLink ? (0, import_node_fs6.realpathSync)(file) : file;
+    if (isLink) return null;
+    const folder = import_node_path5.default.dirname(file);
+    if (kindAt(folder) === "missing") return file;
+    return isInside((0, import_node_fs6.realpathSync)(folder), (0, import_node_fs6.realpathSync)(root)) ? file : null;
+  } catch {
+    return null;
+  }
+}
+var LINKS_MAX = 40;
+function realFile(file, links = LINKS_MAX) {
+  try {
+    return import_node_fs6.realpathSync.native(file);
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") throw error;
+  }
+  const folder = import_node_path5.default.dirname(file);
+  if (kindAt(file) === "link") {
+    if (links === 0) throw new Error("too many links");
+    return realFile(import_node_path5.default.resolve(import_node_fs6.realpathSync.native(folder), (0, import_node_fs6.readlinkSync)(file)), links - 1);
+  }
+  return folder === file ? file : import_node_path5.default.join(realFile(folder, links), import_node_path5.default.basename(file));
+}
+function isSameFile(first, second) {
+  try {
+    return realFile(first) === realFile(second);
+  } catch {
+    return false;
+  }
+}
+function writeTemp(target, bytes, mode) {
+  const temp = `${target}.tmp-${(0, import_node_crypto2.randomBytes)(6).toString("hex")}`;
+  const fd = (0, import_node_fs6.openSync)(temp, "wx", 384);
+  try {
+    try {
+      (0, import_node_fs6.writeFileSync)(fd, bytes);
+      (0, import_node_fs6.fchmodSync)(fd, mode);
+    } finally {
+      (0, import_node_fs6.closeSync)(fd);
+    }
+  } catch (error) {
+    removeTemp(temp);
+    throw error;
+  }
+  return temp;
+}
+function removeTemp(temp) {
+  try {
+    (0, import_node_fs6.rmSync)(temp, { force: true });
+  } catch {
+  }
+}
+function stage(write) {
+  (0, import_node_fs6.mkdirSync)(import_node_path5.default.dirname(write.target), { recursive: true });
+  const mode = write.before === null ? NEW_FILE_MODE[write.scope] : (0, import_node_fs6.statSync)(write.target).mode & 511;
+  return { ...write, mode, temp: writeTemp(write.target, write.bytes, mode) };
+}
+function putBack({ target, before, mode }, rename, report) {
+  let temp;
+  try {
+    if (before === null) {
+      (0, import_node_fs6.rmSync)(target, { force: true });
+    } else {
+      temp = writeTemp(target, before, mode);
+      rename(temp, target);
+    }
+    return true;
+  } catch (error) {
+    report(errorCode(error));
+    if (temp !== void 0) removeTemp(temp);
+    return false;
+  }
+}
+function succeeds(action, report) {
+  try {
+    action();
+    return true;
+  } catch (error) {
+    report(errorCode(error));
+    return false;
+  }
+}
+function writeRuleFiles(writes, saveTrust, rename = import_node_fs6.renameSync, report = () => void 0) {
+  const staged = [];
+  try {
+    if (!succeeds(() => {
+      for (const write of writes) staged.push(stage(write));
+    }, report)) return { ok: false, code: "write-failed" };
+    const undoTrust = saveTrust();
+    if (undoTrust === null) return { ok: false, code: "trust-not-saved" };
+    const replaced = [];
+    const renamed = succeeds(() => {
+      for (const item of staged) {
+        rename(item.temp, item.target);
+        replaced.push(item);
+      }
+    }, report);
+    if (renamed) return { ok: true };
+    const paths = replaced.filter((item) => !putBack(item, rename, report)).map((item) => item.target);
+    const restored = staged.map((item) => item.target).filter((target) => !paths.includes(target));
+    const trustIsBack = succeeds(() => {
+      undoTrust(restored);
+    }, () => void 0);
+    return paths.length === 0 && trustIsBack ? { ok: false, code: "write-failed" } : { ok: false, code: "partial-write", paths };
+  } finally {
+    for (const { temp } of staged) removeTemp(temp);
+  }
 }
 
 // src/auto-rules-admin.ts
