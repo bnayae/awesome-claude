@@ -270,6 +270,35 @@ describe('newlyActive', () => {
     const files = only('user', file(rule()));
     expect(after(files, { kind: 'move', scope: 'user', id: 'x', to: 'local', set: { id: 'z' } })).toEqual([]);
   });
+
+  // A local off entry hides an enabled project rule.
+  const hidden: RawRuleFiles = { ...NONE, project: file(rule()), local: file(rule({ enabled: false })) };
+  const unhide: AutoRuleChange = { kind: 'delete', scope: 'local', id: 'x' };
+
+  it.each(['user', 'project'] as const)('names a rule that a renamed off entry, moved to %s, no longer hides', (to) => {
+    expect(after(hidden, { kind: 'move', scope: 'local', id: 'x', to, set: { id: 'y' } })).toEqual([{ scope: 'project', id: 'x' }]);
+  });
+
+  it('names a hidden rule that the batch edits without turning it on', () => {
+    expect(after(hidden, { kind: 'edit', scope: 'project', id: 'x', set: { note: 'n' } }, unhide)).toEqual([{ scope: 'project', id: 'x' }]);
+  });
+
+  it('does not name a hidden rule that the batch turns on', () => {
+    expect(after(hidden, { kind: 'edit', scope: 'project', id: 'X', set: { enabled: true } }, unhide)).toEqual([]);
+  });
+
+  it('does not name a renamed rule that was on', () => {
+    expect(after(only('user', file(rule())), { kind: 'edit', scope: 'user', id: 'x', set: { id: 'Y' } })).toEqual([]);
+  });
+
+  it('names a hidden rule that a rename brings out', () => {
+    const files: RawRuleFiles = { ...NONE, user: file(rule()), local: file(rule({ enabled: false })) };
+    expect(after(files, { kind: 'edit', scope: 'user', id: 'x', set: { id: 'y' } })).toEqual([{ scope: 'user', id: 'y' }]);
+  });
+
+  it('does not name a moved rule that was on', () => {
+    expect(after(only('user', file(rule())), { kind: 'move', scope: 'user', id: 'x', to: 'local' })).toEqual([]);
+  });
 });
 
 describe('unreadableCount', () => {

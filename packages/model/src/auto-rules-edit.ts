@@ -145,27 +145,30 @@ export function applyRuleChanges(files: RawRuleFiles, changes: readonly AutoRule
 
 const refKey = (scope: AutoScope, id: string): string => `${scope}:${id.toLowerCase()}`;
 
-/** Every scope and id that a change speaks of. */
-function namedRefs(change: AutoRuleChange): readonly string[] {
+/** The ref that a change writes and that the owner meant to be on; a delete writes none. */
+function meantToBeOn(change: AutoRuleChange, onBefore: ReadonlySet<string>): readonly string[] {
   if (change.kind === 'add') return [refKey(change.scope, change.rule.id)];
-  const scopes = change.kind === 'move' ? [change.scope, change.to] : [change.scope];
-  const newId = change.kind === 'delete' ? undefined : change.set?.id;
-  const ids = newId === undefined ? [change.id] : [change.id, newId];
-  return scopes.flatMap((scope) => ids.map((id) => refKey(scope, id)));
+  if (change.kind === 'delete') return [];
+  if (change.set?.enabled !== true && !onBefore.has(refKey(change.scope, change.id))) return [];
+  return [refKey(change.kind === 'move' ? change.to : change.scope, change.set?.id ?? change.id)];
 }
 
-/** Rules that are `on` after and were not `on` before, and that no change names. A move names both scopes; a new id is named too. */
+/**
+ * Rules that are `on` after and were not `on` before. A change exempts at most one, the one it writes: an add always,
+ * an edit or a move only when it sets `enabled: true` or the rule it reads from was `on`.
+ */
 export function newlyActive(
   before: readonly RuleWithStatus[],
   after: readonly RuleWithStatus[],
   changes: readonly AutoRuleChange[],
 ): readonly RuleRef[] {
-  const known = new Set([
-    ...before.filter((item) => item.status === 'on').map((item) => refKey(item.scope, item.rule.id)),
-    ...changes.flatMap(namedRefs),
-  ]);
+  const onBefore = new Set(before.filter((item) => item.status === 'on').map((item) => refKey(item.scope, item.rule.id)));
+  const exempt = new Set(changes.flatMap((change) => meantToBeOn(change, onBefore)));
   return after
-    .filter((item) => item.status === 'on' && !known.has(refKey(item.scope, item.rule.id)))
+    .filter((item) => {
+      const key = refKey(item.scope, item.rule.id);
+      return item.status === 'on' && !onBefore.has(key) && !exempt.has(key);
+    })
     .map(({ scope, rule }) => ({ scope, id: rule.id }));
 }
 
