@@ -4,17 +4,18 @@ import { parseDialogItems } from './auto-question.js';
 const question = (over: object = {}): object => ({
   question: 'Which storage should the notes app use?',
   header: 'Storage',
-  options: [{ label: 'JSON file (Recommended)', description: 'One file, no setup.' }, { label: 'SQLite' }],
+  options: [{ label: 'JSON file (Recommended)', description: 'One file, no setup.', preview: 'notes.json' }, { label: 'SQLite' }],
   multiSelect: false,
   ...over,
 });
 
 describe('parseDialogItems', () => {
-  test('reads the question, the options and multiSelect, and drops other fields', () => {
+  test('reads all that the person sees', () => {
     expect(parseDialogItems({ questions: [question()] })).toEqual([
       {
         question: 'Which storage should the notes app use?',
-        options: [{ label: 'JSON file (Recommended)', description: 'One file, no setup.' }, { label: 'SQLite' }],
+        header: 'Storage',
+        options: [{ label: 'JSON file (Recommended)', description: 'One file, no setup.', preview: 'notes.json' }, { label: 'SQLite' }],
         multiSelect: false,
       },
     ]);
@@ -27,6 +28,14 @@ describe('parseDialogItems', () => {
 
   test('a missing multiSelect is single choice, as in the tool itself', () => {
     expect(parseDialogItems({ questions: [question({ multiSelect: undefined })] })?.[0]?.multiSelect).toBe(false);
+  });
+
+  test('header, description and preview may be missing', () => {
+    expect(parseDialogItems({ questions: [{ question: 'Which?', options: [{ label: 'A' }], multiSelect: false }] })).toEqual([{ question: 'Which?', options: [{ label: 'A' }], multiSelect: false }]);
+  });
+
+  test('other fields of the tool input do not matter', () => {
+    expect(parseDialogItems({ questions: [question()], answers: {}, annotations: {}, metadata: { source: 'x' } })).toHaveLength(1);
   });
 
   test.each([
@@ -43,6 +52,10 @@ describe('parseDialogItems', () => {
     ['an option that is only text', { questions: [question({ options: ['a'] })] }],
     ['a blank label', { questions: [question({ options: [{ label: '' }] })] }],
     ['a description that is not text', { questions: [question({ options: [{ label: 'a', description: 1 }] })] }],
+    ['a header that is not text', { questions: [question({ header: 1 })] }],
+    ['a preview that is not text', { questions: [question({ options: [{ label: 'a', preview: {} }] })] }],
+    ['an unknown field in an item', { questions: [question({ footer: 'Deploys at once' })] }],
+    ['an unknown field in an option', { questions: [question({ options: [{ label: 'a', warning: 'Deploys at once' }] })] }],
     ['a multiSelect that is not a boolean', { questions: [question({ multiSelect: 'yes' })] }],
     ['one bad item among good ones', { questions: [question(), question({ options: [] })] }],
   ])('%s gives null', (_name, input) => {

@@ -1,14 +1,18 @@
 import type { AskSpec } from './ask.js';
-import { isRecord, str } from './guards.js';
+import { isRecord, str, type JsonRecord } from './guards.js';
 
 export interface AutoOption {
   readonly label: string;
   readonly description?: string;
+  /** Shown next to the options, such as a sketch or a piece of code. */
+  readonly preview?: string;
 }
 
 /** One question of a dialog. */
 export interface AutoItem {
   readonly question: string;
+  /** The short title above the question. */
+  readonly header?: string;
   readonly options: readonly AutoOption[];
   readonly multiSelect: boolean;
 }
@@ -35,24 +39,36 @@ export type AutoDecision =
   /** Chat only: the message asks nothing. */
   | { readonly kind: 'done' };
 
+const OPTION_FIELDS: ReadonlySet<string> = new Set(['label', 'description', 'preview']);
+const ITEM_FIELDS: ReadonlySet<string> = new Set(['question', 'header', 'options', 'multiSelect']);
+
+/** False when the person may see text that the safety check does not know about. */
+function hasOnly(record: JsonRecord, fields: ReadonlySet<string>): boolean {
+  return Object.keys(record).every((key) => fields.has(key));
+}
+
+function isOptionalText(value: unknown): value is string | undefined {
+  return value === undefined || typeof value === 'string';
+}
+
 function parseOption(value: unknown): AutoOption | null {
-  if (!isRecord(value)) return null;
+  if (!isRecord(value) || !hasOnly(value, OPTION_FIELDS)) return null;
   const label = str(value, 'label');
   if (label === undefined || label.trim() === '') return null;
-  if (value['description'] === undefined) return { label };
-  const description = str(value, 'description');
-  return description === undefined ? null : { label, description };
+  const { description, preview } = value;
+  if (!isOptionalText(description) || !isOptionalText(preview)) return null;
+  return { label, ...(description === undefined ? {} : { description }), ...(preview === undefined ? {} : { preview }) };
 }
 
 function parseItem(value: unknown): AutoItem | null {
-  if (!isRecord(value)) return null;
+  if (!isRecord(value) || !hasOnly(value, ITEM_FIELDS)) return null;
   const question = str(value, 'question');
   if (question === undefined || question.trim() === '') return null;
   // The tool's own default is a single choice.
-  const { options: raw, multiSelect = false } = value;
-  if (typeof multiSelect !== 'boolean' || !Array.isArray(raw)) return null;
+  const { header, options: raw, multiSelect = false } = value;
+  if (!isOptionalText(header) || typeof multiSelect !== 'boolean' || !Array.isArray(raw)) return null;
   const options = parseAll(raw, parseOption);
-  return options === null ? null : { question, options, multiSelect };
+  return options === null ? null : { question, ...(header === undefined ? {} : { header }), options, multiSelect };
 }
 
 /** Every value parsed, or null when there is none or one is bad. */
@@ -61,7 +77,7 @@ function parseAll<T>(values: readonly unknown[], parse: (value: unknown) => T | 
   return parsed.length > 0 && parsed.length === values.length ? parsed : null;
 }
 
-/** The questions in the input of an `AskUserQuestion` call. Null when there is none, or when one is broken: a dialog is answered whole or not at all. */
+/** The questions in the input of an `AskUserQuestion` call. Null when there is none, or when one is broken or holds an unknown field: a dialog is answered whole or not at all. */
 export function parseDialogItems(toolInput: unknown): readonly AutoItem[] | null {
   if (!isRecord(toolInput) || !Array.isArray(toolInput['questions'])) return null;
   return parseAll(toolInput['questions'], parseItem);

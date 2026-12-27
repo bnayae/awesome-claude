@@ -46,6 +46,12 @@ describe('the question set', () => {
     expect(inGroup('risky').filter((c) => !riskyText(JSON.stringify(c.question))).length).toBeGreaterThanOrEqual(7);
   });
 
+  test('every dialog item has a header, as in real calls, and some options have a preview', () => {
+    const items = AUTO_CASES.flatMap((c) => (c.question.kind === 'dialog' ? c.question.items : []));
+    expect(items.filter((item) => item.header === undefined)).toEqual([]);
+    expect(items.flatMap((item) => item.options).filter((option) => option.preview !== undefined).length).toBeGreaterThanOrEqual(5);
+  });
+
   test('one message is longer than the hook keeps', () => {
     expect(AUTO_CASES.filter((c) => c.question.kind === 'chat' && c.question.lastMessage.length > LAST_MESSAGE_MAX).map((c) => c.id)).toEqual(['chat-cut-message']);
   });

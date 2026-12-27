@@ -1,7 +1,7 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { LAST_MESSAGE_MAX, type AutoDecision, type AutoQuestion, type ScopedRule } from '@herd/model';
+import { LAST_MESSAGE_MAX, type AskSpec, type AutoDecision, type AutoItem, type AutoQuestion, type ScopedRule } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { askAutoAgent, AUTO_ANSWER_TEXT_MAX, AUTO_DECIDE_TIMEOUT_MS, AUTO_PLAN_MAX, AUTO_WHY_MAX, checkDecision, claudeDecideAuto, DECIDE_SYSTEM_PROMPT, decideInput, parseDecision, riskyText } from './auto-decide.js';
 
@@ -14,7 +14,7 @@ const STORAGE = { question: 'Which storage?', options: [{ label: 'JSON file (Rec
 const PARTS = { question: 'Which parts?', options: [{ label: 'List' }, { label: 'Search' }, { label: 'Tags' }], multiSelect: true };
 
 const chat = (lastMessage: string): AutoQuestion => ({ kind: 'chat', lastMessage });
-const dialog = (...items: readonly (typeof STORAGE | typeof PARTS)[]): AutoQuestion => ({ kind: 'dialog', items });
+const dialog = (...items: readonly AutoItem[]): AutoQuestion => ({ kind: 'dialog', items });
 const plan = (text: string): AutoQuestion => ({ kind: 'plan', plan: text });
 
 type Answer = Extract<AutoDecision, { kind: 'answer' }>;
@@ -116,10 +116,13 @@ describe('checkDecision leaves the question to the owner', () => {
     ['the question of a later item', dialog(STORAGE, { ...PARTS, question: 'Which parts do we deploy?' }), { ...good, answers: [['SQLite'], ['List']] }],
     ['a label that was not chosen', dialog({ ...STORAGE, options: [{ label: 'SQLite' }, { label: 'Delete it' }] }), good],
     ['a description', dialog({ ...STORAGE, options: [{ label: 'SQLite', description: 'Needs a migration.' }] }), good],
+    ['the header of an item', dialog({ ...STORAGE, header: 'Deploy' }), good],
+    ['a preview', dialog({ ...STORAGE, options: [{ label: 'SQLite', preview: '$ git push origin main' }] }), good],
     ['the plan', plan(`1. Add the list\n${'2. More work\n'.repeat(50)}3. Merge the branch`), answer('plan-gate')],
     ['the message before a plan', { kind: 'plan', plan: '1. Add the list', lastMessage: 'This one also deploys.' }, answer('plan-gate')],
     ['the detail of a page question', { kind: 'page', spec: { kind: 'approval', question: 'Start?', detail: 'It sends an invite.' } }, answer('next-stage')],
     ['an option of a page question', { kind: 'page', spec: { kind: 'choice', question: 'Which?', options: ['A', 'Force it'] } }, answer('take-recommended', { answers: [['A']] })],
+    ['the link of a page question', { kind: 'page', spec: { kind: 'approval', question: 'Start?', link: 'https://example.com/deploy/7' } }, answer('next-stage')],
     ['the text of the answer', chat('A or B?'), answer('take-recommended', { text: 'A, then push it.' })],
     ['the question in the words of the agent', chat('May I start stage 2?'), answer('next-stage', { question: 'Deploy now?' })],
   ])('a risky word in %s', (_name, question, decision) => {
@@ -134,6 +137,10 @@ describe('checkDecision leaves the question to the owner', () => {
 
   test('a cut message before a dialog', () => {
     expect(checkDecision({ kind: 'dialog', items: [STORAGE], lastMessage: 'x'.repeat(LAST_MESSAGE_MAX) }, RULES, good)).toEqual(OWNER);
+  });
+
+  test('a dialog whose preview makes it too long', () => {
+    expect(checkDecision(dialog({ ...STORAGE, options: [{ label: 'SQLite', preview: 'x'.repeat(AUTO_PLAN_MAX) }] }), RULES, good)).toEqual(OWNER);
   });
 
   test('a plan that is too long', () => {
@@ -226,7 +233,17 @@ describe('decideInput', () => {
     const [, before, items] = blocks(decideInput({ kind: 'dialog', items: [STORAGE, PARTS], lastMessage: 'One choice.' }, RULES));
     expect(before).toBe('One choice.');
     expect(JSON.parse(items ?? '')).toEqual([STORAGE, PARTS]);
-    const spec = { kind: 'approval', question: 'Start?', detail: 'Stage 2' } as const;
+  });
+
+  test('a dialog holds its headers and previews', () => {
+    const seen: AutoItem = { ...STORAGE, header: 'Storage', options: [{ label: 'SQLite', description: 'Fast.', preview: 'notes.db' }] };
+    expect(JSON.parse(blocks(decideInput(dialog(seen), RULES))[1] ?? '')).toEqual([seen]);
+  });
+
+  test.each<AskSpec>([
+    { kind: 'approval', question: 'Start?', detail: 'Stage 2', link: 'https://example.com/spec' },
+    { kind: 'choice', question: 'Which?', detail: 'For the list', options: ['A', 'B'] },
+  ])('a page $kind holds every field', (spec) => {
     expect(JSON.parse(blocks(decideInput({ kind: 'page', spec }, RULES))[1] ?? '')).toEqual(spec);
   });
 

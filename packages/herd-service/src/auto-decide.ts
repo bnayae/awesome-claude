@@ -129,7 +129,7 @@ function textsOf(question: AutoQuestion): readonly string[] {
     case 'plan':
       return [question.plan, question.lastMessage ?? ''];
     case 'dialog':
-      return [question.lastMessage ?? '', ...question.items.flatMap((item) => [item.question, ...item.options.flatMap(({ label, description }) => [label, description ?? ''])])];
+      return [question.lastMessage ?? '', ...question.items.flatMap((item) => [item.question, item.header ?? '', ...item.options.flatMap(({ label, description, preview }) => [label, description ?? '', preview ?? ''])])];
     case 'page': {
       const { spec } = question;
       return [spec.question, spec.detail ?? '', ...(spec.kind === 'choice' ? spec.options : []), ...(spec.kind === 'approval' ? [spec.link ?? ''] : [])];

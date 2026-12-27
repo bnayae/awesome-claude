@@ -1,10 +1,11 @@
 // node scripts/auto-eval.ts --model <haiku|sonnet> [--runs 3] [--part tune|held-out|all] [--only <case id>,<case id>]
 // Runs the auto agent's question set with real `claude -p` calls on your own login. Never part of `pnpm check`.
+// Writes the start and the duration of each call to a file in a temporary folder, so that a stall can be told from slow cases.
 // While you work on the prompt, use `--part tune` only. Prints case ids and numbers, no model output.
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { registerHooks } from 'node:module';
-import { tmpdir } from 'node:os';
+import { loadavg, tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { AutoCase } from '../packages/herd-service/src/fixtures/auto-questions.ts';
@@ -37,11 +38,16 @@ const results: EvalRun[] = [];
 const dir = mkdtempSync(path.join(tmpdir(), 'herd-auto-eval-'));
 const ask = askAutoAgent(process.env['HERD_CLAUDE'] ?? 'claude', dir, model, AUTO_DECIDE_TIMEOUT_MS);
 
+const callLog = path.join(mkdtempSync(path.join(tmpdir(), 'herd-auto-eval-log-')), 'calls.tsv');
+const load = (): string => `${new Date().toISOString()}, load ${loadavg().map((n) => n.toFixed(1)).join(' ')}`;
+
 async function worker(): Promise<void> {
   for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    const startedAt = new Date().toISOString();
     const started = performance.now();
     const raw = await ask(next.question, next.rules);
     const ms = performance.now() - started;
+    appendFileSync(callLog, `${startedAt}\t${ms.toFixed(0)}\t${next.id}\t${raw instanceof Error ? raw.message : raw.kind}\n`);
     results.push({ case: next, raw, checked: raw instanceof Error ? raw : checkDecision(next.question, next.rules, raw), ms });
   }
 }
@@ -69,7 +75,9 @@ function printMisses(): void {
 
 try {
   console.log(`Model ${model}, prompt ${createHash('sha256').update(DECIDE_SYSTEM_PROMPT).digest('hex').slice(0, 8)}, ${String(cases.length)} cases, ${String(runs)} run(s) each`);
+  console.log(`Start ${load()}. Calls: ${callLog}`);
   await Promise.all(Array.from({ length: AT_ONCE }, worker));
+  console.log(`End ${load()}`);
   printMisses();
   if (part === 'all') for (const name of ['tune', 'held-out']) report(name, results.filter((r) => partOf(r.case) === name));
   report(part === 'all' ? 'total' : part, results);
