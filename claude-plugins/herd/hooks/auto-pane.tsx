@@ -7,8 +7,8 @@ import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { HerdAutoDraft, HerdAutoUi } from '../types'
 import { changeRules, listRules, stopService, trustRules, type AutoCall } from './auto-client'
-import { activatedRules, autoPane, takesChanges } from './auto-pane-view'
-import { AUTO_SCOPES, parseAutoRuleChange, parseAutoRulesView, type AutoChangeAnswer, type AutoChangeCode, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RulePatch, type RuleRef } from './lib/herd-view.js'
+import { activatedRules, autoPane, storedChange, takesChanges } from './auto-pane-view'
+import { AUTO_SCOPES, parseAutoRulesView, type AutoChangeAnswer, type AutoChangeCode, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RulePatch, type RuleRef } from './lib/herd-view.js'
 import { paneEnabled } from './pane'
 
 const IDLE: HerdAutoUi = { busy: false }
@@ -107,7 +107,7 @@ const SAVE_HINTS: Partial<Record<AutoChangeCode, string>> = {
   stale: ' The pane now has the new content: check it, then try again.',
   'incomplete-rule': ' To turn a rule on, type its text in When. If Herd still refuses it, fix the entry in the file by hand.',
   // Only when no question can be asked (`questionOf`).
-  activates: ' Herd cannot show the text of those rules, or a file changed meanwhile, so it does not offer to turn them on. Check the list, then try again.',
+  activates: ' Herd does not offer to turn them on: the project or a file changed meanwhile, or the text of one of them cannot be shown. Check the list, then try again.',
 }
 
 type Refused = Extract<AutoChangeAnswer, { ok: false }>
@@ -158,7 +158,7 @@ function questionOf(answer: AutoChangeAnswer, shown: AutoRulesView, change: Auto
   const before = expectedOf(shown, change)
   const now = expectedOf(view, change)
   const isSame = view.root === shown.root && AUTO_SCOPES.every((scope) => before[scope] === now[scope])
-  return isSame && activatedRules(view, rules) !== null ? { request: JSON.stringify(change), rules } : null
+  return isSame && activatedRules(view, rules, change) !== null ? { request: JSON.stringify(change), rules } : null
 }
 
 /** Sends one change, checked against the list the owner was looking at (`view`). `accept`: the other rules the owner agreed to turn on. */
@@ -193,15 +193,6 @@ async function dropQuestion($: EngineInterface): Promise<void> {
 async function confirmDelete($: EngineInterface, view: AutoRulesView, { scope, id }: RuleRef): Promise<void> {
   const call = await claim($, (ui) => (ui.deleting?.scope === scope && ui.deleting.id === id ? withoutQuestion(ui) : null))
   if (call !== null) await send($, call, view, { kind: 'delete', scope, id })
-}
-
-/** The change as it waited in the state, or null when it cannot be read back. */
-function storedChange(text: string): AutoRuleChange | null {
-  try {
-    return parseAutoRuleChange(JSON.parse(text))
-  } catch {
-    return null
-  }
 }
 
 const UNREADABLE: Problem = { kind: 'refused', text: 'Herd could not read this change back, so nothing was sent. Make the change again.' }
@@ -242,8 +233,9 @@ async function openForm($: EngineInterface, draft: HerdAutoDraft): Promise<void>
   await update($, autoUiAtom, (ui): HerdAutoUi => (ui.busy || isAsking(ui) ? ui : { ...closed(ui), draft }))
 }
 
+/** Not from an older drawing while a question is open: its Cancel needs the draft. */
 async function closeForm($: EngineInterface): Promise<void> {
-  await update($, autoUiAtom, closed)
+  await update($, autoUiAtom, (ui) => (isAsking(ui) ? ui : closed(ui)))
 }
 
 /** Save with nothing to save. While a call runs the form stays: a refusal that is still to come belongs to it. */

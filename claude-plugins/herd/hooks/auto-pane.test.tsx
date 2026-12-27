@@ -102,6 +102,24 @@ function held() {
   return { answer: () => { ask(); return reply }, reached, send }
 }
 
+/** Delays the first write of the pane's state after `arm`: that act read the state before, and its write lands after `release`. `holding` ends when the write waits. */
+function delayedWrite(on: On) {
+  let release: () => void = () => undefined
+  const released = new Promise<void>((resolve) => { release = resolve })
+  let hold: () => void = () => undefined
+  const holding = new Promise<void>((resolve) => { hold = resolve })
+  let isArmed = false
+  on('state.set', async (_, e, next) => {
+    if (isArmed && e.key === 'autoUi') {
+      isArmed = false
+      hold()
+      await released
+    }
+    return next(e)
+  })
+  return { arm: () => { isArmed = true }, holding, release }
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /** The keys of the buttons under one drawn element. */
@@ -942,26 +960,15 @@ test('auto: Save with no change does nothing while a call runs, so a refusal sti
 
 test('auto: a keystroke that lands after Cancel does not bring the form back', async ($, on) => {
   fake(on, () => ok(planView()))
-  let release: () => void = () => undefined
-  const released = new Promise<void>((resolve) => { release = resolve })
-  let hold: () => void = () => undefined
-  const holding = new Promise<void>((resolve) => { hold = resolve })
-  let isHeld = false
-  on('state.set', async (_, e, next) => {
-    // The keystroke read the open form; its write waits until Cancel is done.
-    if (!isHeld && e.key === 'autoUi' && JSON.stringify(e.value).includes('Late text')) {
-      isHeld = true
-      hold()
-      await released
-    }
-    return next(e)
-  })
+  const write = delayedWrite(on)
   const ui = await openPane($, 'terminal')
   await ui.press({ key: 'edit:user:plan-gate' })
+  // The keystroke read the open form; its write waits until Cancel is done.
+  write.arm()
   const late = type(ui, 'when', 'Late text')
-  await holding
+  await write.holding
   await ui.press({ key: 'form:cancel' })
-  release()
+  write.release()
   await late
   expect(await isFormOpen(ui)).toBe(false)
   expect(await ui.find({ key: 'rule:user:plan-gate' })).toBeTruthy()
@@ -1145,26 +1152,13 @@ test('auto: while a question is open, no other act is offered', async ($, on) =>
 for (const other of ['add', 'edit:user:plan-gate', 'toggle:user:plan-gate', 'delete:user:plan-gate', 'trust:project'] as const) {
   test(`auto: ${other} pressed on a list that was drawn before the question does nothing`, async ($, on) => {
     const world = fake(on, () => ok(view({ user: { rules: [planGate, rule('b')] }, project: { trusted: false } })))
-    let release: () => void = () => undefined
-    const released = new Promise<void>((resolve) => { release = resolve })
-    let hold: () => void = () => undefined
-    const holding = new Promise<void>((resolve) => { hold = resolve })
-    let isArmed = false
-    on('state.set', async (_, e, next) => {
-      // The other press read the state with no question; its write waits until the question is open.
-      if (isArmed && e.key === 'autoUi') {
-        isArmed = false
-        hold()
-        await released
-      }
-      return next(e)
-    })
+    const write = delayedWrite(on)
     const ui = await openPane($, 'terminal')
-    isArmed = true
+    write.arm()
     const late = ui.press({ key: other })
-    await holding
+    await write.holding
     await ui.press({ key: 'delete:user:b' })
-    release()
+    write.release()
     await late
     expect((await ui.find({ key: 'rule:user:b' }))?.text).toContain('Delete "b" from User?')
     expect(await isFormOpen(ui)).toBe(false)
@@ -1204,29 +1198,17 @@ test('auto: Save and turn on pressed twice sends one accept', async ($, on) => {
 for (const [key, sent] of [['delete-yes', 1], ['confirm-save', 2]] as const) {
   test(`auto: a second press of ${key} that lands after the first is done sends nothing`, async ($, on) => {
     const world = fake(on, routes(coveredView(), activates([USER_REF], coveredView())))
-    let release: () => void = () => undefined
-    const released = new Promise<void>((resolve) => { release = resolve })
-    let hold: () => void = () => undefined
-    const holding = new Promise<void>((resolve) => { hold = resolve })
-    let isArmed = false
-    on('state.set', async (_, e, next) => {
-      if (isArmed && e.key === 'autoUi') {
-        isArmed = false
-        hold()
-        await released
-      }
-      return next(e)
-    })
+    const write = delayedWrite(on)
     const ui = await openPane($, 'terminal')
     await ui.press({ key: 'delete:local:plan-gate' })
     if (key === 'confirm-save') await ui.press({ key: 'delete-yes' })
-    isArmed = true
+    write.arm()
     const late = ui.press({ key })
-    await holding
+    await write.holding
     // The list keeps the rule, so a second request would be possible.
     world.answer = () => ok({ ok: true, view: coveredView() })
     await ui.press({ key })
-    release()
+    write.release()
     await late
     expect(changesOf(world)).toHaveLength(sent)
     await ui.unmount()
@@ -1309,3 +1291,117 @@ test('auto: a question whose change cannot be read back sends nothing', async ($
   expect((await ui.find({ key: 'problem' }))?.text).toContain('nothing was sent')
   await ui.unmount()
 })
+
+for (const key of ['form:save', 'form:cancel'] as const) {
+  test(`auto: a late ${key} from the unchanged form does nothing while a question is open`, async ($, on) => {
+    const list = view({ user: { rules: [planGate] }, local: { rules: [rule('mine')] } })
+    fake(on, routes(list, activates([USER_REF], list)))
+    const write = delayedWrite(on)
+    const ui = await openPane($, 'terminal')
+    await ui.press({ key: 'edit:local:mine' })
+    write.arm()
+    const late = ui.press({ key })
+    await write.holding
+    await type(ui, 'id', 'other')
+    await ui.press({ key: 'form:save' })
+    write.release()
+    await late
+    expect(await isAsking(ui)).toBe(true)
+    await ui.press({ key: 'confirm-cancel' })
+    expect(await valueOf(ui, 'id')).toBe('other')
+    await ui.unmount()
+  })
+}
+
+test('auto: Delete pressed on an older list asks nothing, and the pane is not stuck', async ($, on) => {
+  const world = fake(on, () => ok(coveredView()))
+  const write = delayedWrite(on)
+  const ui = await openPane($, 'terminal')
+  write.arm()
+  const late = ui.press({ key: 'delete:local:plan-gate' })
+  await write.holding
+  world.answer = () => ok(planView())
+  await ui.press({ key: 'refresh' })
+  write.release()
+  await late
+  expect(await isDeleteAsked(ui)).toBe(false)
+  await ui.press({ key: 'edit:user:plan-gate' })
+  expect(await isFormOpen(ui)).toBe(true)
+  await ui.unmount()
+})
+
+test('auto: Delete pressed on a list that was drawn before the form leaves the form open', async ($, on) => {
+  fake(on, () => ok(planView()))
+  const write = delayedWrite(on)
+  const ui = await openPane($, 'terminal')
+  write.arm()
+  const late = ui.press({ key: 'delete:user:plan-gate' })
+  await write.holding
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await type(ui, 'id', 'other')
+  write.release()
+  await late
+  expect(await valueOf(ui, 'id')).toBe('other')
+  await ui.press({ key: 'form:cancel' })
+  expect(await isDeleteAsked(ui)).toBe(false)
+  await ui.unmount()
+})
+
+// A rename or a move of an overridden rule turns on that rule itself, under its new id or scope.
+
+const overriddenView = (over: Partial<AutoRuleView> = {}) => view({
+  user: { rules: [{ ...planGate, status: 'overridden', by: 'project', ...over }, rule('b', { status: 'turned-off', by: 'local' })] },
+  project: { rules: [rule('plan-gate', { when: 'The project text' })] },
+})
+
+for (const [what, edit, listed, change, expected, shown] of [
+  ['a rename', { id: 'New-Gate' }, [{ scope: 'user', id: 'new-gate' }],
+    { kind: 'edit', scope: 'user', id: 'plan-gate', set: { id: 'New-Gate' } }, { user: HASH.user }, ['new-gate', 'User', planGate.when]],
+  ['a rename with a new text', { id: 'new-gate', when: '  A changed text ' }, [{ scope: 'user', id: 'new-gate' }],
+    { kind: 'edit', scope: 'user', id: 'plan-gate', set: { id: 'new-gate', when: '  A changed text ' } }, { user: HASH.user }, ['new-gate', 'User', 'A changed text']],
+  ['a move', { scope: 'local' }, [{ scope: 'local', id: 'plan-gate' }],
+    { kind: 'move', scope: 'user', id: 'plan-gate', to: 'local' }, { user: HASH.user, local: HASH.local }, ['plan-gate', 'Local', planGate.when]],
+  ['a move with a new id, and another rule', { scope: 'local', id: 'new-gate' }, [{ scope: 'user', id: 'b' }, { scope: 'local', id: 'new-gate' }],
+    { kind: 'move', scope: 'user', id: 'plan-gate', to: 'local', set: { id: 'new-gate' } }, { user: HASH.user, local: HASH.local }, ['User', 'When b', 'new-gate', 'Local', planGate.when]],
+] as const) {
+  test(`auto: ${what}: an overridden rule that turns on asks with its new place and text, then accepts it`, async ($, on) => {
+    const list = overriddenView()
+    const world = fake(on, routes(list, activates(listed, list)))
+    const ui = await openPane($, 'terminal')
+    await ui.press({ key: 'edit:user:plan-gate' })
+    if ('scope' in edit) await ui.select({ key: 'form:scope', value: edit.scope })
+    if ('id' in edit) await type(ui, 'id', edit.id)
+    if ('when' in edit) await type(ui, 'when', edit.when)
+    await ui.press({ key: 'form:save' })
+    const text = await questionText(ui)
+    expect(text).toContain('Not saved yet. This change also turns on:')
+    for (const part of shown) expect(text).toContain(part)
+    if ('when' in edit) expect(text).not.toContain(planGate.when)
+    expect(text).not.toContain('The project text')
+    world.answer = () => ok({ ok: true, view: view() })
+    await ui.press({ key: 'confirm-save' })
+    expect(changesOf(world)).toEqual([
+      { cwd: CWD, root: ROOT, expected, changes: [change] },
+      { cwd: CWD, root: ROOT, expected, changes: [change], accept: listed },
+    ])
+    await ui.unmount()
+  })
+}
+
+for (const [what, answer] of [
+  ['whose source has no text', activates([{ scope: 'user', id: 'new-gate' }], overriddenView({ when: '' }))],
+  ['whose source is gone', activates([{ scope: 'user', id: 'new-gate' }], view({ project: { rules: [rule('plan-gate')] } }))],
+  ['with another rule that is not in the list', activates([{ scope: 'user', id: 'new-gate' }, { scope: 'local', id: 'new-gate' }], overriddenView())],
+] as const) {
+  test(`auto: a rename ${what} is a plain refusal`, async ($, on) => {
+    fake(on, routes(overriddenView(), answer))
+    const ui = await openPane($, 'terminal')
+    await ui.press({ key: 'edit:user:plan-gate' })
+    await type(ui, 'id', 'new-gate')
+    await ui.press({ key: 'form:save' })
+    expect(await isAsking(ui)).toBe(false)
+    expect(await formText(ui)).toContain(MORE)
+    expect(await formText(ui)).toContain('the project or a file changed meanwhile')
+    await ui.unmount()
+  })
+}

@@ -498,6 +498,20 @@ describe('a change that turns on another rule', () => {
   });
 });
 
+test.each<[string, AutoRuleChange, { scope: AutoScope; id: string }]>([
+  ['rename', { kind: 'edit', scope: 'user', id: 'a', set: { id: 'b' } }, { scope: 'user', id: 'b' }],
+  ['move', { kind: 'move', scope: 'user', id: 'a', to: 'local' }, { scope: 'local', id: 'a' }],
+])('a %s that turns on the overridden rule itself needs an accept of its new place', (_name, moved, ref) => {
+  write(userFile, body(rule('a', 'the user text')));
+  writeTrusted(projectFile, body(rule('a')));
+  const refused = expectNoWrite(() => change([moved]), 'activates');
+  expect(refused).toMatchObject({ activates: [ref] });
+  expect(statusesOf(refused.view, 'user')).toEqual(['a:overridden']);
+  const answer = change([moved], { accept: [ref] });
+  expect(answer.ok).toBe(true);
+  expect(fileOf(answer.view, ref.scope).rules).toMatchObject([{ id: ref.id, when: 'the user text', status: 'on' }]);
+});
+
 test('a refused change gives its code and index, and no change is written', () => {
   writeTrusted(projectFile, body(rule('a')));
   const answer = expectNoWrite(() => change([add('project', 'b'), { kind: 'delete', scope: 'project', id: 'nope' }]), 'not-found');

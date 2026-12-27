@@ -4,7 +4,7 @@
 import type { BoxProps, ButtonProps, ElementConstructor, InputProps, RenderElement, SelectProps, TextProps } from 'claude-code'
 
 import type { HerdAutoDraft, HerdAutoUi } from '../types'
-import { AUTO_SCOPES, drawableText, formatClock, PALETTE, type AutoFileView, type AutoLogView, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RuleRef } from './lib/herd-view.js'
+import { AUTO_SCOPES, drawableText, formatClock, PALETTE, parseAutoRuleChange, type AutoFileView, type AutoLogView, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RuleRef } from './lib/herd-view.js'
 
 /** The elements the pane draws with, as `$.ui.resolve(e)` hands them out. */
 export interface AutoPaneElements {
@@ -53,17 +53,39 @@ export function takesChanges({ state, trusted }: AutoFileView): boolean {
   return state !== 'bad' && trusted
 }
 
-export interface ActivatedRule {
-  readonly scope: AutoScope
-  readonly rule: AutoRuleView
+/** The change as it waited in the state, or null when it cannot be read back. */
+export function storedChange(text: string): AutoRuleChange | null {
+  try {
+    return parseAutoRuleChange(JSON.parse(text))
+  } catch {
+    return null
+  }
 }
 
-/** The rules a change would also turn on, as `view` has them. Null when the owner could not see the text of each one, so there is nothing to agree to. */
-export function activatedRules(view: AutoRulesView, refs: readonly { readonly scope: string; readonly id: string }[]): readonly ActivatedRule[] | null {
+/** A rule that a change would turn on, as the question draws it: where it will be, and the text it will have. */
+export interface ActivatedRule extends RuleRef {
+  readonly when: string
+}
+
+const isSameId = (one: string, other: string): boolean => one.toLowerCase() === other.toLowerCase()
+
+/** The rule that an edit or a move writes, at its new place. The list, from before the change, has it only at its old one. Null when it is not there. */
+function targetOf(view: AutoRulesView, change: AutoRuleChange | null): ActivatedRule | null {
+  if (change === null || (change.kind !== 'edit' && change.kind !== 'move')) return null
+  const { scope, id, set } = change
+  const source = view.files.find((file) => file.scope === scope)?.rules.find((rule) => isSameId(rule.id, id))
+  // The service trims the text too.
+  return source === undefined ? null : { scope: change.kind === 'move' ? change.to : scope, id: set?.id ?? id, when: (set?.when ?? source.when).trim() }
+}
+
+/** The rules that `change` would also turn on, each with its text. Null when the owner could not see the text of each one, so there is nothing to agree to. */
+export function activatedRules(view: AutoRulesView, refs: readonly { readonly scope: string; readonly id: string }[], change: AutoRuleChange | null): readonly ActivatedRule[] | null {
+  const target = targetOf(view, change)
   const found = refs.flatMap(({ scope, id }): readonly ActivatedRule[] => {
+    if (target !== null && target.scope === scope && isSameId(target.id, id)) return target.when === '' ? [] : [{ ...target, id }]
     const file = view.files.find((one) => one.scope === scope)
     const rule = file?.rules.find((one) => one.id === id)
-    return file === undefined || rule === undefined || rule.when.trim() === '' ? [] : [{ scope: file.scope, rule }]
+    return file === undefined || rule === undefined || rule.when.trim() === '' ? [] : [{ scope: file.scope, id, when: rule.when }]
   })
   return found.length === 0 || found.length < refs.length ? null : found
 }
@@ -290,17 +312,17 @@ function ruleForm(el: AutoPaneElements, view: AutoRulesView, draft: HerdAutoDraf
 
 /** In place of the list or the form. It names each rule with its text, and accepts exactly those. */
 function activatesQuestion({ Box, Text, Button }: AutoPaneElements, view: AutoRulesView, rules: readonly ActivatedRule[], act: AutoPaneActions): RenderElement {
-  const refs = rules.map(({ scope, rule }): RuleRef => ({ scope, id: rule.id }))
+  const refs = rules.map(({ scope, id }): RuleRef => ({ scope, id }))
   return (
     <Box key="confirm" flexDirection="column" marginTop={1}>
-      <Text color={WARN}>{rules.length === 1 ? 'Not saved yet. This change also turns on another rule:' : `Not saved yet. This change also turns on ${String(rules.length)} other rules:`}</Text>
-      {rules.map(({ scope, rule }) => (
-        <Box key={`confirm:${scope}:${rule.id}`} flexDirection="column" marginLeft={INDENT}>
+      <Text color={WARN}>Not saved yet. This change also turns on:</Text>
+      {rules.map(({ scope, id, when }) => (
+        <Box key={`confirm:${scope}:${id}`} flexDirection="column" marginLeft={INDENT}>
           <Box flexDirection="row" gap={1} flexWrap="wrap">
-            <Text bold>{drawableText(rule.id)}</Text>
+            <Text bold>{drawableText(id)}</Text>
             <Text dimColor>{SCOPE_TITLE[scope]}</Text>
           </Box>
-          <Box marginLeft={INDENT}><Text>{drawableText(rule.when)}</Text></Box>
+          <Box marginLeft={INDENT}><Text>{drawableText(when)}</Text></Box>
         </Box>
       ))}
       <Box flexDirection="row" gap={1} marginTop={1} flexWrap="wrap">
@@ -322,7 +344,7 @@ export function autoPane(el: AutoPaneElements, view: AutoRulesView | null, ui: H
   const { Box, Text, Button } = el
   const { problem, busy, draft, deleting, confirm } = ui
   const status = statusLine(view === null && problem === undefined, busy)
-  const activated = view === null || confirm === undefined ? null : activatedRules(view, confirm.rules)
+  const activated = view === null || confirm === undefined ? null : activatedRules(view, confirm.rules, storedChange(confirm.request))
   const question = view === null || activated === null ? null : activatesQuestion(el, view, activated, act)
   const form = view === null || question !== null || draft === undefined ? null : ruleForm(el, view, draft, problem, act)
   // With no working service the last list can be out of date, so only the problem is drawn.
