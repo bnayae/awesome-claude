@@ -52,13 +52,18 @@ interface Fake {
   /** What a route answers now; a test changes it between two calls. */
   answer: (path: string) => Reply | Promise<Reply>
   health: { readonly protocol: number; readonly forged: boolean }
+  /** False: no Herd service has written its service file. */
+  hasServiceFile: boolean
 }
 
 /** The world under the mod: a service file, a service that proves who it is, and a surface that opens panes. */
 function fake(on: On, answer: Fake['answer']): Fake {
-  const world: Fake = { requests: [], opened: [], passedOn: [], answer, health: { protocol: 4, forged: false } }
+  const world: Fake = { requests: [], opened: [], passedOn: [], answer, health: { protocol: 4, forged: false }, hasServiceFile: true }
   mock.env(on, { HOME })
-  on('fs.read', () => ({ value: JSON.stringify(INFO) }))
+  on('fs.read', () => {
+    if (!world.hasServiceFile) throw new Error('ENOENT')
+    return { value: JSON.stringify(INFO) }
+  })
   on('session.cwd', () => ({ value: CWD }))
   on('ui.open', (_, e) => { world.opened.push({ id: e.id, title: e.title }); return { value: { isPlaced: true } } })
   on('command.run', (_, e) => { world.passedOn.push(e.command); return { text: 'the markdown command' } })
@@ -84,6 +89,15 @@ const runCommand = ($: Engine) =>
 async function openPane($: Engine, surface: (typeof SURFACES)[number]) {
   await runCommand($)
   return $.ui.mount({ ...PANE, surface })
+}
+
+/** An answer that a test sends when it wants to. `reached` ends when the request is in. */
+function held() {
+  let send: (reply: Reply) => void = () => undefined
+  const reply = new Promise<Reply>((resolve) => { send = resolve })
+  let ask: () => void = () => undefined
+  const reached = new Promise<void>((resolve) => { ask = resolve })
+  return { answer: () => { ask(); return reply }, reached, send }
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -259,9 +273,9 @@ for (const surface of SURFACES) {
     expect(writes['paneOpened']).toBeUndefined()
     await ui.press({ key: 'restart' })
     expect(world.requests.filter((r) => r.path === '/shutdown')).toHaveLength(1)
-    expect(writes['paneOpened']).toBe(true)
     // It can take a while, so the pane says what to do, and offers no second restart.
     expect(await ui.find({ type: 'Text', text: /restarting.*Refresh/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /up to a minute/ })).toBeTruthy()
     expect(await ui.find({ key: 'restart' })).toBeFalsy()
     await ui.unmount()
   })
@@ -373,5 +387,96 @@ test('auto: a second press while a call runs sends nothing', async ($, on) => {
   answer(ok({ ok: true, view: view() }))
   await first
   expect(world.requests.map((r) => r.path)).toEqual(['/auto-rules/list', '/auto-rules/trust'])
+  await ui.unmount()
+})
+
+const WORKING = 'Working… If this stays, run /herd:auto again.'
+
+test('auto: a running call draws one line; the first load says that it loads', async ($, on) => {
+  const first = held()
+  const world = fake(on, first.answer)
+  const opening = runCommand($)
+  await first.reached
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'Loading the rules…' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: WORKING })).toBeFalsy()
+  first.send(ok(view()))
+  await opening
+  expect(await ui.find({ type: 'Text', text: WORKING })).toBeFalsy()
+  const second = held()
+  world.answer = second.answer
+  const refreshing = ui.press({ key: 'refresh' })
+  await second.reached
+  expect(await ui.findAll({ type: 'Text', text: WORKING })).toHaveLength(1)
+  expect(await ui.find({ type: 'Text', text: 'Loading the rules…' })).toBeFalsy()
+  second.send(ok(view()))
+  await refreshing
+  expect(await ui.find({ type: 'Text', text: WORKING })).toBeFalsy()
+  await ui.unmount()
+})
+
+const listOf = (id: string) => ok(view({ user: { rules: [rule(id)] } }))
+
+test('auto: an older call that ends first leaves the pane busy and stores no list', async ($, on) => {
+  const world = fake(on, () => listOf('first'))
+  const ui = await openPane($, 'terminal')
+  const older = held()
+  world.answer = older.answer
+  const refreshing = ui.press({ key: 'refresh' })
+  await older.reached
+  const newer = held()
+  world.answer = newer.answer
+  const opening = runCommand($)
+  await newer.reached
+  older.send(listOf('older'))
+  await refreshing
+  expect(await ui.find({ type: 'Text', text: WORKING })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'older' })).toBeFalsy()
+  const sent = world.requests.length
+  await ui.press({ key: 'refresh' })
+  expect(world.requests).toHaveLength(sent)
+  newer.send(listOf('newer'))
+  await opening
+  expect(await ui.find({ type: 'Text', text: 'newer' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: WORKING })).toBeFalsy()
+  await ui.unmount()
+})
+
+for (const [what, late] of [['list', listOf('older')], ['failure', failing(500)]] as const) {
+  test(`auto: an older call that ends last does not replace the newer list with its ${what}`, async ($, on) => {
+    const world = fake(on, () => listOf('first'))
+    const ui = await openPane($, 'terminal')
+    const older = held()
+    world.answer = older.answer
+    const refreshing = ui.press({ key: 'refresh' })
+    await older.reached
+    world.answer = () => listOf('newer')
+    await runCommand($)
+    older.send(late)
+    await refreshing
+    expect(await ui.find({ type: 'Text', text: 'newer' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'older' })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /not connected/ })).toBeFalsy()
+    await ui.unmount()
+  })
+}
+
+test('auto: with no service file, the pane says that no service runs, and sends nothing', async ($, on) => {
+  const world = fake(on, () => ok(view()))
+  world.hasServiceFile = false
+  const ui = await openPane($, 'terminal')
+  expect((await ui.find({ type: 'Text', text: /not connected/ }))?.text).toBe('Herd service not connected: no Herd service runs yet')
+  expect(world.requests).toEqual([])
+  expect(await ui.find({ key: 'restart' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('auto: a service with a newer protocol: the pane says to update the plugin, and offers no restart', async ($, on) => {
+  const world = fake(on, () => ok(view()))
+  world.health = { protocol: 5, forged: false }
+  const ui = await openPane($, 'terminal')
+  expect(await ui.find({ type: 'Text', text: /newer than this plugin: update the plugin/ })).toBeTruthy()
+  expect(world.requests).toEqual([])
+  expect(await ui.find({ key: 'restart' })).toBeFalsy()
   await ui.unmount()
 })

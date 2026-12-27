@@ -15,14 +15,13 @@ const IDLE: HerdAutoUi = { busy: false }
 
 const autoUiAtom = atom({ plugin: 'herd', key: 'autoUi' } as const, IDLE, { shape: 'auto-ui-1' })
 const autoViewAtom = atom({ plugin: 'herd', key: 'autoView' } as const, '')
-const paneOpenedAtom = atom({ plugin: 'herd', key: 'paneOpened' } as const, false)
 
 const PANE = 'herd-auto'
 type Problem = NonNullable<HerdAutoUi['problem']>
 
 const down = (reason: string): Problem => ({ kind: 'down', text: `Herd service not connected: ${reason}` })
 const OLD: Problem = { kind: 'old', text: 'The Herd service that runs is older than this plugin and cannot show automation rules.' }
-const RESTARTING: Problem = { kind: 'down', text: 'The Herd service is restarting. Press Refresh in a few seconds.' }
+const RESTARTING: Problem = { kind: 'down', text: 'The Herd service is restarting. This can take up to a minute. Then press Refresh.' }
 
 /** The list as it was stored, or null before the first one. */
 function storedView(text: string): AutoRulesView | null {
@@ -34,56 +33,77 @@ function storedView(text: string): AutoRulesView | null {
   }
 }
 
-/** Takes the pane for one call. False while another call runs: the check and the set are one update, so two presses cannot both pass. */
-async function claim($: EngineInterface): Promise<boolean> {
-  let mine = false
+const begun = (ui: HerdAutoUi): HerdAutoUi & { readonly call: number } => ({ ...ui, busy: true, call: (ui.call ?? 0) + 1 })
+
+/** Takes the pane for one call and gives the call's id. Null while another call runs: the check and the set are one update, so two presses cannot both pass. */
+async function claim($: EngineInterface): Promise<number | null> {
+  let call: number | null = null
   await update($, autoUiAtom, (ui) => {
-    mine = !ui.busy
-    return ui.busy ? ui : { ...ui, busy: true }
+    call = null
+    if (ui.busy) return ui
+    const next = begun(ui)
+    call = next.call
+    return next
   })
-  return mine
+  return call
 }
 
-/** Ends a call: not busy, with its problem or with none. A draft or a question stays. */
-async function settle($: EngineInterface, problem?: Problem): Promise<void> {
-  await update($, autoUiAtom, ({ problem: _last, ...rest }): HerdAutoUi => ({ ...rest, busy: false, ...(problem === undefined ? {} : { problem }) }))
+/** As `claim`, but also while another call runs, so a call that a reload cut off cannot block the pane for good. */
+async function takeOver($: EngineInterface): Promise<number> {
+  let call = 0
+  await update($, autoUiAtom, (ui) => {
+    const next = begun(ui)
+    call = next.call
+    return next
+  })
+  return call
 }
 
-async function keepView($: EngineInterface, view: AutoRulesView): Promise<void> {
-  await update($, autoViewAtom, () => JSON.stringify(view))
+/** Ends a call: not busy, with its list and its problem, or with none. A draft or a question stays. Does nothing when a newer call has started: that one ends by itself. */
+async function settle($: EngineInterface, call: number, problem?: Problem, view?: AutoRulesView): Promise<void> {
+  if ((await read($, autoUiAtom)).call !== call) return
+  if (view !== undefined) await update($, autoViewAtom, () => JSON.stringify(view))
+  await update($, autoUiAtom, (ui): HerdAutoUi => {
+    if (ui.call !== call) return ui
+    const { problem: _last, ...rest } = ui
+    return { ...rest, busy: false, ...(problem === undefined ? {} : { problem }) }
+  })
 }
 
-async function showList($: EngineInterface, call: AutoCall<AutoRulesView>): Promise<void> {
-  if (call.kind === 'ok') await keepView($, call.value)
-  await settle($, call.kind === 'ok' ? undefined : call.kind === 'old' ? OLD : down(call.reason))
+async function showList($: EngineInterface, call: number, got: AutoCall<AutoRulesView>): Promise<void> {
+  if (got.kind === 'ok') return settle($, call, undefined, got.value)
+  await settle($, call, got.kind === 'old' ? OLD : down(got.reason))
 }
 
 /** Every answer carries a fresh list, also a refusal. */
-async function showAnswer($: EngineInterface, call: AutoCall<AutoChangeAnswer>): Promise<void> {
-  if (call.kind !== 'ok') return showList($, call)
-  const answer = call.value
-  await keepView($, answer.view)
-  await settle($, answer.ok ? undefined : { kind: 'refused', text: `Herd refused this: ${answer.message}.` })
+async function showAnswer($: EngineInterface, call: number, got: AutoCall<AutoChangeAnswer>): Promise<void> {
+  if (got.kind !== 'ok') return showList($, call, got)
+  const answer = got.value
+  await settle($, call, answer.ok ? undefined : { kind: 'refused', text: `Herd refused this: ${answer.message}.` }, answer.view)
 }
 
 async function refresh($: EngineInterface): Promise<void> {
-  if (await claim($)) await showList($, await listRules($))
+  const call = await claim($)
+  if (call !== null) await showList($, call, await listRules($))
 }
 
 async function trust($: EngineInterface, scope: AutoTrustRequest['scope'], hash: string): Promise<void> {
-  if (await claim($)) await showAnswer($, await trustRules($, { scope, hash }))
+  const call = await claim($)
+  if (call !== null) await showAnswer($, call, await trustRules($, { scope, hash }))
 }
 
-/** Asks the older service to stop; the poll loop then starts the bundled one. Runs only on a press. */
+/**
+ * Asks the older service to stop. The poll loop then starts the bundled one: it sleeps between two looks, and starts a
+ * service at most once a minute, so this can take up to a minute. Runs only on a press.
+ */
 async function restart($: EngineInterface): Promise<void> {
-  if (!(await claim($))) return
+  const call = await claim($)
+  if (call === null) return
   // Another session may have replaced the service since the button was drawn: a good one is not stopped.
-  const call = await listRules($)
-  if (call.kind !== 'old') return showList($, call)
+  const got = await listRules($)
+  if (got.kind !== 'old') return showList($, call, got)
   const failed = await stopService($)
-  // The poll loop looks every 2 s instead of 10 s, so the bundled service starts sooner.
-  if (failed === null) await update($, paneOpenedAtom, () => true)
-  await settle($, failed === null ? RESTARTING : down(failed))
+  await settle($, call, failed === null ? RESTARTING : down(failed))
 }
 
 /** The plugin option `pane` turns this pane and its command off, as it does the agents pane. */
@@ -91,11 +111,10 @@ export function registerAutoPane(on: On, options: PluginOptions): void {
   if (!paneEnabled(options)) return
 
   on('command.run', { command: 'herd:auto' }, async ($) => {
-    // Not `claim`: a call that a reload cut off would leave the pane busy for the rest of the session.
-    await update($, autoUiAtom, (ui) => ({ ...ui, busy: true }))
+    const call = await takeOver($)
     await $.ui.open({ id: PANE, title: 'Automation rules' })
     // The pane is open: a failure from here on must not pass the command on to the model.
-    await listRules($).then((call) => showList($, call)).catch(() => undefined)
+    await listRules($).then((got) => showList($, call, got)).catch(() => undefined)
     return { text: 'Automation rules pane opened.' }
   })
 

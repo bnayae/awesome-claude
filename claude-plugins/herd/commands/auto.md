@@ -10,4 +10,4 @@ The automation rules are in three files:
 - Project, shared through git: `.claude/herd-auto.json`
 - Local, only this user and this project: `.claude/herd-auto.local.json`
 
-Do not open or change these files. Reply with one short line and nothing else: say that the automation rules pane needs the Herd mod, and name the three files.
+Do not open or change these files. Reply with one short line and nothing else: say that the automation rules pane needs the Herd mod with its `pane` option on, and name the three files.

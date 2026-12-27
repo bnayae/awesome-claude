@@ -28,6 +28,8 @@ export type HerdAutoDraft = {
 export type HerdAutoUi = {
   /** A call to the service runs: no other one starts. */
   readonly busy: boolean;
+  /** The id of the newest call. Only that call may store its list and end the busy state. None before the first call. */
+  readonly call?: number;
   readonly problem?: { readonly kind: 'old' | 'down' | 'refused'; readonly text: string };
   /** Set: the form is shown. */
   readonly draft?: HerdAutoDraft;

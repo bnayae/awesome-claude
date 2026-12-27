@@ -134,10 +134,17 @@ function problemLines({ Box, Text, Button }: AutoPaneElements, problem: NonNulla
   )
 }
 
+/** The line for a pane that waits: for its first list, or for a call that runs. */
+function statusLine(isFirst: boolean, busy: boolean): string | null {
+  if (isFirst) return busy ? 'Loading the rules…' : 'Press Refresh to load the rules.'
+  return busy ? 'Working… If this stays, run /herd:auto again.' : null
+}
+
 /** `view` is null before the first list. */
 export function autoPane(el: AutoPaneElements, view: AutoRulesView | null, ui: HerdAutoUi, act: AutoPaneActions, now: number): RenderElement {
   const { Box, Text, Button } = el
   const { problem, busy } = ui
+  const status = statusLine(view === null && problem === undefined, busy)
   // With no working service the last list can be out of date, so only the problem is drawn.
   const shown = problem === undefined || problem.kind === 'refused' ? view : null
   return (
@@ -149,7 +156,7 @@ export function autoPane(el: AutoPaneElements, view: AutoRulesView | null, ui: H
         <Button key="refresh" label="Refresh" onPress={act.refresh} />
       </Box>
       {problem === undefined ? null : problemLines(el, problem, act)}
-      {view === null && problem === undefined ? <Text dimColor>{busy ? 'Loading the rules…' : 'Press Refresh to load the rules.'}</Text> : null}
+      {status === null ? null : <Text dimColor>{status}</Text>}
       {shown !== null && !shown.engineOn ? (
         <Text color={WARN}>⚠ Automation is off, so no rule applies: HERD_AUTO=off or HERD_SUMMARY=off is set for the Herd service.</Text>
       ) : null}
