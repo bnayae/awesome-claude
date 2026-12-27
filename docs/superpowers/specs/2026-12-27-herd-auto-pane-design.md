@@ -145,7 +145,7 @@ interface AutoRuleView extends AutoRule {
 The status follows phase 1's merge exactly: an untrusted file's enabled rules override nothing, and its disable
 entries still apply. The merge and the status come from one function, so they cannot disagree.
 
-**`/auto-rules/change`** `{ cwd, expected, changes, accept? }`:
+**`/auto-rules/change`** `{ cwd, root, expected, changes, accept? }`:
 
 ```ts
 type AutoRuleChange =
@@ -156,13 +156,16 @@ type AutoRuleChange =
 interface RulePatch { id?: string; when?: string; enabled?: boolean; note?: string | null } // null removes the note
 ```
 
+`root` is the root of the list the caller was shown. The session can move to another project while the pane is open, and
+two projects without a rule file have equal hashes, so `expected` alone cannot tell them apart.
+
 `expected` holds, for each file the changes touch, the hash the caller was shown (`null` for a missing file). At
 most 50 changes in one call.
 
 The service does these steps in order, with no wait between them:
 
 1. Read the current bytes of each touched file, never the cache.
-2. Refuse when a hash differs from `expected` (`stale`), when a project or local file exists and is not trusted
+2. Refuse when the root of `cwd` is not `root` or a hash differs from `expected` (`stale`), when a project or local file exists and is not trusted
    (`untrusted`), or when a file is bad (`bad-file`).
 3. Apply all changes to the raw JSON in memory, in the order sent. Check each result. One failure refuses the whole call.
 4. Compare the active rules before and after. When a rule that no change names becomes active, refuse with
@@ -227,7 +230,8 @@ type AutoChangeAnswer =
     };
 ```
 
-**`/auto-rules/trust`** `{ cwd, scope, hash }` trusts a project or local file when its current hash equals `hash`. It
+**`/auto-rules/trust`** `{ cwd, root, scope, hash }` trusts a project or local file when the root of `cwd` is `root` and
+the file's current hash equals `hash`. Otherwise it refuses (`stale`). It
 answers like the change route.
 
 ### 4. Writing a file
