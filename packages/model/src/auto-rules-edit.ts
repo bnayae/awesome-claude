@@ -145,30 +145,38 @@ export function applyRuleChanges(files: RawRuleFiles, changes: readonly AutoRule
 
 const refKey = (scope: AutoScope, id: string): string => `${scope}:${id.toLowerCase()}`;
 
-/** The ref that a change writes and that the owner meant to be on; a delete writes none. */
-function meantToBeOn(change: AutoRuleChange, onBefore: ReadonlySet<string>): readonly string[] {
-  if (change.kind === 'add') return [refKey(change.scope, change.rule.id)];
-  if (change.kind === 'delete') return [];
-  if (change.set?.enabled !== true && !onBefore.has(refKey(change.scope, change.id))) return [];
-  return [refKey(change.kind === 'move' ? change.to : change.scope, change.set?.id ?? change.id)];
+/** Moves the meant refs on by one change. */
+function followChange(meant: Set<string>, change: AutoRuleChange): void {
+  if (change.kind === 'add') {
+    meant.add(refKey(change.scope, change.rule.id));
+    return;
+  }
+  const source = refKey(change.scope, change.id);
+  if (change.kind === 'delete') {
+    meant.delete(source);
+    return;
+  }
+  const set: RulePatch = change.set ?? {};
+  const stays = set.enabled === true || (set.enabled !== false && meant.has(source));
+  meant.delete(source);
+  if (stays) meant.add(refKey(change.kind === 'move' ? change.to : change.scope, set.id ?? change.id));
 }
 
 /**
- * Rules that are `on` after and were not `on` before. A change exempts at most one, the one it writes: an add always,
- * an edit or a move only when it sets `enabled: true` or the rule it reads from was `on`.
+ * Rules that are `on` after and that the owner did not mean to be on. A ref counts only while the same rule holds it,
+ * so the changes are followed in order, from the refs that were `on` before. An add puts its ref in, a delete takes it
+ * out. An edit or a move takes its source ref out, and puts the target ref in when it sets `enabled: true`, or does not
+ * set `enabled: false` and the source ref was in.
  */
 export function newlyActive(
   before: readonly RuleWithStatus[],
   after: readonly RuleWithStatus[],
   changes: readonly AutoRuleChange[],
 ): readonly RuleRef[] {
-  const onBefore = new Set(before.filter((item) => item.status === 'on').map((item) => refKey(item.scope, item.rule.id)));
-  const exempt = new Set(changes.flatMap((change) => meantToBeOn(change, onBefore)));
+  const meant = new Set(before.filter((item) => item.status === 'on').map((item) => refKey(item.scope, item.rule.id)));
+  for (const change of changes) followChange(meant, change);
   return after
-    .filter((item) => {
-      const key = refKey(item.scope, item.rule.id);
-      return item.status === 'on' && !onBefore.has(key) && !exempt.has(key);
-    })
+    .filter((item) => item.status === 'on' && !meant.has(refKey(item.scope, item.rule.id)))
     .map(({ scope, rule }) => ({ scope, id: rule.id }));
 }
 

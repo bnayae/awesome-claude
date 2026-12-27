@@ -208,6 +208,15 @@ describe('move', () => {
     expect(result.touched).toEqual(['user', 'local']);
   });
 
+  it('moves the used record and drops the other one', () => {
+    const raw = file(rule({ when: 'first' }), rule({ id: 'X', when: 'off one', enabled: false }));
+    expect(applied(only('user', raw), move('user', 'local')).files).toStrictEqual({
+      user: file(),
+      project: null,
+      local: file(rule({ id: 'X', when: 'off one', enabled: false, updatedAt: NOW })),
+    });
+  });
+
   it('keeps one record when the target is the source', () => {
     const { files } = applied(only('user', file(rule())), move('user', 'user'));
     expect(files.user).toStrictEqual(file(rule({ updatedAt: NOW })));
@@ -241,11 +250,11 @@ describe('touchedScopes', () => {
 });
 
 describe('newlyActive', () => {
-  const statuses = (files: RawRuleFiles): readonly RuleWithStatus[] =>
+  const statuses = (files: RawRuleFiles, untrusted?: AutoScope): readonly RuleWithStatus[] =>
     ruleStatuses(
       AUTO_SCOPES.flatMap((scope) => {
         const parsed = parseAutoRuleFile(files[scope]);
-        return parsed instanceof Error ? [] : [{ scope, trusted: true, rules: parsed.rules }];
+        return parsed instanceof Error ? [] : [{ scope, trusted: scope !== untrusted, rules: parsed.rules }];
       }),
     );
   const after = (files: RawRuleFiles, ...changes: readonly AutoRuleChange[]) =>
@@ -294,6 +303,38 @@ describe('newlyActive', () => {
   it('names a hidden rule that a rename brings out', () => {
     const files: RawRuleFiles = { ...NONE, user: file(rule()), local: file(rule({ enabled: false })) };
     expect(after(files, { kind: 'edit', scope: 'user', id: 'x', set: { id: 'y' } })).toEqual([{ scope: 'user', id: 'y' }]);
+  });
+
+  // `x` is on; a local off entry hides the enabled `y`.
+  const spare: RawRuleFiles = { ...NONE, user: file(rule(), rule({ id: 'y' })), local: file({ id: 'y', enabled: false }) };
+  const remove = (id: string, scope: AutoScope = 'user'): AutoRuleChange => ({ kind: 'delete', scope, id });
+  const rename = (id: string, to: string): AutoRuleChange => ({ kind: 'edit', scope: 'user', id, set: { id: to } });
+
+  it.each<readonly [string, RawRuleFiles, readonly AutoRuleChange[], AutoScope, string]>([
+    ['takes the id of a deleted rule', spare, [remove('x'), rename('y', 'X')], 'user', 'x'],
+    ['takes the id of a renamed rule', spare, [rename('X', 'z'), rename('y', 'x')], 'user', 'x'],
+    ['takes a used id and is renamed again', spare, [remove('x'), rename('y', 'x'), rename('x', 'w')], 'user', 'w'],
+    [
+      'moves to the id of a deleted rule',
+      { ...NONE, project: file(rule()), local: file(rule()) },
+      [remove('x', 'local'), { kind: 'move', scope: 'project', id: 'x', to: 'local' }],
+      'local',
+      'x',
+    ],
+    ['takes the id of a rule added and deleted', spare, [add('user', { id: 'q', enabled: false }), remove('q'), rename('y', 'q')], 'user', 'q'],
+  ])('names a hidden rule that %s', (_name, files, changes, scope, id) => {
+    expect(after(files, ...changes)).toEqual([{ scope, id }]);
+  });
+
+  it('does not name a rule that was on and is renamed twice', () => {
+    expect(after(only('user', file(rule())), rename('x', 'y'), rename('Y', 'z'))).toEqual([]);
+  });
+
+  it('does not name a rule of an untrusted file', () => {
+    const files: RawRuleFiles = { ...NONE, user: file(rule()), project: file(rule({ id: 'z' })) };
+    const changes = [rename('x', 'z')];
+    const result = applied(files, ...changes).files;
+    expect(newlyActive(statuses(files, 'project'), statuses(result, 'project'), changes)).toEqual([]);
   });
 
   it('does not name a moved rule that was on', () => {
