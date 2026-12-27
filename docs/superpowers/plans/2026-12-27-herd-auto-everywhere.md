@@ -169,6 +169,7 @@ The window ends at `openedAt` plus: 90 s until a decision, or the shared time wh
 - `AutoLogEntry` gains `kind: AutoKind` and `event: 'answer' | 'undo'`. Old lines read as `chat`, `answer`.
 - The scripts wait for the service as long as their hook allows: `/auto` and the two dialog tools 620 s. Permission prompts for other tools keep their 120 s.
 - `PROTOCOL_VERSION` becomes 5.
+- `AUTO_TRUST_VERSION` goes up by one, and older trust entries are dropped: an older build's trust box could not show a `decide` rule, `how` or a wait. The owner says yes once more per file.
 
 - [ ] **Step 1: Failing tests**
   - Each kind: answered when the window ends, left to the owner, risky, no rule, untrusted rule, engine off, over the limit, bad agent output.
@@ -176,6 +177,7 @@ The window ends at `openedAt` plus: 90 s until a decision, or the shared time wh
   - Page approval and page choice: the card is open at once; the owner's answer at 10 s wins. A page `text` ask opens no gate.
   - Chat: a `done` message shows nothing. A question that no rule covers shows as today. A covered one shows the card with the rest of the window.
   - A wrong or missing signature, or a service that answers late or not at all: each script prints nothing and exits 0.
+  - A trust file of the older version gives no trusted file, and a new yes is stored in the new version.
   - No path answers before the matching rule's `ruleWaitSeconds`: chat, dialog, plan and page, each with 30 s and with the default, end to end through the routes. (Security review of Task 2: the wait was shown but not yet enforced.)
   - `hooks.json`: `Stop` and `PermissionRequest` time limits 630, no matcher contains `ExitPlanMode`.
   - The snapshot, the page message and the log never contain the answer before the window ends.
