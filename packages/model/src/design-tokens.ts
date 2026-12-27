@@ -241,6 +241,15 @@ export function pctDoneText(pct: number): string {
   return `${String(pct)}% ${DONE_WORD}`;
 }
 
+/**
+ * Where a session belongs, the line under the page title: `api · main`, or `api · feat/login (worktree)`. Outside git it
+ * is the folder name alone. Empty when nothing is known.
+ */
+export function projectLine(a: { readonly repo: Pick<Agent['repo'], 'name'>; readonly place: Pick<Agent['place'], 'kind' | 'name'> }): string {
+  const worktree = a.place.name === '' ? 'worktree' : `${a.place.name} (worktree)`;
+  return [a.repo.name, a.place.kind === 'worktree' ? worktree : a.place.name].filter((part) => part !== '').join(' · ');
+}
+
 /** `name · repo: question`: a needs-you strip row. Without a question: `ROW_WORDS.waiting`. */
 export function needsYouLine(a: Pick<Agent, 'name' | 'question'> & { readonly repo: Pick<Agent['repo'], 'name'> }): string {
   return `${a.name} · ${a.repo.name}: ${a.question ?? ROW_WORDS.waiting}`;

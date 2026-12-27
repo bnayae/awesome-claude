@@ -58,7 +58,7 @@ The page never changes after publish. All state lives in its `db`:
 |---|---|---|
 | `tasks/<id>` | `{id, title, group, status, note, order, updatedAt}`; optional `activity` (a chart of tool calls: `{bars, barMinutes, from, to}`), `startedAt`, `endedAt` (ISO), `waiting` (`true` puts ✋ on the task's state icon; Herd fills these on the local page) | Claude |
 | `asks/current` | `{open, question, detail, command, options[], answer, answeredAt}`; optional `reply: false` (no reply box), `replyLabel`, `link` (http or https), `answerOn` (`herd` or `chat`: read-only) | Claude; the page writes only `answer`, `answeredAt` |
-| `meta/page` | `{subtitle, title, summary, activity, groups, notice}` (all optional; `title` sets the heading and tab title, `summary` shows under the header; `notice` `{text, command}` is an orange advice box that Herd fills on the local page; `activity` is the session chart and `groups` is `[{name, activity, startedAt, endedAt}]`, one entry per started group; Herd fills it on the local page) | Claude |
+| `meta/page` | `{subtitle, title, project, summary, activity, groups, notice}` (all optional; `title` sets the heading and tab title, `project` the line under it, `summary` shows under the header; `notice` `{text, command}` is an orange advice box that Herd fills on the local page; `activity` is the session chart and `groups` is `[{name, activity, startedAt, endedAt}]`, one entry per started group; Herd fills it on the local page) | Claude |
 
 `status` is one of `pending`, `running`, `review`, `fixing`, `blocked`, `failed`, `done`, `skipped`.
 `group` is the section heading. `order` is the sort key across all groups. `updatedAt` is ISO 8601.
@@ -68,15 +68,15 @@ The page never changes after publish. All state lives in its `db`:
 0. Load the tools. `ArtifactData`, `TaskStop` and `Monitor` are often deferred: load them with `ToolSearch` (`select:ArtifactData,TaskStop`).
    Load the `artifact-capabilities` skill once, as the `Artifact` tool requires before declaring capabilities.
    Publish this template as-is. Skip `quickstart` and Artifact types: this page is not a Dashboard-type page.
-1. Copy the template and fill its two placeholders. The template is `assets/monitor.html` next to this file.
+1. Copy the template and fill its three placeholders. The template is `assets/monitor.html` next to this file.
    ```bash
    SKILL_DIR="<directory of this SKILL.md>"
    OUT="<scratchpad>/<job-slug>-monitor.html"
    sed -e 's/__TITLE__/Blob Offload Progress/g' \
-       -e 's/__SUBTITLE__/Branch feature\/x · Plan 1 of 3/g' \
+       -e 's/__PROJECT__/my-repo · feature\/x/g' -e 's/__SUBTITLE__/Plan 1 of 3/g' \
        "$SKILL_DIR/assets/monitor.html" > "$OUT"
    ```
-   Keep the title 2 to 4 words. Leave out `<`, `>` and `&`; escape `/` for sed. Long subtitles go in `meta/page`.
+   `__PROJECT__` tells the user where the job belongs: `<repository> · <branch>`. In a worktree, use the main repository's name. Outside git, use the project or folder name. Keep the title 2 to 4 words. Leave out `<`, `>` and `&`; escape `/` for sed. Long subtitles go in `meta/page`.
 2. Publish with the `Artifact` tool: `file_path: $OUT`, `icon: "checklist"`, and these capabilities:
    ```json
    {"db": {"rules": [

@@ -1,6 +1,6 @@
 // Pure mapping from a Herd page message to the documents the claude.ai task page template reads.
 import {
-  AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, CHART, deriveState, groupActivity, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd, taskPicture, taskWaits,
+  AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, CHART, deriveState, groupActivity, projectLine, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd, taskPicture, taskWaits,
   type ActivityLevels, type Agent, type AgentState, type AskAnswer, type AskSpec, type PageServerMessage, type PictureAgent, type SessionTask, type TaskPicture, type TaskState, type AutoScope, type UntrustedRuleFile,
 } from '@herd/model';
 
@@ -99,6 +99,8 @@ export interface SessionDoc {
 /** `meta/page`. */
 export interface MetaDoc {
   readonly title: string;
+  /** `projectLine`: the repository and branch. Apart from `subtitle`, so that the offline text does not hide it. */
+  readonly project?: string;
   readonly subtitle: string;
   readonly summary?: string;
   /** The session's chart: the whole session, at most 60 bars. */
@@ -282,19 +284,21 @@ function sessionDoc(session: Agent, state: AgentState, live: boolean): SessionDo
   };
 }
 
-/** Title, `repo · place · state`, the summary of the current work, and the charts. Depends on `nowMs` only through the state label and its minute. */
+/** Title, project line, state, the summary of the current work, and the charts. Depends on `nowMs` only through the state label and its minute. */
 export function metaDoc(message: PageServerMessage): MetaDoc {
   const session = message.session;
   if (session === null) return { title: '', subtitle: 'This session is no longer tracked.' };
   const state = deriveState(session, message.nowMs, undefined, message.live);
   const note = state === 'idle' ? ` · ${AGENT_STATE_PAGE_NOTE.idle}` : '';
-  const subtitle = `${session.repo.name} · ${session.place.name} · ${AGENT_STATE_LABEL[state]}${note}`;
+  const subtitle = `${AGENT_STATE_LABEL[state]}${note}`;
+  const project = projectLine(session);
   const groups = groupDocs(session, message.nowMs, message.live);
   const picture = pictureOf(message);
   const main = picture?.milestones.flatMap((m) => m.tasks.filter((t) => t.main).map((t) => t.task.id)) ?? [];
   const earlier = picture?.earlier.map(({ name, done, total }) => ({ name, done, total })) ?? [];
   return {
     title: session.name,
+    ...(project === '' ? {} : { project }),
     subtitle,
     ...(session.task === undefined || session.task === '' ? {} : { summary: session.task }),
     ...activityDoc(sessionActivity(session, message.nowMs)),

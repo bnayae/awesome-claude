@@ -3,6 +3,7 @@
 ## Unreleased
 
 New:
+- Session page: the repository and branch have their own line under the title, for example `api · feat/login (worktree)`. Outside git the line shows the folder name. It stays when Herd restarts or no longer tracks the session. The claude.ai monitor page has the same line.
 - Context: the expanded row shows the User, Project and Local buttons on one line. The settings file path moved into the tooltip of each button.
 - Context: the expanded row has a "Learn more" link to the plugin's page on the web. A skill, subagent or MCP server of a plugin shows the link of its plugin. Your own skills, subagents and MCP servers have no link.
 - Claude plugin: in Claude Desktop and the VS Code chat panel, the `/herd` pane is now drawn like the Herd sidebar. The "needs you" strip at the top shows each waiting agent with its question (two lines at most). A Monitor button opens the session's Herd page in your browser, when the session has one. Each session has a state icon. A session with tasks has a ring around it when its state is Running, Near done or Quiet. The ring fills as its tasks get done. A small activity chart shows once the session has activity. For a session with tasks, under the name you see the progress and a state bar.
