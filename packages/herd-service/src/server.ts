@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyAutoContinue, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, promptExcerpt, AUTO_LOOP_CAP, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type AutoContinue, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type ScopedRule, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyAutoContinue, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, promptExcerpt, AUTO_LOOP_CAP, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type AutoContinue, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type ScopedRule, type TaskState, type UsageDays, projectLine } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { AutoVerdict, JudgeAuto } from './auto-judge.js';
 import { appendAutoLog } from './auto-log.js';
@@ -429,8 +429,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (pageTemplate === undefined) return fallbackShell(sessionId);
     const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
     if (session === undefined) return buildShell(pageTemplate, sessionId, 'Herd monitor', '');
-    const subtitle = [session.repo.name, session.place.name].filter((part) => part !== '').join(' · ');
-    return buildShell(pageTemplate, sessionId, session.name === '' ? 'Herd monitor' : session.name, subtitle);
+    return buildShell(pageTemplate, sessionId, session.name === '' ? 'Herd monitor' : session.name, projectLine(session));
   };
   const pageAccess = (): PageAccess => ({
     port,

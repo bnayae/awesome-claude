@@ -38,6 +38,8 @@ body { background: var(--bg); color: var(--fg); font-family: var(--font-ui); fon
   display: grid; gap: 20px; }
 header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
 h1 { margin: 0; font-size: 1.45rem; font-weight: 600; text-wrap: balance; }
+.project { margin-top: 2px; font-weight: 500; overflow-wrap: anywhere; }
+.project:empty { display: none; }
 .sub { color: var(--muted); font-size: .9rem; }
 #summary { margin: 0; color: var(--muted); font-size: .92rem; white-space: pre-line; }
 .live { font-family: var(--font-mono); font-size: .78rem; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
@@ -181,6 +183,7 @@ td.activity .act { margin-left: 0; }
   <header>
     <div>
       <h1>__TITLE__</h1>
+      <div class="project" id="project">__PROJECT__</div>
       <div class="sub" id="sub">__SUBTITLE__</div>
     </div>
     <span class="live" id="live"><span class="dot"></span><span id="liveText">Connecting…</span></span>
@@ -249,7 +252,7 @@ td.activity .act { margin-left: 0; }
 //   asks/current {open, question, detail, command, options[], reply?, replyLabel?, link?, answerOn?, answer, answeredAt}
 //   reply false hides the reply box; replyLabel replaces its label; link (http or https) shows under the detail.
 //   answerOn "herd" or "chat": the question is answered elsewhere; the card is read-only and the page never writes `answer`.
-//   meta/page    {subtitle, title?, summary?, notice?}   (optional; subtitle and title override the ones baked into the page)
+//   meta/page    {subtitle, title?, project?, summary?, notice?}   (optional; subtitle, title and project override the ones baked into the page)
 //   meta/page.notice {text, command?} (optional, Herd fills it): an orange advice box under the header.
 //   Charts, all optional (Herd fills them on the local page): tasks/<id>.activity, meta/page.activity (the session),
 //   meta/page.groups [{name, activity?, startedAt?, endedAt?}] (name = the tasks' group). activity {bars: 0..1 per bar, oldest first, barMinutes, from, to?}.
@@ -703,6 +706,7 @@ function setLive(on, text) {
 
   db.doc("meta/page").onSnapshot(snap => {
     const m = snap.exists ? (snap.data() || {}) : {};
+    if (typeof m.project === "string" && m.project) document.getElementById("project").textContent = m.project;
     if (typeof m.subtitle === "string" && m.subtitle) document.getElementById("sub").textContent = m.subtitle;
     if (typeof m.title === "string" && m.title && m.title !== BASE_TITLE) {
       document.querySelector("h1").textContent = m.title;

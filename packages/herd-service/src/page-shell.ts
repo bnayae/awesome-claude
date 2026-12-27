@@ -17,18 +17,20 @@ function escapeHtml(text: string): string {
 }
 
 /**
- * The page at `/m/<sessionId>`: the task page template with its title and subtitle filled in (escaped),
+ * The page at `/m/<sessionId>`: the task page template with its title and project line filled in (escaped),
  * fonts from the service instead of Google, and the app script loaded before the inline script.
+ * The status line starts empty: the app script fills it, and only it knows the live state.
  * The inside of the inline `<style>` and `<script>` stays byte for byte: the content policy holds their hashes.
  */
-export function buildShell(template: string, sessionId: string, title: string, subtitle: string): string {
+export function buildShell(template: string, sessionId: string, title: string, project: string): string {
   const sid = escapeHtml(sessionId);
   const outside = (part: string): string =>
     part
       .replace(GOOGLE_FONTS, '')
       // Functions, not strings: a `$&` in a title must stay text.
       .replaceAll('__TITLE__', () => escapeHtml(title))
-      .replaceAll('__SUBTITLE__', () => escapeHtml(subtitle));
+      .replaceAll('__PROJECT__', () => escapeHtml(project))
+      .replaceAll('__SUBTITLE__', '');
   return template
     .split(INLINE_BLOCK)
     .map((part, i) => {

@@ -66,6 +66,24 @@ beforeEach(async () => {
   await settle();
 });
 
+describe('project line', () => {
+  test('sits between the title and the status, and follows the session', () => {
+    expect([...document.querySelectorAll('header > div > *')].map((e) => e.id || e.tagName)).toEqual(['H1', 'project', 'sub']);
+    herd.receive(page());
+    expect(byId('project').textContent).toBe('api · main');
+    expect(byId('sub').textContent).toBe('Running');
+  });
+
+  test('stays when Herd goes away and when the session is no longer tracked', () => {
+    herd.receive(page());
+    herd.offline();
+    expect(byId('project').textContent).toBe('api · main');
+    herd.receive(page({ session: null }));
+    expect(byId('project').textContent).toBe('api · main');
+    expect(byId('sub').textContent).toBe('This session is no longer tracked.');
+  });
+});
+
 describe('template shape', () => {
   test('one inline style, one inline script, no style attributes', () => {
     expect(template.split('<style>')).toHaveLength(2);
@@ -355,7 +373,7 @@ describe('meta', () => {
     herd.receive(page({ session: agent({ name: 'Fix login', task: 'Fix the login flow.' }) }));
     expect(document.querySelector('h1')?.textContent).toBe('Fix login');
     expect(document.title).toBe('Fix login');
-    expect(byId('sub').textContent).toBe('api · main · Running');
+    expect(byId('sub').textContent).toBe('Running');
     expect(byId('summary').hidden).toBe(false);
     expect(byId('summary').textContent).toBe('Fix the login flow.');
   });

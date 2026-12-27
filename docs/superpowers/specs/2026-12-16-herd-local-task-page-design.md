@@ -51,7 +51,7 @@ For how tasks reach Herd, the owner picked **A: Claude reports with a script** (
 
 The service builds the shell from the template text, bundled into the service at build time (a second virtual module beside `session-page-bundle`, read from `claude-plugins/herd/skills/monitor/assets/monitor.html`):
 
-- `__TITLE__` becomes the session name, HTML-escaped. `__SUBTITLE__` becomes `<repo> · <branch or worktree>`, HTML-escaped.
+- `__TITLE__` becomes the session name, HTML-escaped. `__PROJECT__` becomes `<repo> · <branch>` (a worktree adds `(worktree)`; outside git: the folder name), HTML-escaped. `__SUBTITLE__` becomes empty: the state fills it. *(Changed 2026-12-27: the project has its own line under the title, so the offline text does not hide it.)*
 - The Google Fonts `<link>` is removed. In its place: `<link rel="stylesheet" href="/m/<sid>/fonts.css">`.
 - `<script src="/m/<sid>/app.js"></script>` is inserted before the template's inline script. It is a classic script (IIFE build), so `window.claude` exists before the inline script runs.
 - New static routes, same cookie check as `app.js`: `/m/<sid>/fonts.css` and `/m/<sid>/fonts/<name>.woff2`.
@@ -74,7 +74,7 @@ It keeps the socket to `ws://<host>/m/<sid>/ws` (retry every 1 s, as today) and 
 |---|---|
 | `tasks/<id>` | each `SessionTask`: `id`; `title` and `group` from `splitSubject(subject)` (no group: `"Tasks"`); `status` = state; `note`; `order` = list index; `updatedAt` = ISO of `since`; `activity?` (section 3b) |
 | `asks/current` | the open Herd ask, or the session's waiting question, or `{open:false}` (below) |
-| `meta/page` | `{ title: session name, subtitle: "<repo> · <place> · <state label>", summary?: session.task, activity?, groups? }` (the last two: section 3b) |
+| `meta/page` | `{ title: session name, project?: "<repo> · <branch>", subtitle: "<state label>", summary?: session.task, activity?, groups? }` (the last two: section 3b) |
 
 Socket down for 10 s or more: the adapter calls the tasks `error` callback with `{code: "herd-offline"}`. A session the service no longer tracks gives `{code: "herd-untracked"}` instead. The template then shows "Live updates stopped (herd-offline). Reload to reconnect." A restarted service has a new port, so a reload cannot help: the adapter also sets the subtitle to "Herd restarted or stopped. Open the monitor again from Herd." while offline. The adapter passes a document to its listener only when that document changed, so a push for another session never wipes a reply the user is typing. It keeps retrying and calls `next` again when the socket is back.
 
