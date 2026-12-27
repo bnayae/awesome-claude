@@ -562,3 +562,19 @@ test('after a failed rollback each file has the trust of its bytes, and no broad
   expect(textOf(localFile)).toBe(oldLocal);
   expect(statusesOf(answer.view, 'local')).toEqual(['l:on']);
 });
+
+test.each<[string, AutoScope, AutoScope]>([
+  ['project file is a link to the local file', 'project', 'local'],
+  ['local file is a link to the project file', 'local', 'project'],
+])('when the %s, a change of the target alone is refused, and the list still works', (_name, link, target) => {
+  const files = { user: userFile, project: projectFile, local: localFile };
+  const text = body(rule('a'));
+  write(userFile, body(rule('a', 'broad')));
+  writeTrusted(files[target], text);
+  symlinkSync(files[target], files[link]);
+  trust.trust(files[link], hashOf(text));
+  const answer = expectNoWrite(() => change([add(target, 'x')]), 'unsafe-path');
+  expect(answer.ok ? '' : answer.message).toContain(`${projectFile} and ${localFile}`);
+  expect(statusesOf(answer.view, 'local')).toEqual(['a:on']);
+  expect(statusesOf(answer.view, 'user')).toEqual(['a:overridden']);
+});

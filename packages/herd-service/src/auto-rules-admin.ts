@@ -206,8 +206,10 @@ export function createRuleAdmin(options: {
     const bad = touched.find(({ current }) => current.state === 'bad');
     if (bad !== undefined) return badRefusal(bad.file);
     // One file in two scopes: a write for one scope would change the other with no check, or be lost under its write.
-    const twin = [reads.project, reads.local].find(({ file }) => isSameFile(reads.user.file, file));
-    if (twin !== undefined) return { code: 'unsafe-path', message: `${reads.user.file} and ${twin.file} are the same file` };
+    const { user, project, local } = reads;
+    const pairs = [[user, project], [user, local], [project, local]] as const;
+    const same = pairs.find(([first, second]) => isSameFile(first.file, second.file));
+    if (same !== undefined) return { code: 'unsafe-path', message: `${same[0].file} and ${same[1].file} are the same file` };
     const targets: (ScopeRead & { readonly target: string })[] = [];
     for (const read of touched) {
       const target = safeTarget(read.scope, read.file, root);
