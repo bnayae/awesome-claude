@@ -612,7 +612,6 @@ for (const surface of SURFACES) {
 for (const [code, message] of [
   ['bad-when', 'the text is too long or has hidden characters'],
   ['duplicate-id', 'the file already has a rule with this id'],
-  ['activates', 'this would also turn on rules that no change names'],
 ] as const) {
   test(`auto: ${code} is shown in the form, and the typed text stays`, async ($, on) => {
     fake(on, routes(planView(), refusal(code, message, planView())))
@@ -701,7 +700,7 @@ test('auto: untrusted and bad files get no rule button and are not offered, also
     local: { state: 'bad', trusted: false },
   })))
   const ui = await openPane($, 'terminal')
-  expect(section(await ui.find({ key: 'scope:user' })).buttons).toEqual(['toggle:user:plan-gate', 'edit:user:plan-gate'])
+  expect(section(await ui.find({ key: 'scope:user' })).buttons).toEqual(['toggle:user:plan-gate', 'edit:user:plan-gate', 'delete:user:plan-gate'])
   expect(section(await ui.find({ key: 'scope:project' })).buttons).toEqual(['trust:project'])
   await ui.press({ key: 'add' })
   expect(await offered(ui)).toEqual(['user'])
@@ -966,5 +965,347 @@ test('auto: a keystroke that lands after Cancel does not bring the form back', a
   await late
   expect(await isFormOpen(ui)).toBe(false)
   expect(await ui.find({ key: 'rule:user:plan-gate' })).toBeTruthy()
+  await ui.unmount()
+})
+
+// The two questions: before a delete, and before a change that also turns on another rule.
+
+const MORE = 'this would also turn on rules that no change names'
+type Refs = NonNullable<Extract<AutoChangeAnswer, { ok: false }>['activates']>
+const activates = (rules: Refs, fresh: AutoRulesView): Reply => ok({ ok: false, code: 'activates', message: MORE, view: fresh, activates: rules })
+const USER_REF = { scope: 'user', id: 'plan-gate' } as const
+/** An off entry in the local file hides the user rule with the same id. */
+const coveredView = (userHash: string = HASH.user, when: string = planGate.when, localHash: string = HASH.local) => view({
+  user: { hash: userHash, rules: [{ ...planGate, when, status: 'turned-off', by: 'local' }] },
+  local: { hash: localHash, rules: [rule('plan-gate', { when: '', enabled: false, status: 'off', complete: false })] },
+})
+const DELETE_LOCAL = { kind: 'delete', scope: 'local', id: 'plan-gate' } as const
+const ACTS = /^(add|toggle|edit|delete|trust|form)\b/
+const actKeys = async (ui: Ui) => (await ui.findAll({ type: 'Button' })).map((b) => String(b.key)).filter((key) => ACTS.test(key))
+const questionText = async (ui: Ui) => (await ui.find({ key: 'confirm' }))?.text ?? ''
+const isAsking = async (ui: Ui) => (await ui.find({ key: 'confirm' })) !== undefined
+const isDeleteAsked = async (ui: Ui) => (await ui.find({ key: 'delete-yes' })) !== undefined
+/** Opens the pane and deletes the local entry, which the service answers with `answer`. */
+async function deleteLocal($: Engine, surface: (typeof SURFACES)[number] = 'terminal') {
+  const ui = await openPane($, surface)
+  await ui.press({ key: 'delete:local:plan-gate' })
+  await ui.press({ key: 'delete-yes' })
+  return ui
+}
+
+for (const surface of SURFACES) {
+  test(`auto ${surface}: Delete asks in place; Keep sends nothing, and the second press sends one delete`, async ($, on) => {
+    const world = fake(on, routes(coveredView(), ok({ ok: true, view: view({ user: { rules: [planGate] } }) })))
+    const ui = await openPane($, surface)
+    await ui.press({ key: 'delete:local:plan-gate' })
+    expect((await ui.find({ key: 'rule:local:plan-gate' }))?.text).toContain('Delete "plan-gate" from Local?')
+    expect((await ui.find({ key: 'rule:user:plan-gate' }))?.text).not.toContain('from')
+    expect((await ui.find({ key: 'delete-yes' }))?.text).toContain('Delete')
+    expect((await ui.find({ key: 'delete-keep' }))?.text).toContain('Keep')
+    await ui.press({ key: 'delete-keep' })
+    expect(await isDeleteAsked(ui)).toBe(false)
+    expect(changesOf(world)).toEqual([])
+    await ui.press({ key: 'delete:local:plan-gate' })
+    expect(changesOf(world)).toEqual([])
+    await ui.press({ key: 'delete-yes' })
+    expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { local: HASH.local }, changes: [DELETE_LOCAL] }])
+    expect(await isDeleteAsked(ui)).toBe(false)
+    expect(await ui.find({ key: 'rule:local:plan-gate' })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`auto ${surface}: a change that turns on another rule asks first, and Save and turn on accepts what is drawn`, async ($, on) => {
+    // The user file changed since the list: the question shows its new text, and accepts that one.
+    const world = fake(on, routes(coveredView(), activates([USER_REF], coveredView(NEW_HASH, 'The new text of the user rule'))))
+    const ui = await deleteLocal($, surface)
+    for (const part of ['User', 'plan-gate', 'The new text of the user rule']) expect(await questionText(ui)).toContain(part)
+    expect((await ui.find({ key: 'confirm-save' }))?.text).toContain('Save and turn on')
+    expect((await ui.find({ key: 'confirm-cancel' }))?.text).toContain('Cancel')
+    expect(await ui.find({ key: 'scope:user' })).toBeFalsy()
+    expect(changesOf(world)).toHaveLength(1)
+    world.answer = () => ok({ ok: true, view: view({ user: { hash: NEW_HASH, rules: [planGate] } }) })
+    await ui.press({ key: 'confirm-save' })
+    expect(changesOf(world)).toHaveLength(2)
+    expect(changesOf(world)[1]).toEqual({ cwd: CWD, root: ROOT, expected: { local: HASH.local, user: NEW_HASH }, changes: [DELETE_LOCAL], accept: [USER_REF] })
+    expect(await isAsking(ui)).toBe(false)
+    expect(await isDeleteAsked(ui)).toBe(false)
+    expect(await ui.find({ key: 'rule:user:plan-gate' })).toBeTruthy()
+    await ui.unmount()
+  })
+}
+
+test('auto: a second activates with another rule asks again, and is never accepted by itself', async ($, on) => {
+  const other = { scope: 'project', id: 'plan-gate' } as const
+  const fresh = coveredView()
+  const world = fake(on, routes(fresh, activates([USER_REF], fresh)))
+  const ui = await deleteLocal($)
+  const next: AutoRulesView = { ...fresh, files: fresh.files.map((f) => (f.scope === 'project' ? { ...f, hash: NEW_HASH, rules: [rule('plan-gate', { when: 'The project text' })] } : f)) }
+  world.answer = () => activates([other], next)
+  await ui.press({ key: 'confirm-save' })
+  expect(changesOf(world)).toHaveLength(2)
+  expect(await questionText(ui)).toContain('The project text')
+  expect(await questionText(ui)).not.toContain(planGate.when)
+  world.answer = () => ok({ ok: true, view: view() })
+  await ui.press({ key: 'confirm-save' })
+  expect(changesOf(world)[2]).toEqual({ cwd: CWD, root: ROOT, expected: { local: HASH.local, project: NEW_HASH }, changes: [DELETE_LOCAL], accept: [other] })
+  await ui.unmount()
+})
+
+test('auto: Cancel goes back to the form with its draft, and a finished save drops both', async ($, on) => {
+  const list = view({ user: { rules: [planGate] }, local: { rules: [rule('mine')] } })
+  const world = fake(on, routes(list, activates([USER_REF], list)))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:local:mine' })
+  await type(ui, 'id', 'other')
+  await ui.press({ key: 'form:save' })
+  expect(await isAsking(ui)).toBe(true)
+  expect(await isFormOpen(ui)).toBe(false)
+  await ui.press({ key: 'confirm-cancel' })
+  expect(await isAsking(ui)).toBe(false)
+  expect(await valueOf(ui, 'id')).toBe('other')
+  expect(await formText(ui)).not.toContain('refused')
+  expect(changesOf(world)).toHaveLength(1)
+  await ui.press({ key: 'form:save' })
+  world.answer = () => ok({ ok: true, view: list })
+  await ui.press({ key: 'confirm-save' })
+  expect(changesOf(world)[2]).toEqual({
+    cwd: CWD, root: ROOT, expected: { user: HASH.user, local: HASH.local }, changes: [{ kind: 'edit', scope: 'local', id: 'mine', set: { id: 'other' } }], accept: [USER_REF],
+  })
+  expect(await isFormOpen(ui)).toBe(false)
+  expect(await isAsking(ui)).toBe(false)
+  expect(await ui.find({ key: 'rule:local:mine' })).toBeTruthy()
+  await ui.unmount()
+})
+
+for (const act of ['a delete', 'a turn off'] as const) {
+  test(`auto: Cancel goes back to the list after ${act}, and sends nothing`, async ($, on) => {
+    const list = view({ user: { rules: [planGate] }, local: { rules: [rule('mine')] } })
+    const world = fake(on, routes(list, activates([USER_REF], list)))
+    const ui = await openPane($, 'terminal')
+    if (act === 'a delete') {
+      await ui.press({ key: 'delete:local:mine' })
+      await ui.press({ key: 'delete-yes' })
+    } else {
+      await ui.press({ key: 'toggle:local:mine' })
+    }
+    await ui.press({ key: 'confirm-cancel' })
+    expect(await isAsking(ui)).toBe(false)
+    expect(await isDeleteAsked(ui)).toBe(false)
+    expect(await isFormOpen(ui)).toBe(false)
+    expect(await ui.find({ key: 'rule:local:mine' })).toBeTruthy()
+    expect(changesOf(world)).toHaveLength(1)
+    await ui.unmount()
+  })
+}
+
+for (const [what, answer] of [
+  ['a rule that is not in the list', activates([USER_REF, { scope: 'project', id: 'gone' }], coveredView())],
+  ['a rule with no text', activates([USER_REF], coveredView(HASH.user, ''))],
+  ['a rule with only spaces', activates([USER_REF], coveredView(HASH.user, '  '))],
+  ['no rule at all', activates([], coveredView())],
+  ['no list of rules', refusal('activates', MORE, coveredView())],
+  // The change itself could then mean another text than the one the owner saw.
+  ['a touched file that changed after the check', activates([USER_REF], coveredView(HASH.user, planGate.when, NEW_HASH))],
+  ['another project', activates([USER_REF], { ...coveredView(), root: '/work/billing' })],
+] as const) {
+  test(`auto: activates with ${what} is a plain refusal, with nothing to accept`, async ($, on) => {
+    const world = fake(on, routes(coveredView(), answer))
+    const ui = await deleteLocal($)
+    expect(await isAsking(ui)).toBe(false)
+    expect(await ui.find({ key: 'confirm-save' })).toBeFalsy()
+    expect((await ui.find({ key: 'problem' }))?.text).toContain(MORE)
+    expect(changesOf(world)).toHaveLength(1)
+    // The pane is not stuck: the next act starts.
+    await ui.press({ key: 'delete:local:plan-gate' })
+    expect(await isDeleteAsked(ui)).toBe(true)
+    await ui.unmount()
+  })
+}
+
+test('auto: the questions draw a hidden character as U+FFFD', async ($, on) => {
+  fake(on, routes(coveredView(), activates([USER_REF], coveredView(HASH.user, 'approve\u202Eplan'))))
+  const ui = await deleteLocal($)
+  expect(await questionText(ui)).toContain('approve\uFFFDplan')
+  expect(JSON.stringify(await ui.drawn())).not.toContain('\u202E')
+  await ui.unmount()
+})
+
+test('auto: while a question is open, no other act is offered', async ($, on) => {
+  const list = view({ user: { rules: [planGate, rule('b')] }, project: { trusted: false, rules: [rule('theirs', { status: 'untrusted' })] } })
+  fake(on, routes(list, activates([USER_REF], list)))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'delete:user:b' })
+  expect(await actKeys(ui)).toEqual(['delete-yes', 'delete-keep'])
+  await ui.press({ key: 'delete-yes' })
+  expect(await actKeys(ui)).toEqual([])
+  expect(await isAsking(ui)).toBe(true)
+  await ui.unmount()
+})
+
+for (const other of ['add', 'edit:user:plan-gate', 'toggle:user:plan-gate', 'delete:user:plan-gate', 'trust:project'] as const) {
+  test(`auto: ${other} pressed on a list that was drawn before the question does nothing`, async ($, on) => {
+    const world = fake(on, () => ok(view({ user: { rules: [planGate, rule('b')] }, project: { trusted: false } })))
+    let release: () => void = () => undefined
+    const released = new Promise<void>((resolve) => { release = resolve })
+    let hold: () => void = () => undefined
+    const holding = new Promise<void>((resolve) => { hold = resolve })
+    let isArmed = false
+    on('state.set', async (_, e, next) => {
+      // The other press read the state with no question; its write waits until the question is open.
+      if (isArmed && e.key === 'autoUi') {
+        isArmed = false
+        hold()
+        await released
+      }
+      return next(e)
+    })
+    const ui = await openPane($, 'terminal')
+    isArmed = true
+    const late = ui.press({ key: other })
+    await holding
+    await ui.press({ key: 'delete:user:b' })
+    release()
+    await late
+    expect((await ui.find({ key: 'rule:user:b' }))?.text).toContain('Delete "b" from User?')
+    expect(await isFormOpen(ui)).toBe(false)
+    expect(world.requests.map((r) => r.path)).toEqual(['/auto-rules/list'])
+    await ui.unmount()
+  })
+}
+
+test('auto: Delete pressed twice sends one request, also when the first press is done', async ($, on) => {
+  const world = fake(on, () => ok(coveredView()))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'delete:local:plan-gate' })
+  const answer = held()
+  world.answer = answer.answer
+  const presses = [ui.press({ key: 'delete-yes' }), ui.press({ key: 'delete-yes' })]
+  await answer.reached
+  answer.send(ok({ ok: true, view: coveredView() }))
+  await Promise.all(presses)
+  expect(changesOf(world)).toHaveLength(1)
+  expect(await isDeleteAsked(ui)).toBe(false)
+  await ui.unmount()
+})
+
+test('auto: Save and turn on pressed twice sends one accept', async ($, on) => {
+  const world = fake(on, routes(coveredView(), activates([USER_REF], coveredView())))
+  const ui = await deleteLocal($)
+  const answer = held()
+  world.answer = answer.answer
+  const presses = [ui.press({ key: 'confirm-save' }), ui.press({ key: 'confirm-save' })]
+  await answer.reached
+  answer.send(ok({ ok: true, view: coveredView() }))
+  await Promise.all(presses)
+  expect(changesOf(world)).toHaveLength(2)
+  await ui.unmount()
+})
+
+for (const [key, sent] of [['delete-yes', 1], ['confirm-save', 2]] as const) {
+  test(`auto: a second press of ${key} that lands after the first is done sends nothing`, async ($, on) => {
+    const world = fake(on, routes(coveredView(), activates([USER_REF], coveredView())))
+    let release: () => void = () => undefined
+    const released = new Promise<void>((resolve) => { release = resolve })
+    let hold: () => void = () => undefined
+    const holding = new Promise<void>((resolve) => { hold = resolve })
+    let isArmed = false
+    on('state.set', async (_, e, next) => {
+      if (isArmed && e.key === 'autoUi') {
+        isArmed = false
+        hold()
+        await released
+      }
+      return next(e)
+    })
+    const ui = await openPane($, 'terminal')
+    await ui.press({ key: 'delete:local:plan-gate' })
+    if (key === 'confirm-save') await ui.press({ key: 'delete-yes' })
+    isArmed = true
+    const late = ui.press({ key })
+    await holding
+    // The list keeps the rule, so a second request would be possible.
+    world.answer = () => ok({ ok: true, view: coveredView() })
+    await ui.press({ key })
+    release()
+    await late
+    expect(changesOf(world)).toHaveLength(sent)
+    await ui.unmount()
+  })
+}
+
+for (const [what, reload] of [
+  ['Refresh', (_: Engine, ui: Ui) => ui.press({ key: 'refresh' })],
+  ['/herd:auto', ($: Engine) => runCommand($)],
+] as const) {
+  test(`auto: ${what} drops an open question, so nothing is accepted that it did not show`, async ($, on) => {
+    const world = fake(on, routes(coveredView(), activates([USER_REF], coveredView())))
+    const ui = await deleteLocal($)
+    const changed = held()
+    world.answer = changed.answer
+    const reloading = reload($, ui)
+    await changed.reached
+    // The old question is still drawn while the list is on its way: it sends nothing.
+    await ui.press({ key: 'confirm-save' })
+    changed.send(ok(coveredView(NEW_HASH, 'A text that no question showed')))
+    await reloading
+    expect(changesOf(world)).toHaveLength(1)
+    expect(await isAsking(ui)).toBe(false)
+    expect(await ui.find({ key: 'rule:user:plan-gate' })).toBeTruthy()
+    // The same for the delete question.
+    await ui.press({ key: 'delete:local:plan-gate' })
+    world.answer = () => ok(coveredView())
+    await reload($, ui)
+    expect(await isDeleteAsked(ui)).toBe(false)
+    expect(changesOf(world)).toHaveLength(1)
+    await ui.unmount()
+  })
+}
+
+test('auto: a refused delete, or a service that stops, closes the question and shows why', async ($, on) => {
+  const world = fake(on, routes(coveredView(), refusal('stale', 'what is at /files/local.json now is not what was shown', coveredView())))
+  const ui = await deleteLocal($)
+  expect((await ui.find({ key: 'problem' }))?.text).toContain('now is not what was shown')
+  expect(await isDeleteAsked(ui)).toBe(false)
+  await ui.press({ key: 'delete:local:plan-gate' })
+  // The message was about the last act.
+  expect(await ui.find({ key: 'problem' })).toBeFalsy()
+  world.answer = () => { throw new Error('ECONNREFUSED') }
+  await ui.press({ key: 'delete-yes' })
+  expect((await ui.find({ key: 'problem' }))?.text).toContain('no service answers')
+  world.answer = () => ok(coveredView())
+  await ui.press({ key: 'refresh' })
+  expect(await isDeleteAsked(ui)).toBe(false)
+  expect(await ui.find({ key: 'delete:local:plan-gate' })).toBeTruthy()
+  await ui.unmount()
+})
+
+for (const [what, answer, has, hasNot] of [
+  ['partial-write with paths', { code: 'partial-write', paths: ['/files/user.json', '/files/evil\u202E.json'] }, ['/files/user.json', '/files/evil\uFFFD.json'], ['as before']],
+  ['partial-write with no path', { code: 'partial-write', paths: [] }, ['The rule files are as before', 'trust record could not be put back'], []],
+  ['partial-write that does not name its paths', { code: 'partial-write' }, ['a message'], ['as before']],
+  ['trust-not-saved', { code: 'trust-not-saved' }, ['Nothing was changed'], []],
+] as const) {
+  test(`auto: ${what} says what the files hold now`, async ($, on) => {
+    fake(on, routes(coveredView(), ok({ ok: false, message: 'a message', view: coveredView(), ...answer })))
+    const ui = await deleteLocal($)
+    const text = (await ui.find({ key: 'problem' }))?.text ?? ''
+    for (const part of has) expect(text).toContain(part)
+    for (const part of hasNot) expect(text).not.toContain(part)
+    await ui.unmount()
+  })
+}
+
+test('auto: a question whose change cannot be read back sends nothing', async ($, on) => {
+  const world = fake(on, routes(coveredView(), activates([USER_REF], coveredView())))
+  on('state.set', async (_, e, next) => {
+    if (e.key !== 'autoUi' || e.value.value.confirm === undefined) return next(e)
+    const { shape, value } = e.value
+    return next({ ...e, value: { shape, value: { ...value, confirm: { ...value.confirm, rules: [USER_REF], request: '{"kind":"drop"}' } } } })
+  })
+  const ui = await deleteLocal($)
+  await ui.press({ key: 'confirm-save' })
+  expect(changesOf(world)).toHaveLength(1)
+  expect(await isAsking(ui)).toBe(false)
+  expect((await ui.find({ key: 'problem' }))?.text).toContain('nothing was sent')
   await ui.unmount()
 })

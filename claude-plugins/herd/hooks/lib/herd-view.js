@@ -1187,6 +1187,63 @@ function parseRef(json) {
   const id = str(json, "id");
   return isScope(scope) && id !== void 0 ? { scope, id } : null;
 }
+var CHANGE_KEYS = {
+  add: ["kind", "scope", "rule"],
+  edit: ["kind", "scope", "id", "set"],
+  delete: ["kind", "scope", "id"],
+  move: ["kind", "scope", "id", "to", "set"]
+};
+function isKind(value) {
+  return typeof value === "string" && Object.hasOwn(CHANGE_KEYS, value);
+}
+function hasOnly(json, keys) {
+  return Object.keys(json).every((key) => keys.includes(key));
+}
+function parsePatch(json) {
+  if (!isRecord(json) || !hasOnly(json, ["id", "when", "enabled", "note"])) return null;
+  const { id, when, enabled, note } = json;
+  if (id !== void 0 && typeof id !== "string") return null;
+  if (when !== void 0 && typeof when !== "string") return null;
+  if (enabled !== void 0 && typeof enabled !== "boolean") return null;
+  if (note !== void 0 && note !== null && typeof note !== "string") return null;
+  return {
+    ...id === void 0 ? {} : { id },
+    ...when === void 0 ? {} : { when },
+    ...enabled === void 0 ? {} : { enabled },
+    ...note === void 0 ? {} : { note }
+  };
+}
+function parseNewRule(json) {
+  if (!isRecord(json) || !hasOnly(json, ["id", "when", "enabled", "note"])) return null;
+  const id = str(json, "id");
+  const when = str(json, "when");
+  const enabled = bool(json, "enabled");
+  const note = str(json, "note");
+  if (id === void 0 || when === void 0 || enabled === void 0) return null;
+  if (json["note"] !== void 0 && note === void 0) return null;
+  return { id, when, enabled, ...note === void 0 ? {} : { note } };
+}
+function parseAutoRuleChange(json) {
+  if (!isRecord(json)) return null;
+  const { kind, scope } = json;
+  if (!isKind(kind) || !isScope(scope) || !hasOnly(json, CHANGE_KEYS[kind])) return null;
+  if (kind === "add") {
+    const rule = parseNewRule(json["rule"]);
+    return rule === null ? null : { kind, scope, rule };
+  }
+  const id = str(json, "id");
+  if (id === void 0) return null;
+  if (kind === "delete") return { kind, scope, id };
+  if (kind === "edit") {
+    const set2 = parsePatch(json["set"]);
+    return set2 === null ? null : { kind, scope, id, set: set2 };
+  }
+  const { to } = json;
+  if (!isScope(to) || to === scope) return null;
+  if (json["set"] === void 0) return { kind, scope, id, to };
+  const set = parsePatch(json["set"]);
+  return set === null ? null : { kind, scope, id, to, set };
+}
 function parseRuleView(json) {
   if (!isRecord(json)) return null;
   const id = str(json, "id");
@@ -1319,6 +1376,7 @@ export {
   noTaskLine,
   parseAgent,
   parseAutoChangeAnswer,
+  parseAutoRuleChange,
   parseAutoRulesView,
   parseSnapshotAgent,
   parseTaskList,

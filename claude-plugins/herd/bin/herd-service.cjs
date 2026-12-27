@@ -5406,7 +5406,7 @@ function parseNewRule(json) {
   if (json["note"] !== void 0 && note === void 0) return null;
   return { id, when, enabled, ...note === void 0 ? {} : { note } };
 }
-function parseChange(json) {
+function parseAutoRuleChange(json) {
   if (!isRecord(json)) return null;
   const { kind, scope } = json;
   if (!isKind(kind) || !isScope(scope) || !hasOnly(json, CHANGE_KEYS[kind])) return null;
@@ -5447,7 +5447,7 @@ function parseAutoChangeRequest(json) {
   if (!isRecord(json)) return null;
   const cwd = pathOf(json, "cwd");
   const root = pathOf(json, "root");
-  const changes = listOf(json["changes"], parseChange);
+  const changes = listOf(json["changes"], parseAutoRuleChange);
   if (cwd === null || root === null || changes === null || changes.length === 0 || changes.length > AUTO_CHANGES_MAX) return null;
   const accept = json["accept"] === void 0 ? void 0 : listOf(json["accept"], parseRef);
   if (accept === null) return null;

@@ -41,9 +41,9 @@ export type HerdAutoUi = {
   readonly problem?: { readonly kind: 'old' | 'down' | 'refused'; readonly text: string };
   /** Set: the form is shown. */
   readonly draft?: HerdAutoDraft;
-  /** The rule a delete question is open for. */
+  /** The rule a delete question is open for. While this or `confirm` is set, no form opens and no other act on a rule starts. */
   readonly deleting?: { readonly scope: 'user' | 'project' | 'local'; readonly id: string };
-  /** A change (as JSON) that would also turn on `rules`, waiting for the owner's answer. */
+  /** A change (as JSON) that would also turn on `rules`, waiting for the owner's answer. The next list drops it, so it is only ever about the list that is drawn. */
   readonly confirm?: { readonly request: string; readonly rules: readonly { readonly scope: string; readonly id: string }[] };
 };
 

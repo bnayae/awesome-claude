@@ -189,7 +189,8 @@ function parseNewRule(json: unknown): Extract<AutoRuleChange, { kind: 'add' }>['
   return { id, when, enabled, ...(note === undefined ? {} : { note }) };
 }
 
-function parseChange(json: unknown): AutoRuleChange | null {
+/** Shape and types only, as in `parseAutoChangeRequest`. */
+export function parseAutoRuleChange(json: unknown): AutoRuleChange | null {
   if (!isRecord(json)) return null;
   const { kind, scope } = json;
   if (!isKind(kind) || !isScope(scope) || !hasOnly(json, CHANGE_KEYS[kind])) return null;
@@ -235,7 +236,7 @@ export function parseAutoChangeRequest(json: unknown): AutoChangeRequest | null 
   if (!isRecord(json)) return null;
   const cwd = pathOf(json, 'cwd');
   const root = pathOf(json, 'root');
-  const changes = listOf(json['changes'], parseChange);
+  const changes = listOf(json['changes'], parseAutoRuleChange);
   if (cwd === null || root === null || changes === null || changes.length === 0 || changes.length > AUTO_CHANGES_MAX) return null;
   const accept = json['accept'] === undefined ? undefined : listOf(json['accept'], parseRef);
   if (accept === null) return null;

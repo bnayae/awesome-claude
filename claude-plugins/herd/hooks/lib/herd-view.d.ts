@@ -304,6 +304,7 @@ export type AutoChangeAnswer =
       readonly activates?: readonly RuleRef[]
       readonly paths?: readonly string[]
     }
+export declare function parseAutoRuleChange(json: unknown): AutoRuleChange | null
 export declare function parseAutoRulesView(json: unknown): AutoRulesView | null
 export declare function parseAutoChangeAnswer(json: unknown): AutoChangeAnswer | null
 /** Text that is safe to draw: each hidden character becomes U+FFFD. For paths, which no rule check covers. */

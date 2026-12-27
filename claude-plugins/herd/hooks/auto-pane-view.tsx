@@ -4,7 +4,7 @@
 import type { BoxProps, ButtonProps, ElementConstructor, InputProps, RenderElement, SelectProps, TextProps } from 'claude-code'
 
 import type { HerdAutoDraft, HerdAutoUi } from '../types'
-import { AUTO_SCOPES, drawableText, formatClock, PALETTE, type AutoFileView, type AutoLogView, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest } from './lib/herd-view.js'
+import { AUTO_SCOPES, drawableText, formatClock, PALETTE, type AutoFileView, type AutoLogView, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RuleRef } from './lib/herd-view.js'
 
 /** The elements the pane draws with, as `$.ui.resolve(e)` hands them out. */
 export interface AutoPaneElements {
@@ -28,6 +28,13 @@ export interface AutoPaneActions {
   readonly type: (text: Partial<Omit<HerdAutoDraft, 'from'>>) => Promise<void>
   readonly save: (view: AutoRulesView) => Promise<void>
   readonly cancel: () => Promise<void>
+  /** Opens the question; `confirmDelete` is its yes. */
+  readonly askDelete: (ref: RuleRef) => Promise<void>
+  readonly confirmDelete: (view: AutoRulesView, ref: RuleRef) => Promise<void>
+  /** Sends the waiting change again. `rules` are exactly the rules that the question drew. */
+  readonly confirmSave: (view: AutoRulesView, rules: readonly RuleRef[]) => Promise<void>
+  /** Closes a question and sends nothing. */
+  readonly dropQuestion: () => Promise<void>
 }
 
 const SCOPE_TITLE: Readonly<Record<AutoScope, string>> = {
@@ -36,12 +43,29 @@ const SCOPE_TITLE: Readonly<Record<AutoScope, string>> = {
   local: 'Local · only you, this project',
 }
 
+const SCOPE_NAME: Readonly<Record<AutoScope, string>> = { user: 'User', project: 'Project', local: 'Local' }
+
 const WARN = PALETTE.dark.review
 const INDENT = 2
 
 /** The service refuses a change of an untrusted or a bad file, so the pane offers none. */
 export function takesChanges({ state, trusted }: AutoFileView): boolean {
   return state !== 'bad' && trusted
+}
+
+export interface ActivatedRule {
+  readonly scope: AutoScope
+  readonly rule: AutoRuleView
+}
+
+/** The rules a change would also turn on, as `view` has them. Null when the owner could not see the text of each one, so there is nothing to agree to. */
+export function activatedRules(view: AutoRulesView, refs: readonly { readonly scope: string; readonly id: string }[]): readonly ActivatedRule[] | null {
+  const found = refs.flatMap(({ scope, id }): readonly ActivatedRule[] => {
+    const file = view.files.find((one) => one.scope === scope)
+    const rule = file?.rules.find((one) => one.id === id)
+    return file === undefined || rule === undefined || rule.when.trim() === '' ? [] : [{ scope: file.scope, rule }]
+  })
+  return found.length === 0 || found.length < refs.length ? null : found
 }
 
 /** The last part of a path: a mod has no `node:path`. */
@@ -70,9 +94,25 @@ function unreadableText(count: number): string {
     : `⚠ Herd cannot read ${String(count)} records in this file. They stay in the file.`
 }
 
-function ruleRow({ Box, Text, Button }: AutoPaneElements, view: AutoRulesView, file: AutoFileView, rule: AutoRuleView, act: AutoPaneActions): RenderElement {
+/** In place of the rule's buttons. */
+function deleteQuestion({ Box, Text, Button }: AutoPaneElements, view: AutoRulesView, { scope, id }: RuleRef, act: AutoPaneActions): RenderElement {
+  return (
+    <Box flexDirection="column">
+      <Text color={WARN}>{`Delete "${drawableText(id)}" from ${SCOPE_NAME[scope]}?`}</Text>
+      <Box flexDirection="row" gap={1} flexWrap="wrap">
+        <Button key="delete-yes" label="Delete" onPress={() => act.confirmDelete(view, { scope, id })} />
+        <Button key="delete-keep" label="Keep" onPress={act.dropQuestion} />
+      </Box>
+    </Box>
+  )
+}
+
+/** `deleting`: the rule a delete question is open for. Then no rule has its buttons, as no other act starts. */
+function ruleRow(el: AutoPaneElements, view: AutoRulesView, file: AutoFileView, rule: AutoRuleView, deleting: HerdAutoUi['deleting'], act: AutoPaneActions): RenderElement {
+  const { Box, Text, Button } = el
   const { scope } = file
   const on = rule.status === 'on'
+  const isAsked = deleting?.scope === scope && deleting.id === rule.id
   return (
     <Box key={`rule:${scope}:${rule.id}`} flexDirection="column" marginLeft={INDENT}>
       <Box flexDirection="row" gap={1} flexWrap="wrap">
@@ -83,10 +123,12 @@ function ruleRow({ Box, Text, Button }: AutoPaneElements, view: AutoRulesView, f
       <Box flexDirection="column" marginLeft={INDENT}>
         {rule.when === '' ? <Text dimColor>no text</Text> : <Text>{drawableText(rule.when)}</Text>}
         {rule.note !== undefined && rule.note !== '' ? <Text dimColor>{drawableText(rule.note)}</Text> : null}
-        {takesChanges(file) ? (
+        {takesChanges(file) && isAsked ? deleteQuestion(el, view, { scope, id: rule.id }, act) : null}
+        {takesChanges(file) && deleting === undefined ? (
           <Box flexDirection="row" gap={1} flexWrap="wrap">
             <Button key={`toggle:${scope}:${rule.id}`} label={rule.enabled ? 'Turn off' : 'Turn on'} onPress={() => act.toggle(view, scope, rule)} />
             <Button key={`edit:${scope}:${rule.id}`} label="Edit" onPress={() => act.edit(scope, rule)} />
+            <Button key={`delete:${scope}:${rule.id}`} label="Delete" onPress={() => act.askDelete({ scope, id: rule.id })} />
           </Box>
         ) : null}
       </Box>
@@ -108,7 +150,7 @@ function gitText({ path }: AutoFileView): string {
   return `⚠ git does not ignore this file, so a commit can share it: ${drawableText(path)}`
 }
 
-function fileSection(el: AutoPaneElements, view: AutoRulesView, file: AutoFileView, act: AutoPaneActions): RenderElement {
+function fileSection(el: AutoPaneElements, view: AutoRulesView, file: AutoFileView, deleting: HerdAutoUi['deleting'], act: AutoPaneActions): RenderElement {
   const { Box, Text } = el
   if (file.state === 'bad') {
     return (
@@ -128,12 +170,12 @@ function fileSection(el: AutoPaneElements, view: AutoRulesView, file: AutoFileVi
         {file.trusted ? null : <Text color={WARN}>⚠ not trusted</Text>}
       </Box>
       {file.rules.length === 0 ? <Box marginLeft={INDENT}><Text dimColor>No rules.</Text></Box> : null}
-      {file.rules.map((rule) => ruleRow(el, view, file, rule, act))}
+      {file.rules.map((rule) => ruleRow(el, view, file, rule, deleting, act))}
       {file.unreadable > 0 ? <Box marginLeft={INDENT}><Text color={WARN}>{unreadableText(file.unreadable)}</Text></Box> : null}
       {file.state === 'ok' && file.gitIgnored === false ? (
         <Box marginLeft={INDENT}><Text color={WARN}>{gitText(file)}</Text></Box>
       ) : null}
-      {trustButton(el, view.root, file, act)}
+      {deleting === undefined ? trustButton(el, view.root, file, act) : null}
     </Box>
   )
 }
@@ -246,6 +288,29 @@ function ruleForm(el: AutoPaneElements, view: AutoRulesView, draft: HerdAutoDraf
   )
 }
 
+/** In place of the list or the form. It names each rule with its text, and accepts exactly those. */
+function activatesQuestion({ Box, Text, Button }: AutoPaneElements, view: AutoRulesView, rules: readonly ActivatedRule[], act: AutoPaneActions): RenderElement {
+  const refs = rules.map(({ scope, rule }): RuleRef => ({ scope, id: rule.id }))
+  return (
+    <Box key="confirm" flexDirection="column" marginTop={1}>
+      <Text color={WARN}>{rules.length === 1 ? 'Not saved yet. This change also turns on another rule:' : `Not saved yet. This change also turns on ${String(rules.length)} other rules:`}</Text>
+      {rules.map(({ scope, rule }) => (
+        <Box key={`confirm:${scope}:${rule.id}`} flexDirection="column" marginLeft={INDENT}>
+          <Box flexDirection="row" gap={1} flexWrap="wrap">
+            <Text bold>{drawableText(rule.id)}</Text>
+            <Text dimColor>{SCOPE_TITLE[scope]}</Text>
+          </Box>
+          <Box marginLeft={INDENT}><Text>{drawableText(rule.when)}</Text></Box>
+        </Box>
+      ))}
+      <Box flexDirection="row" gap={1} marginTop={1} flexWrap="wrap">
+        <Button key="confirm-save" label="Save and turn on" onPress={() => act.confirmSave(view, refs)} />
+        <Button key="confirm-cancel" label="Cancel" onPress={act.dropQuestion} />
+      </Box>
+    </Box>
+  )
+}
+
 /** The line for a pane that waits: for its first list, or for a call that runs. */
 function statusLine(isFirst: boolean, busy: boolean): string | null {
   if (isFirst) return busy ? 'Loading the rules…' : 'Press Refresh to load the rules.'
@@ -255,13 +320,15 @@ function statusLine(isFirst: boolean, busy: boolean): string | null {
 /** `view` is null before the first list. */
 export function autoPane(el: AutoPaneElements, view: AutoRulesView | null, ui: HerdAutoUi, act: AutoPaneActions, now: number): RenderElement {
   const { Box, Text, Button } = el
-  const { problem, busy, draft } = ui
+  const { problem, busy, draft, deleting, confirm } = ui
   const status = statusLine(view === null && problem === undefined, busy)
-  const form = view === null || draft === undefined ? null : ruleForm(el, view, draft, problem, act)
+  const activated = view === null || confirm === undefined ? null : activatedRules(view, confirm.rules)
+  const question = view === null || activated === null ? null : activatesQuestion(el, view, activated, act)
+  const form = view === null || question !== null || draft === undefined ? null : ruleForm(el, view, draft, problem, act)
   // With no working service the last list can be out of date, so only the problem is drawn.
-  const shown = form === null && (problem === undefined || problem.kind === 'refused') ? view : null
-  // The form names the project too: its project and local files are there.
-  const named = form === null ? shown : view
+  const shown = form === null && question === null && (problem === undefined || problem.kind === 'refused') ? view : null
+  // The form and the question name the project too: its project and local files are there.
+  const named = form === null && question === null ? shown : view
   return (
     <Box flexDirection="column">
       <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
@@ -269,15 +336,16 @@ export function autoPane(el: AutoPaneElements, view: AutoRulesView | null, ui: H
         {named === null ? null : <Text>{folderName(named.root)}</Text>}
         <Box flexGrow={1} />
         <Button key="refresh" label="Refresh" onPress={act.refresh} />
-        {shown?.files.some(takesChanges) === true ? <Button key="add" label="+ Add rule" onPress={() => act.add(shown)} /> : null}
+        {deleting === undefined && shown?.files.some(takesChanges) === true ? <Button key="add" label="+ Add rule" onPress={() => act.add(shown)} /> : null}
       </Box>
       {problem === undefined || form !== null ? null : problemLines(el, problem, act)}
       {status === null ? null : <Text dimColor>{status}</Text>}
       {form}
+      {question}
       {shown !== null && !shown.engineOn ? (
         <Text color={WARN}>⚠ Automation is off, so no rule applies: HERD_AUTO=off or HERD_SUMMARY=off is set for the Herd service.</Text>
       ) : null}
-      {shown === null ? null : shown.files.map((file) => fileSection(el, shown, file, act))}
+      {shown === null ? null : shown.files.map((file) => fileSection(el, shown, file, deleting, act))}
       {shown === null ? null : recentRows(el, shown.recent, now)}
     </Box>
   )

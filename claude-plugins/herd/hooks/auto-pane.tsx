@@ -7,8 +7,8 @@ import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { HerdAutoDraft, HerdAutoUi } from '../types'
 import { changeRules, listRules, stopService, trustRules, type AutoCall } from './auto-client'
-import { autoPane, takesChanges } from './auto-pane-view'
-import { parseAutoRulesView, type AutoChangeAnswer, type AutoChangeCode, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RulePatch, type RuleRef } from './lib/herd-view.js'
+import { activatedRules, autoPane, takesChanges } from './auto-pane-view'
+import { AUTO_SCOPES, parseAutoRuleChange, parseAutoRulesView, type AutoChangeAnswer, type AutoChangeCode, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RulePatch, type RuleRef } from './lib/herd-view.js'
 import { paneEnabled } from './pane'
 
 const IDLE: HerdAutoUi = { busy: false }
@@ -35,13 +35,22 @@ function storedView(text: string): AutoRulesView | null {
 
 const begun = (ui: HerdAutoUi): HerdAutoUi & { readonly call: number } => ({ ...ui, busy: true, call: (ui.call ?? 0) + 1 })
 
-/** Takes the pane for one call and gives the call's id. Null while another call runs: the check and the set are one update, so two presses cannot both pass. */
-async function claim($: EngineInterface): Promise<number | null> {
+const isAsking = ({ deleting, confirm }: HerdAutoUi): boolean => deleting !== undefined || confirm !== undefined
+
+/** The state a call starts from, or null when it may not start. */
+type Start = (ui: HerdAutoUi) => HerdAutoUi | null
+
+/** For an act on a rule: an open question is answered first. */
+const unlessAsking: Start = (ui) => (isAsking(ui) ? null : ui)
+
+/** Takes the pane for one call and gives the call's id. Null while another call runs, or when `start` says no: the checks and the set are one update, so two presses cannot both pass. */
+async function claim($: EngineInterface, start: Start = (ui) => ui): Promise<number | null> {
   let call: number | null = null
   await update($, autoUiAtom, (ui) => {
     call = null
-    if (ui.busy) return ui
-    const next = begun(ui)
+    const from = ui.busy ? null : start(ui)
+    if (from === null) return ui
+    const next = begun(from)
     call = next.call
     return next
   })
@@ -64,6 +73,12 @@ interface Outcome {
   readonly view?: AutoRulesView
   /** The change is in the file, so the form that asked for it is done. */
   readonly isSaved?: boolean
+  /** The question to ask about `view`. */
+  readonly confirm?: HerdAutoUi['confirm']
+}
+
+function withoutQuestion({ deleting: _deleting, confirm: _confirm, ...rest }: HerdAutoUi): HerdAutoUi {
+  return rest
 }
 
 /** The form is gone, and a refusal that was about it. */
@@ -71,14 +86,14 @@ function closed({ draft: _draft, problem, ...rest }: HerdAutoUi): HerdAutoUi {
   return problem === undefined || problem.kind === 'refused' ? rest : { ...rest, problem }
 }
 
-/** Ends a call: not busy, with its list and its problem, or with none. A draft or a question stays, but for a saved draft. Does nothing when a newer call has started: that one ends by itself. */
-async function settle($: EngineInterface, call: number, { problem, view, isSaved = false }: Outcome): Promise<void> {
+/** Ends a call: not busy, with its list and its problem, or with none. A draft stays, but for a saved one. An open question goes: it was about the list before this one. Does nothing when a newer call has started: that one ends by itself. */
+async function settle($: EngineInterface, call: number, { problem, view, isSaved = false, confirm }: Outcome): Promise<void> {
   if ((await read($, autoUiAtom)).call !== call) return
   if (view !== undefined) await update($, autoViewAtom, () => JSON.stringify(view))
   await update($, autoUiAtom, (ui): HerdAutoUi => {
     if (ui.call !== call) return ui
-    const { problem: _last, ...rest } = isSaved ? closed(ui) : ui
-    return { ...rest, busy: false, ...(problem === undefined ? {} : { problem }) }
+    const { problem: _last, ...rest } = withoutQuestion(isSaved ? closed(ui) : ui)
+    return { ...rest, busy: false, ...(problem === undefined ? {} : { problem }), ...(confirm === undefined ? {} : { confirm }) }
   })
 }
 
@@ -91,6 +106,18 @@ async function showList($: EngineInterface, call: number, got: AutoCall<AutoRule
 const SAVE_HINTS: Partial<Record<AutoChangeCode, string>> = {
   stale: ' The pane now has the new content: check it, then try again.',
   'incomplete-rule': ' To turn a rule on, type its text in When. If Herd still refuses it, fix the entry in the file by hand.',
+  // Only when no question can be asked (`questionOf`).
+  activates: ' Herd cannot show the text of those rules, or a file changed meanwhile, so it does not offer to turn them on. Check the list, then try again.',
+}
+
+type Refused = Extract<AutoChangeAnswer, { ok: false }>
+
+/** What the files hold after a write that failed. `paths` can be empty, and then only the trust record is wrong. */
+function filesText({ code, paths }: Refused): string {
+  if (code === 'trust-not-saved') return ' Nothing was changed.'
+  if (code !== 'partial-write' || paths === undefined) return ''
+  if (paths.length === 0) return ' The rule files are as before, but the trust record could not be put back.'
+  return ` These files hold the new content: ${paths.join(', ')}`
 }
 
 /** Every answer carries a fresh list, also a refusal. `hints`: what to add to a refusal, by its code. */
@@ -98,7 +125,7 @@ async function showAnswer($: EngineInterface, call: number, got: AutoCall<AutoCh
   if (got.kind !== 'ok') return showList($, call, got)
   const answer = got.value
   if (answer.ok) return settle($, call, { view: answer.view, isSaved: true })
-  const text = `Herd refused this: ${answer.message}.${hints[answer.code] ?? ''}`
+  const text = `Herd refused this: ${answer.message}.${filesText(answer)}${hints[answer.code] ?? ''}`
   await settle($, call, { view: answer.view, problem: { kind: 'refused', text } })
 }
 
@@ -108,25 +135,86 @@ async function refresh($: EngineInterface): Promise<void> {
 }
 
 async function trust($: EngineInterface, request: Omit<AutoTrustRequest, 'cwd'>): Promise<void> {
-  const call = await claim($)
+  const call = await claim($, unlessAsking)
   if (call !== null) await showAnswer($, call, await trustRules($, request))
 }
 
-/** The hash of each file the change touches, as the list that was drawn has it. */
-function expectedOf(view: AutoRulesView, change: AutoRuleChange): Partial<Record<AutoScope, string | null>> {
+/** The hash of each file the change touches, and of each file of an accepted rule, as the list that was drawn has it. */
+function expectedOf(view: AutoRulesView, change: AutoRuleChange, accept: readonly RuleRef[] = []): Partial<Record<AutoScope, string | null>> {
   const expected: Partial<Record<AutoScope, string | null>> = {}
   for (const { scope, hash } of view.files) {
-    if (scope === change.scope || (change.kind === 'move' && scope === change.to)) expected[scope] = hash
+    if (scope === change.scope || (change.kind === 'move' && scope === change.to) || accept.some((ref) => ref.scope === scope)) expected[scope] = hash
   }
   return expected
 }
 
+/**
+ * The question to ask when the change would also turn on other rules, or null when it cannot be asked: the pane cannot
+ * show the text of each rule, or what the change itself touches is no longer what the owner saw in `shown`.
+ */
+function questionOf(answer: AutoChangeAnswer, shown: AutoRulesView, change: AutoRuleChange): HerdAutoUi['confirm'] | null {
+  if (answer.ok || answer.code !== 'activates') return null
+  const { view, activates: rules = [] } = answer
+  const before = expectedOf(shown, change)
+  const now = expectedOf(view, change)
+  const isSame = view.root === shown.root && AUTO_SCOPES.every((scope) => before[scope] === now[scope])
+  return isSame && activatedRules(view, rules) !== null ? { request: JSON.stringify(change), rules } : null
+}
+
 /** Sends one change, checked against the list the owner was looking at (`view`). `accept`: the other rules the owner agreed to turn on. */
-async function save($: EngineInterface, view: AutoRulesView, change: AutoRuleChange, accept?: readonly RuleRef[]): Promise<void> {
-  const call = await claim($)
-  if (call === null) return
-  const got = await changeRules($, { root: view.root, expected: expectedOf(view, change), changes: [change], ...(accept === undefined ? {} : { accept }) })
+async function send($: EngineInterface, call: number, view: AutoRulesView, change: AutoRuleChange, accept?: readonly RuleRef[]): Promise<void> {
+  const got = await changeRules($, { root: view.root, expected: expectedOf(view, change, accept), changes: [change], ...(accept === undefined ? {} : { accept }) })
+  if (got.kind === 'ok') {
+    const confirm = questionOf(got.value, view, change)
+    if (confirm !== null) return settle($, call, { view: got.value.view, confirm })
+  }
   await showAnswer($, call, got, SAVE_HINTS)
+}
+
+async function save($: EngineInterface, view: AutoRulesView, change: AutoRuleChange): Promise<void> {
+  const call = await claim($, unlessAsking)
+  if (call !== null) await send($, call, view, change)
+}
+
+/** Not on a list that was drawn before the last call: the rule can be gone, and then no place is left to draw the question. */
+async function askDelete($: EngineInterface, drawn: HerdAutoUi, { scope, id }: RuleRef): Promise<void> {
+  await update($, autoUiAtom, (ui): HerdAutoUi => {
+    const isCurrent = !drawn.busy && !ui.busy && ui.call === drawn.call
+    return isCurrent && !isAsking(ui) && ui.draft === undefined ? { ...closed(ui), deleting: { scope, id } } : ui
+  })
+}
+
+/** `Keep` and `Cancel`: back to the list, or to the form with its draft. */
+async function dropQuestion($: EngineInterface): Promise<void> {
+  await update($, autoUiAtom, withoutQuestion)
+}
+
+/** The start of the call takes the question away, so a second press finds none. */
+async function confirmDelete($: EngineInterface, view: AutoRulesView, { scope, id }: RuleRef): Promise<void> {
+  const call = await claim($, (ui) => (ui.deleting?.scope === scope && ui.deleting.id === id ? withoutQuestion(ui) : null))
+  if (call !== null) await send($, call, view, { kind: 'delete', scope, id })
+}
+
+/** The change as it waited in the state, or null when it cannot be read back. */
+function storedChange(text: string): AutoRuleChange | null {
+  try {
+    return parseAutoRuleChange(JSON.parse(text))
+  } catch {
+    return null
+  }
+}
+
+const UNREADABLE: Problem = { kind: 'refused', text: 'Herd could not read this change back, so nothing was sent. Make the change again.' }
+
+/** Sends the change again. `view` and `rules` are those the question was drawn with, so no other text and no other rule is accepted. */
+async function confirmSave($: EngineInterface, drawn: HerdAutoUi, view: AutoRulesView, rules: readonly RuleRef[]): Promise<void> {
+  const { confirm } = drawn
+  if (confirm === undefined) return
+  // The same call number: the open question is the drawn one.
+  const call = await claim($, (ui) => (ui.confirm !== undefined && ui.call === drawn.call ? withoutQuestion(ui) : null))
+  if (call === null) return
+  const change = storedChange(confirm.request)
+  await (change === null ? settle($, call, { problem: UNREADABLE }) : send($, call, view, change, rules))
 }
 
 /** What the owner changed in the form, against the values it opened with. Text goes as typed. */
@@ -149,9 +237,9 @@ function changeOf(draft: HerdAutoDraft): AutoRuleChange | null {
   return isPatched ? { kind: 'edit', scope, id: from.id, set } : null
 }
 
-/** Not while a call runs: a save that ends well closes the form, and that must be its own form. */
+/** Not while a call runs: a save that ends well closes the form, and that must be its own form. Not over an open question. */
 async function openForm($: EngineInterface, draft: HerdAutoDraft): Promise<void> {
-  await update($, autoUiAtom, (ui): HerdAutoUi => (ui.busy ? ui : { ...closed(ui), draft }))
+  await update($, autoUiAtom, (ui): HerdAutoUi => (ui.busy || isAsking(ui) ? ui : { ...closed(ui), draft }))
 }
 
 async function closeForm($: EngineInterface): Promise<void> {
@@ -160,7 +248,7 @@ async function closeForm($: EngineInterface): Promise<void> {
 
 /** Save with nothing to save. While a call runs the form stays: a refusal that is still to come belongs to it. */
 async function closeUnchanged($: EngineInterface): Promise<void> {
-  await update($, autoUiAtom, (ui) => (ui.busy ? ui : closed(ui)))
+  await update($, autoUiAtom, (ui) => (ui.busy || isAsking(ui) ? ui : closed(ui)))
 }
 
 async function openNew($: EngineInterface, view: AutoRulesView): Promise<void> {
@@ -230,6 +318,10 @@ export function registerAutoPane(on: On, options: PluginOptions): void {
       type: (text) => type($, text),
       save: (shown) => saveForm($, shown),
       cancel: () => closeForm($),
+      askDelete: (ref) => askDelete($, ui, ref),
+      confirmDelete: (shown, ref) => confirmDelete($, shown, ref),
+      confirmSave: (shown, rules) => confirmSave($, ui, shown, rules),
+      dropQuestion: () => dropQuestion($),
     }, Date.now())
   })
 }

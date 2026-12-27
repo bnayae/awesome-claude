@@ -6,6 +6,7 @@ import {
   parseAutoChangeAnswer,
   parseAutoChangeRequest,
   parseAutoListRequest,
+  parseAutoRuleChange,
   parseAutoRulesView,
   parseAutoTrustRequest,
 } from './auto-rules-api.js';
@@ -112,6 +113,16 @@ describe('parseAutoChangeRequest', () => {
     ['an accept with no id', { ...request([add]), accept: [{ scope: 'user' }] }],
   ])('refuses %s', (_name, json) => {
     expect(parseAutoChangeRequest(json)).toBeNull();
+  });
+});
+
+describe('parseAutoRuleChange', () => {
+  it.each([add, edit, remove, move, bareMove])('reads back $kind', (change) => {
+    expect(parseAutoRuleChange(JSON.parse(JSON.stringify(change)))).toStrictEqual(change);
+  });
+
+  it.each([null, 'x', { ...remove, kind: 'drop' }, { ...remove, x: 1 }])('refuses %j', (json) => {
+    expect(parseAutoRuleChange(json)).toBeNull();
   });
 });
 

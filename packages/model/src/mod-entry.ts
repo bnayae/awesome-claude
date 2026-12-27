@@ -40,6 +40,7 @@ export {
   PALETTE,
   parseAgent,
   parseAutoChangeAnswer,
+  parseAutoRuleChange,
   parseAutoRulesView,
   parseSnapshotAgent,
   parseTaskList,
