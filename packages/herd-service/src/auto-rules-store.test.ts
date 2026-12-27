@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { GitRun } from '@herd/git';
@@ -182,4 +182,32 @@ test('the user file never needs trust', () => {
   const scan = reader(gitAt(root))(root);
   expect(scan.rules.map((r) => r.id)).toEqual(['u']);
   expect(scan.untrusted).toEqual([]);
+});
+
+test('a rule keeps the place where its id first appears, in the scope that wins', () => {
+  const file = path.join(root, '.claude/herd-auto.json');
+  const text = body(rule('b'), rule('a'));
+  write(userFile, body(rule('a'), rule('b')));
+  write(file, text);
+  trust.trust(file, hashOf(text));
+  expect(reader(noGit)(root).rules.map((r) => `${r.id}:${r.scope}`)).toEqual(['a:project', 'b:project']);
+});
+
+test('an untrusted rule does not change the order of the others', () => {
+  const file = path.join(root, '.claude/herd-auto.local.json');
+  const text = body(rule('y'), rule('x'));
+  write(path.join(root, '.claude/herd-auto.json'), body(rule('x')));
+  write(file, text);
+  trust.trust(file, hashOf(text));
+  expect(reader(noGit)(root).rules.map((r) => `${r.id}:${r.scope}`)).toEqual(['y:local', 'x:local']);
+});
+
+test('a file replaced by one of the same size and time is read again', () => {
+  write(userFile, body(rule('a')), 1000);
+  const read = reader(noGit);
+  expect(read(root).rules.map((r) => r.id)).toEqual(['a']);
+  const next = `${userFile}.next`;
+  write(next, body(rule('b')), 1000);
+  renameSync(next, userFile);
+  expect(read(root).rules.map((r) => r.id)).toEqual(['b']);
 });

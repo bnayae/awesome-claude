@@ -14,6 +14,18 @@ export interface TrustStore {
   isTrusted(path: string, hash: string): boolean;
   /** Saves only when the file's current hash equals `hash`. Returns whether it saved. */
   trust(path: string, hash: string): boolean;
+  /**
+   * Trusts bytes that are about to be written, in one save. Only the change route calls it, and only for a file that was
+   * trusted or missing. Returns a function that puts the old record back, or null when the save failed. That function
+   * throws when it cannot save.
+   */
+  trustAhead(files: readonly { readonly path: string; readonly hash: string }[]): (() => void) | null;
+}
+
+interface TrustEntry {
+  readonly path: string;
+  /** undefined: no trust for this path. */
+  readonly hash: string | undefined;
 }
 
 /** SHA-256 hex of the file bytes. */
@@ -34,6 +46,21 @@ function loadFiles(home: string, log: (line: string) => void): { files: Record<s
 }
 
 export function createTrustStore(home: string, log: (line: string) => void): TrustStore {
+  /** Puts all entries in the record, in one save. Returns what they replaced, or null when the save failed. */
+  function save(entries: readonly TrustEntry[]): readonly TrustEntry[] | null {
+    const { files, writable } = loadFiles(home, log);
+    if (!writable) return null;
+    // An undefined hash is not written, so its path is gone from the file.
+    const changed = Object.fromEntries(entries.map(({ path, hash }) => [path, hash]));
+    try {
+      saveVersioned(home, SPEC, { files: { ...files, ...changed } });
+    } catch {
+      log('auto-trust.json could not be saved');
+      return null;
+    }
+    return entries.map(({ path }) => ({ path, hash: files[path] }));
+  }
+
   return {
     isTrusted: (path, hash) => loadFiles(home, log).files[path] === hash,
     trust: (path, hash) => {
@@ -43,16 +70,16 @@ export function createTrustStore(home: string, log: (line: string) => void): Tru
       } catch {
         return false;
       }
-      if (current !== hash) return false;
-      const { files, writable } = loadFiles(home, log);
-      if (!writable) return false;
-      try {
-        saveVersioned(home, SPEC, { files: { ...files, [path]: hash } });
-      } catch {
-        log('auto-trust.json could not be saved');
-        return false;
-      }
-      return true;
+      return current === hash && save([{ path, hash }]) !== null;
+    },
+    trustAhead: (files) => {
+      // A change of the user file alone needs no trust, so it must not fail on the record.
+      if (files.length === 0) return () => undefined;
+      const replaced = save(files);
+      if (replaced === null) return null;
+      return () => {
+        if (save(replaced) === null) throw new Error('the old trust could not be put back in auto-trust.json');
+      };
     },
   };
 }

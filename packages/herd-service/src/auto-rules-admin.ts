@@ -1,26 +1,31 @@
 /** What the pane reads and does with the rule files. Reads the bytes on disk each time, never the judge's cache. */
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, renameSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { resolvePlace, type GitRun } from '@herd/git';
 import {
+  applyRuleChanges,
   AUTO_SCOPES,
   isComplete,
-  isRecord,
-  parseAutoRuleFile,
+  newlyActive,
   ruleStatuses,
+  touchedScopes,
   unreadableCount,
   type AutoChangeAnswer,
-  type AutoChangeCode,
+  type AutoChangeRequest,
   type AutoFileView,
   type AutoRule,
   type AutoRulesView,
   type AutoScope,
   type AutoTrustRequest,
+  type EditCode,
   type JsonRecord,
+  type RuleRef,
+  type ScopedRuleFile,
 } from '@herd/model';
 import { readAutoLog } from './auto-log.js';
-import { rulePaths } from './auto-rules-store.js';
-import { hashFile, type TrustStore } from './auto-trust-store.js';
+import { parseRuleBytes, rulePaths } from './auto-rules-store.js';
+import type { TrustStore } from './auto-trust-store.js';
+import { safeTarget, writeRuleFiles, type PlannedWrite, type WriteResult } from './rule-file-writer.js';
 
 const RECENT_MAX = 10;
 
@@ -29,13 +34,53 @@ export interface RuleAdmin {
   list(cwd: string): AutoRulesView | null;
   /** null when `cwd` is not an existing folder. */
   trust(request: AutoTrustRequest): AutoChangeAnswer | null;
+  /** Makes all changes, or none. null when `cwd` is not an existing folder. */
+  change(request: AutoChangeRequest): AutoChangeAnswer | null;
 }
+
+/** An answer that says no, before the fresh view is added. */
+type Refusal = Omit<Extract<AutoChangeAnswer, { ok: false }>, 'ok' | 'view'>;
+
+/** Paths and codes only: no message may hold the text of a rule. */
+const EDIT_MESSAGES: Readonly<Record<EditCode, string>> = {
+  'duplicate-id': 'the file already has a rule with this id',
+  'not-found': 'the file has no rule with this id',
+  'bad-id': 'the id is not valid',
+  'bad-when': 'the text is too long or has hidden characters',
+  'bad-note': 'the note is too long or has hidden characters',
+  'incomplete-rule': 'the rule is not complete, so it cannot be saved like this',
+  'unreadable-twin': 'the file has a record with this id that Herd cannot read; fix the file by hand',
+};
+
+const WRITE_MESSAGES: Readonly<Record<Extract<WriteResult, { ok: false }>['code'], string>> = {
+  'trust-not-saved': 'the trust of the new files could not be saved, so no rule file was changed',
+  'write-failed': 'the rule files could not be written, so nothing was changed',
+  'partial-write': 'the write failed and not everything could be put back; check the rule files and their trust',
+};
+
+const staleRefusal = (file: string): Refusal => ({ code: 'stale', message: `what is at ${file} now is not what was shown` });
+const badRefusal = (file: string): Refusal => ({ code: 'bad-file', message: `${file} is not a rule file Herd can read` });
+const refKey = ({ scope, id }: RuleRef): string => `${scope}:${id.toLowerCase()}`;
 
 /** One rule file as it is on disk now. `hash` is null when the bytes could not be read. */
 type RuleFileState =
   | { readonly state: 'missing'; readonly hash: null }
   | { readonly state: 'bad'; readonly hash: string | null }
-  | { readonly state: 'ok'; readonly hash: string; readonly json: JsonRecord; readonly rules: readonly AutoRule[] };
+  | { readonly state: 'ok'; readonly hash: string; readonly bytes: Buffer; readonly json: JsonRecord; readonly rules: readonly AutoRule[] };
+
+interface ScopeRead {
+  readonly scope: AutoScope;
+  readonly file: string;
+  readonly current: RuleFileState;
+  readonly trusted: boolean;
+}
+
+const jsonOf = ({ current }: ScopeRead): JsonRecord | null => (current.state === 'ok' ? current.json : null);
+const ruleFileOf = ({ scope, trusted, current }: ScopeRead): ScopedRuleFile => ({
+  scope,
+  trusted,
+  rules: current.state === 'ok' ? current.rules : [],
+});
 
 function isFolder(cwd: string): boolean {
   try {
@@ -56,7 +101,12 @@ export function createRuleAdmin(options: {
   readonly gitRun: GitRun;
   readonly trust: TrustStore;
   readonly log: (line: string) => void;
+  readonly now?: () => number;
+  readonly rename?: (from: string, to: string) => void;
 }): RuleAdmin {
+  const now = options.now ?? Date.now;
+  const rename = options.rename ?? renameSync;
+
   function readBytes(file: string): Buffer | 'missing' | 'unreadable' {
     try {
       // Only a regular file is read: a FIFO would block the service.
@@ -74,15 +124,9 @@ export function createRuleAdmin(options: {
     const bytes = readBytes(file);
     if (bytes === 'missing') return { state: 'missing', hash: null };
     if (bytes === 'unreadable') return { state: 'bad', hash: null };
-    const hash = hashFile(bytes);
-    let json: unknown;
-    try {
-      json = JSON.parse(bytes.toString('utf8'));
-    } catch {
-      return { state: 'bad', hash };
-    }
-    const parsed = parseAutoRuleFile(json);
-    return parsed instanceof Error || !isRecord(json) ? { state: 'bad', hash } : { state: 'ok', hash, json, rules: parsed.rules };
+    const parsed = parseRuleBytes(bytes);
+    if (!parsed.ok) return { state: 'bad', hash: parsed.hash };
+    return { state: 'ok', hash: parsed.hash, bytes, json: parsed.json, rules: parsed.rules };
   }
 
   function isTrusted(scope: AutoScope, file: string, { state, hash }: RuleFileState): boolean {
@@ -96,19 +140,23 @@ export function createRuleAdmin(options: {
     return options.gitRun(['check-ignore', '-q', '--', file], root) !== null;
   }
 
+  function readScopes(root: string): Readonly<Record<AutoScope, ScopeRead>> {
+    const paths = rulePaths(options.userFile, root);
+    const read = (scope: AutoScope): ScopeRead => {
+      const file = paths[scope];
+      const current = readState(file);
+      return { scope, file, current, trusted: isTrusted(scope, file, current) };
+    };
+    return { user: read('user'), project: read('project'), local: read('local') };
+  }
+
   const rootOf = (cwd: string): string => resolvePlace(cwd, options.gitRun).place.path;
 
   function view(cwd: string): AutoRulesView {
     const root = rootOf(cwd);
-    const paths = rulePaths(options.userFile, root);
-    const read = AUTO_SCOPES.map((scope) => {
-      const file = paths[scope];
-      const current = readState(file);
-      return { scope, file, current, trusted: isTrusted(scope, file, current) };
-    });
-    const statuses = ruleStatuses(
-      read.map(({ scope, current, trusted }) => ({ scope, trusted, rules: current.state === 'ok' ? current.rules : [] })),
-    );
+    const scopes = readScopes(root);
+    const read = AUTO_SCOPES.map((scope) => scopes[scope]);
+    const statuses = ruleStatuses(read.map(ruleFileOf));
     const files = read.map(({ scope, file, current, trusted }): AutoFileView => {
       const ignored = scope === 'local' ? gitIgnored(cwd, root, file) : undefined;
       return {
@@ -137,22 +185,73 @@ export function createRuleAdmin(options: {
   }
 
   /** null when the file is now trusted. */
-  function trustFile(file: string, hash: string): { code: AutoChangeCode; message: string } | null {
-    const stale = { code: 'stale', message: `${file} changed or is gone` } as const;
+  function trustFile(file: string, hash: string): Refusal | null {
     const current = readState(file);
-    if (current.hash !== hash) return stale;
-    if (current.state === 'bad') return { code: 'bad-file', message: `${file} is not a rule file Herd can read` };
+    if (current.hash !== hash) return staleRefusal(file);
+    if (current.state === 'bad') return badRefusal(file);
     if (options.trust.trust(file, hash)) return null;
     // The store only says no. An unchanged file means that the record was not saved.
-    return readState(file).hash === hash ? { code: 'trust-not-saved', message: `the trust of ${file} could not be saved` } : stale;
+    return readState(file).hash === hash ? { code: 'trust-not-saved', message: `the trust of ${file} could not be saved` } : staleRefusal(file);
   }
+
+  /** null when all changes are written. No wait between the first read and the last rename (spec, section 3). */
+  function changeFiles(root: string, { expected, changes, accept = [] }: AutoChangeRequest): Refusal | null {
+    const reads = readScopes(root);
+    const touched = touchedScopes(changes).map((scope) => reads[scope]);
+
+    const stale = touched.find(({ scope, current }) => current.hash !== expected[scope]);
+    if (stale !== undefined) return staleRefusal(stale.file);
+    const untrusted = touched.find(({ trusted }) => !trusted);
+    if (untrusted !== undefined) return { code: 'untrusted', message: `${untrusted.file} is not trusted` };
+    const bad = touched.find(({ current }) => current.state === 'bad');
+    if (bad !== undefined) return badRefusal(bad.file);
+    const targets: (ScopeRead & { readonly target: string })[] = [];
+    for (const read of touched) {
+      const target = safeTarget(read.scope, read.file, root);
+      if (target === null) return { code: 'unsafe-path', message: `Herd does not write ${read.file}: a link may lead it to another place` };
+      targets.push({ ...read, target });
+    }
+
+    const raw = { user: jsonOf(reads.user), project: jsonOf(reads.project), local: jsonOf(reads.local) };
+    const edited = applyRuleChanges(raw, changes, new Date(now()).toISOString());
+    if (!edited.ok) return { code: edited.code, message: EDIT_MESSAGES[edited.code], change: edited.change };
+
+    const before = AUTO_SCOPES.map((scope) => ruleFileOf(reads[scope]));
+    const after = new Map(before.map((file) => [file.scope, file]));
+    const writes: PlannedWrite[] = [];
+    const toTrust: { path: string; hash: string }[] = [];
+    for (const { scope, file, target, current } of targets) {
+      const bytes = Buffer.from(`${JSON.stringify(edited.files[scope], null, 2)}\n`);
+      // Read back what the judge will read, not what was meant.
+      const parsed = parseRuleBytes(bytes);
+      if (!parsed.ok) return badRefusal(file);
+      after.set(scope, { scope, trusted: true, rules: parsed.rules });
+      writes.push({ scope, target, bytes, before: current.state === 'ok' ? current.bytes : null });
+      // By the path the reader uses, never by the target of a link.
+      if (scope !== 'user') toTrust.push({ path: file, hash: parsed.hash });
+    }
+
+    const activates = newlyActive(ruleStatuses(before), ruleStatuses([...after.values()]), changes);
+    const accepted = new Set(accept.map(refKey));
+    if (activates.some((ref) => !accepted.has(refKey(ref)))) {
+      return { code: 'activates', message: 'this would also turn on rules that no change names', activates };
+    }
+
+    const written = writeRuleFiles(writes, () => options.trust.trustAhead(toTrust), rename);
+    if (written.ok) return null;
+    options.log(`automation rule change: ${written.code} for ${writes.map(({ target }) => target).join(', ')}`);
+    return { ...written, message: WRITE_MESSAGES[written.code] };
+  }
+
+  const answer = (cwd: string, refused: Refusal | null): AutoChangeAnswer =>
+    refused === null ? { ok: true, view: view(cwd) } : { ...refused, ok: false, view: view(cwd) };
 
   return {
     list: (cwd) => (isFolder(cwd) ? view(cwd) : null),
     trust: ({ cwd, scope, hash }) => {
       if (!isFolder(cwd)) return null;
-      const refused = trustFile(rulePaths(options.userFile, rootOf(cwd))[scope], hash);
-      return refused === null ? { ok: true, view: view(cwd) } : { ok: false, ...refused, view: view(cwd) };
+      return answer(cwd, trustFile(rulePaths(options.userFile, rootOf(cwd))[scope], hash));
     },
+    change: (request) => (isFolder(request.cwd) ? answer(request.cwd, changeFiles(rootOf(request.cwd), request)) : null),
   };
 }

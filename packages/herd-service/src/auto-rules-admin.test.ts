@@ -1,11 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { GitRun } from '@herd/git';
-import type { AutoFileView, AutoRulesView, AutoScope } from '@herd/model';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { touchedScopes, type AutoChangeAnswer, type AutoChangeRequest, type AutoFileView, type AutoRuleChange, type AutoRulesView, type AutoScope } from '@herd/model';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { appendAutoLog } from './auto-log.js';
 import { createRuleAdmin, type RuleAdmin } from './auto-rules-admin.js';
+import { createRuleReader } from './auto-rules-store.js';
 import { createTrustStore, hashFile, type TrustStore } from './auto-trust-store.js';
 
 let dir: string;
@@ -16,6 +17,9 @@ let projectFile: string;
 let localFile: string;
 let lines: string[];
 let trust: TrustStore;
+
+const NOW = Date.UTC(2026, 11, 27);
+const NOW_ISO = '2026-12-27T00:00:00.000Z';
 
 const rule = (id: string, when = `when ${id}`, enabled = true): object => ({ id, when, action: 'approve', enabled });
 const body = (...rules: object[]): string => JSON.stringify({ version: 1, rules });
@@ -34,8 +38,8 @@ const write = (file: string, text: string): void => {
   writeFileSync(file, text);
 };
 const hashOf = (text: string): string => hashFile(Buffer.from(text));
-const admin = (options: { gitRun?: GitRun; trust?: TrustStore; engineOn?: boolean } = {}): RuleAdmin =>
-  createRuleAdmin({ userFile, home, engineOn: true, gitRun: noGit, trust, log: (line) => lines.push(line), ...options });
+const admin = (options: { gitRun?: GitRun; trust?: TrustStore; engineOn?: boolean; rename?: (from: string, to: string) => void } = {}): RuleAdmin =>
+  createRuleAdmin({ userFile, home, engineOn: true, gitRun: noGit, trust, now: () => NOW, log: (line) => lines.push(line), ...options });
 const viewOf = (cwd: string, gitRun: GitRun = noGit): AutoRulesView => {
   const view = admin({ gitRun }).list(cwd);
   if (view === null) throw new Error('no view');
@@ -151,7 +155,7 @@ test('trust of a bad file is bad-file and saves nothing', () => {
 test('a record that cannot be saved is trust-not-saved', () => {
   const text = body(rule('a'));
   write(projectFile, text);
-  const failing: TrustStore = { isTrusted: () => false, trust: () => false };
+  const failing: TrustStore = { isTrusted: () => false, trust: () => false, trustAhead: () => null };
   const answer = admin({ trust: failing }).trust({ cwd: root, scope: 'project', hash: hashOf(text) });
   expect(answer).toMatchObject({ ok: false, code: 'trust-not-saved' });
 });
@@ -165,6 +169,7 @@ test('a file that changes before the save is stale', () => {
       write(projectFile, body(rule('b')));
       return trust.trust(file, hash);
     },
+    trustAhead: (files) => trust.trustAhead(files),
   };
   const answer = admin({ trust: racing }).trust({ cwd: root, scope: 'project', hash: hashOf(text) });
   expect(answer).toMatchObject({ ok: false, code: 'stale' });
@@ -241,4 +246,270 @@ test('recent has at most 10 entries, newest first, without sessionId', () => {
   const { recent } = viewOf(root);
   expect(recent.map((item) => item.at)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
   expect(recent[0]).toEqual({ at: 11, root: '/other', ruleId: 'plan-gate', scope: 'user' });
+});
+
+test('trust from a subfolder of the git root trusts the file at the root', () => {
+  const text = body(rule('a'));
+  write(projectFile, text);
+  const sub = path.join(root, 'sub');
+  mkdirSync(sub);
+  expect(admin({ gitRun: gitAt(root) }).trust({ cwd: sub, scope: 'project', hash: hashOf(text) })?.ok).toBe(true);
+  expect(trust.isTrusted(projectFile, hashOf(text))).toBe(true);
+});
+
+const textOf = (file: string): string | null => (existsSync(file) ? readFileSync(file, 'utf8') : null);
+const recordText = (): string | null => textOf(path.join(home, 'auto-trust.json'));
+const writeTrusted = (file: string, text: string): void => {
+  write(file, text);
+  trust.trust(file, hashOf(text));
+};
+/** The hashes a caller sees now, for the files that the changes touch. */
+const shown = (changes: readonly AutoRuleChange[]): AutoChangeRequest['expected'] => {
+  const view = viewOf(root);
+  return Object.fromEntries(touchedScopes(changes).map((scope) => [scope, fileOf(view, scope).hash]));
+};
+const change = (
+  changes: readonly AutoRuleChange[],
+  request: Partial<AutoChangeRequest> = {},
+  options: Parameters<typeof admin>[0] = {},
+): AutoChangeAnswer => {
+  const answer = admin(options).change({ cwd: root, expected: shown(changes), changes, ...request });
+  if (answer === null) throw new Error('no answer');
+  return answer;
+};
+const add = (scope: AutoScope, id: string, when = `when ${id}`): AutoRuleChange => ({ kind: 'add', scope, rule: { id, when, enabled: true } });
+const added = (id: string): object => ({ id, when: `when ${id}`, action: 'approve', enabled: true, createdAt: NOW_ISO, updatedAt: NOW_ISO });
+/** Runs the change, and checks that it is refused and that no file, no trust and no folder changed. */
+const expectNoWrite = (run: () => AutoChangeAnswer, code: string): AutoChangeAnswer => {
+  const state = (): unknown => [[userFile, projectFile, localFile].map(textOf), recordText(), readdirSync(root)];
+  const before = state();
+  const answer = run();
+  expect(answer).toMatchObject({ ok: false, code });
+  expect(state()).toEqual(before);
+  return answer;
+};
+
+test('a change to a trusted project file: 2-space JSON, still trusted, and the judge gets the rule', () => {
+  writeTrusted(projectFile, JSON.stringify({ version: 1, rules: [rule('a')], extra: 'kept' }));
+  const read = createRuleReader({ userFile, gitRun: noGit, trust, log: () => undefined });
+  expect(read(root).rules.map((item) => item.id)).toEqual(['a']);
+  const answer = change([add('project', 'b')]);
+  expect(answer.ok).toBe(true);
+  expect(textOf(projectFile)).toBe(`${JSON.stringify({ version: 1, rules: [rule('a'), added('b')], extra: 'kept' }, null, 2)}\n`);
+  expect(fileOf(answer.view, 'project').trusted).toBe(true);
+  expect(statusesOf(answer.view, 'project')).toEqual(['a:on', 'b:on']);
+  expect(read(root)).toMatchObject({ rules: [{ id: 'a' }, { id: 'b', scope: 'project' }], untrusted: [] });
+});
+
+test('a first rule in a missing local file makes a trusted file', () => {
+  const answer = change([add('local', 'a')]);
+  expect(answer.ok).toBe(true);
+  expect(fileOf(answer.view, 'local')).toMatchObject({ state: 'ok', trusted: true });
+  expect(trust.isTrusted(localFile, hashOf(textOf(localFile) ?? ''))).toBe(true);
+  expect(statSync(localFile).mode & 0o777).toBe(0o600);
+});
+
+test('a change from a subfolder writes the file at the root', () => {
+  const sub = path.join(root, 'sub');
+  mkdirSync(sub);
+  expect(change([add('project', 'a')], { cwd: sub }, { gitRun: gitAt(root) }).ok).toBe(true);
+  expect(existsSync(projectFile)).toBe(true);
+  expect(readdirSync(sub)).toEqual([]);
+});
+
+test('a change of the user file alone needs no trust record', () => {
+  write(path.join(home, 'auto-trust.json'), JSON.stringify({ version: 99 }));
+  // An empty .claude may stay after a refusal, so it is there from the start.
+  mkdirSync(path.dirname(projectFile));
+  expectNoWrite(() => change([add('project', 'a')]), 'trust-not-saved');
+  expect(change([add('user', 'a')]).ok).toBe(true);
+  expect(textOf(userFile)).toContain('when a');
+});
+
+test('a move writes both files and keeps both trusted', () => {
+  writeTrusted(projectFile, body(rule('a'), rule('b')));
+  const answer = change([{ kind: 'move', scope: 'project', id: 'a', to: 'local' }]);
+  expect(answer.ok).toBe(true);
+  expect(statusesOf(answer.view, 'project')).toEqual(['b:on']);
+  expect(statusesOf(answer.view, 'local')).toEqual(['a:on']);
+});
+
+test.each<[string, AutoRuleChange]>([
+  ['an edit of', { kind: 'edit', scope: 'project', id: 'a', set: { note: 'n' } }],
+  ['a move into', { kind: 'move', scope: 'user', id: 'u', to: 'project' }],
+])('%s an untrusted file is untrusted', (_name, item) => {
+  write(userFile, body(rule('u')));
+  write(projectFile, body(rule('a')));
+  writeTrusted(localFile, body());
+  expectNoWrite(() => change([item]), 'untrusted');
+});
+
+test('the second of two calls with the same hash is stale, with a fresh view', () => {
+  writeTrusted(projectFile, body());
+  const expected = shown([add('project', 'a')]);
+  expect(change([add('project', 'a')], { expected }).ok).toBe(true);
+  const answer = expectNoWrite(() => change([add('project', 'b')], { expected }), 'stale');
+  expect(statusesOf(answer.view, 'project')).toEqual(['a:on']);
+});
+
+test.each<[string, AutoChangeRequest['expected']]>([
+  ['a file that is there now', { project: null }],
+  ['a touched file with no hash given', {}],
+])('stale comes first, for %s', (_name, expected) => {
+  write(projectFile, '{bad');
+  expectNoWrite(() => change([add('project', 'a')], { expected }), 'stale');
+});
+
+test('a file that is gone is stale', () => {
+  expectNoWrite(() => change([add('local', 'a')], { expected: { local: hashOf('x') } }), 'stale');
+});
+
+test.each<[AutoScope, string]>([
+  ['user', '{secret-text'],
+  ['project', '{secret-text'],
+  ['user', JSON.stringify({ version: 2, rules: [] })],
+])('a bad %s file is bad-file', (scope, text) => {
+  writeTrusted(scope === 'user' ? userFile : projectFile, text);
+  const answer = expectNoWrite(() => change([add(scope, 'a')]), 'bad-file');
+  expect(JSON.stringify(answer)).not.toContain('secret-text');
+});
+
+test('a folder in place of the user file is bad-file', () => {
+  mkdirSync(userFile, { recursive: true });
+  expect(change([add('user', 'a')])).toMatchObject({ ok: false, code: 'bad-file' });
+  expect(statSync(userFile).isDirectory()).toBe(true);
+});
+
+test('a linked project file is unsafe-path, also when the link leads nowhere', () => {
+  const real = path.join(dir, 'real.json');
+  mkdirSync(path.dirname(projectFile));
+  symlinkSync(real, projectFile);
+  expectNoWrite(() => change([add('project', 'a')]), 'unsafe-path');
+  expect(existsSync(real)).toBe(false);
+  writeTrusted(real, body());
+  trust.trust(projectFile, hashOf(body()));
+  expectNoWrite(() => change([add('project', 'a')]), 'unsafe-path');
+  expect(textOf(real)).toBe(body());
+});
+
+test('a user file link: the target is written and the link stays', () => {
+  const real = path.join(dir, 'dotfiles.json');
+  write(real, body());
+  mkdirSync(path.dirname(userFile));
+  symlinkSync(real, userFile);
+  expect(change([add('user', 'a')]).ok).toBe(true);
+  expect(textOf(real)).toContain('when a');
+  expect(readdirSync(path.dirname(userFile), { withFileTypes: true }).map((entry) => entry.isSymbolicLink())).toEqual([true]);
+  rmSync(real);
+  expectNoWrite(() => change([add('user', 'b')]), 'unsafe-path');
+});
+
+test('with .claude linked inside the root, the trust is kept for the path the reader uses', () => {
+  mkdirSync(path.join(root, 'config'));
+  symlinkSync(path.join(root, 'config'), path.dirname(projectFile));
+  const answer = change([add('project', 'a')]);
+  expect(answer.ok).toBe(true);
+  expect(statusesOf(answer.view, 'project')).toEqual(['a:on']);
+});
+
+describe('a change that turns on another rule', () => {
+  const removeOff: AutoRuleChange = { kind: 'delete', scope: 'local', id: 'a' };
+  beforeEach(() => {
+    writeTrusted(projectFile, body(rule('a')));
+    writeTrusted(localFile, body(rule('a', '', false)));
+  });
+
+  test('is refused, and names that rule', () => {
+    const answer = expectNoWrite(() => change([removeOff]), 'activates');
+    expect(answer).toMatchObject({ activates: [{ scope: 'project', id: 'a' }] });
+  });
+
+  test('is done when accept names it, without case', () => {
+    const answer = change([removeOff], { accept: [{ scope: 'project', id: 'A' }] });
+    expect(answer.ok).toBe(true);
+    expect(statusesOf(answer.view, 'project')).toEqual(['a:on']);
+  });
+
+  test.each<[string, AutoChangeRequest['accept']]>([
+    ['another id', [{ scope: 'project', id: 'b' }]],
+    ['another scope', [{ scope: 'user', id: 'a' }]],
+    ['nothing', []],
+  ])('is refused when accept names %s', (_name, accept) => {
+    expectNoWrite(() => change([removeOff], accept === undefined ? {} : { accept }), 'activates');
+  });
+
+  test('gives the full list when accept names only a part of it', () => {
+    write(userFile, body(rule('b')));
+    writeTrusted(localFile, body(rule('a', '', false), rule('b', '', false)));
+    const answer = expectNoWrite(
+      () => change([removeOff, { kind: 'delete', scope: 'local', id: 'b' }], { accept: [{ scope: 'project', id: 'a' }] }),
+      'activates',
+    );
+    expect(answer).toMatchObject({ activates: [{ scope: 'user', id: 'b' }, { scope: 'project', id: 'a' }] });
+  });
+
+  test('is done when the other rule is in an untrusted file, as it stays off', () => {
+    write(projectFile, body(rule('a'), rule('new')));
+    const answer = change([removeOff]);
+    expect(answer.ok).toBe(true);
+    expect(statusesOf(answer.view, 'project')).toEqual(['a:untrusted', 'new:untrusted']);
+  });
+});
+
+test('a refused change gives its code and index, and no change is written', () => {
+  writeTrusted(projectFile, body(rule('a')));
+  const answer = expectNoWrite(() => change([add('project', 'b'), { kind: 'delete', scope: 'project', id: 'nope' }]), 'not-found');
+  expect(answer).toMatchObject({ change: 1 });
+});
+
+test('a failed rename is write-failed: the old file is back and trusted', () => {
+  writeTrusted(projectFile, body(rule('a')));
+  const rename = (from: string, to: string): void => {
+    if (to === localFile) throw new Error('rename failed');
+    renameSync(from, to);
+  };
+  const answer = expectNoWrite(() => change([add('project', 'b'), add('local', 'c')], {}, { rename }), 'write-failed');
+  expect(statusesOf(answer.view, 'project')).toEqual(['a:on']);
+  expect(readdirSync(path.dirname(projectFile))).toEqual(['herd-auto.json']);
+});
+
+test('a failed rollback is partial-write, with the path', () => {
+  writeTrusted(projectFile, body(rule('a')));
+  let calls = 0;
+  const rename = (from: string, to: string): void => {
+    calls += 1;
+    if (calls > 1) throw new Error('rename failed');
+    renameSync(from, to);
+  };
+  expect(change([add('project', 'b'), add('local', 'c')], {}, { rename })).toMatchObject({
+    ok: false,
+    code: 'partial-write',
+    paths: [projectFile],
+  });
+});
+
+test('no message and no log line holds the text of a rule', () => {
+  const secret = 'secret-when';
+  writeTrusted(projectFile, body(rule('a', secret)));
+  writeTrusted(localFile, body(rule('a', '', false)));
+  const rename = (): void => {
+    throw new Error(secret);
+  };
+  const answers = [
+    change([add('project', 'a', secret)]),
+    change([add('project', 'b', `${secret}\u200b`)]),
+    change([{ kind: 'delete', scope: 'local', id: 'a' }]),
+    change([add('project', 'b', secret)], { expected: { project: null } }),
+    change([add('project', 'b', secret)], {}, { rename }),
+  ];
+  expect(answers.map((answer) => (answer.ok ? 'ok' : answer.code))).toEqual(['duplicate-id', 'bad-when', 'activates', 'stale', 'write-failed']);
+  for (const answer of answers) expect(answer.ok ? '' : answer.message).not.toMatch(/secret-when|^$/);
+  expect(lines.join('\n')).toContain('write-failed');
+  expect(lines.join('\n')).not.toContain(secret);
+});
+
+test('a change in a folder that does not exist gives null', () => {
+  const gone = path.join(dir, 'gone');
+  for (const cwd of [gone, '.']) expect(admin().change({ cwd, expected: { project: null }, changes: [add('project', 'a')] })).toBeNull();
+  expect(existsSync(gone)).toBe(false);
 });

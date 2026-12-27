@@ -3980,15 +3980,6 @@ function ruleStatuses(files2) {
     return { scope, rule, status: winner.rule.enabled ? "overridden" : "turned-off", by: winner.scope };
   });
 }
-function mergeAutoRules(files2) {
-  const statuses = ruleStatuses(files2.map((file) => ({ ...file, trusted: true })));
-  const on = new Map(statuses.filter((item) => item.status === "on").map((item) => [item.rule.id, item]));
-  const ids = new Set(statuses.map((item) => item.rule.id));
-  return [...ids].flatMap((id) => {
-    const item = on.get(id);
-    return item === void 0 ? [] : [{ ...item.rule, scope: item.scope }];
-  });
-}
 
 // ../model/src/design-tokens.ts
 var FINISHED_STATES = ["done", "skipped"];
@@ -5584,6 +5575,18 @@ function loadFiles(home, log) {
   return { files: files2, writable };
 }
 function createTrustStore(home, log) {
+  function save(entries) {
+    const { files: files2, writable } = loadFiles(home, log);
+    if (!writable) return null;
+    const changed = Object.fromEntries(entries.map(({ path: path10, hash }) => [path10, hash]));
+    try {
+      saveVersioned(home, SPEC, { files: { ...files2, ...changed } });
+    } catch {
+      log("auto-trust.json could not be saved");
+      return null;
+    }
+    return entries.map(({ path: path10 }) => ({ path: path10, hash: files2[path10] }));
+  }
   return {
     isTrusted: (path10, hash) => loadFiles(home, log).files[path10] === hash,
     trust: (path10, hash) => {
@@ -5593,16 +5596,15 @@ function createTrustStore(home, log) {
       } catch {
         return false;
       }
-      if (current !== hash) return false;
-      const { files: files2, writable } = loadFiles(home, log);
-      if (!writable) return false;
-      try {
-        saveVersioned(home, SPEC, { files: { ...files2, [path10]: hash } });
-      } catch {
-        log("auto-trust.json could not be saved");
-        return false;
-      }
-      return true;
+      return current === hash && save([{ path: path10, hash }]) !== null;
+    },
+    trustAhead: (files2) => {
+      if (files2.length === 0) return () => void 0;
+      const replaced = save(files2);
+      if (replaced === null) return null;
+      return () => {
+        if (save(replaced) === null) throw new Error("the old trust could not be put back in auto-trust.json");
+      };
     }
   };
 }
@@ -5615,42 +5617,53 @@ function rulePaths(userFile, root) {
     local: import_node_path3.default.join(root, ".claude", "herd-auto.local.json")
   };
 }
+function parseRuleBytes(bytes) {
+  const hash = hashFile(bytes);
+  let json;
+  try {
+    json = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    return { ok: false, hash, error: "rule file is not valid JSON" };
+  }
+  if (!isRecord(json)) return { ok: false, hash, error: "rule file is not an object" };
+  const parsed = parseAutoRuleFile(json);
+  return parsed instanceof Error ? { ok: false, hash, error: parsed.message } : { ok: true, hash, json, rules: parsed.rules };
+}
 function readRules(file) {
   try {
-    const bytes = (0, import_node_fs3.readFileSync)(file);
-    let json;
-    try {
-      json = JSON.parse(bytes.toString("utf8"));
-    } catch {
-      return new Error("rule file is not valid JSON");
-    }
-    const parsed = parseAutoRuleFile(json);
-    return parsed instanceof Error ? parsed : { hash: hashFile(bytes), rules: parsed.rules };
+    const parsed = parseRuleBytes((0, import_node_fs3.readFileSync)(file));
+    return parsed.ok ? { hash: parsed.hash, rules: parsed.rules } : new Error(parsed.error);
   } catch {
     return new Error("rule file could not be read");
   }
+}
+function activeRules(statuses) {
+  const counted = statuses.filter((item) => item.status !== "untrusted");
+  const on = new Map(counted.filter((item) => item.status === "on").map(({ scope, rule }) => [rule.id, { ...rule, scope }]));
+  return [...new Set(counted.map((item) => item.rule.id))].flatMap((id) => on.get(id) ?? []);
 }
 function createRuleReader(options) {
   const cache = /* @__PURE__ */ new Map();
   function load(file) {
     let mtimeMs;
     let size;
+    let ino;
     try {
-      ({ mtimeMs, size } = (0, import_node_fs3.statSync)(file));
+      ({ mtimeMs, size, ino } = (0, import_node_fs3.statSync)(file));
     } catch {
       cache.delete(file);
       return void 0;
     }
     const hit = cache.get(file);
-    if (hit?.mtimeMs === mtimeMs && hit.size === size) return hit;
+    if (hit?.mtimeMs === mtimeMs && hit.size === size && hit.ino === ino) return hit;
     const read = readRules(file);
     if (read instanceof Error) {
       options.log(`automation rule file ${file} was skipped: ${read.message}`);
-      const bad = { mtimeMs, size, hash: "", rules: [] };
+      const bad = { mtimeMs, size, ino, hash: "", rules: [] };
       cache.set(file, bad);
       return bad;
     }
-    const fresh = { mtimeMs, size, ...read };
+    const fresh = { mtimeMs, size, ino, ...read };
     cache.set(file, fresh);
     return fresh;
   }
@@ -5663,18 +5676,15 @@ function createRuleReader(options) {
       const file = paths[scope];
       const loaded = load(file);
       if (loaded === void 0) continue;
-      const needsTrust = scope !== "user";
-      if (!needsTrust || options.trust.isTrusted(file, loaded.hash)) {
-        files2.push({ scope, rules: loaded.rules });
-        continue;
-      }
-      files2.push({ scope, rules: loaded.rules.filter((rule) => !rule.enabled) });
+      const trusted = scope === "user" || options.trust.isTrusted(file, loaded.hash);
+      files2.push({ scope, trusted, rules: loaded.rules });
+      if (trusted) continue;
       const enabled = loaded.rules.filter((rule) => rule.enabled);
       if (enabled.length > 0) {
         untrusted.push({ path: file, scope, hash: loaded.hash, rules: enabled.map(({ id, when }) => ({ id, when })) });
       }
     }
-    return { rules: mergeAutoRules(files2), untrusted };
+    return { rules: activeRules(ruleStatuses(files2)), untrusted };
   };
 }
 
