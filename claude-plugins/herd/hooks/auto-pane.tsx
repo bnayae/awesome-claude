@@ -6,7 +6,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { HerdAutoDraft, HerdAutoUi } from '../types'
-import { changeRules, listRules, stopService, trustRules, type AutoCall } from './auto-client'
+import { changeRules, listRules, replaceService, stopService, trustRules, type AutoCall, type Restarted } from './auto-client'
 import { activatedRules, autoPane, storedChange, takesChanges } from './auto-pane-view'
 import { AUTO_SCOPES, parseAutoRulesView, type AutoChangeAnswer, type AutoChangeCode, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RulePatch, type RuleRef } from './lib/herd-view.js'
 import { paneEnabled } from './pane'
@@ -21,7 +21,10 @@ type Problem = NonNullable<HerdAutoUi['problem']>
 
 const down = (reason: string): Problem => ({ kind: 'down', text: `Herd service not connected: ${reason}` })
 const OLD: Problem = { kind: 'old', text: 'The Herd service that runs is older than this plugin and cannot show automation rules.' }
-const RESTARTING: Problem = { kind: 'down', text: 'The Herd service is restarting. This can take up to a minute. Then press Refresh.' }
+const RESTARTING: Problem = { kind: 'down', text: 'The Herd service is restarting. This can take some seconds.' }
+const STUCK: Problem = { kind: 'old', text: 'The older Herd service did not stop. Try again.' }
+const CAME_BACK: Problem = { kind: 'old', text: 'Another Herd program started an older service. Update the Herd extension in VS Code, or start a new Claude session. Then press Refresh.' }
+const REFUSED: Problem = { kind: 'refused', text: 'Herd refused this request (400). The folder of this session may be gone.' }
 
 /** The list as it was stored, or null before the first one. */
 function storedView(text: string): AutoRulesView | null {
@@ -99,13 +102,19 @@ async function settle($: EngineInterface, call: number, { problem, view, isSaved
 
 async function showList($: EngineInterface, call: number, got: AutoCall<AutoRulesView>): Promise<void> {
   if (got.kind === 'ok') return settle($, call, { view: got.value })
-  await settle($, call, { problem: got.kind === 'old' ? OLD : down(got.reason) })
+  await settle($, call, { problem: problemOf(got) })
+}
+
+function problemOf(got: Exclude<AutoCall<unknown>, { kind: 'ok' }>): Problem {
+  if (got.kind === 'old') return OLD
+  return got.kind === 'refused' ? REFUSED : down(got.reason)
 }
 
 /** What the owner can do about a refused save, after the service's own message. */
 const SAVE_HINTS: Partial<Record<AutoChangeCode, string>> = {
   stale: ' The pane now has the new content: check it, then try again.',
   'incomplete-rule': ' To turn a rule on, type its text in When. If Herd still refuses it, fix the entry in the file by hand.',
+  'bad-id': ' An id has 1 to 64 characters: English letters, digits, - and _. The first one is a letter or a digit.',
   // Only when no question can be asked (`questionOf`).
   activates: ' Herd does not offer to turn them on: the project or a file changed meanwhile, or the text of one of them cannot be shown. Check the list, then try again.',
 }
@@ -270,9 +279,24 @@ async function saveForm($: EngineInterface, view: AutoRulesView): Promise<void> 
   await (change === null ? closeUnchanged($) : save($, view, change))
 }
 
+function showRestarted($: EngineInterface, call: number, got: Restarted): Promise<void> {
+  switch (got.kind) {
+    case 'stuck':
+      return settle($, call, { problem: STUCK })
+    case 'old':
+      return settle($, call, { problem: CAME_BACK })
+    case 'not-started':
+      return settle($, call, { problem: down(got.reason) })
+    case 'no-answer':
+      return settle($, call, { problem: { kind: 'down', text: `The new Herd service does not answer yet: ${got.reason}. Press Refresh to look again.` } })
+    default:
+      return showList($, call, got)
+  }
+}
+
 /**
- * Asks the older service to stop. The poll loop then starts the bundled one: it sleeps between two looks, and starts a
- * service at most once a minute, so this can take up to a minute. Runs only on a press.
+ * Asks the older service to stop and puts the bundled one in its place. Not left to the poll loop: it starts a service
+ * at most once a minute, and an open VS Code window brings its own older one back before that. Runs only on a press.
  */
 async function restart($: EngineInterface): Promise<void> {
   const call = await claim($)
@@ -280,8 +304,13 @@ async function restart($: EngineInterface): Promise<void> {
   // Another session may have replaced the service since the button was drawn: a good one is not stopped.
   const got = await listRules($)
   if (got.kind !== 'old') return showList($, call, got)
-  const failed = await stopService($)
-  await settle($, call, { problem: failed === null ? RESTARTING : down(failed) })
+  await update($, autoUiAtom, (ui): HerdAutoUi => (ui.call === call ? { ...ui, problem: RESTARTING } : ui))
+  const stoppedAt = await stopService($, got.service)
+  // Not awaited: the waits on the clock would use up the time that the engine gives a hook.
+  void replaceService($, got.service, stoppedAt)
+    .then((done) => showRestarted($, call, done))
+    .catch(() => settle($, call, { problem: down('the restart did not finish') }))
+    .catch(() => undefined)
 }
 
 /** The plugin option `pane` turns this pane and its command off, as it does the agents pane. */

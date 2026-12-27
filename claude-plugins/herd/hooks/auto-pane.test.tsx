@@ -56,13 +56,20 @@ interface Fake {
   health: { readonly protocol: number; readonly forged: boolean }
   /** False: no Herd service has written its service file. */
   hasServiceFile: boolean
+  /** False: nothing answers on the port. */
+  isUp: boolean
+  /** What a `/shutdown` does. */
+  onShutdown: () => void
+  /** Runs when the mod reads the service file. */
+  onRead: () => void
 }
 
 /** The world under the mod: a service file, a service that proves who it is, and a surface that opens panes. */
 function fake(on: On, answer: Fake['answer']): Fake {
-  const world: Fake = { requests: [], opened: [], passedOn: [], answer, health: { protocol: 4, forged: false }, hasServiceFile: true }
+  const world: Fake = { requests: [], opened: [], passedOn: [], answer, health: { protocol: 4, forged: false }, hasServiceFile: true, isUp: true, onShutdown: () => undefined, onRead: () => undefined }
   mock.env(on, { HOME })
   on('fs.read', () => {
+    world.onRead()
     if (!world.hasServiceFile) throw new Error('ENOENT')
     return { value: JSON.stringify(INFO) }
   })
@@ -71,6 +78,7 @@ function fake(on: On, answer: Fake['answer']): Fake {
   on('command.run', (_, e) => { world.passedOn.push(e.command); return { text: 'the markdown command' } })
   on('http.fetch', async (_, e) => {
     const path = e.url.replace(`http://127.0.0.1:${String(INFO.port)}`, '')
+    if (!world.isUp) throw new Error('ECONNREFUSED')
     if (path === '/health') {
       const { protocol, forged } = world.health
       const signed = await proof(forged ? 'another key' : INFO.answerKey, e.init?.headers?.['x-herd-challenge'] ?? '')
@@ -79,6 +87,7 @@ function fake(on: On, answer: Fake['answer']): Fake {
     const body = e.init?.body
     const json: unknown = typeof body === 'string' && body !== '' ? JSON.parse(body) : undefined
     world.requests.push({ path, body: json, token: e.init?.headers?.['x-herd-token'] })
+    if (path === '/shutdown') world.onShutdown()
     const { status, text } = path === '/shutdown' ? failing(204) : await world.answer(path)
     return { value: { status, ok: status >= 200 && status < 300, headers: {}, text } }
   })
@@ -284,6 +293,7 @@ for (const surface of SURFACES) {
   })
 
   test(`auto ${surface}: an older service: nothing restarts before the press, and the press sends one shutdown`, async ($, on) => {
+    mock.clock(on, { now: 1_000 })
     const world = fake(on, () => failing(404))
     const writes: Record<string, unknown> = {}
     on('state.set', async (_, e, next) => { writes[e.key] = e.value; return next(e) })
@@ -293,9 +303,9 @@ for (const surface of SURFACES) {
     expect(writes['paneOpened']).toBeUndefined()
     await ui.press({ key: 'restart' })
     expect(world.requests.filter((r) => r.path === '/shutdown')).toHaveLength(1)
-    // It can take a while, so the pane says what to do, and offers no second restart.
-    expect(await ui.find({ type: 'Text', text: /restarting.*Refresh/ })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: /up to a minute/ })).toBeTruthy()
+    // It can take some seconds, so the pane says what it does, and offers no second restart.
+    expect(await ui.find({ type: 'Text', text: /The Herd service is restarting/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /up to a minute/ })).toBeFalsy()
     expect(await ui.find({ key: 'restart' })).toBeFalsy()
     await ui.unmount()
   })
@@ -329,7 +339,6 @@ test('auto: another command is not answered', async ($, on) => {
 })
 
 for (const [what, reply, reason] of [
-  ['400', failing(400), /\(400\)/],
   ['401', failing(401), /\(401\)/],
   ['500', failing(500), /\(500\)/],
   ['a body that is not JSON', failing(200, '<html>'), /cannot read/],
@@ -352,6 +361,22 @@ for (const [what, reply, reason] of [
   })
 }
 
+test('auto: a refused request (400) has its own text and keeps the list', async ($, on) => {
+  const list = () => ok(view({ user: { rules: [rule('plan-gate')] } }))
+  const world = fake(on, list)
+  const ui = await openPane($, 'terminal')
+  world.answer = () => failing(400)
+  await ui.press({ key: 'refresh' })
+  expect((await ui.find({ key: 'problem' }))?.text).toMatch(/\(400\).*folder of this session may be gone/)
+  expect(await ui.find({ type: 'Text', text: /not connected/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: 'plan-gate' })).toBeTruthy()
+  expect(await ui.find({ key: 'restart' })).toBeFalsy()
+  world.answer = list
+  await ui.press({ key: 'refresh' })
+  expect(await ui.find({ key: 'problem' })).toBeFalsy()
+  await ui.unmount()
+})
+
 test('auto: no answer shows a reason, and the pane is not left busy', async ($, on) => {
   const world = fake(on, () => { throw new Error('ECONNREFUSED') })
   const ui = await openPane($, 'terminal')
@@ -363,6 +388,7 @@ test('auto: no answer shows a reason, and the pane is not left busy', async ($, 
 })
 
 test('auto: a service with an older protocol gets no rule request and offers the restart', async ($, on) => {
+  mock.clock(on, { now: 1_000 })
   const world = fake(on, () => ok(view()))
   world.health = { protocol: 3, forged: false }
   const ui = await openPane($, 'terminal')
@@ -378,6 +404,152 @@ test('auto: Restart stops nothing when the service was replaced in the meantime'
   world.answer = () => ok(view({ user: { rules: [rule('plan-gate')] } }))
   await ui.press({ key: 'restart' })
   expect(world.requests.some((r) => r.path === '/shutdown')).toBe(false)
+  expect(await ui.find({ type: 'Text', text: 'plan-gate' })).toBeTruthy()
+  await ui.unmount()
+})
+
+const OKRUN = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+const CAME_BACK = /Another Herd program started an older service.*Update the Herd extension in VS Code, or start a new Claude session/
+
+/** An older service that is drawn with its button, a clock that the test moves, and `starts`: how often a service was started. `onStart` is what a start does, and gives its exit code. */
+async function olderService($: Engine, on: On, onStart: (world: Fake) => number = () => 0) {
+  const clock = mock.clock(on, { now: 1_000 })
+  const starts: (readonly string[])[] = []
+  const world = fake(on, () => failing(404))
+  world.onShutdown = () => { world.isUp = false }
+  on('process.run', (_, e) => {
+    starts.push(e.argv)
+    return { value: { ...OKRUN, exitCode: onStart(world) } }
+  })
+  const ui = await openPane($, 'terminal')
+  /** One step of the clock. The proof of a service is made in real time, so each step also waits for a few of them. */
+  const step = async () => {
+    await clock.advance(250)
+    for (let i = 0; i < 5; i++) await proof('key', 'text')
+    await clock.settle()
+  }
+  /** Moves the clock until the restart has ended, and gives the time it took. */
+  const finish = async () => {
+    let ms = 0
+    while ((await ui.find({ type: 'Text', text: /^Working/ })) !== undefined) {
+      if (ms > 60_000) throw new Error('the restart does not end')
+      await step()
+      ms += 250
+    }
+    return ms
+  }
+  const count = (path: string) => world.requests.filter((r) => r.path === path).length
+  return { starts, world, ui, step, finish, count }
+}
+const goodList = () => ok(view({ user: { rules: [rule('plan-gate')] } }))
+const comesUp = (world: Fake) => { world.isUp = true; world.answer = goodList; return 0 }
+
+test('auto: Restart stops the older service, starts the bundled one once, and shows the list', async ($, on) => {
+  const lastStarts: unknown[] = []
+  on('state.set', async (_, e, next) => { if (e.key === 'lastStart') lastStarts.push(e.value); return next(e) })
+  const { starts, ui, finish, count } = await olderService($, on, comesUp)
+  expect(starts).toEqual([])
+  await ui.press({ key: 'restart' })
+  await finish()
+  expect(count('/shutdown')).toBe(1)
+  expect(starts).toHaveLength(1)
+  expect(String(starts[0]?.[3])).toMatch(/bin\/herd-service\.cjs$/)
+  expect(await ui.find({ type: 'Text', text: 'plan-gate' })).toBeTruthy()
+  expect(await ui.find({ key: 'problem' })).toBeFalsy()
+  // The poll loop reads this key, and then starts none for a minute.
+  expect(lastStarts).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('auto: Restart starts nothing before the older service is gone, and waits for a slow start', async ($, on) => {
+  const { starts, world, ui, step, finish } = await olderService($, on)
+  world.onShutdown = () => undefined
+  await ui.press({ key: 'restart' })
+  for (let i = 0; i < 4; i++) await step()
+  expect(starts).toHaveLength(0)
+  world.isUp = false
+  for (let i = 0; i < 8; i++) await step()
+  expect(starts).toHaveLength(1)
+  expect(await ui.find({ type: 'Text', text: /The Herd service is restarting/ })).toBeTruthy()
+  comesUp(world)
+  await finish()
+  expect(starts).toHaveLength(1)
+  expect(await ui.find({ type: 'Text', text: 'plan-gate' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('auto: Restart says so when the older service does not stop, and starts none', async ($, on) => {
+  const { starts, world, ui, finish } = await olderService($, on)
+  world.onShutdown = () => undefined
+  await ui.press({ key: 'restart' })
+  expect(await finish()).toBeLessThanOrEqual(15_000)
+  expect(starts).toHaveLength(0)
+  expect(await ui.find({ type: 'Text', text: /older Herd service did not stop/ })).toBeTruthy()
+  expect(await ui.find({ key: 'restart' })).toBeTruthy()
+  await ui.unmount()
+})
+
+for (const [what, answer, text] of [
+  ['an older service', () => failing(404), CAME_BACK],
+  ['a good service', goodList, 'plan-gate'],
+] as const) {
+  test(`auto: ${what} that another program starts first is not stopped, and none is started`, async ($, on) => {
+    const { starts, world, ui, finish, count } = await olderService($, on)
+    // It is gone when the wait looks, and another one answers when the mod reads the service file again.
+    world.onShutdown = () => {
+      world.isUp = false
+      world.onRead = () => { world.isUp = true; world.answer = answer }
+    }
+    await ui.press({ key: 'restart' })
+    await finish()
+    expect(starts).toHaveLength(0)
+    expect(count('/shutdown')).toBe(1)
+    expect(await ui.find({ type: 'Text', text })).toBeTruthy()
+    await ui.unmount()
+  })
+}
+
+test('auto: Restart says what to update when an older service comes up after the start, also one with an older protocol', async ($, on) => {
+  const { starts, ui, finish, count } = await olderService($, on, (world) => { world.isUp = true; world.health = { protocol: 3, forged: false }; return 0 })
+  await ui.press({ key: 'restart' })
+  await finish()
+  expect(starts).toHaveLength(1)
+  expect(count('/shutdown')).toBe(1)
+  expect(await ui.find({ type: 'Text', text: CAME_BACK })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('auto: a start that fails shows its reason', async ($, on) => {
+  const { starts, ui, finish } = await olderService($, on, () => 127)
+  await ui.press({ key: 'restart' })
+  await finish()
+  expect(starts).toHaveLength(1)
+  expect(await ui.find({ type: 'Text', text: /node is not on the PATH Claude Code sees/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('auto: a started service that never answers ends the wait with a reason', async ($, on) => {
+  const { starts, ui, finish } = await olderService($, on)
+  await ui.press({ key: 'restart' })
+  expect(await finish()).toBeLessThanOrEqual(20_000)
+  expect(starts).toHaveLength(1)
+  expect(await ui.find({ type: 'Text', text: /new Herd service does not answer yet.*no service answers.*Refresh/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('auto: Restart starts none when the poll loop started one meanwhile', async ($, on) => {
+  /** Set once the older service was asked to stop: then the loop has started one. */
+  let started: Fake | undefined
+  on('state.get', (_, e, next) => {
+    if (started === undefined || e.key !== 'lastStart') return next(e)
+    comesUp(started)
+    return { value: { value: 5_000, version: 2 } }
+  })
+  const { starts, world, ui, finish } = await olderService($, on)
+  world.onShutdown = () => { world.isUp = false; started = world }
+  await ui.press({ key: 'restart' })
+  await finish()
+  expect(starts).toHaveLength(0)
   expect(await ui.find({ type: 'Text', text: 'plan-gate' })).toBeTruthy()
   await ui.unmount()
 })
@@ -694,7 +866,7 @@ test('auto: Turn on for a rule that is not complete opens the form, set to on, a
   expect(changesOf(world)).toEqual([])
   expect(await valueOf(ui, 'id')).toBe('plan-gate')
   expect((await ui.find({ key: 'form:enabled' }))?.text).toContain('Turn off')
-  expect(await formText(ui)).toContain('Herd cannot read all of this entry')
+  expect(await formText(ui)).toContain('Herd shows no text for this entry')
   await type(ui, 'when', 'A text')
   await ui.press({ key: 'form:save' })
   expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { when: 'A text', enabled: true } }] }])
@@ -923,7 +1095,7 @@ test('auto: incomplete-rule asks for the text of the rule, and the draft stays',
   await ui.press({ key: 'form:save' })
   expect(changesOf(world)).toHaveLength(1)
   expect(await formText(ui)).toContain('To turn a rule on, type its text in When')
-  expect(await formText(ui)).toContain('Herd cannot read all of this entry')
+  expect(await formText(ui)).toContain('Herd shows no text for this entry')
   expect(await valueOf(ui, 'note')).toBe('only a note')
   await ui.unmount()
 })
@@ -935,7 +1107,7 @@ test('auto: a rule that changed into an entry Herd cannot read whole gets both l
   world.answer = () => ok(planView({ when: '', enabled: false, status: 'off', complete: false }))
   await ui.press({ key: 'refresh' })
   expect(await formText(ui)).toContain('This rule changed in the file')
-  expect(await formText(ui)).toContain('Herd cannot read all of this entry')
+  expect(await formText(ui)).toContain('Herd shows no text for this entry')
   await ui.unmount()
 })
 
@@ -1402,6 +1574,51 @@ for (const [what, answer] of [
     expect(await isAsking(ui)).toBe(false)
     expect(await formText(ui)).toContain(MORE)
     expect(await formText(ui)).toContain('the project or a file changed meanwhile')
+    await ui.unmount()
+  })
+}
+
+test('auto: bad-id says what an id may hold', async ($, on) => {
+  fake(on, routes(planView(), refusal('bad-id', 'the id is not valid', planView())))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'add' })
+  await type(ui, 'id', 'my rule')
+  await ui.press({ key: 'form:save' })
+  expect(await formText(ui)).toContain('An id has 1 to 64 characters: English letters, digits, - and _. The first one is a letter or a digit.')
+  await ui.unmount()
+})
+
+test('auto: an off entry with no text: the form says what is true with and without a text in the file', async ($, on) => {
+  fake(on, () => ok(planView({ when: '', enabled: false, status: 'off', complete: false })))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  const text = await formText(ui)
+  expect(text).toContain('Herd shows no text for this entry. If the file holds a text or a note that Herd cannot read, it is not shown here.')
+  expect(text).toContain('A field that you do not change stays as it is in the file.')
+  await ui.unmount()
+})
+
+test('auto: the question draws the text that will be saved: spaces at its ends stay when the text does not change', async ($, on) => {
+  const list = overriddenView({ when: '  Spaces at both ends ' })
+  fake(on, routes(list, activates([{ scope: 'user', id: 'new-gate' }], list)))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await type(ui, 'id', 'new-gate')
+  await ui.press({ key: 'form:save' })
+  expect((await ui.find({ key: 'confirm:user:new-gate' }))?.text).toContain('  Spaces at both ends ')
+  await ui.unmount()
+})
+
+for (const surface of SURFACES) {
+  test(`auto ${surface}: the full path of the project is shown once, on its own line that can wrap`, async ($, on) => {
+    const root = `/work/${'a-long-folder-name/'.repeat(8)}evil\u202Egnp`
+    fake(on, () => ok(view({}, { root })))
+    const ui = await openPane($, surface)
+    const drawn = async () => ui.findAll({ type: 'Text', text: root.replace('\u202E', '\uFFFD') })
+    expect(await drawn()).toHaveLength(1)
+    expect((await drawn())[0]?.props['wrap'] ?? 'wrap').toBe('wrap')
+    await ui.press({ key: 'add' })
+    expect(await drawn()).toHaveLength(1)
     await ui.unmount()
   })
 }

@@ -74,15 +74,15 @@ function targetOf(view: AutoRulesView, change: AutoRuleChange | null): Activated
   if (change === null || (change.kind !== 'edit' && change.kind !== 'move')) return null
   const { scope, id, set } = change
   const source = view.files.find((file) => file.scope === scope)?.rules.find((rule) => isSameId(rule.id, id))
-  // The service trims the text too.
-  return source === undefined ? null : { scope: change.kind === 'move' ? change.to : scope, id: set?.id ?? id, when: (set?.when ?? source.when).trim() }
+  // The text that will be saved: the service trims a new one, and keeps the old one as it is.
+  return source === undefined ? null : { scope: change.kind === 'move' ? change.to : scope, id: set?.id ?? id, when: set?.when?.trim() ?? source.when }
 }
 
 /** The rules that `change` would also turn on, each with its text. Null when the owner could not see the text of each one, so there is nothing to agree to. */
 export function activatedRules(view: AutoRulesView, refs: readonly { readonly scope: string; readonly id: string }[], change: AutoRuleChange | null): readonly ActivatedRule[] | null {
   const target = targetOf(view, change)
   const found = refs.flatMap(({ scope, id }): readonly ActivatedRule[] => {
-    if (target !== null && target.scope === scope && isSameId(target.id, id)) return target.when === '' ? [] : [{ ...target, id }]
+    if (target !== null && target.scope === scope && isSameId(target.id, id)) return target.when.trim() === '' ? [] : [{ ...target, id }]
     const file = view.files.find((one) => one.scope === scope)
     const rule = file?.rules.find((one) => one.id === id)
     return file === undefined || rule === undefined || rule.when.trim() === '' ? [] : [{ scope: file.scope, id, when: rule.when }]
@@ -179,7 +179,7 @@ function fileSection(el: AutoPaneElements, view: AutoRulesView, file: AutoFileVi
       <Box key={`scope:${file.scope}`} flexDirection="column" marginTop={1}>
         <Text bold>{SCOPE_TITLE[file.scope]}</Text>
         <Box flexDirection="column" marginLeft={INDENT}>
-          <Text color={WARN}>⚠ Herd cannot read this file: it is not readable, not JSON, or of an unknown version. Fix it by hand.</Text>
+          <Text color={WARN}>⚠ Herd cannot read this file: it is not a normal file, not readable, over 256 KB or 500 rules, not JSON, or of an unknown version. Fix it by hand.</Text>
           <Text dimColor>{drawableText(file.path)}</Text>
         </Box>
       </Box>
@@ -261,7 +261,7 @@ function changedLines({ Box, Text }: AutoPaneElements, view: AutoRulesView, from
         </Box>
       ) : null}
       {/* The list cannot tell an entry with no text from one whose text Herd does not show. */}
-      {now.complete ? null : <Text dimColor>Herd cannot read all of this entry. A field that you do not change stays as it is in the file.</Text>}
+      {now.complete ? null : <Text dimColor>Herd shows no text for this entry. If the file holds a text or a note that Herd cannot read, it is not shown here. A field that you do not change stays as it is in the file.</Text>}
     </Box>
   )
 }
@@ -360,6 +360,8 @@ export function autoPane(el: AutoPaneElements, view: AutoRulesView | null, ui: H
         <Button key="refresh" label="Refresh" onPress={act.refresh} />
         {deleting === undefined && shown?.files.some(takesChanges) === true ? <Button key="add" label="+ Add rule" onPress={() => act.add(shown)} /> : null}
       </Box>
+      {/* On its own line, so a long path can wrap. */}
+      {named === null ? null : <Text dimColor>{drawableText(named.root)}</Text>}
       {problem === undefined || form !== null ? null : problemLines(el, problem, act)}
       {status === null ? null : <Text dimColor>{status}</Text>}
       {form}

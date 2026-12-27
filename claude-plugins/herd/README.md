@@ -114,13 +114,13 @@ A rule tells Herd that a gate is safe to approve. When a main-session turn ends 
 
 Type `/herd:auto` to see and change your rules in a pane (see [below](#the-herdauto-pane)). You can also edit the files by hand.
 
-**Three files.** The `<root>` is the git top level of the session folder, or the folder itself without git.
+**Three files.** The `<root>` is the git top level of the session folder, or the folder itself without git. Herd does not use a git top level that git config moves to another place.
 
 | Scope | Path | Shared |
 | --- | --- | --- |
 | user | `~/.claude/herd/auto.json` | no |
 | project | `<root>/.claude/herd-auto.json` | yes, through git |
-| local | `<root>/.claude/herd-auto.local.json` | no: add it to `.gitignore` |
+| local | `<root>/.claude/herd-auto.local.json` | no: add `.claude/herd-auto.local.json*` to `.gitignore` |
 
 A file looks like this:
 
@@ -144,6 +144,7 @@ A file looks like this:
 - `createdAt` and `updatedAt` are optional.
 - A rule applies only when `enabled` is `true`. A record with a valid `id` and any other `enabled` value is a disable entry.
 - A file that does not parse is skipped. Other files still apply.
+- A file can have at most 256 KB and 500 rules. Herd skips a bigger file.
 
 **Merge by id.** When two files have a rule with the same `id`, the narrower scope wins: local over project over user. A local rule with `"enabled": false` turns off a shared project rule for you only.
 
@@ -173,7 +174,7 @@ Type `/herd:auto`. It works in the terminal, in Claude Desktop, and in the VS Co
 - **Changed meanwhile**: when a file that you change, or the project of the session, is not what the pane showed, nothing is written. The pane shows the new list. Check it and try again.
 - **Links**: Herd does not write a project or local file that is a link, or that sits in a `.claude` folder which links to a place outside the project. When two of the three rule files are one file because of a link, the pane refuses every change.
 - **Warnings**: the pane tells you when a file cannot be read, when it has records that Herd cannot read (they stay in the file), when git does not ignore the local file, and when automation is off. With automation off, you can still change rules.
-- **Older service**: when the running Herd service is too old for the pane, press **Restart Herd service**. This can take up to a minute. Then press **Refresh**.
+- **Older service**: when the running Herd service is too old for the pane, press **Restart Herd service**. The pane stops that service, starts the one of this plugin, and shows your rules. This can take some seconds. When the pane says that another Herd program started an older service, update the Herd extension in VS Code, or start a new Claude session. Then press **Refresh**.
 
 The plugin option **Agent pane** turns this pane off too.
 
