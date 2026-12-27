@@ -206,6 +206,9 @@ Rules for step 3:
 - **Off entries.** Phase 1 reads any record with a valid id and `enabled` not `true` as an off entry, even with other
   fields missing or broken. Such an entry can be edited, moved or deleted. Fields that no change names stay as they
   are. It can be turned on only when the whole record is then valid (`incomplete-rule`).
+  Phase 1 reads the text of a broken off entry as empty, so the pane shows `no text` while the file can hold one. Such
+  an entry can be turned on only by a change that also sets `when` (`incomplete-rule`), and its `complete` is false. So
+  no rule turns on with a text that the owner did not see.
 - **Unreadable records.** One with a valid id counts for uniqueness, so `add` refuses its id. When a readable rule
   has the same id as an unreadable record in its file, an edit, move or delete is refused (`unreadable-twin`). The
   owner fixes that file by hand. So nothing is lost, and nothing comes back in a later version.
