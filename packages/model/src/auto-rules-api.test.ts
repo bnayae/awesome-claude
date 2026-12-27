@@ -42,7 +42,7 @@ describe('parseAutoChangeRequest', () => {
 
   it('returns new objects with only the known keys', () => {
     const raw = {
-      ...request([{ ...add, x: 1, rule: { ...add.rule, x: 1 } }], { user: HASH, other: 1 }),
+      ...request([add], { user: HASH, other: 1 }),
       accept: [{ scope: 'user', id: 'a', x: 1 }],
       x: 1,
     };
@@ -78,6 +78,11 @@ describe('parseAutoChangeRequest', () => {
     ['an unknown patch key on a move', { ...move, set: { action: 'pick' } }],
     ['a move to an unknown scope', { ...move, to: 'global' }],
     ['a move to its own scope', { ...move, to: 'user' }],
+    ['an unknown key in the new rule', { ...add, rule: { ...add.rule, action: 'pick' } }],
+    ['an unknown key on an add', { ...add, note: 'n' }],
+    ['an unknown key on an edit', { ...edit, when: 'w' }],
+    ['an unknown key on a delete', { ...remove, set: {} }],
+    ['an unknown key on a move', { ...move, note: 'n' }],
   ])('refuses %s', (_name, change) => {
     expect(oneChange(change)).toBeNull();
   });

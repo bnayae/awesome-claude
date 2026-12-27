@@ -142,10 +142,25 @@ function parseRef(json: unknown): RuleRef | null {
   return isScope(scope) && id !== undefined ? { scope, id } : null;
 }
 
-/** An unknown key is refused: a change must not lose a part of what the caller meant. */
+/** The keys a change of each kind may have. */
+const CHANGE_KEYS: Readonly<Record<AutoRuleChange['kind'], readonly string[]>> = {
+  add: ['kind', 'scope', 'rule'],
+  edit: ['kind', 'scope', 'id', 'set'],
+  delete: ['kind', 'scope', 'id'],
+  move: ['kind', 'scope', 'id', 'to', 'set'],
+};
+
+function isKind(value: unknown): value is AutoRuleChange['kind'] {
+  return typeof value === 'string' && Object.hasOwn(CHANGE_KEYS, value);
+}
+
+/** A change, its new rule and its patch refuse an unknown key: a part of what the caller meant must not be lost. */
+function hasOnly(json: JsonRecord, keys: readonly string[]): boolean {
+  return Object.keys(json).every((key) => keys.includes(key));
+}
+
 function parsePatch(json: unknown): RulePatch | null {
-  if (!isRecord(json)) return null;
-  if (!Object.keys(json).every((key) => key === 'id' || key === 'when' || key === 'enabled' || key === 'note')) return null;
+  if (!isRecord(json) || !hasOnly(json, ['id', 'when', 'enabled', 'note'])) return null;
   const { id, when, enabled, note } = json;
   if (id !== undefined && typeof id !== 'string') return null;
   if (when !== undefined && typeof when !== 'string') return null;
@@ -160,7 +175,7 @@ function parsePatch(json: unknown): RulePatch | null {
 }
 
 function parseNewRule(json: unknown): Extract<AutoRuleChange, { kind: 'add' }>['rule'] | null {
-  if (!isRecord(json)) return null;
+  if (!isRecord(json) || !hasOnly(json, ['id', 'when', 'enabled', 'note'])) return null;
   const id = str(json, 'id');
   const when = str(json, 'when');
   const enabled = bool(json, 'enabled');
@@ -173,7 +188,7 @@ function parseNewRule(json: unknown): Extract<AutoRuleChange, { kind: 'add' }>['
 function parseChange(json: unknown): AutoRuleChange | null {
   if (!isRecord(json)) return null;
   const { kind, scope } = json;
-  if (!isScope(scope)) return null;
+  if (!isKind(kind) || !isScope(scope) || !hasOnly(json, CHANGE_KEYS[kind])) return null;
   if (kind === 'add') {
     const rule = parseNewRule(json['rule']);
     return rule === null ? null : { kind, scope, rule };
@@ -185,7 +200,6 @@ function parseChange(json: unknown): AutoRuleChange | null {
     const set = parsePatch(json['set']);
     return set === null ? null : { kind, scope, id, set };
   }
-  if (kind !== 'move') return null;
   const { to } = json;
   if (!isScope(to) || to === scope) return null;
   if (json['set'] === undefined) return { kind, scope, id, to };
