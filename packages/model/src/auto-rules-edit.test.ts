@@ -9,7 +9,7 @@ import {
   touchedScopes,
   unreadableCount,
 } from './auto-rules-edit.js';
-import { type AutoScope, parseAutoRuleFile, ruleStatuses, type RuleWithStatus, usedRecordIndex } from './auto-rules.js';
+import { AUTO_SCOPES, type AutoScope, parseAutoRuleFile, ruleStatuses, type RuleWithStatus, usedRecordIndex } from './auto-rules.js';
 import type { JsonRecord } from './guards.js';
 
 const NOW = '2026-12-27T10:00:00.000Z';
@@ -65,6 +65,7 @@ describe('add', () => {
     ['bad-when', { when: 'x'.repeat(301) }],
     ['bad-when', { when: 'a\u200bb' }],
     ['bad-note', { note: 'a\u200bb' }],
+    ['incomplete-rule', { when: '' }],
     ['incomplete-rule', { when: '  ' }],
   ] as const)('gives %s for %j', (code, over) => {
     expect(applyRuleChanges(NONE, [add('user', over)], NOW)).toEqual(refused(code));
@@ -91,6 +92,11 @@ describe('edit', () => {
       y: 2,
       rules: [rule({ x: 1, when: 'new', updatedAt: NOW }), other, 'junk'],
     });
+  });
+
+  it('keeps the order of the keys, so a saved file shows only what changed', () => {
+    const { files } = applied(only('user', file(rule({ note: 'n', x: 1 }))), edit('x', { enabled: false }));
+    expect(JSON.stringify(files.user)).toBe(JSON.stringify(file(rule({ note: 'n', x: 1, enabled: false, updatedAt: NOW }))));
   });
 
   it('removes the note on null', () => {
@@ -237,7 +243,7 @@ describe('touchedScopes', () => {
 describe('newlyActive', () => {
   const statuses = (files: RawRuleFiles): readonly RuleWithStatus[] =>
     ruleStatuses(
-      (['user', 'project', 'local'] as const).flatMap((scope) => {
+      AUTO_SCOPES.flatMap((scope) => {
         const parsed = parseAutoRuleFile(files[scope]);
         return parsed instanceof Error ? [] : [{ scope, trusted: true, rules: parsed.rules }];
       }),

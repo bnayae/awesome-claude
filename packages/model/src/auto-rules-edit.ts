@@ -70,14 +70,13 @@ function patched(record: JsonRecord, set: RulePatch, nowIso: string): JsonRecord
   const when = set.when?.trim();
   if (when !== undefined && !validText(when)) return 'bad-when';
   if (typeof set.note === 'string' && !validText(set.note)) return 'bad-note';
-  const { note: oldNote, ...rest } = record;
-  const note = set.note === undefined ? oldNote : set.note;
+  const { note: _note, ...noteless } = record;
   const next = {
-    ...rest,
+    ...(set.note === null ? noteless : record),
     ...(set.id === undefined ? {} : { id: set.id.toLowerCase() }),
     ...(when === undefined ? {} : { when }),
     ...(set.enabled === undefined ? {} : { enabled: set.enabled }),
-    ...(note === undefined || set.note === null ? {} : { note }),
+    ...(typeof set.note === 'string' ? { note: set.note } : {}),
     updatedAt: nowIso,
   };
   return isValid(next) ? next : 'incomplete-rule';
