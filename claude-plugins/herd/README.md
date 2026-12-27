@@ -43,7 +43,7 @@ The plugin starts the local Herd service itself when none runs, so the pane work
 
 ### Turn the pane off
 
-Set the plugin option **Agent pane** to off (in `/config`, or `pluginConfigs.herd.pane: false` in your settings). The hooks keep reporting; the pane and `/herd` go away.
+Set the plugin option **Agent pane** to off (in `/config`, or `pluginConfigs.herd.pane: false` in your settings). The hooks keep reporting; the pane and `/herd` go away. The automation rules pane goes away too: `/herd:auto` then only answers with where the rule files are.
 
 ### The session card
 
@@ -112,6 +112,8 @@ Two exceptions to "exits at once": the `Stop` hook waits up to 23 seconds for th
 
 A rule tells Herd that a gate is safe to approve. When a main-session turn ends with a question and one rule clearly covers it, Herd lets the session continue. Claude gets a reason that names the rule, so you can see why. This works only for a question in the chat. The question dialog and plan approval (`AskUserQuestion`, `ExitPlanMode`) are never auto-approved.
 
+Type `/herd:auto` to see and change your rules in a pane (see [below](#the-herdauto-pane)). You can also edit the files by hand.
+
 **Three files.** The `<root>` is the git top level of the session folder, or the folder itself without git.
 
 | Scope | Path | Shared |
@@ -145,7 +147,7 @@ A file looks like this:
 
 **Merge by id.** When two files have a rule with the same `id`, the narrower scope wins: local over project over user. A local rule with `"enabled": false` turns off a shared project rule for you only.
 
-**Trust.** A project or local file applies only after you trust it: the session page lists each untrusted file with its rules and a **Trust** button. Herd keeps the SHA-256 of the file in `~/.claude-herd/auto-trust.json`. Any edit to the file needs trust again. Disable entries of an untrusted file still apply, as they only turn automation off. The user file needs no trust. Limit: an agent that is already compromised runs as you and can reach the service like the page does. Trust stops a cloned repo from turning on rules by itself, nothing more.
+**Trust.** A project or local file applies only after you trust it: the session page lists each untrusted file with its rules and a **Trust** button, and the `/herd:auto` pane has a **Trust this file** button. Herd keeps the SHA-256 of the file in `~/.claude-herd/auto-trust.json`. Any edit to the file needs trust again, but a save in the pane keeps the trust. Disable entries of an untrusted file still apply, as they only turn automation off. The user file needs no trust. Limit: an agent that is already compromised runs as you and can reach the service like the page and the pane do. Trust stops a cloned repo from turning on rules by itself, nothing more.
 
 **Hard limits.** No rule changes these.
 - The judge never matches a risky gate: deleting data, a migration, a push, a merge, a deploy, a release, sending a message, a payment, a change to credentials or permissions.
@@ -159,11 +161,27 @@ A file looks like this:
 
 `HERD_AUTO=off` or `HERD_SUMMARY=off` in the service's environment turns the engine off.
 
+### The `/herd:auto` pane
+
+Type `/herd:auto`. It works in the terminal, in Claude Desktop, and in the VS Code chat panel.
+
+- **What you see**: the rules of the user, project and local files, each with its text and a status: `on`, `off`, `not trusted`, `overridden by <scope>` or `turned off by <scope>`. Below them, the last 10 auto-approvals of all projects. The pane does not watch the files. Press **Refresh** to read them again.
+- **Change rules**: **+ Add rule**, **Edit**, **Delete**, **Turn on** and **Turn off**. To move a rule to another file, press **Edit** and pick another place under **Where**. **Delete** asks you once more.
+- **Shared rules**: **Turn off** on a project rule edits the shared file, so others get the change through git. To turn it off for you only, add a local rule with the same `id` and turn it off. Its text can stay empty.
+- **Another rule turns on**: for example, you delete a local off rule and the project rule under it applies again. The pane names each such rule with its text. Nothing is saved until you press **Save and turn on**.
+- **Trust**: you can change a project or local file only when it is trusted. Read its rules, then press **Trust this file**. A save keeps a trusted file trusted. A new project or local file made by the pane is trusted.
+- **Changed meanwhile**: when a file that you change, or the project of the session, is not what the pane showed, nothing is written. The pane shows the new list. Check it and try again.
+- **Links**: Herd does not write a project or local file that is a link, or that sits in a `.claude` folder which links to a place outside the project. When two of the three rule files are one file because of a link, the pane refuses every change.
+- **Warnings**: the pane tells you when a file cannot be read, when it has records that Herd cannot read (they stay in the file), when git does not ignore the local file, and when automation is off. With automation off, you can still change rules.
+- **Older service**: when the running Herd service is too old for the pane, press **Restart Herd service**. This can take up to a minute. Then press **Refresh**.
+
+The plugin option **Agent pane** turns this pane off too.
+
 ## What runs and what is sent
 
 - **Hooks** run `node` on the scripts in `scripts/`. They send each event to the Herd service on `127.0.0.1` and nowhere else.
 - **The Herd service** is `bin/herd-service.cjs`, a background `node` process the plugin starts when none runs. It listens on loopback only (`127.0.0.1` and `::1`, same port), needs a token stored in `~/.claude-herd/service.json` with owner-only permissions, and keeps its state (sessions, stats, history) in `~/.claude-herd/`. It also runs `claude` and `git` commands on this machine, to list sessions and plugins and to name each session's branch. The file is generated, not minified, from the readable source in [`packages/herd-service`](../../packages/herd-service) by `pnpm build`; CI fails when it is stale. `hooks/lib/herd-view.js` is generated the same way from [`packages/model`](../../packages/model).
-- **The pane** (`hooks/mod.tsx`) reads the service's state on `127.0.0.1`, and ⧉ opens a `vscode://` link.
+- **The pane** (`hooks/mod.tsx`) reads the service's state on `127.0.0.1`, and ⧉ opens a `vscode://` link. The `/herd:auto` pane sends your rule changes to the service on `127.0.0.1`, and the service writes the rule files.
 - **The Herd page** is served by the service at `/m/<session>`. Its URL carries a page ticket: it opens that one session's page, and nothing else. It is not the service token. The service swaps the ticket for a cookie limited to that page and drops it from the address. The service checks `Host` and `Origin` on page requests, so other sites cannot reach the page. A service restart makes old page links stop working; Herd surfaces always hand out a fresh one.
 - **The `SessionStart` note** (`scripts/session-note.mjs`) adds a short text to every session's context while the service runs: how to run `scripts/ask.mjs` and `scripts/tasks.mjs`. It holds neither the page URL nor the service token.
 - **Trust:** Herd treats Claude on this machine as trusted. Claude's tools run as you, so a script Claude starts can read `~/.claude-herd/service.json` and answer Herd's Allow/Deny prompts itself. Herd keeps the page URL out of the model's context, but does not stop a script that goes looking. A key that Claude cannot read is planned.
