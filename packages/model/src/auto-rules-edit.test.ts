@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyRuleChanges,
+  completeIds,
   type AutoRuleChange,
   type EditCode,
   isComplete,
@@ -407,5 +408,29 @@ describe('isComplete', () => {
   it('looks at the used record, and is false for an unknown id', () => {
     expect(isComplete(file(rule(), { id: 'x', enabled: false }), 'x')).toBe(false);
     expect(isComplete(file(), 'x')).toBe(false);
+  });
+});
+
+describe('completeIds', () => {
+  it('gives the ids for which isComplete is true', () => {
+    const raw = file(rule({ id: 'A' }), rule({ id: 'b', enabled: false }), { id: 'c', enabled: false }, rule({ id: 'd' }), { id: 'd', enabled: false }, unreadable({ id: 'e' }), 7);
+    expect([...completeIds(raw)]).toEqual(['a', 'b']);
+    for (const id of ['a', 'b', 'c', 'd', 'e']) expect(completeIds(raw).has(id)).toBe(isComplete(raw, id));
+  });
+
+  it('reads each record a fixed number of times, however many there are', () => {
+    const readsPerRecord = (count: number): number => {
+      let reads = 0;
+      const records = Array.from({ length: count }, (_, index) => ({
+        ...rule(),
+        get id() {
+          reads += 1;
+          return `r${String(index)}`;
+        },
+      }));
+      expect(completeIds(file(...records)).size).toBe(count);
+      return reads / count;
+    };
+    expect(readsPerRecord(400)).toBe(readsPerRecord(4));
   });
 });

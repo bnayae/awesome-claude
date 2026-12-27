@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -70,4 +70,22 @@ describe('countBranchCommits', () => {
     expect(countBranchCommits('/x', () => null)).toBeNull();
     expect(countBranchCommits('/x', (args) => (args[0] === 'rev-list' ? 'abc' : null))).toBeNull();
   });
+});
+
+test('a program that the git config of a repository names as its fsmonitor is not started', () => {
+  const watched = path.join(root, 'watched');
+  const marker = path.join(root, 'fsmonitor-ran');
+  const script = path.join(root, 'fsmonitor.sh');
+  git(root, 'init', '--initial-branch=main', watched);
+  writeFileSync(path.join(watched, 'a.txt'), 'a');
+  git(watched, 'add', '.');
+  writeFileSync(script, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
+  git(watched, 'config', 'core.fsmonitor', script);
+  gitRunner(['check-ignore', '-q', '--', path.join(watched, 'a.txt')], watched);
+  gitRunner(['status', '--short'], watched);
+  resolvePlace(watched, gitRunner);
+  expect(existsSync(marker)).toBe(false);
+  // The script does run for a git call without the switch, so the check above means something.
+  git(watched, 'status', '--short');
+  expect(existsSync(marker)).toBe(true);
 });

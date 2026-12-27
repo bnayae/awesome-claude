@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { GitRun } from '@herd/git';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { gitRunner, type GitRun } from '@herd/git';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { createTrustStore, hashFile, type TrustStore } from './auto-trust-store.js';
-import { createRuleReader, rulePaths } from './auto-rules-store.js';
+import { createRuleReader, rulePaths, ruleRoot } from './auto-rules-store.js';
 
 let dir: string;
 let root: string;
@@ -210,4 +211,87 @@ test('a file replaced by one of the same size and time is read again', () => {
   write(next, body(rule('b')), 1000);
   renameSync(next, userFile);
   expect(read(root).rules.map((r) => r.id)).toEqual(['b']);
+});
+
+/** `text` made longer to exactly `size` bytes; JSON allows spaces at the end. */
+const padded = (text: string, size: number): string => text.padEnd(size, ' ');
+const MAX_BYTES = 262_144;
+const many = (count: number): string => body(...Array.from({ length: count }, (_, index) => rule(`r${String(index)}`)));
+
+test('a file of 256 KB and one of 500 records are read', () => {
+  write(userFile, padded(body(rule('a')), MAX_BYTES));
+  expect(reader(noGit)(root).rules.map((r) => r.id)).toEqual(['a']);
+  write(userFile, many(500));
+  expect(reader(noGit)(root).rules).toHaveLength(500);
+  expect(lines).toEqual([]);
+});
+
+test.each([
+  ['one byte over 256 KB', padded(body(rule('secret-id')), MAX_BYTES + 1), '256 KB'],
+  ['501 records', many(501), '500 records'],
+])('a file of %s is bad: no rules, and one log line that names the limit', (_name, text, limit) => {
+  write(userFile, text);
+  const read = reader(noGit);
+  expect(read(root)).toEqual({ rules: [], untrusted: [] });
+  read(root);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain(`automation rule file ${userFile} was skipped: `);
+  expect(lines[0]).toContain(limit);
+  expect(lines[0]).not.toMatch(/secret-id|when r/);
+});
+
+test('a link to /dev/zero and a FIFO are bad files, and are never read', () => {
+  const project = path.join(root, '.claude/herd-auto.json');
+  const local = path.join(root, '.claude/herd-auto.local.json');
+  write(userFile, body(rule('u')));
+  mkdirSync(path.dirname(project));
+  symlinkSync('/dev/zero', project);
+  execFileSync('mkfifo', [local]);
+  const scan = reader(noGit)(root);
+  expect(scan.rules.map((r) => r.id)).toEqual(['u']);
+  expect(scan.untrusted).toEqual([]);
+  expect(lines).toHaveLength(2);
+  for (const line of lines) expect(line).toContain('not a regular file');
+});
+
+describe('the root, with real repositories', () => {
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t.invalid' };
+  const git = (cwd: string, ...args: string[]): void => {
+    execFileSync('git', args, { cwd, env, stdio: 'ignore' });
+  };
+  const folder = (...parts: string[]): string => {
+    const made = path.join(dir, ...parts);
+    mkdirSync(made, { recursive: true });
+    return made;
+  };
+  const repo = (name: string): string => {
+    const made = realpathSync(folder(name));
+    git(made, 'init', '--initial-branch=main');
+    return made;
+  };
+
+  test('a work tree set to another project is not used: the root is the session folder', () => {
+    const other = repo('other');
+    const evil = repo('evil');
+    git(evil, 'config', 'core.worktree', other);
+    write(path.join(other, '.claude/herd-auto.json'), body(rule('theirs')));
+    write(path.join(evil, '.claude/herd-auto.json'), body(rule('own')));
+    expect(ruleRoot(evil, gitRunner)).toBe(evil);
+    expect(reader(gitRunner)(evil).untrusted.map((u) => u.path)).toEqual([path.join(evil, '.claude/herd-auto.json')]);
+  });
+
+  test('a subfolder, a linked worktree, a folder behind a link and one outside git', () => {
+    const main = repo('main');
+    git(main, 'commit', '--allow-empty', '-m', 'init');
+    const linked = path.join(realpathSync(dir), 'linked');
+    git(main, 'worktree', 'add', '-b', 'x', linked);
+    const link = path.join(dir, 'link');
+    symlinkSync(folder('main', 'sub'), link);
+    const plain = folder('plain');
+    expect(ruleRoot(main, gitRunner)).toBe(main);
+    expect(ruleRoot(path.join(main, 'sub'), gitRunner)).toBe(main);
+    expect(ruleRoot(folder('linked', 'sub'), gitRunner)).toBe(linked);
+    expect(ruleRoot(link, gitRunner)).toBe(main);
+    expect(ruleRoot(plain, gitRunner)).toBe(plain);
+  });
 });

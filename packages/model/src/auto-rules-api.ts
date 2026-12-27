@@ -21,7 +21,7 @@ export interface AutoLogView {
 export interface AutoFileView {
   readonly scope: AutoScope;
   readonly path: string;
-  readonly state: 'missing' | 'ok' | 'bad'; // bad: not readable, not JSON, or an unknown version
+  readonly state: 'missing' | 'ok' | 'bad'; // bad: not a regular file, not readable, over a limit, not JSON, or an unknown version
   readonly hash: string | null; // null when missing or not readable
   readonly trusted: boolean; // always true for user, and for a missing file
   readonly gitIgnored?: boolean; // local only, and only inside git

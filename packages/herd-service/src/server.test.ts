@@ -1457,6 +1457,17 @@ describe('local session page (session monitor)', () => {
       expect(lines.join('\n')).not.toContain('SECRET');
     });
 
+    test('the log of a 500 holds the code of the error', async () => {
+      const lines: string[] = [];
+      const fail = (): never => {
+        throw Object.assign(new Error('SECRET rule text'), { code: 'EACCES' });
+      };
+      const info = await start({ ruleAdmin: { list: fail, change: fail, trust: fail }, log: (line) => { lines.push(line); } });
+      expect((await call(info, 'list')).status).toBe(500);
+      expect(lines.filter((line) => line.includes('/auto-rules/list'))).toEqual(['request failed: /auto-rules/list (EACCES)']);
+      expect(lines.join('\n')).not.toContain('SECRET');
+    });
+
     const untrustedNamed = (id: string): RuleScan['untrusted'] => [{ path: '/r/s1-repo/.claude/herd-auto.json', scope: 'project', hash: HASH, rules: [{ id, when: 'a plan' }] }];
     /** An open page whose list of untrusted files the service now holds, while the reader already gives a newer one. */
     async function stalePage(answer: AutoChangeAnswer): Promise<{ info: ServiceInfo; page: PageSocket }> {

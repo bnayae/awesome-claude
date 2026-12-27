@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { GitRun } from '@herd/git';
+import { gitRunner, type GitRun } from '@herd/git';
 import { touchedScopes, type AutoChangeAnswer, type AutoChangeRequest, type AutoFileView, type AutoRuleChange, type AutoRulesView, type AutoScope } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { appendAutoLog } from './auto-log.js';
@@ -679,4 +680,133 @@ describe('a session that moved to another project', () => {
     expectMoved(() => admin().change({ cwd: other, root, expected: { project: hashOf('{bad') }, changes: [add('project', 'a')] }));
     expectMoved(() => admin().trust({ cwd: other, root, scope: 'project', hash: hashOf('{bad') }));
   });
+});
+
+describe('the limits of a rule file', () => {
+  const MAX_BYTES = 262_144;
+  const many = (count: number): string => body(...Array.from({ length: count }, (_, index) => rule(`r${String(index)}`)));
+
+  test('a file of 256 KB and one of 500 records are listed', () => {
+    write(userFile, body(rule('a')).padEnd(MAX_BYTES, ' '));
+    write(projectFile, many(500));
+    const view = viewOf(root);
+    expect(statusesOf(view, 'user')).toEqual(['a:on']);
+    expect(fileOf(view, 'project')).toMatchObject({ state: 'ok', unreadable: 0 });
+    expect(fileOf(view, 'project').rules).toHaveLength(500);
+  });
+
+  test('a file over a limit is bad: it is listed with no rules, and takes no trust and no change', () => {
+    write(userFile, body(rule('a')).padEnd(MAX_BYTES + 1, ' '));
+    write(projectFile, many(501));
+    const view = viewOf(root);
+    expect(fileOf(view, 'user')).toMatchObject({ state: 'bad', hash: null, rules: [] });
+    expect(fileOf(view, 'project')).toMatchObject({ state: 'bad', hash: hashOf(many(501)), rules: [] });
+    expectNoWrite(() => change([add('user', 'b')]), 'bad-file');
+    expect(admin().trust({ cwd: root, root, scope: 'project', hash: hashOf(many(501)) })).toMatchObject({ ok: false, code: 'bad-file' });
+  });
+
+  test('a link to /dev/zero and a FIFO are bad files, and are never read', () => {
+    mkdirSync(path.dirname(projectFile));
+    symlinkSync('/dev/zero', projectFile);
+    execFileSync('mkfifo', [localFile]);
+    const view = viewOf(root);
+    expect(fileOf(view, 'project')).toMatchObject({ state: 'bad', hash: null, trusted: false });
+    expect(fileOf(view, 'local')).toMatchObject({ state: 'bad', hash: null, trusted: false });
+  });
+
+  test('a save may fill a file to 500 records, and no further', () => {
+    writeTrusted(projectFile, many(499));
+    expect(change([add('project', 'last')]).ok).toBe(true);
+    const answer = expectNoWrite(() => change([add('project', 'more')]), 'bad-file');
+    expect(answer.ok ? '' : answer.message).toContain('500 records');
+    expect(answer.ok ? '' : answer.message).toContain(projectFile);
+  });
+
+  test('a save may fill a file to 256 KB, and no further', () => {
+    const saved = (pad: string): string => `${JSON.stringify({ version: 1, pad, rules: [added('b')] }, null, 2)}\n`;
+    const pad = 'p'.repeat(MAX_BYTES - saved('').length);
+    writeTrusted(projectFile, JSON.stringify({ version: 1, pad: `${pad}p`, rules: [] }));
+    const answer = expectNoWrite(() => change([add('project', 'b')]), 'bad-file');
+    expect(answer.ok ? '' : answer.message).toContain('256 KB');
+    expect(answer.ok ? '' : answer.message).not.toContain('ppp');
+    writeTrusted(projectFile, JSON.stringify({ version: 1, pad, rules: [] }));
+    expect(change([add('project', 'b')]).ok).toBe(true);
+    expect(statSync(projectFile).size).toBe(MAX_BYTES);
+    expect(statusesOf(viewOf(root), 'project')).toEqual(['b:on']);
+  });
+
+  test('a move into a full file changes neither file, so no broader rule turns on', () => {
+    write(userFile, body(rule('a', 'broad')));
+    writeTrusted(projectFile, body(rule('a')));
+    writeTrusted(localFile, many(500));
+    const answer = expectNoWrite(() => change([{ kind: 'move', scope: 'project', id: 'a', to: 'local' }]), 'bad-file');
+    expect(statusesOf(answer.view, 'user')).toEqual(['a:overridden']);
+  });
+});
+
+describe('the code of a failed write is in the log, and never the text of the error', () => {
+  const failWith = (code: string, from = 1): ((from: string, to: string) => void) => {
+    let calls = 0;
+    return (source, target) => {
+      calls += 1;
+      if (calls >= from) throw Object.assign(new Error('SECRET text'), { code: calls === from ? code : 'EIO' });
+      renameSync(source, target);
+    };
+  };
+
+  test('write-failed', () => {
+    const answer = expectNoWrite(() => change([add('user', 'a')], {}, { rename: failWith('ENOSPC') }), 'write-failed');
+    expect(Object.keys(answer).sort()).toEqual(['code', 'message', 'ok', 'view']);
+    expect(lines.join('\n')).toContain('write-failed (ENOSPC)');
+    expect(lines.join('\n')).not.toContain('SECRET');
+  });
+
+  test('partial-write', () => {
+    writeTrusted(projectFile, body(rule('a')));
+    const answer = change([add('project', 'b'), add('local', 'c')], {}, { rename: failWith('ENOSPC', 2) });
+    expect(answer).toMatchObject({ ok: false, code: 'partial-write' });
+    expect(lines.join('\n')).toContain('partial-write (ENOSPC, EIO)');
+    expect(lines.join('\n')).not.toContain('SECRET');
+  });
+
+  test('trust-not-saved, for a change and for a trust', () => {
+    write(projectFile, body(rule('a')));
+    mkdirSync(home, { recursive: true });
+    chmodSync(home, 0o500);
+    try {
+      const locked = createTrustStore(home, (line) => lines.push(line));
+      expect(change([add('local', 'b')], {}, { trust: locked })).toMatchObject({ ok: false, code: 'trust-not-saved' });
+      expect(lines.filter((line) => line.includes('EACCES'))).toHaveLength(1);
+      lines = [];
+      expect(admin({ trust: locked }).trust({ cwd: root, root, scope: 'project', hash: hashOf(body(rule('a'))) })).toMatchObject({ ok: false, code: 'trust-not-saved' });
+      expect(lines.filter((line) => line.includes('EACCES'))).toHaveLength(1);
+    } finally {
+      chmodSync(home, 0o700);
+    }
+  });
+});
+
+test('a repository whose git config names another project as its work tree: that project is not read and not written', () => {
+  const git = (cwd: string, ...args: string[]): void => {
+    execFileSync('git', args, { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }, stdio: 'ignore' });
+  };
+  const [other, evil] = ['other', 'evil'].map((name) => {
+    const made = path.join(dir, name);
+    mkdirSync(made);
+    git(made, 'init', '--initial-branch=main');
+    return realpathSync(made);
+  });
+  if (other === undefined || evil === undefined) throw new Error('no repositories');
+  git(evil, 'config', 'core.worktree', other);
+  const theirs = path.join(other, '.claude', 'herd-auto.json');
+  write(theirs, body(rule('theirs')));
+  const rules = admin({ gitRun: gitRunner });
+  const view = rules.list(evil);
+  expect(view?.root).toBe(evil);
+  expect(fileOf(view ?? undefined, 'project').state).toBe('missing');
+  expect(fileOf(view ?? undefined, 'local')).not.toHaveProperty('gitIgnored');
+  expect(rules.change({ cwd: evil, root: evil, expected: { project: null }, changes: [add('project', 'mine')] })?.ok).toBe(true);
+  expect(textOf(path.join(evil, '.claude', 'herd-auto.json'))).toContain('when mine');
+  expect(textOf(theirs)).toBe(body(rule('theirs')));
+  expect(rules.trust({ cwd: evil, root: other, scope: 'project', hash: hashOf(body(rule('theirs'))) })).toMatchObject({ ok: false, code: 'stale' });
 });

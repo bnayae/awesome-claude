@@ -6,6 +6,7 @@ import {
   parseAutoRuleFile,
   type RuleWithStatus,
   usedRecordIndex,
+  usedRecords,
   validRuleId,
   validText,
 } from './auto-rules.js';
@@ -202,9 +203,20 @@ export function unreadableCount(file: JsonRecord): number {
   return recordsOf(file).filter((record) => readRecord(record) === undefined).length;
 }
 
-/** True when the used record of this id can be turned on as it is: it would be a valid rule, and its text is one that phase 1 shows. */
-export function isComplete(file: JsonRecord, id: string): boolean {
+/**
+ * The ids whose used record can be turned on as it is: it would be a valid rule, and its text is one that phase 1 shows.
+ * One pass over the records, as a list asks this for each of its rules.
+ */
+export function completeIds(file: JsonRecord): ReadonlySet<string> {
   const records = recordsOf(file);
-  const record = records[usedRecordIndex(records, id)];
-  return isRecord(record) && !showsNoText(record) && isValid({ ...record, enabled: true });
+  const complete = [...usedRecords(records)].filter(([, { index }]) => {
+    const record = records[index];
+    return isRecord(record) && !showsNoText(record) && isValid({ ...record, enabled: true });
+  });
+  return new Set(complete.map(([id]) => id));
+}
+
+/** `completeIds` for one id. */
+export function isComplete(file: JsonRecord, id: string): boolean {
+  return completeIds(file).has(id.toLowerCase());
 }

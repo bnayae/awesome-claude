@@ -3731,7 +3731,7 @@ var require_websocket_server = __commonJS({
 });
 
 // src/main.ts
-var import_node_fs13 = require("node:fs");
+var import_node_fs14 = require("node:fs");
 var import_node_os4 = require("node:os");
 var import_node_path11 = __toESM(require("node:path"), 1);
 
@@ -3953,30 +3953,24 @@ function parseFullRule(value, id) {
 function takesOver(next, used) {
   return used === void 0 || used.enabled && !next.enabled;
 }
-function usedRecordIndex(records, id) {
-  const wanted = id.toLowerCase();
-  let used;
-  let usedIndex = -1;
+function usedRecords(records) {
+  const used = /* @__PURE__ */ new Map();
   records.forEach((record, index) => {
     const rule = parseRule(record);
-    if (rule?.id !== wanted || !takesOver(rule, used)) return;
-    used = rule;
-    usedIndex = index;
+    if (rule !== void 0 && takesOver(rule, used.get(rule.id)?.rule)) used.set(rule.id, { index, rule });
   });
-  return usedIndex;
+  return used;
+}
+function usedRecordIndex(records, id) {
+  return usedRecords(records).get(id.toLowerCase())?.index ?? -1;
 }
 function parseAutoRuleFile(json) {
   if (!isRecord(json)) return new Error("rule file is not an object");
   if (json["version"] !== 1) return new Error("rule file version must be 1");
   const raw = json["rules"];
   if (!Array.isArray(raw)) return new Error("rule file has no rules array");
-  const byId = /* @__PURE__ */ new Map();
   const items = raw;
-  for (const item of items) {
-    const rule = parseRule(item);
-    if (rule !== void 0 && takesOver(rule, byId.get(rule.id))) byId.set(rule.id, rule);
-  }
-  return { version: 1, rules: [...byId.values()] };
+  return { version: 1, rules: [...usedRecords(items).values()].map(({ rule }) => rule) };
 }
 function ruleStatuses(files2) {
   const entries = AUTO_SCOPES.flatMap(
@@ -5337,10 +5331,13 @@ function newlyActive(before, after, changes) {
 function unreadableCount(file) {
   return recordsOf(file).filter((record) => readRecord(record) === void 0).length;
 }
-function isComplete(file, id) {
+function completeIds(file) {
   const records = recordsOf(file);
-  const record = records[usedRecordIndex(records, id)];
-  return isRecord(record) && !showsNoText(record) && isValid({ ...record, enabled: true });
+  const complete = [...usedRecords(records)].filter(([, { index }]) => {
+    const record = records[index];
+    return isRecord(record) && !showsNoText(record) && isValid({ ...record, enabled: true });
+  });
+  return new Set(complete.map(([id]) => id));
 }
 
 // ../model/src/auto-rules-api.ts
@@ -5562,9 +5559,10 @@ function pluginState(plugins, expectedVersion) {
 // ../git/src/place.ts
 var import_node_child_process2 = require("node:child_process");
 var import_node_path = __toESM(require("node:path"), 1);
+var SAFE_CONFIG = ["-c", "core.fsmonitor=false"];
 var gitRunner = (args, cwd) => {
   try {
-    return (0, import_node_child_process2.execFileSync)("git", [...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5e3 }).trim();
+    return (0, import_node_child_process2.execFileSync)("git", [...SAFE_CONFIG, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5e3 }).trim();
   } catch {
     return null;
   }
@@ -5742,7 +5740,7 @@ function claudeAutoJudge(claude, cwd, timeoutMs = AUTO_JUDGE_TIMEOUT_MS) {
 }
 
 // src/auto-rules-admin.ts
-var import_node_fs6 = require("node:fs");
+var import_node_fs7 = require("node:fs");
 var import_node_path6 = __toESM(require("node:path"), 1);
 
 // src/auto-log.ts
@@ -5798,12 +5796,18 @@ function readAutoLog(home, limit) {
 }
 
 // src/auto-rules-store.ts
-var import_node_fs4 = require("node:fs");
-var import_node_path4 = __toESM(require("node:path"), 1);
+var import_node_fs6 = require("node:fs");
+var import_node_path5 = __toESM(require("node:path"), 1);
 
 // src/auto-trust-store.ts
 var import_node_crypto = require("node:crypto");
 var import_node_fs3 = require("node:fs");
+
+// src/error-code.ts
+function errorCode(error) {
+  const code = error instanceof Error && "code" in error ? error.code : void 0;
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code) ? code : "unknown";
+}
 
 // src/versioned-file.ts
 var import_node_fs2 = require("node:fs");
@@ -5891,8 +5895,9 @@ function createTrustStore(home, log) {
     const changed = Object.fromEntries(entries.map(({ path: path12, hash }) => [path12, hash]));
     try {
       saveVersioned(home, SPEC, { files: { ...files2, ...changed } });
-    } catch {
+    } catch (error) {
       log("auto-trust.json could not be saved");
+      log(`the save of auto-trust.json failed with ${errorCode(error)}`);
       return null;
     }
     return entries.map(({ path: path12 }) => ({ path: path12, hash: files2[path12] }));
@@ -5919,89 +5924,44 @@ function createTrustStore(home, log) {
   };
 }
 
-// src/auto-rules-store.ts
-function rulePaths(userFile, root) {
-  return {
-    user: userFile,
-    project: import_node_path4.default.join(root, ".claude", "herd-auto.json"),
-    local: import_node_path4.default.join(root, ".claude", "herd-auto.local.json")
-  };
-}
-function parseRuleBytes(bytes) {
-  const hash = hashFile(bytes);
-  let json;
-  try {
-    json = JSON.parse(bytes.toString("utf8"));
-  } catch {
-    return { ok: false, hash, error: "rule file is not valid JSON" };
+// src/rule-file-read.ts
+var import_node_fs4 = require("node:fs");
+var RULE_FILE_MAX_BYTES = 262144;
+var TOO_BIG = "rule file is larger than 256 KB";
+var NOT_REGULAR = "rule file is not a regular file";
+function readBounded(fd) {
+  const buffer = Buffer.alloc(RULE_FILE_MAX_BYTES + 1);
+  let length = 0;
+  while (length < buffer.length) {
+    const count = (0, import_node_fs4.readSync)(fd, buffer, length, buffer.length - length, null);
+    if (count === 0) break;
+    length += count;
   }
-  if (!isRecord(json)) return { ok: false, hash, error: "rule file is not an object" };
-  const parsed = parseAutoRuleFile(json);
-  return parsed instanceof Error ? { ok: false, hash, error: parsed.message } : { ok: true, hash, json, rules: parsed.rules };
+  return Buffer.from(buffer.subarray(0, length));
 }
-function readRules(file) {
+function readRuleFile(file) {
   try {
-    const parsed = parseRuleBytes((0, import_node_fs4.readFileSync)(file));
-    return parsed.ok ? { hash: parsed.hash, rules: parsed.rules } : new Error(parsed.error);
-  } catch {
-    return new Error("rule file could not be read");
-  }
-}
-function activeRules(statuses) {
-  const counted = statuses.filter((item) => item.status !== "untrusted");
-  const on = new Map(counted.filter((item) => item.status === "on").map(({ scope, rule }) => [rule.id, { ...rule, scope }]));
-  return [...new Set(counted.map((item) => item.rule.id))].flatMap((id) => on.get(id) ?? []);
-}
-function createRuleReader(options) {
-  const cache = /* @__PURE__ */ new Map();
-  function load(file) {
-    let mtimeMs;
-    let size;
-    let ino;
+    if (!(0, import_node_fs4.statSync)(file).isFile()) return { kind: "bad", error: NOT_REGULAR };
+    const fd = (0, import_node_fs4.openSync)(file, import_node_fs4.constants.O_RDONLY | import_node_fs4.constants.O_NONBLOCK);
     try {
-      ({ mtimeMs, size, ino } = (0, import_node_fs4.statSync)(file));
-    } catch {
-      cache.delete(file);
-      return void 0;
+      const stat3 = (0, import_node_fs4.fstatSync)(fd);
+      if (!stat3.isFile()) return { kind: "bad", error: NOT_REGULAR };
+      if (stat3.size > RULE_FILE_MAX_BYTES) return { kind: "bad", error: TOO_BIG };
+      const bytes = readBounded(fd);
+      return bytes.length > RULE_FILE_MAX_BYTES ? { kind: "bad", error: TOO_BIG } : { kind: "ok", bytes };
+    } finally {
+      (0, import_node_fs4.closeSync)(fd);
     }
-    const hit = cache.get(file);
-    if (hit?.mtimeMs === mtimeMs && hit.size === size && hit.ino === ino) return hit;
-    const read = readRules(file);
-    if (read instanceof Error) {
-      options.log(`automation rule file ${file} was skipped: ${read.message}`);
-      const bad = { mtimeMs, size, ino, hash: "", rules: [] };
-      cache.set(file, bad);
-      return bad;
-    }
-    const fresh = { mtimeMs, size, ino, ...read };
-    cache.set(file, fresh);
-    return fresh;
+  } catch (error) {
+    const code = errorCode(error);
+    return code === "ENOENT" || code === "ENOTDIR" ? { kind: "missing" } : { kind: "bad", error: `rule file could not be read (${code})` };
   }
-  return (cwd) => {
-    const root = resolvePlace(cwd, options.gitRun).place.path;
-    const paths = rulePaths(options.userFile, root);
-    const files2 = [];
-    const untrusted = [];
-    for (const scope of AUTO_SCOPES) {
-      const file = paths[scope];
-      const loaded = load(file);
-      if (loaded === void 0) continue;
-      const trusted = scope === "user" || options.trust.isTrusted(file, loaded.hash);
-      files2.push({ scope, trusted, rules: loaded.rules });
-      if (trusted) continue;
-      const enabled = loaded.rules.filter((rule) => rule.enabled);
-      if (enabled.length > 0) {
-        untrusted.push({ path: file, scope, hash: loaded.hash, rules: enabled.map(({ id, when }) => ({ id, when })) });
-      }
-    }
-    return { rules: activeRules(ruleStatuses(files2)), untrusted };
-  };
 }
 
 // src/rule-file-writer.ts
 var import_node_crypto2 = require("node:crypto");
 var import_node_fs5 = require("node:fs");
-var import_node_path5 = __toESM(require("node:path"), 1);
+var import_node_path4 = __toESM(require("node:path"), 1);
 var NEW_FILE_MODE = { user: 384, project: 420, local: 384 };
 function kindAt(file) {
   const stat3 = (0, import_node_fs5.lstatSync)(file, { throwIfNoEntry: false });
@@ -6009,30 +5969,34 @@ function kindAt(file) {
   return stat3.isSymbolicLink() ? "link" : "other";
 }
 function isInside(target, folder) {
-  const relative = import_node_path5.default.relative(folder, target);
-  return relative !== ".." && !relative.startsWith(`..${import_node_path5.default.sep}`) && !import_node_path5.default.isAbsolute(relative);
+  const relative = import_node_path4.default.relative(folder, target);
+  return relative !== ".." && !relative.startsWith(`..${import_node_path4.default.sep}`) && !import_node_path4.default.isAbsolute(relative);
 }
 function safeTarget(scope, file, root) {
   try {
     const isLink = kindAt(file) === "link";
     if (scope === "user") return isLink ? (0, import_node_fs5.realpathSync)(file) : file;
     if (isLink) return null;
-    const folder = import_node_path5.default.dirname(file);
+    const folder = import_node_path4.default.dirname(file);
     if (kindAt(folder) === "missing") return file;
     return isInside((0, import_node_fs5.realpathSync)(folder), (0, import_node_fs5.realpathSync)(root)) ? file : null;
   } catch {
     return null;
   }
 }
-function realFile(file) {
+var LINKS_MAX = 40;
+function realFile(file, links = LINKS_MAX) {
   try {
     return import_node_fs5.realpathSync.native(file);
   } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    if (errorCode(error) !== "ENOENT") throw error;
   }
-  const folder = import_node_path5.default.dirname(file);
-  if (kindAt(file) === "link") return realFile(import_node_path5.default.resolve(import_node_fs5.realpathSync.native(folder), (0, import_node_fs5.readlinkSync)(file)));
-  return folder === file ? file : import_node_path5.default.join(realFile(folder), import_node_path5.default.basename(file));
+  const folder = import_node_path4.default.dirname(file);
+  if (kindAt(file) === "link") {
+    if (links === 0) throw new Error("too many links");
+    return realFile(import_node_path4.default.resolve(import_node_fs5.realpathSync.native(folder), (0, import_node_fs5.readlinkSync)(file)), links - 1);
+  }
+  return folder === file ? file : import_node_path4.default.join(realFile(folder, links), import_node_path4.default.basename(file));
 }
 function isSameFile(first, second) {
   try {
@@ -6064,11 +6028,11 @@ function removeTemp(temp) {
   }
 }
 function stage(write) {
-  (0, import_node_fs5.mkdirSync)(import_node_path5.default.dirname(write.target), { recursive: true });
+  (0, import_node_fs5.mkdirSync)(import_node_path4.default.dirname(write.target), { recursive: true });
   const mode = write.before === null ? NEW_FILE_MODE[write.scope] : (0, import_node_fs5.statSync)(write.target).mode & 511;
   return { ...write, mode, temp: writeTemp(write.target, write.bytes, mode) };
 }
-function putBack({ target, before, mode }, rename) {
+function putBack({ target, before, mode }, rename, report) {
   let temp;
   try {
     if (before === null) {
@@ -6078,25 +6042,27 @@ function putBack({ target, before, mode }, rename) {
       rename(temp, target);
     }
     return true;
-  } catch {
+  } catch (error) {
+    report(errorCode(error));
     if (temp !== void 0) removeTemp(temp);
     return false;
   }
 }
-function succeeds(action) {
+function succeeds(action, report) {
   try {
     action();
     return true;
-  } catch {
+  } catch (error) {
+    report(errorCode(error));
     return false;
   }
 }
-function writeRuleFiles(writes, saveTrust, rename = import_node_fs5.renameSync) {
+function writeRuleFiles(writes, saveTrust, rename = import_node_fs5.renameSync, report = () => void 0) {
   const staged = [];
   try {
     if (!succeeds(() => {
       for (const write of writes) staged.push(stage(write));
-    })) return { ok: false, code: "write-failed" };
+    }, report)) return { ok: false, code: "write-failed" };
     const undoTrust = saveTrust();
     if (undoTrust === null) return { ok: false, code: "trust-not-saved" };
     const replaced = [];
@@ -6105,17 +6071,107 @@ function writeRuleFiles(writes, saveTrust, rename = import_node_fs5.renameSync) 
         rename(item.temp, item.target);
         replaced.push(item);
       }
-    });
+    }, report);
     if (renamed) return { ok: true };
-    const paths = replaced.filter((item) => !putBack(item, rename)).map((item) => item.target);
+    const paths = replaced.filter((item) => !putBack(item, rename, report)).map((item) => item.target);
     const restored = staged.map((item) => item.target).filter((target) => !paths.includes(target));
     const trustIsBack = succeeds(() => {
       undoTrust(restored);
-    });
+    }, () => void 0);
     return paths.length === 0 && trustIsBack ? { ok: false, code: "write-failed" } : { ok: false, code: "partial-write", paths };
   } finally {
     for (const { temp } of staged) removeTemp(temp);
   }
+}
+
+// src/auto-rules-store.ts
+var RULE_RECORDS_MAX = 500;
+function ruleRoot(cwd, gitRun) {
+  const top = resolvePlace(cwd, gitRun).place.path;
+  try {
+    return isInside((0, import_node_fs6.realpathSync)(cwd), (0, import_node_fs6.realpathSync)(top)) ? top : cwd;
+  } catch {
+    return cwd;
+  }
+}
+function rulePaths(userFile, root) {
+  return {
+    user: userFile,
+    project: import_node_path5.default.join(root, ".claude", "herd-auto.json"),
+    local: import_node_path5.default.join(root, ".claude", "herd-auto.local.json")
+  };
+}
+function parseRuleBytes(bytes) {
+  const hash = hashFile(bytes);
+  if (bytes.length > RULE_FILE_MAX_BYTES) return { ok: false, hash, error: TOO_BIG };
+  let json;
+  try {
+    json = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    return { ok: false, hash, error: "rule file is not valid JSON" };
+  }
+  if (!isRecord(json)) return { ok: false, hash, error: "rule file is not an object" };
+  const { rules } = json;
+  if (Array.isArray(rules) && rules.length > RULE_RECORDS_MAX) return { ok: false, hash, error: `rule file has more than ${String(RULE_RECORDS_MAX)} records` };
+  const parsed = parseAutoRuleFile(json);
+  return parsed instanceof Error ? { ok: false, hash, error: parsed.message } : { ok: true, hash, json, rules: parsed.rules };
+}
+function readRules(file) {
+  const read = readRuleFile(file);
+  if (read.kind === "missing") return new Error("rule file could not be read");
+  if (read.kind === "bad") return new Error(read.error);
+  const parsed = parseRuleBytes(read.bytes);
+  return parsed.ok ? { hash: parsed.hash, rules: parsed.rules } : new Error(parsed.error);
+}
+function activeRules(statuses) {
+  const counted = statuses.filter((item) => item.status !== "untrusted");
+  const on = new Map(counted.filter((item) => item.status === "on").map(({ scope, rule }) => [rule.id, { ...rule, scope }]));
+  return [...new Set(counted.map((item) => item.rule.id))].flatMap((id) => on.get(id) ?? []);
+}
+function createRuleReader(options) {
+  const cache = /* @__PURE__ */ new Map();
+  function load(file) {
+    let mtimeMs;
+    let size;
+    let ino;
+    try {
+      ({ mtimeMs, size, ino } = (0, import_node_fs6.statSync)(file));
+    } catch {
+      cache.delete(file);
+      return void 0;
+    }
+    const hit = cache.get(file);
+    if (hit?.mtimeMs === mtimeMs && hit.size === size && hit.ino === ino) return hit;
+    const read = readRules(file);
+    if (read instanceof Error) {
+      options.log(`automation rule file ${file} was skipped: ${read.message}`);
+      const bad = { mtimeMs, size, ino, hash: "", rules: [] };
+      cache.set(file, bad);
+      return bad;
+    }
+    const fresh = { mtimeMs, size, ino, ...read };
+    cache.set(file, fresh);
+    return fresh;
+  }
+  return (cwd) => {
+    const root = ruleRoot(cwd, options.gitRun);
+    const paths = rulePaths(options.userFile, root);
+    const files2 = [];
+    const untrusted = [];
+    for (const scope of AUTO_SCOPES) {
+      const file = paths[scope];
+      const loaded = load(file);
+      if (loaded === void 0) continue;
+      const trusted = scope === "user" || options.trust.isTrusted(file, loaded.hash);
+      files2.push({ scope, trusted, rules: loaded.rules });
+      if (trusted) continue;
+      const enabled = loaded.rules.filter((rule) => rule.enabled);
+      if (enabled.length > 0) {
+        untrusted.push({ path: file, scope, hash: loaded.hash, rules: enabled.map(({ id, when }) => ({ id, when })) });
+      }
+    }
+    return { rules: activeRules(ruleStatuses(files2)), untrusted };
+  };
 }
 
 // src/auto-rules-admin.ts
@@ -6137,6 +6193,7 @@ var WRITE_MESSAGES = {
 var staleRefusal = (file) => ({ code: "stale", message: `what is at ${file} now is not what was shown` });
 var movedRefusal = (now, shown) => ({ code: "stale", message: `the session is now in another project: ${now}, not ${shown}` });
 var badRefusal = (file) => ({ code: "bad-file", message: `${file} is not a rule file Herd can read` });
+var unsavableRefusal = (file, error) => ({ code: "bad-file", message: `after this change Herd could not read ${file}: ${error}` });
 var refKey2 = ({ scope, id }) => `${scope}:${id.toLowerCase()}`;
 var jsonOf = ({ current }) => current.state === "ok" ? current.json : null;
 var ruleFileOf = ({ scope, trusted, current }) => ({
@@ -6146,32 +6203,22 @@ var ruleFileOf = ({ scope, trusted, current }) => ({
 });
 function isFolder(cwd) {
   try {
-    return import_node_path6.default.isAbsolute(cwd) && (0, import_node_fs6.statSync)(cwd).isDirectory();
+    return import_node_path6.default.isAbsolute(cwd) && (0, import_node_fs7.statSync)(cwd).isDirectory();
   } catch {
     return false;
   }
 }
-function errorCode(error) {
-  return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "unknown";
-}
 function createRuleAdmin(options) {
   const now = options.now ?? Date.now;
-  const rename = options.rename ?? import_node_fs6.renameSync;
-  function readBytes(file) {
-    try {
-      if ((0, import_node_fs6.statSync)(file).isFile()) return (0, import_node_fs6.readFileSync)(file);
-      options.log(`automation rule file ${file} is not a regular file`);
-    } catch (error) {
-      const code = errorCode(error);
-      if (code === "ENOENT" || code === "ENOTDIR") return "missing";
-      options.log(`automation rule file ${file} could not be read (${code})`);
-    }
-    return "unreadable";
-  }
+  const rename = options.rename ?? import_node_fs7.renameSync;
   function readState(file) {
-    const bytes = readBytes(file);
-    if (bytes === "missing") return { state: "missing", hash: null };
-    if (bytes === "unreadable") return { state: "bad", hash: null };
+    const read = readRuleFile(file);
+    if (read.kind === "missing") return { state: "missing", hash: null };
+    if (read.kind === "bad") {
+      options.log(`automation rule file ${file} was skipped: ${read.error}`);
+      return { state: "bad", hash: null };
+    }
+    const { bytes } = read;
     const parsed = parseRuleBytes(bytes);
     if (!parsed.ok) return { state: "bad", hash: parsed.hash };
     return { state: "ok", hash: parsed.hash, bytes, json: parsed.json, rules: parsed.rules };
@@ -6182,7 +6229,7 @@ function createRuleAdmin(options) {
   }
   function gitIgnored(cwd, root, file) {
     const top = options.gitRun(["rev-parse", "--show-toplevel"], cwd);
-    if (top === null || top === "") return void 0;
+    if (top !== root) return void 0;
     return options.gitRun(["check-ignore", "-q", "--", file], root) !== null;
   }
   function readScopes(root) {
@@ -6194,7 +6241,7 @@ function createRuleAdmin(options) {
     };
     return { user: read("user"), project: read("project"), local: read("local") };
   }
-  const rootOf = (cwd) => resolvePlace(cwd, options.gitRun).place.path;
+  const rootOf = (cwd) => ruleRoot(cwd, options.gitRun);
   function view(cwd) {
     const root = rootOf(cwd);
     const scopes = readScopes(root);
@@ -6202,6 +6249,7 @@ function createRuleAdmin(options) {
     const statuses = ruleStatuses(read.map(ruleFileOf));
     const files2 = read.map(({ scope, file, current, trusted }) => {
       const ignored = scope === "local" ? gitIgnored(cwd, root, file) : void 0;
+      const complete = current.state === "ok" ? completeIds(current.json) : /* @__PURE__ */ new Set();
       return {
         scope,
         path: file,
@@ -6213,7 +6261,7 @@ function createRuleAdmin(options) {
           ...rule,
           status,
           ...by === void 0 ? {} : { by },
-          complete: isComplete(current.json, rule.id)
+          complete: complete.has(rule.id)
         })) : [],
         unreadable: current.state === "ok" ? unreadableCount(current.json) : 0
       };
@@ -6259,7 +6307,7 @@ function createRuleAdmin(options) {
       const bytes = Buffer.from(`${JSON.stringify(edited.files[scope], null, 2)}
 `);
       const parsed = parseRuleBytes(bytes);
-      if (!parsed.ok) return badRefusal(file);
+      if (!parsed.ok) return unsavableRefusal(file, parsed.error);
       after.set(scope, { scope, trusted: true, rules: parsed.rules });
       writes.push({ scope, target, bytes, before: current.state === "ok" ? current.bytes : null });
       if (scope !== "user") toTrust.push({ path: file, hash: parsed.hash });
@@ -6269,9 +6317,10 @@ function createRuleAdmin(options) {
     if (activates.some((ref) => !accepted.has(refKey2(ref)))) {
       return { code: "activates", message: "this would also turn on rules that no change names", activates };
     }
-    const written = writeRuleFiles(writes, () => options.trust.trustAhead(toTrust), rename);
+    const codes = [];
+    const written = writeRuleFiles(writes, () => options.trust.trustAhead(toTrust), rename, (code) => codes.push(code));
     if (written.ok) return null;
-    options.log(`automation rule change: ${written.code} for ${writes.map(({ target }) => target).join(", ")}`);
+    options.log(`automation rule change: ${written.code}${codes.length === 0 ? "" : ` (${codes.join(", ")})`} for ${writes.map(({ target }) => target).join(", ")}`);
     return { ...written, message: WRITE_MESSAGES[written.code] };
   }
   const answer = (cwd, refused) => refused === null ? { ok: true, view: view(cwd) } : { ...refused, ok: false, view: view(cwd) };
@@ -6288,7 +6337,7 @@ function createRuleAdmin(options) {
 }
 
 // src/discovery.ts
-var import_node_fs7 = require("node:fs");
+var import_node_fs8 = require("node:fs");
 var import_node_os = require("node:os");
 var import_node_path7 = __toESM(require("node:path"), 1);
 function herdHome(env) {
@@ -6297,14 +6346,14 @@ function herdHome(env) {
 }
 var FILE2 = "service.json";
 function writeServiceInfo(home, info) {
-  (0, import_node_fs7.mkdirSync)(home, { recursive: true, mode: 448 });
+  (0, import_node_fs8.mkdirSync)(home, { recursive: true, mode: 448 });
   const tmp = import_node_path7.default.join(home, `${FILE2}.${String(process.pid)}.tmp`);
-  (0, import_node_fs7.writeFileSync)(tmp, JSON.stringify(info), { mode: 384 });
-  (0, import_node_fs7.renameSync)(tmp, import_node_path7.default.join(home, FILE2));
+  (0, import_node_fs8.writeFileSync)(tmp, JSON.stringify(info), { mode: 384 });
+  (0, import_node_fs8.renameSync)(tmp, import_node_path7.default.join(home, FILE2));
 }
 function readServiceInfo(home) {
   try {
-    const json = JSON.parse((0, import_node_fs7.readFileSync)(import_node_path7.default.join(home, FILE2), "utf8"));
+    const json = JSON.parse((0, import_node_fs8.readFileSync)(import_node_path7.default.join(home, FILE2), "utf8"));
     if (!isRecord(json)) return null;
     const port = num(json, "port");
     const token = str(json, "token");
@@ -6318,7 +6367,7 @@ function readServiceInfo(home) {
   }
 }
 function removeServiceInfo(home, pid) {
-  if (readServiceInfo(home)?.pid === pid) (0, import_node_fs7.rmSync)(import_node_path7.default.join(home, FILE2), { force: true });
+  if (readServiceInfo(home)?.pid === pid) (0, import_node_fs8.rmSync)(import_node_path7.default.join(home, FILE2), { force: true });
 }
 
 // src/kill-switch.ts
@@ -6386,7 +6435,7 @@ function startFakeSource(emit, root = "/herd-fake") {
 }
 
 // src/legacy-home.ts
-var import_node_fs8 = require("node:fs");
+var import_node_fs9 = require("node:fs");
 var import_node_os2 = require("node:os");
 var import_node_path9 = __toESM(require("node:path"), 1);
 var LEGACY_MARKER = "legacy-pending";
@@ -6398,11 +6447,11 @@ function defaultHerdHome() {
 }
 var MOVED = "data folder: moved from ~/.claude-fleet";
 function migrateLegacyHome(home, legacy, alive, options = {}) {
-  const rename = options.rename ?? import_node_fs8.renameSync;
+  const rename = options.rename ?? import_node_fs9.renameSync;
   const log = options.log ?? (() => void 0);
-  if (!(0, import_node_fs8.existsSync)(legacy)) return "no-legacy";
-  const pending = (0, import_node_fs8.existsSync)(home);
-  if (pending && !(0, import_node_fs8.existsSync)(import_node_path9.default.join(home, LEGACY_MARKER))) return "exists";
+  if (!(0, import_node_fs9.existsSync)(legacy)) return "no-legacy";
+  const pending = (0, import_node_fs9.existsSync)(home);
+  if (pending && !(0, import_node_fs9.existsSync)(import_node_path9.default.join(home, LEGACY_MARKER))) return "exists";
   if (pending) {
     const owner = readServiceInfo(home)?.pid;
     if (owner !== void 0 && alive(owner)) return "home-busy";
@@ -6456,10 +6505,10 @@ async function prepareHome(options) {
     }
     result = migrate2();
   }
-  if (result === "no-legacy") (0, import_node_fs8.rmSync)(import_node_path9.default.join(home, LEGACY_MARKER), { force: true });
+  if (result === "no-legacy") (0, import_node_fs9.rmSync)(import_node_path9.default.join(home, LEGACY_MARKER), { force: true });
   if (result === "legacy-busy" || result === "failed") {
-    (0, import_node_fs8.mkdirSync)(home, { recursive: true, mode: 448 });
-    (0, import_node_fs8.writeFileSync)(import_node_path9.default.join(home, LEGACY_MARKER), `${legacy}
+    (0, import_node_fs9.mkdirSync)(home, { recursive: true, mode: 448 });
+    (0, import_node_fs9.writeFileSync)(import_node_path9.default.join(home, LEGACY_MARKER), `${legacy}
 `);
     log("data folder: not moved yet from ~/.claude-fleet");
   }
@@ -6468,7 +6517,7 @@ async function prepareHome(options) {
 
 // src/server.ts
 var import_node_crypto6 = require("node:crypto");
-var import_node_fs12 = require("node:fs");
+var import_node_fs13 = require("node:fs");
 var import_node_http = require("node:http");
 
 // ../../node_modules/.pnpm/ws@8.22.1/node_modules/ws/wrapper.mjs
@@ -6483,11 +6532,11 @@ var import_websocket_server = __toESM(require_websocket_server(), 1);
 
 // src/chrome-opener.ts
 var import_node_child_process4 = require("node:child_process");
-var import_node_fs10 = require("node:fs");
+var import_node_fs11 = require("node:fs");
 var import_node_os3 = require("node:os");
 
 // src/chrome-profiles.ts
-var import_node_fs9 = require("node:fs");
+var import_node_fs10 = require("node:fs");
 var import_node_path10 = __toESM(require("node:path"), 1);
 function localStatePath(platform, env, home) {
   if (platform === "darwin") return import_node_path10.default.join(home, "Library", "Application Support", "Google", "Chrome", "Local State");
@@ -6517,7 +6566,7 @@ function parseLocalState(json) {
 function readChromeProfiles(file) {
   if (file === null) return [];
   try {
-    const json = JSON.parse((0, import_node_fs9.readFileSync)(file, "utf8"));
+    const json = JSON.parse((0, import_node_fs10.readFileSync)(file, "utf8"));
     return parseLocalState(json);
   } catch {
     return [];
@@ -6596,7 +6645,7 @@ function runDetached(argv, limitMs) {
   });
 }
 function defaultChromeEnv() {
-  return { platform: process.platform, env: process.env, userHome: (0, import_node_os3.homedir)(), exists: import_node_fs10.existsSync, run: (argv) => runDetached(argv, OPEN_LIMIT_MS) };
+  return { platform: process.platform, env: process.env, userHome: (0, import_node_os3.homedir)(), exists: import_node_fs11.existsSync, run: (argv) => runDetached(argv, OPEN_LIMIT_MS) };
 }
 function pickProfile(profiles, asked, stored) {
   const listed = (dir) => dir !== void 0 && profiles.some((p) => p.dir === dir);
@@ -6985,7 +7034,7 @@ function saveUsage(home, days) {
 }
 
 // src/rebuild.ts
-var import_node_fs11 = require("node:fs");
+var import_node_fs12 = require("node:fs");
 var import_promises2 = require("node:fs/promises");
 var import_node_readline = require("node:readline");
 
@@ -7232,7 +7281,7 @@ async function rebuildFromTranscript(path12) {
   }
   const builder = createBuilder();
   return new Promise((resolve) => {
-    const stream = (0, import_node_fs11.createReadStream)(path12, { encoding: "utf8" });
+    const stream = (0, import_node_fs12.createReadStream)(path12, { encoding: "utf8" });
     const lines = (0, import_node_readline.createInterface)({ input: stream, crlfDelay: Number.POSITIVE_INFINITY });
     const fail = (error) => {
       resolve(error);
@@ -7716,7 +7765,7 @@ async function startServer(options) {
     if (transcripts.get(sessionId)?.path === transcriptPath || !hasRunningJob2(sessionId)) return;
     let offset = 0;
     try {
-      offset = (0, import_node_fs12.statSync)(transcriptPath).size;
+      offset = (0, import_node_fs13.statSync)(transcriptPath).size;
     } catch {
     }
     transcripts.set(sessionId, { path: transcriptPath, offset, rest: "" });
@@ -7749,7 +7798,7 @@ async function startServer(options) {
   const rebuildPicture = async (sessionId, transcriptPath) => {
     let size = 0;
     try {
-      size = (0, import_node_fs12.statSync)(transcriptPath).size;
+      size = (0, import_node_fs13.statSync)(transcriptPath).size;
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
     }
@@ -7889,8 +7938,8 @@ async function startServer(options) {
     let answer;
     try {
       answer = run(admin, request);
-    } catch {
-      log(`request failed: ${route}`);
+    } catch (error) {
+      log(`request failed: ${route} (${errorCode(error)})`);
       send(res, 500);
       return;
     }
@@ -8354,8 +8403,8 @@ async function main() {
   const claude = process.env["HERD_CLAUDE"] ?? "claude";
   const exec = (_file, args) => execFileRunner(claude, args);
   const helperCwd = import_node_path11.default.join(home, "helper");
-  (0, import_node_fs13.mkdirSync)(helperCwd, { recursive: true });
-  const helperReal = (0, import_node_fs13.realpathSync)(helperCwd);
+  (0, import_node_fs14.mkdirSync)(helperCwd, { recursive: true });
+  const helperReal = (0, import_node_fs14.realpathSync)(helperCwd);
   const fake = process.argv.includes("--fake");
   const engineOn = autoEnabled(process.env);
   const userFile = import_node_path11.default.join((0, import_node_os4.homedir)(), ".claude", "herd", "auto.json");

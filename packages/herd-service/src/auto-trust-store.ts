@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isRecord, type JsonRecord } from '@herd/model';
+import { errorCode } from './error-code.js';
 import { loadVersioned, saveVersioned, type VersionedFile } from './versioned-file.js';
 
 /** Raised with a new entry in MIGRATIONS whenever the file shape changes. */
@@ -54,8 +55,9 @@ export function createTrustStore(home: string, log: (line: string) => void): Tru
     const changed = Object.fromEntries(entries.map(({ path, hash }) => [path, hash]));
     try {
       saveVersioned(home, SPEC, { files: { ...files, ...changed } });
-    } catch {
+    } catch (error) {
       log('auto-trust.json could not be saved');
+      log(`the save of auto-trust.json failed with ${errorCode(error)}`);
       return null;
     }
     return entries.map(({ path }) => ({ path, hash: files[path] }));

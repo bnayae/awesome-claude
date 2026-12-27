@@ -121,18 +121,24 @@ function takesOver(next: AutoRule, used: AutoRule | undefined): boolean {
   return used === undefined || (used.enabled && !next.enabled);
 }
 
-/** Index of the raw record that phase 1 uses for this id. -1 for none. */
-export function usedRecordIndex(records: readonly unknown[], id: string): number {
-  const wanted = id.toLowerCase();
-  let used: AutoRule | undefined;
-  let usedIndex = -1;
+interface UsedRecord {
+  readonly index: number;
+  readonly rule: AutoRule;
+}
+
+/** The raw record that phase 1 uses for each id, in one pass. Ids keep the order they first appear in. */
+export function usedRecords(records: readonly unknown[]): ReadonlyMap<string, UsedRecord> {
+  const used = new Map<string, UsedRecord>();
   records.forEach((record, index) => {
     const rule = parseRule(record);
-    if (rule?.id !== wanted || !takesOver(rule, used)) return;
-    used = rule;
-    usedIndex = index;
+    if (rule !== undefined && takesOver(rule, used.get(rule.id)?.rule)) used.set(rule.id, { index, rule });
   });
-  return usedIndex;
+  return used;
+}
+
+/** Index of the raw record that phase 1 uses for this id. -1 for none. Reads all records: for many ids, take `usedRecords`. */
+export function usedRecordIndex(records: readonly unknown[], id: string): number {
+  return usedRecords(records).get(id.toLowerCase())?.index ?? -1;
 }
 
 /** An Error when the file as a whole is wrong. A bad single rule is skipped, not fatal. */
@@ -141,13 +147,8 @@ export function parseAutoRuleFile(json: unknown): AutoRuleFile | Error {
   if (json['version'] !== 1) return new Error('rule file version must be 1');
   const raw = json['rules'];
   if (!Array.isArray(raw)) return new Error('rule file has no rules array');
-  const byId = new Map<string, AutoRule>();
   const items: readonly unknown[] = raw;
-  for (const item of items) {
-    const rule = parseRule(item);
-    if (rule !== undefined && takesOver(rule, byId.get(rule.id))) byId.set(rule.id, rule);
-  }
-  return { version: 1, rules: [...byId.values()] };
+  return { version: 1, rules: [...usedRecords(items).values()].map(({ rule }) => rule) };
 }
 
 /** Every rule of every file, in scope order then file order. `on` is exactly what the judge may use. */

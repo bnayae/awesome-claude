@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { resolvePlace, type GitRun } from '@herd/git';
 import {
@@ -15,6 +15,8 @@ import {
   type UntrustedRuleFile,
 } from '@herd/model';
 import { hashFile, type TrustStore } from './auto-trust-store.js';
+import { readRuleFile, RULE_FILE_MAX_BYTES, TOO_BIG } from './rule-file-read.js';
+import { isInside } from './rule-file-writer.js';
 
 /** The page shows these, so the shape lives in the model. */
 export type UntrustedFile = UntrustedRuleFile;
@@ -22,6 +24,22 @@ export type UntrustedFile = UntrustedRuleFile;
 export interface RuleScan {
   readonly rules: readonly ScopedRule[];
   readonly untrusted: readonly UntrustedFile[];
+}
+
+/** Most records in `rules`. */
+export const RULE_RECORDS_MAX = 500;
+
+/**
+ * The folder whose project and local files count for `cwd`: the git top level, or `cwd` itself outside git. A repository's
+ * git config can name any folder as its work tree (`core.worktree`), so the top level counts only when `cwd` is inside it.
+ */
+export function ruleRoot(cwd: string, gitRun: GitRun): string {
+  const top = resolvePlace(cwd, gitRun).place.path;
+  try {
+    return isInside(realpathSync(cwd), realpathSync(top)) ? top : cwd;
+  } catch {
+    return cwd;
+  }
 }
 
 export function rulePaths(userFile: string, root: string): Readonly<Record<AutoScope, string>> {
@@ -39,6 +57,7 @@ export type ParsedRuleBytes =
 
 export function parseRuleBytes(bytes: Buffer): ParsedRuleBytes {
   const hash = hashFile(bytes);
+  if (bytes.length > RULE_FILE_MAX_BYTES) return { ok: false, hash, error: TOO_BIG };
   let json: unknown;
   try {
     json = JSON.parse(bytes.toString('utf8'));
@@ -47,6 +66,8 @@ export function parseRuleBytes(bytes: Buffer): ParsedRuleBytes {
     return { ok: false, hash, error: 'rule file is not valid JSON' };
   }
   if (!isRecord(json)) return { ok: false, hash, error: 'rule file is not an object' };
+  const { rules } = json;
+  if (Array.isArray(rules) && rules.length > RULE_RECORDS_MAX) return { ok: false, hash, error: `rule file has more than ${String(RULE_RECORDS_MAX)} records` };
   const parsed = parseAutoRuleFile(json);
   return parsed instanceof Error ? { ok: false, hash, error: parsed.message } : { ok: true, hash, json, rules: parsed.rules };
 }
@@ -62,12 +83,11 @@ interface Cached {
 }
 
 function readRules(file: string): { hash: string; rules: readonly AutoRule[] } | Error {
-  try {
-    const parsed = parseRuleBytes(readFileSync(file));
-    return parsed.ok ? { hash: parsed.hash, rules: parsed.rules } : new Error(parsed.error);
-  } catch {
-    return new Error('rule file could not be read');
-  }
+  const read = readRuleFile(file);
+  if (read.kind === 'missing') return new Error('rule file could not be read');
+  if (read.kind === 'bad') return new Error(read.error);
+  const parsed = parseRuleBytes(read.bytes);
+  return parsed.ok ? { hash: parsed.hash, rules: parsed.rules } : new Error(parsed.error);
 }
 
 /** The rules that are `on`. Ids keep the order they first appear in, and an untrusted rule holds no place. */
@@ -111,7 +131,7 @@ export function createRuleReader(options: {
   }
 
   return (cwd) => {
-    const root = resolvePlace(cwd, options.gitRun).place.path;
+    const root = ruleRoot(cwd, options.gitRun);
     const paths = rulePaths(options.userFile, root);
     const files: ScopedRuleFile[] = [];
     const untrusted: UntrustedFile[] = [];

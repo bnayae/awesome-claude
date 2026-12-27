@@ -9,6 +9,7 @@ import type { AutoVerdict, JudgeAuto } from './auto-judge.js';
 import { appendAutoLog } from './auto-log.js';
 import type { RuleAdmin } from './auto-rules-admin.js';
 import type { RuleScan, UntrustedFile } from './auto-rules-store.js';
+import { errorCode } from './error-code.js';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { pageHostFor, pageTicket, pageUrl, SESSION_ID, type PageHost } from './page-access.js';
@@ -781,9 +782,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     let answer: object | null;
     try {
       answer = run(admin, request);
-    } catch {
+    } catch (error) {
       // Never the error's text: it can quote a rule file.
-      log(`request failed: ${route}`);
+      log(`request failed: ${route} (${errorCode(error)})`);
       send(res, 500);
       return;
     }

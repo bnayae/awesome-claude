@@ -5,9 +5,12 @@ import type { Place } from '@herd/model';
 /** Runs `git <args>` in `cwd`; returns trimmed stdout, or null on any failure. */
 export type GitRun = (args: readonly string[], cwd: string) => string | null;
 
+/** A repository's own config can name a program as its fsmonitor, and git starts it when it reads the index. So it is off. */
+const SAFE_CONFIG = ['-c', 'core.fsmonitor=false'] as const;
+
 export const gitRunner: GitRun = (args, cwd) => {
   try {
-    return execFileSync('git', [...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 }).trim();
+    return execFileSync('git', [...SAFE_CONFIG, ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 }).trim();
   } catch {
     return null;
   }

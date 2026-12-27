@@ -1,11 +1,11 @@
 /** What the pane reads and does with the rule files. Reads the bytes on disk each time, never the judge's cache. */
-import { readFileSync, renameSync, statSync } from 'node:fs';
+import { renameSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { resolvePlace, type GitRun } from '@herd/git';
+import type { GitRun } from '@herd/git';
 import {
   applyRuleChanges,
   AUTO_SCOPES,
-  isComplete,
+  completeIds,
   newlyActive,
   ruleStatuses,
   touchedScopes,
@@ -23,8 +23,9 @@ import {
   type ScopedRuleFile,
 } from '@herd/model';
 import { readAutoLog } from './auto-log.js';
-import { parseRuleBytes, rulePaths } from './auto-rules-store.js';
+import { parseRuleBytes, rulePaths, ruleRoot } from './auto-rules-store.js';
 import type { TrustStore } from './auto-trust-store.js';
+import { readRuleFile } from './rule-file-read.js';
 import { isSameFile, safeTarget, writeRuleFiles, type PlannedWrite, type WriteResult } from './rule-file-writer.js';
 
 const RECENT_MAX = 10;
@@ -62,6 +63,8 @@ const staleRefusal = (file: string): Refusal => ({ code: 'stale', message: `what
 /** The caller's `cwd` can leave the project whose list it was shown; the hashes of two projects can be equal. */
 const movedRefusal = (now: string, shown: string): Refusal => ({ code: 'stale', message: `the session is now in another project: ${now}, not ${shown}` });
 const badRefusal = (file: string): Refusal => ({ code: 'bad-file', message: `${file} is not a rule file Herd can read` });
+/** `error` is one of the fixed texts of `parseRuleBytes`, such as a limit that the save would pass. */
+const unsavableRefusal = (file: string, error: string): Refusal => ({ code: 'bad-file', message: `after this change Herd could not read ${file}: ${error}` });
 const refKey = ({ scope, id }: RuleRef): string => `${scope}:${id.toLowerCase()}`;
 
 /** One rule file as it is on disk now. `hash` is null when the bytes could not be read. */
@@ -92,10 +95,6 @@ function isFolder(cwd: string): boolean {
   }
 }
 
-function errorCode(error: unknown): string {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : 'unknown';
-}
-
 export function createRuleAdmin(options: {
   readonly userFile: string;
   readonly home: string;
@@ -109,23 +108,14 @@ export function createRuleAdmin(options: {
   const now = options.now ?? Date.now;
   const rename = options.rename ?? renameSync;
 
-  function readBytes(file: string): Buffer | 'missing' | 'unreadable' {
-    try {
-      // Only a regular file is read: a FIFO would block the service.
-      if (statSync(file).isFile()) return readFileSync(file);
-      options.log(`automation rule file ${file} is not a regular file`);
-    } catch (error) {
-      const code = errorCode(error);
-      if (code === 'ENOENT' || code === 'ENOTDIR') return 'missing';
-      options.log(`automation rule file ${file} could not be read (${code})`);
-    }
-    return 'unreadable';
-  }
-
   function readState(file: string): RuleFileState {
-    const bytes = readBytes(file);
-    if (bytes === 'missing') return { state: 'missing', hash: null };
-    if (bytes === 'unreadable') return { state: 'bad', hash: null };
+    const read = readRuleFile(file);
+    if (read.kind === 'missing') return { state: 'missing', hash: null };
+    if (read.kind === 'bad') {
+      options.log(`automation rule file ${file} was skipped: ${read.error}`);
+      return { state: 'bad', hash: null };
+    }
+    const { bytes } = read;
     const parsed = parseRuleBytes(bytes);
     if (!parsed.ok) return { state: 'bad', hash: parsed.hash };
     return { state: 'ok', hash: parsed.hash, bytes, json: parsed.json, rules: parsed.rules };
@@ -138,7 +128,8 @@ export function createRuleAdmin(options: {
 
   function gitIgnored(cwd: string, root: string, file: string): boolean | undefined {
     const top = options.gitRun(['rev-parse', '--show-toplevel'], cwd);
-    if (top === null || top === '') return undefined;
+    // Also not when the top level is a folder that `ruleRoot` does not take.
+    if (top !== root) return undefined;
     return options.gitRun(['check-ignore', '-q', '--', file], root) !== null;
   }
 
@@ -152,7 +143,7 @@ export function createRuleAdmin(options: {
     return { user: read('user'), project: read('project'), local: read('local') };
   }
 
-  const rootOf = (cwd: string): string => resolvePlace(cwd, options.gitRun).place.path;
+  const rootOf = (cwd: string): string => ruleRoot(cwd, options.gitRun);
 
   function view(cwd: string): AutoRulesView {
     const root = rootOf(cwd);
@@ -161,6 +152,7 @@ export function createRuleAdmin(options: {
     const statuses = ruleStatuses(read.map(ruleFileOf));
     const files = read.map(({ scope, file, current, trusted }): AutoFileView => {
       const ignored = scope === 'local' ? gitIgnored(cwd, root, file) : undefined;
+      const complete = current.state === 'ok' ? completeIds(current.json) : new Set<string>();
       return {
         scope,
         path: file,
@@ -176,7 +168,7 @@ export function createRuleAdmin(options: {
                   ...rule,
                   status,
                   ...(by === undefined ? {} : { by }),
-                  complete: isComplete(current.json, rule.id),
+                  complete: complete.has(rule.id),
                 }))
             : [],
         unreadable: current.state === 'ok' ? unreadableCount(current.json) : 0,
@@ -233,7 +225,7 @@ export function createRuleAdmin(options: {
       const bytes = Buffer.from(`${JSON.stringify(edited.files[scope], null, 2)}\n`);
       // Read back what the judge will read, not what was meant.
       const parsed = parseRuleBytes(bytes);
-      if (!parsed.ok) return badRefusal(file);
+      if (!parsed.ok) return unsavableRefusal(file, parsed.error);
       after.set(scope, { scope, trusted: true, rules: parsed.rules });
       writes.push({ scope, target, bytes, before: current.state === 'ok' ? current.bytes : null });
       // By the path the reader uses, never by the target of a link. For these scopes `target` is that path too.
@@ -246,9 +238,11 @@ export function createRuleAdmin(options: {
       return { code: 'activates', message: 'this would also turn on rules that no change names', activates };
     }
 
-    const written = writeRuleFiles(writes, () => options.trust.trustAhead(toTrust), rename);
+    const codes: string[] = [];
+    const written = writeRuleFiles(writes, () => options.trust.trustAhead(toTrust), rename, (code) => codes.push(code));
     if (written.ok) return null;
-    options.log(`automation rule change: ${written.code} for ${writes.map(({ target }) => target).join(', ')}`);
+    // The trust store logs the code of a failed trust save itself.
+    options.log(`automation rule change: ${written.code}${codes.length === 0 ? '' : ` (${codes.join(', ')})`} for ${writes.map(({ target }) => target).join(', ')}`);
     return { ...written, message: WRITE_MESSAGES[written.code] };
   }
 

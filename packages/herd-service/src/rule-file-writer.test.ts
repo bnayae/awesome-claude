@@ -214,4 +214,16 @@ describe('isSameFile', () => {
     symlinkSync(loop, loop);
     expect(isSameFile(loop, projectFile)).toBe(false);
   });
+
+  test('follows at most 40 links that only their text can follow', () => {
+    // No folder `gone`, so the system cannot follow these links, and each one is followed by its text. `path.join` would drop `gone/..`.
+    const chain = (name: string, count: number): string => {
+      for (let i = 0; i < count; i += 1) symlinkSync(`gone/../${name}${String(i + 1)}`, path.join(dir, `${name}${String(i)}`));
+      return path.join(dir, `${name}0`);
+    };
+    expect(isSameFile(chain('a', 40), path.join(dir, 'a40'))).toBe(true);
+    expect(isSameFile(chain('b', 41), path.join(dir, 'b41'))).toBe(false);
+    symlinkSync('gone/../self', path.join(dir, 'self'));
+    expect(isSameFile(path.join(dir, 'self'), projectFile)).toBe(false);
+  });
 });

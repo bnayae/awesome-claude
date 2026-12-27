@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, fchmodSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AutoScope } from '@herd/model';
+import { errorCode } from './error-code.js';
 
 export interface PlannedWrite {
   readonly scope: AutoScope;
@@ -29,7 +30,8 @@ function kindAt(file: string): 'missing' | 'link' | 'other' {
   return stat.isSymbolicLink() ? 'link' : 'other';
 }
 
-function isInside(target: string, folder: string): boolean {
+/** Both paths must be real paths. Also true for the folder itself. */
+export function isInside(target: string, folder: string): boolean {
   const relative = path.relative(folder, target);
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
@@ -51,18 +53,24 @@ export function safeTarget(scope: AutoScope, file: string, root: string): string
   }
 }
 
+/** As many as systems follow before they call it a loop. */
+const LINKS_MAX = 40;
+
 /** The path with all links followed, also when the file at its end is missing. Throws when it cannot be followed. */
-function realFile(file: string): string {
+function realFile(file: string, links = LINKS_MAX): string {
   try {
     // The native form also gives the case on disk, where names match without case.
     return realpathSync.native(file);
   } catch (error) {
-    // A loop is another error, so the calls below end.
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    if (errorCode(error) !== 'ENOENT') throw error;
   }
   const folder = path.dirname(file);
-  if (kindAt(file) === 'link') return realFile(path.resolve(realpathSync.native(folder), readlinkSync(file)));
-  return folder === file ? file : path.join(realFile(folder), path.basename(file));
+  if (kindAt(file) === 'link') {
+    // The system finds most loops above, but not one through a missing folder, such as `self -> gone/../self`.
+    if (links === 0) throw new Error('too many links');
+    return realFile(path.resolve(realpathSync.native(folder), readlinkSync(file)), links - 1);
+  }
+  return folder === file ? file : path.join(realFile(folder, links), path.basename(file));
 }
 
 /** Whether a write to one path changes what is read at the other. False when a path cannot be followed: nothing is read there. */
@@ -113,8 +121,11 @@ function stage(write: PlannedWrite): StagedWrite {
   return { ...write, mode, temp: writeTemp(write.target, write.bytes, mode) };
 }
 
+/** Gets the code of each error, never its text. */
+type Report = (code: string) => void;
+
 /** Returns whether the old state is back. */
-function putBack({ target, before, mode }: StagedWrite, rename: Rename): boolean {
+function putBack({ target, before, mode }: StagedWrite, rename: Rename, report: Report): boolean {
   let temp: string | undefined;
   try {
     if (before === null) {
@@ -124,17 +135,19 @@ function putBack({ target, before, mode }: StagedWrite, rename: Rename): boolean
       rename(temp, target);
     }
     return true;
-  } catch {
+  } catch (error) {
+    report(errorCode(error));
     if (temp !== undefined) removeTemp(temp);
     return false;
   }
 }
 
-function succeeds(action: () => void): boolean {
+function succeeds(action: () => void, report: Report): boolean {
   try {
     action();
     return true;
-  } catch {
+  } catch (error) {
+    report(errorCode(error));
     return false;
   }
 }
@@ -143,15 +156,17 @@ function succeeds(action: () => void): boolean {
  * `saveTrust` runs before the first rename: with the other order, a crash could leave a new file untrusted, and a
  * broader rule with the same id would take over. It returns null, or the function that puts the old trust back for the
  * targets it is given: those with their old bytes. A file that keeps its new bytes keeps the trust of those bytes.
+ * `report` gets the codes of the failed file writes. The trust store logs its own.
  */
 export function writeRuleFiles(
   writes: readonly PlannedWrite[],
   saveTrust: () => ((targets: readonly string[]) => void) | null,
   rename: Rename = renameSync,
+  report: Report = () => undefined,
 ): WriteResult {
   const staged: StagedWrite[] = [];
   try {
-    if (!succeeds(() => { for (const write of writes) staged.push(stage(write)); })) return { ok: false, code: 'write-failed' };
+    if (!succeeds(() => { for (const write of writes) staged.push(stage(write)); }, report)) return { ok: false, code: 'write-failed' };
     const undoTrust = saveTrust();
     if (undoTrust === null) return { ok: false, code: 'trust-not-saved' };
     const replaced: StagedWrite[] = [];
@@ -160,11 +175,11 @@ export function writeRuleFiles(
         rename(item.temp, item.target);
         replaced.push(item);
       }
-    });
+    }, report);
     if (renamed) return { ok: true };
-    const paths = replaced.filter((item) => !putBack(item, rename)).map((item) => item.target);
+    const paths = replaced.filter((item) => !putBack(item, rename, report)).map((item) => item.target);
     const restored = staged.map((item) => item.target).filter((target) => !paths.includes(target));
-    const trustIsBack = succeeds(() => { undoTrust(restored); });
+    const trustIsBack = succeeds(() => { undoTrust(restored); }, () => undefined);
     return paths.length === 0 && trustIsBack ? { ok: false, code: 'write-failed' } : { ok: false, code: 'partial-write', paths };
   } finally {
     for (const { temp } of staged) removeTemp(temp);
