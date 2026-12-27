@@ -5,15 +5,15 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
-import type { HerdAutoUi } from '../types'
-import { listRules, stopService, trustRules, type AutoCall } from './auto-client'
-import { autoPane } from './auto-pane-view'
-import { parseAutoRulesView, type AutoChangeAnswer, type AutoRulesView, type AutoTrustRequest } from './lib/herd-view.js'
+import type { HerdAutoDraft, HerdAutoUi } from '../types'
+import { changeRules, listRules, stopService, trustRules, type AutoCall } from './auto-client'
+import { autoPane, takesChanges } from './auto-pane-view'
+import { parseAutoRulesView, type AutoChangeAnswer, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RulePatch, type RuleRef } from './lib/herd-view.js'
 import { paneEnabled } from './pane'
 
 const IDLE: HerdAutoUi = { busy: false }
 
-const autoUiAtom = atom({ plugin: 'herd', key: 'autoUi' } as const, IDLE, { shape: 'auto-ui-1' })
+const autoUiAtom = atom({ plugin: 'herd', key: 'autoUi' } as const, IDLE, { shape: 'auto-ui-2' })
 const autoViewAtom = atom({ plugin: 'herd', key: 'autoView' } as const, '')
 
 const PANE = 'herd-auto'
@@ -59,27 +59,43 @@ async function takeOver($: EngineInterface): Promise<number> {
   return call
 }
 
-/** Ends a call: not busy, with its list and its problem, or with none. A draft or a question stays. Does nothing when a newer call has started: that one ends by itself. */
-async function settle($: EngineInterface, call: number, problem?: Problem, view?: AutoRulesView): Promise<void> {
+interface Outcome {
+  readonly problem?: Problem
+  readonly view?: AutoRulesView
+  /** The change is in the file, so the form that asked for it is done. */
+  readonly isSaved?: boolean
+}
+
+/** The form is gone, and a refusal that was about it. */
+function closed({ draft: _draft, problem, ...rest }: HerdAutoUi): HerdAutoUi {
+  return problem === undefined || problem.kind === 'refused' ? rest : { ...rest, problem }
+}
+
+/** Ends a call: not busy, with its list and its problem, or with none. A draft or a question stays, but for a saved draft. Does nothing when a newer call has started: that one ends by itself. */
+async function settle($: EngineInterface, call: number, { problem, view, isSaved = false }: Outcome): Promise<void> {
   if ((await read($, autoUiAtom)).call !== call) return
   if (view !== undefined) await update($, autoViewAtom, () => JSON.stringify(view))
   await update($, autoUiAtom, (ui): HerdAutoUi => {
     if (ui.call !== call) return ui
-    const { problem: _last, ...rest } = ui
+    const { problem: _last, ...rest } = isSaved ? closed(ui) : ui
     return { ...rest, busy: false, ...(problem === undefined ? {} : { problem }) }
   })
 }
 
 async function showList($: EngineInterface, call: number, got: AutoCall<AutoRulesView>): Promise<void> {
-  if (got.kind === 'ok') return settle($, call, undefined, got.value)
-  await settle($, call, got.kind === 'old' ? OLD : down(got.reason))
+  if (got.kind === 'ok') return settle($, call, { view: got.value })
+  await settle($, call, { problem: got.kind === 'old' ? OLD : down(got.reason) })
 }
 
-/** Every answer carries a fresh list, also a refusal. */
-async function showAnswer($: EngineInterface, call: number, got: AutoCall<AutoChangeAnswer>): Promise<void> {
+const STALE_SAVE = ' The pane now has the new content: check it, then try again.'
+
+/** Every answer carries a fresh list, also a refusal. `staleHint` is added to a `stale` refusal. */
+async function showAnswer($: EngineInterface, call: number, got: AutoCall<AutoChangeAnswer>, staleHint = ''): Promise<void> {
   if (got.kind !== 'ok') return showList($, call, got)
   const answer = got.value
-  await settle($, call, answer.ok ? undefined : { kind: 'refused', text: `Herd refused this: ${answer.message}.` }, answer.view)
+  if (answer.ok) return settle($, call, { view: answer.view, isSaved: true })
+  const text = `Herd refused this: ${answer.message}.${answer.code === 'stale' ? staleHint : ''}`
+  await settle($, call, { view: answer.view, problem: { kind: 'refused', text } })
 }
 
 async function refresh($: EngineInterface): Promise<void> {
@@ -90,6 +106,79 @@ async function refresh($: EngineInterface): Promise<void> {
 async function trust($: EngineInterface, scope: AutoTrustRequest['scope'], hash: string): Promise<void> {
   const call = await claim($)
   if (call !== null) await showAnswer($, call, await trustRules($, { scope, hash }))
+}
+
+/** The hash of each file the change touches, as the list that was drawn has it. */
+function expectedOf(view: AutoRulesView, change: AutoRuleChange): Partial<Record<AutoScope, string | null>> {
+  const expected: Partial<Record<AutoScope, string | null>> = {}
+  for (const { scope, hash } of view.files) {
+    if (scope === change.scope || (change.kind === 'move' && scope === change.to)) expected[scope] = hash
+  }
+  return expected
+}
+
+/** Sends one change, checked against the list the owner was looking at (`view`). `accept`: the other rules the owner agreed to turn on. */
+async function save($: EngineInterface, view: AutoRulesView, change: AutoRuleChange, accept?: readonly RuleRef[]): Promise<void> {
+  const call = await claim($)
+  if (call === null) return
+  const got = await changeRules($, { expected: expectedOf(view, change), changes: [change], ...(accept === undefined ? {} : { accept }) })
+  await showAnswer($, call, got, STALE_SAVE)
+}
+
+/** What the owner changed in the form, against the values it opened with. Text goes as typed. */
+function patchOf(draft: HerdAutoDraft, from: NonNullable<HerdAutoDraft['from']>): RulePatch {
+  return {
+    ...(draft.id === from.id ? {} : { id: draft.id }),
+    ...(draft.when === from.when ? {} : { when: draft.when }),
+    ...(draft.enabled === from.enabled ? {} : { enabled: draft.enabled }),
+    ...(draft.note === from.note ? {} : { note: draft.note === '' ? null : draft.note }),
+  }
+}
+
+/** The change that saves the form, or null when the owner changed nothing. */
+function changeOf(draft: HerdAutoDraft): AutoRuleChange | null {
+  const { from, scope, id, when, note, enabled } = draft
+  if (from === undefined) return { kind: 'add', scope, rule: { id, when, enabled, ...(note === '' ? {} : { note }) } }
+  const set = patchOf(draft, from)
+  const isPatched = Object.keys(set).length > 0
+  if (scope !== from.scope) return { kind: 'move', scope: from.scope, id: from.id, to: scope, ...(isPatched ? { set } : {}) }
+  return isPatched ? { kind: 'edit', scope, id: from.id, set } : null
+}
+
+/** Not while a call runs: a save that ends well closes the form, and that must be its own form. */
+async function openForm($: EngineInterface, draft: HerdAutoDraft): Promise<void> {
+  await update($, autoUiAtom, (ui): HerdAutoUi => (ui.busy ? ui : { ...closed(ui), draft }))
+}
+
+async function closeForm($: EngineInterface): Promise<void> {
+  await update($, autoUiAtom, closed)
+}
+
+async function openNew($: EngineInterface, view: AutoRulesView): Promise<void> {
+  const first = view.files.find(takesChanges)
+  if (first !== undefined) await openForm($, { scope: first.scope, id: '', when: '', note: '', enabled: true })
+}
+
+async function openEdit($: EngineInterface, scope: AutoScope, { id, when, note = '', enabled }: AutoRuleView, isOn = enabled): Promise<void> {
+  await openForm($, { from: { scope, id, when, note, enabled }, scope, id, when, note, enabled: isOn })
+}
+
+/** A rule that cannot be turned on as it is needs its text first, so the form opens, set to on. */
+async function toggle($: EngineInterface, view: AutoRulesView, scope: AutoScope, rule: AutoRuleView): Promise<void> {
+  if (!rule.enabled && !rule.complete) return openEdit($, scope, rule, true)
+  await save($, view, { kind: 'edit', scope, id: rule.id, set: { enabled: !rule.enabled } })
+}
+
+/** A keystroke that arrives after the form closed must not open it again. */
+async function type($: EngineInterface, text: Partial<Omit<HerdAutoDraft, 'from'>>): Promise<void> {
+  await update($, autoUiAtom, (ui): HerdAutoUi => (ui.draft === undefined ? ui : { ...ui, draft: { ...ui.draft, ...text } }))
+}
+
+async function saveForm($: EngineInterface, view: AutoRulesView): Promise<void> {
+  const { draft } = await read($, autoUiAtom)
+  if (draft === undefined) return
+  const change = changeOf(draft)
+  await (change === null ? closeForm($) : save($, view, change))
 }
 
 /**
@@ -103,7 +192,7 @@ async function restart($: EngineInterface): Promise<void> {
   const got = await listRules($)
   if (got.kind !== 'old') return showList($, call, got)
   const failed = await stopService($)
-  await settle($, call, failed === null ? RESTARTING : down(failed))
+  await settle($, call, { problem: failed === null ? RESTARTING : down(failed) })
 }
 
 /** The plugin option `pane` turns this pane and its command off, as it does the agents pane. */
@@ -119,13 +208,19 @@ export function registerAutoPane(on: On, options: PluginOptions): void {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Input, Select } = $.ui.resolve(e)
     const ui = await read($, autoUiAtom)
     const view = storedView(await read($, autoViewAtom))
-    return autoPane({ Box, Text, Button }, view, ui, {
+    return autoPane({ Box, Text, Button, Input, Select }, view, ui, {
       refresh: () => refresh($),
       trust: (scope, hash) => trust($, scope, hash),
       restart: () => restart($),
+      add: (shown) => openNew($, shown),
+      edit: (scope, rule) => openEdit($, scope, rule),
+      toggle: (shown, scope, rule) => toggle($, shown, scope, rule),
+      type: (text) => type($, text),
+      save: (shown) => saveForm($, shown),
+      cancel: () => closeForm($),
     }, Date.now())
   })
 }

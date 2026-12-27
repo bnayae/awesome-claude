@@ -480,3 +480,394 @@ test('auto: a service with a newer protocol: the pane says to update the plugin,
   expect(await ui.find({ key: 'restart' })).toBeFalsy()
   await ui.unmount()
 })
+
+// The form: add, edit, move, turn on and off.
+
+const NEW_HASH = 'e'.repeat(64)
+const refusal = (code: Extract<AutoChangeAnswer, { ok: false }>['code'], message: string, fresh: AutoRulesView): Reply => ok({ ok: false, code, message, view: fresh })
+/** The list route answers `list`, the change route `answer`. */
+const routes = (list: AutoRulesView, answer: Reply) => (path: string) => (path === '/auto-rules/change' ? answer : ok(list))
+const changesOf = (world: Fake) => world.requests.filter((r) => r.path === '/auto-rules/change').map((r) => r.body)
+
+type Ui = Awaited<ReturnType<typeof openPane>>
+const type = (ui: Ui, field: 'id' | 'when' | 'note', text: string) => ui.input({ key: `form:${field}`, text, kind: 'change' })
+const valueOf = async (ui: Ui, field: 'scope' | 'id' | 'when' | 'note') => (await ui.find({ key: `form:${field}` }))?.props['value']
+const formText = async (ui: Ui) => (await ui.find({ key: 'form' }))?.text ?? ''
+const isFormOpen = async (ui: Ui) => (await ui.find({ key: 'form' })) !== undefined
+const offered = async (ui: Ui): Promise<readonly unknown[]> => {
+  const options = (await ui.find({ key: 'form:scope' }))?.props['options']
+  return Array.isArray(options) ? options.map((o: unknown) => (isRecord(o) ? o['value'] : o)) : []
+}
+const isBusy = async (ui: Ui) => (await ui.find({ type: 'Text', text: WORKING })) !== undefined
+
+const planGate = rule('plan-gate', { when: 'Claude asks me to approve the plan', note: 'I read plans later' })
+const planView = (over: Partial<AutoRuleView> = {}, hash: string = HASH.user) => view({ user: { hash, rules: [{ ...planGate, ...over }] } })
+
+for (const surface of SURFACES) {
+  test(`auto ${surface}: Add rule shows an empty form in place of the list`, async ($, on) => {
+    fake(on, () => ok(planView()))
+    const ui = await openPane($, surface)
+    await ui.press({ key: 'add' })
+    expect(await ui.find({ key: 'scope:user' })).toBeFalsy()
+    // Which project the project and local files belong to.
+    expect(await ui.find({ type: 'Text', text: /^awesome-claude$/ })).toBeTruthy()
+    expect(await valueOf(ui, 'scope')).toBe('user')
+    expect(await offered(ui)).toEqual(['user', 'project', 'local'])
+    for (const field of ['id', 'when', 'note'] as const) expect(await valueOf(ui, field)).toBe('')
+    for (const key of ['form:enabled', 'form:save', 'form:cancel']) expect((await ui.find({ key }))?.type).toBe('Button')
+    expect(await formText(ui)).not.toContain('This file is shared through git')
+    await ui.select({ key: 'form:scope', value: 'project' })
+    expect(await valueOf(ui, 'scope')).toBe('project')
+    expect(await formText(ui)).toContain('This file is shared through git, so others get this rule too.')
+    await ui.unmount()
+  })
+
+  test(`auto ${surface}: Save on a new rule sends one add, and ok shows the new list`, async ($, on) => {
+    const added = view({ project: { hash: NEW_HASH, rules: [rule('new-gate')] } })
+    const world = fake(on, routes(view({ project: { state: 'missing', hash: null } }), ok({ ok: true, view: added })))
+    const ui = await openPane($, surface)
+    await ui.press({ key: 'add' })
+    await ui.select({ key: 'form:scope', value: 'project' })
+    await type(ui, 'id', 'new-gate')
+    await type(ui, 'when', 'When new-gate')
+    await ui.press({ key: 'form:save' })
+    expect(changesOf(world)).toEqual([
+      { cwd: CWD, expected: { project: null }, changes: [{ kind: 'add', scope: 'project', rule: { id: 'new-gate', when: 'When new-gate', enabled: true } }] },
+    ])
+    expect(await isFormOpen(ui)).toBe(false)
+    expect(await ui.find({ key: 'rule:project:new-gate' })).toBeTruthy()
+    // The draft is gone: a new form is empty.
+    await ui.press({ key: 'add' })
+    expect(await valueOf(ui, 'id')).toBe('')
+    await ui.unmount()
+  })
+
+  test(`auto ${surface}: Edit fills the form and sends only the changed fields; a cleared note is null`, async ($, on) => {
+    const world = fake(on, routes(planView(), ok({ ok: true, view: planView({ when: 'A new text' }, NEW_HASH) })))
+    const ui = await openPane($, surface)
+    await ui.press({ key: 'edit:user:plan-gate' })
+    expect([await valueOf(ui, 'scope'), await valueOf(ui, 'id'), await valueOf(ui, 'when'), await valueOf(ui, 'note')])
+      .toEqual(['user', 'plan-gate', planGate.when, planGate.note])
+    await type(ui, 'when', 'A new text')
+    await type(ui, 'note', '')
+    await ui.press({ key: 'form:save' })
+    expect(changesOf(world)).toEqual([
+      { cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { when: 'A new text', note: null } }] },
+    ])
+    expect(await ui.find({ type: 'Text', text: 'A new text' })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`auto ${surface}: Edit with another scope sends a move with the changed fields and both hashes`, async ($, on) => {
+    const world = fake(on, routes(planView(), ok({ ok: true, view: view() })))
+    const ui = await openPane($, surface)
+    await ui.press({ key: 'edit:user:plan-gate' })
+    await ui.select({ key: 'form:scope', value: 'local' })
+    await type(ui, 'id', 'my-gate')
+    await ui.press({ key: 'form:save' })
+    expect(changesOf(world)).toEqual([
+      { cwd: CWD, expected: { user: HASH.user, local: HASH.local }, changes: [{ kind: 'move', scope: 'user', id: 'plan-gate', to: 'local', set: { id: 'my-gate' } }] },
+    ])
+    await ui.unmount()
+  })
+
+  test(`auto ${surface}: Turn off and Turn on send an edit with only enabled`, async ($, on) => {
+    const off = planView({ enabled: false, status: 'off' }, NEW_HASH)
+    const world = fake(on, routes(planView(), ok({ ok: true, view: off })))
+    const ui = await openPane($, surface)
+    expect((await ui.find({ key: 'toggle:user:plan-gate' }))?.text).toContain('Turn off')
+    await ui.press({ key: 'toggle:user:plan-gate' })
+    expect((await ui.find({ key: 'toggle:user:plan-gate' }))?.text).toContain('Turn on')
+    await ui.press({ key: 'toggle:user:plan-gate' })
+    expect(changesOf(world)).toEqual([
+      { cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { enabled: false } }] },
+      { cwd: CWD, expected: { user: NEW_HASH }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { enabled: true } }] },
+    ])
+    await ui.unmount()
+  })
+
+  test(`auto ${surface}: after stale the text stays, the change in the file is shown, and Save uses the fresh hash`, async ($, on) => {
+    const fresh = planView({ when: 'Changed by another program', note: 'another note' }, NEW_HASH)
+    const world = fake(on, routes(planView(), refusal('stale', 'what is at /files/user.json now is not what was shown', fresh)))
+    const ui = await openPane($, surface)
+    await ui.press({ key: 'edit:user:plan-gate' })
+    expect(await formText(ui)).not.toContain('changed in the file')
+    await type(ui, 'note', 'typed note')
+    await ui.press({ key: 'form:save' })
+    expect(await formText(ui)).toContain('now is not what was shown')
+    expect(await formText(ui)).toContain('check it, then try again')
+    expect(await valueOf(ui, 'note')).toBe('typed note')
+    for (const part of ['This rule changed in the file', 'Changed by another program', 'another note']) expect(await formText(ui)).toContain(part)
+    world.answer = routes(fresh, ok({ ok: true, view: fresh }))
+    await ui.press({ key: 'form:save' })
+    // Only the field that the owner changed: the other program's new text is not undone.
+    expect(changesOf(world).at(-1)).toEqual({ cwd: CWD, expected: { user: NEW_HASH }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { note: 'typed note' } }] })
+    expect(await isFormOpen(ui)).toBe(false)
+    await ui.unmount()
+  })
+}
+
+for (const [code, message] of [
+  ['bad-when', 'the text is too long or has hidden characters'],
+  ['duplicate-id', 'the file already has a rule with this id'],
+  ['activates', 'this would also turn on rules that no change names'],
+] as const) {
+  test(`auto: ${code} is shown in the form, and the typed text stays`, async ($, on) => {
+    fake(on, routes(planView(), refusal(code, message, planView())))
+    const ui = await openPane($, 'terminal')
+    await ui.press({ key: 'add' })
+    await type(ui, 'id', 'plan-gate')
+    await type(ui, 'when', 'My long text')
+    await type(ui, 'note', 'My note')
+    await ui.press({ key: 'form:enabled' })
+    await ui.press({ key: 'form:save' })
+    expect(await formText(ui)).toContain(message)
+    expect([await valueOf(ui, 'id'), await valueOf(ui, 'when'), await valueOf(ui, 'note')]).toEqual(['plan-gate', 'My long text', 'My note'])
+    expect((await ui.find({ key: 'form:enabled' }))?.text).toContain('Turn on')
+    expect(await isBusy(ui)).toBe(false)
+    // Cancel also drops the message about the form.
+    await ui.press({ key: 'form:cancel' })
+    expect(await ui.find({ type: 'Text', text: /refused/ })).toBeFalsy()
+    await ui.unmount()
+  })
+}
+
+test('auto: a new rule with a note, saved off, sends both', async ($, on) => {
+  const world = fake(on, routes(view(), ok({ ok: true, view: view() })))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'add' })
+  await type(ui, 'id', 'x')
+  // Enter in a field keeps the text and sends nothing.
+  await ui.input({ key: 'form:note', text: 'why' })
+  expect(changesOf(world)).toEqual([])
+  await ui.press({ key: 'form:enabled' })
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world)).toEqual([{ cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'x', when: '', enabled: false, note: 'why' } }] }])
+  await ui.unmount()
+})
+
+test('auto: Edit with no change sends nothing and returns to the list; a scope picked and put back is no move', async ($, on) => {
+  const world = fake(on, () => ok(planView()))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await ui.select({ key: 'form:scope', value: 'local' })
+  await ui.select({ key: 'form:scope', value: 'user' })
+  await ui.press({ key: 'form:save' })
+  expect(world.requests.map((r) => r.path)).toEqual(['/auto-rules/list'])
+  expect(await ui.find({ key: 'rule:user:plan-gate' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('auto: a move with no changed field has no set', async ($, on) => {
+  const world = fake(on, routes(planView(), ok({ ok: true, view: view() })))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await ui.select({ key: 'form:scope', value: 'project' })
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world)).toEqual([{ cwd: CWD, expected: { user: HASH.user, project: HASH.project }, changes: [{ kind: 'move', scope: 'user', id: 'plan-gate', to: 'project' }] }])
+  await ui.unmount()
+})
+
+test('auto: Turn on for a rule that is not complete opens the form, set to on, and sends nothing', async ($, on) => {
+  const world = fake(on, routes(planView({ when: '', enabled: false, status: 'off', complete: false }), ok({ ok: true, view: view() })))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'toggle:user:plan-gate' })
+  expect(changesOf(world)).toEqual([])
+  expect(await valueOf(ui, 'id')).toBe('plan-gate')
+  expect((await ui.find({ key: 'form:enabled' }))?.text).toContain('Turn off')
+  expect(await formText(ui)).toContain('Herd cannot read all of this entry')
+  await type(ui, 'when', 'A text')
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world)).toEqual([{ cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { when: 'A text', enabled: true } }] }])
+  await ui.unmount()
+})
+
+test('auto: an entry whose text Herd cannot read keeps it: a new note sends no when', async ($, on) => {
+  const world = fake(on, routes(planView({ when: '', enabled: false, status: 'off', complete: false }), ok({ ok: true, view: view() })))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await type(ui, 'note', 'new note')
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world)).toEqual([{ cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { note: 'new note' } }] }])
+  await ui.unmount()
+})
+
+test('auto: untrusted and bad files get no rule button and are not offered, also for a move', async ($, on) => {
+  fake(on, () => ok(view({
+    user: { rules: [planGate] },
+    project: { trusted: false, rules: [rule('theirs', { status: 'untrusted' })] },
+    local: { state: 'bad', trusted: false },
+  })))
+  const ui = await openPane($, 'terminal')
+  expect(section(await ui.find({ key: 'scope:user' })).buttons).toEqual(['toggle:user:plan-gate', 'edit:user:plan-gate'])
+  expect(section(await ui.find({ key: 'scope:project' })).buttons).toEqual(['trust:project'])
+  await ui.press({ key: 'add' })
+  expect(await offered(ui)).toEqual(['user'])
+  await ui.press({ key: 'form:cancel' })
+  await ui.press({ key: 'edit:user:plan-gate' })
+  expect(await offered(ui)).toEqual(['user'])
+  await ui.unmount()
+})
+
+test('auto: Add starts at the first file that takes a change, and is not there when none does', async ($, on) => {
+  const world = fake(on, () => ok(view({ user: { state: 'bad' } })))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'add' })
+  expect(await valueOf(ui, 'scope')).toBe('project')
+  await ui.press({ key: 'form:cancel' })
+  world.answer = () => ok(view({ user: { state: 'bad' }, project: { trusted: false }, local: { state: 'bad' } }))
+  await ui.press({ key: 'refresh' })
+  expect(await ui.find({ key: 'add' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('auto: a file that became untrusted while the form was open: the form says so and keeps the text', async ($, on) => {
+  const fresh = view({ user: { state: 'bad' }, project: { trusted: false }, local: { state: 'bad' } })
+  fake(on, routes(view(), refusal('untrusted', '/files/project.json is not trusted', fresh)))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'add' })
+  await ui.select({ key: 'form:scope', value: 'project' })
+  await type(ui, 'id', 'mine')
+  await ui.press({ key: 'form:save' })
+  expect(await formText(ui)).toContain('Herd cannot save to the project file now')
+  // No file takes a change, and the engine draws no picker without options.
+  expect(await ui.find({ key: 'form:scope' })).toBeFalsy()
+  expect(await valueOf(ui, 'id')).toBe('mine')
+  await ui.unmount()
+})
+
+test('auto: the form warns about a local file that git does not ignore, also before that file exists', async ($, on) => {
+  fake(on, () => ok(view({ local: { state: 'missing', hash: null, gitIgnored: false } })))
+  const ui = await openPane($, 'terminal')
+  expect(await ui.find({ type: 'Text', text: /git does not ignore/ })).toBeFalsy()
+  await ui.press({ key: 'add' })
+  expect(await formText(ui)).not.toContain('git does not ignore')
+  await ui.select({ key: 'form:scope', value: 'local' })
+  expect(await formText(ui)).toContain('git does not ignore this file, so a commit can share it: /files/local.json')
+  await ui.unmount()
+})
+
+test('auto: Save pressed twice before the answer sends one request', async ($, on) => {
+  const world = fake(on, () => ok(planView()))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await type(ui, 'when', 'A new text')
+  const save = held()
+  world.answer = save.answer
+  const first = ui.press({ key: 'form:save' })
+  const second = ui.press({ key: 'form:save' })
+  await save.reached
+  await ui.press({ key: 'form:save' })
+  save.send(ok({ ok: true, view: planView({ when: 'A new text' }, NEW_HASH) }))
+  await Promise.all([first, second])
+  expect(changesOf(world)).toHaveLength(1)
+  expect(await isFormOpen(ui)).toBe(false)
+  await ui.unmount()
+})
+
+test('auto: no form opens while a call runs, so an answer cannot drop the wrong draft', async ($, on) => {
+  const world = fake(on, () => ok(planView()))
+  const ui = await openPane($, 'terminal')
+  const toggle = held()
+  world.answer = toggle.answer
+  const turning = ui.press({ key: 'toggle:user:plan-gate' })
+  await toggle.reached
+  await ui.press({ key: 'add' })
+  await ui.press({ key: 'edit:user:plan-gate' })
+  expect(await isFormOpen(ui)).toBe(false)
+  toggle.send(ok({ ok: true, view: planView() }))
+  await turning
+  await ui.unmount()
+})
+
+test('auto: the service stops during a save: the reason is shown, the draft stays, and Save works again', async ($, on) => {
+  const world = fake(on, () => ok(planView()))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await type(ui, 'when', 'A new text')
+  world.answer = () => { throw new Error('ECONNREFUSED') }
+  await ui.press({ key: 'form:save' })
+  expect(await formText(ui)).toContain('Herd service not connected: no service answers')
+  expect(await valueOf(ui, 'when')).toBe('A new text')
+  expect(await isBusy(ui)).toBe(false)
+  world.answer = routes(planView(), ok({ ok: true, view: planView({ when: 'A new text' }) }))
+  await ui.press({ key: 'form:save' })
+  expect(await isFormOpen(ui)).toBe(false)
+  expect(changesOf(world)).toHaveLength(2)
+  await ui.unmount()
+})
+
+test('auto: Cancel drops the draft and sends nothing', async ($, on) => {
+  const world = fake(on, () => ok(planView()))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await type(ui, 'when', 'Not saved')
+  await ui.press({ key: 'form:cancel' })
+  expect(await ui.find({ key: 'rule:user:plan-gate' })).toBeTruthy()
+  await ui.press({ key: 'edit:user:plan-gate' })
+  expect(await valueOf(ui, 'when')).toBe(planGate.when)
+  expect(world.requests.map((r) => r.path)).toEqual(['/auto-rules/list'])
+  await ui.unmount()
+})
+
+test('auto: /herd:auto keeps an open form and its text', async ($, on) => {
+  fake(on, () => ok(planView()))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'add' })
+  await type(ui, 'when', 'Half a text')
+  await runCommand($)
+  expect(await valueOf(ui, 'when')).toBe('Half a text')
+  await ui.unmount()
+})
+
+test('auto: a refused Turn off shows the message over the list', async ($, on) => {
+  fake(on, routes(planView(), refusal('unsafe-path', '/files/user.json and /files/local.json are the same file', planView())))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'toggle:user:plan-gate' })
+  expect(await ui.find({ type: 'Text', text: /are the same file/ })).toBeTruthy()
+  expect(await ui.find({ key: 'rule:user:plan-gate' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('auto: typed text with a hidden character is sent as typed, and a line shows where it is', async ($, on) => {
+  const typed = ' approve\u202Eplan\u200B '
+  const world = fake(on, routes(planView(), refusal('bad-when', 'the text is too long or has hidden characters', planView())))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await type(ui, 'when', typed)
+  // The field holds the text itself: with U+FFFD in it, the next keystroke would save that.
+  expect(await valueOf(ui, 'when')).toBe(typed)
+  expect((await ui.find({ type: 'Text', text: /hidden character/ }))?.text).toContain(' approve\uFFFDplan\uFFFD ')
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world)).toEqual([{ cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { when: typed } }] }])
+  await ui.unmount()
+})
+
+test('auto: a control character, which no field can hold, does not blank the pane', async ($, on) => {
+  const typed = 'a\u001Bb'
+  const world = fake(on, routes(view(), refusal('bad-when', 'the text is too long or has hidden characters', view())))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'add' })
+  await type(ui, 'when', typed)
+  expect(await valueOf(ui, 'when')).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /hidden character/ }))?.text).toContain('a\uFFFDb')
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world)).toEqual([{ cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'add', scope: 'user', rule: { id: '', when: typed, enabled: true } }] }])
+  await type(ui, 'when', 'ab')
+  expect(await valueOf(ui, 'when')).toBe('ab')
+  expect(await ui.find({ type: 'Text', text: /hidden character\. Each/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('auto: a rule that already holds a hidden character: the field gets the text itself, and a new note does not send it', async ($, on) => {
+  const when = 'approve\u202Eplan'
+  const world = fake(on, routes(planView({ when }), ok({ ok: true, view: planView({ when }) })))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  expect(await valueOf(ui, 'when')).toBe(when)
+  expect((await ui.find({ type: 'Text', text: /hidden character\. Each/ }))?.text).toContain('approve\uFFFDplan')
+  await type(ui, 'note', 'new note')
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world)).toEqual([{ cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { note: 'new note' } }] }])
+  await ui.unmount()
+})

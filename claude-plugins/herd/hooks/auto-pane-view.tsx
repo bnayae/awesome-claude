@@ -1,16 +1,18 @@
 // What the automation rules pane draws, from the last list the service sent. It holds no `$`: every act comes in as a
 // function. Rule text, paths and service messages are drawn with `Text`, never `Markdown`, and through `drawableText`,
 // so no hidden character can change how a rule reads. Rule text is never cut: the owner trusts what they see.
-import type { BoxProps, ButtonProps, ElementConstructor, RenderElement, TextProps } from 'claude-code'
+import type { BoxProps, ButtonProps, ElementConstructor, InputProps, RenderElement, SelectProps, TextProps } from 'claude-code'
 
-import type { HerdAutoUi } from '../types'
-import { drawableText, formatClock, PALETTE, type AutoFileView, type AutoLogView, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest } from './lib/herd-view.js'
+import type { HerdAutoDraft, HerdAutoUi } from '../types'
+import { AUTO_SCOPES, drawableText, formatClock, PALETTE, type AutoFileView, type AutoLogView, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest } from './lib/herd-view.js'
 
 /** The elements the pane draws with, as `$.ui.resolve(e)` hands them out. */
 export interface AutoPaneElements {
   readonly Box: ElementConstructor<BoxProps>
   readonly Text: ElementConstructor<TextProps>
   readonly Button: ElementConstructor<ButtonProps>
+  readonly Input: ElementConstructor<InputProps>
+  readonly Select: ElementConstructor<SelectProps>
 }
 
 export interface AutoPaneActions {
@@ -18,6 +20,14 @@ export interface AutoPaneActions {
   /** `hash` is the one of the file as it was drawn, so only what the owner saw is trusted. */
   readonly trust: (scope: AutoTrustRequest['scope'], hash: string) => Promise<void>
   readonly restart: () => Promise<void>
+  /** `view` is the list as it was drawn, so a change is checked against what the owner saw. */
+  readonly add: (view: AutoRulesView) => Promise<void>
+  readonly edit: (scope: AutoScope, rule: AutoRuleView) => Promise<void>
+  readonly toggle: (view: AutoRulesView, scope: AutoScope, rule: AutoRuleView) => Promise<void>
+  /** Keeps what the owner typed or picked in the form. */
+  readonly type: (text: Partial<Omit<HerdAutoDraft, 'from'>>) => Promise<void>
+  readonly save: (view: AutoRulesView) => Promise<void>
+  readonly cancel: () => Promise<void>
 }
 
 const SCOPE_TITLE: Readonly<Record<AutoScope, string>> = {
@@ -28,6 +38,11 @@ const SCOPE_TITLE: Readonly<Record<AutoScope, string>> = {
 
 const WARN = PALETTE.dark.review
 const INDENT = 2
+
+/** The service refuses a change of an untrusted or a bad file, so the pane offers none. */
+export function takesChanges({ state, trusted }: AutoFileView): boolean {
+  return state !== 'bad' && trusted
+}
 
 /** The last part of a path: a mod has no `node:path`. */
 function folderName(path: string): string {
@@ -55,7 +70,8 @@ function unreadableText(count: number): string {
     : `⚠ Herd cannot read ${String(count)} records in this file. They stay in the file.`
 }
 
-function ruleRow({ Box, Text }: AutoPaneElements, scope: AutoScope, rule: AutoRuleView): RenderElement {
+function ruleRow({ Box, Text, Button }: AutoPaneElements, view: AutoRulesView, file: AutoFileView, rule: AutoRuleView, act: AutoPaneActions): RenderElement {
+  const { scope } = file
   const on = rule.status === 'on'
   return (
     <Box key={`rule:${scope}:${rule.id}`} flexDirection="column" marginLeft={INDENT}>
@@ -67,6 +83,12 @@ function ruleRow({ Box, Text }: AutoPaneElements, scope: AutoScope, rule: AutoRu
       <Box flexDirection="column" marginLeft={INDENT}>
         {rule.when === '' ? <Text dimColor>no text</Text> : <Text>{drawableText(rule.when)}</Text>}
         {rule.note !== undefined && rule.note !== '' ? <Text dimColor>{drawableText(rule.note)}</Text> : null}
+        {takesChanges(file) ? (
+          <Box flexDirection="row" gap={1} flexWrap="wrap">
+            <Button key={`toggle:${scope}:${rule.id}`} label={rule.enabled ? 'Turn off' : 'Turn on'} onPress={() => act.toggle(view, scope, rule)} />
+            <Button key={`edit:${scope}:${rule.id}`} label="Edit" onPress={() => act.edit(scope, rule)} />
+          </Box>
+        ) : null}
       </Box>
     </Box>
   )
@@ -82,7 +104,11 @@ function trustButton({ Box, Button }: AutoPaneElements, { scope, state, trusted,
   )
 }
 
-function fileSection(el: AutoPaneElements, file: AutoFileView, act: AutoPaneActions): RenderElement {
+function gitText({ path }: AutoFileView): string {
+  return `⚠ git does not ignore this file, so a commit can share it: ${drawableText(path)}`
+}
+
+function fileSection(el: AutoPaneElements, view: AutoRulesView, file: AutoFileView, act: AutoPaneActions): RenderElement {
   const { Box, Text } = el
   if (file.state === 'bad') {
     return (
@@ -102,10 +128,10 @@ function fileSection(el: AutoPaneElements, file: AutoFileView, act: AutoPaneActi
         {file.trusted ? null : <Text color={WARN}>⚠ not trusted</Text>}
       </Box>
       {file.rules.length === 0 ? <Box marginLeft={INDENT}><Text dimColor>No rules.</Text></Box> : null}
-      {file.rules.map((rule) => ruleRow(el, file.scope, rule))}
+      {file.rules.map((rule) => ruleRow(el, view, file, rule, act))}
       {file.unreadable > 0 ? <Box marginLeft={INDENT}><Text color={WARN}>{unreadableText(file.unreadable)}</Text></Box> : null}
       {file.state === 'ok' && file.gitIgnored === false ? (
-        <Box marginLeft={INDENT}><Text color={WARN}>{`⚠ git does not ignore this file, so a commit can share it: ${drawableText(file.path)}`}</Text></Box>
+        <Box marginLeft={INDENT}><Text color={WARN}>{gitText(file)}</Text></Box>
       ) : null}
       {trustButton(el, file, act)}
     </Box>
@@ -134,6 +160,88 @@ function problemLines({ Box, Text, Button }: AutoPaneElements, problem: NonNulla
   )
 }
 
+/** Control characters (but tab, newline and return) and lone surrogates: the engine refuses to draw a field that holds the first, and rewrites the second. */
+const NO_FIELD_CHAR = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\p{Cs}]/u
+
+/**
+ * A field gets the text as typed, never through `drawableText`: its whole text comes back on the next keystroke, so a
+ * drawn U+FFFD would be saved. One bad character would blank the whole pane, so such a text is drawn only in the line
+ * below the field.
+ */
+function textField({ Box, Text, Input }: AutoPaneElements, key: string, label: string, text: string, keep: (value: string) => Promise<void>): RenderElement {
+  const shown = drawableText(text)
+  return (
+    <Box flexDirection="column">
+      <Input key={key} label={label} submitLabel="keep" {...(NO_FIELD_CHAR.test(text) ? {} : { value: text })} onInput={keep} onSubmit={keep} />
+      {shown === text ? null : <Text color={WARN}>{`⚠ Herd does not save a hidden character. Each one is shown here as \uFFFD: ${shown}`}</Text>}
+    </Box>
+  )
+}
+
+/** What the file has now, when it is not what the form opened with. The form keeps the owner's text, so without this they would save over a text they never saw. */
+function changedLines({ Box, Text }: AutoPaneElements, view: AutoRulesView, from: NonNullable<HerdAutoDraft['from']>): RenderElement | null {
+  const now = view.files.find((file) => file.scope === from.scope)?.rules.find((rule) => rule.id === from.id)
+  if (now === undefined) return <Text color={WARN}>⚠ This rule is no longer in the file.</Text>
+  const note = now.note ?? ''
+  if (now.when !== from.when || note !== from.note || now.enabled !== from.enabled) {
+    return (
+      <Box flexDirection="column">
+        <Text color={WARN}>⚠ This rule changed in the file after you opened this form. A field that you did not change keeps what the file has now:</Text>
+        <Box flexDirection="column" marginLeft={INDENT}>
+          <Text>{now.enabled ? 'on' : 'off'}</Text>
+          <Text>{now.when === '' ? 'no text' : drawableText(now.when)}</Text>
+          {note === '' ? null : <Text dimColor>{drawableText(note)}</Text>}
+        </Box>
+      </Box>
+    )
+  }
+  return now.complete ? null : <Text dimColor>Herd cannot read all of this entry. A field that you do not change stays as it is in the file.</Text>
+}
+
+function scopeLines({ Box, Text }: AutoPaneElements, scope: AutoScope, file: AutoFileView | undefined): RenderElement {
+  return (
+    <Box flexDirection="column">
+      {file !== undefined && takesChanges(file) ? null : <Text color={WARN}>{`⚠ Herd cannot save to the ${scope} file now: it is not trusted, or Herd cannot read it.`}</Text>}
+      {scope === 'project' ? <Text dimColor>This file is shared through git, so others get this rule too.</Text> : null}
+      {scope === 'local' && file?.gitIgnored === false ? <Text color={WARN}>{gitText(file)}</Text> : null}
+    </Box>
+  )
+}
+
+/** In place of the list. It stays after a refusal, with the text as typed. */
+function ruleForm(el: AutoPaneElements, view: AutoRulesView, draft: HerdAutoDraft, problem: HerdAutoUi['problem'], act: AutoPaneActions): RenderElement {
+  const { Box, Text, Button, Select } = el
+  const { from, scope, enabled } = draft
+  const open = view.files.filter(takesChanges).map((file) => file.scope)
+  const pick = async (value: string): Promise<void> => {
+    const picked = AUTO_SCOPES.find((one) => one === value)
+    if (picked !== undefined) await act.type({ scope: picked })
+  }
+  return (
+    <Box key="form" flexDirection="column" marginTop={1}>
+      <Text bold>{from === undefined ? 'New rule' : `Edit ${drawableText(from.id)} (${from.scope})`}</Text>
+      {from === undefined ? null : changedLines(el, view, from)}
+      {/* The engine draws no picker without options, nor any of the pane around it. */}
+      {open.length === 0 ? null : (
+        <Select key="form:scope" label="Where" {...(open.includes(scope) ? { value: scope } : {})} options={open.map((value) => ({ value, label: SCOPE_TITLE[value] }))} onSelect={pick} />
+      )}
+      {scopeLines(el, scope, view.files.find((file) => file.scope === scope))}
+      {textField(el, 'form:id', 'Id', draft.id, (id) => act.type({ id }))}
+      {textField(el, 'form:when', 'When', draft.when, (when) => act.type({ when }))}
+      {textField(el, 'form:note', 'Note', draft.note, (note) => act.type({ note }))}
+      <Box flexDirection="row" gap={1} alignItems="center">
+        <Text>{enabled ? 'This rule is on.' : 'This rule is off.'}</Text>
+        <Button key="form:enabled" label={enabled ? 'Turn off' : 'Turn on'} onPress={() => act.type({ enabled: !enabled })} />
+      </Box>
+      {problem === undefined ? null : problemLines(el, problem, act)}
+      <Box flexDirection="row" gap={1} marginTop={1}>
+        <Button key="form:save" label="Save" onPress={() => act.save(view)} />
+        <Button key="form:cancel" label="Cancel" onPress={act.cancel} />
+      </Box>
+    </Box>
+  )
+}
+
 /** The line for a pane that waits: for its first list, or for a call that runs. */
 function statusLine(isFirst: boolean, busy: boolean): string | null {
   if (isFirst) return busy ? 'Loading the rules…' : 'Press Refresh to load the rules.'
@@ -143,24 +251,29 @@ function statusLine(isFirst: boolean, busy: boolean): string | null {
 /** `view` is null before the first list. */
 export function autoPane(el: AutoPaneElements, view: AutoRulesView | null, ui: HerdAutoUi, act: AutoPaneActions, now: number): RenderElement {
   const { Box, Text, Button } = el
-  const { problem, busy } = ui
+  const { problem, busy, draft } = ui
   const status = statusLine(view === null && problem === undefined, busy)
+  const form = view === null || draft === undefined ? null : ruleForm(el, view, draft, problem, act)
   // With no working service the last list can be out of date, so only the problem is drawn.
-  const shown = problem === undefined || problem.kind === 'refused' ? view : null
+  const shown = form === null && (problem === undefined || problem.kind === 'refused') ? view : null
+  // The form names the project too: its project and local files are there.
+  const named = form === null ? shown : view
   return (
     <Box flexDirection="column">
       <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
         <Text dimColor bold>AUTOMATION RULES</Text>
-        {shown === null ? null : <Text>{folderName(shown.root)}</Text>}
+        {named === null ? null : <Text>{folderName(named.root)}</Text>}
         <Box flexGrow={1} />
         <Button key="refresh" label="Refresh" onPress={act.refresh} />
+        {shown?.files.some(takesChanges) === true ? <Button key="add" label="+ Add rule" onPress={() => act.add(shown)} /> : null}
       </Box>
-      {problem === undefined ? null : problemLines(el, problem, act)}
+      {problem === undefined || form !== null ? null : problemLines(el, problem, act)}
       {status === null ? null : <Text dimColor>{status}</Text>}
+      {form}
       {shown !== null && !shown.engineOn ? (
         <Text color={WARN}>⚠ Automation is off, so no rule applies: HERD_AUTO=off or HERD_SUMMARY=off is set for the Herd service.</Text>
       ) : null}
-      {shown === null ? null : shown.files.map((file) => fileSection(el, file, act))}
+      {shown === null ? null : shown.files.map((file) => fileSection(el, shown, file, act))}
       {shown === null ? null : recentRows(el, shown.recent, now)}
     </Box>
   )

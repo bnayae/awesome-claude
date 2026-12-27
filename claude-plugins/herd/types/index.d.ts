@@ -15,9 +15,17 @@ export type HerdTaskStatus = 'pending' | 'in_progress' | 'completed';
 /** This session's own tasks, as its task tools reported them: TodoWrite's whole list, and TaskCreate/TaskUpdate by id. */
 export type HerdSessionTasks = { readonly todos: readonly HerdTaskStatus[]; readonly tasks: Readonly<Record<string, HerdTaskStatus>> };
 export type HerdVsCode = { readonly checked: boolean; readonly code: boolean; readonly extension: boolean };
-/** The rule form's text, kept while the pane redraws or a save is refused. `from`: the rule it edits; none for a new one. */
+/** The rule form's text, exactly as typed, kept while the pane redraws or a save is refused. */
 export type HerdAutoDraft = {
-  readonly from?: { readonly scope: 'user' | 'project' | 'local'; readonly id: string };
+  /** The rule it edits, with the values the form opened with: a save sends only what the owner changed against them. None for a new rule. */
+  readonly from?: {
+    readonly scope: 'user' | 'project' | 'local';
+    readonly id: string;
+    readonly when: string;
+    /** Empty: no note. */
+    readonly note: string;
+    readonly enabled: boolean;
+  };
   readonly scope: 'user' | 'project' | 'local';
   readonly id: string;
   readonly when: string;
