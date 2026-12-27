@@ -17,7 +17,7 @@ const remove = { kind: 'delete', scope: 'local', id: 'a' };
 const move = { kind: 'move', scope: 'user', id: 'a', to: 'local', set: { note: 'n' } };
 const bareMove = { kind: 'move', scope: 'project', id: 'a', to: 'user' };
 
-const request = (changes: readonly object[], expected: object = { user: HASH, project: null, local: HASH }): object => ({ cwd: '/r', expected, changes });
+const request = (changes: readonly object[], expected: object = { user: HASH, project: null, local: HASH }): object => ({ cwd: '/r/sub', root: '/r', expected, changes });
 const oneChange = (change: object): unknown => parseAutoChangeRequest(request([change]));
 
 describe('parseAutoListRequest', () => {
@@ -90,7 +90,11 @@ describe('parseAutoChangeRequest', () => {
   it.each([
     ['a relative cwd', { ...request([add]), cwd: 'r' }],
     ['an empty cwd', { ...request([add]), cwd: '' }],
-    ['no expected', { cwd: '/r', changes: [add] }],
+    ['no expected', { cwd: '/r', root: '/r', changes: [add] }],
+    ['no root', { cwd: '/r', expected: { user: HASH }, changes: [add] }],
+    ['a root of the wrong type', { ...request([add]), root: 7 }],
+    ['an empty root', { ...request([add]), root: '' }],
+    ['a relative root', { ...request([add]), root: 'r' }],
     ['changes that are no array', { ...request([add]), changes: add }],
     ['a short hash', request([add], { user: 'ab' })],
     ['an uppercase hash', request([add], { user: 'A'.repeat(64) })],
@@ -107,15 +111,19 @@ describe('parseAutoChangeRequest', () => {
 
 describe('parseAutoTrustRequest', () => {
   it.each(['project', 'local'])('reads a %s request', (scope) => {
-    expect(parseAutoTrustRequest({ cwd: '/r', scope, hash: HASH, x: 1 })).toStrictEqual({ cwd: '/r', scope, hash: HASH });
+    expect(parseAutoTrustRequest({ cwd: '/r/sub', root: '/r', scope, hash: HASH, x: 1 })).toStrictEqual({ cwd: '/r/sub', root: '/r', scope, hash: HASH });
   });
 
   it.each([
-    { cwd: '/r', scope: 'user', hash: HASH },
-    { cwd: '/r', scope: 'global', hash: HASH },
-    { cwd: '/r', scope: 'local', hash: 'a'.repeat(63) },
-    { cwd: '/r', scope: 'local' },
-    { cwd: 'r', scope: 'local', hash: HASH },
+    { cwd: '/r', root: '/r', scope: 'user', hash: HASH },
+    { cwd: '/r', root: '/r', scope: 'global', hash: HASH },
+    { cwd: '/r', root: '/r', scope: 'local', hash: 'a'.repeat(63) },
+    { cwd: '/r', root: '/r', scope: 'local' },
+    { cwd: 'r', root: '/r', scope: 'local', hash: HASH },
+    { cwd: '/r', scope: 'local', hash: HASH },
+    { cwd: '/r', root: 7, scope: 'local', hash: HASH },
+    { cwd: '/r', root: '', scope: 'local', hash: HASH },
+    { cwd: '/r', root: 'r', scope: 'local', hash: HASH },
   ])('refuses %j', (json) => {
     expect(parseAutoTrustRequest(json)).toBeNull();
   });

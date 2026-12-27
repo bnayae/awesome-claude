@@ -1372,8 +1372,8 @@ describe('local session page (session monitor)', () => {
     const PARTIAL: AutoChangeAnswer = { ok: false, code: 'partial-write', message: 'check the files', view, paths: [] };
     const bodies = {
       list: { cwd: '/r/other' },
-      change: { cwd: '/r/other', expected: { user: null }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'plan-gate', when: 'a plan', enabled: true } }] },
-      trust: { cwd: '/r/other', scope: 'project', hash: HASH },
+      change: { cwd: '/r/other', root: '/r/s1-repo', expected: { user: null }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'plan-gate', when: 'a plan', enabled: true } }] },
+      trust: { cwd: '/r/other', root: '/r/s1-repo', scope: 'project', hash: HASH },
     };
     const routes = ['list', 'change', 'trust'] as const;
     const fakeAdmin = (answer: AutoChangeAnswer | null = OK, calls: unknown[] = []): RuleAdmin => ({
@@ -1415,6 +1415,13 @@ describe('local session page (session monitor)', () => {
       const calls: unknown[] = [];
       const info = await start({ ruleAdmin: fakeAdmin(OK, calls) });
       for (const route of routes) expect((await call(info, route, { ...bodies[route], cwd: 'relative' })).status).toBe(400);
+      expect(calls).toEqual([]);
+    });
+
+    test('a change or a trust that names no project is 400 and never reaches the admin', async () => {
+      const calls: unknown[] = [];
+      const info = await start({ ruleAdmin: fakeAdmin(OK, calls) });
+      for (const route of ['change', 'trust'] as const) expect((await call(info, route, { ...bodies[route], root: undefined })).status).toBe(400);
       expect(calls).toEqual([]);
     });
 
@@ -1495,7 +1502,7 @@ describe('local session page (session monitor)', () => {
       const listed = await call(info, 'list', { cwd: root });
       expect(listed.status).toBe(200);
       expect(await listed.json()).toMatchObject({ engineOn: false });
-      const changed = await call(info, 'change', { ...bodies.change, cwd: root });
+      const changed = await call(info, 'change', { ...bodies.change, cwd: root, root: ruleAdmin.list(root)?.root });
       expect(changed.status).toBe(200);
       expect(await changed.json()).toMatchObject({ ok: true, view: { engineOn: false } });
       expect(readFileSync(userFile, 'utf8')).toContain('plan-gate');

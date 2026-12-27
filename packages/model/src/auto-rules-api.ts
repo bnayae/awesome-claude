@@ -55,6 +55,8 @@ export interface AutoListRequest {
 
 export interface AutoChangeRequest {
   readonly cwd: string;
+  /** The root of the list the caller was shown. The session can move to another project, where the hashes can be equal. */
+  readonly root: string;
   /** For each file the changes touch, the hash the caller was shown; null for a missing file. */
   readonly expected: Readonly<Partial<Record<AutoScope, string | null>>>;
   readonly changes: readonly AutoRuleChange[];
@@ -63,6 +65,8 @@ export interface AutoChangeRequest {
 
 export interface AutoTrustRequest {
   readonly cwd: string;
+  /** The root of the list the caller was shown. The session can move to another project, where the hashes can be equal. */
+  readonly root: string;
   readonly scope: 'project' | 'local';
   readonly hash: string;
 }
@@ -130,9 +134,9 @@ function listOf<T>(value: unknown, parse: (item: unknown) => T | null): readonly
 
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
-function cwdOf(json: JsonRecord): string | null {
-  const cwd = str(json, 'cwd');
-  return cwd !== undefined && ABSOLUTE_PATH.test(cwd) ? cwd : null;
+function pathOf(json: JsonRecord, key: 'cwd' | 'root'): string | null {
+  const path = str(json, key);
+  return path !== undefined && ABSOLUTE_PATH.test(path) ? path : null;
 }
 
 function parseRef(json: unknown): RuleRef | null {
@@ -222,30 +226,32 @@ function parseExpected(json: unknown, touched: readonly AutoScope[]): AutoChange
 
 export function parseAutoListRequest(json: unknown): AutoListRequest | null {
   if (!isRecord(json)) return null;
-  const cwd = cwdOf(json);
+  const cwd = pathOf(json, 'cwd');
   return cwd === null ? null : { cwd };
 }
 
 /** Shape and types only. `applyRuleChanges` checks ids and texts, so the pane gets an error code for the field. */
 export function parseAutoChangeRequest(json: unknown): AutoChangeRequest | null {
   if (!isRecord(json)) return null;
-  const cwd = cwdOf(json);
+  const cwd = pathOf(json, 'cwd');
+  const root = pathOf(json, 'root');
   const changes = listOf(json['changes'], parseChange);
-  if (cwd === null || changes === null || changes.length === 0 || changes.length > AUTO_CHANGES_MAX) return null;
+  if (cwd === null || root === null || changes === null || changes.length === 0 || changes.length > AUTO_CHANGES_MAX) return null;
   const expected = parseExpected(json['expected'], touchedScopes(changes));
   if (expected === null) return null;
-  if (json['accept'] === undefined) return { cwd, expected, changes };
+  if (json['accept'] === undefined) return { cwd, root, expected, changes };
   const accept = listOf(json['accept'], parseRef);
-  return accept === null ? null : { cwd, expected, changes, accept };
+  return accept === null ? null : { cwd, root, expected, changes, accept };
 }
 
 export function parseAutoTrustRequest(json: unknown): AutoTrustRequest | null {
   if (!isRecord(json)) return null;
-  const cwd = cwdOf(json);
+  const cwd = pathOf(json, 'cwd');
+  const root = pathOf(json, 'root');
   const { scope } = json;
   const hash = str(json, 'hash');
-  if (cwd === null || (scope !== 'project' && scope !== 'local') || hash === undefined || !SHA256_HEX.test(hash)) return null;
-  return { cwd, scope, hash };
+  if (cwd === null || root === null || (scope !== 'project' && scope !== 'local') || hash === undefined || !SHA256_HEX.test(hash)) return null;
+  return { cwd, root, scope, hash };
 }
 
 function parseRuleView(json: unknown): AutoRuleView | null {

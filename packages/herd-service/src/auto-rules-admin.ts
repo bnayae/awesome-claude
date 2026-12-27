@@ -59,6 +59,8 @@ const WRITE_MESSAGES: Readonly<Record<Extract<WriteResult, { ok: false }>['code'
 };
 
 const staleRefusal = (file: string): Refusal => ({ code: 'stale', message: `what is at ${file} now is not what was shown` });
+/** The caller's `cwd` can leave the project whose list it was shown; the hashes of two projects can be equal. */
+const movedRefusal = (now: string, shown: string): Refusal => ({ code: 'stale', message: `the session is now in another project: ${now}, not ${shown}` });
 const badRefusal = (file: string): Refusal => ({ code: 'bad-file', message: `${file} is not a rule file Herd can read` });
 const refKey = ({ scope, id }: RuleRef): string => `${scope}:${id.toLowerCase()}`;
 
@@ -251,12 +253,16 @@ export function createRuleAdmin(options: {
   const answer = (cwd: string, refused: Refusal | null): AutoChangeAnswer =>
     refused === null ? { ok: true, view: view(cwd) } : { ...refused, ok: false, view: view(cwd) };
 
+  /** Runs `act` only for the project the caller was shown, before any other check. */
+  const inShown = ({ cwd, root: shown }: { readonly cwd: string; readonly root: string }, act: (root: string) => Refusal | null): AutoChangeAnswer | null => {
+    if (!isFolder(cwd)) return null;
+    const root = rootOf(cwd);
+    return answer(cwd, root === shown ? act(root) : movedRefusal(root, shown));
+  };
+
   return {
     list: (cwd) => (isFolder(cwd) ? view(cwd) : null),
-    trust: ({ cwd, scope, hash }) => {
-      if (!isFolder(cwd)) return null;
-      return answer(cwd, trustFile(rulePaths(options.userFile, rootOf(cwd))[scope], hash));
-    },
-    change: (request) => (isFolder(request.cwd) ? answer(request.cwd, changeFiles(rootOf(request.cwd), request)) : null),
+    trust: (request) => inShown(request, (root) => trustFile(rulePaths(options.userFile, root)[request.scope], request.hash)),
+    change: (request) => inShown(request, (root) => changeFiles(root, request)),
   };
 }

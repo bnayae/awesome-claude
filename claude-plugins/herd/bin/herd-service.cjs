@@ -5352,9 +5352,9 @@ function listOf(value, parse) {
   }
   return parsed;
 }
-function cwdOf(json) {
-  const cwd = str(json, "cwd");
-  return cwd !== void 0 && ABSOLUTE_PATH.test(cwd) ? cwd : null;
+function pathOf(json, key) {
+  const path12 = str(json, key);
+  return path12 !== void 0 && ABSOLUTE_PATH.test(path12) ? path12 : null;
 }
 function parseRef(json) {
   if (!isRecord(json)) return null;
@@ -5432,27 +5432,29 @@ function parseExpected(json, touched) {
 }
 function parseAutoListRequest(json) {
   if (!isRecord(json)) return null;
-  const cwd = cwdOf(json);
+  const cwd = pathOf(json, "cwd");
   return cwd === null ? null : { cwd };
 }
 function parseAutoChangeRequest(json) {
   if (!isRecord(json)) return null;
-  const cwd = cwdOf(json);
+  const cwd = pathOf(json, "cwd");
+  const root = pathOf(json, "root");
   const changes = listOf(json["changes"], parseChange);
-  if (cwd === null || changes === null || changes.length === 0 || changes.length > AUTO_CHANGES_MAX) return null;
+  if (cwd === null || root === null || changes === null || changes.length === 0 || changes.length > AUTO_CHANGES_MAX) return null;
   const expected = parseExpected(json["expected"], touchedScopes(changes));
   if (expected === null) return null;
-  if (json["accept"] === void 0) return { cwd, expected, changes };
+  if (json["accept"] === void 0) return { cwd, root, expected, changes };
   const accept = listOf(json["accept"], parseRef);
-  return accept === null ? null : { cwd, expected, changes, accept };
+  return accept === null ? null : { cwd, root, expected, changes, accept };
 }
 function parseAutoTrustRequest(json) {
   if (!isRecord(json)) return null;
-  const cwd = cwdOf(json);
+  const cwd = pathOf(json, "cwd");
+  const root = pathOf(json, "root");
   const { scope } = json;
   const hash = str(json, "hash");
-  if (cwd === null || scope !== "project" && scope !== "local" || hash === void 0 || !SHA256_HEX.test(hash)) return null;
-  return { cwd, scope, hash };
+  if (cwd === null || root === null || scope !== "project" && scope !== "local" || hash === void 0 || !SHA256_HEX.test(hash)) return null;
+  return { cwd, root, scope, hash };
 }
 
 // ../claude-cli/src/run.ts
@@ -6126,6 +6128,7 @@ var WRITE_MESSAGES = {
   "partial-write": "the write failed and not everything could be put back; check the rule files and their trust"
 };
 var staleRefusal = (file) => ({ code: "stale", message: `what is at ${file} now is not what was shown` });
+var movedRefusal = (now, shown) => ({ code: "stale", message: `the session is now in another project: ${now}, not ${shown}` });
 var badRefusal = (file) => ({ code: "bad-file", message: `${file} is not a rule file Herd can read` });
 var refKey2 = ({ scope, id }) => `${scope}:${id.toLowerCase()}`;
 var jsonOf = ({ current }) => current.state === "ok" ? current.json : null;
@@ -6264,13 +6267,15 @@ function createRuleAdmin(options) {
     return { ...written, message: WRITE_MESSAGES[written.code] };
   }
   const answer = (cwd, refused) => refused === null ? { ok: true, view: view(cwd) } : { ...refused, ok: false, view: view(cwd) };
+  const inShown = ({ cwd, root: shown }, act) => {
+    if (!isFolder(cwd)) return null;
+    const root = rootOf(cwd);
+    return answer(cwd, root === shown ? act(root) : movedRefusal(root, shown));
+  };
   return {
     list: (cwd) => isFolder(cwd) ? view(cwd) : null,
-    trust: ({ cwd, scope, hash }) => {
-      if (!isFolder(cwd)) return null;
-      return answer(cwd, trustFile(rulePaths(options.userFile, rootOf(cwd))[scope], hash));
-    },
-    change: (request) => isFolder(request.cwd) ? answer(request.cwd, changeFiles(rootOf(request.cwd), request)) : null
+    trust: (request) => inShown(request, (root) => trustFile(rulePaths(options.userFile, root)[request.scope], request.hash)),
+    change: (request) => inShown(request, (root) => changeFiles(root, request))
   };
 }
 

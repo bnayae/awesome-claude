@@ -9,6 +9,8 @@ const HOME = '/home/test'
 const CWD = '/work/awesome-claude/packages'
 const INFO = { port: 4711, token: 't0k', answerKey: 'k3y', pid: 99 }
 const HASH = { user: 'a'.repeat(64), project: 'b'.repeat(64), local: 'c'.repeat(64) } as const
+/** The root of the drawn list; the session is in a folder under it. */
+const ROOT = '/work/awesome-claude'
 const SURFACES = ['terminal', 'desktop', 'vscode'] as const satisfies readonly RenderSurface[]
 
 const PANE = {
@@ -25,7 +27,7 @@ const file = (scope: AutoFileView['scope'], over: Partial<AutoFileView> = {}): A
 })
 
 const view = (files: Partial<Record<AutoFileView['scope'], Partial<AutoFileView>>> = {}, over: Partial<AutoRulesView> = {}): AutoRulesView => ({
-  root: '/work/awesome-claude', engineOn: true, recent: [],
+  root: ROOT, engineOn: true, recent: [],
   files: [file('user', files.user), file('project', files.project), file('local', files.local)],
   ...over,
 })
@@ -222,7 +224,7 @@ for (const surface of SURFACES) {
     const ui = await openPane($, surface)
     expect(statusOf(await ui.find({ key: 'rule:project:spec-to-plan' }), 'spec-to-plan', 'When spec-to-plan')).toBe('not trusted')
     await ui.press({ key: 'trust:project' })
-    expect(world.requests.slice(1)).toEqual([{ path: '/auto-rules/trust', body: { cwd: CWD, scope: 'project', hash: HASH.project }, token: INFO.token }])
+    expect(world.requests.slice(1)).toEqual([{ path: '/auto-rules/trust', body: { cwd: CWD, root: ROOT, scope: 'project', hash: HASH.project }, token: INFO.token }])
     expect(statusOf(await ui.find({ key: 'rule:project:spec-to-plan' }), 'spec-to-plan', 'When spec-to-plan')).toBe('on')
     expect(await ui.find({ key: 'trust:project' })).toBeFalsy()
     await ui.unmount()
@@ -238,7 +240,7 @@ for (const surface of SURFACES) {
     expect(section(await ui.find({ key: 'scope:project' })).text).toContain('second')
     // The next press trusts what is shown now, with its own hash.
     await ui.press({ key: 'trust:project' })
-    expect(world.requests.at(-1)?.body).toEqual({ cwd: CWD, scope: 'project', hash: 'd'.repeat(64) })
+    expect(world.requests.at(-1)?.body).toEqual({ cwd: CWD, root: ROOT, scope: 'project', hash: 'd'.repeat(64) })
     await ui.unmount()
   })
 
@@ -532,7 +534,7 @@ for (const surface of SURFACES) {
     await type(ui, 'when', 'When new-gate')
     await ui.press({ key: 'form:save' })
     expect(changesOf(world)).toEqual([
-      { cwd: CWD, expected: { project: null }, changes: [{ kind: 'add', scope: 'project', rule: { id: 'new-gate', when: 'When new-gate', enabled: true } }] },
+      { cwd: CWD, root: ROOT, expected: { project: null }, changes: [{ kind: 'add', scope: 'project', rule: { id: 'new-gate', when: 'When new-gate', enabled: true } }] },
     ])
     expect(await isFormOpen(ui)).toBe(false)
     expect(await ui.find({ key: 'rule:project:new-gate' })).toBeTruthy()
@@ -552,7 +554,7 @@ for (const surface of SURFACES) {
     await type(ui, 'note', '')
     await ui.press({ key: 'form:save' })
     expect(changesOf(world)).toEqual([
-      { cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { when: 'A new text', note: null } }] },
+      { cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { when: 'A new text', note: null } }] },
     ])
     expect(await ui.find({ type: 'Text', text: 'A new text' })).toBeTruthy()
     await ui.unmount()
@@ -566,7 +568,7 @@ for (const surface of SURFACES) {
     await type(ui, 'id', 'my-gate')
     await ui.press({ key: 'form:save' })
     expect(changesOf(world)).toEqual([
-      { cwd: CWD, expected: { user: HASH.user, local: HASH.local }, changes: [{ kind: 'move', scope: 'user', id: 'plan-gate', to: 'local', set: { id: 'my-gate' } }] },
+      { cwd: CWD, root: ROOT, expected: { user: HASH.user, local: HASH.local }, changes: [{ kind: 'move', scope: 'user', id: 'plan-gate', to: 'local', set: { id: 'my-gate' } }] },
     ])
     await ui.unmount()
   })
@@ -580,8 +582,8 @@ for (const surface of SURFACES) {
     expect((await ui.find({ key: 'toggle:user:plan-gate' }))?.text).toContain('Turn on')
     await ui.press({ key: 'toggle:user:plan-gate' })
     expect(changesOf(world)).toEqual([
-      { cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { enabled: false } }] },
-      { cwd: CWD, expected: { user: NEW_HASH }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { enabled: true } }] },
+      { cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { enabled: false } }] },
+      { cwd: CWD, root: ROOT, expected: { user: NEW_HASH }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { enabled: true } }] },
     ])
     await ui.unmount()
   })
@@ -601,7 +603,7 @@ for (const surface of SURFACES) {
     world.answer = routes(fresh, ok({ ok: true, view: fresh }))
     await ui.press({ key: 'form:save' })
     // Only the field that the owner changed: the other program's new text is not undone.
-    expect(changesOf(world).at(-1)).toEqual({ cwd: CWD, expected: { user: NEW_HASH }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { note: 'typed note' } }] })
+    expect(changesOf(world).at(-1)).toEqual({ cwd: CWD, root: ROOT, expected: { user: NEW_HASH }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { note: 'typed note' } }] })
     expect(await isFormOpen(ui)).toBe(false)
     await ui.unmount()
   })
@@ -642,7 +644,7 @@ test('auto: a new rule with a note, saved off, sends both', async ($, on) => {
   expect(changesOf(world)).toEqual([])
   await ui.press({ key: 'form:enabled' })
   await ui.press({ key: 'form:save' })
-  expect(changesOf(world)).toEqual([{ cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'x', when: '', enabled: false, note: 'why' } }] }])
+  expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'x', when: '', enabled: false, note: 'why' } }] }])
   await ui.unmount()
 })
 
@@ -664,7 +666,7 @@ test('auto: a move with no changed field has no set', async ($, on) => {
   await ui.press({ key: 'edit:user:plan-gate' })
   await ui.select({ key: 'form:scope', value: 'project' })
   await ui.press({ key: 'form:save' })
-  expect(changesOf(world)).toEqual([{ cwd: CWD, expected: { user: HASH.user, project: HASH.project }, changes: [{ kind: 'move', scope: 'user', id: 'plan-gate', to: 'project' }] }])
+  expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user, project: HASH.project }, changes: [{ kind: 'move', scope: 'user', id: 'plan-gate', to: 'project' }] }])
   await ui.unmount()
 })
 
@@ -678,7 +680,7 @@ test('auto: Turn on for a rule that is not complete opens the form, set to on, a
   expect(await formText(ui)).toContain('Herd cannot read all of this entry')
   await type(ui, 'when', 'A text')
   await ui.press({ key: 'form:save' })
-  expect(changesOf(world)).toEqual([{ cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { when: 'A text', enabled: true } }] }])
+  expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { when: 'A text', enabled: true } }] }])
   await ui.unmount()
 })
 
@@ -688,7 +690,7 @@ test('auto: an entry whose text Herd cannot read keeps it: a new note sends no w
   await ui.press({ key: 'edit:user:plan-gate' })
   await type(ui, 'note', 'new note')
   await ui.press({ key: 'form:save' })
-  expect(changesOf(world)).toEqual([{ cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { note: 'new note' } }] }])
+  expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { note: 'new note' } }] }])
   await ui.unmount()
 })
 
@@ -839,7 +841,7 @@ test('auto: typed text with a hidden character is sent as typed, and a line show
   expect(await valueOf(ui, 'when')).toBe(typed)
   expect((await ui.find({ type: 'Text', text: /hidden character/ }))?.text).toContain(' approve\uFFFDplan\uFFFD ')
   await ui.press({ key: 'form:save' })
-  expect(changesOf(world)).toEqual([{ cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { when: typed } }] }])
+  expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { when: typed } }] }])
   await ui.unmount()
 })
 
@@ -852,7 +854,7 @@ test('auto: a control character, which no field can hold, does not blank the pan
   expect(await valueOf(ui, 'when')).toBeUndefined()
   expect((await ui.find({ type: 'Text', text: /hidden character/ }))?.text).toContain('a\uFFFDb')
   await ui.press({ key: 'form:save' })
-  expect(changesOf(world)).toEqual([{ cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'add', scope: 'user', rule: { id: '', when: typed, enabled: true } }] }])
+  expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'add', scope: 'user', rule: { id: '', when: typed, enabled: true } }] }])
   await type(ui, 'when', 'ab')
   expect(await valueOf(ui, 'when')).toBe('ab')
   expect(await ui.find({ type: 'Text', text: /hidden character\. Each/ })).toBeFalsy()
@@ -868,6 +870,28 @@ test('auto: a rule that already holds a hidden character: the field gets the tex
   expect((await ui.find({ type: 'Text', text: /hidden character\. Each/ }))?.text).toContain('approve\uFFFDplan')
   await type(ui, 'note', 'new note')
   await ui.press({ key: 'form:save' })
-  expect(changesOf(world)).toEqual([{ cwd: CWD, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { note: 'new note' } }] }])
+  expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { note: 'new note' } }] }])
+  await ui.unmount()
+})
+
+test('auto: a session that moved to another project: Save and Trust name the project that was drawn, and the form shows the new one', async ($, on) => {
+  const moved = 'the session is now in another project: /work/billing, not /work/awesome-claude'
+  const billing = view({ project: { trusted: false, rules: [rule('theirs', { status: 'untrusted' })] } }, { root: '/work/billing' })
+  const world = fake(on, routes(view({ project: { state: 'missing', hash: null } }), refusal('stale', moved, billing)))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'add' })
+  await type(ui, 'id', 'mine')
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world)).toMatchObject([{ root: ROOT }])
+  expect(await formText(ui)).toContain(moved)
+  expect(await valueOf(ui, 'id')).toBe('mine')
+  expect(await ui.find({ type: 'Text', text: /^billing$/ })).toBeTruthy()
+  // The owner now looks at the new project, so the next acts are for that one.
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world).at(-1)).toMatchObject({ root: '/work/billing' })
+  await ui.press({ key: 'form:cancel' })
+  world.answer = () => refusal('stale', moved, billing)
+  await ui.press({ key: 'trust:project' })
+  expect(world.requests.at(-1)?.body).toEqual({ cwd: CWD, root: '/work/billing', scope: 'project', hash: HASH.project })
   await ui.unmount()
 })

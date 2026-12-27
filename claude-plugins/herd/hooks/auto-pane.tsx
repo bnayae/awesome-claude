@@ -103,9 +103,9 @@ async function refresh($: EngineInterface): Promise<void> {
   if (call !== null) await showList($, call, await listRules($))
 }
 
-async function trust($: EngineInterface, scope: AutoTrustRequest['scope'], hash: string): Promise<void> {
+async function trust($: EngineInterface, request: Omit<AutoTrustRequest, 'cwd'>): Promise<void> {
   const call = await claim($)
-  if (call !== null) await showAnswer($, call, await trustRules($, { scope, hash }))
+  if (call !== null) await showAnswer($, call, await trustRules($, request))
 }
 
 /** The hash of each file the change touches, as the list that was drawn has it. */
@@ -121,7 +121,7 @@ function expectedOf(view: AutoRulesView, change: AutoRuleChange): Partial<Record
 async function save($: EngineInterface, view: AutoRulesView, change: AutoRuleChange, accept?: readonly RuleRef[]): Promise<void> {
   const call = await claim($)
   if (call === null) return
-  const got = await changeRules($, { expected: expectedOf(view, change), changes: [change], ...(accept === undefined ? {} : { accept }) })
+  const got = await changeRules($, { root: view.root, expected: expectedOf(view, change), changes: [change], ...(accept === undefined ? {} : { accept }) })
   await showAnswer($, call, got, STALE_SAVE)
 }
 
@@ -213,7 +213,7 @@ export function registerAutoPane(on: On, options: PluginOptions): void {
     const view = storedView(await read($, autoViewAtom))
     return autoPane({ Box, Text, Button, Input, Select }, view, ui, {
       refresh: () => refresh($),
-      trust: (scope, hash) => trust($, scope, hash),
+      trust: (root, scope, hash) => trust($, { root, scope, hash }),
       restart: () => restart($),
       add: (shown) => openNew($, shown),
       edit: (scope, rule) => openEdit($, scope, rule),

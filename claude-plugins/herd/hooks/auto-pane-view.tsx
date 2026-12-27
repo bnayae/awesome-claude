@@ -17,8 +17,8 @@ export interface AutoPaneElements {
 
 export interface AutoPaneActions {
   readonly refresh: () => Promise<void>
-  /** `hash` is the one of the file as it was drawn, so only what the owner saw is trusted. */
-  readonly trust: (scope: AutoTrustRequest['scope'], hash: string) => Promise<void>
+  /** `root` and `hash` are those of the list as it was drawn, so only what the owner saw is trusted. */
+  readonly trust: (root: string, scope: AutoTrustRequest['scope'], hash: string) => Promise<void>
   readonly restart: () => Promise<void>
   /** `view` is the list as it was drawn, so a change is checked against what the owner saw. */
   readonly add: (view: AutoRulesView) => Promise<void>
@@ -95,11 +95,11 @@ function ruleRow({ Box, Text, Button }: AutoPaneElements, view: AutoRulesView, f
 }
 
 /** Under a file's rules, so the button comes after everything it covers. */
-function trustButton({ Box, Button }: AutoPaneElements, { scope, state, trusted, hash }: AutoFileView, act: AutoPaneActions): RenderElement | null {
+function trustButton({ Box, Button }: AutoPaneElements, root: string, { scope, state, trusted, hash }: AutoFileView, act: AutoPaneActions): RenderElement | null {
   if (scope === 'user' || state !== 'ok' || trusted || hash === null) return null
   return (
     <Box marginLeft={INDENT}>
-      <Button key={`trust:${scope}`} label="Trust this file" onPress={() => act.trust(scope, hash)} />
+      <Button key={`trust:${scope}`} label="Trust this file" onPress={() => act.trust(root, scope, hash)} />
     </Box>
   )
 }
@@ -133,7 +133,7 @@ function fileSection(el: AutoPaneElements, view: AutoRulesView, file: AutoFileVi
       {file.state === 'ok' && file.gitIgnored === false ? (
         <Box marginLeft={INDENT}><Text color={WARN}>{gitText(file)}</Text></Box>
       ) : null}
-      {trustButton(el, file, act)}
+      {trustButton(el, view.root, file, act)}
     </Box>
   )
 }

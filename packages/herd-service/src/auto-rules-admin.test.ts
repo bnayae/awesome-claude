@@ -100,7 +100,7 @@ test('an untrusted project file lists all its rules; trust with the shown hash t
   expect(fileOf(before, 'project')).toMatchObject({ state: 'ok', hash: hashOf(text), trusted: false });
   expect(statusesOf(before, 'project')).toEqual(['a:untrusted', 'b:off']);
 
-  const answer = admin().trust({ cwd: root, scope: 'project', hash: hashOf(text) });
+  const answer = admin().trust({ cwd: root, root, scope: 'project', hash: hashOf(text) });
   expect(answer?.ok).toBe(true);
   expect(fileOf(answer?.view, 'project').trusted).toBe(true);
   expect(statusesOf(answer?.view, 'project')).toEqual(['a:on', 'b:off']);
@@ -112,7 +112,7 @@ test.each([
 ])('an untrusted file with %s is not trusted, and can be trusted', (_name, text) => {
   write(localFile, text);
   expect(fileOf(viewOf(root), 'local').trusted).toBe(false);
-  expect(admin().trust({ cwd: root, scope: 'local', hash: hashOf(text) })?.ok).toBe(true);
+  expect(admin().trust({ cwd: root, root, scope: 'local', hash: hashOf(text) })?.ok).toBe(true);
   expect(fileOf(viewOf(root), 'local').trusted).toBe(true);
 });
 
@@ -133,19 +133,19 @@ test('trust with an old hash is stale and saves nothing', () => {
   const text = body(rule('a'));
   write(projectFile, text);
   const old = hashOf(body(rule('old')));
-  const answer = admin().trust({ cwd: root, scope: 'project', hash: old });
+  const answer = admin().trust({ cwd: root, root, scope: 'project', hash: old });
   expect(answer).toMatchObject({ ok: false, code: 'stale' });
   expect(trust.isTrusted(projectFile, old)).toBe(false);
   expect(trust.isTrusted(projectFile, hashOf(text))).toBe(false);
 });
 
 test('trust of a missing file is stale', () => {
-  expect(admin().trust({ cwd: root, scope: 'local', hash: hashOf('x') })).toMatchObject({ ok: false, code: 'stale' });
+  expect(admin().trust({ cwd: root, root, scope: 'local', hash: hashOf('x') })).toMatchObject({ ok: false, code: 'stale' });
 });
 
 test('trust of a bad file is bad-file and saves nothing', () => {
   write(projectFile, '{secret-text');
-  const answer = admin().trust({ cwd: root, scope: 'project', hash: hashOf('{secret-text') });
+  const answer = admin().trust({ cwd: root, root, scope: 'project', hash: hashOf('{secret-text') });
   expect(answer).toMatchObject({ ok: false, code: 'bad-file' });
   expect(answer?.ok === false && answer.message).toContain(projectFile);
   expect(JSON.stringify(answer)).not.toContain('secret-text');
@@ -156,7 +156,7 @@ test('a record that cannot be saved is trust-not-saved', () => {
   const text = body(rule('a'));
   write(projectFile, text);
   const failing: TrustStore = { isTrusted: () => false, trust: () => false, trustAhead: () => null };
-  const answer = admin({ trust: failing }).trust({ cwd: root, scope: 'project', hash: hashOf(text) });
+  const answer = admin({ trust: failing }).trust({ cwd: root, root, scope: 'project', hash: hashOf(text) });
   expect(answer).toMatchObject({ ok: false, code: 'trust-not-saved' });
 });
 
@@ -171,7 +171,7 @@ test('a file that changes before the save is stale', () => {
     },
     trustAhead: (files) => trust.trustAhead(files),
   };
-  const answer = admin({ trust: racing }).trust({ cwd: root, scope: 'project', hash: hashOf(text) });
+  const answer = admin({ trust: racing }).trust({ cwd: root, root, scope: 'project', hash: hashOf(text) });
   expect(answer).toMatchObject({ ok: false, code: 'stale' });
 });
 
@@ -198,7 +198,7 @@ test('a folder in place of the file is bad with no hash', () => {
   mkdirSync(projectFile, { recursive: true });
   expect(fileOf(viewOf(root), 'project')).toMatchObject({ state: 'bad', hash: null, trusted: false, rules: [] });
   expect(lines.join('\n')).toContain(projectFile);
-  expect(admin().trust({ cwd: root, scope: 'project', hash: hashOf('') })).toMatchObject({ ok: false, code: 'stale' });
+  expect(admin().trust({ cwd: root, root, scope: 'project', hash: hashOf('') })).toMatchObject({ ok: false, code: 'stale' });
 });
 
 test('an unreadable record is counted, and an off entry with no text is not complete', () => {
@@ -236,7 +236,7 @@ test('a cwd that is not an existing absolute folder gives null and creates nothi
   write(userFile, body());
   for (const cwd of [gone, userFile, '.']) {
     expect(admin().list(cwd)).toBeNull();
-    expect(admin().trust({ cwd, scope: 'project', hash: hashOf('x') })).toBeNull();
+    expect(admin().trust({ cwd, root: cwd, scope: 'project', hash: hashOf('x') })).toBeNull();
   }
   expect(existsSync(gone)).toBe(false);
 });
@@ -253,7 +253,7 @@ test('trust from a subfolder of the git root trusts the file at the root', () =>
   write(projectFile, text);
   const sub = path.join(root, 'sub');
   mkdirSync(sub);
-  expect(admin({ gitRun: gitAt(root) }).trust({ cwd: sub, scope: 'project', hash: hashOf(text) })?.ok).toBe(true);
+  expect(admin({ gitRun: gitAt(root) }).trust({ cwd: sub, root, scope: 'project', hash: hashOf(text) })?.ok).toBe(true);
   expect(trust.isTrusted(projectFile, hashOf(text))).toBe(true);
 });
 
@@ -273,7 +273,7 @@ const change = (
   request: Partial<AutoChangeRequest> = {},
   options: Parameters<typeof admin>[0] = {},
 ): AutoChangeAnswer => {
-  const answer = admin(options).change({ cwd: root, expected: shown(changes), changes, ...request });
+  const answer = admin(options).change({ cwd: root, root, expected: shown(changes), changes, ...request });
   if (answer === null) throw new Error('no answer');
   return answer;
 };
@@ -510,7 +510,7 @@ test('no message and no log line holds the text of a rule', () => {
 
 test('a change in a folder that does not exist gives null', () => {
   const gone = path.join(dir, 'gone');
-  for (const cwd of [gone, '.']) expect(admin().change({ cwd, expected: { project: null }, changes: [add('project', 'a')] })).toBeNull();
+  for (const cwd of [gone, '.']) expect(admin().change({ cwd, root: cwd, expected: { project: null }, changes: [add('project', 'a')] })).toBeNull();
   expect(existsSync(gone)).toBe(false);
 });
 
@@ -577,4 +577,50 @@ test.each<[string, AutoScope, AutoScope]>([
   expect(answer.ok ? '' : answer.message).toContain(`${projectFile} and ${localFile}`);
   expect(statusesOf(answer.view, 'local')).toEqual(['a:on']);
   expect(statusesOf(answer.view, 'user')).toEqual(['a:overridden']);
+});
+
+describe('a session that moved to another project', () => {
+  let other: string;
+  const filesOf = (project: string): string[] => ['herd-auto.json', 'herd-auto.local.json'].map((name) => path.join(project, '.claude', name));
+  const state = (): unknown => [[userFile, ...filesOf(root), ...filesOf(other)].map(textOf), recordText(), readdirSync(root), readdirSync(other)];
+  const expectMoved = (run: () => AutoChangeAnswer | null): void => {
+    const before = state();
+    const answer = run();
+    expect(answer).toMatchObject({ ok: false, code: 'stale', view: { root: other } });
+    const message = answer === null || answer.ok ? '' : answer.message;
+    expect(message).toContain('another project');
+    expect(message).toContain(`${other},`);
+    expect(message).toContain(root);
+    expect(state()).toEqual(before);
+  };
+  beforeEach(() => {
+    other = path.join(dir, 'other');
+    mkdirSync(other);
+  });
+
+  test('a change is stale when no project has a rule file', () => {
+    expectMoved(() => admin().change({ cwd: other, root, expected: { project: null }, changes: [add('project', 'a')] }));
+    // A user rule is in the same file for both, but what it does in the other project was not shown.
+    expectMoved(() => admin().change({ cwd: other, root, expected: { user: null }, changes: [add('user', 'a')] }));
+  });
+
+  test('a change is stale when both projects have an equal, trusted file', () => {
+    const text = body(rule('a'));
+    for (const project of [root, other]) for (const file of filesOf(project)) writeTrusted(file, text);
+    expectMoved(() => admin().change({ cwd: other, root, expected: { project: hashOf(text) }, changes: [{ kind: 'delete', scope: 'project', id: 'a' }] }));
+  });
+
+  test('a trust is stale, with equal files and with none', () => {
+    const text = body(rule('a'));
+    expectMoved(() => admin().trust({ cwd: other, root, scope: 'local', hash: hashOf(text) }));
+    for (const project of [root, other]) for (const file of filesOf(project)) write(file, text);
+    expectMoved(() => admin().trust({ cwd: other, root, scope: 'project', hash: hashOf(text) }));
+    expect(filesOf(other).some((file) => trust.isTrusted(file, hashOf(text)))).toBe(false);
+  });
+
+  test('it is said before any other reason to refuse', () => {
+    write(path.join(other, '.claude', 'herd-auto.json'), '{bad');
+    expectMoved(() => admin().change({ cwd: other, root, expected: { project: hashOf('{bad') }, changes: [add('project', 'a')] }));
+    expectMoved(() => admin().trust({ cwd: other, root, scope: 'project', hash: hashOf('{bad') }));
+  });
 });

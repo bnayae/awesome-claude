@@ -279,6 +279,8 @@ export interface AutoRuleView extends AutoRule {
 }
 export interface AutoChangeRequest {
   readonly cwd: string
+  /** The root of the list the caller was shown. The session can move to another project, where the hashes can be equal. */
+  readonly root: string
   /** For each file the changes touch, the hash the caller was shown; null for a missing file. */
   readonly expected: Readonly<Partial<Record<AutoScope, string | null>>>
   readonly changes: readonly AutoRuleChange[]
@@ -286,6 +288,8 @@ export interface AutoChangeRequest {
 }
 export interface AutoTrustRequest {
   readonly cwd: string
+  /** The root of the list the caller was shown. The session can move to another project, where the hashes can be equal. */
+  readonly root: string
   readonly scope: 'project' | 'local'
   readonly hash: string
 }
