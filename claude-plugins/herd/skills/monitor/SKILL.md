@@ -76,7 +76,7 @@ The page never changes after publish. All state lives in its `db`:
        -e 's/__PROJECT__/my-repo · feature\/x/g' -e 's/__SUBTITLE__/Plan 1 of 3/g' \
        "$SKILL_DIR/assets/monitor.html" > "$OUT"
    ```
-   `__PROJECT__` tells the user where the job belongs: `<repository> · <branch>`. In a worktree, use the main repository's name. Outside git, use the project or folder name. Keep the title 2 to 4 words. Leave out `<`, `>` and `&`; escape `/` for sed. Long subtitles go in `meta/page`.
+   `__PROJECT__` tells the user where the job belongs: `<repository> · <branch>`. In a worktree, use the main repository's name. Outside git, use the project or folder name. A branch or folder name can hold shell characters: before you build the command, replace every character in it except letters, digits, `.`, `_`, `/` and `-` with `-`. Keep the title 2 to 4 words. Leave out `<`, `>` and `&`; escape `/` for sed. Long subtitles go in `meta/page`.
 2. Publish with the `Artifact` tool: `file_path: $OUT`, `icon: "checklist"`, and these capabilities:
    ```json
    {"db": {"rules": [

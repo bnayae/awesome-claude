@@ -42,6 +42,10 @@ test('the claude.ai setup fills every template placeholder, the project included
   for (const placeholder of placeholders) expect(skill).toContain(`s/${placeholder}/`);
 });
 
+test('a branch name is cleaned before it goes into the shell command', () => {
+  expect(skill).toContain('replace every character in it except letters, digits, `.`, `_`, `/` and `-` with `-`');
+});
+
 test('never carries a Herd page URL', () => {
   expect(skill).not.toContain('/m/');
 });
