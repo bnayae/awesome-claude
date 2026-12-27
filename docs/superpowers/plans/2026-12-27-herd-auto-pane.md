@@ -160,7 +160,7 @@ export type EditResult =
   | { readonly ok: false; readonly code: EditCode; readonly change: number };
 export function touchedScopes(changes: readonly AutoRuleChange[]): readonly AutoScope[];
 export function applyRuleChanges(files: RawRuleFiles, changes: readonly AutoRuleChange[], nowIso: string): EditResult;
-/** Rules that are `on` after and were not `on` before, and that no change meant to turn on. A change exempts only the ref it writes: an add always; an edit or a move only with `set.enabled === true`, or when the rule it reads was `on` before; a delete never. */
+/** Rules that are `on` after and were not `on` before, and that no change meant to turn on. A change exempts only the ref it writes: an add always; an edit or a move only with `set.enabled === true`, or when the rule it reads was `on` before; a delete never. The changes are followed in order, so a ref counts only while the same rule holds it. */
 export function newlyActive(before: readonly RuleWithStatus[], after: readonly RuleWithStatus[], changes: readonly AutoRuleChange[]): readonly RuleRef[];
 /** Records that phase 1 cannot read: `parseAutoRuleFile` drops them for more than being a duplicate. */
 export function unreadableCount(file: JsonRecord): number;

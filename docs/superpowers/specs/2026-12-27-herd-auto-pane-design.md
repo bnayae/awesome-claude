@@ -170,6 +170,7 @@ The service does these steps in order, with no wait between them:
    Example: deleting a local "off" entry turns the project rule with the same id back on.
    A change names only the one rule it writes: an added rule, or an edited or moved rule that the change turns on or that
    was active before. So an edit of a note does not hide that another change in the call turns that rule on.
+   The changes are followed in order: a rule that takes over the id of a deleted or renamed rule is another rule.
 5. Write a temporary file for each touched file.
 6. Save the trust of the new hashes of all touched project and local files, in one write of the trust record. When that
    fails, delete the temporary files and refuse (`trust-not-saved`). No rule file has changed.
