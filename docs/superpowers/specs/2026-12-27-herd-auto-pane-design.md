@@ -100,6 +100,8 @@ Recent auto-approvals
 - Changing the scope of a rule moves it to the other file.
 - **Delete** asks once more, in place, and names the rule and its scope.
 - When a change would also turn on another rule, the pane names that rule and its text, and asks before it saves.
+  The same question comes when a new id or scope turns on the changed rule itself, because the old one was overridden.
+  It then shows the new id and scope, and the text the rule will have.
 - An off entry with no `when` shows `no text`. Turning it on opens the form.
 - A scope whose file is bad JSON shows the error and its path, and takes no change.
 - A line says how many records Herd cannot read. They stay in the file.
