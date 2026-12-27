@@ -8,6 +8,7 @@ import pageTemplate from 'monitor-template';
 import pageFonts from 'page-fonts';
 import sessionPageScript from 'session-page-bundle';
 import { claudeAutoJudge } from './auto-judge.js';
+import { createRuleAdmin } from './auto-rules-admin.js';
 import { createRuleReader } from './auto-rules-store.js';
 import { createTrustStore } from './auto-trust-store.js';
 import { herdHome } from './discovery.js';
@@ -44,15 +45,18 @@ async function main(): Promise<void> {
   const helperReal = realpathSync(helperCwd);
   const fake = process.argv.includes('--fake');
   // HERD_AUTO=off turns off the auto judge; HERD_SUMMARY=off turns off every Haiku call, so it too. Then `/auto` answers `{}` at once.
-  const trust = autoEnabled(process.env) ? createTrustStore(home, log) : undefined;
-  const auto =
-    trust === undefined
-      ? {}
-      : {
-          judgeAuto: claudeAutoJudge(claude, helperReal),
-          readRules: createRuleReader({ userFile: path.join(homedir(), '.claude', 'herd', 'auto.json'), gitRun: gitRunner, trust, log }),
-          trustRules: (file: string, hash: string): boolean => trust.trust(file, hash),
-        };
+  // The rule files can still be listed and changed: the admin and its trust record do not depend on the engine.
+  const engineOn = autoEnabled(process.env);
+  const userFile = path.join(homedir(), '.claude', 'herd', 'auto.json');
+  const trust = createTrustStore(home, log);
+  const ruleAdmin = createRuleAdmin({ userFile, home, engineOn, gitRun: gitRunner, trust, log });
+  const auto = engineOn
+    ? {
+        judgeAuto: claudeAutoJudge(claude, helperReal),
+        readRules: createRuleReader({ userFile, gitRun: gitRunner, trust, log }),
+        trustRules: (file: string, hash: string): boolean => trust.trust(file, hash),
+      }
+    : {};
   const server = await startServer({
     home,
     exec,
@@ -65,6 +69,7 @@ async function main(): Promise<void> {
     // HERD_SUMMARY=off turns off both Haiku calls: the prompt summary and the turn-end judge.
     ...(summaryEnabled(process.env) ? { summarize: claudeSummarizer(claude, helperReal), judgeTurnEnd: claudeTurnJudge(claude, helperReal) } : {}),
     ...auto,
+    ruleAdmin,
     pageAsset: () => sessionPageScript,
     pageTemplate: () => pageTemplate,
     pageFonts: () => pageFonts,

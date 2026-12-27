@@ -3,10 +3,11 @@ import { statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyAutoContinue, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, promptExcerpt, AUTO_LOOP_CAP, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type AutoContinue, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type ScopedRule, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyAutoContinue, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, promptExcerpt, AUTO_LOOP_CAP, parseAutoChangeRequest, parseAutoListRequest, parseAutoTrustRequest, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type AutoChangeAnswer, type AutoContinue, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type ScopedRule, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { AutoVerdict, JudgeAuto } from './auto-judge.js';
 import { appendAutoLog } from './auto-log.js';
+import type { RuleAdmin } from './auto-rules-admin.js';
 import type { RuleScan, UntrustedFile } from './auto-rules-store.js';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
@@ -69,6 +70,8 @@ export interface ServerOptions {
   readonly readRules?: (cwd: string) => RuleScan;
   /** Trusts a rule file's bytes; saves only when the file's hash still equals `hash`. */
   readonly trustRules?: (path: string, hash: string) => boolean;
+  /** Lists and changes the rule files for the `/auto-rules/*` routes. Absent: they answer 404. */
+  readonly ruleAdmin?: RuleAdmin;
   /** The repository root of a `cwd`, for the auto-continue log. Default: the session's place. */
   readonly rootOf?: (cwd: string) => string;
 }
@@ -755,6 +758,39 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return given.length === tokenBytes.length && timingSafeEqual(given, tokenBytes);
   };
 
+  /** A change or trust that wrote files renews what the session pages hold. */
+  const rulesWritten = (answer: AutoChangeAnswer | null): AutoChangeAnswer | null => {
+    // After `partial-write` some files may hold their new bytes. The whole map goes: it is keyed by session `cwd`.
+    if (answer !== null && (answer.ok || answer.code === 'partial-write')) {
+      untrustedSeen.clear();
+      pages.push();
+    }
+    return answer;
+  };
+  /** Answers one `/auto-rules/*` route: 404 with no admin, 400 for a bad body or a `cwd` that is no folder. */
+  const serveRules = <T>(res: ServerResponse, route: string, request: T | null, run: (admin: RuleAdmin, request: T) => object | null): void => {
+    const admin = options.ruleAdmin;
+    if (admin === undefined) {
+      send(res, 404);
+      return;
+    }
+    if (request === null) {
+      send(res, 400);
+      return;
+    }
+    let answer: object | null;
+    try {
+      answer = run(admin, request);
+    } catch {
+      // Never the error's text: it can quote a rule file.
+      log(`request failed: ${route}`);
+      send(res, 500);
+      return;
+    }
+    if (answer === null) send(res, 400);
+    else send(res, 200, answer);
+  };
+
   const viewConnected = (): boolean => [...clients.values()].includes('view');
 
   /** Stop only background sessions (spec 6.4, spike S8). */
@@ -956,6 +992,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         } finally {
           autoWaits.delete(res);
         }
+        return;
+      }
+      if (route === '/auto-rules/list') {
+        serveRules(res, route, parseAutoListRequest(parseJson(body)), (admin, { cwd }) => admin.list(cwd));
+        return;
+      }
+      if (route === '/auto-rules/change') {
+        serveRules(res, route, parseAutoChangeRequest(parseJson(body)), (admin, request) => rulesWritten(admin.change(request)));
+        return;
+      }
+      if (route === '/auto-rules/trust') {
+        serveRules(res, route, parseAutoTrustRequest(parseJson(body)), (admin, request) => rulesWritten(admin.trust(request)));
         return;
       }
       if (route === '/ask') {

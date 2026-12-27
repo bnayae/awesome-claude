@@ -6,10 +6,12 @@ import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Exec } from '@herd/claude-cli';
-import { isRecord, parseAgent, parsePageServerMessage, sessionSummary, type Agent, type HerdState, type HookEvent, type PageServerMessage, type ScopedRule } from '@herd/model';
+import { isRecord, parseAgent, parsePageServerMessage, sessionSummary, type Agent, type AutoChangeAnswer, type AutoRulesView, type HerdState, type HookEvent, type PageServerMessage, type ScopedRule } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { AutoVerdict, JudgeAuto } from './auto-judge.js';
+import { createRuleAdmin, type RuleAdmin } from './auto-rules-admin.js';
 import type { RuleScan } from './auto-rules-store.js';
+import { createTrustStore } from './auto-trust-store.js';
 import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
 import { parseClientMessage, parseServerMessage, PROTOCOL_VERSION, signContinue, type ClientRole, type ServerMessage } from './protocol.js';
@@ -1360,6 +1362,147 @@ describe('local session page (session monitor)', () => {
     await page.next(() => true, unlisted);
     await new Promise((r) => setTimeout(r, 100));
     expect(page.messages.length - unlisted).toBe(1);
+  });
+
+  describe('auto-rules routes', () => {
+    const view: AutoRulesView = { root: '/r/s1-repo', engineOn: true, files: [], recent: [] };
+    const HASH = 'b'.repeat(64);
+    const OK: AutoChangeAnswer = { ok: true, view };
+    const STALE: AutoChangeAnswer = { ok: false, code: 'stale', message: 'changed', view };
+    const PARTIAL: AutoChangeAnswer = { ok: false, code: 'partial-write', message: 'check the files', view, paths: [] };
+    const bodies = {
+      list: { cwd: '/r/other' },
+      change: { cwd: '/r/other', expected: { user: null }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'plan-gate', when: 'a plan', enabled: true } }] },
+      trust: { cwd: '/r/other', scope: 'project', hash: HASH },
+    };
+    const routes = ['list', 'change', 'trust'] as const;
+    const fakeAdmin = (answer: AutoChangeAnswer | null = OK, calls: unknown[] = []): RuleAdmin => ({
+      list: (cwd) => {
+        calls.push(cwd);
+        return answer === null ? null : view;
+      },
+      change: (request) => {
+        calls.push(request);
+        return answer;
+      },
+      trust: (request) => {
+        calls.push(request);
+        return answer;
+      },
+    });
+    const call = (info: ServiceInfo, route: (typeof routes)[number], body: object = bodies[route], token = info.token): Promise<Response> =>
+      post(info, `/auto-rules/${route}`, body, token);
+
+    test('each route needs the token', async () => {
+      const calls: unknown[] = [];
+      const info = await start({ ruleAdmin: fakeAdmin(OK, calls) });
+      for (const route of routes) expect((await call(info, route, bodies[route], 'wrong')).status).toBe(401);
+      expect(calls).toEqual([]);
+    });
+
+    test('each route answers with what the admin gives for the parsed request', async () => {
+      const calls: unknown[] = [];
+      const info = await start({ ruleAdmin: fakeAdmin(OK, calls) });
+      for (const route of routes) {
+        const res = await call(info, route);
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual(route === 'list' ? view : OK);
+      }
+      expect(calls).toEqual(['/r/other', bodies.change, bodies.trust]);
+    });
+
+    test('a body the parser refuses is 400 and never reaches the admin', async () => {
+      const calls: unknown[] = [];
+      const info = await start({ ruleAdmin: fakeAdmin(OK, calls) });
+      for (const route of routes) expect((await call(info, route, { ...bodies[route], cwd: 'relative' })).status).toBe(400);
+      expect(calls).toEqual([]);
+    });
+
+    test('a cwd the admin does not take is 400', async () => {
+      const info = await start({ ruleAdmin: fakeAdmin(null) });
+      for (const route of routes) expect((await call(info, route)).status).toBe(400);
+    });
+
+    test('with no rule admin each route is 404', async () => {
+      const info = await start();
+      for (const route of routes) expect((await call(info, route)).status).toBe(404);
+    });
+
+    test('a refused change or trust is 200 with ok false', async () => {
+      const info = await start({ ruleAdmin: fakeAdmin(STALE) });
+      for (const route of ['change', 'trust'] as const) {
+        const res = await call(info, route);
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual(STALE);
+      }
+    });
+
+    test('a throw in the admin is 500, and the log does not hold the text of the error', async () => {
+      const lines: string[] = [];
+      const fail = (): never => {
+        throw new Error('SECRET rule text');
+      };
+      const info = await start({ ruleAdmin: { list: fail, change: fail, trust: fail }, log: (line) => { lines.push(line); } });
+      for (const route of routes) {
+        expect((await call(info, route)).status).toBe(500);
+        expect(lines.some((line) => line.includes(`/auto-rules/${route}`))).toBe(true);
+      }
+      expect(lines.join('\n')).not.toContain('SECRET');
+    });
+
+    const untrustedNamed = (id: string): RuleScan['untrusted'] => [{ path: '/r/s1-repo/.claude/herd-auto.json', scope: 'project', hash: HASH, rules: [{ id, when: 'a plan' }] }];
+    /** An open page whose list of untrusted files the service now holds, while the reader already gives a newer one. */
+    async function stalePage(answer: AutoChangeAnswer): Promise<{ info: ServiceInfo; page: PageSocket }> {
+      let current = untrustedNamed('old');
+      const info = await start({ readRules: () => ({ rules: [], untrusted: current }), ruleAdmin: fakeAdmin(answer) });
+      await hook(info, { session_id: 's1', cwd: '/r/s1-repo', hook_event_name: 'SessionStart' });
+      const page = await pageFor(info, 's1');
+      expect((await page.next(() => true)).untrusted).toEqual(untrustedNamed('old'));
+      current = untrustedNamed('new');
+      return { info, page };
+    }
+
+    test.each([
+      ['a change', 'change', OK],
+      ['a trust', 'trust', OK],
+      ['a partial write', 'change', PARTIAL],
+    ] as const)('after %s an open session page gets a fresh untrusted list', async (_name, route, answer) => {
+      const { info, page } = await stalePage(answer);
+      const before = page.messages.length;
+      const res = await call(info, route);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual(answer);
+      // Well inside the time the service keeps a list.
+      for (let i = 0; i < 100 && page.messages.length === before; i += 1) await new Promise((r) => setTimeout(r, 10));
+      expect(page.messages.at(-1)?.untrusted).toEqual(untrustedNamed('new'));
+    });
+
+    test('after a list, or another refusal, the page gets no message', async () => {
+      const { info, page } = await stalePage(STALE);
+      const before = page.messages.length;
+      for (const route of routes) expect((await call(info, route)).status).toBe(200);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(page.messages.length).toBe(before);
+    });
+
+    test('with the engine off, list and change work on the rule files and /auto answers {}', async () => {
+      const root = path.join(home, 'repo');
+      mkdirSync(root);
+      const userFile = path.join(home, 'user', 'auto.json');
+      const quiet = (): void => undefined;
+      const ruleAdmin = createRuleAdmin({ userFile, home, engineOn: false, gitRun, trust: createTrustStore(home, quiet), log: quiet });
+      const info = await start({ ruleAdmin });
+      const listed = await call(info, 'list', { cwd: root });
+      expect(listed.status).toBe(200);
+      expect(await listed.json()).toMatchObject({ engineOn: false });
+      const changed = await call(info, 'change', { ...bodies.change, cwd: root });
+      expect(changed.status).toBe(200);
+      expect(await changed.json()).toMatchObject({ ok: true, view: { engineOn: false } });
+      expect(readFileSync(userFile, 'utf8')).toContain('plan-gate');
+      await hook(info, { session_id: 's1', cwd: root, hook_event_name: 'SessionStart' });
+      await hook(info, { session_id: 's1', cwd: root, hook_event_name: 'UserPromptSubmit', prompt: 'write the plan' });
+      expect(await (await post(info, '/auto', { session_id: 's1', cwd: root, hook_event_name: 'Stop', last_assistant_message: 'Shall I go on?' })).json()).toEqual({});
+    });
   });
 
   test('a page ask-answer resolves the held ask; a second answer finds no ask', async () => {
