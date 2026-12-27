@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { appendAutoLog, AUTO_LOG_MAX } from './auto-log.js';
+import { appendAutoLog, AUTO_LOG_MAX, readAutoLog } from './auto-log.js';
 
 let home: string;
 const file = (): string => path.join(home, 'auto-log.jsonl');
@@ -33,4 +33,21 @@ test('1,001 calls keep the newest 1,000 lines', { timeout: 60_000 }, () => {
   expect(lines).toHaveLength(1_000);
   expect(JSON.parse(lines[0] ?? '')).toMatchObject({ at: 1 });
   expect(JSON.parse(lines.at(-1) ?? '')).toMatchObject({ at: 1_000 });
+});
+
+test('read gives the newest first, at most the limit', () => {
+  for (let i = 0; i < 3; i += 1) appendAutoLog(home, entry(i));
+  expect(readAutoLog(home, 2)).toEqual([entry(2), entry(1)]);
+  expect(readAutoLog(home, 0)).toEqual([]);
+});
+
+test('read of a missing file gives nothing', () => {
+  expect(readAutoLog(home, 10)).toEqual([]);
+});
+
+test('read skips a broken line', () => {
+  appendAutoLog(home, entry(1));
+  appendFileSync(file(), `{nope\nnull\n${JSON.stringify({ ...entry(2), scope: 'other' })}\n${JSON.stringify({ at: 3 })}\n`);
+  appendAutoLog(home, entry(4));
+  expect(readAutoLog(home, 2)).toEqual([entry(4), entry(1)]);
 });

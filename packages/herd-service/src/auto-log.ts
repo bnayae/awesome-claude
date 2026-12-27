@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AutoScope } from '@herd/model';
+import { AUTO_SCOPES, isRecord, num, str, type AutoScope } from '@herd/model';
 
 /** Most lines the auto-continue log keeps; the oldest go first. */
 export const AUTO_LOG_MAX = 1_000;
@@ -37,4 +37,33 @@ export function appendAutoLog(home: string, entry: AutoLogEntry): void {
   const tmp = `${file}.${String(process.pid)}.tmp`;
   writeFileSync(tmp, `${kept.join('\n')}\n`, { mode: 0o600 });
   renameSync(tmp, file);
+}
+
+function parseLine(line: string): AutoLogEntry | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!isRecord(json)) return null;
+  const at = num(json, 'at');
+  const sessionId = str(json, 'sessionId');
+  const root = str(json, 'root');
+  const ruleId = str(json, 'ruleId');
+  const scope = AUTO_SCOPES.find((known) => known === json['scope']);
+  if (at === undefined || sessionId === undefined || root === undefined || ruleId === undefined || scope === undefined) return null;
+  return { at, sessionId, root, ruleId, scope };
+}
+
+/** At most `limit` entries, newest first. A missing or unreadable file gives none; a broken line is skipped. */
+export function readAutoLog(home: string, limit: number): readonly AutoLogEntry[] {
+  let text: string;
+  try {
+    text = readFileSync(path.join(home, FILE), 'utf8');
+  } catch {
+    return [];
+  }
+  const entries = text.split('\n').flatMap((line) => parseLine(line) ?? []);
+  return entries.reverse().slice(0, limit);
 }
