@@ -476,4 +476,8 @@ export type HerdAutoUi = {
 ## Results
 
 - Task 1, part A (the command on three surfaces): not run yet.
-- Task 1, part B (the loop cap): not run yet.
+- Task 1, part B (the loop cap), 2026-12-27: works. A real `claude -p` session with the real `Stop` hook and service got
+  exactly 5 auto-approvals and ended at its sixth question. The judge's answer was fixed to `MATCH` for this run, because
+  the live judge matched only 4 of 12 trial gates, too few to get 5 in a row. Phase 1's live judge test passes (11 of 11).
+- Seen in the same run: Claude did not take the hook's approval as the owner's and asked again each time. The test
+  prompt said "never go on without an approval", which may be the cause. Not part of this plan.
