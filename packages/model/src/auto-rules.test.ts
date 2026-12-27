@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { type AutoRule, mergeAutoRules, parseAutoRuleFile, RULE_TEXT_MAX } from './auto-rules.js';
+import {
+  type AutoRule,
+  mergeAutoRules,
+  parseAutoRuleFile,
+  RULE_TEXT_MAX,
+  ruleStatuses,
+  type ScopedRuleFile,
+  usedRecordIndex,
+  validRuleId,
+  validText,
+} from './auto-rules.js';
 
 const rule = (over: Readonly<Record<string, unknown>> = {}): Record<string, unknown> => ({
   id: 'plan-gate',
@@ -115,6 +125,11 @@ describe('parseAutoRuleFile', () => {
     expect(rules.map((r) => [r.id, r.enabled])).toEqual([['plan-gate', false]]);
   });
 
+  it('keeps the place of the first duplicate when a disable entry beats it', () => {
+    const rules = parsedRules([rule({ id: 'a' }), rule({ id: 'b' }), rule({ id: 'a', enabled: false })]);
+    expect(rules.map((r) => [r.id, r.enabled])).toEqual([['a', false], ['b', true]]);
+  });
+
   it('keeps a rule with no timestamps, without the keys', () => {
     const [first] = parsedRules([rule({ createdAt: undefined, updatedAt: undefined })]);
     expect(first).toBeDefined();
@@ -177,6 +192,14 @@ describe('mergeAutoRules', () => {
     expect(merged[0]).toMatchObject({ when: 'b', scope: 'project' });
   });
 
+  it('lists ids in the order they first appear, not where the winner is', () => {
+    const merged = mergeAutoRules([
+      { scope: 'user', rules: [typed({ id: 'a' }), typed({ id: 'b' })] },
+      { scope: 'local', rules: [typed({ id: 'b' }), typed({ id: 'a' })] },
+    ]);
+    expect(merged.map((r) => [r.id, r.scope])).toEqual([['a', 'local'], ['b', 'local']]);
+  });
+
   it('does not depend on input order', () => {
     const files = [
       { scope: 'user', rules: [typed({ id: 'u' }), typed({ id: 'shared', when: 'user' })] },
@@ -189,5 +212,87 @@ describe('mergeAutoRules', () => {
     expect(forward.find((r) => r.id === 'shared')).toMatchObject({ when: 'local', scope: 'local' });
     expect(mergeAutoRules([...files].reverse())).toEqual(forward);
     expect(mergeAutoRules([files[1], files[2], files[0]])).toEqual(forward);
+  });
+});
+
+const statusOf = (files: readonly ScopedRuleFile[]) => ruleStatuses(files).map((r) => [r.scope, r.rule.id, r.status, r.by]);
+const entry = (id: string, enabled: boolean): AutoRule => typed({ id, enabled });
+
+describe('ruleStatuses', () => {
+  it('a narrower enabled rule overrides, a narrower off entry turns off', () => {
+    expect(statusOf([
+      { scope: 'user', trusted: true, rules: [entry('a', true), entry('b', true)] },
+      { scope: 'local', trusted: true, rules: [entry('a', true), entry('b', false)] },
+    ])).toEqual([
+      ['user', 'a', 'overridden', 'local'], ['user', 'b', 'turned-off', 'local'],
+      ['local', 'a', 'on', undefined], ['local', 'b', 'off', undefined],
+    ]);
+  });
+
+  it('an untrusted file overrides nothing, but its off entries still apply', () => {
+    expect(statusOf([
+      { scope: 'user', trusted: true, rules: [entry('a', true), entry('b', true)] },
+      { scope: 'project', trusted: false, rules: [entry('a', true), entry('b', false)] },
+    ])).toEqual([
+      ['user', 'a', 'on', undefined], ['user', 'b', 'turned-off', 'project'],
+      ['project', 'a', 'untrusted', undefined], ['project', 'b', 'off', undefined],
+    ]);
+  });
+
+  it('by names the scope that wins', () => {
+    const files = (['user', 'project', 'local'] as const).map((scope) => ({ scope, trusted: true, rules: [entry('a', true)] }));
+    expect(ruleStatuses(files).map((r) => r.by)).toEqual(['local', 'local', undefined]);
+  });
+
+  it('keeps an untrusted enabled rule untrusted when a narrower rule wins', () => {
+    expect(statusOf([
+      { scope: 'project', trusted: false, rules: [entry('a', true)] },
+      { scope: 'local', trusted: true, rules: [entry('a', true)] },
+    ])).toEqual([['project', 'a', 'untrusted', undefined], ['local', 'a', 'on', undefined]]);
+  });
+
+  it('lets a narrower enabled rule win over an off entry between the scopes', () => {
+    expect(statusOf([
+      { scope: 'user', trusted: true, rules: [entry('a', true)] },
+      { scope: 'project', trusted: true, rules: [entry('a', false)] },
+      { scope: 'local', trusted: true, rules: [entry('a', true)] },
+    ])).toEqual([
+      ['user', 'a', 'overridden', 'local'], ['project', 'a', 'off', undefined], ['local', 'a', 'on', undefined],
+    ]);
+  });
+
+  it('lists rules in scope order, whatever the file order', () => {
+    expect(ruleStatuses([
+      { scope: 'local', trusted: true, rules: [entry('l', true)] },
+      { scope: 'user', trusted: true, rules: [entry('u2', true), entry('u1', true)] },
+    ]).map((r) => r.rule.id)).toEqual(['u2', 'u1', 'l']);
+  });
+});
+
+describe('usedRecordIndex', () => {
+  const on = { id: 'A', when: 'x', action: 'approve', enabled: true };
+
+  it('gives the first record, except an off entry wins; case does not matter', () => {
+    expect(usedRecordIndex([on, { ...on, when: 'y' }], 'a')).toBe(0);
+    expect(usedRecordIndex([on, { id: 'a', enabled: false }], 'a')).toBe(1);
+    expect(usedRecordIndex([on], 'A')).toBe(0);
+  });
+
+  it('skips records phase 1 cannot read, and other ids', () => {
+    expect(usedRecordIndex([{ ...on, action: 'pick' }], 'a')).toBe(-1);
+    expect(usedRecordIndex([null, { ...on, action: 'pick' }, { ...on, id: 'b' }, on], 'a')).toBe(3);
+  });
+});
+
+describe('rule checks', () => {
+  it('validRuleId takes the ids a file may hold', () => {
+    expect(['a', 'Plan-Gate_2', 'a'.repeat(64)].map(validRuleId)).toEqual([true, true, true]);
+    expect(['', '-a', 'a b', '../x', 'a'.repeat(65)].map(validRuleId)).toEqual([false, false, false, false, false]);
+  });
+
+  it('validText refuses long text and hidden characters', () => {
+    expect(validText('x'.repeat(RULE_TEXT_MAX))).toBe(true);
+    expect(validText('x'.repeat(RULE_TEXT_MAX + 1))).toBe(false);
+    expect(validText('a\u200Bb')).toBe(false);
   });
 });
