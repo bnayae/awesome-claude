@@ -1,8 +1,10 @@
 /** Rule changes on raw JSON. The parser drops what it cannot read, and a save must not lose it. */
 import {
   AUTO_SCOPES,
+  type AutoAction,
   type AutoRule,
   type AutoScope,
+  isWaitSeconds,
   parseAutoRuleFile,
   type RuleWithStatus,
   usedRecordIndex,
@@ -12,16 +14,30 @@ import {
 } from './auto-rules.js';
 import { isRecord, type JsonRecord, str } from './guards.js';
 
-/** `note: null` removes the note. */
+/** `null` removes the note, the how or the wait. */
 export interface RulePatch {
   readonly id?: string;
   readonly when?: string;
+  readonly action?: AutoAction;
+  readonly how?: string | null;
+  readonly waitSeconds?: number | null;
   readonly enabled?: boolean;
   readonly note?: string | null;
 }
 
+/** A rule to add. No `action`: `approve`. */
+export interface NewRule {
+  readonly id: string;
+  readonly when: string;
+  readonly enabled: boolean;
+  readonly note?: string;
+  readonly action?: AutoAction;
+  readonly how?: string;
+  readonly waitSeconds?: number;
+}
+
 export type AutoRuleChange =
-  | { readonly kind: 'add'; readonly scope: AutoScope; readonly rule: { readonly id: string; readonly when: string; readonly enabled: boolean; readonly note?: string } }
+  | { readonly kind: 'add'; readonly scope: AutoScope; readonly rule: NewRule }
   | { readonly kind: 'edit'; readonly scope: AutoScope; readonly id: string; readonly set: RulePatch }
   | { readonly kind: 'delete'; readonly scope: AutoScope; readonly id: string }
   | { readonly kind: 'move'; readonly scope: AutoScope; readonly id: string; readonly to: AutoScope; readonly set?: RulePatch };
@@ -31,7 +47,7 @@ export interface RuleRef {
   readonly id: string;
 }
 
-export type EditCode = 'duplicate-id' | 'not-found' | 'bad-id' | 'bad-when' | 'bad-note' | 'incomplete-rule' | 'unreadable-twin';
+export type EditCode = 'duplicate-id' | 'not-found' | 'bad-id' | 'bad-when' | 'bad-how' | 'bad-wait' | 'bad-note' | 'incomplete-rule' | 'unreadable-twin';
 
 /** One raw rule file per scope; null when the file is missing. */
 export type RawRuleFiles = Readonly<Record<AutoScope, JsonRecord | null>>;
@@ -78,17 +94,30 @@ function showsNoText(record: JsonRecord): boolean {
 function patched(record: JsonRecord, set: RulePatch, nowIso: string): JsonRecord | EditCode {
   const when = set.when?.trim();
   if (when !== undefined && !validText(when)) return 'bad-when';
+  const how = typeof set.how === 'string' ? set.how.trim() : set.how;
+  if (typeof how === 'string' && !validText(how)) return 'bad-how';
+  const { waitSeconds } = set;
+  if (typeof waitSeconds === 'number' && !isWaitSeconds(waitSeconds)) return 'bad-wait';
   if (typeof set.note === 'string' && !validText(set.note)) return 'bad-note';
-  const { note: _note, ...noteless } = record;
-  const next = {
-    ...(set.note === null ? noteless : record),
+  const removed: readonly string[] = [
+    ...(set.note === null ? ['note'] : []),
+    ...(how === null ? ['how'] : []),
+    ...(waitSeconds === null ? ['waitSeconds'] : []),
+  ];
+  const next: JsonRecord = {
+    ...Object.fromEntries(Object.entries(record).filter(([key]) => !removed.includes(key))),
     ...(set.id === undefined ? {} : { id: set.id.toLowerCase() }),
     ...(when === undefined ? {} : { when }),
+    ...(set.action === undefined ? {} : { action: set.action }),
+    ...(typeof how === 'string' ? { how } : {}),
+    ...(typeof waitSeconds === 'number' ? { waitSeconds } : {}),
     ...(set.enabled === undefined ? {} : { enabled: set.enabled }),
     ...(typeof set.note === 'string' ? { note: set.note } : {}),
     updatedAt: nowIso,
   };
-  return isValid(next) ? next : 'incomplete-rule';
+  // Off too: an action and a how that do not fit would make the record a disable entry with no text.
+  const isHalf = (set.action !== undefined || how !== undefined) && readRecord({ ...next, enabled: true }) === undefined;
+  return !isHalf && isValid(next) ? next : 'incomplete-rule';
 }
 
 /** The patched record, when its id is valid and free among `others`. */
@@ -98,11 +127,23 @@ function placed(record: JsonRecord, id: string, set: RulePatch, others: readonly
   return patched(record, set, nowIso);
 }
 
+/** What no caller was shown of a record, and must not turn on unread. */
+const HIDDEN_PARTS = ['when', 'how', 'waitSeconds'] as const;
+type HiddenPart = (typeof HIDDEN_PARTS)[number];
+
+/** True when `set` brings no `part` of its own, and the record holds one that no list showed. */
+function keepsUnseen(part: HiddenPart, record: JsonRecord, next: JsonRecord, set: RulePatch, unseen: ReadonlySet<HiddenPart>): boolean {
+  if (set[part] !== undefined) return false;
+  // Every rule needs a `when`, so a record that shows none counts too.
+  if (part === 'when') return unseen.has(part) || showsNoText(record);
+  return next[part] !== undefined && (unseen.has(part) || readRecord(record)?.[part] === undefined);
+}
+
 /**
- * `unseen` holds the records whose text no caller was shown, and grows with this change. A change that repairs such a
- * record makes its text readable, but a later change in the same call still must not turn the rule on with it.
+ * `unseen` grows with this change. A change that repairs such a record makes its text readable, but a later change in the
+ * same call still must not turn the rule on with it.
  */
-function applyChange(files: RawRuleFiles, change: AutoRuleChange, nowIso: string, unseen: Set<JsonRecord>): RawRuleFiles | EditCode {
+function applyChange(files: RawRuleFiles, change: AutoRuleChange, nowIso: string, unseen: Map<JsonRecord, ReadonlySet<HiddenPart>>): RawRuleFiles | EditCode {
   // A file that phase 1 rejects as a whole takes no change: new records would replace what is in it.
   const broken = touchedScopes([change]).some((scope) => files[scope] !== null && parseAutoRuleFile(files[scope]) instanceof Error);
   if (broken) return 'incomplete-rule';
@@ -111,9 +152,16 @@ function applyChange(files: RawRuleFiles, change: AutoRuleChange, nowIso: string
   const records = recordsOf(file);
 
   if (change.kind === 'add') {
-    const { id, when, enabled, note } = change.rule;
-    const base = { id: id.toLowerCase(), when, action: 'approve', enabled, createdAt: nowIso };
-    const next = placed(base, id, { when, ...(note === undefined ? {} : { note }) }, records, nowIso);
+    const { id, when, enabled, note, action = 'approve', how, waitSeconds } = change.rule;
+    const base = { id: id.toLowerCase(), when, action, enabled, createdAt: nowIso };
+    const set: RulePatch = {
+      when,
+      action,
+      ...(how === undefined ? {} : { how }),
+      ...(waitSeconds === undefined ? {} : { waitSeconds }),
+      ...(note === undefined ? {} : { note }),
+    };
+    const next = placed(base, id, set, records, nowIso);
     return typeof next === 'string' ? next : { ...files, [change.scope]: withRecords(file, [...records, next]) };
   }
 
@@ -130,9 +178,10 @@ function applyChange(files: RawRuleFiles, change: AutoRuleChange, nowIso: string
   const others = to === change.scope ? rest : recordsOf(files[to]);
   const next = placed(record, set.id ?? id, set, others, nowIso);
   if (typeof next === 'string') return next;
-  if (set.when === undefined && (unseen.has(record) || showsNoText(record))) {
+  const hidden = HIDDEN_PARTS.filter((part) => keepsUnseen(part, record, next, set, unseen.get(record) ?? new Set()));
+  if (hidden.length > 0) {
     if (set.enabled === true) return 'incomplete-rule';
-    unseen.add(next);
+    unseen.set(next, new Set(hidden));
   }
   if (change.kind === 'move') {
     const source = { ...files, [change.scope]: withRecords(file, rest) };
@@ -152,7 +201,7 @@ export function touchedScopes(changes: readonly AutoRuleChange[]): readonly Auto
 /** Each change works on the result of the one before, and is checked there. One failure refuses all. */
 export function applyRuleChanges(files: RawRuleFiles, changes: readonly AutoRuleChange[], nowIso: string): EditResult {
   let current = files;
-  const unseen = new Set<JsonRecord>();
+  const unseen = new Map<JsonRecord, ReadonlySet<HiddenPart>>();
   for (const [index, change] of changes.entries()) {
     const next = applyChange(current, change, nowIso, unseen);
     if (typeof next === 'string') return { ok: false, code: next, change: index };

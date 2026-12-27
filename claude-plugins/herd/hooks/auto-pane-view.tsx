@@ -1,10 +1,11 @@
 // What the automation rules pane draws, from the last list the service sent. It holds no `$`: every act comes in as a
 // function. Rule text, paths and service messages are drawn with `Text`, never `Markdown`, and through `drawableText`,
-// so no hidden character can change how a rule reads. Rule text is never cut: the owner trusts what they see.
+// so no hidden character can change how a rule reads. Rule text is never cut: the owner trusts what they see. Each part
+// of a rule (when, how, wait) is its own `Text`, so one cannot pass for another.
 import type { BoxProps, ButtonProps, ElementConstructor, InputProps, RenderElement, SelectProps, TextProps } from 'claude-code'
 
 import type { HerdAutoDraft, HerdAutoUi } from '../types'
-import { AUTO_SCOPES, drawableText, formatClock, PALETTE, parseAutoRuleChange, type AutoFileView, type AutoLogView, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RuleRef } from './lib/herd-view.js'
+import { AUTO_SCOPES, AUTO_WAIT_DEFAULT_S, drawableText, formatClock, PALETTE, parseAutoRuleChange, ruleWaitSeconds, type AutoAction, type AutoFileView, type AutoLogView, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RuleRef } from './lib/herd-view.js'
 
 /** The elements the pane draws with, as `$.ui.resolve(e)` hands them out. */
 export interface AutoPaneElements {
@@ -45,6 +46,12 @@ const SCOPE_TITLE: Readonly<Record<AutoScope, string>> = {
 
 const SCOPE_NAME: Readonly<Record<AutoScope, string>> = { user: 'User', project: 'Project', local: 'Local' }
 
+const ACTION_NAME: Readonly<Record<AutoAction, string>> = { approve: 'Approve', decide: 'Answer' }
+const ACTIONS: readonly AutoAction[] = ['approve', 'decide']
+
+const howText = (how: string): string => `How to answer: ${drawableText(how)}`
+const waitText = (rule: { readonly waitSeconds?: number }): string => `waits ${String(ruleWaitSeconds(rule))} s`
+
 const WARN = PALETTE.dark.review
 const INDENT = 2
 
@@ -65,6 +72,9 @@ export function storedChange(text: string): AutoRuleChange | null {
 /** A rule that a change would turn on, as the question draws it: where it will be, and the text it will have. */
 export interface ActivatedRule extends RuleRef {
   readonly when: string
+  readonly action: AutoAction
+  readonly how?: string
+  readonly waitSeconds?: number
 }
 
 const isSameId = (one: string, other: string): boolean => one.toLowerCase() === other.toLowerCase()
@@ -74,18 +84,35 @@ function targetOf(view: AutoRulesView, change: AutoRuleChange | null): Activated
   if (change === null || (change.kind !== 'edit' && change.kind !== 'move')) return null
   const { scope, id, set } = change
   const source = view.files.find((file) => file.scope === scope)?.rules.find((rule) => isSameId(rule.id, id))
-  // The text that will be saved: the service trims a new one, and keeps the old one as it is.
-  return source === undefined ? null : { scope: change.kind === 'move' ? change.to : scope, id: set?.id ?? id, when: set?.when?.trim() ?? source.when }
+  if (source === undefined) return null
+  // What will be saved: the service trims a new text, keeps the old one as it is, and removes on null.
+  const action = set?.action ?? source.action
+  const how = action !== 'decide' || set?.how === null ? undefined : (set?.how?.trim() ?? source.how)
+  const waitSeconds = set?.waitSeconds === null ? undefined : (set?.waitSeconds ?? source.waitSeconds)
+  return {
+    scope: change.kind === 'move' ? change.to : scope,
+    id: set?.id ?? id,
+    when: set?.when?.trim() ?? source.when,
+    action,
+    ...(how === undefined ? {} : { how }),
+    ...(waitSeconds === undefined ? {} : { waitSeconds }),
+  }
 }
+
+/** False when the owner could not see what the rule does. */
+const isShowable = ({ when, action, how = '' }: { readonly when: string; readonly action: AutoAction; readonly how?: string }): boolean =>
+  when.trim() !== '' && (action !== 'decide' || how.trim() !== '')
 
 /** The rules that `change` would also turn on, each with its text. Null when the owner could not see the text of each one, so there is nothing to agree to. */
 export function activatedRules(view: AutoRulesView, refs: readonly { readonly scope: string; readonly id: string }[], change: AutoRuleChange | null): readonly ActivatedRule[] | null {
   const target = targetOf(view, change)
   const found = refs.flatMap(({ scope, id }): readonly ActivatedRule[] => {
-    if (target !== null && target.scope === scope && isSameId(target.id, id)) return target.when.trim() === '' ? [] : [{ ...target, id }]
+    if (target !== null && target.scope === scope && isSameId(target.id, id)) return isShowable(target) ? [{ ...target, id }] : []
     const file = view.files.find((one) => one.scope === scope)
     const rule = file?.rules.find((one) => one.id === id)
-    return file === undefined || rule === undefined || rule.when.trim() === '' ? [] : [{ scope: file.scope, id, when: rule.when }]
+    if (file === undefined || rule === undefined || !isShowable(rule)) return []
+    const { when, action, how, waitSeconds } = rule
+    return [{ scope: file.scope, id, when, action, ...(how === undefined ? {} : { how }), ...(waitSeconds === undefined ? {} : { waitSeconds }) }]
   })
   return found.length === 0 || found.length < refs.length ? null : found
 }
@@ -144,6 +171,9 @@ function ruleRow(el: AutoPaneElements, view: AutoRulesView, file: AutoFileView, 
       </Box>
       <Box flexDirection="column" marginLeft={INDENT}>
         {rule.when === '' ? <Text dimColor>no text</Text> : <Text>{drawableText(rule.when)}</Text>}
+        {rule.how === undefined ? null : <Text>{howText(rule.how)}</Text>}
+        {/* An untrusted file is read before it is trusted, so there the default wait shows too. */}
+        {rule.waitSeconds !== undefined || !file.trusted ? <Text dimColor>{waitText(rule)}</Text> : null}
         {rule.note !== undefined && rule.note !== '' ? <Text dimColor>{drawableText(rule.note)}</Text> : null}
         {takesChanges(file) && isAsked ? deleteQuestion(el, view, { scope, id: rule.id }, act) : null}
         {takesChanges(file) && deleting === undefined ? (
@@ -247,7 +277,8 @@ function changedLines({ Box, Text }: AutoPaneElements, view: AutoRulesView, from
   const now = view.files.find((file) => file.scope === from.scope)?.rules.find((rule) => rule.id === from.id)
   if (now === undefined) return <Text color={WARN}>⚠ This rule is no longer in the file.</Text>
   const note = now.note ?? ''
-  const isChanged = now.when !== from.when || note !== from.note || now.enabled !== from.enabled
+  const wait = now.waitSeconds === undefined ? '' : String(now.waitSeconds)
+  const isChanged = now.when !== from.when || now.action !== from.action || (now.how ?? '') !== (from.action === 'decide' ? from.how : '') || wait !== from.wait || note !== from.note || now.enabled !== from.enabled
   return (
     <Box flexDirection="column">
       {isChanged ? (
@@ -256,6 +287,9 @@ function changedLines({ Box, Text }: AutoPaneElements, view: AutoRulesView, from
           <Box flexDirection="column" marginLeft={INDENT}>
             <Text>{now.enabled ? 'on' : 'off'}</Text>
             <Text>{now.when === '' ? 'no text' : drawableText(now.when)}</Text>
+            <Text>{ACTION_NAME[now.action]}</Text>
+            {now.how === undefined ? null : <Text>{howText(now.how)}</Text>}
+            <Text>{waitText(now)}</Text>
             {note === '' ? null : <Text dimColor>{drawableText(note)}</Text>}
           </Box>
         </Box>
@@ -279,11 +313,15 @@ function scopeLines({ Box, Text }: AutoPaneElements, scope: AutoScope, file: Aut
 /** In place of the list. It stays after a refusal, with the text as typed. */
 function ruleForm(el: AutoPaneElements, view: AutoRulesView, draft: HerdAutoDraft, problem: HerdAutoUi['problem'], act: AutoPaneActions): RenderElement {
   const { Box, Text, Button, Select } = el
-  const { from, scope, enabled } = draft
+  const { from, scope, enabled, action } = draft
   const open = view.files.filter(takesChanges).map((file) => file.scope)
   const pick = async (value: string): Promise<void> => {
     const picked = AUTO_SCOPES.find((one) => one === value)
     if (picked !== undefined) await act.type({ scope: picked })
+  }
+  const pickAction = async (value: string): Promise<void> => {
+    const picked = ACTIONS.find((one) => one === value)
+    if (picked !== undefined) await act.type({ action: picked })
   }
   return (
     <Box key="form" flexDirection="column" marginTop={1}>
@@ -296,6 +334,10 @@ function ruleForm(el: AutoPaneElements, view: AutoRulesView, draft: HerdAutoDraf
       {scopeLines(el, scope, view.files.find((file) => file.scope === scope))}
       {textField(el, 'form:id', 'Id', draft.id, (id) => act.type({ id }))}
       {textField(el, 'form:when', 'When', draft.when, (when) => act.type({ when }))}
+      <Select key="form:action" label="What Herd may do" value={action} options={ACTIONS.map((value) => ({ value, label: ACTION_NAME[value] }))} onSelect={pickAction} />
+      {action === 'decide' ? textField(el, 'form:how', 'How to answer', draft.how, (how) => act.type({ how })) : null}
+      {textField(el, 'form:wait', 'Wait before answering, in seconds', draft.wait, (wait) => act.type({ wait }))}
+      <Text dimColor>{`Empty: ${String(AUTO_WAIT_DEFAULT_S)} seconds.`}</Text>
       {textField(el, 'form:note', 'Note', draft.note, (note) => act.type({ note }))}
       <Box flexDirection="row" gap={1} alignItems="center">
         <Text>{enabled ? 'This rule is on.' : 'This rule is off.'}</Text>
@@ -316,13 +358,17 @@ function activatesQuestion({ Box, Text, Button }: AutoPaneElements, view: AutoRu
   return (
     <Box key="confirm" flexDirection="column" marginTop={1}>
       <Text color={WARN}>Not saved yet. This change also turns on:</Text>
-      {rules.map(({ scope, id, when }) => (
+      {rules.map(({ scope, id, when, how, waitSeconds }) => (
         <Box key={`confirm:${scope}:${id}`} flexDirection="column" marginLeft={INDENT}>
           <Box flexDirection="row" gap={1} flexWrap="wrap">
             <Text bold>{drawableText(id)}</Text>
             <Text dimColor>{SCOPE_TITLE[scope]}</Text>
           </Box>
-          <Box marginLeft={INDENT}><Text>{drawableText(when)}</Text></Box>
+          <Box flexDirection="column" marginLeft={INDENT}>
+            <Text>{drawableText(when)}</Text>
+            {how === undefined ? null : <Text>{howText(how)}</Text>}
+            <Text dimColor>{waitText(waitSeconds === undefined ? {} : { waitSeconds })}</Text>
+          </Box>
         </Box>
       ))}
       <Box flexDirection="row" gap={1} marginTop={1} flexWrap="wrap">

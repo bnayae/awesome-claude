@@ -434,3 +434,103 @@ describe('completeIds', () => {
     expect(readsPerRecord(400)).toBe(readsPerRecord(4));
   });
 });
+
+describe('decide rules', () => {
+  const decide = (over: JsonRecord = {}): JsonRecord => rule({ action: 'decide', how: 'h', ...over });
+  const addDecide = (over: { readonly how?: string; readonly action?: 'approve' | 'decide'; readonly enabled?: boolean } = {}): AutoRuleChange => ({
+    kind: 'add',
+    scope: 'user',
+    rule: { id: 'x', when: 'w', enabled: true, action: 'decide', ...over },
+  });
+  const edit = (set: RulePatch): AutoRuleChange => ({ kind: 'edit', scope: 'user', id: 'x', set });
+  const run = (record: JsonRecord, ...changes: readonly AutoRuleChange[]) => applyRuleChanges(only('user', file(record)), changes, NOW);
+
+  it('adds a decide rule with its trimmed how', () => {
+    expect(applied(NONE, addDecide({ how: '  say yes ' })).files.user).toStrictEqual(
+      file({ id: 'x', when: 'w', action: 'decide', enabled: true, how: 'say yes', createdAt: NOW, updatedAt: NOW }),
+    );
+  });
+
+  it.each([
+    ['bad-how', { how: 'a\u200bb' }],
+    ['bad-how', { how: 'x'.repeat(301) }],
+    ['incomplete-rule', { how: '  ' }],
+    ['incomplete-rule', {}],
+    ['incomplete-rule', { enabled: false }],
+    ['incomplete-rule', { how: 'h', action: 'approve' }],
+    ['incomplete-rule', { how: 'h', action: 'approve', enabled: false }],
+  ] as const)('gives %s for an add with %j', (code, over) => {
+    expect(applyRuleChanges(NONE, [addDecide(over)], NOW)).toEqual(refused(code));
+  });
+
+  it('changes an approve rule to decide and back, and back drops how', () => {
+    const there = run(rule(), edit({ action: 'decide', how: 'h' }));
+    expect(there.ok && there.files.user).toStrictEqual(file({ ...rule(), action: 'decide', how: 'h', updatedAt: NOW }));
+    const back = run(decide(), edit({ action: 'approve', how: null }));
+    expect(back.ok && back.files.user).toStrictEqual(file({ ...rule(), updatedAt: NOW }));
+  });
+
+  it.each([true, false])('refuses a patch that leaves a rule with enabled %s half changed', (enabled) => {
+    expect(run(rule({ enabled }), edit({ action: 'decide' }))).toEqual(refused('incomplete-rule'));
+    expect(run(decide({ enabled }), edit({ action: 'approve' }))).toEqual(refused('incomplete-rule'));
+    expect(run(decide({ enabled }), edit({ how: null }))).toEqual(refused('incomplete-rule'));
+  });
+
+  it('keeps how through a move and through turn off and on', () => {
+    const moved = run(decide(), { kind: 'move', scope: 'user', id: 'x', to: 'local' });
+    expect(moved.ok && moved.files.local).toStrictEqual(file({ ...decide(), updatedAt: NOW }));
+    const toggled = run(decide(), edit({ enabled: false }), edit({ enabled: true }));
+    expect(toggled.ok && toggled.files.user).toStrictEqual(file({ ...decide(), updatedAt: NOW }));
+  });
+
+  // Records that show no how: an owner who turns one on has never read it.
+  it.each([
+    ['no when', { id: 'x', action: 'decide', how: 'UNSEEN', enabled: false }],
+    ['a bad note', decide({ how: 'UNSEEN', note: 5, enabled: false })],
+  ])('does not turn on a decide record with %s without a new how', (_name, record) => {
+    const fix: RulePatch = { when: 'new', note: null };
+    expect(run(record, edit({ ...fix, enabled: true }))).toEqual(refused('incomplete-rule'));
+    expect(run(record, edit(fix), edit({ enabled: true }))).toEqual(refused('incomplete-rule', 1));
+    expect(run(record, edit({ ...fix, how: 'seen', enabled: true })).ok).toBe(true);
+    expect(run(record, edit(fix), edit({ how: 'seen', enabled: true })).ok).toBe(true);
+  });
+
+  it('counts a decide record with no how as not complete', () => {
+    expect(isComplete(file(decide({ enabled: false })), 'x')).toBe(true);
+    expect(isComplete(file(decide({ how: undefined, enabled: false })), 'x')).toBe(false);
+  });
+});
+
+describe('waitSeconds', () => {
+  const edit = (set: RulePatch): AutoRuleChange => ({ kind: 'edit', scope: 'user', id: 'x', set });
+  const run = (record: JsonRecord, ...changes: readonly AutoRuleChange[]) => applyRuleChanges(only('user', file(record)), changes, NOW);
+  const addWait = (waitSeconds?: number): AutoRuleChange => ({ kind: 'add', scope: 'user', rule: { id: 'x', when: 'w', enabled: true, ...(waitSeconds === undefined ? {} : { waitSeconds }) } });
+  const stored = (result: ReturnType<typeof run>): unknown => (result.ok ? result.files.user : result);
+
+  it('adds a wait, and no key for none', () => {
+    expect(applied(NONE, addWait(30)).files.user).toStrictEqual(file({ id: 'x', when: 'w', action: 'approve', enabled: true, waitSeconds: 30, createdAt: NOW, updatedAt: NOW }));
+    expect(JSON.stringify(applied(NONE, addWait()).files.user)).not.toContain('waitSeconds');
+  });
+
+  it.each([4, 601, 30.5])('gives bad-wait for %j in an add and in an edit', (wait) => {
+    expect(applyRuleChanges(NONE, [addWait(wait)], NOW)).toEqual(refused('bad-wait'));
+    expect(run(rule({ enabled: false }), edit({ waitSeconds: wait }))).toEqual(refused('bad-wait'));
+  });
+
+  it('sets and removes a wait, and a move and turn off and on keep it', () => {
+    expect(stored(run(rule(), edit({ waitSeconds: 30 })))).toStrictEqual(file({ ...rule(), waitSeconds: 30, updatedAt: NOW }));
+    expect(stored(run(rule({ waitSeconds: 30 }), edit({ waitSeconds: null })))).toStrictEqual(file({ ...rule(), updatedAt: NOW }));
+    expect(stored(run(rule({ waitSeconds: 30 }), edit({ enabled: false }), edit({ enabled: true })))).toStrictEqual(file({ ...rule(), waitSeconds: 30, updatedAt: NOW }));
+    const moved = run(rule({ waitSeconds: 30 }), { kind: 'move', scope: 'user', id: 'x', to: 'local' });
+    expect(moved.ok && moved.files.local).toStrictEqual(file({ ...rule(), waitSeconds: 30, updatedAt: NOW }));
+  });
+
+  it('does not turn on a record with a wait that no caller was shown', () => {
+    const record = rule({ waitSeconds: 5, note: 5, enabled: false });
+    const fix: RulePatch = { when: 'new', note: null };
+    expect(run(record, edit({ ...fix, enabled: true }))).toEqual(refused('incomplete-rule'));
+    expect(run(record, edit(fix), edit({ enabled: true }))).toEqual(refused('incomplete-rule', 1));
+    expect(run(record, edit({ ...fix, waitSeconds: 60, enabled: true })).ok).toBe(true);
+    expect(run(record, edit({ ...fix, waitSeconds: null, enabled: true })).ok).toBe(true);
+  });
+});

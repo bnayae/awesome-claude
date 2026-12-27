@@ -1,6 +1,6 @@
 import type { Agent } from './agent.js';
 import type { Ask } from './ask.js';
-import type { UntrustedRuleFile } from './auto-rules.js';
+import { isWaitSeconds, type UntrustedRuleFile } from './auto-rules.js';
 import { isRecord, num, str, type JsonRecord } from './guards.js';
 
 /** What the service pushes to a monitor page. */
@@ -34,13 +34,20 @@ function isAgent(value: unknown): value is Agent {
   return isRecord(value) && str(value, 'id') !== undefined && str(value, 'sessionId') !== undefined && (value['kind'] === 'session' || value['kind'] === 'subagent');
 }
 
+/** A how or a wait that cannot be drawn drops the file: the owner would trust it unread. */
+function isUntrustedRule(rule: unknown): boolean {
+  if (!isRecord(rule) || str(rule, 'id') === undefined || str(rule, 'when') === undefined) return false;
+  const { how, waitSeconds } = rule;
+  return (how === undefined || typeof how === 'string') && (waitSeconds === undefined || isWaitSeconds(waitSeconds));
+}
+
 function isUntrustedRuleFile(value: unknown): value is UntrustedRuleFile {
   if (!isRecord(value)) return false;
   const { scope, rules } = value;
   const path = str(value, 'path');
   const hash = str(value, 'hash');
   return path !== undefined && path !== '' && hash !== undefined && SHA256_HEX.test(hash) && (scope === 'project' || scope === 'local')
-    && Array.isArray(rules) && rules.every((rule) => isRecord(rule) && str(rule, 'id') !== undefined && str(rule, 'when') !== undefined);
+    && Array.isArray(rules) && rules.every(isUntrustedRule);
 }
 
 function isAsk(value: unknown): value is Ask {

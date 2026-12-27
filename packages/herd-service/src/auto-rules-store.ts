@@ -153,7 +153,12 @@ export function createRuleReader(options: {
       if (trusted) continue;
       const enabled = loaded.rules.filter((rule) => rule.enabled);
       if (enabled.length > 0) {
-        untrusted.push({ path: file, scope, hash: loaded.hash, rules: enabled.map(({ id, when }) => ({ id, when })) });
+        untrusted.push({ path: file, scope, hash: loaded.hash, rules: enabled.map(({ id, when, how, waitSeconds }) => ({
+          id,
+          when,
+          ...(how === undefined ? {} : { how }),
+          ...(waitSeconds === undefined ? {} : { waitSeconds }),
+        })) });
       }
     }
     return { rules: activeRules(ruleStatuses(files)), untrusted };

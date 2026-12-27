@@ -2315,6 +2315,28 @@ describe('auto-continue (/auto)', () => {
   }
   const logLines = (): string[] => (existsSync(path.join(home, 'auto-log.jsonl')) ? readFileSync(path.join(home, 'auto-log.jsonl'), 'utf8').trim().split('\n') : []);
 
+  const decideRule: ScopedRule = { id: 'answer-gate', when: 'a question', how: 'say yes', action: 'decide', enabled: true, scope: 'user' };
+
+  test('the auto judge gets only the approve rules', async () => {
+    const given: (readonly ScopedRule[])[] = [];
+    const judge: JudgeAuto = (_message, rules) => { given.push(rules); return Promise.resolve({ kind: 'done' }); };
+    const info = await start({ judgeAuto: judge, readRules: withRules([decideRule, rule]), judgeDelayMs: 0 });
+    await begin(info);
+    expect(await auto(info)).toEqual({});
+    expect(given).toEqual([[rule]]);
+  });
+
+  test('with only decide rules the auto judge is not called, and the turn-end judge runs', async () => {
+    const fake = deferred();
+    const turn = turnJudge();
+    const info = await start({ judgeAuto: fake.judge, readRules: withRules([decideRule]), judgeTurnEnd: turn.judge, judgeDelayMs: 0 });
+    await begin(info);
+    expect(await auto(info)).toEqual({});
+    await later();
+    expect(fake.messages).toEqual([]);
+    expect(turn.calls()).toBe(1);
+  });
+
   test('no rules, or only untrusted ones: {} at once, no auto judge, the turn-end judge once', async () => {
     const scans: (() => RuleScan)[] = [withRules([]), () => ({ rules: [], untrusted: [{ path: '/r/api/.claude/herd-auto.json', scope: 'project', hash: 'c'.repeat(64), rules: [{ id: 'plan-gate', when: 'a plan' }] }] })];
     for (const readRules of scans) {

@@ -1622,3 +1622,234 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 }
+
+const answerRule = rule('answer-gate', { action: 'decide', how: 'Pick the smaller change', when: 'Claude asks me to pick' })
+const answerView = (over: Partial<AutoRuleView> = {}, hash: string = HASH.user) => view({ user: { hash, rules: [{ ...answerRule, ...over }] } })
+const HOW_LINE = 'How to answer: Pick the smaller change'
+const typeHow = (ui: Ui, text: string) => ui.input({ key: 'form:how', text, kind: 'change' })
+const setsOf = (world: Fake) => changesOf(world)
+
+for (const surface of SURFACES) {
+  test(`auto ${surface}: an untrusted file shows how each rule answers, as text`, async ($, on) => {
+    fake(on, () => ok(view({ project: { trusted: false, rules: [{ ...answerRule, status: 'untrusted', how: 'say **yes**\u202E' }] } })))
+    const ui = await openPane($, surface)
+    expect(section(await ui.find({ key: 'scope:project' })).text).toContain('How to answer: say **yes**\uFFFD')
+    expect(JSON.stringify(await ui.drawn())).not.toContain('\u202E')
+    await ui.unmount()
+  })
+
+  test(`auto ${surface}: the form asks what Herd may do, and how to answer only for Answer`, async ($, on) => {
+    const world = fake(on, routes(planView(), ok({ ok: true, view: answerView() })))
+    const ui = await openPane($, surface)
+    await ui.press({ key: 'add' })
+    const action = await ui.find({ key: 'form:action' })
+    expect(action?.props['value']).toBe('approve')
+    expect(action?.props['label']).toBe('What Herd may do')
+    expect(action?.props['options']).toEqual([{ value: 'approve', label: 'Approve' }, { value: 'decide', label: 'Answer' }])
+    expect(await ui.find({ key: 'form:how' })).toBeFalsy()
+    await ui.select({ key: 'form:action', value: 'decide' })
+    expect((await ui.find({ key: 'form:how' }))?.props['label']).toBe('How to answer')
+    await type(ui, 'id', 'answer-gate')
+    await type(ui, 'when', 'w')
+    await typeHow(ui, 'h')
+    await ui.press({ key: 'form:save' })
+    expect(setsOf(world)).toEqual([
+      { cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'answer-gate', when: 'w', enabled: true, action: 'decide', how: 'h' } }] },
+    ])
+    await ui.unmount()
+  })
+}
+
+test('auto: a new approve rule sends no how, also after one was typed', async ($, on) => {
+  const world = fake(on, routes(planView(), ok({ ok: true, view: planView() })))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'add' })
+  await ui.select({ key: 'form:action', value: 'decide' })
+  await typeHow(ui, 'h')
+  await ui.select({ key: 'form:action', value: 'approve' })
+  await type(ui, 'id', 'a')
+  await type(ui, 'when', 'w')
+  await ui.press({ key: 'form:save' })
+  expect(setsOf(world)[0]).toMatchObject({ changes: [{ rule: { id: 'a', when: 'w', enabled: true } }] })
+  expect(JSON.stringify(setsOf(world)[0])).not.toContain('how')
+  await ui.unmount()
+})
+
+for (const [what, act, set] of [
+  ['a new how', async (ui: Ui) => typeHow(ui, 'Another way'), { how: 'Another way' }],
+  ['the action Approve', async (ui: Ui) => ui.select({ key: 'form:action', value: 'approve' }), { action: 'approve', how: null }],
+  ['only a new note', async (ui: Ui) => type(ui, 'note', 'n'), { note: 'n' }],
+] as const) {
+  test(`auto: an edit of a rule that answers with ${what} sends only that`, async ($, on) => {
+    const world = fake(on, routes(answerView(), ok({ ok: true, view: answerView() })))
+    const ui = await openPane($, 'terminal')
+    await ui.press({ key: 'edit:user:answer-gate' })
+    expect([(await ui.find({ key: 'form:action' }))?.props['value'], (await ui.find({ key: 'form:how' }))?.props['value']]).toEqual(['decide', 'Pick the smaller change'])
+    await act(ui)
+    await ui.press({ key: 'form:save' })
+    expect(setsOf(world)[0]).toMatchObject({ changes: [{ kind: 'edit', scope: 'user', id: 'answer-gate', set }] })
+    expect(setsOf(world)[0]).toEqual({ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'answer-gate', set }] })
+    await ui.unmount()
+  })
+}
+
+test('auto: an approve rule changed to Answer sends both action and how', async ($, on) => {
+  const world = fake(on, routes(planView(), ok({ ok: true, view: planView() })))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await ui.select({ key: 'form:action', value: 'decide' })
+  await typeHow(ui, 'h')
+  await ui.press({ key: 'form:save' })
+  expect(setsOf(world)[0]).toMatchObject({ changes: [{ set: { action: 'decide', how: 'h' } }] })
+  await ui.unmount()
+})
+
+test('auto: moving, turning off and trusting a rule that answers send nothing that drops how', async ($, on) => {
+  const list = view({ user: { rules: [answerRule] }, project: { trusted: false, rules: [{ ...answerRule, status: 'untrusted' }] } })
+  const world = fake(on, routes(list, ok({ ok: true, view: list })))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'toggle:user:answer-gate' })
+  await ui.press({ key: 'edit:user:answer-gate' })
+  await ui.select({ key: 'form:scope', value: 'local' })
+  await ui.press({ key: 'form:save' })
+  await ui.press({ key: 'trust:project' })
+  expect(setsOf(world)).toMatchObject([
+    { changes: [{ kind: 'edit', set: { enabled: false } }] },
+    { changes: [{ kind: 'move', to: 'local' }] },
+  ])
+  expect(JSON.stringify(setsOf(world))).not.toContain('"how"')
+  expect(world.requests.at(-1)?.body).toEqual({ cwd: CWD, root: ROOT, scope: 'project', hash: HASH.project })
+  await ui.unmount()
+})
+
+test('auto: after a stale refusal the form shows the how the file has now', async ($, on) => {
+  const fresh = answerView({ how: 'Changed in the file' }, NEW_HASH)
+  fake(on, routes(answerView(), refusal('stale', 'not what was shown', fresh)))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:answer-gate' })
+  await type(ui, 'note', 'n')
+  await ui.press({ key: 'form:save' })
+  expect(await formText(ui)).toContain('This rule changed in the file')
+  expect(await formText(ui)).toContain('How to answer: Changed in the file')
+  await ui.unmount()
+})
+
+test('auto: the question draws how for a rule that would turn on', async ($, on) => {
+  const list = view({ user: { rules: [answerRule] }, local: { rules: [rule('answer-gate')] } })
+  fake(on, routes(list, activates([{ scope: 'user', id: 'answer-gate' }], list)))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'delete:local:answer-gate' })
+  await ui.press({ key: 'delete-yes' })
+  expect(await questionText(ui)).toContain(HOW_LINE)
+  await ui.unmount()
+})
+
+test('auto: the question draws the new how of the rule that is edited', async ($, on) => {
+  const list = view({ user: { rules: [{ ...answerRule, status: 'overridden', by: 'local' }] }, local: { rules: [rule('answer-gate')] } })
+  fake(on, routes(list, activates([{ scope: 'user', id: 'other-id' }], list)))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:answer-gate' })
+  await type(ui, 'id', 'other-id')
+  await typeHow(ui, '  The new way  ')
+  await ui.press({ key: 'form:save' })
+  expect(await questionText(ui)).toContain('How to answer: The new way')
+  expect(await questionText(ui)).not.toContain('Pick the smaller change')
+  await ui.unmount()
+})
+
+const WAIT_LABEL = 'Wait before answering, in seconds'
+const typeWait = (ui: Ui, text: string) => ui.input({ key: 'form:wait', text, kind: 'change' })
+const waitView = (waitSeconds?: number, hash: string = HASH.user) => planView(waitSeconds === undefined ? {} : { waitSeconds }, hash)
+const waitValue = async (ui: Ui) => (await ui.find({ key: 'form:wait' }))?.props['value']
+
+for (const surface of SURFACES) {
+  test(`auto ${surface}: the list shows a wait that a rule sets, and every wait of an untrusted file`, async ($, on) => {
+    fake(on, () => ok(view({
+      user: { rules: [rule('a', { waitSeconds: 30 }), rule('b')] },
+      project: { trusted: false, rules: [rule('c', { status: 'untrusted' })] },
+    })))
+    const ui = await openPane($, surface)
+    const text = async (key: string) => (await ui.find({ key }))?.text ?? ''
+    expect(await text('rule:user:a')).toContain('waits 30 s')
+    expect(await text('rule:user:b')).not.toContain('waits')
+    expect(await text('rule:project:c')).toContain('waits 90 s')
+    await ui.unmount()
+  })
+}
+
+test('auto: the wait field is empty for the default, and a new rule sends a typed wait as a number', async ($, on) => {
+  const world = fake(on, routes(planView(), ok({ ok: true, view: planView() })))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'add' })
+  expect((await ui.find({ key: 'form:wait' }))?.props['label']).toBe(WAIT_LABEL)
+  expect(await waitValue(ui)).toBe('')
+  await type(ui, 'id', 'a')
+  await type(ui, 'when', 'w')
+  await typeWait(ui, ' 30 ')
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world)[0]).toMatchObject({ changes: [{ kind: 'add', rule: { id: 'a', when: 'w', enabled: true, waitSeconds: 30 } }] })
+  await ui.unmount()
+})
+
+for (const [typed, set] of [['45', { waitSeconds: 45 }], ['', { waitSeconds: null }]] as const) {
+  test(`auto: an edit of the wait to "${typed}" sends only the wait`, async ($, on) => {
+    const world = fake(on, routes(waitView(30), ok({ ok: true, view: waitView() })))
+    const ui = await openPane($, 'terminal')
+    await ui.press({ key: 'edit:user:plan-gate' })
+    expect(await waitValue(ui)).toBe('30')
+    await typeWait(ui, typed)
+    await ui.press({ key: 'form:save' })
+    expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set }] }])
+    await ui.unmount()
+  })
+}
+
+for (const bad of ['4', '601', '30.5', '1e2', 'soon', '-30']) {
+  test(`auto: a wait of "${bad}" says what is allowed, sends nothing and keeps the text`, async ($, on) => {
+    const world = fake(on, routes(planView(), ok({ ok: true, view: planView() })))
+    const ui = await openPane($, 'terminal')
+    await ui.press({ key: 'edit:user:plan-gate' })
+    await typeWait(ui, bad)
+    await ui.press({ key: 'form:save' })
+    expect(changesOf(world)).toEqual([])
+    expect(await formText(ui)).toContain('Wait must be a whole number of seconds from 5 to 600. Leave it empty for 90.')
+    expect(await waitValue(ui)).toBe(bad)
+    await ui.unmount()
+  })
+}
+
+test('auto: after a stale refusal the form shows the wait the file has now', async ($, on) => {
+  fake(on, routes(waitView(30), refusal('stale', 'not what was shown', waitView(5, NEW_HASH))))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await type(ui, 'note', 'n')
+  await ui.press({ key: 'form:save' })
+  expect(await formText(ui)).toContain('This rule changed in the file')
+  expect(await formText(ui)).toContain('waits 5 s')
+  await ui.unmount()
+})
+
+for (const [what, over, shown] of [['its own wait', { waitSeconds: 30 }, 'waits 30 s'], ['the default wait', {}, 'waits 90 s']] as const) {
+  test(`auto: the question shows ${what} of a rule that would turn on`, async ($, on) => {
+    const list = view({ user: { rules: [rule('g', over)] }, local: { rules: [rule('g')] } })
+    fake(on, routes(list, activates([{ scope: 'user', id: 'g' }], list)))
+    const ui = await openPane($, 'terminal')
+    await ui.press({ key: 'delete:local:g' })
+    await ui.press({ key: 'delete-yes' })
+    expect(await questionText(ui)).toContain(shown)
+    await ui.unmount()
+  })
+}
+
+test('auto: the question shows the new wait of the rule that is edited', async ($, on) => {
+  const list = view({ user: { rules: [rule('g', { status: 'overridden', by: 'local', waitSeconds: 30 })] }, local: { rules: [rule('g')] } })
+  fake(on, routes(list, activates([{ scope: 'user', id: 'other' }], list)))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:g' })
+  await type(ui, 'id', 'other')
+  await typeWait(ui, '5')
+  await ui.press({ key: 'form:save' })
+  expect(await questionText(ui)).toContain('waits 5 s')
+  expect(await questionText(ui)).not.toContain('waits 30 s')
+  await ui.unmount()
+})

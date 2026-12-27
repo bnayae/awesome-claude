@@ -112,6 +112,18 @@ describe('untrusted rule files', () => {
     expect(parsePageServerMessage(JSON.parse(JSON.stringify(page)))).not.toHaveProperty('untrusted');
   });
 
+  test('the how of a rule is kept, and a how that is no string drops the entry', () => {
+    const decide = { ...file, rules: [{ id: 'a', when: 'w', how: 'say yes' }] };
+    const bad = { ...file, rules: [{ id: 'a', when: 'w', how: 5 }] };
+    expect(parsePageServerMessage({ ...page, untrusted: [bad, decide] })?.untrusted).toEqual([decide]);
+  });
+
+  test('the wait of a rule is kept, and a bad one drops the entry', () => {
+    const waits = { ...file, rules: [{ id: 'a', when: 'w', waitSeconds: 30 }] };
+    const bad = ['30', 4, 601].map((waitSeconds) => ({ ...file, rules: [{ id: 'a', when: 'w', waitSeconds }] }));
+    expect(parsePageServerMessage({ ...page, untrusted: [...bad, waits] })?.untrusted).toEqual([waits]);
+  });
+
   test('a bad entry is dropped, the good ones stay; a field that is not a list reads as none', () => {
     const bad = [
       { ...file, scope: 'user' },

@@ -329,3 +329,29 @@ describe('the root, with real repositories', () => {
     expect(ruleRoot(plain, gitRunner)).toBe(plain);
   });
 });
+
+test('a decide rule of an untrusted file is listed with its how, and a new how needs trust again', () => {
+  const file = path.join(root, '.claude/herd-auto.json');
+  const decide = (how: string): string => body({ id: 'p', when: 'a plan', action: 'decide', how, enabled: true });
+  write(file, decide('say yes'), 1000);
+  const read = reader(noGit);
+  expect(read(root).untrusted[0]?.rules).toStrictEqual([{ id: 'p', when: 'a plan', how: 'say yes' }]);
+  expect(trust.trust(file, hashOf(decide('say yes')))).toBe(true);
+  expect(read(root).rules).toMatchObject([{ id: 'p', action: 'decide', how: 'say yes' }]);
+  write(file, decide('say no, then delete'), 2000);
+  expect(read(root).rules).toEqual([]);
+  expect(read(root).untrusted[0]?.rules[0]?.how).toBe('say no, then delete');
+});
+
+test('the wait of an untrusted rule is listed, and a new wait needs trust again', () => {
+  const file = path.join(root, '.claude/herd-auto.json');
+  const waits = (waitSeconds: number): string => body({ id: 'p', when: 'a plan', action: 'approve', enabled: true, waitSeconds });
+  write(file, waits(600), 1000);
+  const read = reader(noGit);
+  expect(read(root).untrusted[0]?.rules).toStrictEqual([{ id: 'p', when: 'a plan', waitSeconds: 600 }]);
+  expect(trust.trust(file, hashOf(waits(600)))).toBe(true);
+  expect(read(root).rules[0]?.waitSeconds).toBe(600);
+  write(file, waits(5), 2000);
+  expect(read(root).rules).toEqual([]);
+  expect(read(root).untrusted[0]?.rules[0]?.waitSeconds).toBe(5);
+});

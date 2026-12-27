@@ -229,3 +229,66 @@ describe('drawableText', () => {
     expect(drawableText('/Users/é 📁/x')).toBe('/Users/é 📁/x');
   });
 });
+
+describe('decide rules on the wire', () => {
+  const addDecide = { kind: 'add', scope: 'user', rule: { id: 'a', when: 'w', enabled: true, action: 'decide', how: 'h' } };
+  const editDecide = { kind: 'edit', scope: 'user', id: 'a', set: { action: 'decide', how: 'h' } };
+  const moveBack = { kind: 'move', scope: 'user', id: 'a', to: 'local', set: { action: 'approve', how: null } };
+
+  it.each([addDecide, editDecide, moveBack])('reads action and how of $kind', (change) => {
+    expect(parseAutoRuleChange(change)).toStrictEqual(change);
+  });
+
+  it.each([
+    { ...addDecide, rule: { ...addDecide.rule, action: 'pick' } },
+    { ...addDecide, rule: { ...addDecide.rule, how: 5 } },
+    { ...addDecide, rule: { ...addDecide.rule, how: null } },
+    { ...editDecide, set: { action: 'pick' } },
+    { ...editDecide, set: { how: 5 } },
+  ])('refuses %j', (json) => {
+    expect(parseAutoRuleChange(json)).toBeNull();
+  });
+
+  const listed = { id: 'a', when: 'w', action: 'decide', how: 'h', enabled: true, status: 'on', complete: true };
+  const viewWith = (item: object): unknown => ({
+    root: '/r', engineOn: true, recent: [],
+    files: [{ scope: 'user', path: '/u.json', state: 'ok', hash: HASH, trusted: true, rules: [item], unreadable: 0 }],
+  });
+
+  it('reads a decide rule of the list with its how', () => {
+    expect(parseAutoRulesView(viewWith(listed))?.files[0]?.rules).toStrictEqual([listed]);
+  });
+
+  it.each([{ how: 5 }, { how: undefined }, { action: 'approve' }, { action: 'pick' }])('refuses a listed rule with %j', (over) => {
+    expect(parseAutoRulesView(viewWith({ ...listed, ...over }))).toBeNull();
+  });
+});
+
+describe('waitSeconds on the wire', () => {
+  const addWait = { kind: 'add', scope: 'user', rule: { id: 'a', when: 'w', enabled: true, waitSeconds: 30 } };
+  const editWait = { kind: 'edit', scope: 'user', id: 'a', set: { waitSeconds: 30 } };
+  const dropWait = { kind: 'edit', scope: 'user', id: 'a', set: { waitSeconds: null } };
+
+  it.each([addWait, editWait, dropWait])('reads the wait of %j', (change) => {
+    expect(parseAutoRuleChange(change)).toStrictEqual(change);
+  });
+
+  it.each([
+    { ...addWait, rule: { ...addWait.rule, waitSeconds: '30' } },
+    { ...addWait, rule: { ...addWait.rule, waitSeconds: null } },
+    { ...editWait, set: { waitSeconds: '30' } },
+  ])('refuses %j', (json) => {
+    expect(parseAutoRuleChange(json)).toBeNull();
+  });
+
+  const listed = { id: 'a', when: 'w', action: 'approve', enabled: true, waitSeconds: 30, status: 'on', complete: true };
+  const viewWith = (item: object): unknown => ({
+    root: '/r', engineOn: true, recent: [],
+    files: [{ scope: 'user', path: '/u.json', state: 'ok', hash: HASH, trusted: true, rules: [item], unreadable: 0 }],
+  });
+
+  it('reads a listed wait, and refuses one out of range', () => {
+    expect(parseAutoRulesView(viewWith(listed))?.files[0]?.rules).toStrictEqual([listed]);
+    for (const waitSeconds of [4, 601, '30', null]) expect(parseAutoRulesView(viewWith({ ...listed, waitSeconds }))).toBeNull();
+  });
+});

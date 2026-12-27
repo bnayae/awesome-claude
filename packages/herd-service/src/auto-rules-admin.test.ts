@@ -811,3 +811,26 @@ test('a repository whose git config names another project as its work tree: that
   expect(textOf(theirs)).toBe(body(rule('theirs')));
   expect(rules.trust({ cwd: evil, root: other, scope: 'project', hash: hashOf(body(rule('theirs'))) })).toMatchObject({ ok: false, code: 'stale' });
 });
+
+test.each([true, false])('an edit of how keeps the trust of a project file only when it was trusted: %s', (wasTrusted) => {
+  const file = path.join(root, '.claude/herd-auto.json');
+  const text = body({ id: 'a', when: 'w', action: 'decide', how: 'old', enabled: true });
+  write(file, text);
+  if (wasTrusted) admin().trust({ cwd: root, root, scope: 'project', hash: hashOf(text) });
+  const answer = admin().change({ cwd: root, root, expected: { project: hashOf(text) }, changes: [{ kind: 'edit', scope: 'project', id: 'a', set: { how: 'new' } }] });
+  expect(answer?.ok).toBe(wasTrusted);
+  expect(fileOf(answer?.view, 'project').trusted).toBe(wasTrusted);
+  expect(fileOf(answer?.view, 'project').rules[0]?.how).toBe(wasTrusted ? 'new' : 'old');
+});
+
+test('a bad how is refused with a text that does not repeat it', () => {
+  const answer = admin().change({ cwd: root, root, expected: { user: null }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'a', when: 'w', enabled: true, action: 'decide', how: 'secret\u200B' } }] });
+  expect(answer).toMatchObject({ ok: false, code: 'bad-how' });
+  expect(JSON.stringify(answer)).not.toContain('secret');
+});
+
+test('a bad wait is refused and nothing is written', () => {
+  const answer = admin().change({ cwd: root, root, expected: { user: null }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'a', when: 'w', enabled: true, waitSeconds: 4 } }] });
+  expect(answer).toMatchObject({ ok: false, code: 'bad-wait', message: 'the wait must be a whole number of seconds from 5 to 600' });
+  expect(fileOf(answer?.view, 'user').state).toBe('missing');
+});

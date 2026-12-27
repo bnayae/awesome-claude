@@ -222,25 +222,44 @@ export declare function chartEndText(toMs: number | undefined, nowMs: number): s
 export type AutoScope = 'user' | 'project' | 'local'
 export declare const AUTO_SCOPES: readonly AutoScope[]
 export declare const RULE_TEXT_MAX: 300
-export type AutoAction = 'approve'
+export declare const AUTO_WAIT_DEFAULT_S: 90
+export declare const AUTO_WAIT_MIN_S: 5
+export declare const AUTO_WAIT_MAX_S: 600
+export declare function isWaitSeconds(value: unknown): value is number
+export declare function ruleWaitSeconds(rule: { readonly waitSeconds?: number }): number
+export type AutoAction = 'approve' | 'decide'
 export interface AutoRule {
   readonly id: string
   readonly when: string
   readonly action: AutoAction
+  readonly how?: string // a `decide` rule only
+  readonly waitSeconds?: number
   readonly enabled: boolean
   readonly note?: string
   readonly createdAt?: string
   readonly updatedAt?: string
 }
-/** `note: null` removes the note. */
+/** `null` removes the note, the how or the wait. */
 export interface RulePatch {
   readonly id?: string
   readonly when?: string
+  readonly action?: AutoAction
+  readonly how?: string | null
+  readonly waitSeconds?: number | null
   readonly enabled?: boolean
   readonly note?: string | null
 }
+export interface NewRule {
+  readonly id: string
+  readonly when: string
+  readonly enabled: boolean
+  readonly note?: string
+  readonly action?: AutoAction
+  readonly how?: string
+  readonly waitSeconds?: number
+}
 export type AutoRuleChange =
-  | { readonly kind: 'add'; readonly scope: AutoScope; readonly rule: { readonly id: string; readonly when: string; readonly enabled: boolean; readonly note?: string } }
+  | { readonly kind: 'add'; readonly scope: AutoScope; readonly rule: NewRule }
   | { readonly kind: 'edit'; readonly scope: AutoScope; readonly id: string; readonly set: RulePatch }
   | { readonly kind: 'delete'; readonly scope: AutoScope; readonly id: string }
   | { readonly kind: 'move'; readonly scope: AutoScope; readonly id: string; readonly to: AutoScope; readonly set?: RulePatch }
@@ -248,7 +267,7 @@ export interface RuleRef {
   readonly scope: AutoScope
   readonly id: string
 }
-export type EditCode = 'duplicate-id' | 'not-found' | 'bad-id' | 'bad-when' | 'bad-note' | 'incomplete-rule' | 'unreadable-twin'
+export type EditCode = 'duplicate-id' | 'not-found' | 'bad-id' | 'bad-when' | 'bad-how' | 'bad-wait' | 'bad-note' | 'incomplete-rule' | 'unreadable-twin'
 export type AutoChangeCode = EditCode | 'stale' | 'untrusted' | 'bad-file' | 'activates' | 'trust-not-saved' | 'write-failed' | 'partial-write' | 'unsafe-path'
 export interface AutoRulesView {
   readonly root: string

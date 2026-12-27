@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AUTO_WAIT_DEFAULT_S,
+  AUTO_WAIT_MAX_S,
+  AUTO_WAIT_MIN_S,
   type AutoRule,
+  ruleWaitSeconds,
   mergeAutoRules,
   parseAutoRuleFile,
   RULE_TEXT_MAX,
@@ -294,5 +298,64 @@ describe('rule checks', () => {
     expect(validText('x'.repeat(RULE_TEXT_MAX))).toBe(true);
     expect(validText('x'.repeat(RULE_TEXT_MAX + 1))).toBe(false);
     expect(validText('a\u200Bb')).toBe(false);
+  });
+});
+
+describe('decide rules', () => {
+  const decide = (over: Readonly<Record<string, unknown>> = {}): Record<string, unknown> => rule({ action: 'decide', how: 'say yes', ...over });
+  const BAD_HOW: readonly (readonly [string, unknown])[] = [
+    ['no how', undefined],
+    ['a how that is no string', 5],
+    ['an empty how', ''],
+    ['a blank how', '  '],
+    ['a long how', 'x'.repeat(RULE_TEXT_MAX + 1)],
+    ['a how with a hidden character', 'say\u200Byes'],
+  ];
+
+  it('keeps a decide rule with its how', () => {
+    expect(parsedRules([decide()])).toStrictEqual([decide()]);
+  });
+
+  it.each(BAD_HOW)('drops an enabled decide rule with %s', (_name, how) => {
+    expect(parsedRules([decide({ how })])).toStrictEqual([]);
+  });
+
+  it.each(BAD_HOW)('keeps a decide rule with %s that is not enabled as a disable entry', (_name, how) => {
+    expect(parsedRules([decide({ how, enabled: false })])).toStrictEqual([{ id: 'plan-gate', when: '', action: 'approve', enabled: false }]);
+  });
+
+  it('drops an approve rule with a how, and keeps it as a disable entry when not enabled', () => {
+    expect(parsedRules([rule({ how: 'say yes' })])).toStrictEqual([]);
+    expect(parsedRules([rule({ how: 'say yes', enabled: false })])).toStrictEqual([{ id: 'plan-gate', when: '', action: 'approve', enabled: false }]);
+  });
+
+  it('reads an old approve rule with no how key', () => {
+    expect(parsedRules([rule({ note: 'n' })])).toStrictEqual([{ ...rule(), note: 'n' }]);
+  });
+});
+
+describe('waitSeconds', () => {
+  const BAD: readonly unknown[] = [4, 601, 0, -30, 30.5, '30', null, Number.NaN];
+  const both = [{}, { action: 'decide', how: 'h' }] as const;
+
+  it('has the owner\'s limits', () => {
+    expect([AUTO_WAIT_DEFAULT_S, AUTO_WAIT_MIN_S, AUTO_WAIT_MAX_S]).toEqual([90, 5, 600]);
+  });
+
+  it.each(both)('keeps a wait from 5 to 600 on %j, and writes no default', (over) => {
+    for (const waitSeconds of [5, 600]) expect(parsedRules([rule({ ...over, waitSeconds })])).toStrictEqual([rule({ ...over, waitSeconds })]);
+    expect(parsedRules([rule(over)])).toStrictEqual([rule(over)]);
+  });
+
+  it.each(BAD)('drops an enabled rule that waits %j, and keeps one that is not enabled as a disable entry', (waitSeconds) => {
+    for (const over of both) {
+      expect(parsedRules([rule({ ...over, waitSeconds })])).toStrictEqual([]);
+      expect(parsedRules([rule({ ...over, waitSeconds, enabled: false })])).toStrictEqual([{ id: 'plan-gate', when: '', action: 'approve', enabled: false }]);
+    }
+  });
+
+  it('gives the rule\'s wait, or the default', () => {
+    expect(ruleWaitSeconds({ waitSeconds: 30 })).toBe(30);
+    expect(ruleWaitSeconds({})).toBe(90);
   });
 });

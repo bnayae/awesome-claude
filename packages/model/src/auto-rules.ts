@@ -4,9 +4,15 @@ import { bool, isRecord, str } from './guards.js';
 export type AutoScope = 'user' | 'project' | 'local';
 export const AUTO_SCOPES: readonly AutoScope[] = ['user', 'project', 'local'];
 
-export type AutoAction = 'approve';
+/** `approve`: Herd may approve. `decide`: Herd may answer, as `how` says. */
+export type AutoAction = 'approve' | 'decide';
 
-/** Longest `when` or `note` text. */
+/** How long Herd waits before it answers, in seconds, for a rule that sets no `waitSeconds`. */
+export const AUTO_WAIT_DEFAULT_S = 90;
+export const AUTO_WAIT_MIN_S = 5;
+export const AUTO_WAIT_MAX_S = 600;
+
+/** Longest `when`, `how` or `note` text. */
 export const RULE_TEXT_MAX = 300;
 
 /** Most auto-continues per session since the user's last prompt. */
@@ -19,6 +25,10 @@ export interface AutoRule {
   readonly id: string;
   readonly when: string;
   readonly action: AutoAction;
+  /** How to answer. A `decide` rule always has one, an `approve` rule never. */
+  readonly how?: string;
+  /** How long Herd waits before it answers. None: `AUTO_WAIT_DEFAULT_S`, and the file holds none. */
+  readonly waitSeconds?: number;
   readonly enabled: boolean;
   readonly note?: string;
   readonly createdAt?: string;
@@ -40,7 +50,7 @@ export interface UntrustedRuleFile {
   readonly scope: AutoScope;
   readonly hash: string;
   /** The file's enabled rules only. */
-  readonly rules: readonly { readonly id: string; readonly when: string }[];
+  readonly rules: readonly { readonly id: string; readonly when: string; readonly how?: string; readonly waitSeconds?: number }[];
 }
 
 /** `on`: the judge may use it. `overridden` and `turned-off`: a rule in another scope takes its place. */
@@ -72,6 +82,14 @@ export function validText(text: string): boolean {
   return text.length <= RULE_TEXT_MAX && !HIDDEN_CHAR.test(text);
 }
 
+export function isWaitSeconds(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= AUTO_WAIT_MIN_S && value <= AUTO_WAIT_MAX_S;
+}
+
+export function ruleWaitSeconds({ waitSeconds }: { readonly waitSeconds?: number }): number {
+  return waitSeconds ?? AUTO_WAIT_DEFAULT_S;
+}
+
 export function validRuleId(id: string): boolean {
   return ID_PATTERN.test(id);
 }
@@ -93,6 +111,13 @@ function parseRule(value: unknown): AutoRule | undefined {
   return { id, when: '', action: 'approve', enabled: false };
 }
 
+/** The action with the `how` it needs, or null when the two do not fit. */
+function parseAction(value: Readonly<Record<string, unknown>>): Pick<AutoRule, 'action' | 'how'> | null {
+  const { action, how } = value;
+  if (action === 'approve') return how === undefined ? { action } : null;
+  return action === 'decide' && typeof how === 'string' && how.trim() !== '' && validText(how) ? { action, how } : null;
+}
+
 function parseFullRule(value: Readonly<Record<string, unknown>>, id: string): AutoRule | undefined {
   const when = str(value, 'when');
   const enabled = bool(value, 'enabled');
@@ -102,13 +127,18 @@ function parseFullRule(value: Readonly<Record<string, unknown>>, id: string): Au
   if (value['createdAt'] !== undefined && createdAt === undefined) return undefined;
   if (value['updatedAt'] !== undefined && updatedAt === undefined) return undefined;
   if (when === undefined || enabled === undefined) return undefined;
-  if (value['action'] !== 'approve') return undefined;
+  const acts = parseAction(value);
+  if (acts === null) return undefined;
+  const { waitSeconds } = value;
+  // A broken wait must not turn into the default, which can be shorter than the owner meant.
+  if (waitSeconds !== undefined && !isWaitSeconds(waitSeconds)) return undefined;
   if (!validText(when)) return undefined;
   if (value['note'] !== undefined && (note === undefined || !validText(note))) return undefined;
   return {
     id,
     when,
-    action: 'approve',
+    ...acts,
+    ...(waitSeconds === undefined ? {} : { waitSeconds }),
     enabled,
     ...(note === undefined ? {} : { note }),
     ...(createdAt === undefined ? {} : { createdAt }),

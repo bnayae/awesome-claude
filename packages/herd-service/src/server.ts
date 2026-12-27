@@ -656,7 +656,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   /** The rules in scope for `cwd`. A read that throws gives none: the `Stop` must still be applied. */
   const rulesFor = (cwd: string): readonly ScopedRule[] => {
     try {
-      return options.readRules?.(cwd).rules ?? [];
+      // The judge only approves. Filtered after the merge, so an approve rule that a decide rule overrides stays off.
+      return (options.readRules?.(cwd).rules ?? []).filter((rule) => rule.action === 'approve');
     } catch {
       log('automation rules could not be read');
       return [];

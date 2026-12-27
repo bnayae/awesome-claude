@@ -138,6 +138,7 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 .trust-path { font-family: var(--font-mono); font-size: .85rem; overflow-wrap: anywhere; }
 .trust-scope { color: var(--muted); font-size: .82rem; }
 .trust-rules { margin: 0; padding-left: 18px; font-size: .9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.trust-how, .trust-wait { color: var(--muted); }
 .trust-file .btn { justify-self: start; }
 .auto-log { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; display: grid; gap: 6px; }
 .auto-log h2 { margin: 0; font-size: .9rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
@@ -269,7 +270,7 @@ td.activity .act { margin-left: 0; }
 //   Automation, all optional (only Herd's local page fills it):
 //   auto/continues {items: [{at, ruleId, scope, question}]} newest first, at ISO: one line each,
 //     "Auto-approved by <ruleId> (<scope>), <time>: <question>". No items: no section.
-//   auto/untrusted {files: [{path, scope, hash, rules: [{id, when}]}]}: each file with a Trust button. The button calls
+//   auto/untrusted {files: [{path, scope, hash, rules: [{id, when, how?, waitSeconds?}]}]}: each file with a Trust button. The button calls
 //     the doc ref's trust(path, hash) with the path and hash as shown. No files, or a db without trust(): no box.
 // The summary card (count, bar, legend) shows only while the list has tasks.
 // State order, labels, state icons, the note mark, the wait mark and its label, the agent kind badges, the guessed word,
@@ -753,7 +754,15 @@ function setLive(on, text) {
       box.appendChild(el("div", "trust-path", f.path));
       box.appendChild(el("div", "trust-scope", String(f.scope || "")));
       const rules = el("ul", "trust-rules");
-      (Array.isArray(f.rules) ? f.rules : []).forEach(r => rules.appendChild(el("li", "trust-rule", `${String(r && r.id || "")}: ${String(r && r.when || "")}`)));
+      (Array.isArray(f.rules) ? f.rules : []).forEach(r => {
+        // Each part in its own element, so no "when" text can pass for another one.
+        const item = el("li");
+        item.appendChild(el("div", "trust-rule", `${String(r && r.id || "")}: ${String(r && r.when || "")}`));
+        if (r && typeof r.how === "string") item.appendChild(el("div", "trust-how", `How to answer: ${r.how}`));
+        // 90: AUTO_WAIT_DEFAULT_S of the model.
+        item.appendChild(el("div", "trust-wait", `waits ${r && typeof r.waitSeconds === "number" ? r.waitSeconds : 90} s`));
+        rules.appendChild(item);
+      });
       box.appendChild(rules);
       const button = el("button", "btn", "Trust"); button.type = "button";
       // The exact path and hash this box shows: the service trusts only bytes whose hash still matches.

@@ -8,12 +8,12 @@ import type { EngineInterface, On, PluginOptions } from 'claude-code'
 import type { HerdAutoDraft, HerdAutoUi } from '../types'
 import { changeRules, listRules, replaceService, stopService, trustRules, type AutoCall, type Restarted } from './auto-client'
 import { activatedRules, autoPane, storedChange, takesChanges } from './auto-pane-view'
-import { AUTO_SCOPES, parseAutoRulesView, type AutoChangeAnswer, type AutoChangeCode, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RulePatch, type RuleRef } from './lib/herd-view.js'
+import { AUTO_SCOPES, AUTO_WAIT_DEFAULT_S, AUTO_WAIT_MAX_S, AUTO_WAIT_MIN_S, isWaitSeconds, parseAutoRulesView, type AutoAction, type AutoChangeAnswer, type AutoChangeCode, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RulePatch, type RuleRef } from './lib/herd-view.js'
 import { paneEnabled } from './pane'
 
 const IDLE: HerdAutoUi = { busy: false }
 
-const autoUiAtom = atom({ plugin: 'herd', key: 'autoUi' } as const, IDLE, { shape: 'auto-ui-2' })
+const autoUiAtom = atom({ plugin: 'herd', key: 'autoUi' } as const, IDLE, { shape: 'auto-ui-3' })
 const autoViewAtom = atom({ plugin: 'herd', key: 'autoView' } as const, '')
 
 const PANE = 'herd-auto'
@@ -113,7 +113,7 @@ function problemOf(got: Exclude<AutoCall<unknown>, { kind: 'ok' }>): Problem {
 /** What the owner can do about a refused save, after the service's own message. */
 const SAVE_HINTS: Partial<Record<AutoChangeCode, string>> = {
   stale: ' The pane now has the new content: check it, then try again.',
-  'incomplete-rule': ' To turn a rule on, type its text in When. If Herd still refuses it, fix the entry in the file by hand.',
+  'incomplete-rule': ' To turn a rule on, type its text in When. A rule that answers also needs How to answer. If Herd still refuses it, fix the entry in the file by hand.',
   'bad-id': ' An id has 1 to 64 characters: English letters, digits, - and _. The first one is a letter or a digit.',
   // Only when no question can be asked (`questionOf`).
   activates: ' Herd does not offer to turn them on: the project or a file changed meanwhile, or the text of one of them cannot be shown. Check the list, then try again.',
@@ -217,11 +217,20 @@ async function confirmSave($: EngineInterface, drawn: HerdAutoUi, view: AutoRule
   await (change === null ? settle($, call, { problem: UNREADABLE }) : send($, call, view, change, rules))
 }
 
+/** An `approve` rule has no how, whatever the form still holds. */
+const howOf = ({ action, how }: { readonly action: AutoAction; readonly how: string }): string => (action === 'decide' ? how : '')
+
+/** The wait as typed, in seconds: null for the default. `saveForm` has checked the text. */
+const waitOf = (wait: string): number | null => (wait.trim() === '' ? null : Number(wait.trim()))
+
 /** What the owner changed in the form, against the values it opened with. Text goes as typed. */
 function patchOf(draft: HerdAutoDraft, from: NonNullable<HerdAutoDraft['from']>): RulePatch {
   return {
     ...(draft.id === from.id ? {} : { id: draft.id }),
     ...(draft.when === from.when ? {} : { when: draft.when }),
+    ...(draft.action === from.action ? {} : { action: draft.action }),
+    ...(howOf(draft) === howOf(from) ? {} : { how: howOf(draft) === '' ? null : howOf(draft) }),
+    ...(draft.wait.trim() === from.wait ? {} : { waitSeconds: waitOf(draft.wait) }),
     ...(draft.enabled === from.enabled ? {} : { enabled: draft.enabled }),
     ...(draft.note === from.note ? {} : { note: draft.note === '' ? null : draft.note }),
   }
@@ -230,7 +239,11 @@ function patchOf(draft: HerdAutoDraft, from: NonNullable<HerdAutoDraft['from']>)
 /** The change that saves the form, or null when the owner changed nothing. */
 function changeOf(draft: HerdAutoDraft): AutoRuleChange | null {
   const { from, scope, id, when, note, enabled } = draft
-  if (from === undefined) return { kind: 'add', scope, rule: { id, when, enabled, ...(note === '' ? {} : { note }) } }
+  if (from === undefined) {
+    const answers = draft.action === 'decide' ? { action: draft.action, how: draft.how } : {}
+    const waitSeconds = waitOf(draft.wait)
+    return { kind: 'add', scope, rule: { id, when, enabled, ...answers, ...(waitSeconds === null ? {} : { waitSeconds }), ...(note === '' ? {} : { note }) } }
+  }
   const set = patchOf(draft, from)
   const isPatched = Object.keys(set).length > 0
   if (scope !== from.scope) return { kind: 'move', scope: from.scope, id: from.id, to: scope, ...(isPatched ? { set } : {}) }
@@ -254,11 +267,12 @@ async function closeUnchanged($: EngineInterface): Promise<void> {
 
 async function openNew($: EngineInterface, view: AutoRulesView): Promise<void> {
   const first = view.files.find(takesChanges)
-  if (first !== undefined) await openForm($, { scope: first.scope, id: '', when: '', note: '', enabled: true })
+  if (first !== undefined) await openForm($, { scope: first.scope, id: '', when: '', action: 'approve', how: '', wait: '', note: '', enabled: true })
 }
 
-async function openEdit($: EngineInterface, scope: AutoScope, { id, when, note = '', enabled }: AutoRuleView, isOn = enabled): Promise<void> {
-  await openForm($, { from: { scope, id, when, note, enabled }, scope, id, when, note, enabled: isOn })
+async function openEdit($: EngineInterface, scope: AutoScope, { id, when, action, how = '', waitSeconds, note = '', enabled }: AutoRuleView, isOn = enabled): Promise<void> {
+  const text = { id, when, action, how, wait: waitSeconds === undefined ? '' : String(waitSeconds), note }
+  await openForm($, { from: { scope, ...text, enabled }, scope, ...text, enabled: isOn })
 }
 
 /** A rule that cannot be turned on as it is needs its text first, so the form opens, set to on. */
@@ -272,9 +286,21 @@ async function type($: EngineInterface, text: Partial<Omit<HerdAutoDraft, 'from'
   await update($, autoUiAtom, (ui): HerdAutoUi => (ui.draft === undefined ? ui : { ...ui, draft: { ...ui.draft, ...text } }))
 }
 
+const BAD_WAIT: Problem = {
+  kind: 'refused',
+  text: `Wait must be a whole number of seconds from ${String(AUTO_WAIT_MIN_S)} to ${String(AUTO_WAIT_MAX_S)}. Leave it empty for ${String(AUTO_WAIT_DEFAULT_S)}.`,
+}
+
+/** Digits only: `Number` also reads `1e2` and `0x1e`. */
+const isWaitText = (wait: string): boolean => wait === '' || (/^\d+$/.test(wait) && isWaitSeconds(Number(wait)))
+
 async function saveForm($: EngineInterface, view: AutoRulesView): Promise<void> {
   const { draft } = await read($, autoUiAtom)
   if (draft === undefined) return
+  if (!isWaitText(draft.wait.trim())) {
+    await update($, autoUiAtom, (ui): HerdAutoUi => (ui.busy || isAsking(ui) || ui.draft === undefined ? ui : { ...ui, problem: BAD_WAIT }))
+    return
+  }
   const change = changeOf(draft)
   await (change === null ? closeUnchanged($) : save($, view, change))
 }

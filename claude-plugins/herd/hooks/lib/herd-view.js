@@ -30,8 +30,17 @@ function bool(record, key) {
 
 // ../../packages/model/src/auto-rules.ts
 var AUTO_SCOPES = ["user", "project", "local"];
+var AUTO_WAIT_DEFAULT_S = 90;
+var AUTO_WAIT_MIN_S = 5;
+var AUTO_WAIT_MAX_S = 600;
 var RULE_TEXT_MAX = 300;
 var HIDDEN_CHAR = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
+function isWaitSeconds(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= AUTO_WAIT_MIN_S && value <= AUTO_WAIT_MAX_S;
+}
+function ruleWaitSeconds({ waitSeconds }) {
+  return waitSeconds ?? AUTO_WAIT_DEFAULT_S;
+}
 
 // ../../packages/model/src/design-tokens.ts
 var PALETTE = {
@@ -1147,6 +1156,8 @@ var CHANGE_CODES = {
   "not-found": true,
   "bad-id": true,
   "bad-when": true,
+  "bad-how": true,
+  "bad-wait": true,
   "bad-note": true,
   "incomplete-rule": true,
   "unreadable-twin": true,
@@ -1187,6 +1198,7 @@ function parseRef(json) {
   const id = str(json, "id");
   return isScope(scope) && id !== void 0 ? { scope, id } : null;
 }
+var RULE_KEYS = ["id", "when", "action", "how", "waitSeconds", "enabled", "note"];
 var CHANGE_KEYS = {
   add: ["kind", "scope", "rule"],
   edit: ["kind", "scope", "id", "set"],
@@ -1199,29 +1211,52 @@ function isKind(value) {
 function hasOnly(json, keys) {
   return Object.keys(json).every((key) => keys.includes(key));
 }
+function isAction(value) {
+  return value === "approve" || value === "decide";
+}
 function parsePatch(json) {
-  if (!isRecord(json) || !hasOnly(json, ["id", "when", "enabled", "note"])) return null;
-  const { id, when, enabled, note } = json;
+  if (!isRecord(json) || !hasOnly(json, RULE_KEYS)) return null;
+  const { id, when, action, how, waitSeconds, enabled, note } = json;
   if (id !== void 0 && typeof id !== "string") return null;
   if (when !== void 0 && typeof when !== "string") return null;
   if (enabled !== void 0 && typeof enabled !== "boolean") return null;
   if (note !== void 0 && note !== null && typeof note !== "string") return null;
+  if (action !== void 0 && !isAction(action)) return null;
+  if (how !== void 0 && how !== null && typeof how !== "string") return null;
+  if (waitSeconds !== void 0 && waitSeconds !== null && typeof waitSeconds !== "number") return null;
   return {
     ...id === void 0 ? {} : { id },
     ...when === void 0 ? {} : { when },
+    ...action === void 0 ? {} : { action },
+    ...how === void 0 ? {} : { how },
+    ...waitSeconds === void 0 ? {} : { waitSeconds },
     ...enabled === void 0 ? {} : { enabled },
     ...note === void 0 ? {} : { note }
   };
 }
 function parseNewRule(json) {
-  if (!isRecord(json) || !hasOnly(json, ["id", "when", "enabled", "note"])) return null;
+  if (!isRecord(json) || !hasOnly(json, RULE_KEYS)) return null;
+  const { action } = json;
+  const how = str(json, "how");
+  const waitSeconds = num(json, "waitSeconds");
+  if (action !== void 0 && !isAction(action)) return null;
+  if (json["how"] !== void 0 && how === void 0) return null;
+  if (json["waitSeconds"] !== void 0 && waitSeconds === void 0) return null;
   const id = str(json, "id");
   const when = str(json, "when");
   const enabled = bool(json, "enabled");
   const note = str(json, "note");
   if (id === void 0 || when === void 0 || enabled === void 0) return null;
   if (json["note"] !== void 0 && note === void 0) return null;
-  return { id, when, enabled, ...note === void 0 ? {} : { note } };
+  return {
+    id,
+    when,
+    enabled,
+    ...note === void 0 ? {} : { note },
+    ...action === void 0 ? {} : { action },
+    ...how === void 0 ? {} : { how },
+    ...waitSeconds === void 0 ? {} : { waitSeconds }
+  };
 }
 function parseAutoRuleChange(json) {
   if (!isRecord(json)) return null;
@@ -1254,8 +1289,11 @@ function parseRuleView(json) {
   const note = str(json, "note");
   const createdAt = str(json, "createdAt");
   const updatedAt = str(json, "updatedAt");
-  const { action, by } = json;
-  if (id === void 0 || when === void 0 || action !== "approve" || enabled === void 0) return null;
+  const how = str(json, "how");
+  const { action, by, waitSeconds } = json;
+  if (id === void 0 || when === void 0 || !isAction(action) || enabled === void 0) return null;
+  if (action === "decide" ? how === void 0 : json["how"] !== void 0) return null;
+  if (waitSeconds !== void 0 && !isWaitSeconds(waitSeconds)) return null;
   if (status === void 0 || !isRuleStatus(status) || complete === void 0) return null;
   if (by !== void 0 && !isScope(by)) return null;
   if (json["note"] !== void 0 && note === void 0) return null;
@@ -1265,6 +1303,8 @@ function parseRuleView(json) {
     id,
     when,
     action,
+    ...how === void 0 ? {} : { how },
+    ...waitSeconds === void 0 ? {} : { waitSeconds },
     enabled,
     ...note === void 0 ? {} : { note },
     ...createdAt === void 0 ? {} : { createdAt },
@@ -1335,6 +1375,9 @@ export {
   AGENT_STATE_LABEL,
   AGENT_STATE_TONE,
   AUTO_SCOPES,
+  AUTO_WAIT_DEFAULT_S,
+  AUTO_WAIT_MAX_S,
+  AUTO_WAIT_MIN_S,
   BAND_WORDS,
   CHART_TEXT,
   CHIP_GLYPH,
@@ -1367,6 +1410,7 @@ export {
   headLineNow,
   isFinished,
   isMonitorUrl,
+  isWaitSeconds,
   kpiCells,
   kpiLine,
   milestoneCount,
@@ -1381,6 +1425,7 @@ export {
   parseSnapshotAgent,
   parseTaskList,
   pctDoneText,
+  ruleWaitSeconds,
   sessionActivity,
   sessionMarks,
   sessionSummary,

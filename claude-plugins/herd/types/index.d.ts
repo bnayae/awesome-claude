@@ -22,6 +22,11 @@ export type HerdAutoDraft = {
     readonly scope: 'user' | 'project' | 'local';
     readonly id: string;
     readonly when: string;
+    readonly action: 'approve' | 'decide';
+    /** Empty: no how. */
+    readonly how: string;
+    /** Empty: the default wait. */
+    readonly wait: string;
     /** Empty: no note. */
     readonly note: string;
     readonly enabled: boolean;
@@ -29,6 +34,11 @@ export type HerdAutoDraft = {
   readonly scope: 'user' | 'project' | 'local';
   readonly id: string;
   readonly when: string;
+  readonly action: 'approve' | 'decide';
+  /** Sent only while `action` is `decide`. */
+  readonly how: string;
+  /** Seconds, as typed. Empty: the default wait. */
+  readonly wait: string;
   readonly note: string;
   readonly enabled: boolean;
 };
