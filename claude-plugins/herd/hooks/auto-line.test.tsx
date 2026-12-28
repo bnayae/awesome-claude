@@ -27,11 +27,11 @@ const snapshot = (...agents: ReturnType<typeof agent>[]) => JSON.stringify({
   state: { agents: Object.fromEntries(agents.map((a) => [a.id, a])), history: [], today: { day: '1970-01-01', shipped: 0, failed: 0, agentMs: 0 }, sources: {}, pids: {}, turnEnded: {}, kinds: {} },
 })
 
-/** The pane's state with this snapshot, and a service that proves who it is. */
+/** The pane's state with this snapshot, and a service that proves who it is. The pane runs in the session `Ask`. */
 function world(on: On, first: string) {
   const kept: Record<string, { value: unknown; version: number }> = { connection: { value: { status: 'ok' }, version: 1 }, snapshot: { value: first, version: 1 } }
   const requests: { path: string; body: unknown; token: string | undefined }[] = []
-  const service = { isUp: true, next: first }
+  const service = { isUp: true, next: first, sessionId: 'Ask' }
   on('state.get', (_, e) => ({ value: kept[e.key] ?? { value: undefined, version: 0 } }))
   on('state.set', (_, e) => {
     const version = (kept[e.key]?.version ?? 0) + 1
@@ -39,6 +39,7 @@ function world(on: On, first: string) {
     return { value: { isSet: true, version } }
   })
   mock.env(on, { HOME: '/home/test' })
+  on('session.id', () => ({ value: service.sessionId }))
   on('fs.read', () => ({ value: JSON.stringify(INFO) }))
   on('http.fetch', async (_, e) => {
     if (!service.isUp) throw new Error('ECONNREFUSED')
@@ -53,15 +54,33 @@ function world(on: On, first: string) {
   return { service, requests }
 }
 
+const LINE = new RegExp(AUTO_WAIT_WORDS.line)
+
 for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
   test(`${surface}: the line shows only under a row that automation may answer, with no seconds`, async ($, on) => {
     world(on, snapshot(waiting('Ask', 0.1), agent('Prompt', { question: 'Allow Bash?', waitingSince: Date.now() })))
     const ui = await $.ui.mount({ ...PANE, surface })
-    const lines = (await ui.findAll({ type: 'Text', text: new RegExp(AUTO_WAIT_WORDS.line) })).map((t) => t.text ?? '')
+    const lines = (await ui.findAll({ type: 'Text', text: LINE })).map((t) => t.text ?? '')
     expect(lines).toHaveLength(1)
     expect(lines[0]).not.toMatch(/\d/)
+    await ui.unmount()
+  })
+
+  test(`${surface}: two sessions wait: both have the line, and only the pane's own session has the button`, async ($, on) => {
+    world(on, snapshot(waiting('Other', 0.1), waiting('Ask', 0.1)))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.findAll({ type: 'Text', text: LINE })).toHaveLength(2)
     expect((await ui.findAll({ type: 'Button' })).flatMap((b) => (b.key?.startsWith('auto-hold:') === true ? [b.key] : []))).toEqual(['auto-hold:Ask'])
     expect((await ui.find({ key: 'auto-hold:Ask' }))?.text).toBe(AUTO_WAIT_WORDS.hold)
+    await ui.unmount()
+  })
+
+  test(`${surface}: a button drawn before the session changed sends nothing`, async ($, on) => {
+    const { service, requests } = world(on, snapshot(waiting('Ask', 0.1)))
+    const ui = await $.ui.mount({ ...PANE, surface })
+    service.sessionId = 'Next'
+    await ui.press({ key: 'auto-hold:Ask' })
+    expect(requests).toEqual([])
     await ui.unmount()
   })
 
@@ -74,7 +93,7 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     await ui.unmount()
     // Drawn again from the snapshot that the press stored.
     const after = await $.ui.mount({ ...PANE, surface })
-    expect(await after.findAll({ type: 'Text', text: new RegExp(AUTO_WAIT_WORDS.line) })).toHaveLength(0)
+    expect(await after.findAll({ type: 'Text', text: LINE })).toHaveLength(0)
     expect(await after.findAll({ key: 'auto-hold:Ask' })).toHaveLength(0)
     expect(await after.find({ key: 'auto-gone:Ask' })).toBeTruthy()
     await after.unmount()
@@ -95,8 +114,10 @@ test('terminal: the ring is one of four still steps, and empty once the time is 
   const steps = [[0.1, 4], [0.4, 3], [0.6, 2], [0.9, 1], [1.2, 0]] as const
   world(on, snapshot(...steps.map(([gone]) => waiting(`at-${String(gone)}`, gone))))
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const drawn = (await ui.findAll({ type: 'Text', text: new RegExp(AUTO_WAIT_WORDS.line) })).map((t) => (t.text ?? '').charAt(0)).sort()
-  expect(drawn).toEqual(steps.map(([, step]) => AUTO_RING_GLYPHS[step]).sort())
+  const texts = (await ui.findAll({ type: 'Text' })).map((t) => t.text ?? '')
+  // The strip draws each question with its line right under it.
+  const glyphOf = (gone: number) => texts[texts.findIndex((t) => t.endsWith(`Which color for at-${String(gone)}?`)) + 1]
+  expect(steps.map(([gone]) => glyphOf(gone))).toEqual(steps.map(([, step]) => `${AUTO_RING_GLYPHS[step]} ${AUTO_WAIT_WORDS.line}`))
   await ui.unmount()
 })
 

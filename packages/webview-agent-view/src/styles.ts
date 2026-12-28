@@ -57,6 +57,8 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .auto-hold:hover { text-decoration:underline; }
 .auto-hold:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
 .auto-hold[aria-disabled="true"] { color:inherit; text-decoration:none; cursor:default; }
+/* For screen readers only. */
+.said { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 @media (prefers-reduced-motion: reduce) { .auto-ring .arc { animation-timing-function:steps(4, end); } .auto-wait, .auto-wait.gone { transition:none; } }
 .rib { position:relative; border-left:3px solid var(--run); background:var(--rib); border-radius:4px; padding:4px 8px; margin-bottom:3px; transition:opacity .8s; }
 .rib:hover { background:var(--hover); }

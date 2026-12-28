@@ -1,7 +1,7 @@
 import { AGENT_STATE_GLYPH, cardChips, cardIsEmpty, type CardChip, needsYouLine, pctDoneText, ROW_WORDS, agentStateTitle, type ActivityLevels, type Agent, type AutoLine, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, GLYPH, headLineNow, isMonitorUrl, nextAutoLine, questionAutoWait, RING, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
-import { autoLineRow, HOLD_AGAIN_MS } from './auto-line.js';
+import { autoLineRow, autoLineStatus, HOLD_AGAIN_MS } from './auto-line.js';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
 import { chipLabel, readyCount, setupCard, setupVisible } from './setup-card.js';
@@ -229,6 +229,14 @@ export class AgentView extends LitElement {
     for (const id of this.holds.keys()) if (!next.has(id)) this.holds.delete(id);
   }
 
+  /** The waits that show. While the service is lost a wait stays in: it can come back, and must not be read again. */
+  private waitsToSay(view: ViewModel): readonly string[] {
+    return view.needsYou.flatMap((r) => {
+      const line = this.autoLines.get(r.agent.id);
+      return line === undefined || (line.over && this.connected) ? [] : [line.waitId];
+    });
+  }
+
   private isCounting(id: string): boolean {
     return this.autoLines.get(id)?.over === false;
   }
@@ -358,7 +366,12 @@ export class AgentView extends LitElement {
 
   protected override willUpdate(): void {
     const focused = document.activeElement;
-    this.holdFocus = focused instanceof HTMLElement && focused.dataset['act'] === 'auto-hold' ? focused.closest<HTMLElement>('.sq')?.dataset['id'] : undefined;
+    this.holdFocus = focused instanceof HTMLElement && focused.dataset['act'] === 'auto-hold' ? this.stripRowId(focused) : undefined;
+  }
+
+  private stripRowId(inRow: HTMLElement): string | undefined {
+    const row = inRow.closest('.sq');
+    return row instanceof HTMLElement ? row.dataset['id'] : undefined;
   }
 
   /** The window list's choice is set after its options exist (Lit binds the select before its options). */
@@ -392,7 +405,7 @@ export class AgentView extends LitElement {
         ${this.note()}
         ${view === undefined ? html`<div class="empty">Waiting for the Herd service…</div>` : html`${this.hiddenNote(view)}${this.list(view)}${this.archivedGroup(view)}`}
       </div>
-      ${this.toastBar()}
+      ${this.toastBar()} ${autoLineStatus(view === undefined ? [] : this.waitsToSay(view))}
       ${this.historyOpen ? this.history() : nothing} ${this.badgeCard()} ${view === undefined ? nothing : this.footer(view)}
     </div>`;
   }

@@ -1203,6 +1203,19 @@ describe('the countdown line', () => {
     expect(byId('askStatus').textContent).toBe('Answer it in the Claude chat.');
   });
 
+  test.each<[string, Partial<Agent>]>([
+    ['plan', { question: 'Approve the plan?', dialogQuestion: true, waitingSince: NOW }],
+    ['decided chat question', { question: 'Tabs or spaces?', turnQuestion: { text: 'Tabs or spaces?', endedAt: NOW, counted: true }, stoppedAt: NOW, waitingSince: NOW }],
+  ])('a %s has its card with the line, no choices, and says where to answer', (_name, over) => {
+    herd.receive(page({ session: agent({ ...over, autoWait }) }));
+    expect(byId('ask').hidden).toBe(false);
+    expect(byId('askQ').textContent).toBe(over.question);
+    expect(isShown()).toBe(true);
+    expect(byId('askOpts').children).toHaveLength(0);
+    expect(byId('askReply').hidden).toBe(true);
+    expect(byId('askStatus').textContent).toBe('Answer it in the Claude chat.');
+  });
+
   test('a page question keeps its choices next to the line', () => {
     herd.receive(page({ session: agent({ question: 'Which DB?', ask: choiceAsk, autoWait }), ask: choiceAsk }));
     expect(isShown()).toBe(true);
@@ -1296,6 +1309,32 @@ describe('the countdown line', () => {
     expect(isShown()).toBe(false);
   });
 
+  test('the same wait back after a lost service goes on from its place, and is not read again', () => {
+    const long = dialog({ autoWait: { ...autoWait, endsAt: NOW + 600_000 } });
+    herd.receive(page({ session: dialog(), nowMs: NOW }));
+    vi.advanceTimersByTime(45_000);
+    herd.receive(page({ session: long, nowMs: NOW + 45_000 }));
+    const was = arc();
+    const seen: MutationRecord[] = [];
+    const watch = new MutationObserver((records) => { seen.push(...records); });
+    watch.observe(byId('askAutoText'), { subtree: true, childList: true, characterData: true });
+    button().focus();
+    button().click();
+    herd.offline();
+    expect(isShown()).toBe(false);
+    vi.advanceTimersByTime(10_000);
+    herd.receive(page({ session: long, nowMs: NOW + 55_000 }));
+    seen.push(...watch.takeRecords());
+    watch.disconnect();
+    expect(isShown()).toBe(true);
+    expect(byId('ask').classList.contains('counting')).toBe(true);
+    expect(button().hasAttribute('aria-disabled')).toBe(false);
+    expect(seen).toEqual([]);
+    // The running animation is still right: half was left at 45 s, and it ends at the new end.
+    expect(arc()).toBe(was);
+    expect(left()).toBeCloseTo(0.5);
+  });
+
   test("I'll answer sends the hold once, and works again when the message could not go out", async () => {
     herd.receive(page({ session: dialog() }));
     sendOk = false;
@@ -1325,7 +1364,9 @@ describe('the countdown line', () => {
   test('reduced motion: four still steps and no fade; the drawing is hidden from screen readers', () => {
     expect(css()).toMatch(/@media \(prefers-reduced-motion: reduce\) \{ \.auto-ring \.arc \{ animation-timing-function: steps\(4, end\); \} \.auto-wait, \.auto-wait\.gone \{ transition: none; \} \}/);
     expect(line().querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
-    expect(line().getAttribute('aria-live')).toBe('polite');
+    expect(byId('askAutoText').getAttribute('aria-live')).toBe('polite');
+    // The card is a live region: only the words are read, not the button.
+    expect(button().closest('[aria-live]')?.getAttribute('aria-live')).toBe('off');
   });
 
   test('a db without hold, as on claude.ai, shows no line', async () => {

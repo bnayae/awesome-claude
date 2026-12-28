@@ -3,9 +3,9 @@
 // as drawings from the model, the summary, and for a session with tasks the sub line and the state bar.
 // An open row shows the sidebar's card under it: chips, the full chart, the KPI grid, the task list
 // (pane-app-tasks.tsx), the Monitor button, the task page link and the subagent rows. Every colour, glyph and word comes from the model
-// (lib/herd-view.js). Over the rows, the needs-you strip (`appStrip`). The pane never answers for another session:
-// the name only opens and closes the row, Monitor only opens the session's page in the browser, and `I'll answer` only
-// stops automation, so the question stays with the user. pane.tsx picks this row; nothing here runs at load.
+// (lib/herd-view.js). Over the rows, the needs-you strip (`appStrip`). The pane never acts on another session: the
+// name only opens and closes the row, and Monitor only opens the session's page in the browser. pane.tsx picks this
+// row; nothing here runs at load.
 import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { HerdModUi } from '../types'
@@ -37,7 +37,9 @@ export interface AppPane {
   readonly open: (url: string) => Promise<void>
   /** The countdown lines of the waiting rows, by agent id (`autoLines`). */
   readonly lines: ReadonlyMap<string, AutoLine>
-  /** `I'll answer`: ends the wait of this row. */
+  /** The session this pane runs in: only its row has `I'll answer`. Null when no wait runs. */
+  readonly ownSession: string | null
+  /** `I'll answer`: ends the wait of the pane's own session. */
   readonly hold: (r: ModRibbon, line: AutoLine) => Promise<void>
 }
 
@@ -184,7 +186,7 @@ function appCard(p: AppPane, r: ModRibbon, session: Agent | undefined, levels: A
   )
 }
 
-/** The countdown line under a waiting row: the ring in still steps, the words and `I'll answer`. An empty row once the wait is over. */
+/** The countdown line under a waiting row: the ring in still steps, the words, and on the own session's row `I'll answer`. An empty row once the wait is over. */
 function autoLine(p: AppPane, r: ModRibbon): RenderElement | null {
   const { Box, Text, Button, Svg } = p.table
   const line = p.lines.get(r.agent.id)
@@ -196,9 +198,11 @@ function autoLine(p: AppPane, r: ModRibbon): RenderElement | null {
       <Svg source={ring.source} alt={ring.alt} width={ring.width} height={ring.height} />
       <Text dimColor size="caption">{AUTO_WAIT_WORDS.line}</Text>
       <Box flexGrow={1} />
-      <Button key={`auto-hold:${r.agent.id}`} plain onPress={() => p.hold(r, line)}>
-        <Text size="caption">{AUTO_WAIT_WORDS.hold}</Text>
-      </Button>
+      {r.agent.sessionId === p.ownSession && (
+        <Button key={`auto-hold:${r.agent.id}`} plain onPress={() => p.hold(r, line)}>
+          <Text size="caption">{AUTO_WAIT_WORDS.hold}</Text>
+        </Button>
+      )}
     </Box>
   )
 }
@@ -207,7 +211,7 @@ function autoLine(p: AppPane, r: ModRibbon): RenderElement | null {
  * The needs-you strip, as the sidebar's (`stripRow`): per waiting session its state icon, `ROW_WORDS.needsYou`, the
  * line `name · repo: question`, and the Monitor button when its session has a local page (a subagent's
  * row opens its session's page). The sidebar's Allow, Deny
- * and Open chat are left out: the pane never answers for another session. The line wraps to `SUMMARY_LINES` lines: the
+ * and Open chat are left out: the pane never acts on another session. The line wraps to `SUMMARY_LINES` lines: the
  * pane has no tooltip for the rest of a long question. The page's address holds its token: it is only opened, never drawn.
  */
 export function appStrip(p: AppPane, rows: readonly ModRibbon[]): RenderElement {

@@ -1018,11 +1018,12 @@ function nextAutoLine(before, question, wait, nowMs) {
   const same = before?.question === question ? before : void 0;
   if (wait === void 0) return same === void 0 || same.over ? same : { ...same, over: true };
   const { id: waitId, openedAt, endsAt } = wait;
-  if (same?.waitId !== waitId || same.over) return { question, waitId, startsAt: openedAt, endsAt, over: false };
-  if (same.endsAt === endsAt) return same;
-  const left = autoLineLeft(same, nowMs);
+  if (same?.waitId !== waitId) return { question, waitId, startsAt: openedAt, endsAt, over: false };
+  const line = same.over ? { ...same, over: false } : same;
+  if (line.endsAt === endsAt) return line;
+  const left = autoLineLeft(line, nowMs);
   const startsAt = left > 0 && endsAt > nowMs ? endsAt - (endsAt - nowMs) / left : openedAt;
-  return { ...same, startsAt, endsAt };
+  return { ...line, startsAt, endsAt };
 }
 var BOX = 14;
 var RADIUS = 6;

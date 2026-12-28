@@ -169,16 +169,29 @@ describe('the countdown line in the strip', () => {
     expect(left()).toBeLessThanOrEqual(0);
   });
 
-  test('a screen reader hears the text once: the seconds do not change it', async () => {
-    await show(at(NOW, dialog()));
-    const status = el('.strip .auto-wait [role=status]');
-    const seen: MutationRecord[] = [];
-    const watch = new MutationObserver((records) => { seen.push(...records); });
-    watch.observe(status, { subtree: true, childList: true, characterData: true });
-    await show(at(NOW + 1_000, dialog()), at(NOW + 2_000, dialog()));
-    seen.push(...watch.takeRecords());
+  test('a screen reader hears each wait once, in a region that was there before', async () => {
+    await show(at(NOW, agent('r')));
+    const said = el('[role=status].said');
+    expect(said.textContent.trim()).toBe('');
+    const added: string[] = [];
+    const watch = new MutationObserver((records) => { for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLElement && n.textContent.trim() !== '') added.push(n.textContent); });
+    watch.observe(said, { subtree: true, childList: true, characterData: true });
+    const flush = async (...messages: unknown[]): Promise<void> => { for (const m of messages) await show(m); };
+    await flush(at(NOW, dialog()), at(NOW + 1_000, dialog()), { ...at(NOW + 2_000, dialog()), connected: false }, at(NOW + 3_000, dialog()));
+    await Promise.resolve();
+    expect(el('[role=status].said')).toBe(said);
+    expect(added).toEqual([AUTO_WAIT_WORDS.line]);
+    // Another session asks too: only the new one is read.
+    const other = agent('b', { question: 'Which font?', dialogQuestion: true, waitingSince: NOW, autoWait: { ...autoWait, id: 'w2' } });
+    await flush(at(NOW + 4_000, dialog(), other));
+    await Promise.resolve();
+    expect(added).toEqual([AUTO_WAIT_WORDS.line, AUTO_WAIT_WORDS.line]);
+    expect(said.getAttribute('aria-atomic')).toBe('false');
+    // A wait that is over is not in the region.
+    await flush(at(NOW + 5_000, withoutWait));
+    expect(said.textContent.trim()).toBe('');
     watch.disconnect();
-    expect(seen).toEqual([]);
+    expect(q('.strip [role=status]')).toBeNull();
     expect(q('.strip .auto-ring')?.getAttribute('aria-hidden')).toBe('true');
   });
 
@@ -201,6 +214,17 @@ describe('the countdown line in the strip', () => {
     await show(at(NOW + 2_000, dialog()));
     expect(q('.strip .auto-wait.gone')).toBeNull();
     expect(q('.strip .auto-wait')).not.toBeNull();
+  });
+
+  test('back after a lost connection, a ring whose end had moved goes on from its place', async () => {
+    const long = dialog({ autoWait: { ...autoWait, endsAt: NOW + 600_000 } });
+    await show(at(NOW + 45_000, dialog()));
+    await show(at(NOW + 45_000, long));
+    const was = ringOf();
+    await show({ ...at(NOW + 45_000, long), connected: false });
+    await show(at(NOW + 45_000, long));
+    expect(ringOf()).toEqual(was);
+    expect(left()).toBeCloseTo(0.5);
   });
 
   test("I'll answer sends the hold once; the button works again when nothing came of it", async () => {

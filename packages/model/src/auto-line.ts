@@ -76,11 +76,13 @@ export function nextAutoLine(before: AutoLine | undefined, question: string | un
   const same = before?.question === question ? before : undefined;
   if (wait === undefined) return same === undefined || same.over ? same : { ...same, over: true };
   const { id: waitId, openedAt, endsAt } = wait;
-  if (same?.waitId !== waitId || same.over) return { question, waitId, startsAt: openedAt, endsAt, over: false };
-  if (same.endsAt === endsAt) return same;
-  const left = autoLineLeft(same, nowMs);
+  if (same?.waitId !== waitId) return { question, waitId, startsAt: openedAt, endsAt, over: false };
+  // The same wait is back after a lost connection.
+  const line = same.over ? { ...same, over: false } : same;
+  if (line.endsAt === endsAt) return line;
+  const left = autoLineLeft(line, nowMs);
   const startsAt = left > 0 && endsAt > nowMs ? endsAt - (endsAt - nowMs) / left : openedAt;
-  return { ...same, startsAt, endsAt };
+  return { ...line, startsAt, endsAt };
 }
 
 /** `40 s left`. Nothing once the time is over: the agent may still need a moment. */

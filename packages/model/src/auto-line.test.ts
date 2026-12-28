@@ -82,8 +82,23 @@ test('a wait that ends leaves its line, over, until the card changes', () => {
   expect(nextAutoLine(over, 'Another', undefined, T + 3)).toBeUndefined();
   expect(nextAutoLine(over, undefined, undefined, T + 3)).toBeUndefined();
   expect(nextAutoLine(undefined, 'Q', undefined, T)).toBeUndefined();
-  // Back after a lost connection.
-  expect(nextAutoLine(over, 'Q', wait, T + 4)).toMatchObject({ over: false });
+});
+
+test('the same wait back after a lost connection goes on from its place, also when its end moved before or meanwhile', () => {
+  const first = nextAutoLine(undefined, 'Q', wait, T);
+  const long = { ...wait, endsAt: T + 600_000 };
+  const moved = nextAutoLine(first, 'Q', long, T + 45_000);
+  const lost = nextAutoLine(moved, 'Q', undefined, T + 50_000);
+  const back = nextAutoLine(lost, 'Q', long, T + 60_000);
+  if (moved === undefined || back === undefined) throw new Error('no line');
+  expect(back).toEqual(moved);
+  expect(autoLineLeft(back, T + 60_000)).toBeCloseTo(0.5 * (540 / 555));
+  // The end moved while the connection was gone: from the place that was drawn.
+  const lostFirst = nextAutoLine(first, 'Q', undefined, T + 40_000);
+  const backMoved = nextAutoLine(lostFirst, 'Q', long, T + 45_000);
+  if (backMoved === undefined) throw new Error('no line');
+  expect(backMoved.over).toBe(false);
+  expect(autoLineLeft(backMoved, T + 45_000)).toBeCloseTo(0.5);
 });
 
 test('the tooltip counts whole seconds, and says nothing once the time is over', () => {

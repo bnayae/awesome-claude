@@ -226,10 +226,11 @@ td.activity .act { margin-left: 0; }
       <div class="ask-opts"><button class="btn secondary" id="askSend" type="button">Send reply</button></div>
     </div>
     <div class="ask-status" id="askStatus"></div>
-    <div class="auto-wait" id="askAuto" hidden aria-live="polite">
+    <!-- The card is a live region. Of this line only the words are read, not the button. -->
+    <div class="auto-wait" id="askAuto" hidden aria-live="off">
       <span class="auto-say" id="askAutoSay">
         <svg class="auto-ring" id="askAutoRing" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6"/><circle class="arc" cx="7" cy="7" r="6" pathLength="100"/></svg>
-        <span class="auto-text" id="askAutoText"></span>
+        <span class="auto-text" id="askAutoText" aria-live="polite"></span>
       </span>
       <button class="auto-hold" id="askHold" type="button">I'll answer</button>
     </div>
@@ -680,6 +681,8 @@ function setLive(on, text) {
   const CLOCK_JUMP_MS = 2000;
   const HOLD_AGAIN_MS = 5000;
   let wait = null;
+  // The wait that showed last: after a lost connection the same one can come back.
+  let lastWait = null;
   // The service clock minus this page's steady one: the page's own time of day can be wrong.
   let clockAt = 0;
   const serviceNow = () => clockAt + performance.now();
@@ -693,10 +696,18 @@ function setLive(on, text) {
   }
   function endWait() {
     if (!wait) return;
+    lastWait = wait;
     wait = null;
     ask.classList.remove("counting");
     if (document.activeElement === holdButton) document.getElementById("askQ").focus();
     autoLine.classList.add("gone");
+  }
+  function showWait() {
+    ask.classList.add("counting");
+    autoLine.hidden = false;
+    autoLine.classList.remove("gone");
+    holdButton.disabled = false;
+    holdButton.removeAttribute("aria-disabled");
   }
   waitRef.onSnapshot(snap => {
     const w = snap.exists ? snap.data() : null;
@@ -705,6 +716,11 @@ function setLive(on, text) {
     const at = now - performance.now();
     const jumped = Math.abs(at - clockAt) > CLOCK_JUMP_MS;
     clockAt = at;
+    if (!wait && lastWait && lastWait.id === w.id) {
+      // Its ring still runs and its text was read.
+      wait = lastWait;
+      showWait();
+    }
     if (wait && wait.id === w.id) {
       if (wait.endsAt === w.endsAt && !jumped) return;
       if (wait.endsAt !== w.endsAt) {
@@ -718,13 +734,9 @@ function setLive(on, text) {
     }
     wait = { id: w.id, startsAt: w.openedAt, endsAt: w.endsAt };
     drawRing();
-    ask.classList.add("counting");
-    autoLine.hidden = false;
-    autoLine.classList.remove("gone");
+    showWait();
     // Set once for each wait: this is what a screen reader says.
     document.getElementById("askAutoText").textContent = "Automation may answer";
-    holdButton.disabled = false;
-    holdButton.removeAttribute("aria-disabled");
   }, () => {});
   holdButton.addEventListener("click", async () => {
     // Not `disabled`: that would drop the keyboard focus.

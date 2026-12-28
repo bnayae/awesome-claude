@@ -3,6 +3,7 @@ import { AUTO_WAIT_WORDS, waitTooltip, type AutoLine } from '@herd/model';
 import { html, nothing, type TemplateResult } from 'lit';
 import { guard } from 'lit/directives/guard.js';
 import { keyed } from 'lit/directives/keyed.js';
+import { repeat } from 'lit/directives/repeat.js';
 import { cssom } from './card.js';
 
 /** How long the button waits for the wait to end before it works again: no answer to the press comes back to the view. */
@@ -30,7 +31,15 @@ export function autoLineRow(view: AutoLineView): TemplateResult {
   const { line, nowMs, pressed, onHold } = view;
   // Not `disabled` after a press: that would drop the keyboard focus.
   return html`<div class="auto-wait ${line.over ? 'gone' : ''}">
-    <span class="auto-say" title=${(line.over ? undefined : waitTooltip(line.endsAt, nowMs)) ?? nothing}>${ring(view)}<span class="auto-text" role="status">${AUTO_WAIT_WORDS.line}</span></span>
+    <span class="auto-say" title=${(line.over ? undefined : waitTooltip(line.endsAt, nowMs)) ?? nothing}>${ring(view)}<span class="auto-text">${AUTO_WAIT_WORDS.line}</span></span>
     <button class="auto-hold" type="button" data-act="auto-hold" aria-disabled=${pressed ? 'true' : nothing} @click=${onHold}>${AUTO_WAIT_WORDS.hold}</button>
   </div>`;
+}
+
+/**
+ * What a screen reader hears: the words once for each wait. A reader announces only what is added to a region that is
+ * already there, so the view draws this one always, also with no waits. The visible words are in rows that come and go.
+ */
+export function autoLineStatus(waitIds: readonly string[]): TemplateResult {
+  return html`<div class="said" role="status" aria-atomic="false">${repeat(waitIds, (id) => id, () => html`<div>${AUTO_WAIT_WORDS.line}</div>`)}</div>`;
 }

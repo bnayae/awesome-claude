@@ -242,7 +242,11 @@ export function registerPane(on: On, options: PluginOptions): void {
     const agents = snapshotAgents(snapshot, parseAgent)
 
     const lines = autoLines(view.needsYou, now)
+    // Read only when a row can have the button.
+    const ownSession = [...lines.values()].some((l) => !l.over) ? await $.session.id() : null
     const hold = async (r: ModRibbon, line: AutoLine) => {
+      // The session can change while the drawn button waits for a press.
+      if (r.agent.sessionId !== await $.session.id()) return
       const text = await holdWait($, r.agent.sessionId, line.waitId)
       if (text !== null) await update($, snapshotAtom, () => text)
     }
@@ -256,7 +260,7 @@ export function registerPane(on: On, options: PluginOptions): void {
       setUi: async (change) => { await update($, uiAtom, (u) => change(cur(u))) },
       // The pane opens only monitor pages, whose address holds the token: a failed open never repeats it.
       open: (url) => openInBrowser($, url, true),
-      lines, hold,
+      lines, ownSession, hold,
     }
 
     const details = (r: ModRibbon) => {
@@ -349,7 +353,7 @@ export function registerPane(on: On, options: PluginOptions): void {
       )
     }
 
-    /** The countdown line under a waiting row: a still ring that steps with the pane's own redraws, and no seconds. */
+    /** The countdown line under a waiting row: a still ring that steps with the pane's own redraws, and no seconds. Only the own session's row has the button. */
     const autoLine = (r: ModRibbon) => {
       const line = lines.get(r.agent.id)
       if (line === undefined) return null
@@ -357,9 +361,11 @@ export function registerPane(on: On, options: PluginOptions): void {
       return (
         <Box key={`auto:${r.agent.id}`} flexDirection="row" gap={2} marginLeft={2}>
           <Text dimColor>{`${AUTO_RING_GLYPHS[autoLineStep(line, now)] ?? ''} ${AUTO_WAIT_WORDS.line}`}</Text>
-          <Button key={`auto-hold:${r.agent.id}`} plain onPress={() => hold(r, line)}>
-            <Text>{AUTO_WAIT_WORDS.hold}</Text>
-          </Button>
+          {r.agent.sessionId === ownSession && (
+            <Button key={`auto-hold:${r.agent.id}`} plain onPress={() => hold(r, line)}>
+              <Text>{AUTO_WAIT_WORDS.hold}</Text>
+            </Button>
+          )}
         </Box>
       )
     }
