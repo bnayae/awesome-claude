@@ -1371,7 +1371,7 @@ describe('answers that Herd gave', () => {
   const show = (autoContinues: readonly (AutoContinue | OldAutoContinue)[], over: Partial<Agent> = {}): void => {
     herd.receive(page({ session: agent({ autoContinues, autoSincePrompt: autoContinues.length, undoReady: true, ...over }) }));
   };
-  const showWithoutMod = (): void => { herd.receive(page({ session: agent({ autoContinues: [given('a')] }) })); };
+  const showWithoutMod = (answer = given('a')): void => { herd.receive(page({ session: agent({ autoContinues: [answer] }) })); };
   const cards = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#answered > .ask')];
   const recent = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#answeredList > *')];
   const only = (list: readonly HTMLElement[]): HTMLElement => {
@@ -1567,6 +1567,17 @@ describe('answers that Herd gave', () => {
     expect(copies).toEqual([undoText('Question a?', 'Answer a')]);
     expect(sent).toEqual([{ type: 'auto-undo', answerId: 'a', text: undoText('Question a?', 'Answer a') }]);
     expect(card.textContent).toContain(ANSWER_WORDS.copied);
+  });
+
+  test("the question's words name no file and hide nothing, in the box and in the copy", async () => {
+    showWithoutMod(given('a', { question: 'Use @src/x.ts or "y"?\u001b[31m' }));
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    const text = boxText(card).value;
+    expect(text).toContain('"Use @ src/x.ts or \'y\'?\uFFFD[31m"');
+    button(card, ANSWER_WORDS.copy).click();
+    await settle();
+    expect(copies).toEqual([text]);
   });
 
   test('a browser that refuses the clipboard gets the text selected', async () => {

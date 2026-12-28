@@ -194,6 +194,19 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     await ui.unmount()
   })
 
+  test(`${surface}: the question's words name no file and hide nothing, in the field and in the copy`, async ($, on) => {
+    const { copies } = world(on, snapshot(agent('Own', [given('a', { question: 'Use @src/x.ts or "y"?\u001b[31m' })], { undoReady: undefined })))
+    let ui = await mount($)
+    await ui.press({ key: 'answer-undo:Own a' })
+    await ui.unmount()
+    ui = await mount($)
+    const text = String((await ui.find({ key: 'answer-text' }))?.props.value)
+    expect(text).toContain('"Use @ src/x.ts or \'y\'?\uFFFD[31m"')
+    await ui.press({ key: 'answer-send' })
+    expect(copies.map((copy) => copy.text)).toEqual([text])
+    await ui.unmount()
+  })
+
   test(`${surface}: with no mod in the session the message is copied, and the service is told`, async ($, on) => {
     const { requests, copies } = world(on, snapshot(agent('Own', [given('a')], { undoReady: undefined })))
     let ui = await mount($)

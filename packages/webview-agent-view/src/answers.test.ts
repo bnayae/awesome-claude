@@ -193,6 +193,15 @@ describe('the answered cards of the sidebar', () => {
     expect(said(one(CARD))).toContain(ANSWER_WORDS.copied);
   });
 
+  test("the question's words name no file and hide nothing, in the box and in the copy", async () => {
+    await show([noMod('s', [given('a', { question: 'Use @src/x.ts or "y"?\u001b[31m' })])]);
+    await press(one(CARD), ANSWER_WORDS.undo);
+    const text = textOf(one(CARD)).value;
+    expect(text).toContain('"Use @ src/x.ts or \'y\'?\uFFFD[31m"');
+    await press(one(CARD), ANSWER_WORDS.copy);
+    expect(sent.filter((m) => m.type === 'copy')).toEqual([{ type: 'copy', text }]);
+  });
+
   test('without the service nothing can be sent or closed', async () => {
     await show([session('s', [given('a')])]);
     await press(one(CARD), ANSWER_WORDS.undo);

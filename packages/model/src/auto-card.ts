@@ -1,5 +1,6 @@
 /** The card and the list of the automatic answers of a session, shared by the page, the sidebar and the Herd pane. Pure functions. */
 import type { Agent, AutoContinue, OldAutoContinue } from './agent.js';
+import { drawableText } from './auto-rules-api.js';
 import { isRecord, num, str } from './guards.js';
 import { isTaskNotification } from './hook-event.js';
 import { PROMPT_MAX } from './prompt-excerpt.js';
@@ -37,9 +38,18 @@ interface Answers {
   readonly autoContinues?: readonly (Given | Old)[];
 }
 
+/**
+ * Words of Claude inside a message that counts as the owner's. They cannot end their quote, hide a character, or name a
+ * file: Claude Code reads the file of an `@path` in a prompt.
+ */
+function quote(text: string): string {
+  const safe = text.trim().split(/\r?\n/).map(drawableText).join('\n').replace(/["\u201C-\u201F]/g, "'").replace(/@(?=\S)/g, '@ ');
+  // The cut must not leave half a surrogate pair.
+  return `"${safe.length > QUOTE_MAX ? `${safe.slice(0, QUOTE_MAX).replace(/[\uD800-\uDBFF]$/, '')}…` : safe}"`;
+}
+
 /** The message that an undo sends to Claude. The owner may change it first. */
 export function undoText(question: string, answer: string): string {
-  const quote = (text: string): string => `"${text.length > QUOTE_MAX ? `${text.slice(0, QUOTE_MAX)}…` : text}"`;
   return `Stop. I do not agree with this answer: ${quote(answer)} (question: ${quote(question)}).\nUndo the work that used it. Tell me if something cannot be undone.\nThen ask me the question again.`;
 }
 

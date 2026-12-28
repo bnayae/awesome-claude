@@ -746,6 +746,226 @@ function isMonitorUrl(url) {
   return parsed.protocol === "https:" && parsed.hostname === "claude.ai" && parsed.username === "" && parsed.password === "" && parsed.port === "" && PATH.test(parsed.pathname);
 }
 
+// ../../packages/model/src/auto-rules-api.ts
+var CHANGE_CODES = {
+  "duplicate-id": true,
+  "not-found": true,
+  "bad-id": true,
+  "bad-when": true,
+  "bad-how": true,
+  "bad-wait": true,
+  "bad-note": true,
+  "incomplete-rule": true,
+  "unreadable-twin": true,
+  stale: true,
+  untrusted: true,
+  "bad-file": true,
+  activates: true,
+  "trust-not-saved": true,
+  "write-failed": true,
+  "partial-write": true,
+  "unsafe-path": true
+};
+var RULE_STATUSES = { on: true, off: true, untrusted: true, overridden: true, "turned-off": true };
+function isChangeCode(value) {
+  return Object.hasOwn(CHANGE_CODES, value);
+}
+function isRuleStatus(value) {
+  return Object.hasOwn(RULE_STATUSES, value);
+}
+function isScope(value) {
+  return AUTO_SCOPES.some((scope) => scope === value);
+}
+function listOf(value, parse) {
+  if (!Array.isArray(value)) return null;
+  const items = value;
+  const parsed = [];
+  for (const item of items) {
+    const next = parse(item);
+    if (next === null) return null;
+    parsed.push(next);
+  }
+  return parsed;
+}
+var text = (value) => typeof value === "string" ? value : null;
+function parseRef(json) {
+  if (!isRecord(json)) return null;
+  const { scope } = json;
+  const id = str(json, "id");
+  return isScope(scope) && id !== void 0 ? { scope, id } : null;
+}
+var RULE_KEYS = ["id", "when", "action", "how", "waitSeconds", "enabled", "note"];
+var CHANGE_KEYS = {
+  add: ["kind", "scope", "rule"],
+  edit: ["kind", "scope", "id", "set"],
+  delete: ["kind", "scope", "id"],
+  move: ["kind", "scope", "id", "to", "set"]
+};
+function isKind(value) {
+  return typeof value === "string" && Object.hasOwn(CHANGE_KEYS, value);
+}
+function hasOnly(json, keys) {
+  return Object.keys(json).every((key) => keys.includes(key));
+}
+function isAction(value) {
+  return value === "approve" || value === "decide";
+}
+function parsePatch(json) {
+  if (!isRecord(json) || !hasOnly(json, RULE_KEYS)) return null;
+  const { id, when, action, how, waitSeconds, enabled, note } = json;
+  if (id !== void 0 && typeof id !== "string") return null;
+  if (when !== void 0 && typeof when !== "string") return null;
+  if (enabled !== void 0 && typeof enabled !== "boolean") return null;
+  if (note !== void 0 && note !== null && typeof note !== "string") return null;
+  if (action !== void 0 && !isAction(action)) return null;
+  if (how !== void 0 && how !== null && typeof how !== "string") return null;
+  if (waitSeconds !== void 0 && waitSeconds !== null && typeof waitSeconds !== "number") return null;
+  return {
+    ...id === void 0 ? {} : { id },
+    ...when === void 0 ? {} : { when },
+    ...action === void 0 ? {} : { action },
+    ...how === void 0 ? {} : { how },
+    ...waitSeconds === void 0 ? {} : { waitSeconds },
+    ...enabled === void 0 ? {} : { enabled },
+    ...note === void 0 ? {} : { note }
+  };
+}
+function parseNewRule(json) {
+  if (!isRecord(json) || !hasOnly(json, RULE_KEYS)) return null;
+  const { action } = json;
+  const how = str(json, "how");
+  const waitSeconds = num(json, "waitSeconds");
+  if (action !== void 0 && !isAction(action)) return null;
+  if (json["how"] !== void 0 && how === void 0) return null;
+  if (json["waitSeconds"] !== void 0 && waitSeconds === void 0) return null;
+  const id = str(json, "id");
+  const when = str(json, "when");
+  const enabled = bool(json, "enabled");
+  const note = str(json, "note");
+  if (id === void 0 || when === void 0 || enabled === void 0) return null;
+  if (json["note"] !== void 0 && note === void 0) return null;
+  return {
+    id,
+    when,
+    enabled,
+    ...note === void 0 ? {} : { note },
+    ...action === void 0 ? {} : { action },
+    ...how === void 0 ? {} : { how },
+    ...waitSeconds === void 0 ? {} : { waitSeconds }
+  };
+}
+function parseAutoRuleChange(json) {
+  if (!isRecord(json)) return null;
+  const { kind, scope } = json;
+  if (!isKind(kind) || !isScope(scope) || !hasOnly(json, CHANGE_KEYS[kind])) return null;
+  if (kind === "add") {
+    const rule = parseNewRule(json["rule"]);
+    return rule === null ? null : { kind, scope, rule };
+  }
+  const id = str(json, "id");
+  if (id === void 0) return null;
+  if (kind === "delete") return { kind, scope, id };
+  if (kind === "edit") {
+    const set2 = parsePatch(json["set"]);
+    return set2 === null ? null : { kind, scope, id, set: set2 };
+  }
+  const { to } = json;
+  if (!isScope(to) || to === scope) return null;
+  if (json["set"] === void 0) return { kind, scope, id, to };
+  const set = parsePatch(json["set"]);
+  return set === null ? null : { kind, scope, id, to, set };
+}
+function parseRuleView(json) {
+  if (!isRecord(json)) return null;
+  const id = str(json, "id");
+  const when = str(json, "when");
+  const enabled = bool(json, "enabled");
+  const status = str(json, "status");
+  const complete = bool(json, "complete");
+  const note = str(json, "note");
+  const createdAt = str(json, "createdAt");
+  const updatedAt = str(json, "updatedAt");
+  const how = str(json, "how");
+  const { action, by, waitSeconds } = json;
+  if (id === void 0 || when === void 0 || !isAction(action) || enabled === void 0) return null;
+  if (action === "decide" ? how === void 0 : json["how"] !== void 0) return null;
+  if (waitSeconds !== void 0 && !isWaitSeconds(waitSeconds)) return null;
+  if (status === void 0 || !isRuleStatus(status) || complete === void 0) return null;
+  if (by !== void 0 && !isScope(by)) return null;
+  if (json["note"] !== void 0 && note === void 0) return null;
+  if (json["createdAt"] !== void 0 && createdAt === void 0) return null;
+  if (json["updatedAt"] !== void 0 && updatedAt === void 0) return null;
+  return {
+    id,
+    when,
+    action,
+    ...how === void 0 ? {} : { how },
+    ...waitSeconds === void 0 ? {} : { waitSeconds },
+    enabled,
+    ...note === void 0 ? {} : { note },
+    ...createdAt === void 0 ? {} : { createdAt },
+    ...updatedAt === void 0 ? {} : { updatedAt },
+    status,
+    ...by === void 0 ? {} : { by },
+    complete
+  };
+}
+function parseFileView(json) {
+  if (!isRecord(json)) return null;
+  const { scope, state, hash: hash2 } = json;
+  const path = str(json, "path");
+  const trusted = bool(json, "trusted");
+  const gitIgnored = bool(json, "gitIgnored");
+  const rules = listOf(json["rules"], parseRuleView);
+  const unreadable = num(json, "unreadable");
+  if (!isScope(scope) || path === void 0 || state !== "missing" && state !== "ok" && state !== "bad") return null;
+  if (hash2 !== null && typeof hash2 !== "string" || trusted === void 0 || rules === null || unreadable === void 0) return null;
+  if (json["gitIgnored"] !== void 0 && gitIgnored === void 0) return null;
+  return { scope, path, state, hash: hash2, trusted, ...gitIgnored === void 0 ? {} : { gitIgnored }, rules, unreadable };
+}
+function parseLogView(json) {
+  if (!isRecord(json)) return null;
+  const at2 = num(json, "at");
+  const ruleId = str(json, "ruleId");
+  const { scope } = json;
+  const root = str(json, "root");
+  return at2 === void 0 || ruleId === void 0 || !isScope(scope) || root === void 0 ? null : { at: at2, ruleId, scope, root };
+}
+function parseAutoRulesView(json) {
+  if (!isRecord(json)) return null;
+  const root = str(json, "root");
+  const engineOn = bool(json, "engineOn");
+  const files = listOf(json["files"], parseFileView);
+  const recent = listOf(json["recent"], parseLogView);
+  return root === void 0 || engineOn === void 0 || files === null || recent === null ? null : { root, engineOn, files, recent };
+}
+function parseAutoChangeAnswer(json) {
+  if (!isRecord(json)) return null;
+  const ok = bool(json, "ok");
+  const view = parseAutoRulesView(json["view"]);
+  if (ok === void 0 || view === null) return null;
+  if (ok) return { ok, view };
+  const code = str(json, "code");
+  const message = str(json, "message");
+  if (code === void 0 || !isChangeCode(code) || message === void 0) return null;
+  const change = num(json, "change");
+  const activates = json["activates"] === void 0 ? void 0 : listOf(json["activates"], parseRef);
+  const paths = json["paths"] === void 0 ? void 0 : listOf(json["paths"], text);
+  if (json["change"] !== void 0 && change === void 0 || activates === null || paths === null) return null;
+  return {
+    ok,
+    code,
+    message,
+    view,
+    ...change === void 0 ? {} : { change },
+    ...activates === void 0 ? {} : { activates },
+    ...paths === void 0 ? {} : { paths }
+  };
+}
+function drawableText(text2) {
+  return text2.replace(new RegExp(HIDDEN_CHAR.source, "gu"), "\uFFFD");
+}
+
 // ../../packages/model/src/auto-card.ts
 var UNDO_TEXT_MAX = PROMPT_MAX;
 var ANSWER_CARDS_MAX = 3;
@@ -768,8 +988,11 @@ var ANSWER_WORDS = {
   undone: "Undone",
   recent: "Recent answers"
 };
+function quote(text2) {
+  const safe = text2.trim().split(/\r?\n/).map(drawableText).join("\n").replace(/["\u201C-\u201F]/g, "'").replace(/@(?=\S)/g, "@ ");
+  return `"${safe.length > QUOTE_MAX ? `${safe.slice(0, QUOTE_MAX).replace(/[\uD800-\uDBFF]$/, "")}\u2026` : safe}"`;
+}
 function undoText(question, answer) {
-  const quote = (text2) => `"${text2.length > QUOTE_MAX ? `${text2.slice(0, QUOTE_MAX)}\u2026` : text2}"`;
   return `Stop. I do not agree with this answer: ${quote(answer)} (question: ${quote(question)}).
 Undo the work that used it. Tell me if something cannot be undone.
 Then ask me the question again.`;
@@ -1323,226 +1546,6 @@ function cardChips(a, grouping, summary) {
 }
 function cardIsEmpty(chips, subagents, summary) {
   return chips.length === 0 && subagents === 0 && summary === null;
-}
-
-// ../../packages/model/src/auto-rules-api.ts
-var CHANGE_CODES = {
-  "duplicate-id": true,
-  "not-found": true,
-  "bad-id": true,
-  "bad-when": true,
-  "bad-how": true,
-  "bad-wait": true,
-  "bad-note": true,
-  "incomplete-rule": true,
-  "unreadable-twin": true,
-  stale: true,
-  untrusted: true,
-  "bad-file": true,
-  activates: true,
-  "trust-not-saved": true,
-  "write-failed": true,
-  "partial-write": true,
-  "unsafe-path": true
-};
-var RULE_STATUSES = { on: true, off: true, untrusted: true, overridden: true, "turned-off": true };
-function isChangeCode(value) {
-  return Object.hasOwn(CHANGE_CODES, value);
-}
-function isRuleStatus(value) {
-  return Object.hasOwn(RULE_STATUSES, value);
-}
-function isScope(value) {
-  return AUTO_SCOPES.some((scope) => scope === value);
-}
-function listOf(value, parse) {
-  if (!Array.isArray(value)) return null;
-  const items = value;
-  const parsed = [];
-  for (const item of items) {
-    const next = parse(item);
-    if (next === null) return null;
-    parsed.push(next);
-  }
-  return parsed;
-}
-var text = (value) => typeof value === "string" ? value : null;
-function parseRef(json) {
-  if (!isRecord(json)) return null;
-  const { scope } = json;
-  const id = str(json, "id");
-  return isScope(scope) && id !== void 0 ? { scope, id } : null;
-}
-var RULE_KEYS = ["id", "when", "action", "how", "waitSeconds", "enabled", "note"];
-var CHANGE_KEYS = {
-  add: ["kind", "scope", "rule"],
-  edit: ["kind", "scope", "id", "set"],
-  delete: ["kind", "scope", "id"],
-  move: ["kind", "scope", "id", "to", "set"]
-};
-function isKind(value) {
-  return typeof value === "string" && Object.hasOwn(CHANGE_KEYS, value);
-}
-function hasOnly(json, keys) {
-  return Object.keys(json).every((key) => keys.includes(key));
-}
-function isAction(value) {
-  return value === "approve" || value === "decide";
-}
-function parsePatch(json) {
-  if (!isRecord(json) || !hasOnly(json, RULE_KEYS)) return null;
-  const { id, when, action, how, waitSeconds, enabled, note } = json;
-  if (id !== void 0 && typeof id !== "string") return null;
-  if (when !== void 0 && typeof when !== "string") return null;
-  if (enabled !== void 0 && typeof enabled !== "boolean") return null;
-  if (note !== void 0 && note !== null && typeof note !== "string") return null;
-  if (action !== void 0 && !isAction(action)) return null;
-  if (how !== void 0 && how !== null && typeof how !== "string") return null;
-  if (waitSeconds !== void 0 && waitSeconds !== null && typeof waitSeconds !== "number") return null;
-  return {
-    ...id === void 0 ? {} : { id },
-    ...when === void 0 ? {} : { when },
-    ...action === void 0 ? {} : { action },
-    ...how === void 0 ? {} : { how },
-    ...waitSeconds === void 0 ? {} : { waitSeconds },
-    ...enabled === void 0 ? {} : { enabled },
-    ...note === void 0 ? {} : { note }
-  };
-}
-function parseNewRule(json) {
-  if (!isRecord(json) || !hasOnly(json, RULE_KEYS)) return null;
-  const { action } = json;
-  const how = str(json, "how");
-  const waitSeconds = num(json, "waitSeconds");
-  if (action !== void 0 && !isAction(action)) return null;
-  if (json["how"] !== void 0 && how === void 0) return null;
-  if (json["waitSeconds"] !== void 0 && waitSeconds === void 0) return null;
-  const id = str(json, "id");
-  const when = str(json, "when");
-  const enabled = bool(json, "enabled");
-  const note = str(json, "note");
-  if (id === void 0 || when === void 0 || enabled === void 0) return null;
-  if (json["note"] !== void 0 && note === void 0) return null;
-  return {
-    id,
-    when,
-    enabled,
-    ...note === void 0 ? {} : { note },
-    ...action === void 0 ? {} : { action },
-    ...how === void 0 ? {} : { how },
-    ...waitSeconds === void 0 ? {} : { waitSeconds }
-  };
-}
-function parseAutoRuleChange(json) {
-  if (!isRecord(json)) return null;
-  const { kind, scope } = json;
-  if (!isKind(kind) || !isScope(scope) || !hasOnly(json, CHANGE_KEYS[kind])) return null;
-  if (kind === "add") {
-    const rule = parseNewRule(json["rule"]);
-    return rule === null ? null : { kind, scope, rule };
-  }
-  const id = str(json, "id");
-  if (id === void 0) return null;
-  if (kind === "delete") return { kind, scope, id };
-  if (kind === "edit") {
-    const set2 = parsePatch(json["set"]);
-    return set2 === null ? null : { kind, scope, id, set: set2 };
-  }
-  const { to } = json;
-  if (!isScope(to) || to === scope) return null;
-  if (json["set"] === void 0) return { kind, scope, id, to };
-  const set = parsePatch(json["set"]);
-  return set === null ? null : { kind, scope, id, to, set };
-}
-function parseRuleView(json) {
-  if (!isRecord(json)) return null;
-  const id = str(json, "id");
-  const when = str(json, "when");
-  const enabled = bool(json, "enabled");
-  const status = str(json, "status");
-  const complete = bool(json, "complete");
-  const note = str(json, "note");
-  const createdAt = str(json, "createdAt");
-  const updatedAt = str(json, "updatedAt");
-  const how = str(json, "how");
-  const { action, by, waitSeconds } = json;
-  if (id === void 0 || when === void 0 || !isAction(action) || enabled === void 0) return null;
-  if (action === "decide" ? how === void 0 : json["how"] !== void 0) return null;
-  if (waitSeconds !== void 0 && !isWaitSeconds(waitSeconds)) return null;
-  if (status === void 0 || !isRuleStatus(status) || complete === void 0) return null;
-  if (by !== void 0 && !isScope(by)) return null;
-  if (json["note"] !== void 0 && note === void 0) return null;
-  if (json["createdAt"] !== void 0 && createdAt === void 0) return null;
-  if (json["updatedAt"] !== void 0 && updatedAt === void 0) return null;
-  return {
-    id,
-    when,
-    action,
-    ...how === void 0 ? {} : { how },
-    ...waitSeconds === void 0 ? {} : { waitSeconds },
-    enabled,
-    ...note === void 0 ? {} : { note },
-    ...createdAt === void 0 ? {} : { createdAt },
-    ...updatedAt === void 0 ? {} : { updatedAt },
-    status,
-    ...by === void 0 ? {} : { by },
-    complete
-  };
-}
-function parseFileView(json) {
-  if (!isRecord(json)) return null;
-  const { scope, state, hash: hash2 } = json;
-  const path = str(json, "path");
-  const trusted = bool(json, "trusted");
-  const gitIgnored = bool(json, "gitIgnored");
-  const rules = listOf(json["rules"], parseRuleView);
-  const unreadable = num(json, "unreadable");
-  if (!isScope(scope) || path === void 0 || state !== "missing" && state !== "ok" && state !== "bad") return null;
-  if (hash2 !== null && typeof hash2 !== "string" || trusted === void 0 || rules === null || unreadable === void 0) return null;
-  if (json["gitIgnored"] !== void 0 && gitIgnored === void 0) return null;
-  return { scope, path, state, hash: hash2, trusted, ...gitIgnored === void 0 ? {} : { gitIgnored }, rules, unreadable };
-}
-function parseLogView(json) {
-  if (!isRecord(json)) return null;
-  const at2 = num(json, "at");
-  const ruleId = str(json, "ruleId");
-  const { scope } = json;
-  const root = str(json, "root");
-  return at2 === void 0 || ruleId === void 0 || !isScope(scope) || root === void 0 ? null : { at: at2, ruleId, scope, root };
-}
-function parseAutoRulesView(json) {
-  if (!isRecord(json)) return null;
-  const root = str(json, "root");
-  const engineOn = bool(json, "engineOn");
-  const files = listOf(json["files"], parseFileView);
-  const recent = listOf(json["recent"], parseLogView);
-  return root === void 0 || engineOn === void 0 || files === null || recent === null ? null : { root, engineOn, files, recent };
-}
-function parseAutoChangeAnswer(json) {
-  if (!isRecord(json)) return null;
-  const ok = bool(json, "ok");
-  const view = parseAutoRulesView(json["view"]);
-  if (ok === void 0 || view === null) return null;
-  if (ok) return { ok, view };
-  const code = str(json, "code");
-  const message = str(json, "message");
-  if (code === void 0 || !isChangeCode(code) || message === void 0) return null;
-  const change = num(json, "change");
-  const activates = json["activates"] === void 0 ? void 0 : listOf(json["activates"], parseRef);
-  const paths = json["paths"] === void 0 ? void 0 : listOf(json["paths"], text);
-  if (json["change"] !== void 0 && change === void 0 || activates === null || paths === null) return null;
-  return {
-    ok,
-    code,
-    message,
-    view,
-    ...change === void 0 ? {} : { change },
-    ...activates === void 0 ? {} : { activates },
-    ...paths === void 0 ? {} : { paths }
-  };
-}
-function drawableText(text2) {
-  return text2.replace(new RegExp(HIDDEN_CHAR.source, "gu"), "\uFFFD");
 }
 export {
   AGENT_KIND_BADGE,

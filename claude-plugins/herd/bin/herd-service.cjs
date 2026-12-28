@@ -5241,121 +5241,6 @@ function parseAskAnswer(json, spec) {
   }
 }
 
-// ../model/src/auto-card.ts
-var UNDO_TEXT_MAX = PROMPT_MAX;
-function isUndoText(text3) {
-  const start = text3.trimStart();
-  return start !== "" && !start.startsWith("/") && !isTaskNotification(start) && text3.length <= UNDO_TEXT_MAX;
-}
-
-// ../model/src/page-protocol.ts
-function parseAnswerId(json) {
-  const id = isRecord(json) ? str(json, "answerId") : void 0;
-  return id === void 0 || id === "" ? null : id;
-}
-function parseUndoRequest(json) {
-  const answerId = parseAnswerId(json);
-  const text3 = isRecord(json) ? str(json, "text") : void 0;
-  return answerId === null || text3 === void 0 || !isUndoText(text3) ? null : { answerId, text: text3 };
-}
-var SHA256_HEX = /^[0-9a-f]{64}$/;
-function parsePageClientMessage(json) {
-  if (!isRecord(json)) return null;
-  const type = str(json, "type");
-  if (type === "ask-answer") {
-    const askId = str(json, "askId");
-    if (askId === void 0 || !("answer" in json)) return null;
-    return { type, askId, answer: json["answer"] };
-  }
-  if (type === "trust-rules") {
-    const path12 = str(json, "path");
-    const hash = str(json, "hash");
-    if (path12 === void 0 || path12 === "" || hash === void 0 || !SHA256_HEX.test(hash)) return null;
-    return { type, path: path12, hash };
-  }
-  if (type === "auto-hold") {
-    const waitId = str(json, "waitId");
-    return waitId === void 0 || waitId === "" ? null : { type, waitId };
-  }
-  if (type === "auto-undo") {
-    const undo = parseUndoRequest(json);
-    return undo === null ? null : { type, ...undo };
-  }
-  if (type === "auto-close") {
-    const answerId = parseAnswerId(json);
-    return answerId === null ? null : { type, answerId };
-  }
-  return null;
-}
-function parseOpenChoice(json) {
-  const { profile, remember } = json;
-  if (profile !== void 0 && typeof profile !== "string" || remember !== void 0 && typeof remember !== "boolean") return null;
-  return { type: "open-page", ...profile === void 0 ? {} : { profile }, ...remember === void 0 ? {} : { remember } };
-}
-function parseProfileSetting(json) {
-  const profile = json["profile"];
-  return profile === null || typeof profile === "string" ? profile : void 0;
-}
-
-// ../model/src/price.ts
-var blend = (inputPerM, outputPerM) => (3 * inputPerM + outputPerM) / 4 / 1e6;
-var RATES = [
-  ["opus-5-5", blend(4, 20)],
-  ["opus", blend(5, 25)],
-  // Opus 5 and 4.x
-  ["sonnet-4", blend(3, 15)],
-  ["sonnet", blend(2, 10)],
-  // Sonnet 5 and 5.5
-  ["haiku-4", blend(1, 5)],
-  ["haiku", blend(0.1, 0.5)]
-  // Haiku 5.5
-];
-
-// ../model/src/activity-chart.ts
-var TASK_MAX_BARS = CHART.taskBars;
-var SESSION_MAX_BARS = CHART.sessionBars;
-
-// ../model/src/chrome-profile.ts
-var CHROME_NOT_FOUND = "Chrome not found";
-function chromeInfo(profiles, defaultProfile) {
-  return defaultProfile !== void 0 && profiles.some((p) => p.dir === defaultProfile) ? { profiles, defaultProfile } : { profiles };
-}
-
-// ../model/src/auto-question.ts
-var OPTION_FIELDS = /* @__PURE__ */ new Set(["label", "description", "preview"]);
-var ITEM_FIELDS = /* @__PURE__ */ new Set(["question", "header", "options", "multiSelect"]);
-function hasOnly(record, fields) {
-  return Object.keys(record).every((key) => fields.has(key));
-}
-function isOptionalText(value) {
-  return value === void 0 || typeof value === "string";
-}
-function parseOption(value) {
-  if (!isRecord(value) || !hasOnly(value, OPTION_FIELDS)) return null;
-  const label = str(value, "label");
-  if (label === void 0 || label.trim() === "") return null;
-  const { description, preview } = value;
-  if (!isOptionalText(description) || !isOptionalText(preview)) return null;
-  return { label, ...description === void 0 ? {} : { description }, ...preview === void 0 ? {} : { preview } };
-}
-function parseItem(value) {
-  if (!isRecord(value) || !hasOnly(value, ITEM_FIELDS)) return null;
-  const question = str(value, "question");
-  if (question === void 0 || question.trim() === "") return null;
-  const { header, options: raw, multiSelect = false } = value;
-  if (!isOptionalText(header) || typeof multiSelect !== "boolean" || !Array.isArray(raw)) return null;
-  const options = parseAll(raw, parseOption);
-  return options === null ? null : { question, ...header === void 0 ? {} : { header }, options, multiSelect };
-}
-function parseAll(values, parse2) {
-  const parsed = values.map(parse2).filter((value) => value !== null);
-  return parsed.length > 0 && parsed.length === values.length ? parsed : null;
-}
-function parseDialogItems(toolInput2) {
-  if (!isRecord(toolInput2) || !Array.isArray(toolInput2["questions"])) return null;
-  return parseAll(toolInput2["questions"], parseItem);
-}
-
 // ../model/src/auto-rules-edit.ts
 function recordsOf(file) {
   const rules = file?.["rules"];
@@ -5543,14 +5428,14 @@ var CHANGE_KEYS = {
 function isKind(value) {
   return typeof value === "string" && Object.hasOwn(CHANGE_KEYS, value);
 }
-function hasOnly2(json, keys) {
+function hasOnly(json, keys) {
   return Object.keys(json).every((key) => keys.includes(key));
 }
 function isAction(value) {
   return value === "approve" || value === "decide";
 }
 function parsePatch(json) {
-  if (!isRecord(json) || !hasOnly2(json, RULE_KEYS)) return null;
+  if (!isRecord(json) || !hasOnly(json, RULE_KEYS)) return null;
   const { id, when, action, how, waitSeconds, enabled, note } = json;
   if (id !== void 0 && typeof id !== "string") return null;
   if (when !== void 0 && typeof when !== "string") return null;
@@ -5570,7 +5455,7 @@ function parsePatch(json) {
   };
 }
 function parseNewRule(json) {
-  if (!isRecord(json) || !hasOnly2(json, RULE_KEYS)) return null;
+  if (!isRecord(json) || !hasOnly(json, RULE_KEYS)) return null;
   const { action } = json;
   const how = str(json, "how");
   const waitSeconds = num(json, "waitSeconds");
@@ -5596,7 +5481,7 @@ function parseNewRule(json) {
 function parseAutoRuleChange(json) {
   if (!isRecord(json)) return null;
   const { kind, scope } = json;
-  if (!isKind(kind) || !isScope(scope) || !hasOnly2(json, CHANGE_KEYS[kind])) return null;
+  if (!isKind(kind) || !isScope(scope) || !hasOnly(json, CHANGE_KEYS[kind])) return null;
   if (kind === "add") {
     const rule = parseNewRule(json["rule"]);
     return rule === null ? null : { kind, scope, rule };
@@ -5649,6 +5534,121 @@ function parseAutoTrustRequest(json) {
   const hash = str(json, "hash");
   if (cwd === null || root === null || scope !== "project" && scope !== "local" || hash === void 0 || !SHA256_HEX.test(hash)) return null;
   return { cwd, root, scope, hash };
+}
+
+// ../model/src/auto-card.ts
+var UNDO_TEXT_MAX = PROMPT_MAX;
+function isUndoText(text3) {
+  const start = text3.trimStart();
+  return start !== "" && !start.startsWith("/") && !isTaskNotification(start) && text3.length <= UNDO_TEXT_MAX;
+}
+
+// ../model/src/page-protocol.ts
+function parseAnswerId(json) {
+  const id = isRecord(json) ? str(json, "answerId") : void 0;
+  return id === void 0 || id === "" ? null : id;
+}
+function parseUndoRequest(json) {
+  const answerId = parseAnswerId(json);
+  const text3 = isRecord(json) ? str(json, "text") : void 0;
+  return answerId === null || text3 === void 0 || !isUndoText(text3) ? null : { answerId, text: text3 };
+}
+var SHA256_HEX = /^[0-9a-f]{64}$/;
+function parsePageClientMessage(json) {
+  if (!isRecord(json)) return null;
+  const type = str(json, "type");
+  if (type === "ask-answer") {
+    const askId = str(json, "askId");
+    if (askId === void 0 || !("answer" in json)) return null;
+    return { type, askId, answer: json["answer"] };
+  }
+  if (type === "trust-rules") {
+    const path12 = str(json, "path");
+    const hash = str(json, "hash");
+    if (path12 === void 0 || path12 === "" || hash === void 0 || !SHA256_HEX.test(hash)) return null;
+    return { type, path: path12, hash };
+  }
+  if (type === "auto-hold") {
+    const waitId = str(json, "waitId");
+    return waitId === void 0 || waitId === "" ? null : { type, waitId };
+  }
+  if (type === "auto-undo") {
+    const undo = parseUndoRequest(json);
+    return undo === null ? null : { type, ...undo };
+  }
+  if (type === "auto-close") {
+    const answerId = parseAnswerId(json);
+    return answerId === null ? null : { type, answerId };
+  }
+  return null;
+}
+function parseOpenChoice(json) {
+  const { profile, remember } = json;
+  if (profile !== void 0 && typeof profile !== "string" || remember !== void 0 && typeof remember !== "boolean") return null;
+  return { type: "open-page", ...profile === void 0 ? {} : { profile }, ...remember === void 0 ? {} : { remember } };
+}
+function parseProfileSetting(json) {
+  const profile = json["profile"];
+  return profile === null || typeof profile === "string" ? profile : void 0;
+}
+
+// ../model/src/price.ts
+var blend = (inputPerM, outputPerM) => (3 * inputPerM + outputPerM) / 4 / 1e6;
+var RATES = [
+  ["opus-5-5", blend(4, 20)],
+  ["opus", blend(5, 25)],
+  // Opus 5 and 4.x
+  ["sonnet-4", blend(3, 15)],
+  ["sonnet", blend(2, 10)],
+  // Sonnet 5 and 5.5
+  ["haiku-4", blend(1, 5)],
+  ["haiku", blend(0.1, 0.5)]
+  // Haiku 5.5
+];
+
+// ../model/src/activity-chart.ts
+var TASK_MAX_BARS = CHART.taskBars;
+var SESSION_MAX_BARS = CHART.sessionBars;
+
+// ../model/src/chrome-profile.ts
+var CHROME_NOT_FOUND = "Chrome not found";
+function chromeInfo(profiles, defaultProfile) {
+  return defaultProfile !== void 0 && profiles.some((p) => p.dir === defaultProfile) ? { profiles, defaultProfile } : { profiles };
+}
+
+// ../model/src/auto-question.ts
+var OPTION_FIELDS = /* @__PURE__ */ new Set(["label", "description", "preview"]);
+var ITEM_FIELDS = /* @__PURE__ */ new Set(["question", "header", "options", "multiSelect"]);
+function hasOnly2(record, fields) {
+  return Object.keys(record).every((key) => fields.has(key));
+}
+function isOptionalText(value) {
+  return value === void 0 || typeof value === "string";
+}
+function parseOption(value) {
+  if (!isRecord(value) || !hasOnly2(value, OPTION_FIELDS)) return null;
+  const label = str(value, "label");
+  if (label === void 0 || label.trim() === "") return null;
+  const { description, preview } = value;
+  if (!isOptionalText(description) || !isOptionalText(preview)) return null;
+  return { label, ...description === void 0 ? {} : { description }, ...preview === void 0 ? {} : { preview } };
+}
+function parseItem(value) {
+  if (!isRecord(value) || !hasOnly2(value, ITEM_FIELDS)) return null;
+  const question = str(value, "question");
+  if (question === void 0 || question.trim() === "") return null;
+  const { header, options: raw, multiSelect = false } = value;
+  if (!isOptionalText(header) || typeof multiSelect !== "boolean" || !Array.isArray(raw)) return null;
+  const options = parseAll(raw, parseOption);
+  return options === null ? null : { question, ...header === void 0 ? {} : { header }, options, multiSelect };
+}
+function parseAll(values, parse2) {
+  const parsed = values.map(parse2).filter((value) => value !== null);
+  return parsed.length > 0 && parsed.length === values.length ? parsed : null;
+}
+function parseDialogItems(toolInput2) {
+  if (!isRecord(toolInput2) || !Array.isArray(toolInput2["questions"])) return null;
+  return parseAll(toolInput2["questions"], parseItem);
 }
 
 // ../claude-cli/src/run.ts
@@ -5790,7 +5790,7 @@ var page_fonts_default = {
 };
 
 // ../webview-session-page/dist/session-page.js
-var session_page_default = '(function(){var e={quietAfterMs:25e3,nearDoneRatio:.75};function t(t,n,r=e,i=!1){if(t.endedAt!==void 0)return t.failReason===void 0?i&&t.closedAt===void 0?`idle`:`shipped`:`failed`;if(t.question!==void 0)return`needs-you`;if(n-t.lastStepAt>=r.quietAfterMs)return`quiet`;let a=t.tasks;return a!==void 0&&a.total>0&&a.done/a.total>=r.nearDoneRatio?`near`:`running`}function n(n,r){return n.endedAt!==void 0&&t(n,n.endedAt,e,r)!==`idle`?n.endedAt:void 0}function r(e){return typeof e==`object`&&!!e&&!Array.isArray(e)}function i(e,t){let n=e[t];return typeof n==`string`?n:void 0}function a(e,t){let n=e[t];return typeof n==`number`&&Number.isFinite(n)?n:void 0}var o=4e3;function s(e){return e.trimStart().startsWith(`<task-notification>`)}function c(e){return typeof e==`number`&&Number.isInteger(e)&&e>=5&&e<=600}var l=[`done`,`skipped`],u={running:`Running`,near:`Near done`,"needs-you":`Needs you`,quiet:`Quiet`,idle:`Idle`,shipped:`Shipped`,failed:`Failed`},d={idle:`waiting for your prompt`},f={barPx:3,gapPx:1,idlePx:2,minBarPx:3,taskBars:24,rowBars:12,sessionBars:60,miniPx:14,fullPx:28,dotBandPx:4,waitMarkPx:2,waitGapPx:1,maxDots:3,sizeStepsMin:[1,2,5,10,15,30]};`${JSON.stringify([`Jan`,`Feb`,`Mar`,`Apr`,`May`,`Jun`,`Jul`,`Aug`,`Sep`,`Oct`,`Nov`,`Dec`])}`;var p=(e,t,n)=>new Date(2026,11,e,t,n).getTime();p(16,11,27),p(16,12,32),p(16,0,5),p(16,23,59),p(15,23,10),p(16,12,32),p(2,9,4),p(16,12,32);var m=[`reading`,`editing`,`commands`,`delegating`,`web`,`other`],h=6e4,g=f.sizeStepsMin,_=e=>Math.floor(e/h);function v(e,t){let n=Math.ceil(e/h);return g.find(e=>Math.ceil(n/e)<=t)??30}var y=[`done`,`skipped`,`running`,`review`,`fixing`,`blocked`,`failed`,`pending`],b=` \xB7 `;function x(e){let t=e.indexOf(b);return t<=0||t+3>=e.length?{title:e}:{group:e.slice(0,t),title:e.slice(t+3)}}new Map([...y.map(e=>[e,e]),[`deleted`,`deleted`],[`in_progress`,`running`],[`completed`,`done`]]);var ee=e=>l.some(t=>t===e),te=[`blocked`],ne=(e,t)=>t&&te.some(t=>t===e),S=`herd:monitor`;RegExp(`^\\\\s*/${S}(\\\\s|$)|<command-name>/${S}</command-name>`);var re=o,C=1800,ie={title:`Answered for you`,close:`Close`,closeHint:`Close. The answer stays.`,undo:`Undo`,send:`Undo and ask me again`,copy:`Copy the message`,keep:`Keep the answer`,label:`This goes to Claude. Change it if you like.`,copyLabel:`Copy this into Claude\'s chat. Change it if you like.`,copied:`Copied. Paste it into Claude\'s chat.`,noCommand:`It must not start with /.`,notSent:`Could not send. Try again.`,notCopied:`Could not copy it.`,undoing:`Undoing`,undone:`Undone`,recent:`Recent answers`};function ae(e,t){let n=e=>`"${e.length>C?`${e.slice(0,C)}\u2026`:e}"`;return`Stop. I do not agree with this answer: ${n(t)} (question: ${n(e)}).\\nUndo the work that used it. Tell me if something cannot be undone.\\nThen ask me the question again.`}function oe(e){let t=e.trimStart();return t!==``&&!t.startsWith(`/`)&&!s(t)&&e.length<=re}function se({autoContinues:e=[]}){let t=e.toReversed(),n=t.filter(e=>e.id!==void 0).filter(e=>e.closed!==!0&&e.undone!==!0).slice(0,3);return{cards:n,recent:t.filter(e=>!n.some(({id:t})=>t===e.id))}}function w({why:e,ruleId:t}){let n=e.trim();return`${n}${n===``||/[.!?]$/.test(n)?``:`.`} Your rule: ${t}.`.trimStart()}function T(e,t){if(e.failReason!==void 0)return;let{autoContinues:n=[],autoSincePrompt:r=0}=e;return n.length-n.findIndex(({id:e})=>e===t.id)>r||e.stoppedAt!==void 0||e.endedAt!==void 0||(e.turnStartedAt??0)>t.at?`Claude finished the work`:`Claude goes on with it`}function ce({undoReady:e,closedAt:t},n){if(t===void 0&&n.id!==void 0&&n.undoing!==!0&&n.undone!==!0)return e===!0?`send`:`copy`}function le({answer:e}){return`Claude is undoing the work that used "${e}"`}function ue(e,t){let{at:n,question:r}=t;if(t.id===void 0)return{at:n,question:r,answer:``,reason:w({why:``,ruleId:t.ruleId}),state:`given`,status:``};let i={id:t.id,at:n,question:r,answer:t.answer,reason:w(t)};if(t.undone===!0)return{...i,state:`undone`,status:ie.undone};if(t.undoing===!0)return{...i,state:`undoing`,status:le(t)};let a=ce(e,t);return{...i,state:`given`,status:T(e,t)??``,...a===void 0?{}:{undo:a,undoText:ae(r,t.answer)}}}function de(e){let{cards:t,recent:n}=se(e),r=t=>ue(e,t);return{cards:t.map(r),recent:n.map(r)}}var fe=/^[0-9a-f]{64}$/;function E(e){return r(e)&&i(e,`id`)!==void 0&&i(e,`sessionId`)!==void 0&&(e.kind===`session`||e.kind===`subagent`)}function pe(e){if(!r(e)||i(e,`id`)===void 0||i(e,`when`)===void 0)return!1;let{how:t,waitSeconds:n}=e;return(t===void 0||typeof t==`string`)&&(n===void 0||c(n))}function me(e){if(!r(e))return!1;let{scope:t,rules:n}=e,a=i(e,`path`),o=i(e,`hash`);return a!==void 0&&a!==``&&o!==void 0&&fe.test(o)&&(t===`project`||t===`local`)&&Array.isArray(n)&&n.every(pe)}function he(e){return r(e)&&i(e,`id`)!==void 0&&r(e.spec)}function ge(e){if(!r(e)||e.type!==`page`)return null;let{session:t,subagents:n,ask:i}=e,o=e.finished??[],s=a(e,`nowMs`);if(s===void 0||t!==null&&!E(t)||!Array.isArray(n)||!n.every(E)||!Array.isArray(o)||!o.every(E)||i!==null&&!he(i))return null;let c={type:`page`,session:t,subagents:n,finished:o,ask:i,nowMs:s,live:e.live===!0};if(!(`untrusted`in e))return c;let l=e.untrusted;return{...c,untrusted:Array.isArray(l)?l.filter(me):[]}}var _e=`Tasks`,D=[`running`,`review`,`fixing`],O=e=>x(e.subject??``).group??_e;function ve(e){return{id:e.jobId??e.toolUseId,kind:`shell`,label:e.label,state:e.state,guessed:e.link?.by===`guess`,startedAt:e.startedAt,...e.endedAt===void 0?{}:{endedAt:e.endedAt},...e.exitCode===void 0?{}:{exitCode:e.exitCode}}}function ye(e){let t=e.endedAt===void 0?`running`:e.failReason===void 0?`done`:`failed`;return{id:e.id,kind:`agent`,label:e.description??e.name,state:t,guessed:e.link?.by===`guess`,startedAt:e.startedAt,...e.endedAt===void 0?{}:{endedAt:e.endedAt}}}function k(e){let t=[...e].sort((e,t)=>e.startedAt-t.startedAt);return{running:t.filter(e=>e.state===`running`),finished:t.filter(e=>e.state!==`running`)}}function be(e){let t=(e,t)=>e.reduce((e,n)=>e===void 0||t(n)>t(e)?n:e,void 0),n=t(e.filter(e=>D.includes(e.state)),e=>e.startedAt??e.since)??t(e,e=>e.since);return n===void 0?void 0:O(n)}function xe(e,t){let n=e.taskList??[],r=[...(e.shellJobs??[]).map(e=>({agent:ve(e),link:e.link})),...t.map(e=>({agent:ye(e),link:e.link}))],i=new Set(n.map(e=>e.id)),a=new Map,o=[];for(let{agent:e,link:t}of r)t===void 0||!i.has(t.taskId)?o.push(e):a.set(t.taskId,[...a.get(t.taskId)??[],e]);let s=e.endedAt===void 0,c=new Map;for(let e of n){let t=O(e),n={task:e,title:x(e.subject??e.id).title,main:s&&D.includes(e.state),...k(a.get(e.id)??[])};c.set(t,[...c.get(t)??[],n])}let l=be(n),u=[],d=[];for(let[e,t]of c){let n=t.filter(e=>ee(e.task.state)).length,r=t.some(e=>e.running.length>0);if(e!==l&&n===t.length&&!r){d.push({name:e,done:n,total:t.length});continue}let i={done:0,skipped:0,running:0,review:0,fixing:0,blocked:0,failed:0,pending:0};for(let e of t)i[e.task.state]+=1;u.push({name:e,tasks:t,done:n,total:t.length,counts:i})}d.push(...(e.pastGroups??[]).filter(e=>!c.has(e.name)));let f=r.map(({agent:e})=>e);return{milestones:u,...l===void 0?{}:{current:l},earlier:d,unlinked:k(o),workingCount:f.filter(e=>e.state===`running`).length}}var A=(e,t)=>(3*e+t)/4/1e6;A(4,20),A(5,25),A(3,15),A(2,10),A(1,5),A(.1,.5);function j(e){return e.filter(([e,t])=>e<=t).sort((e,t)=>e[0]-t[0]).reduce((e,t)=>{let n=e[e.length-1];return n!==void 0&&t[0]<=n[1]+1?[...e.slice(0,-1),[n[0],Math.max(n[1],t[1])]]:[...e,t]},[])}function M(e,t){if(e.startedAt!==void 0){let n=_(e.startedAt);return[n,Math.max(n,e.endedAt===void 0?t:_(e.endedAt))]}let n=j(e.work??[]),r=n[0],i=n[n.length-1];return r===void 0||i===void 0?void 0:[r[0],i[1]]}var N=f.taskBars,Se=f.sessionBars;function Ce(e){return Math.max(1,m.reduce((t,n)=>t+(e.kinds[n]??0),0))}function P(e,[t,n],r,i){let a=v((n-t+1)*h,r),o=Math.ceil((n-t+1)/a),s=Math.max(0,o-r),c=t+s*a,l=Array(o-s).fill(0);for(let t of e){if(t.minute<c||t.minute>n)continue;let e=Math.floor((t.minute-c)/a);l[e]=(l[e]??0)+Ce(t)}let u=Math.max(0,...l);if(u!==0)return{bars:l.map(e=>e===0?0:Math.max(.01,Math.round(e/u*100)/100)),barMinutes:a,fromMs:c*h,...i===void 0?{}:{toMs:i}}}var F=(e,t)=>_(e.endedAt??t);function I(e,t){if(e.startedAt!==void 0)return e.endedAt??t}function we(e,t,r,i,a=N){let o=M(e,F(t,r));if(o!==void 0)return P(t.timeline?.detail??[],o,a,I(e,n(t,i)))}function Te(e,t,r,i){let a=F(t,r),o=e.flatMap(e=>{let t=M(e,a);return t===void 0?[]:[{task:e,span:t}]});if(o.length===0)return;let s=[Math.min(...o.map(({span:[e]})=>e)),Math.max(...o.map(({span:[,e]})=>e))],c=o.flatMap(({task:e})=>{let r=I(e,n(t,i));return r===void 0?[]:[r]}),l=c.length===o.length?Math.max(...c):void 0;return P(t.timeline?.detail??[],s,N,l)}function Ee(e,t){let n=e.timeline?.detail;if(n===void 0)return;let r=_(e.startedAt);return P(n,[r,Math.max(r,F(e,t))],Se,e.endedAt)}function L(e){if(!r(e))return;let t=i(e,`id`),n=a(e,`openedAt`),o=a(e,`endsAt`);return t===void 0||n===void 0||o===void 0?void 0:{id:t,openedAt:n,endsAt:o}}var R=(e,t)=>e.openedAt===t?.openedAt;function De(e){let{question:t,dialogQuestion:n,turnQuestion:r,ask:i}=e,a=L(e.autoWait);if(a!==void 0&&t!==void 0)return R(a,i)?n!==!0&&t===i?.spec.question?a:void 0:n===!0||t===r?.text?a:void 0}function Oe(e,t){if(e===null)return;if(t===null)return De(e);let n=L(e.autoWait);return n!==void 0&&R(n,t)?n:void 0}var ke={text:`This session shows no steps yet. For the full monitor, with its task list, type this in the session:`,command:`/herd:monitor`};function Ae(e,t){let n=e.endedAt!==void 0&&!t;return e.taskGuide===void 0&&(e.taskList??[]).length===0&&e.closedAt===void 0&&!n}var je=`Tasks`,z=`Approve`,B=`Reject`,Me=`Or reject with a reason`,Ne=`Or write your own answer`;function V(e){if(e===void 0)return{};let{bars:t,barMinutes:n,fromMs:r,toMs:i}=e;return{activity:{bars:t,barMinutes:n,from:new Date(r).toISOString(),...i===void 0?{}:{to:new Date(i).toISOString()}}}}var H=e=>x(e.subject??`Task ${e.id}`).group??je;function Pe(e,t,r,i){return e===null?[]:(e.taskList??[]).map((a,o)=>{let{title:s}=x(a.subject??`Task ${a.id}`);return{id:a.id,title:s,group:H(a),status:a.state,note:a.note??``,order:o,updatedAt:new Date(a.since).toISOString(),...V(we(a,e,t,r,f.rowBars)),...Fe(a,n(e,r)),...ne(a.state,i)?{waiting:!0}:{}}})}var U=e=>new Date(e).toISOString();function Fe(e,t){if(e.startedAt===void 0)return{};let n=I(e,t);return{startedAt:U(e.startedAt),...n===void 0?{}:{endedAt:U(n)}}}function Ie(e,t){let n=e.flatMap(e=>e.startedAt===void 0?[]:[{start:e.startedAt,end:I(e,t)}]);if(n.length===0)return{};let r=n.flatMap(({end:e})=>e===void 0?[]:[e]);return{startedAt:U(Math.min(...n.map(({start:e})=>e))),...r.length===n.length?{endedAt:U(Math.max(...r))}:{}}}function Le(e,t,r){let i=new Map;for(let t of e.taskList??[])i.set(H(t),[...i.get(H(t))??[],t]);return[...i].flatMap(([i,a])=>{let o=V(Te(a,e,t,r)),s=Ie(a,n(e,r));return`activity`in o||s.startedAt!==void 0?[{name:i,...o,...s}]:[]})}function W(e){return e.session===null?null:xe(e.session,[...e.subagents,...e.finished])}function Re(e,t,n){return{id:e.id,kind:e.kind,label:e.label,state:e.state,...t===void 0?{}:{taskId:t},...e.guessed?{guessed:!0}:{},startedAt:U(e.startedAt),...e.endedAt===void 0?{}:{endedAt:U(e.endedAt)},...e.exitCode===void 0?{}:{exitCode:e.exitCode},order:n}}function ze(e){let t=W(e);return t===null?[]:[...t.milestones.flatMap(e=>e.tasks.flatMap(e=>[...e.running,...e.finished].map(t=>({agent:t,taskId:e.task.id})))),...[...t.unlinked.running,...t.unlinked.finished].map(e=>({agent:e,taskId:void 0}))].map(({agent:e,taskId:t},n)=>Re(e,t,n))}function Be(e){let t=e.ask;if(t===null){let t=e.session?.question;return t===void 0?{open:!1}:{open:!0,question:t,answerOn:`chat`}}let n=t.spec,r={open:!0,question:n.question,...n.detail===void 0?{}:{detail:n.detail}};switch(n.kind){case`choice`:return{...r,options:n.options.map(e=>({label:e})),replyLabel:Ne};case`approval`:return{...r,options:[{label:z},{label:B}],replyLabel:Me,...n.link===void 0?{}:{link:n.link}};case`text`:return r}}function Ve(e,t){switch(t){case`running`:case`near`:case`quiet`:return e.currentStep;case`idle`:return d.idle;case`failed`:return e.failReason;case`needs-you`:case`shipped`:return}}function He(e,t,r){let i=Ve(e,t),a=n(e,r);return{state:t,...i===void 0||i===``?{}:{text:i},startedAt:U(e.startedAt),...a===void 0?{}:{endedAt:U(a)}}}function Ue(e){let n=e.session;if(n===null)return{title:``,subtitle:`This session is no longer tracked.`};let r=t(n,e.nowMs,void 0,e.live),i=r===`idle`?` \xB7 ${d.idle}`:``,a=`${n.repo.name} \xB7 ${n.place.name} \xB7 ${u[r]}${i}`,o=Le(n,e.nowMs,e.live),s=W(e),c=s?.milestones.flatMap(e=>e.tasks.filter(e=>e.main).map(e=>e.task.id))??[],l=s?.earlier.map(({name:e,done:t,total:n})=>({name:e,done:t,total:n}))??[];return{title:n.name,subtitle:a,...n.task===void 0||n.task===``?{}:{summary:n.task},...V(Ee(n,e.nowMs)),...o.length===0?{}:{groups:o},...Ae(n,e.live)?{notice:ke}:{},...c.length===0?{}:{main:c},...l.length===0?{}:{earlier:l},...(n.taskList??[]).length===0?{session:He(n,r,e.live)}:{}}}function We({session:e}){if(e===null)return{cards:[],recent:[]};let t=e=>({...e,at:U(e.at)}),{cards:n,recent:r}=de(e);return{cards:n.map(t),recent:r.map(t)}}function Ge(e){return{files:e.untrusted??[]}}function Ke({session:e,ask:t,nowMs:n}){let r=Oe(e,t);return r===void 0?null:{...r,nowMs:n}}function qe(e,t){if(t.trim()===``||t.length>4e3)return null;switch(e.kind){case`choice`:{let n=e.options.find(e=>e===t||e.trim()===t.trim());return n===void 0?{kind:`choice`,other:t}:{kind:`choice`,choice:n}}case`approval`:return t===z?{kind:`approval`,decision:`approve`}:{kind:`approval`,decision:`reject`,reason:t===B?``:t};case`text`:return{kind:`text`,text:t}}}var G=class extends Error{code;constructor(e){super(e),this.name=`DbError`,this.code=e}},Je=`Herd restarted or stopped. Open the monitor again from Herd.`;function Ye(e){return{use:t=>Promise.resolve(t===`db`?e:void 0)}}var K=class{snapshot;listeners=new Set;last;constructor(e){this.snapshot=e}get current(){return this.last?.value}set(e){let t=JSON.stringify(e);if(this.last?.key!==t){this.last={key:t,value:e};for(let t of[...this.listeners])t.next(this.snapshot(e))}}fail(e){this.last=void 0;for(let t of[...this.listeners])t.error?.(e)}add(e,t){return this.listeners.add(e),t===void 0?this.last!==void 0&&e.next(this.snapshot(this.last.value)):e.error?.(t),()=>{this.listeners.delete(e)}}},q=e=>({exists:!0,data:()=>e}),J=e=>({docs:e.map(e=>({data:()=>e}))}),Xe={onSnapshot:e=>(e({exists:!1,data:()=>({})}),()=>void 0)},Ze={orderBy:()=>({onSnapshot:e=>(e({docs:[]}),()=>void 0)})};function Y(e){let t=new K(J),n=new K(q),r=new K(q),i=new K(J),a=new K(q),o=new K(q),s=new K(q),c=null,l;function u(e){l?.code!==e&&(l=new G(e),t.fail(l))}function d(t){let n=c?.ask??null;if(n===null)return Promise.reject(new G(`no-ask`));let r=t.answer===void 0?null:qe(n.spec,t.answer);return r===null?Promise.reject(new G(`bad-answer`)):e.send({type:`ask-answer`,askId:n.id,answer:r})?Promise.resolve():Promise.reject(new G(`herd-offline`))}let f=t=>e.send(t)?Promise.resolve():Promise.reject(new G(`herd-offline`)),p={onSnapshot:(e,t)=>n.add({next:e,error:t},void 0),update:d},m={onSnapshot:(e,t)=>r.add({next:e,error:t},void 0)},h={onSnapshot:(e,t)=>a.add({next:e,error:t},void 0),undo:(e,t)=>oe(t)?f({type:`auto-undo`,answerId:e,text:t}):Promise.reject(new G(`bad-answer`)),close:e=>f({type:`auto-close`,answerId:e})},g={onSnapshot:(e,t)=>o.add({next:e,error:t},void 0),trust:(e,t)=>f({type:`trust-rules`,path:e,hash:t})},_={onSnapshot:(e,t)=>s.add({next:e,error:t},void 0),hold:e=>f({type:`auto-hold`,waitId:e})},v={orderBy:()=>({onSnapshot:(e,n)=>t.add({next:e,error:n},l)})},y={orderBy:()=>({onSnapshot:(e,t)=>i.add({next:e,error:t},void 0)})};function b(e){return e===`asks/current`?p:e===`meta/page`?m:e===`auto/continues`?h:e===`auto/untrusted`?g:e===`auto/wait`?_:Xe}function x(e){return e===`tasks`?v:e===`agents`?y:Ze}return{db:{doc:b,collection:x},receive(e){c=e,s.set(Ke(e));let d=Be(e);n.set(d),r.set(Ue(e)),i.set(ze(e)),a.set(We(e)),o.set(Ge(e)),e.session===null?u(`herd-untracked`):(l=void 0,t.set(Pe(e.session,e.nowMs,e.live,d.open)))},offline(){u(`herd-offline`),s.set(null),r.set({...r.current??{title:``},subtitle:Je})}}}var Qe=1e3,$e=1e4,X=null,Z=null,Q=Y({send(e){return X?.readyState===WebSocket.OPEN&&(X.send(JSON.stringify(e)),!0)}});window.claude=Ye(Q.db);function et(e){if(typeof e.data!=`string`)return;let t;try{t=JSON.parse(e.data)}catch{return}let n=ge(t);n!==null&&Q.receive(n)}function $(){let e=new WebSocket(`ws://${location.host}${location.pathname}/ws`);X=e,e.addEventListener(`open`,()=>{Z=null}),e.addEventListener(`message`,et),e.addEventListener(`close`,()=>{let e=Date.now();Z??=e,e-Z>=$e&&Q.offline(),setTimeout($,Qe)})}$()})();';
+var session_page_default = '(function(){var e={quietAfterMs:25e3,nearDoneRatio:.75};function t(t,n,r=e,i=!1){if(t.endedAt!==void 0)return t.failReason===void 0?i&&t.closedAt===void 0?`idle`:`shipped`:`failed`;if(t.question!==void 0)return`needs-you`;if(n-t.lastStepAt>=r.quietAfterMs)return`quiet`;let a=t.tasks;return a!==void 0&&a.total>0&&a.done/a.total>=r.nearDoneRatio?`near`:`running`}function n(n,r){return n.endedAt!==void 0&&t(n,n.endedAt,e,r)!==`idle`?n.endedAt:void 0}function r(e){return typeof e==`object`&&!!e&&!Array.isArray(e)}function i(e,t){let n=e[t];return typeof n==`string`?n:void 0}function a(e,t){let n=e[t];return typeof n==`number`&&Number.isFinite(n)?n:void 0}var o=4e3;function s(e){return e.trimStart().startsWith(`<task-notification>`)}var c=/[\\p{Cc}\\p{Cf}\\p{Co}\\p{Cn}\\p{Cs}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800]/u;function l(e){return typeof e==`number`&&Number.isInteger(e)&&e>=5&&e<=600}var u=[`done`,`skipped`],d={running:`Running`,near:`Near done`,"needs-you":`Needs you`,quiet:`Quiet`,idle:`Idle`,shipped:`Shipped`,failed:`Failed`},f={idle:`waiting for your prompt`},p={barPx:3,gapPx:1,idlePx:2,minBarPx:3,taskBars:24,rowBars:12,sessionBars:60,miniPx:14,fullPx:28,dotBandPx:4,waitMarkPx:2,waitGapPx:1,maxDots:3,sizeStepsMin:[1,2,5,10,15,30]};`${JSON.stringify([`Jan`,`Feb`,`Mar`,`Apr`,`May`,`Jun`,`Jul`,`Aug`,`Sep`,`Oct`,`Nov`,`Dec`])}`;var m=(e,t,n)=>new Date(2026,11,e,t,n).getTime();m(16,11,27),m(16,12,32),m(16,0,5),m(16,23,59),m(15,23,10),m(16,12,32),m(2,9,4),m(16,12,32);var h=[`reading`,`editing`,`commands`,`delegating`,`web`,`other`],g=6e4,_=p.sizeStepsMin,v=e=>Math.floor(e/g);function y(e,t){let n=Math.ceil(e/g);return _.find(e=>Math.ceil(n/e)<=t)??30}var b=[`done`,`skipped`,`running`,`review`,`fixing`,`blocked`,`failed`,`pending`],x=` \xB7 `;function S(e){let t=e.indexOf(x);return t<=0||t+3>=e.length?{title:e}:{group:e.slice(0,t),title:e.slice(t+3)}}new Map([...b.map(e=>[e,e]),[`deleted`,`deleted`],[`in_progress`,`running`],[`completed`,`done`]]);var ee=e=>u.some(t=>t===e),te=[`blocked`],ne=(e,t)=>t&&te.some(t=>t===e),C=`herd:monitor`;RegExp(`^\\\\s*/${C}(\\\\s|$)|<command-name>/${C}</command-name>`);function re(e){return e.replace(new RegExp(c.source,`gu`),`\uFFFD`)}var ie=o,w=1800,ae={title:`Answered for you`,close:`Close`,closeHint:`Close. The answer stays.`,undo:`Undo`,send:`Undo and ask me again`,copy:`Copy the message`,keep:`Keep the answer`,label:`This goes to Claude. Change it if you like.`,copyLabel:`Copy this into Claude\'s chat. Change it if you like.`,copied:`Copied. Paste it into Claude\'s chat.`,noCommand:`It must not start with /.`,notSent:`Could not send. Try again.`,notCopied:`Could not copy it.`,undoing:`Undoing`,undone:`Undone`,recent:`Recent answers`};function T(e){let t=e.trim().split(/\\r?\\n/).map(re).join(`\n`).replace(/["\\u201C-\\u201F]/g,`\'`).replace(/@(?=\\S)/g,`@ `);return`"${t.length>w?`${t.slice(0,w).replace(/[\\uD800-\\uDBFF]$/,``)}\u2026`:t}"`}function oe(e,t){return`Stop. I do not agree with this answer: ${T(t)} (question: ${T(e)}).\\nUndo the work that used it. Tell me if something cannot be undone.\\nThen ask me the question again.`}function se(e){let t=e.trimStart();return t!==``&&!t.startsWith(`/`)&&!s(t)&&e.length<=ie}function ce({autoContinues:e=[]}){let t=e.toReversed(),n=t.filter(e=>e.id!==void 0).filter(e=>e.closed!==!0&&e.undone!==!0).slice(0,3);return{cards:n,recent:t.filter(e=>!n.some(({id:t})=>t===e.id))}}function E({why:e,ruleId:t}){let n=e.trim();return`${n}${n===``||/[.!?]$/.test(n)?``:`.`} Your rule: ${t}.`.trimStart()}function le(e,t){if(e.failReason!==void 0)return;let{autoContinues:n=[],autoSincePrompt:r=0}=e;return n.length-n.findIndex(({id:e})=>e===t.id)>r||e.stoppedAt!==void 0||e.endedAt!==void 0||(e.turnStartedAt??0)>t.at?`Claude finished the work`:`Claude goes on with it`}function ue({undoReady:e,closedAt:t},n){if(t===void 0&&n.id!==void 0&&n.undoing!==!0&&n.undone!==!0)return e===!0?`send`:`copy`}function de({answer:e}){return`Claude is undoing the work that used "${e}"`}function fe(e,t){let{at:n,question:r}=t;if(t.id===void 0)return{at:n,question:r,answer:``,reason:E({why:``,ruleId:t.ruleId}),state:`given`,status:``};let i={id:t.id,at:n,question:r,answer:t.answer,reason:E(t)};if(t.undone===!0)return{...i,state:`undone`,status:ae.undone};if(t.undoing===!0)return{...i,state:`undoing`,status:de(t)};let a=ue(e,t);return{...i,state:`given`,status:le(e,t)??``,...a===void 0?{}:{undo:a,undoText:oe(r,t.answer)}}}function pe(e){let{cards:t,recent:n}=ce(e),r=t=>fe(e,t);return{cards:t.map(r),recent:n.map(r)}}var me=/^[0-9a-f]{64}$/;function D(e){return r(e)&&i(e,`id`)!==void 0&&i(e,`sessionId`)!==void 0&&(e.kind===`session`||e.kind===`subagent`)}function he(e){if(!r(e)||i(e,`id`)===void 0||i(e,`when`)===void 0)return!1;let{how:t,waitSeconds:n}=e;return(t===void 0||typeof t==`string`)&&(n===void 0||l(n))}function ge(e){if(!r(e))return!1;let{scope:t,rules:n}=e,a=i(e,`path`),o=i(e,`hash`);return a!==void 0&&a!==``&&o!==void 0&&me.test(o)&&(t===`project`||t===`local`)&&Array.isArray(n)&&n.every(he)}function _e(e){return r(e)&&i(e,`id`)!==void 0&&r(e.spec)}function ve(e){if(!r(e)||e.type!==`page`)return null;let{session:t,subagents:n,ask:i}=e,o=e.finished??[],s=a(e,`nowMs`);if(s===void 0||t!==null&&!D(t)||!Array.isArray(n)||!n.every(D)||!Array.isArray(o)||!o.every(D)||i!==null&&!_e(i))return null;let c={type:`page`,session:t,subagents:n,finished:o,ask:i,nowMs:s,live:e.live===!0};if(!(`untrusted`in e))return c;let l=e.untrusted;return{...c,untrusted:Array.isArray(l)?l.filter(ge):[]}}var ye=`Tasks`,O=[`running`,`review`,`fixing`],k=e=>S(e.subject??``).group??ye;function be(e){return{id:e.jobId??e.toolUseId,kind:`shell`,label:e.label,state:e.state,guessed:e.link?.by===`guess`,startedAt:e.startedAt,...e.endedAt===void 0?{}:{endedAt:e.endedAt},...e.exitCode===void 0?{}:{exitCode:e.exitCode}}}function xe(e){let t=e.endedAt===void 0?`running`:e.failReason===void 0?`done`:`failed`;return{id:e.id,kind:`agent`,label:e.description??e.name,state:t,guessed:e.link?.by===`guess`,startedAt:e.startedAt,...e.endedAt===void 0?{}:{endedAt:e.endedAt}}}function A(e){let t=[...e].sort((e,t)=>e.startedAt-t.startedAt);return{running:t.filter(e=>e.state===`running`),finished:t.filter(e=>e.state!==`running`)}}function Se(e){let t=(e,t)=>e.reduce((e,n)=>e===void 0||t(n)>t(e)?n:e,void 0),n=t(e.filter(e=>O.includes(e.state)),e=>e.startedAt??e.since)??t(e,e=>e.since);return n===void 0?void 0:k(n)}function Ce(e,t){let n=e.taskList??[],r=[...(e.shellJobs??[]).map(e=>({agent:be(e),link:e.link})),...t.map(e=>({agent:xe(e),link:e.link}))],i=new Set(n.map(e=>e.id)),a=new Map,o=[];for(let{agent:e,link:t}of r)t===void 0||!i.has(t.taskId)?o.push(e):a.set(t.taskId,[...a.get(t.taskId)??[],e]);let s=e.endedAt===void 0,c=new Map;for(let e of n){let t=k(e),n={task:e,title:S(e.subject??e.id).title,main:s&&O.includes(e.state),...A(a.get(e.id)??[])};c.set(t,[...c.get(t)??[],n])}let l=Se(n),u=[],d=[];for(let[e,t]of c){let n=t.filter(e=>ee(e.task.state)).length,r=t.some(e=>e.running.length>0);if(e!==l&&n===t.length&&!r){d.push({name:e,done:n,total:t.length});continue}let i={done:0,skipped:0,running:0,review:0,fixing:0,blocked:0,failed:0,pending:0};for(let e of t)i[e.task.state]+=1;u.push({name:e,tasks:t,done:n,total:t.length,counts:i})}d.push(...(e.pastGroups??[]).filter(e=>!c.has(e.name)));let f=r.map(({agent:e})=>e);return{milestones:u,...l===void 0?{}:{current:l},earlier:d,unlinked:A(o),workingCount:f.filter(e=>e.state===`running`).length}}var j=(e,t)=>(3*e+t)/4/1e6;j(4,20),j(5,25),j(3,15),j(2,10),j(1,5),j(.1,.5);function we(e){return e.filter(([e,t])=>e<=t).sort((e,t)=>e[0]-t[0]).reduce((e,t)=>{let n=e[e.length-1];return n!==void 0&&t[0]<=n[1]+1?[...e.slice(0,-1),[n[0],Math.max(n[1],t[1])]]:[...e,t]},[])}function M(e,t){if(e.startedAt!==void 0){let n=v(e.startedAt);return[n,Math.max(n,e.endedAt===void 0?t:v(e.endedAt))]}let n=we(e.work??[]),r=n[0],i=n[n.length-1];return r===void 0||i===void 0?void 0:[r[0],i[1]]}var N=p.taskBars,Te=p.sessionBars;function Ee(e){return Math.max(1,h.reduce((t,n)=>t+(e.kinds[n]??0),0))}function P(e,[t,n],r,i){let a=y((n-t+1)*g,r),o=Math.ceil((n-t+1)/a),s=Math.max(0,o-r),c=t+s*a,l=Array(o-s).fill(0);for(let t of e){if(t.minute<c||t.minute>n)continue;let e=Math.floor((t.minute-c)/a);l[e]=(l[e]??0)+Ee(t)}let u=Math.max(0,...l);if(u!==0)return{bars:l.map(e=>e===0?0:Math.max(.01,Math.round(e/u*100)/100)),barMinutes:a,fromMs:c*g,...i===void 0?{}:{toMs:i}}}var F=(e,t)=>v(e.endedAt??t);function I(e,t){if(e.startedAt!==void 0)return e.endedAt??t}function De(e,t,r,i,a=N){let o=M(e,F(t,r));if(o!==void 0)return P(t.timeline?.detail??[],o,a,I(e,n(t,i)))}function Oe(e,t,r,i){let a=F(t,r),o=e.flatMap(e=>{let t=M(e,a);return t===void 0?[]:[{task:e,span:t}]});if(o.length===0)return;let s=[Math.min(...o.map(({span:[e]})=>e)),Math.max(...o.map(({span:[,e]})=>e))],c=o.flatMap(({task:e})=>{let r=I(e,n(t,i));return r===void 0?[]:[r]}),l=c.length===o.length?Math.max(...c):void 0;return P(t.timeline?.detail??[],s,N,l)}function ke(e,t){let n=e.timeline?.detail;if(n===void 0)return;let r=v(e.startedAt);return P(n,[r,Math.max(r,F(e,t))],Te,e.endedAt)}function L(e){if(!r(e))return;let t=i(e,`id`),n=a(e,`openedAt`),o=a(e,`endsAt`);return t===void 0||n===void 0||o===void 0?void 0:{id:t,openedAt:n,endsAt:o}}var R=(e,t)=>e.openedAt===t?.openedAt;function Ae(e){let{question:t,dialogQuestion:n,turnQuestion:r,ask:i}=e,a=L(e.autoWait);if(a!==void 0&&t!==void 0)return R(a,i)?n!==!0&&t===i?.spec.question?a:void 0:n===!0||t===r?.text?a:void 0}function je(e,t){if(e===null)return;if(t===null)return Ae(e);let n=L(e.autoWait);return n!==void 0&&R(n,t)?n:void 0}var Me={text:`This session shows no steps yet. For the full monitor, with its task list, type this in the session:`,command:`/herd:monitor`};function Ne(e,t){let n=e.endedAt!==void 0&&!t;return e.taskGuide===void 0&&(e.taskList??[]).length===0&&e.closedAt===void 0&&!n}var Pe=`Tasks`,z=`Approve`,B=`Reject`,Fe=`Or reject with a reason`,Ie=`Or write your own answer`;function V(e){if(e===void 0)return{};let{bars:t,barMinutes:n,fromMs:r,toMs:i}=e;return{activity:{bars:t,barMinutes:n,from:new Date(r).toISOString(),...i===void 0?{}:{to:new Date(i).toISOString()}}}}var H=e=>S(e.subject??`Task ${e.id}`).group??Pe;function Le(e,t,r,i){return e===null?[]:(e.taskList??[]).map((a,o)=>{let{title:s}=S(a.subject??`Task ${a.id}`);return{id:a.id,title:s,group:H(a),status:a.state,note:a.note??``,order:o,updatedAt:new Date(a.since).toISOString(),...V(De(a,e,t,r,p.rowBars)),...Re(a,n(e,r)),...ne(a.state,i)?{waiting:!0}:{}}})}var U=e=>new Date(e).toISOString();function Re(e,t){if(e.startedAt===void 0)return{};let n=I(e,t);return{startedAt:U(e.startedAt),...n===void 0?{}:{endedAt:U(n)}}}function ze(e,t){let n=e.flatMap(e=>e.startedAt===void 0?[]:[{start:e.startedAt,end:I(e,t)}]);if(n.length===0)return{};let r=n.flatMap(({end:e})=>e===void 0?[]:[e]);return{startedAt:U(Math.min(...n.map(({start:e})=>e))),...r.length===n.length?{endedAt:U(Math.max(...r))}:{}}}function Be(e,t,r){let i=new Map;for(let t of e.taskList??[])i.set(H(t),[...i.get(H(t))??[],t]);return[...i].flatMap(([i,a])=>{let o=V(Oe(a,e,t,r)),s=ze(a,n(e,r));return`activity`in o||s.startedAt!==void 0?[{name:i,...o,...s}]:[]})}function W(e){return e.session===null?null:Ce(e.session,[...e.subagents,...e.finished])}function Ve(e,t,n){return{id:e.id,kind:e.kind,label:e.label,state:e.state,...t===void 0?{}:{taskId:t},...e.guessed?{guessed:!0}:{},startedAt:U(e.startedAt),...e.endedAt===void 0?{}:{endedAt:U(e.endedAt)},...e.exitCode===void 0?{}:{exitCode:e.exitCode},order:n}}function He(e){let t=W(e);return t===null?[]:[...t.milestones.flatMap(e=>e.tasks.flatMap(e=>[...e.running,...e.finished].map(t=>({agent:t,taskId:e.task.id})))),...[...t.unlinked.running,...t.unlinked.finished].map(e=>({agent:e,taskId:void 0}))].map(({agent:e,taskId:t},n)=>Ve(e,t,n))}function Ue(e){let t=e.ask;if(t===null){let t=e.session?.question;return t===void 0?{open:!1}:{open:!0,question:t,answerOn:`chat`}}let n=t.spec,r={open:!0,question:n.question,...n.detail===void 0?{}:{detail:n.detail}};switch(n.kind){case`choice`:return{...r,options:n.options.map(e=>({label:e})),replyLabel:Ie};case`approval`:return{...r,options:[{label:z},{label:B}],replyLabel:Fe,...n.link===void 0?{}:{link:n.link}};case`text`:return r}}function We(e,t){switch(t){case`running`:case`near`:case`quiet`:return e.currentStep;case`idle`:return f.idle;case`failed`:return e.failReason;case`needs-you`:case`shipped`:return}}function Ge(e,t,r){let i=We(e,t),a=n(e,r);return{state:t,...i===void 0||i===``?{}:{text:i},startedAt:U(e.startedAt),...a===void 0?{}:{endedAt:U(a)}}}function Ke(e){let n=e.session;if(n===null)return{title:``,subtitle:`This session is no longer tracked.`};let r=t(n,e.nowMs,void 0,e.live),i=r===`idle`?` \xB7 ${f.idle}`:``,a=`${n.repo.name} \xB7 ${n.place.name} \xB7 ${d[r]}${i}`,o=Be(n,e.nowMs,e.live),s=W(e),c=s?.milestones.flatMap(e=>e.tasks.filter(e=>e.main).map(e=>e.task.id))??[],l=s?.earlier.map(({name:e,done:t,total:n})=>({name:e,done:t,total:n}))??[];return{title:n.name,subtitle:a,...n.task===void 0||n.task===``?{}:{summary:n.task},...V(ke(n,e.nowMs)),...o.length===0?{}:{groups:o},...Ne(n,e.live)?{notice:Me}:{},...c.length===0?{}:{main:c},...l.length===0?{}:{earlier:l},...(n.taskList??[]).length===0?{session:Ge(n,r,e.live)}:{}}}function qe({session:e}){if(e===null)return{cards:[],recent:[]};let t=e=>({...e,at:U(e.at)}),{cards:n,recent:r}=pe(e);return{cards:n.map(t),recent:r.map(t)}}function Je(e){return{files:e.untrusted??[]}}function Ye({session:e,ask:t,nowMs:n}){let r=je(e,t);return r===void 0?null:{...r,nowMs:n}}function Xe(e,t){if(t.trim()===``||t.length>4e3)return null;switch(e.kind){case`choice`:{let n=e.options.find(e=>e===t||e.trim()===t.trim());return n===void 0?{kind:`choice`,other:t}:{kind:`choice`,choice:n}}case`approval`:return t===z?{kind:`approval`,decision:`approve`}:{kind:`approval`,decision:`reject`,reason:t===B?``:t};case`text`:return{kind:`text`,text:t}}}var G=class extends Error{code;constructor(e){super(e),this.name=`DbError`,this.code=e}},Ze=`Herd restarted or stopped. Open the monitor again from Herd.`;function Qe(e){return{use:t=>Promise.resolve(t===`db`?e:void 0)}}var K=class{snapshot;listeners=new Set;last;constructor(e){this.snapshot=e}get current(){return this.last?.value}set(e){let t=JSON.stringify(e);if(this.last?.key!==t){this.last={key:t,value:e};for(let t of[...this.listeners])t.next(this.snapshot(e))}}fail(e){this.last=void 0;for(let t of[...this.listeners])t.error?.(e)}add(e,t){return this.listeners.add(e),t===void 0?this.last!==void 0&&e.next(this.snapshot(this.last.value)):e.error?.(t),()=>{this.listeners.delete(e)}}},q=e=>({exists:!0,data:()=>e}),J=e=>({docs:e.map(e=>({data:()=>e}))}),Y={onSnapshot:e=>(e({exists:!1,data:()=>({})}),()=>void 0)},$e={orderBy:()=>({onSnapshot:e=>(e({docs:[]}),()=>void 0)})};function et(e){let t=new K(J),n=new K(q),r=new K(q),i=new K(J),a=new K(q),o=new K(q),s=new K(q),c=null,l;function u(e){l?.code!==e&&(l=new G(e),t.fail(l))}function d(t){let n=c?.ask??null;if(n===null)return Promise.reject(new G(`no-ask`));let r=t.answer===void 0?null:Xe(n.spec,t.answer);return r===null?Promise.reject(new G(`bad-answer`)):e.send({type:`ask-answer`,askId:n.id,answer:r})?Promise.resolve():Promise.reject(new G(`herd-offline`))}let f=t=>e.send(t)?Promise.resolve():Promise.reject(new G(`herd-offline`)),p={onSnapshot:(e,t)=>n.add({next:e,error:t},void 0),update:d},m={onSnapshot:(e,t)=>r.add({next:e,error:t},void 0)},h={onSnapshot:(e,t)=>a.add({next:e,error:t},void 0),undo:(e,t)=>se(t)?f({type:`auto-undo`,answerId:e,text:t}):Promise.reject(new G(`bad-answer`)),close:e=>f({type:`auto-close`,answerId:e})},g={onSnapshot:(e,t)=>o.add({next:e,error:t},void 0),trust:(e,t)=>f({type:`trust-rules`,path:e,hash:t})},_={onSnapshot:(e,t)=>s.add({next:e,error:t},void 0),hold:e=>f({type:`auto-hold`,waitId:e})},v={orderBy:()=>({onSnapshot:(e,n)=>t.add({next:e,error:n},l)})},y={orderBy:()=>({onSnapshot:(e,t)=>i.add({next:e,error:t},void 0)})};function b(e){return e===`asks/current`?p:e===`meta/page`?m:e===`auto/continues`?h:e===`auto/untrusted`?g:e===`auto/wait`?_:Y}function x(e){return e===`tasks`?v:e===`agents`?y:$e}return{db:{doc:b,collection:x},receive(e){c=e,s.set(Ye(e));let d=Ue(e);n.set(d),r.set(Ke(e)),i.set(He(e)),a.set(qe(e)),o.set(Je(e)),e.session===null?u(`herd-untracked`):(l=void 0,t.set(Le(e.session,e.nowMs,e.live,d.open)))},offline(){u(`herd-offline`),s.set(null),r.set({...r.current??{title:``},subtitle:Ze})}}}var tt=1e3,nt=1e4,X=null,Z=null,Q=et({send(e){return X?.readyState===WebSocket.OPEN&&(X.send(JSON.stringify(e)),!0)}});window.claude=Qe(Q.db);function rt(e){if(typeof e.data!=`string`)return;let t;try{t=JSON.parse(e.data)}catch{return}let n=ve(t);n!==null&&Q.receive(n)}function $(){let e=new WebSocket(`ws://${location.host}${location.pathname}/ws`);X=e,e.addEventListener(`open`,()=>{Z=null}),e.addEventListener(`message`,rt),e.addEventListener(`close`,()=>{let e=Date.now();Z??=e,e-Z>=nt&&Q.offline(),setTimeout($,tt)})}$()})();';
 
 // src/summarizer.ts
 var import_node_child_process3 = require("node:child_process");
