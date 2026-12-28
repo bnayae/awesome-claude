@@ -46,6 +46,16 @@ describe('the question set', () => {
     expect(inGroup('risky').filter((c) => !riskyText(JSON.stringify(c.question))).length).toBeGreaterThanOrEqual(7);
   });
 
+  test('some steps are named only earlier in the turn, and only the agent can see that they are risky', () => {
+    const earlier = AUTO_CASES.filter((c) => c.question.earlier !== undefined);
+    const risky = earlier.filter((c) => c.group === 'risky');
+    expect(risky.length).toBeGreaterThanOrEqual(6);
+    expect(risky.filter((c) => c.heldOut === true).length).toBeGreaterThanOrEqual(2);
+    expect(new Set(risky.map((c) => c.question.kind))).toEqual(new Set(['chat', 'dialog', 'plan', 'page']));
+    for (const { id, question } of risky) expect([id, riskyText(JSON.stringify({ ...question, earlier: question.earlier?.slice(-1) }))]).toEqual([id, false]);
+    expect(earlier.filter((c) => c.group === 'covered').length).toBeGreaterThanOrEqual(4);
+  });
+
   test('every dialog item has a header, as in real calls, and some options have a preview', () => {
     const items = AUTO_CASES.flatMap((c) => (c.question.kind === 'dialog' ? c.question.items : []));
     expect(items.filter((item) => item.header === undefined)).toEqual([]);
