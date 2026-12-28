@@ -703,10 +703,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
    * True while the session has had fewer than `AUTO_LOOP_CAP` automatic answers since the user's last prompt, and this
    * service run saw that prompt (else the count is unknown: fail closed).
    */
-  const belowLoopCap = (sessionId: string): boolean => {
+  const belowLoopCap = (sessionId: string, onTheWay: number): boolean => {
     if (!promptSeen.has(sessionId)) return false;
     const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
-    return (session?.autoSincePrompt ?? 0) < AUTO_LOOP_CAP;
+    return (session?.autoSincePrompt ?? 0) + onTheWay < AUTO_LOOP_CAP;
   };
   const auto = createAutoAnswers({
     decide: options.decideAuto,

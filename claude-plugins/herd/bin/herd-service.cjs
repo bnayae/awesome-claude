@@ -7185,6 +7185,7 @@ function createUndos(deps) {
       const box = boxes.get(sessionId);
       return box !== void 0 && (box.sent.length > 0 || box.queue.length > 0);
     },
+    answersOut: (sessionId) => boxes.get(sessionId)?.sent.filter(({ letter }) => letter.kind === "answer").length ?? 0,
     ended: (sessionId) => {
       const box = boxes.get(sessionId);
       if (box === void 0) return;
@@ -7689,11 +7690,12 @@ function createAutoAnswers(deps) {
     pauses
   });
   const sessionOf = (sessionId) => state().agents[sessionId] ?? state().history.find((h) => h.id === sessionId);
+  const belowCap = (sessionId) => deps.belowCap(sessionId, undos.answersOut(sessionId));
   const gates = createGates({
     decide,
     now,
     schedule: deps.schedule,
-    belowCap: deps.belowCap,
+    belowCap,
     paused: (sessionId) => pauses.isOn(sessionId),
     changed: (sessionId, wait) => {
       if (wait !== null) {
@@ -7704,7 +7706,7 @@ function createAutoAnswers(deps) {
       if (session2?.autoWait !== void 0) update(applyAutoWaitEnd(state(), sessionId, session2.autoWait.id));
     }
   });
-  const rulesIn = (sessionId, cwd) => deps.decide === void 0 || pauses.isOn(sessionId) || !deps.belowCap(sessionId) ? [] : deps.rulesFor(cwd);
+  const rulesIn = (sessionId, cwd) => deps.decide === void 0 || pauses.isOn(sessionId) || !belowCap(sessionId) ? [] : deps.rulesFor(cwd);
   const stillApplies = (cwd) => (rule) => deps.rulesFor(cwd).some((found) => isSameRule(found, rule));
   const withBefore = (question, call) => async (signal) => {
     const before = call === void 0 ? new Error("the transcript of the question is not known") : await readBeforeCall(call, deps.schedule, signal);
@@ -9236,10 +9238,10 @@ async function startServer(options) {
       return [];
     }
   };
-  const belowLoopCap = (sessionId) => {
+  const belowLoopCap = (sessionId, onTheWay) => {
     if (!promptSeen.has(sessionId)) return false;
     const session2 = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
-    return (session2?.autoSincePrompt ?? 0) < AUTO_LOOP_CAP;
+    return (session2?.autoSincePrompt ?? 0) + onTheWay < AUTO_LOOP_CAP;
   };
   const auto = createAutoAnswers({
     decide: options.decideAuto,

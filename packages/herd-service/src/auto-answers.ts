@@ -61,7 +61,8 @@ export interface AutoAnswersDeps {
   readonly decide: DecideAuto | undefined;
   /** The trusted, enabled rules for a folder. */
   readonly rulesFor: (cwd: string) => readonly ScopedRule[];
-  readonly belowCap: GateDeps['belowCap'];
+  /** `onTheWay`: answers that went out and are not in the count yet. */
+  readonly belowCap: (sessionId: string, onTheWay: number) => boolean;
   readonly now: () => number;
   readonly schedule: GateDeps['schedule'];
   readonly state: () => HerdState;
@@ -328,11 +329,12 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
   });
   const sessionOf = (sessionId: string): Agent | undefined => state().agents[sessionId] ?? state().history.find((h) => h.id === sessionId);
 
+  const belowCap = (sessionId: string): boolean => deps.belowCap(sessionId, undos.answersOut(sessionId));
   const gates = createGates({
     decide,
     now,
     schedule: deps.schedule,
-    belowCap: deps.belowCap,
+    belowCap,
     paused: (sessionId) => pauses.isOn(sessionId),
     changed: (sessionId, wait) => {
       if (wait !== null) {
@@ -345,7 +347,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
   });
 
   /** The rules that may answer now. None when the engine is off, after an undo, or when the session had all its automatic answers. */
-  const rulesIn = (sessionId: string, cwd: string): readonly ScopedRule[] => (deps.decide === undefined || pauses.isOn(sessionId) || !deps.belowCap(sessionId) ? [] : deps.rulesFor(cwd));
+  const rulesIn = (sessionId: string, cwd: string): readonly ScopedRule[] => (deps.decide === undefined || pauses.isOn(sessionId) || !belowCap(sessionId) ? [] : deps.rulesFor(cwd));
 
   /** True when a new read of the rules still gives this one: up to 10 minutes passed since the agent used it. */
   const stillApplies = (cwd: string): NonNullable<GateInput['applies']> => (rule) => deps.rulesFor(cwd).some((found) => isSameRule(found, rule));

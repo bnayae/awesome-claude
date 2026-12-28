@@ -1976,6 +1976,25 @@ describe('a chat question while the mod is there', () => {
     expect(logLines()).toHaveLength(1);
   });
 
+  test('a fifth answer whose end is not known yet counts already: a dialog in its turn waits for the owner', async () => {
+    await start();
+    for (let i = 1; i <= 5; i += 1) {
+      await next({ tells: true });
+      await stop();
+      await opened(i);
+      await handedOut();
+      await hook('UserPromptSubmit', { prompt: i < 5 ? REASON : `${REASON} Be brief.` });
+      if (i < 5) await next();
+    }
+    expect((await session()).autoSincePrompt).toBe(4);
+    const held = ask('dialog');
+    await until(async () => (await session()).dialogQuestion !== undefined);
+    await polled(60);
+    expect(await held.done).toEqual({});
+    expect((await session()).autoSincePrompt).toBe(5);
+    expect(calls).toHaveLength(5);
+  });
+
   test('an answer that never reached the mod counts too, but the question stays and nothing says that it was given', async () => {
     await asked();
     await answerOf();

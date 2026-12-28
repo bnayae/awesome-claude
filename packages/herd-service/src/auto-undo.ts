@@ -64,6 +64,8 @@ export interface Undos {
   workFailed(sessionId: string): void;
   /** A prompt waits for the mod, or is with it. */
   busy(sessionId: string): boolean;
+  /** The chat answers that the mod has and that are not counted yet. */
+  answersOut(sessionId: string): number;
   ended(sessionId: string): void;
   stop(): void;
 }
@@ -333,6 +335,7 @@ export function createUndos(deps: UndoDeps): Undos {
       const box = boxes.get(sessionId);
       return box !== undefined && (box.sent.length > 0 || box.queue.length > 0);
     },
+    answersOut: (sessionId) => boxes.get(sessionId)?.sent.filter(({ letter }) => letter.kind === 'answer').length ?? 0,
     ended: (sessionId) => {
       const box = boxes.get(sessionId);
       if (box === undefined) return;
