@@ -141,6 +141,8 @@ export interface AutoAnswers {
   takeNote(sessionId: string): string | undefined;
   /** True while a rule may answer this `Stop`, so no other check needs to run for it. */
   claims(sessionId: string, stoppedAt: number): boolean;
+  /** True while a session with its mod has something to undo, to answer or to send. The service must not stop then: all of it is only in memory. */
+  isNeeded(): boolean;
   /** Leaves every open question to the owner. */
   stop(): void;
 }
@@ -439,6 +441,13 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     });
   };
 
+  /** The mod has something to wait for in this session. */
+  const isAwaited = (sessionId: string): boolean => {
+    const session = sessionOf(sessionId);
+    const canUndo = session?.closedAt === undefined && session?.autoContinues?.some((item) => item.id !== undefined && item.undone !== true) === true;
+    return canUndo || undos.busy(sessionId) || isViaMod(sessionId);
+  };
+
   return {
     dialog: async (event, toolInput, gone, opened) => {
       const { sessionId, cwd } = event;
@@ -554,10 +563,9 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       if (failed !== undefined) undos.failed(sessionId, failed);
       if (done !== undefined) undos.done(sessionId, done);
       const prompt = undos.take(sessionId, pending);
-      const session = sessionOf(sessionId);
-      const canUndo = session?.closedAt === undefined && session?.autoContinues?.some((item) => item.id !== undefined && item.undone !== true) === true;
-      return { undoable: canUndo || undos.busy(sessionId) || isViaMod(sessionId), prompt };
+      return { undoable: isAwaited(sessionId), prompt };
     },
+    isNeeded: () => undos.presentSessions().some((sessionId) => isAwaited(sessionId) || gates.openKind(sessionId) !== undefined),
     typed: (sessionId, text) => { origins.typed(sessionId, text); },
     received: (event, at, apply) => {
       const { sessionId } = event;

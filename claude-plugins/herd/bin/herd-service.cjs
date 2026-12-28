@@ -7179,6 +7179,7 @@ function createUndos(deps) {
       for (const { apply } of held) apply?.(at2);
     },
     modPresent: present,
+    presentSessions: () => [...boxes.keys()].filter(present),
     workDone: (sessionId) => {
       allWorkEnds(sessionId, "undone");
     },
@@ -7790,6 +7791,11 @@ function createAutoAnswers(deps) {
       }
     });
   };
+  const isAwaited = (sessionId) => {
+    const session2 = sessionOf(sessionId);
+    const canUndo = session2?.closedAt === void 0 && session2?.autoContinues?.some((item) => item.id !== void 0 && item.undone !== true) === true;
+    return canUndo || undos.busy(sessionId) || isViaMod(sessionId);
+  };
   return {
     dialog: async (event, toolInput2, gone, opened) => {
       const { sessionId, cwd } = event;
@@ -7902,10 +7908,9 @@ function createAutoAnswers(deps) {
       if (failed !== void 0) undos.failed(sessionId, failed);
       if (done !== void 0) undos.done(sessionId, done);
       const prompt = undos.take(sessionId, pending);
-      const session2 = sessionOf(sessionId);
-      const canUndo = session2?.closedAt === void 0 && session2?.autoContinues?.some((item) => item.id !== void 0 && item.undone !== true) === true;
-      return { undoable: canUndo || undos.busy(sessionId) || isViaMod(sessionId), prompt };
+      return { undoable: isAwaited(sessionId), prompt };
     },
+    isNeeded: () => undos.presentSessions().some((sessionId) => isAwaited(sessionId) || gates.openKind(sessionId) !== void 0),
     typed: (sessionId, text3) => {
       origins.typed(sessionId, text3);
     },
@@ -8758,6 +8763,7 @@ function nonceOf(req) {
   const nonce = req.headers["x-herd-nonce"];
   return typeof nonce === "string" && nonce !== "" ? nonce : void 0;
 }
+var SLEPT_MS2 = 6e4;
 async function otherServiceAlive(info, ownPort) {
   if (info.port === ownPort) return false;
   return await verifiedHealth(info, 2e3) !== null;
@@ -9796,8 +9802,11 @@ async function startServer(options) {
       polling = false;
     });
   }, options.pollMs);
+  let idleCheckAt = now();
   const idleTimer = setInterval(() => {
-    if (clients.size > 0 || Object.keys(state.agents).length > 0) lastBusyAt = now();
+    const slept = now() - idleCheckAt >= SLEPT_MS2;
+    idleCheckAt = now();
+    if (slept || clients.size > 0 || Object.keys(state.agents).length > 0 || auto.isNeeded()) lastBusyAt = now();
     else if (now() - lastBusyAt >= options.idleStopMs) {
       log("idle, stopping");
       void stop().then(() => options.onIdleStop?.());

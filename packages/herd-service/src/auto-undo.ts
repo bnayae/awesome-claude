@@ -58,6 +58,8 @@ export interface Undos {
   turnRuns(sessionId: string, at: number): void;
   /** Took within the last 10 s. */
   modPresent(sessionId: string): boolean;
+  /** The sessions whose mod is there. */
+  presentSessions(): readonly string[];
   /** Claude ended its turn or asks again, so the work of the undos that arrived is done. */
   workDone(sessionId: string): void;
   /** The turn failed. The owner can ask for these undos again. */
@@ -327,6 +329,7 @@ export function createUndos(deps: UndoDeps): Undos {
       for (const { apply } of held) apply?.(at);
     },
     modPresent: present,
+    presentSessions: () => [...boxes.keys()].filter(present),
     workDone: (sessionId) => {
       allWorkEnds(sessionId, 'undone');
     },

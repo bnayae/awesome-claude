@@ -137,6 +137,9 @@ function nonceOf(req: IncomingMessage): string | undefined {
   return typeof nonce === 'string' && nonce !== '' ? nonce : undefined;
 }
 
+/** No idle check for so long: the computer slept. The checks run every 5 s at most. */
+const SLEPT_MS = 60_000;
+
 /** True when another service (another port) in the file is alive and proves the answer key. */
 async function otherServiceAlive(info: ServiceInfo, ownPort: number): Promise<boolean> {
   if (info.port === ownPort) return false;
@@ -1299,8 +1302,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       polling = false;
     });
   }, options.pollMs);
+  let idleCheckAt = now();
   const idleTimer = setInterval(() => {
-    if (clients.size > 0 || Object.keys(state.agents).length > 0) lastBusyAt = now();
+    // The computer slept: no mod could ask in that time.
+    const slept = now() - idleCheckAt >= SLEPT_MS;
+    idleCheckAt = now();
+    if (slept || clients.size > 0 || Object.keys(state.agents).length > 0 || auto.isNeeded()) lastBusyAt = now();
     else if (now() - lastBusyAt >= options.idleStopMs) {
       log('idle, stopping');
       void stop().then(() => options.onIdleStop?.());

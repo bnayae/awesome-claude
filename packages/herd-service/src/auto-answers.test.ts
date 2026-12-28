@@ -1361,6 +1361,69 @@ async function paused(): Promise<void> {
 }
 const ownerPrompt = (prompt: string): Promise<Response> => hook('UserPromptSubmit', { prompt });
 
+describe('the idle stop', () => {
+  const IDLE = 600 * S;
+  let stops = 0;
+  const quietly = async (): Promise<void> => {
+    stops = 0;
+    await start({ idleStopMs: 60, onIdleStop: () => { stops += 1; }, now: () => now });
+  };
+  /** The session ends its turn, and the clock passes the idle time in small steps. `mod`: it asks once in each. */
+  const idle = async (mod: boolean): Promise<void> => {
+    for (let ms = 0; ms < IDLE; ms += 9 * S) {
+      if (mod && stops === 0) await next();
+      now += 9 * S;
+      await new Promise((done) => setTimeout(done, 1));
+    }
+    await new Promise((done) => setTimeout(done, 100));
+  };
+  const finished = async (): Promise<void> => {
+    rules = [];
+    await hook('Stop', { last_assistant_message: 'Done.' });
+  };
+
+  test('an answer that can be undone keeps the service while the mod is there', async () => {
+    await quietly();
+    const { id } = await answered();
+    await finished();
+    await idle(true);
+    expect(stops).toBe(0);
+    expect(await lastAnswer()).toMatchObject({ id });
+    // The mod went away.
+    await idle(false);
+    expect(stops).toBe(1);
+  });
+
+  test('with the mod and nothing to undo it stops as before', async () => {
+    await quietly();
+    await finished();
+    await next();
+    await idle(false);
+    expect(stops).toBe(1);
+  });
+
+  test('an answer that was undone does not keep it', async () => {
+    await quietly();
+    await undone();
+    await finished();
+    expect((await lastAnswer()).undone).toBe(true);
+    await next();
+    await idle(true).catch(() => undefined);
+    expect(stops).toBe(1);
+  });
+
+  test('a computer that slept is not idle time', async () => {
+    await quietly();
+    await answered();
+    await finished();
+    await next();
+    await new Promise((done) => setTimeout(done, 60));
+    now += 10 * IDLE;
+    await new Promise((done) => setTimeout(done, 40));
+    expect(stops).toBe(0);
+  });
+});
+
 describe('undo', () => {
   test.each(SENDERS)('%s asks for it: it goes to the mod once, and the question comes back for the owner only', async (_name, send) => {
     await start();
