@@ -33,7 +33,7 @@ import {
 import { AUTO_DECIDE_TIMEOUT_MS, type DecideAuto } from './auto-decide.js';
 import { createGates, type GateDeps, type GateEnd, type GateInput } from './auto-gate.js';
 import { createUndos, type Outgoing, type Undos } from './auto-undo.js';
-import { isUnanswered, pause, readBeforeCall, wasDone, type ToolCall } from './before-call.js';
+import { isUnanswered, pause, readBeforeCall, readBeforeStop, wasDone, type ToolCall, type TurnText } from './before-call.js';
 import { createPromptOrigins } from './prompt-origin.js';
 import { createUndoPauses } from './undo-pause.js';
 
@@ -355,15 +355,21 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
 
   /** True when a new read of the rules still gives this one: up to 10 minutes passed since the agent used it. */
   const stillApplies = (cwd: string): NonNullable<GateInput['applies']> => (rule) => deps.rulesFor(cwd).some((found) => isSameRule(found, rule));
-  /** Adds what Claude wrote before the question. The word check and the agent must see it. */
-  const withBefore = (question: Exclude<AutoQuestion, { readonly kind: 'chat' }>, call: ToolCall | undefined): NonNullable<GateInput['prepare']> => async (signal) => {
-    const before = call === undefined ? new Error('the transcript of the question is not known') : await readBeforeCall(call, deps.schedule, signal);
+  /** Adds what Claude wrote before the question in the same turn. The word check and the agent must see it. */
+  const withBefore = (question: AutoQuestion, read: (signal: AbortSignal) => Promise<TurnText | Error>): NonNullable<GateInput['prepare']> => async (signal) => {
+    const before = await read(signal);
     if (before instanceof Error) {
       if (!signal.aborted) log(`auto check failed: ${before.message}`);
       return before;
     }
-    return before.text === undefined ? question : { ...question, lastMessage: before.text };
+    const { text, earlier } = before;
+    // The last message of a chat is the hook's own.
+    return { ...question, ...(text === undefined || question.kind === 'chat' ? {} : { lastMessage: text }), ...(earlier === undefined ? {} : { earlier }) };
   };
+  const NO_TRANSCRIPT = new Error('the transcript of the question is not known');
+  const beforeCall = (call: ToolCall | undefined) => (signal: AbortSignal): Promise<TurnText | Error> => (call === undefined ? Promise.resolve(NO_TRANSCRIPT) : readBeforeCall(call, deps.schedule, signal));
+  const beforeStop = ({ event: { transcriptPath }, message }: ChatTurn) => (signal: AbortSignal): Promise<TurnText | Error> =>
+    transcriptPath === undefined ? Promise.resolve(NO_TRANSCRIPT) : readBeforeStop(transcriptPath, message, deps.schedule, signal);
 
   /** Counts and logs an answer that goes out now. False when nobody waits for it or the session moved on: then it must not go out. */
   const count = (sessionId: string, cwd: string, item: AutoContinue, gone: AbortSignal, apply: (from: HerdState) => HerdState): boolean => {
@@ -386,8 +392,10 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
   });
 
   /** The question at the end of an applied `Stop`. Null when it stays with the owner: then it shows. */
-  const gateChat = async ({ event: { sessionId, cwd }, message, rules, at }: ChatTurn, show: (question: string) => void, gone?: AbortSignal): Promise<AnswerEnd | null> => {
-    const end = await gates.open({ sessionId, kind: 'chat', question: { kind: 'chat', lastMessage: message }, rules, openedAt: at, ...(gone === undefined ? {} : { gone }), asked: show, applies: stillApplies(cwd) });
+  const gateChat = async (turn: ChatTurn, show: (question: string) => void, gone?: AbortSignal): Promise<AnswerEnd | null> => {
+    const { event: { sessionId, cwd }, message, rules, at } = turn;
+    const question = { kind: 'chat', lastMessage: message } as const;
+    const end = await gates.open({ sessionId, kind: 'chat', question, rules, openedAt: at, ...(gone === undefined ? {} : { gone }), prepare: withBefore(question, beforeStop(turn)), asked: show, applies: stillApplies(cwd) });
     if (stopped || !deps.stillStopped(sessionId, at)) return null;
     if (end.kind === 'answer') return end;
     if (end.question !== undefined) show(end.question);
@@ -464,7 +472,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
         await pause(LAST_LOOK_MS, deps.schedule, signal);
         return call !== undefined && (await isUnanswered(call));
       };
-      const end = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, call), stillOpen, applies: stillApplies(cwd) });
+      const end = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, beforeCall(call)), stillOpen, applies: stillApplies(cwd) });
       if (end.kind !== 'answer') return null;
       const reply: DialogReply = question.kind === 'plan' ? { decision: 'approve-plan' } : { decision: 'answer', answers: dialogAnswers(question.items, end.decision) };
       const shown = question.kind === 'plan' ? 'Approved' : end.decision.answers.map(labelsText).join('; ');
@@ -507,7 +515,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       const rules = cwd === undefined || spec.kind === 'text' ? [] : rulesIn(sessionId, cwd);
       if (cwd === undefined || rules.length === 0) return null;
       const question = { kind: 'page', spec } as const;
-      const end = await gates.open({ sessionId, kind: 'page', question, rules, openedAt, gone, prepare: withBefore(question, call), applies: stillApplies(cwd) });
+      const end = await gates.open({ sessionId, kind: 'page', question, rules, openedAt, gone, prepare: withBefore(question, beforeCall(call)), applies: stillApplies(cwd) });
       if (end.kind !== 'answer') return null;
       const choice = end.decision.answers[0]?.[0];
       if (spec.kind === 'choice' && choice === undefined) return null;

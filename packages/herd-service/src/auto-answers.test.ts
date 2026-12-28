@@ -45,6 +45,8 @@ let timers: Set<{ readonly at: number; readonly run: () => void }>;
 let calls: Call[];
 /** What Claude wrote before the question. Null: nothing in this turn. */
 let before: string | null;
+/** False: Claude Code writes the last text later, or never. */
+let writesText: boolean;
 let toolCalls: number;
 /** What the agent says. A promise that never settles: it is still thinking. */
 let agent: (question: AutoQuestion) => Promise<AutoDecision | Error>;
@@ -106,6 +108,7 @@ beforeEach(() => {
   calls = [];
   before = 'I have two colors.';
   toolCalls = 0;
+  writesText = true;
   logs = [];
   rules = [rule(30)];
   agent = (question) => Promise.resolve(FITS[question.kind]);
@@ -153,11 +156,19 @@ async function start(over: Partial<ServerOptions> = {}, engine = true): Promise<
   await hook('UserPromptSubmit', { prompt: 'paint the wall' });
 }
 
+/** Claude Code has written a prompt and the last text of a turn when their hooks run. Gives the body with the path. */
+function written(body: object): object {
+  if (!isRecord(body) || body['transcript_path'] !== undefined || body['agent_id'] !== undefined) return body;
+  const [type, content] = body['hook_event_name'] === 'Stop' ? ['assistant', body['last_assistant_message']] : ['user', body['prompt']];
+  if (typeof content !== 'string') return body;
+  if (writesText) appendFileSync(transcript(), line(type, [{ type: 'text', text: content }]));
+  return { ...body, transcript_path: transcript() };
+}
 function post(route: string, body: object, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<Response> {
   return fetch(`http://127.0.0.1:${String(info.port)}${route}`, {
     method: 'POST',
     headers: { 'x-herd-token': info.token, 'x-herd-nonce': 'n0', 'x-herd-accepts': 'dialog-answer', ...headers },
-    body: JSON.stringify(body),
+    body: JSON.stringify(written(body)),
     ...(signal === undefined ? {} : { signal }),
   });
 }
@@ -1015,6 +1026,72 @@ describe.each(['dialog', 'plan', 'page'] as const)('what Claude wrote before a %
     expect(calls).toEqual([]);
     expect(logs.join()).toMatch(/^auto check failed: the transcript /);
     expect(logs.join()).not.toMatch(/QUAGGA|s1\.jsonl/);
+  });
+});
+
+describe('the text of the turn', () => {
+  const reply = (id: string, value: string): string => `${JSON.stringify({ type: 'assistant', message: { id, content: [{ type: 'text', text: value }] } })}\n`;
+  const RESULT = line('user', [{ type: 'tool_result', tool_use_id: 'toolu_u', content: 'ok' }]);
+  /** The turn: some texts, each before a tool call. */
+  const wrote = (...texts: readonly string[]): void => {
+    appendFileSync(transcript(), texts.map((value, i) => `${reply(`m${String(i)}`, value)}${RESULT}`).join(''));
+  };
+  /** The question of this kind at the end of the turn. */
+  const asks = (kind: AutoKind): Held =>
+    hold(...requestOf(kind), kind === 'chat' ? undefined : callTool(kind, false).then((call) => {
+      // Without the prompt that `callTool` writes: the turn goes on.
+      writeFileSync(transcript(), `${readFileSync(transcript(), 'utf8').replace(line('user', 'paint'), '')}${call}`);
+    }));
+
+  test.each(KINDS)('%s: the agent gets the earlier text, and the rule answers', async (kind) => {
+    await start();
+    wrote('I looked at the walls.', 'I have two brushes.');
+    const held = asks(kind);
+    await opened();
+    expect(calls[0]?.question).toMatchObject({ kind, earlier: ['I looked at the walls.', 'I have two brushes.'] });
+    await advance(30 * S + (kind === 'dialog' || kind === 'plan' ? LAST_LOOK : 0));
+    expect(await held.done).toEqual(replyOf(kind));
+  });
+
+  test.each(KINDS)('%s: a risky step in the text block before leaves it to the owner, and no view or log shows it', async (kind) => {
+    await start();
+    const seen = await watch();
+    wrote('Next I drop the old QUAGGA table.');
+    asks(kind);
+    await until(() => calls.length === 1);
+    await until(async () => !(await waits()));
+    await nothingCounted();
+    expect(`${seen()}${logs.join()}`).not.toContain('QUAGGA');
+  });
+
+  test('chat: the last text comes into the transcript late', async () => {
+    await start();
+    writesText = false;
+    const held = ask('chat');
+    await until(() => timers.size === 2);
+    expect(calls).toEqual([]);
+    appendFileSync(transcript(), reply('m1', 'I have two colors. Which color do you want?'));
+    await advance(100);
+    await opened();
+    await advance(30 * S);
+    expect(await held.done).toEqual(replyOf('chat'));
+  });
+
+  test.each<[string, () => void]>([
+    ['the last text never comes', () => { writesText = false; }],
+    ['there is no transcript', () => { writesText = false; rmSync(transcript()); }],
+  ])('chat: %s: the owner answers, with no agent call', async (_name, first) => {
+    await start();
+    first();
+    const held = ask('chat');
+    for (let look = 0; look < 40 && held.body === undefined; look += 1) {
+      await advance(100);
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    expect(await held.done).toEqual({});
+    await nothingCounted();
+    expect(calls).toEqual([]);
+    expect(logs).toContainEqual(expect.stringMatching(/^auto check failed: the transcript /));
   });
 });
 

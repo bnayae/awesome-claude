@@ -3,7 +3,8 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { isUnanswered, readBeforeCall, textBeforeCall, wasDone } from './before-call.js';
+import { LAST_MESSAGE_MAX } from '@herd/model';
+import { EARLIER_TEXT_MAX, isUnanswered, readBeforeCall, readBeforeStop, textBeforeCall, textBeforeStop, wasDone } from './before-call.js';
 
 const ID = 'toolu_1';
 /** A line of Claude's reply that holds the call. */
@@ -20,16 +21,16 @@ const NOTICE = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</s
 const other = JSON.stringify({ type: 'attachment', attachment: { text: 'x' } });
 
 describe('textBeforeCall', () => {
-  test.each<[string, string[], string | undefined]>([
+  test.each<[string, string[], string | undefined, string[]?]>([
     ['one line for each part, as Claude Code writes it', [prompt('go'), other, said({ type: 'thinking', thinking: 'x' }), said(text('Next I paint.')), said(call())], 'Next I paint.'],
     ['one line with all parts', [prompt('go'), said(text('Next I paint.'), call(), text('later'))], 'Next I paint.'],
     ['two texts in a row', [prompt('go'), said(text('One.')), said(text('Two.')), said(call())], 'One.\n\nTwo.'],
     ['a tool call with no result yet between the text and the question', [prompt('go'), said(text('One.')), said(call('toolu_0', 'Read')), said(text('Two.')), said(call())], 'One.\n\nTwo.'],
-    ['text before an earlier tool call stays out', [prompt('go'), earlier(text('Old.')), earlier(call('toolu_0', 'Read')), result, said(text('Next I paint.')), said(call())], 'Next I paint.'],
-    ['only text before an earlier tool call: the last one counts', [prompt('go'), oldest(text('Oldest.')), oldest(call('toolu_a', 'Read')), result, earlier(text('Next I drop')), earlier(text('the old table.')), earlier(call('toolu_0', 'TaskUpdate')), result, said(call())], 'Next I drop\n\nthe old table.'],
+    ['text before an earlier tool call is earlier text', [prompt('go'), earlier(text('Old.')), earlier(call('toolu_0', 'Read')), result, said(text('Next I paint.')), said(call())], 'Next I paint.', ['Old.']],
+    ['only text before an earlier tool call: the last one counts', [prompt('go'), oldest(text('Oldest.')), oldest(call('toolu_a', 'Read')), result, earlier(text('Next I drop')), earlier(text('the old table.')), earlier(call('toolu_0', 'TaskUpdate')), result, said(call())], 'Next I drop\n\nthe old table.', ['Oldest.']],
     ['only text before two earlier tool calls', [prompt('go'), oldest(text('Next I drop the old table.')), oldest(call('toolu_a', 'TaskUpdate')), result, earlier(call('toolu_0', 'Read')), result, said(call())], 'Next I drop the old table.'],
     ['text of the turn before, and a tool call in this one', [prompt('go'), oldest(text('Old turn.')), prompt('again'), earlier(call('toolu_0', 'Read')), result, said(call())], undefined],
-    ['the result of a parallel call inside the same reply', [prompt('go'), earlier(text('Old.')), said(text('Next I paint.')), said(call('toolu_0', 'Read')), result, said(call())], 'Next I paint.'],
+    ['the result of a parallel call inside the same reply', [prompt('go'), earlier(text('Old.')), said(text('Next I paint.')), said(call('toolu_0', 'Read')), result, said(call())], 'Next I paint.', ['Old.']],
     ['a turn with no text', [prompt('go'), said(text('Old turn.')), prompt('again'), said(call())], undefined],
     ['a turn that started with blocks', [said(text('Old turn.')), prompt([text('again')]), said(call())], undefined],
     ['a note of Claude Code inside the turn', [prompt('go'), said(text('Next I paint.')), prompt('note', { isMeta: true }), said(call())], 'Next I paint.'],
@@ -39,8 +40,23 @@ describe('textBeforeCall', () => {
     ['text of a subagent', [prompt('go'), JSON.stringify({ type: 'assistant', isSidechain: true, message: { content: [text('Sub.')] } }), said(call())], undefined],
     ['blank text', [prompt('go'), said(text('  \n')), said(call())], undefined],
     ['lines after the call', [prompt('go'), said(text('Next I paint.')), said(call()), said(text('Later.')), 'not json'], 'Next I paint.'],
-  ])('%s', (_name, lines, expected) => {
-    expect(textBeforeCall(lines, ID, true)).toEqual({ found: true, ...(expected === undefined ? {} : { text: expected }) });
+  ])('%s', (_name, lines, expected, before) => {
+    expect(textBeforeCall(lines, ID, true)).toEqual({ found: true, ...(expected === undefined ? {} : { text: expected }), ...(before === undefined ? {} : { earlier: before }) });
+  });
+
+  test('the earlier blocks of the turn come oldest first', () => {
+    const lines = [prompt('go'), said(text('Old turn.')), prompt('again'), oldest(text('One.')), oldest(text('Two.')), result, earlier(text('Three.')), result, said(text('Four.')), said(call())];
+    expect(textBeforeCall(lines, ID, true)).toEqual({ found: true, text: 'Four.', earlier: ['One.\n\nTwo.', 'Three.'] });
+  });
+
+  test('a long turn: older text than the agent reads is not needed, so a part of the file is enough', () => {
+    const reply = (id: string, value: string): string => JSON.stringify({ type: 'assistant', message: { id, content: [text(value)] } });
+    const long = 'x'.repeat(EARLIER_TEXT_MAX);
+    const end = [result, said(text('Shall I go on?')), said(call())];
+    expect(textBeforeCall([reply('m1', 'cut'), result, reply('m2', long), ...end], ID, false)).toEqual({ found: true, text: 'Shall I go on?', earlier: [long] });
+    expect(textBeforeCall([reply('m1', 'cut'), result, reply('m2', long.slice(1)), ...end], ID, false)).toBeInstanceOf(Error);
+    // The start of the block may be cut.
+    expect(textBeforeCall([reply('m2', long), ...end], ID, false)).toBeInstanceOf(Error);
   });
 
   test('a call that is not there, also when only a result names it', () => {
@@ -55,6 +71,47 @@ describe('textBeforeCall', () => {
     ['a part of the file that may have cut the text', [said(text('end of it.')), said(call())], false],
   ])('%s: an Error without its text', (_name, lines, whole) => {
     expect(textBeforeCall(lines, ID, whole)).toEqual(new Error('the transcript is not clear before the question'));
+  });
+});
+
+describe('textBeforeStop', () => {
+  const ASKS = 'Shall I go on?';
+  test.each<[string, string[], string[]?]>([
+    ['only the question', [prompt('go'), said(text(ASKS))]],
+    ['Claude Code gives the last text of the reply, trimmed', [prompt('go'), said(text('  Next I paint.  ')), said(text(`\n${ASKS}\n\n`))], ['  Next I paint.  ']],
+    ['two texts in one line', [prompt('go'), said(text('Next I paint.'), text(ASKS))], ['Next I paint.']],
+    ['text before a tool call', [prompt('go'), oldest(text('Next I drop the old table.')), oldest(call('toolu_a', 'TaskUpdate')), result, earlier(text('I updated the list.')), earlier(call('toolu_0', 'Read')), result, said(text(ASKS))], ['Next I drop the old table.', 'I updated the list.']],
+    ['text of the turn before', [prompt('go'), oldest(text('Old turn.')), prompt('again'), said(text(ASKS))]],
+    ['a hook that let the turn go on', [prompt('go'), oldest(text('Next I paint.')), prompt('Stop hook feedback', { isMeta: true }), said(text(ASKS))], ['Next I paint.']],
+    ['lines of Claude Code after it', [prompt('go'), said(text(ASKS)), other, JSON.stringify({ type: 'last-prompt' }), JSON.stringify({ type: 'assistant', isSidechain: true, message: { content: [text('Sub.')] } })]],
+  ])('%s', (_name, lines, before) => {
+    expect(textBeforeStop(lines, ASKS, true)).toMatchObject({ found: true, ...(before === undefined ? {} : { earlier: before }) });
+    if (before === undefined) expect(textBeforeStop(lines, ASKS, true)).not.toHaveProperty('earlier');
+  });
+
+  test.each<[string, string[]]>([
+    ['nothing', []],
+    ['the last text is not written yet', [prompt('go'), said(text('Next I drop the old table.')), said(call('toolu_0', 'Read')), result]],
+    ['another text is the last one', [prompt('go'), said(text('Next I drop the old table.'))]],
+    ['a longer text that ends the same', [prompt('go'), said(text(`Next I drop the old table. ${ASKS}`))]],
+    ['the same text before a tool call', [prompt('go'), said(text(ASKS)), said(call('toolu_0', 'Read')), result]],
+    ['the same text before a hook let the turn go on', [prompt('go'), said(text(ASKS)), prompt('Stop hook feedback', { isMeta: true })]],
+  ])('%s: not there yet', (_name, lines) => {
+    expect(textBeforeStop(lines, ASKS, true)).toEqual({ found: false });
+  });
+
+  test('of a long text the hook keeps the end', () => {
+    const long = `START${'x'.repeat(LAST_MESSAGE_MAX)}`;
+    expect(textBeforeStop([prompt('go'), said(text(long))], long.slice(-LAST_MESSAGE_MAX), true)).toEqual({ found: true, text: long });
+  });
+
+  test.each<[string, string[], boolean]>([
+    ['a broken last line', [prompt('go'), said(text(ASKS)), '{"type":"assistant"'], true],
+    ['a broken line in the turn', [prompt('go'), '{"type":"assistant"', said(text(ASKS))], true],
+    ['the summary of a compacted session', [prompt('summary', { isCompactSummary: true }), said(text(ASKS))], true],
+    ['a part of the file that starts inside the turn', [said(text(ASKS))], false],
+  ])('%s: an Error', (_name, lines, whole) => {
+    expect(textBeforeStop(lines, ASKS, whole)).toBeInstanceOf(Error);
   });
 });
 
@@ -107,6 +164,27 @@ describe('readBeforeCall', () => {
   test('only the end of a long transcript is read', async () => {
     writeFileSync(file, `${prompt('x'.repeat(2_000_000))}\n${prompt('é'.repeat(1_000))}\n${said(text('Next I paint.'))}\n${said(call())}\n`);
     expect(await read()).toEqual({ text: 'Next I paint.' });
+  });
+
+  test('a turn that started before the end of the transcript that is read first', async () => {
+    const big = prompt([{ type: 'tool_result', tool_use_id: 'toolu_0', content: 'x'.repeat(2_000_000) }]);
+    writeFileSync(file, `${prompt('go')}\n${earlier(text('Next I drop the old table.'))}\n${big}\n${said(text('Next I paint.'))}\n${said(call())}\n`);
+    expect(await read()).toEqual({ text: 'Next I paint.', earlier: ['Next I drop the old table.'] });
+  });
+
+  test('at a Stop the last lines may come late', async () => {
+    writeFileSync(file, `${prompt('go')}\n${earlier(text('Next I drop the old table.'))}\n`);
+    onWait = () => {
+      if (waited.length === 2) appendFileSync(file, `${result}\n`);
+      if (waited.length === 3) appendFileSync(file, `${said(text('Shall I go on?'))}\n`);
+    };
+    const stop = (): ReturnType<typeof readBeforeStop> => readBeforeStop(file, 'Shall I go on?', schedule, new AbortController().signal);
+    expect(await stop()).toEqual({ text: 'Shall I go on?', earlier: ['Next I drop the old table.'] });
+    expect(waited).toHaveLength(3);
+    // It never comes.
+    writeFileSync(file, `${prompt('go')}\n`);
+    onWait = () => undefined;
+    expect(await stop()).toEqual(new Error('the transcript does not show the question'));
   });
 
   test('a file that is missing or not a regular file: an Error at once, without the path', async () => {

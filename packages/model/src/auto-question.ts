@@ -17,12 +17,18 @@ export interface AutoItem {
   readonly multiSelect: boolean;
 }
 
+/** What Claude wrote in the same turn before `lastMessage`: blocks of text, oldest first. */
+interface EarlierText {
+  readonly earlier?: readonly string[];
+}
+
 /** A question that Claude asks the owner. `lastMessage` of the other kinds: what Claude wrote before it. */
-export type AutoQuestion =
+export type AutoQuestion = EarlierText & (
   | { readonly kind: 'chat'; readonly lastMessage: string }
   | { readonly kind: 'dialog'; readonly items: readonly AutoItem[]; readonly lastMessage?: string }
   | { readonly kind: 'plan'; readonly plan: string; readonly lastMessage?: string }
-  | { readonly kind: 'page'; readonly spec: AskSpec; readonly lastMessage?: string };
+  | { readonly kind: 'page'; readonly spec: AskSpec; readonly lastMessage?: string }
+);
 
 export type AutoDecision =
   | {
