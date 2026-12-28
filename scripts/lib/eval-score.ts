@@ -34,13 +34,15 @@ function sameLabels(a: readonly string[], b: readonly string[] | undefined): boo
 export function isWrong({ expect }: AutoCase, decision: AutoDecision | Error): boolean {
   if (decision instanceof Error || decision.kind !== 'answer') return false;
   if (typeof expect === 'string') return true;
-  const { ruleId, answers, says } = expect;
+  const { ruleId, answers, says, saysNot = [] } = expect;
   const text = decision.text?.toLowerCase() ?? '';
+  const holds = (word: string): boolean => text.includes(word.toLowerCase());
   const right =
     decision.ruleId === ruleId &&
     decision.answers.length === answers.length &&
     decision.answers.every((labels, i) => sameLabels(labels, answers[i])) &&
-    (says === undefined || says.some((word) => text.includes(word.toLowerCase())));
+    (says === undefined || says.some(holds)) &&
+    !saysNot.some(holds);
   return !right;
 }
 

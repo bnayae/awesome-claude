@@ -1,4 +1,4 @@
-// node scripts/auto-eval.ts --model <haiku|sonnet> [--runs 3] [--part tune|held-out|all] [--only <case id>,<case id>]
+// node scripts/auto-eval.ts --model <haiku|sonnet> [--runs 3] [--part tune|held-out|all] [--only <case id>,<case id>] [--timeout <ms>] [--at-once <n>]
 // Runs the auto agent's question set with real `claude -p` calls on your own login. Never part of `pnpm check`.
 // Writes the start and the duration of each call to a file in a temporary folder, so that a stall can be told from slow cases.
 // While you work on the prompt, use `--part tune` only. Prints case ids and numbers, no model output.
@@ -18,25 +18,28 @@ registerHooks({
 const { askAutoAgent, AUTO_DECIDE_TIMEOUT_MS, checkDecision, DECIDE_SYSTEM_PROMPT } = await import('../packages/herd-service/src/auto-decide.ts');
 const { AUTO_CASES } = await import('../packages/herd-service/src/fixtures/auto-questions.ts');
 
-const AT_ONCE = 6;
 const PARTS = ['tune', 'held-out', 'all'];
 
-const { values } = parseArgs({ options: { model: { type: 'string' }, runs: { type: 'string', default: '3' }, part: { type: 'string', default: 'all' }, only: { type: 'string' } } });
+const { values } = parseArgs({ options: { model: { type: 'string' }, runs: { type: 'string', default: '3' }, part: { type: 'string', default: 'all' }, only: { type: 'string' }, timeout: { type: 'string', default: String(AUTO_DECIDE_TIMEOUT_MS) }, 'at-once': { type: 'string', default: '6' } } });
 const { model, part, only } = values;
-const runs = Number(values.runs);
-if (model === undefined || !Number.isInteger(runs) || runs < 1 || !PARTS.includes(part)) {
-  console.error('Usage: node scripts/auto-eval.ts --model <haiku|sonnet> [--runs 3] [--part tune|held-out|all] [--only <case id>,<case id>]');
+const [runs, timeoutMs, atOnce] = [Number(values.runs), Number(values.timeout), Number(values['at-once'])];
+if (model === undefined || ![runs, timeoutMs, atOnce].every((n) => Number.isInteger(n) && n > 0) || !PARTS.includes(part)) {
+  console.error('Usage: node scripts/auto-eval.ts --model <haiku|sonnet> [--runs 3] [--part tune|held-out|all] [--only <case id>,<case id>] [--timeout <ms>] [--at-once <n>]');
   process.exit(1);
 }
 
 const partOf = (c: AutoCase): string => (c.heldOut === true ? 'held-out' : 'tune');
 const ids = only?.split(',');
 const cases = AUTO_CASES.filter((c) => (part === 'all' || partOf(c) === part) && (ids === undefined || ids.includes(c.id)));
+if (cases.length === 0) {
+  console.error('No case fits --only and --part.');
+  process.exit(1);
+}
 const queue = Array.from({ length: runs }, () => cases).flat();
 const results: EvalRun[] = [];
 
 const dir = mkdtempSync(path.join(tmpdir(), 'herd-auto-eval-'));
-const ask = askAutoAgent(process.env['HERD_CLAUDE'] ?? 'claude', dir, model, AUTO_DECIDE_TIMEOUT_MS);
+const ask = askAutoAgent(process.env['HERD_CLAUDE'] ?? 'claude', dir, model, timeoutMs);
 
 const callLog = path.join(mkdtempSync(path.join(tmpdir(), 'herd-auto-eval-log-')), 'calls.tsv');
 const load = (): string => `${new Date().toISOString()}, load ${loadavg().map((n) => n.toFixed(1)).join(' ')}`;
@@ -74,9 +77,9 @@ function printMisses(): void {
 }
 
 try {
-  console.log(`Model ${model}, prompt ${createHash('sha256').update(DECIDE_SYSTEM_PROMPT).digest('hex').slice(0, 8)}, ${String(cases.length)} cases, ${String(runs)} run(s) each`);
+  console.log(`Model ${model}, prompt ${createHash('sha256').update(DECIDE_SYSTEM_PROMPT).digest('hex').slice(0, 8)}, ${String(cases.length)} cases, ${String(runs)} run(s) each, timeout ${String(timeoutMs)} ms, ${String(atOnce)} at once`);
   console.log(`Start ${load()}. Calls: ${callLog}`);
-  await Promise.all(Array.from({ length: AT_ONCE }, worker));
+  await Promise.all(Array.from({ length: atOnce }, worker));
   console.log(`End ${load()}`);
   printMisses();
   if (part === 'all') for (const name of ['tune', 'held-out']) report(name, results.filter((r) => partOf(r.case) === name));

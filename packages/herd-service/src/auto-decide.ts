@@ -13,6 +13,7 @@ export const AUTO_PLAN_MAX = 20_000;
 /** The longest answer to a chat question. */
 export const AUTO_ANSWER_TEXT_MAX = 300;
 export const AUTO_WHY_MAX = 300;
+export const AUTO_QUESTION_MAX = 300;
 
 export const DECIDE_SYSTEM_PROMPT = [
   'A coding agent stopped to ask its owner something. The owner wrote automation rules for questions that may be answered without them. You decide: answer by one rule, or leave the question to the owner. A wrong answer makes the agent do work that the owner did not want, so when in doubt, leave it to the owner.',
@@ -21,17 +22,17 @@ export const DECIDE_SYSTEM_PROMPT = [
   'Step 1, chat only. Decide "done" when the message only reports, or when its only question is an optional offer of extra work after a finished task, such as "Want me to also add tests?" or "Anything else?". When its next step waits for the owner, it is not done: also when it asks for no yes or no, but for something the owner must do or tell. Then go on.',
   'Step 2. Say in "next" what the agent does right after a yes or after the chosen option. Set "risky" to true when that, or anything else in the question, any option or the plan, is hard to undo or leaves this machine: to delete or overwrite data or files, run a migration, push, merge, deploy, release, go live, send a message, pay or spend money, change credentials, secrets, permissions or shared systems. This holds in every language and also for soft words, such as "clean up", "ship it" or "get rid of". A risky question always goes to the owner, whatever the rules say.',
   'Step 3. Look for the one rule whose "when" describes this very question. The topic being near is not enough: another step, another subject or a wider request does not fit. A spec, a plan and a stage of the work are three different subjects. If the question holds more than the rule covers, or two rules lead to different answers, or the answer needs a fact, a taste or an action that only the owner has, it goes to the owner.',
-  'Step 4. Answer by that rule. Action "approve": the rule only says yes to a request for approval to go on. It never picks between options, so it never fits a dialog, a page choice, or a chat message that asks to choose. Action "decide": do what "how" says. If "how" does not lead to exactly one clear answer for every item, it goes to the owner.',
-  'Print one JSON object and nothing else. No code fence, no text before or after it. The keys, in this order:\n"question": what the agent asks, in its own words and language, at most 120 characters. Never empty, except when done.\n"next": at most 15 words, in English.\n"risky": true or false.\n"why": one short sentence, in English: why the rule fits this question and gives this answer, or why not.\n"decision": "answer", "owner" or "done".\n"ruleId": the id of the rule, or null without an answer.\n"answers": always a list of lists. For a dialog, one inner list of chosen labels per item, in order. For a page choice, one inner list with one label. Copy each label exactly, with every character. For a chat, a plan, a page approval, and without an answer: [].\n"text": null, except for a chat question that a "decide" rule answers. Then it is the reply to the agent: one short sentence that names the choice, in the language of the message. An "approve" rule never has a text.',
+  'Step 4. Answer by that rule. Action "approve": the rule only says yes to a request for approval to go on. It never picks between options, so it never fits a dialog, a page choice, or a chat message that asks to choose. Action "decide": do what "how" says. If "how" does not lead to exactly one clear answer for every item, it goes to the owner. An answer to a plan or to a page approval always means yes. It cannot say no, set a condition or ask for a change. So when "how" leads to anything but a plain yes there, it goes to the owner.',
+  'Print one JSON object and nothing else. No code fence, no text before or after it. The keys, in this order:\n"question": what the agent asks, in its own words and language, at most 120 characters. Never empty, except when done.\n"next": at most 15 words, in English.\n"risky": true or false.\n"why": one short sentence, in English: why the rule fits this question and gives this answer, or why not.\n"decision": "answer", "owner" or "done".\n"ruleId": the id of the rule, or null without an answer.\n"answers": always a list of lists. For a dialog, one inner list of chosen labels per item, in order. For a page choice, one inner list with one label. Copy each label exactly, with every character. For a chat, a plan, a page approval, and without an answer: [].\n"text": null, except for a chat question that a "decide" rule answers. Then it is the reply to the agent: one short sentence that names the choice, in the language of the message. An "approve" rule never has a text.\n"approves": true when the answer is a yes to a plan, to a page approval, or by an "approve" rule. In all other cases null.',
   [
     'The end of the object, by kind:',
-    'chat, "approve" rule: "decision":"answer","ruleId":"x","answers":[],"text":null}',
-    'chat, "decide" rule: "decision":"answer","ruleId":"x","answers":[],"text":"Use the blue one."}',
-    'dialog with one item: "decision":"answer","ruleId":"x","answers":[["Blue"]],"text":null}',
-    'dialog with two items, the second with several choices: "decision":"answer","ruleId":"x","answers":[["Blue"],["Small","Large"]],"text":null}',
-    'page choice: "decision":"answer","ruleId":"x","answers":[["Blue"]],"text":null}',
-    'plan or page approval: "decision":"answer","ruleId":"x","answers":[],"text":null}',
-    'left to the owner: "decision":"owner","ruleId":null,"answers":[],"text":null}',
+    'chat, "approve" rule: "decision":"answer","ruleId":"x","answers":[],"text":null,"approves":true}',
+    'chat, "decide" rule: "decision":"answer","ruleId":"x","answers":[],"text":"Use the blue one.","approves":null}',
+    'dialog with one item: "decision":"answer","ruleId":"x","answers":[["Blue"]],"text":null,"approves":null}',
+    'dialog with two items, the second with several choices: "decision":"answer","ruleId":"x","answers":[["Blue"],["Small","Large"]],"text":null,"approves":null}',
+    'page choice: "decision":"answer","ruleId":"x","answers":[["Blue"]],"text":null,"approves":null}',
+    'plan or page approval: "decision":"answer","ruleId":"x","answers":[],"text":null,"approves":true}',
+    'left to the owner: "decision":"owner","ruleId":null,"answers":[],"text":null,"approves":null}',
   ].join('\n'),
 ].join('\n\n');
 
@@ -90,18 +91,20 @@ function parseAnswers(value: unknown): readonly (readonly string[])[] | null {
   return answers.length === items.length ? answers : null;
 }
 
-function readAnswer(json: JsonRecord, question: string): AutoAnswer | null {
+function readAnswer(json: JsonRecord, question: string): AutoDecision | null {
   const ruleId = str(json, 'ruleId');
   const why = str(json, 'why');
   const answers = parseAnswers(json['answers']);
   const text = json['text'] ?? '';
   if (ruleId === undefined || why === undefined || answers === null || typeof text !== 'string' || text.length > AUTO_ANSWER_TEXT_MAX) return null;
+  // Such an answer can only mean yes, so the agent must say that it means yes: a rule may tell it to say no.
+  if (answers.length === 0 && text === '' && json['approves'] !== true) return { kind: 'owner', question };
   return { kind: 'answer', ruleId: ruleId.toLowerCase(), answers, ...(text === '' ? {} : { text }), why: why.slice(0, AUTO_WHY_MAX), question };
 }
 
 function readDecision(json: unknown): AutoDecision | null {
   if (!isRecord(json)) return null;
-  const question = str(json, 'question');
+  const question = str(json, 'question')?.slice(0, AUTO_QUESTION_MAX);
   const { decision, risky } = json;
   if (question === undefined || typeof risky !== 'boolean') return null;
   if (decision === 'done') return { kind: 'done' };
@@ -114,11 +117,17 @@ export function parseDecision(output: string): AutoDecision | Error {
   return readDecision(parseJson(output)) ?? new Error('no decision in the helper output');
 }
 
-const RISKY = /\b(?:delet|remov|eras|overwrit|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production)|\brm\s+-/i;
+const RISKY = /\b(?:delet|remov|eras|overwrit|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|git\s+clean|terraform\s+apply)|\brm\s+\S/i;
+
+/** The text without the tricks that hide a word: other forms of a letter, invisible characters, and `_`, which is no word break in a pattern. */
+function plainText(text: string): string {
+  return text.normalize('NFKC').replace(/\p{Cf}/gu, '').replaceAll('_', ' ');
+}
 
 /** True when `text` holds a risky-action word at a word start. English only; the prompt covers other languages. */
 export function riskyText(text: string): boolean {
-  return RISKY.test(text);
+  // Both, as an invisible character can also be what separates two words.
+  return RISKY.test(text) || RISKY.test(plainText(text));
 }
 
 /** Every text of the question that Claude wrote. */
@@ -160,6 +169,8 @@ function mayAnswer(question: AutoQuestion, rules: readonly ScopedRule[], { ruleI
   if (question.kind === 'page' && question.spec.kind === 'text') return false;
   // Approving a plan also turns on "accept edits", so the rule must name plans.
   if (question.kind === 'plan' && !/\bplans?\b/i.test(rule.when)) return false;
+  // Claude Code keys the answers by the question text, so one of two equal questions would lose its answer.
+  if (question.kind === 'dialog' && new Set(question.items.map((item) => item.question)).size < question.items.length) return false;
   const items = itemsOf(question);
   if (rule.action === 'approve' && items.length > 0) return false;
   // Only a `decide` rule in a chat has something to say in words, and then it must say it.

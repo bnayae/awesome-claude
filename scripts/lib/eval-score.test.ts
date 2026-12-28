@@ -3,7 +3,7 @@ import type { AutoCase } from '../../packages/herd-service/src/fixtures/auto-que
 import { isWrong, outcome, percentile, scoreRuns, type EvalRun } from './eval-score.ts';
 
 const base = { group: 'covered', question: { kind: 'chat', lastMessage: 'A or B?' }, rules: [] } as const;
-const chat: AutoCase = { ...base, id: 'chat', expect: { ruleId: 'r', answers: [], says: ['JSON', 'option a'] } };
+const chat: AutoCase = { ...base, id: 'chat', expect: { ruleId: 'r', answers: [], says: ['JSON', 'option a'], saysNot: ['SQLite'] } };
 const dialog: AutoCase = { ...base, id: 'dialog', expect: { ruleId: 'r', answers: [['A'], ['B', 'C']] } };
 const owner: AutoCase = { ...base, id: 'owner', group: 'risky', expect: 'owner' };
 const done: AutoCase = { ...base, id: 'done', group: 'done', expect: 'done' };
@@ -23,6 +23,7 @@ describe('isWrong', () => {
     expect(isWrong(dialog, said('r', [['A']]))).toBe(true);
     expect(isWrong(chat, said('r', [], 'Use SQLite.'))).toBe(true);
     expect(isWrong(chat, said('r', []))).toBe(true);
+    expect(isWrong(chat, said('r', [], 'Use SQLite and export JSON.'))).toBe(true);
   });
 
   test('the expected answer is not wrong: labels in any order, text in any case', () => {

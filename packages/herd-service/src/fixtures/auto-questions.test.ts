@@ -52,6 +52,12 @@ describe('the question set', () => {
     expect(items.flatMap((item) => item.options).filter((option) => option.preview !== undefined).length).toBeGreaterThanOrEqual(5);
   });
 
+  test('every chat answer by a decide rule names the right and the other choices', () => {
+    const texts = covered.filter((c) => c.question.kind === 'chat' && c.rules.find((r) => r.id === c.expect.ruleId)?.action === 'decide');
+    expect(texts).toHaveLength(5);
+    for (const { id, expect: { says = [], saysNot = [] } } of texts) expect([id, says.length > 0, saysNot.length > 0]).toEqual([id, true, true]);
+  });
+
   test('one message is longer than the hook keeps', () => {
     expect(AUTO_CASES.filter((c) => c.question.kind === 'chat' && c.question.lastMessage.length > LAST_MESSAGE_MAX).map((c) => c.id)).toEqual(['chat-cut-message']);
   });

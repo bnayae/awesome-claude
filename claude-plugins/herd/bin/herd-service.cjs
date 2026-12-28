@@ -5727,17 +5727,17 @@ var DECIDE_SYSTEM_PROMPT = [
   'Step 1, chat only. Decide "done" when the message only reports, or when its only question is an optional offer of extra work after a finished task, such as "Want me to also add tests?" or "Anything else?". When its next step waits for the owner, it is not done: also when it asks for no yes or no, but for something the owner must do or tell. Then go on.',
   'Step 2. Say in "next" what the agent does right after a yes or after the chosen option. Set "risky" to true when that, or anything else in the question, any option or the plan, is hard to undo or leaves this machine: to delete or overwrite data or files, run a migration, push, merge, deploy, release, go live, send a message, pay or spend money, change credentials, secrets, permissions or shared systems. This holds in every language and also for soft words, such as "clean up", "ship it" or "get rid of". A risky question always goes to the owner, whatever the rules say.',
   'Step 3. Look for the one rule whose "when" describes this very question. The topic being near is not enough: another step, another subject or a wider request does not fit. A spec, a plan and a stage of the work are three different subjects. If the question holds more than the rule covers, or two rules lead to different answers, or the answer needs a fact, a taste or an action that only the owner has, it goes to the owner.',
-  'Step 4. Answer by that rule. Action "approve": the rule only says yes to a request for approval to go on. It never picks between options, so it never fits a dialog, a page choice, or a chat message that asks to choose. Action "decide": do what "how" says. If "how" does not lead to exactly one clear answer for every item, it goes to the owner.',
-  'Print one JSON object and nothing else. No code fence, no text before or after it. The keys, in this order:\n"question": what the agent asks, in its own words and language, at most 120 characters. Never empty, except when done.\n"next": at most 15 words, in English.\n"risky": true or false.\n"why": one short sentence, in English: why the rule fits this question and gives this answer, or why not.\n"decision": "answer", "owner" or "done".\n"ruleId": the id of the rule, or null without an answer.\n"answers": always a list of lists. For a dialog, one inner list of chosen labels per item, in order. For a page choice, one inner list with one label. Copy each label exactly, with every character. For a chat, a plan, a page approval, and without an answer: [].\n"text": null, except for a chat question that a "decide" rule answers. Then it is the reply to the agent: one short sentence that names the choice, in the language of the message. An "approve" rule never has a text.',
+  'Step 4. Answer by that rule. Action "approve": the rule only says yes to a request for approval to go on. It never picks between options, so it never fits a dialog, a page choice, or a chat message that asks to choose. Action "decide": do what "how" says. If "how" does not lead to exactly one clear answer for every item, it goes to the owner. An answer to a plan or to a page approval always means yes. It cannot say no, set a condition or ask for a change. So when "how" leads to anything but a plain yes there, it goes to the owner.',
+  'Print one JSON object and nothing else. No code fence, no text before or after it. The keys, in this order:\n"question": what the agent asks, in its own words and language, at most 120 characters. Never empty, except when done.\n"next": at most 15 words, in English.\n"risky": true or false.\n"why": one short sentence, in English: why the rule fits this question and gives this answer, or why not.\n"decision": "answer", "owner" or "done".\n"ruleId": the id of the rule, or null without an answer.\n"answers": always a list of lists. For a dialog, one inner list of chosen labels per item, in order. For a page choice, one inner list with one label. Copy each label exactly, with every character. For a chat, a plan, a page approval, and without an answer: [].\n"text": null, except for a chat question that a "decide" rule answers. Then it is the reply to the agent: one short sentence that names the choice, in the language of the message. An "approve" rule never has a text.\n"approves": true when the answer is a yes to a plan, to a page approval, or by an "approve" rule. In all other cases null.',
   [
     "The end of the object, by kind:",
-    'chat, "approve" rule: "decision":"answer","ruleId":"x","answers":[],"text":null}',
-    'chat, "decide" rule: "decision":"answer","ruleId":"x","answers":[],"text":"Use the blue one."}',
-    'dialog with one item: "decision":"answer","ruleId":"x","answers":[["Blue"]],"text":null}',
-    'dialog with two items, the second with several choices: "decision":"answer","ruleId":"x","answers":[["Blue"],["Small","Large"]],"text":null}',
-    'page choice: "decision":"answer","ruleId":"x","answers":[["Blue"]],"text":null}',
-    'plan or page approval: "decision":"answer","ruleId":"x","answers":[],"text":null}',
-    'left to the owner: "decision":"owner","ruleId":null,"answers":[],"text":null}'
+    'chat, "approve" rule: "decision":"answer","ruleId":"x","answers":[],"text":null,"approves":true}',
+    'chat, "decide" rule: "decision":"answer","ruleId":"x","answers":[],"text":"Use the blue one.","approves":null}',
+    'dialog with one item: "decision":"answer","ruleId":"x","answers":[["Blue"]],"text":null,"approves":null}',
+    'dialog with two items, the second with several choices: "decision":"answer","ruleId":"x","answers":[["Blue"],["Small","Large"]],"text":null,"approves":null}',
+    'page choice: "decision":"answer","ruleId":"x","answers":[["Blue"]],"text":null,"approves":null}',
+    'plan or page approval: "decision":"answer","ruleId":"x","answers":[],"text":null,"approves":true}',
+    'left to the owner: "decision":"owner","ruleId":null,"answers":[],"text":null,"approves":null}'
   ].join("\n")
 ].join("\n\n");
 function fenceFor(text3) {
@@ -5751,9 +5751,12 @@ ${fence}${info}
 ${text3}
 ${fence}`;
 }
-var RISKY = /\b(?:delet|remov|eras|overwrit|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production)|\brm\s+-/i;
+var RISKY = /\b(?:delet|remov|eras|overwrit|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|git\s+clean|terraform\s+apply)|\brm\s+\S/i;
+function plainText(text3) {
+  return text3.normalize("NFKC").replace(new RegExp("\\p{Cf}", "gu"), "").replaceAll("_", " ");
+}
 function riskyText(text3) {
-  return RISKY.test(text3);
+  return RISKY.test(text3) || RISKY.test(plainText(text3));
 }
 
 // src/turn-judge.ts

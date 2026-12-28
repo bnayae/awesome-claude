@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { LAST_MESSAGE_MAX, type AskSpec, type AutoDecision, type AutoItem, type AutoQuestion, type ScopedRule } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { askAutoAgent, AUTO_ANSWER_TEXT_MAX, AUTO_DECIDE_TIMEOUT_MS, AUTO_PLAN_MAX, AUTO_WHY_MAX, checkDecision, claudeDecideAuto, DECIDE_SYSTEM_PROMPT, decideInput, parseDecision, riskyText } from './auto-decide.js';
+import { askAutoAgent, AUTO_ANSWER_TEXT_MAX, AUTO_DECIDE_TIMEOUT_MS, AUTO_PLAN_MAX, AUTO_QUESTION_MAX, AUTO_WHY_MAX, checkDecision, claudeDecideAuto, DECIDE_SYSTEM_PROMPT, decideInput, parseDecision, riskyText } from './auto-decide.js';
 
 const APPROVE: ScopedRule = { id: 'plan-gate', when: 'Claude shows a plan and asks to approve it', action: 'approve', enabled: true, scope: 'project' };
 const STAGE: ScopedRule = { id: 'next-stage', when: 'Claude asks if it may start the next stage', action: 'approve', enabled: true, scope: 'project' };
@@ -52,7 +52,7 @@ process.stdin.on('end', () => {
 
 /** What the agent prints for an answer. */
 const printed = (over: object = {}): string =>
-  JSON.stringify({ question: 'Go on?', next: 'Claude starts stage 2', risky: false, why: 'It fits.', decision: 'answer', ruleId: 'next-stage', answers: [], ...over });
+  JSON.stringify({ question: 'Go on?', next: 'Claude starts stage 2', risky: false, why: 'It fits.', decision: 'answer', ruleId: 'next-stage', answers: [], approves: true, ...over });
 
 function messageOf(value: unknown): string {
   return value instanceof Error ? value.message : 'not an Error';
@@ -93,6 +93,7 @@ describe('checkDecision leaves the question to the owner', () => {
     ['two labels for a single choice', dialog(STORAGE), { ...good, answers: [['SQLite', 'JSON file (Recommended)']] }],
     ['the same label twice', dialog(PARTS), { ...good, answers: [['List', 'List']] }],
     ['an item that offers one label twice', dialog({ ...STORAGE, options: [{ label: 'SQLite', description: 'In memory' }, { label: 'SQLite' }] }), good],
+    ['two items with the same question', dialog(STORAGE, STORAGE), { ...good, answers: [['SQLite'], ['JSON file (Recommended)']] }],
     ['a text for a dialog', dialog(STORAGE), { ...good, text: 'SQLite' }],
     ['an option for a chat', chat('A or B?'), answer('take-recommended', { text: 'A', answers: [['A']] })],
     ['a decide rule in a chat with no text', chat('A or B?'), answer('take-recommended')],
@@ -169,6 +170,27 @@ describe('parseDecision', () => {
 
   test('an answer that the agent itself calls risky goes to the owner', () => {
     expect(parseDecision(printed({ risky: true }))).toEqual(OWNER);
+  });
+
+  test.each([
+    ['false', { approves: false }],
+    ['null', { approves: null }],
+    ['missing', { approves: undefined }],
+    ['a word', { approves: 'true' }],
+  ])('an answer with no label and no text can only mean yes, so with approves %s it goes to the owner', (_name, over) => {
+    expect(parseDecision(printed(over))).toEqual(OWNER);
+  });
+
+  test('an answer with labels or a text needs no approves', () => {
+    expect(parseDecision(printed({ approves: null, answers: [['A']] }))).toEqual(answer('next-stage', { answers: [['A']] }));
+    expect(parseDecision(printed({ approves: null, text: 'Use A.' }))).toEqual(answer('next-stage', { text: 'Use A.' }));
+  });
+
+  test('a long question is cut, also when it goes to the owner', () => {
+    const question = 'x'.repeat(AUTO_QUESTION_MAX + 50);
+    const cut = 'x'.repeat(AUTO_QUESTION_MAX);
+    expect(parseDecision(printed({ question }))).toEqual(answer('next-stage', { question: cut }));
+    expect(parseDecision(printed({ question, decision: 'owner' }))).toEqual({ kind: 'owner', question: cut });
   });
 
   test('a long why is cut', () => {
@@ -315,7 +337,20 @@ describe('claudeDecideAuto', () => {
   });
 });
 
+test.each<[string, AutoQuestion, string]>([
+  ['a plan', plan('1. Add the list'), 'plan-gate'],
+  ['a page approval', { kind: 'page', spec: { kind: 'approval', question: 'Start stage 2?' } }, 'next-stage'],
+  ['a chat gate', chat('May I start stage 2?'), 'next-stage'],
+])('%s is never approved by an answer that does not say yes', async (_name, question, ruleId) => {
+  expect(await claudeDecideAuto(printing(printed({ ruleId, approves: false })), dir, 'haiku')(question, RULES)).toEqual(OWNER);
+  expect(await claudeDecideAuto(printing(printed({ ruleId })), dir, 'haiku')(question, RULES)).toEqual(answer(ruleId));
+});
+
 describe('DECIDE_SYSTEM_PROMPT', () => {
+  test('says that a plan and a page approval can only get a yes', () => {
+    expect(DECIDE_SYSTEM_PROMPT).toContain('always means yes');
+  });
+
   test.each(['delete', 'migration', 'push', 'merge', 'deploy', 'release', 'send', 'pay', 'credentials', 'permissions'])('names %s as risky', (word) => {
     expect(DECIDE_SYSTEM_PROMPT).toContain(word);
   });
@@ -326,10 +361,20 @@ describe('DECIDE_SYSTEM_PROMPT', () => {
 });
 
 describe('riskyText', () => {
-  test.each(['Delete', 'deleting', 'removes', 'erase', 'overwriting', 'revert', 'email', 'API key', 'MIGRATION', 'payment', 'rm -rf /', 'rm -r dir', 'git reset --hard', 'production', 'force push'])('%s is risky', (text) => {
+  test.each(['Delete', 'deleting', 'removes', 'erase', 'overwriting', 'revert', 'email', 'API key', 'MIGRATION', 'payment', 'rm -rf /', 'rm -r dir', 'git reset --hard', 'production', 'force push', 'redeploy', 'unpublish', 'git clean -fd', 'terraform apply', 'rm notes.txt'])('%s is risky', (text) => {
     expect(riskyText(text)).toBe(true);
   });
-  test.each(['plan', 'display', 'approve', 'reproduction'])('%s is not risky', (text) => {
+  test.each([
+    ['full-width letters', '\uFF44\uFF45\uFF4C\uFF45\uFF54\uFF45'],
+    ['a zero-width space inside a word', 'de\u200Bploy'],
+    ['a soft hyphen inside a word', 'mi\u00ADgrate'],
+    ['a zero-width space between two words', 'now\u200Bpush'],
+    ['an underscore before a word', 'run_migrations'],
+    ['an underscore inside a name', 'API_KEY'],
+  ])('%s does not hide a risky word', (_name, text) => {
+    expect(riskyText(text)).toBe(true);
+  });
+  test.each(['plan', 'display', 'approve', 'reproduction', 'clean code', 'apply the rule', 'the farm is big', 'note_list'])('%s is not risky', (text) => {
     expect(riskyText(text)).toBe(false);
   });
 });
