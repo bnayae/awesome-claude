@@ -1,5 +1,5 @@
 import { stat } from 'node:fs/promises';
-import { isRecord, str, type JsonRecord } from '@herd/model';
+import { isRecord, isTaskNotification, str, type JsonRecord } from '@herd/model';
 import type { GateDeps } from './auto-gate.js';
 import { readNewLines } from './transcript.js';
 
@@ -76,6 +76,8 @@ export function textBeforeCall(lines: readonly string[], toolUseId: string, whol
     const parts = partsOf(value);
     if (parts === null) return new Error(UNCLEAR);
     if (type === 'user') {
+      // The end of a background command is written as a prompt, but the turn goes on.
+      if (parts.length > 0 && parts.every((part) => isTaskNotification(str(part, 'text') ?? ''))) continue;
       // A prompt starts the turn. A tool result is part of it.
       if (parts.some((part) => part['type'] !== 'tool_result')) return found();
       pastResult = true;
@@ -97,15 +99,15 @@ export function textBeforeCall(lines: readonly string[], toolUseId: string, whol
   return whole ? found() : new Error(UNCLEAR);
 }
 
-/** The last lines of a transcript. `whole`: they are all its lines. */
-async function readTail(path: string): Promise<{ readonly lines: readonly string[]; readonly whole: boolean } | Error> {
+/** The last lines of a transcript. `rest`: a last line that is still being written. `whole`: they are all its lines. */
+async function readTail(path: string): Promise<{ readonly lines: readonly string[]; readonly rest: string; readonly whole: boolean } | Error> {
   try {
     const { size } = await stat(path);
     const offset = Math.max(0, size - TAIL_BYTES);
     const read = await readNewLines(path, { offset, rest: '' }, TAIL_BYTES);
     if (read instanceof Error) return new Error(UNREADABLE);
     // The first line of a part of a file is cut.
-    return { lines: offset === 0 ? read.lines : read.lines.slice(1), whole: offset === 0 };
+    return { lines: offset === 0 ? read.lines : read.lines.slice(1), rest: read.rest, whole: offset === 0 };
   } catch {
     return new Error(UNREADABLE);
   }
@@ -120,7 +122,7 @@ export async function isUnanswered({ path, toolUseId }: ToolCall): Promise<boole
   if (tail instanceof Error) return false;
   const at = callAt(tail.lines, toolUseId);
   // Any later line that names the call may be its result, also one that is not clear.
-  return at !== -1 && !tail.lines.slice(at + 1).some((line) => line.includes(toolUseId));
+  return at !== -1 && ![...tail.lines.slice(at + 1), tail.rest].some((line) => line.includes(toolUseId));
 }
 
 /** Waits. Ends early when the gate is over. */

@@ -195,6 +195,18 @@ describe('the countdown line in the strip', () => {
     expect(q('.strip .auto-ring')?.getAttribute('aria-hidden')).toBe('true');
   });
 
+  test('a wait that was over before the service went is not announced', async () => {
+    const said = (): string => el('[role=status].said').textContent.trim();
+    await show(at(NOW, dialog()));
+    expect(said()).toBe(AUTO_WAIT_WORDS.line);
+    await show(at(NOW + 1_000, withoutWait));
+    expect(said()).toBe('');
+    await show({ ...at(NOW + 2_000, withoutWait), connected: false });
+    expect(said()).toBe('');
+    await show({ ...at(NOW + 3_000, withoutWait), connected: false });
+    expect(said()).toBe('');
+  });
+
   test('when the wait ends the line fades and keeps its height until the question changes', async () => {
     await show(at(NOW + 1_000, dialog()));
     expect(q('.strip .auto-wait.gone')).toBeNull();

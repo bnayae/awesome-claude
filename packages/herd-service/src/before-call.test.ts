@@ -15,6 +15,8 @@ const text = (value: string): object => ({ type: 'text', text: value });
 const call = (id = ID, name = 'AskUserQuestion'): object => ({ type: 'tool_use', id, name, input: {} });
 const prompt = (content: unknown, over: object = {}): string => JSON.stringify({ type: 'user', message: { content }, ...over });
 const result = prompt([{ type: 'tool_result', tool_use_id: 'toolu_0', content: 'SECRET' }]);
+/** What Claude Code 2.1.358 writes when a background command ends. */
+const NOTICE = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
 const other = JSON.stringify({ type: 'attachment', attachment: { text: 'x' } });
 
 describe('textBeforeCall', () => {
@@ -31,6 +33,9 @@ describe('textBeforeCall', () => {
     ['a turn with no text', [prompt('go'), said(text('Old turn.')), prompt('again'), said(call())], undefined],
     ['a turn that started with blocks', [said(text('Old turn.')), prompt([text('again')]), said(call())], undefined],
     ['a note of Claude Code inside the turn', [prompt('go'), said(text('Next I paint.')), prompt('note', { isMeta: true }), said(call())], 'Next I paint.'],
+    ['the end of a background command inside the turn', [prompt('go'), said(text('Next I paint.')), prompt(NOTICE, { origin: { kind: 'task-notification' } }), said(call())], 'Next I paint.'],
+    ['the end of a background command as a block', [prompt('go'), said(text('Next I paint.')), prompt([text(NOTICE)]), said(call())], 'Next I paint.'],
+    ['a prompt that only names a notification', [prompt('go'), said(text('Old turn.')), prompt('What is <task-notification>?'), said(call())], undefined],
     ['text of a subagent', [prompt('go'), JSON.stringify({ type: 'assistant', isSidechain: true, message: { content: [text('Sub.')] } }), said(call())], undefined],
     ['blank text', [prompt('go'), said(text('  \n')), said(call())], undefined],
     ['lines after the call', [prompt('go'), said(text('Next I paint.')), said(call()), said(text('Later.')), 'not json'], 'Next I paint.'],
@@ -120,6 +125,14 @@ describe('readBeforeCall', () => {
     ['the call is not there', [prompt('go')], false],
   ])('isUnanswered: %s', async (_name, lines, expected) => {
     writeFileSync(file, `${lines.join('\n')}\n`);
+    expect(await isUnanswered({ path: file, toolUseId: ID })).toBe(expected);
+  });
+
+  test.each([
+    ['holds the id of the call', `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"${ID}"`, false],
+    ['is about something else', '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_0"', true],
+  ])('isUnanswered: a last line that is still being written and %s', async (_name, half, expected) => {
+    writeFileSync(file, `${said(call())}\n${half}`);
     expect(await isUnanswered({ path: file, toolUseId: ID })).toBe(expected);
   });
 

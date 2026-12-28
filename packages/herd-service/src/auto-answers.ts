@@ -146,11 +146,14 @@ function isSameRule(a: ScopedRule, b: ScopedRule): boolean {
 /** A run of the plugin's own `ask.mjs`, then its session id. The plugin folder can differ from this service's: each version has its own. */
 const ASK_CALL = /\bnode\s+(?:"[^"]*|'[^']*|)\bherd\b[^\s"']*[\\/]scripts[\\/]ask\.mjs["']?\s+["']?([^\s"']+)/;
 
+/** `ASK_CALL` gets slow on a long text. An ask that the service takes is shorter. */
+const ASK_CALL_MAX = 10_000;
+
 /** The kind of question that a tool call opens. A Bash call of the plugin's `ask.mjs` opens the one on the page. */
 function askedBy(sessionId: string, toolName: string, { command }: ToolInput): Exclude<AutoKind, 'chat'> | undefined {
   if (toolName === 'AskUserQuestion') return 'dialog';
   if (toolName === 'ExitPlanMode') return 'plan';
-  return toolName === 'Bash' && typeof command === 'string' && ASK_CALL.exec(command)?.[1] === sessionId ? 'page' : undefined;
+  return toolName === 'Bash' && typeof command === 'string' && command.length <= ASK_CALL_MAX && ASK_CALL.exec(command)?.[1] === sessionId ? 'page' : undefined;
 }
 
 /** An answer that the owner gave right before the window ended is in the transcript up to 0.3 s later. */

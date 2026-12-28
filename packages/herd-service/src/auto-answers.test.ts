@@ -1096,12 +1096,24 @@ test.each([
   ['a run of the script that is written in another way', 'cd /p/herd/1.9.1/scripts && node ask.mjs s1 \'{}\''],
   ['the script for another session', 'node "/p/herd/1.9.1/scripts/ask.mjs" "s2" \'{}\''],
   ['any other command', 'ls'],
+  ['a run of the script in a command that is too long to look at', `node "/p/herd/1.9.1/scripts/ask.mjs" "s1" '${'x'.repeat(10_000)}'`],
 ])('after %s, the stored call of an older page question is not used', async (_name, command) => {
   await start();
   await callTool('page');
   await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command }, tool_use_id: 'toolu_9', transcript_path: transcript() });
   await leftToOwner('page', hold(...requestOf('page')));
   expect(calls).toEqual([]);
+});
+
+test('a page question with the longest texts that it may have is still recognised', async () => {
+  await start();
+  const spec = JSON.stringify({ kind: 'choice', question: 'q'.repeat(500), detail: '"'.repeat(2_000), options: Array.from({ length: 6 }, () => 'o'.repeat(80)), link: 'l'.repeat(512) });
+  await callTool('page');
+  await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command: `node "/p/herd/1.9.1/scripts/ask.mjs" "s1" '${spec}'` }, tool_use_id: 'toolu_1', transcript_path: transcript() });
+  const held = hold(...requestOf('page'));
+  await opened();
+  await advance(30 * S);
+  expect(await replyTo(held)).toEqual(replyOf('page'));
 });
 
 test('a command of a subagent, and another tool, keep the stored call of a page question', async () => {

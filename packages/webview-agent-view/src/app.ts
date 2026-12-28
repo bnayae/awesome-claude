@@ -107,6 +107,8 @@ export class AgentView extends LitElement {
 
   /** The countdown line of each session that has one, by agent id. */
   private autoLines: ReadonlyMap<string, AutoLine> = new Map();
+  /** The waits in the region for screen readers. */
+  private said: readonly string[] = [];
   /** The last `I'll answer` of each session. */
   private readonly holds = new Map<string, { readonly waitId: string; readonly atMs: number }>();
   /** The clock of the messages minus the steady one of this page. */
@@ -229,12 +231,13 @@ export class AgentView extends LitElement {
     for (const id of this.holds.keys()) if (!next.has(id)) this.holds.delete(id);
   }
 
-  /** The waits that show. While the service is lost a wait stays in: it can come back, and must not be read again. */
+  /** The waits that show. While the service is lost, one that was announced stays in: it can come back, and must not be read again. */
   private waitsToSay(view: ViewModel): readonly string[] {
-    return view.needsYou.flatMap((r) => {
+    this.said = view.needsYou.flatMap((r) => {
       const line = this.autoLines.get(r.agent.id);
-      return line === undefined || (line.over && this.connected) ? [] : [line.waitId];
+      return line === undefined || (line.over && (this.connected || !this.said.includes(line.waitId))) ? [] : [line.waitId];
     });
+    return this.said;
   }
 
   private isCounting(id: string): boolean {

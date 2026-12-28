@@ -3836,9 +3836,11 @@ function dialogQuestion(toolName, raw) {
   if (text3 === void 0 || text3 === "") return void 0;
   return questions.length > 1 ? `${text3} (+${String(questions.length - 1)} more)` : text3;
 }
-var NOTIFICATION = "<task-notification>";
+function isTaskNotification(prompt) {
+  return prompt.trimStart().startsWith("<task-notification>");
+}
 function isOwnerPrompt(event) {
-  return event.event === "UserPromptSubmit" && event.agentId === void 0 && event.prompt?.trimStart().startsWith(NOTIFICATION) !== true;
+  return event.event === "UserPromptSubmit" && event.agentId === void 0 && !isTaskNotification(event.prompt ?? "");
 }
 function parseHookEvent(input) {
   if (!isRecord(input)) return null;
@@ -6924,7 +6926,7 @@ var import_promises2 = require("node:fs/promises");
 // src/transcript.ts
 var import_promises = require("node:fs/promises");
 var MAX_READ = 4 * 1024 * 1024;
-var NOTIFICATION2 = /<task-notification>([\s\S]*?)<\/task-notification>/g;
+var NOTIFICATION = /<task-notification>([\s\S]*?)<\/task-notification>/g;
 var EXIT_CODE = /(?:\(|failed with )exit code (-?\d+)/;
 var AGENT_SUMMARY = /^(Background )?agent /i;
 function tag(text3, name) {
@@ -6972,7 +6974,7 @@ function parseTranscriptLine(line) {
   if (type !== "queue-operation" || str(value, "operation") !== "enqueue") return [];
   const content = str(value, "content") ?? "";
   const facts = [];
-  for (const match of content.matchAll(NOTIFICATION2)) {
+  for (const match of content.matchAll(NOTIFICATION)) {
     const fact = endOf(match[1] ?? "");
     if (fact !== void 0) facts.push(fact);
   }
@@ -7061,6 +7063,7 @@ function textBeforeCall(lines, toolUseId, whole) {
     const parts = partsOf(value);
     if (parts === null) return new Error(UNCLEAR);
     if (type === "user") {
+      if (parts.length > 0 && parts.every((part) => isTaskNotification(str(part, "text") ?? ""))) continue;
       if (parts.some((part) => part["type"] !== "tool_result")) return found();
       pastResult = true;
       continue;
@@ -7085,7 +7088,7 @@ async function readTail(path12) {
     const offset = Math.max(0, size - TAIL_BYTES);
     const read = await readNewLines(path12, { offset, rest: "" }, TAIL_BYTES);
     if (read instanceof Error) return new Error(UNREADABLE);
-    return { lines: offset === 0 ? read.lines : read.lines.slice(1), whole: offset === 0 };
+    return { lines: offset === 0 ? read.lines : read.lines.slice(1), rest: read.rest, whole: offset === 0 };
   } catch {
     return new Error(UNREADABLE);
   }
@@ -7094,7 +7097,7 @@ async function isUnanswered({ path: path12, toolUseId }) {
   const tail = await readTail(path12);
   if (tail instanceof Error) return false;
   const at2 = callAt(tail.lines, toolUseId);
-  return at2 !== -1 && !tail.lines.slice(at2 + 1).some((line) => line.includes(toolUseId));
+  return at2 !== -1 && ![...tail.lines.slice(at2 + 1), tail.rest].some((line) => line.includes(toolUseId));
 }
 function pause(ms, schedule, signal) {
   return new Promise((resolve) => {
@@ -7153,10 +7156,11 @@ function isSameRule(a, b) {
   return a.enabled && b.enabled && a.id === b.id && a.scope === b.scope && a.action === b.action && a.when === b.when && a.how === b.how && a.waitSeconds === b.waitSeconds;
 }
 var ASK_CALL = /\bnode\s+(?:"[^"]*|'[^']*|)\bherd\b[^\s"']*[\\/]scripts[\\/]ask\.mjs["']?\s+["']?([^\s"']+)/;
+var ASK_CALL_MAX = 1e4;
 function askedBy(sessionId, toolName, { command }) {
   if (toolName === "AskUserQuestion") return "dialog";
   if (toolName === "ExitPlanMode") return "plan";
-  return toolName === "Bash" && typeof command === "string" && ASK_CALL.exec(command)?.[1] === sessionId ? "page" : void 0;
+  return toolName === "Bash" && typeof command === "string" && command.length <= ASK_CALL_MAX && ASK_CALL.exec(command)?.[1] === sessionId ? "page" : void 0;
 }
 var LAST_LOOK_MS = 500;
 var labelsText = (labels = []) => labels.join(", ");
