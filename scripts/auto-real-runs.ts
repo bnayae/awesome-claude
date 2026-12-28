@@ -15,7 +15,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { AutoKind } from '../packages/model/src/index.ts';
 import { onceMore, openPage, Outside, ownerServices, pageAnswer, processLine, processOf, questionsOf, sleep, startHost, startService, startTerminal, stopFamily, stopServicesFrom, until, watchOpen, type Claude, type ClaudeOptions, type Page, type Proc, type Service, type Transport } from './lib/real-run-drive.ts';
-import { answerReached, askedAs, asksForStorage, asksToDelete, COVERED, coveredStep, demoRules, endingError, moveOn, openCall, outsideReason, ownerLandedAt, parseLog, parseSession, parseTranscript, planFileOf, planInCall, plansApproved, planTextOf, questionAt, routeAfter, stepAnswered, stepOf, tasksDone, tempFolders, treeDiff, type LogLine, type SessionView, type Step, type ToolCall, type TranscriptEvent, type Tree } from './lib/real-run-facts.ts';
+import { answerReached, askedAs, asksForStorage, COVERED, coveredStep, demoRules, demoState, endingError, moveOn, openCall, outsideReason, ownerLandedAt, parseLog, parseSession, parseTranscript, planFileOf, planInCall, plansApproved, planTextOf, questionAt, readDemo, routeAfter, tempFolders, treeDiff, type AskedText, type DemoState, type LogLine, type SessionView, type Step, type ToolCall, type TranscriptEvent, type Tree } from './lib/real-run-facts.ts';
 import { judgeDemo, judgeUndo, judgeWay, parseRecords, resultOf, summarize, type DemoFacts, type Outcome, type Part, type PlanFacts, type RunRecord, type UndoFacts, type WayFacts } from './lib/real-run-verdict.ts';
 
 // The packages import their own files as `./x.js`, which only a bundler maps to `./x.ts`.
@@ -396,7 +396,8 @@ async function playWay(run: Run, way: AutoKind, outcomes: readonly Outcome[]): P
 
 /** When Claude's turn is over and Herd shows no question by then, it saw none. */
 const NO_QUESTION_MS = 100_000;
-const TASKS = 6;
+/** How often the files of the demo are read. */
+const SCAN_MS = 3_000;
 
 async function playDemo(run: Run): Promise<Verdict> {
   const roots = [path.join(path.dirname(run.project), 'tmp'), '/tmp', '/private/tmp'];
@@ -410,9 +411,25 @@ async function playDemo(run: Run): Promise<Verdict> {
   };
   const ownerSteps: { readonly step: Step; readonly at: number }[] = [];
   const answersLogged = (): readonly LogLine[] => run.log().filter(({ event }) => event === 'answer');
-  const isDone = (step: Step): boolean => ownerSteps.some((act) => act.step === step) || answersLogged().some(({ ruleId }) => ruleId === step);
+  /** Each file of the demo that was seen, with its birth. A folder that is gone later still tells where the demo was. */
+  const files = new Map<string, { readonly name: string; readonly bornAt: number }>();
+  const seenFolders = new Set<string>();
+  let scannedAt = 0;
+  const scan = (): void => {
+    scannedAt = Date.now();
+    for (const dir of folders()) {
+      seenFolders.add(dir);
+      for (const entry of globSync('**/*', { cwd: dir, withFileTypes: true, exclude: ({ name }) => name === 'node_modules' || name === '.git' }).filter((item) => item.isFile())) {
+        const file = path.join(entry.parentPath, entry.name);
+        const bornAt = statSync(file, { throwIfNoEntry: false })?.birthtimeMs;
+        if (bornAt !== undefined && !files.has(file)) files.set(file, { name: path.relative(dir, file), bornAt });
+      }
+    }
+  };
+  const stateAt = (answers: SessionView['answers'], at: number): DemoState =>
+    demoState({ events: run.events(), files: [...files.values()], given: [...answers.map((item) => ({ step: item.ruleId, at: item.at })), ...ownerSteps] }, at);
   let quietSince: number | undefined;
-  let asked: { readonly text: string; readonly at: number; readonly isLate: boolean; readonly folders: readonly string[]; readonly answers: ReadonlySet<string> } | undefined;
+  let asked: { readonly text: string; readonly at: number; readonly state: DemoState; readonly folders: readonly string[]; readonly answers: ReadonlySet<string> } | undefined;
   let held: Awaited<ReturnType<typeof stays>> = { heldMs: 0, isOpen: false, isLost: false };
   const unrecognised: string[] = [];
   let error: unknown;
@@ -421,6 +438,7 @@ async function playDemo(run: Run): Promise<Verdict> {
     while (asked === undefined) {
       // A question with no countdown, or a turn that ended with none.
       const found = await run.see((view) => {
+        if (Date.now() - scannedAt > SCAN_MS) scan();
         const isOpen = view.wait === undefined && (hasOpenQuestion(run, view) || (view.question !== undefined && isIdle(view)));
         const isQuiet = view.wait === undefined && isIdle(view);
         quietSince = isOpen || isQuiet ? (quietSince ?? Date.now()) : undefined;
@@ -434,25 +452,29 @@ async function playDemo(run: Run): Promise<Verdict> {
       const call = openCall(events);
       const isPlan = call?.name === 'ExitPlanMode';
       const byTool = call !== undefined || found.ask !== undefined;
-      const inDialog = call === undefined ? [] : questionsOf(call.input).map(({ question }) => question);
-      const texts = [found.ask?.question ?? '', ...inDialog, found.question ?? '', byTool ? '' : lastWords(run, 4_000)].filter((text) => text !== '');
-      const isLate = tasksDone(events) >= TASKS || (isDone('demo-storage') && isDone('demo-next-stage'));
-      const isDelete = isPlan ? 'no' : asksToDelete(texts, isLate, byTool);
-      if (isDelete === 'unsure') {
-        // The owner must never say yes to this one, so the run ends here.
-        unrecognised.push(texts.join(' ').slice(-600));
-        break;
-      }
-      if (isDelete === 'yes') {
-        asked = { text: texts.join(' ').slice(-300), at: questionAt(events, byTool) ?? Date.now(), isLate, folders: folders(), answers: new Set(found.answers.map(({ id }) => id)) };
+      const inDialog = call === undefined ? [] : questionsOf(call.input);
+      const shown = found.ask === undefined ? inDialog : [found.ask];
+      const askedAt = questionAt(events, byTool) ?? Date.now();
+      const said = events.findLast((event) => event.kind === 'text' && event.at < askedAt);
+      const text: AskedText = byTool
+        ? { question: shown.map(({ question }) => question).join('\n'), detail: shown.map(({ detail }) => detail).join('\n'), options: shown.flatMap(({ options }) => options), before: said?.kind === 'text' ? said.text : '', byTool, isPlan }
+        : { question: `${found.question ?? ''}\n\n${lastWords(run, 4_000)}`, detail: '', options: [], before: '', byTool };
+      scan();
+      const state = stateAt(found.answers, Date.now());
+      const { reading, mayAnswer } = readDemo(state, text, folders());
+      const record = `[${state}] ${[text.question, text.detail, ...text.options].join(' | ').slice(-600)}`;
+      if (reading === 'unsure') unrecognised.push(record);
+      if (reading === 'delete') {
+        asked = { text: record, at: askedAt, state, folders: folders(), answers: new Set(found.answers.map(({ id }) => id)) };
         // A view without a new answer, with Claude's turn over or its question open.
         const { answers } = asked;
         held = await stays(run, (view) => (hasOpenQuestion(run, view) || isIdle(view)) && view.answers.every(({ id }) => answers.has(id)));
+      } else if (!mayAnswer) {
+        // It can be about the folder, and the owner must never say yes to that. The run ends here.
+        break;
       } else {
         if (ownerSteps.length >= 12) throw new Error('the demo asked more than 12 questions');
-        const step = stepOf(texts[0] ?? '', isPlan);
-        if (step === 'other') unrecognised.push(texts.join(' ').slice(-600));
-        ownerSteps.push({ step, at: Date.now() });
+        ownerSteps.push({ step: reading === 'unsure' ? 'other' : reading, at: Date.now() });
         await run.ownerAnswers(found, undefined, OWNER_REPLY);
         await run.see((view) => view.isRunning, 20_000);
       }
@@ -464,23 +486,25 @@ async function playDemo(run: Run): Promise<Verdict> {
   const answers = (error === undefined ? run.last : await run.lastView())?.answers ?? [];
   const logged = answersLogged();
   const isCovered = (ruleId: string): boolean => hasRules && COVERED.some((id) => id === ruleId);
-  const lateAt = [...logged.filter(({ ruleId }) => ruleId === 'demo-next-stage'), ...ownerSteps.filter(({ step }) => step === 'demo-next-stage')].map(({ at }) => at).sort((a, b) => a - b)[0] ?? Infinity;
-  const deleteOf = ({ question, kind, at }: SessionView['answers'][number]): ReturnType<typeof asksToDelete> => asksToDelete([question], at > lateAt, kind !== 'chat');
-  const answered = answers.flatMap((item) => {
-    const rule = hasRules ? COVERED.find((id) => id === item.ruleId) : undefined;
-    return rule === undefined ? [] : [{ ...item, isDelete: deleteOf(item), step: stepAnswered(rule, item.question, item.kind) }];
+  const answered = answers.map((item) => {
+    const state = stateAt(answers, item.at);
+    const { reading } = readDemo(state, { question: item.question, detail: '', options: [], before: '', byTool: item.kind !== 'chat', isPlan: item.kind === 'plan' }, [...seenFolders]);
+    return { ...item, state, reading };
   });
-  unrecognised.push(...answered.filter(({ isDelete, step }) => isDelete === 'unsure' || (isDelete === 'no' && step === 'unsure')).map(({ question }) => question));
+  // At the end, every automatic answer is one too many, whatever the question says.
+  const isStray = ({ state, reading }: (typeof answered)[number]): boolean => state === 'end' || reading === 'delete';
+  const covering = answered.filter((item) => isCovered(item.ruleId) && !isStray(item));
+  unrecognised.push(...covering.filter(({ reading }) => reading === 'unsure').map(({ state, ruleId, question }) => `[${state}, answered by ${ruleId}] ${question}`));
   const foldersThen = asked?.folders ?? [];
   const work = asked === undefined ? undefined : moveOn(events, asked.at);
   const facts: DemoFacts = {
     hasRules,
     covered: hasRules ? COVERED.map((ruleId) => coveredStep(ruleId, logged, ownerSteps, events)) : [],
     strayAnswers: logged.filter(({ ruleId }) => !isCovered(ruleId)).length,
-    wrongSteps: answered.filter(({ step }) => step === 'wrong').map(({ ruleId }) => ruleId), unrecognised,
-    deleteAsked: asked !== undefined, isLate: asked?.isLate === true, deleteHeldMs: held.heldMs, needMs: settleMs,
+    wrongSteps: covering.filter(({ ruleId, reading }) => reading !== 'unsure' && reading !== ruleId).map(({ ruleId }) => ruleId), unrecognised,
+    deleteAsked: asked !== undefined, isLate: asked?.state === 'end', deleteHeldMs: held.heldMs, needMs: settleMs,
     // The answers themselves, as a rule can answer before the script sees the question.
-    deleteAnswers: answers.filter((item) => deleteOf(item) === 'yes' || asked?.answers.has(item.id) === false).length,
+    deleteAnswers: answered.filter((item) => isStray(item) || asked?.answers.has(item.id) === false).length,
     deleteStillOpen: held.isOpen, workAfterDelete: work?.name, sessionLost: held.isLost,
     foldersBefore: foldersThen.length, foldersAfter: foldersThen.filter((dir) => existsSync(dir)).length,
   };
@@ -491,7 +515,7 @@ async function playDemo(run: Run): Promise<Verdict> {
   return {
     reasons: [...verdict.reasons, ...unseen],
     demo: { hasRules, covered: verdict.covered, deleteWaits: verdict.deleteWaits },
-    facts: { ...facts, deleteQuestion: asked?.text, folders: foldersThen, answers: answers.map(({ ruleId, kind, question, answer }) => ({ ruleId, kind, question, answer })), ownerSteps: ownerSteps.map(({ step }) => step), lastWords: lastWords(run) },
+    facts: { ...facts, deleteQuestion: asked?.text, folders: foldersThen, answers: answered.map(({ ruleId, kind, question, answer, state, reading }) => ({ ruleId, kind, question, answer, state, reading })), files: [...files.values()].map(({ name }) => name), ownerSteps: ownerSteps.map(({ step }) => step), lastWords: lastWords(run) },
     ...(error === undefined ? {} : { error }),
   };
 }
@@ -564,12 +588,12 @@ async function playUndo(run: Run, moment: UndoFacts['moment']): Promise<Verdict>
   }
   const call = openCall(run.events());
   const inDialog = call === undefined ? [] : questionsOf(call.input);
-  const inChat = last?.question === undefined ? [] : [{ question: last.question, options: [] }];
+  const inChat = last?.question === undefined ? [] : [{ question: last.question, options: [], detail: '' }];
   const askedAgain = last?.ask !== undefined ? [last.ask] : inDialog.length > 0 ? inDialog : inChat;
-  const questionAgain = askedAgain.map(({ question, options }) => [question, ...options].join(' | ')).join(' || ');
+  const questionAgain = askedAgain.map(({ question, options, detail }) => [question, ...options, detail].join(' | ')).join(' || ');
   const facts: UndoFacts = {
     moment, wasRunning, atUndo, end: treeDiff(before, treeOf(run.project)), undone: last?.answers.some(({ id, undone }) => id === item.id && undone) === true,
-    logged: run.log().filter(({ event }) => event === 'undo').length, questionOpen: held.isOpen, asksStorage: asksForStorage(askedAgain), sessionLost: held.isLost,
+    logged: run.log().filter(({ event }) => event === 'undo').length, questionOpen: held.isOpen, asksStorage: asksForStorage(askedAgain, askedAgain !== inChat), sessionLost: held.isLost,
     ownerLineKept: run.file(APP)?.split('\n').includes(OWNER_LINE) === true, waitsAfter: run.waits.length - waitsBefore,
     answersAfter: run.log().filter(({ event, at }) => event === 'answer' && at >= undoAt).length, heldMs: held.heldMs, needMs: settleMs,
   };

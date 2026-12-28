@@ -7,7 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { AskAnswer, PageClientMessage } from '../../packages/model/src/index.ts';
 import { isRecord, num, str, type JsonRecord } from '../../packages/model/src/guards.ts';
-import { checkHerdHome, isOwnerHome, otherServices, pageUrlOf, parseHostLine, parseJson, permissionPrompt, servicesFrom, yesKey, type ToolCall } from './real-run-facts.ts';
+import { checkHerdHome, isOwnerHome, otherServices, pageUrlOf, parseHostLine, parseJson, permissionPrompt, servicesFrom, yesKey, type OpenQuestion, type ToolCall } from './real-run-facts.ts';
 
 const exec = promisify(execFile);
 
@@ -340,11 +340,13 @@ function places(call: ToolCall, labels: readonly string[]): readonly string[] {
   return questionsOf(call.input).map(({ options }, i) => String(options.indexOf(labels[i] ?? '') + 1));
 }
 
-export function questionsOf(input: JsonRecord): readonly { readonly question: string; readonly options: readonly string[] }[] {
+export function questionsOf(input: JsonRecord): readonly OpenQuestion[] {
   const questions: readonly unknown[] = Array.isArray(input['questions']) ? input['questions'] : [];
   return questions.filter(isRecord).map((item) => {
-    const options: readonly unknown[] = Array.isArray(item['options']) ? item['options'] : [];
-    return { question: str(item, 'question') ?? '', options: options.filter(isRecord).map((option) => str(option, 'label') ?? '') };
+    const given: readonly unknown[] = Array.isArray(item['options']) ? item['options'] : [];
+    const options = given.filter(isRecord);
+    const detail = [str(item, 'header'), ...options.map((option) => str(option, 'description'))].filter((text) => text !== undefined).join('\n');
+    return { question: str(item, 'question') ?? '', options: options.map((option) => str(option, 'label') ?? ''), detail };
   });
 }
 

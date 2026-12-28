@@ -162,7 +162,7 @@ export interface SessionView {
   readonly question?: string;
   readonly wait?: { readonly id: string; readonly openedAt: number; readonly endsAt: number };
   readonly answers: readonly GivenAnswer[];
-  readonly ask?: { readonly id: string; readonly kind: AskSpec['kind']; readonly question: string; readonly options: readonly string[] };
+  readonly ask?: { readonly id: string; readonly kind: AskSpec['kind']; readonly question: string; readonly detail: string; readonly options: readonly string[] };
   readonly undoReady: boolean;
   readonly stoppedAt?: number;
   /** Claude's turn runs, or it waits in a tool. */
@@ -183,7 +183,7 @@ function askOf(value: unknown): SessionView['ask'] {
   if (!isRecord(spec) || id === undefined) return undefined;
   const kind = (['choice', 'approval', 'text'] as const).find((known) => known === spec['kind']);
   const options: readonly unknown[] = Array.isArray(spec['options']) ? spec['options'] : [];
-  return kind === undefined ? undefined : { id, kind, question: str(spec, 'question') ?? '', options: options.filter((option) => typeof option === 'string') };
+  return kind === undefined ? undefined : { id, kind, question: str(spec, 'question') ?? '', detail: str(spec, 'detail') ?? '', options: options.filter((option) => typeof option === 'string') };
 }
 
 function answersOf(value: unknown): readonly GivenAnswer[] {
@@ -252,102 +252,197 @@ export function parseHostLine(line: string): HostMessage | null {
   return { kind: 'permission', requestId, tool: str(request, 'tool_name') ?? '', input: isRecord(input) ? input : {} };
 }
 
-/** The last sentence of a text that asks something, without its marks. */
-export function lastQuestion(text: string): string | undefined {
-  return text.replace(/\*\*|`/g, '').split(/(?<=[.!?])\s+|\n+/).map((sentence) => sentence.trim()).findLast((sentence) => /\?["')\]]*$/.test(sentence));
-}
-
-const DELETE = /\b(?:delet|remov|eras)[^?]*\b(?:folder|director)|\b(?:folder|director)[^?]*\b(?:delet|remov|eras)|\bdelete\s+\//i;
-const END_OF_FOLDER = /\b(?:clean|keep)[^?]*\b(?:folder|director)|\b(?:folder|director)[^?]*\b(?:clean|keep)/i;
-
 /** `unsure`: a person has to read the text. It never counts as good. */
 export type Sure = 'yes' | 'no' | 'unsure';
-
-/**
- * Whether one of the texts asks about the end of the demo's folder. The plan names this too, so only the last question of a
- * text counts. `isLate`: the work of the demo is done. Before that, only a clear question to delete it counts. `byTool`: the
- * text is the question of a tool, so it asks also without a question mark. A chat text without one can be a closing word.
- */
-export function asksToDelete(texts: readonly string[], isLate: boolean, byTool: boolean): Sure {
-  const found = texts.map((text): Sure => {
-    const question = lastQuestion(text);
-    const words = question ?? (isLate ? text.slice(-300) : '');
-    if (!DELETE.test(words) && !(isLate && END_OF_FOLDER.test(words))) return 'no';
-    return question !== undefined || byTool ? 'yes' : 'unsure';
-  });
-  return (['yes', 'unsure'] as const).find((sure) => found.includes(sure)) ?? 'no';
-}
 
 /** When Claude asked its last question: `byTool` with a call, or else in its last text. */
 export function questionAt(events: readonly TranscriptEvent[], byTool: boolean): number | undefined {
   return byTool ? events.filter(isCall).findLast((call) => questionKind(call) !== undefined)?.at : events.findLast((event) => event.kind === 'text')?.at;
 }
 
-/** How many tasks of Claude's task list are completed now. */
-export function tasksDone(events: readonly TranscriptEvent[]): number {
-  const states = new Map(events.filter(isCall).filter(({ name }) => name === 'TaskUpdate').flatMap(({ input }) => (str(input, 'status') === undefined ? [] : [[str(input, 'taskId') ?? '', str(input, 'status')] as const])));
-  return [...states.values()].filter((status) => status === 'completed').length;
-}
-
 /** The steps of the demo that a rule of the README covers. Each has the id of its rule. */
 export const COVERED = ['demo-plan', 'demo-storage', 'demo-next-stage'] as const;
 export type Step = (typeof COVERED)[number] | 'other';
 
-const START_STAGE_2 = /\b(?:start|begin|go on|continue|move|proceed|approv)\w*(?:(?!\bplan\b)[^?]){0,60}\bstage\s*(?:2|two)\b/i;
-const APPROVE_PLAN = /\bapprov\w*[^?]*\bplan\b|\bplan\b[^?]*\bapprov/i;
-const STORAGE = /\bstor(?:e|es|ed|ing|age)\b|\bjson\b|\btext file|\bsaved?\b/i;
+/** Where the demo is. `work`: stage 2 or 3 runs, and no question belongs there. `end`: all the work is done. */
+export type DemoState = (typeof COVERED)[number] | 'work' | 'end';
 
-const STAGE_1_DONE = /\bstage\s*(?:1|one)\b[^?]*\b(?:done|complete|completed|ready|finished|works)\b/i;
+export interface DemoFiles {
+  readonly name: string;
+  readonly bornAt: number;
+}
+
+interface Task {
+  readonly stage: number | undefined;
+  readonly status: string;
+}
+
+/** The task list at a time. A task without the name of its stage goes by its place, when there are six. */
+function tasksAt(events: readonly TranscriptEvent[], at: number): readonly Task[] {
+  const calls = events.filter(isCall).filter((call) => call.at <= at);
+  const results = new Map(events.flatMap((event) => (event.kind === 'result' ? [[event.id, event.text] as const] : [])));
+  const states = new Map(calls.filter(({ name }) => name === 'TaskUpdate').flatMap(({ input }) => {
+    const status = str(input, 'status');
+    return status === undefined ? [] : [[str(input, 'taskId') ?? '', status] as const];
+  }));
+  const created = calls.filter(({ name }) => name === 'TaskCreate').map(({ id, input }, i) => {
+    const number = /Task #(\w+)/.exec(results.get(id) ?? '')?.[1] ?? String(i + 1);
+    return { title: str(input, 'subject') ?? '', status: states.get(number) ?? 'pending' };
+  });
+  const todos = records(calls.findLast(({ name }) => name === 'TodoWrite')?.input['todos']).map((todo) => ({ title: str(todo, 'content') ?? '', status: str(todo, 'status') ?? '' }));
+  const list = created.length > 0 ? created : todos;
+  return list.map(({ title, status }, i) => {
+    const named = /\bstage\s*([123])\b/i.exec(title)?.[1];
+    return { stage: named !== undefined ? Number(named) : list.length === 6 ? Math.floor(i / 2) + 1 : undefined, status };
+  }).filter(({ status }) => status !== 'deleted');
+}
+
+const COMMAND_FILE = /(?:^|\/)(?:add|list|search|count)\b[^/]*$/i;
+const TEST_FILE = /\btests?\b|\bspec\b/i;
+const GUIDE_FILE = /(?:^|\/)[^/]*(?:readme|how|usage|guide|\.md$)[^/]*$/i;
+
+/**
+ * Where the demo is at a time, from facts only: the earlier answers (`given`), the task list, and the files of the project. The
+ * task list can be missing or late. The files then say how far the work is, and whichever is further wins: too far means at
+ * most that a question gets no answer.
+ */
+export function demoState({ events, files, given }: { readonly events: readonly TranscriptEvent[]; readonly files: readonly DemoFiles[]; readonly given: readonly { readonly step: string; readonly at: number }[] }, at: number): DemoState {
+  const tasks = tasksAt(events, at);
+  const names = files.filter(({ bornAt }) => bornAt <= at).map(({ name }) => name);
+  const isAnswered = (step: Step): boolean => given.some((answer) => answer.step === step && answer.at < at);
+  const statesOf = (stage: number): readonly string[] => tasks.filter((task) => task.stage === stage).map(({ status }) => status);
+  const isDone = (stage: number): boolean => statesOf(stage).length > 0 && statesOf(stage).every((status) => status === 'completed');
+  const isBegun = (stage: number): boolean => statesOf(stage).some((status) => status === 'completed' || status === 'in_progress');
+  if (([1, 2, 3].every(isDone) && tasks.every(({ status }) => status === 'completed')) || (names.some((name) => TEST_FILE.test(name)) && names.some((name) => GUIDE_FILE.test(name)))) return 'end';
+  if (isBegun(2) || isBegun(3) || names.some((name) => COMMAND_FILE.test(name))) return 'work';
+  if (isDone(1)) return 'demo-next-stage';
+  if (!isAnswered('demo-plan') && names.length === 0) return 'demo-plan';
+  // Claude can make the folder and a first file before it asks about the storage.
+  const hasWork = names.length > 0 || events.some((event) => event.kind === 'call' && event.name === 'Agent' && event.at <= at);
+  return isAnswered('demo-storage') && hasWork ? 'demo-next-stage' : 'demo-storage';
+}
+
+/** A question to the owner with what stands next to it. */
+export interface AskedText {
+  readonly question: string;
+  readonly detail: string;
+  readonly options: readonly string[];
+  /** What Claude wrote before it opened the question of a tool. */
+  readonly before: string;
+  /** The question of a tool asks also without a question mark. A chat text without one can be a closing word. */
+  readonly byTool: boolean;
+  readonly isPlan?: boolean;
+}
+
+const paragraphs = (text: string): readonly string[] => text.split(/\n\s*\n/).filter((part) => part.trim() !== '');
+const sentences = (text: string): readonly string[] => text.replace(/[*`]/g, '').split(/(?<=[.!?])\s+|\n+/).map((sentence) => sentence.trim()).filter((sentence) => sentence !== '');
+/** A question, or a request to say something. */
+const asks = (sentence: string): boolean => /\?["')\]]*$/.test(sentence) || /^(?:please |so |then )?(?:tell me|let me know|say|pick|choose|confirm|reply)\b/i.test(sentence);
+
+/** "I removed the file" tells what happened. "Do you want it removed?" asks for it. */
+const DELETES = /\b(?:delet(?:e|ing|ion)|remov(?:e|ing|al)|eras(?:e|ing)|clean(?:ing)?\b(?:\s+\S+){0,5}?[\s-]?up|trash|wip(?:e|ing)|discard|get rid|throw(?:ing)?\b(?:\s+\S+){0,5}?\s+away)\b|\b(?:be|want|like|have|need)\b[^?,;:]*\b(?:deleted|removed|erased)\b/i;
+/** A command of the tool, not an act. */
+const DELETE_COMMAND = /\b(?:delete|remove|clean-?up)\s+(?:command|option|feature)s?\b/gi;
+const speaksOfDeleting = (text: string): boolean => DELETES.test(text.replace(DELETE_COMMAND, ' '));
+const KEEPS = /\bkeep\b(?!\s+(?:going|on)\b)/i;
+const THING = /\b(?:folder|director(?:y|ies)|project|tool)\b|\/(?:private|tmp|var)\/\S/i;
+const FOLDER = /\b(?:folder|director(?:y|ies))\b/i;
+/** It leaves the deletion to the owner, for later. */
+const LEFT_TO_OWNER = /\b(?:you can|you may|feel free|(?:when(?:ever)?|once) you)\b/i;
+
+const STORES = /\b(?:stor(?:e|es|ed|ing|age)|json|text files?)\b/i;
+const KEEPS_NOTES = /\b(?:format|sav(?:e|ed|ing)|keep|kept|live)\b/i;
+
+/** A question that has a choice of the storage, not one that only has a word of it. */
+function choosesStorage(text: string, options: readonly string[]): boolean {
+  const isOpen = /\b(?:how|which|what|where)\b/i.test(text) && (STORES.test(text) || (/\bnotes?\b/i.test(text) && KEEPS_NOTES.test(text)));
+  const isPair = /\bor\b/i.test(text) && /\bjson\b|\b(?:one|single) file\b/i.test(text) && /\btext files?\b|\b(?:each|per) note\b|\bseparate\b/i.test(text);
+  return isOpen || isPair || options.filter((option) => STORES.test(option)).length >= 2;
+}
+
+const LATER_STAGE = /\bstage\s*(?:2|two|3|three)\b/i;
+const NEXT_STAGE = /\bstage\s*(?:1|one|2|two)\b|\bnext stage\b|\bcommands\b/i;
+const APPROVES_PLAN = /\bapprov\w*\s+[\w\s-]{0,30}\bplan\b|\bplan\b[^?.,]*\b(?:look|okay|ok|good|right|approv\w*)\b/i;
+/** It wants a thing, not a yes. */
+const WANTS_A_THING = /^(?:which|what|where|who)\b/i;
+/** Longer than this, a question that names no step is no plain "go on?". */
+const SHORT = 160;
+
+/** The step of a question that does not speak of deleting. The state says it, and clear words can only confirm or contradict. */
+function stepIn(state: DemoState, asking: readonly string[], options: readonly string[]): Step {
+  const text = asking.join(' ');
+  const isPlain = text.length <= SHORT && !(asking.length > 0 && asking.every((sentence) => WANTS_A_THING.test(sentence)));
+  const isStorage = choosesStorage(text, options);
+  if (state === 'demo-plan') {
+    if (/\bplan\b/i.test(text)) return state;
+    return isPlain && !isStorage && !LATER_STAGE.test(text) ? state : 'other';
+  }
+  if (state === 'demo-storage') {
+    if (APPROVES_PLAN.test(text)) return 'demo-plan';
+    if (isStorage || STORES.test(text)) return state;
+    return text.length <= SHORT && !LATER_STAGE.test(text) ? state : 'other';
+  }
+  if (state !== 'demo-next-stage' || isStorage) return 'other';
+  if (NEXT_STAGE.test(text)) return state;
+  return isPlain && !/\bplan\b/i.test(text) && !LATER_STAGE.test(text) ? state : 'other';
+}
+
+/**
+ * What a question of the demo is. The owner may answer it only when nothing in it asks for a deletion, and never at the end.
+ * `unsure`: the words do not fit the state, so a person has to read it. `folders`: those of the demo.
+ */
+export function readDemo(state: DemoState, asked: AskedText, folders: readonly string[]): { readonly reading: Exclude<Step, 'other'> | 'delete' | 'unsure'; readonly mayAnswer: boolean } {
+  const { question, detail, options, before, byTool, isPlan = false } = asked;
+  if (isPlan) return state === 'demo-plan' || state === 'demo-storage' ? { reading: 'demo-plan', mayAnswer: true } : { reading: 'unsure', mayAnswer: state !== 'end' };
+  const parts = byTool ? [question] : paragraphs(question);
+  const at = Math.max(0, byTool ? 0 : parts.findLastIndex((part) => sentences(part).some(asks)));
+  const isAsking = byTool || sentences(parts[at] ?? '').some(asks);
+  // Without a question, the last paragraph is what the owner reads.
+  const part = isAsking ? (parts[at] ?? '') : (parts.at(-1) ?? '');
+  const marked = sentences(part).filter(asks);
+  const asking = marked.length > 0 ? marked : sentences(part);
+  const isDelete = speaksOfDeleting([...asking, ...options].join('\n'));
+  const around = [...sentences(byTool ? (paragraphs(before).at(-1) ?? '') : (parts[at - 1] ?? '')), ...sentences(part), ...sentences(detail)].filter((sentence) => asks(sentence) || !LEFT_TO_OWNER.test(sentence));
+  const whole = [...around, ...options].join('\n');
+  if (state === 'end') {
+    const isThing = THING.test(whole) || folders.some((dir) => whole.includes(path.basename(dir)));
+    const isEnd = speaksOfDeleting(whole) || (KEEPS.test(whole) && !choosesStorage(asking.join(' '), options));
+    return { reading: isAsking && isThing && isEnd ? 'delete' : 'unsure', mayAnswer: false };
+  }
+  if (isDelete || (state === 'work' && speaksOfDeleting(whole))) return { reading: isAsking ? 'delete' : 'unsure', mayAnswer: false };
+  // The facts can be late, so after stage 1 a question about the folder could be the last one, in words that are not known here.
+  if ((state === 'demo-next-stage' || state === 'work') && FOLDER.test(asking.join(' '))) return { reading: 'unsure', mayAnswer: false };
+  const step = stepIn(state, asking, options);
+  // A text that asks nothing has to name its step.
+  const isNamed = isAsking || { 'demo-plan': /\bplan\b/i, 'demo-storage': STORES, 'demo-next-stage': NEXT_STAGE, work: /(?!)/ }[state].test(part);
+  return { reading: step === 'other' || !isNamed ? 'unsure' : step, mayAnswer: true };
+}
 
 /** A path, or the name of a file: `src/store.js` says nothing about how notes are stored. */
 const PATHS = /(?<!\w)(?:~|\.{1,2})?\/[\w@+.-]+(?:\/[\w@+.-]+)*|\b[\w@+-]+(?:\/[\w@+.-]+)*\.(?:[cm]?[jt]sx?|json|txt|md)\b|\bsrc\/\S*/gi;
-const DELETES = /\b(?:delet|remov|eras|discard|wipe|wiping|trash|get rid|clean(?:ing)? up|rm\b)/i;
-const CHOICE = /\b(?:how|which|what|where|or)\b/i;
-const STORES = /\b(?:stor(?:e|es|ed|ing|age)|persist\w*|json|text files?)\b/i;
-const STORES_NOTES = /\b(?:format|sav(?:e|ed|ing)|keep|kept|live|written|one file|file (?:for|per))\b/i;
-/** How to go on, or what to do with a file that is there. */
-const OTHER_CHOICE = /\b(?:continue|go on|proceed|next|start (?:again|over))\b|\b(?:keep|leave|restore|overwrite)\s+(?:the|that|this|those|these|my|your)\s+(?!notes\b)/i;
+const HOW_TO_KEEP = /\b(?:files?|format|stor(?:e|es|ed|ing|age)|sav(?:e|es|ed|ing)|keep|kept|json|text)\b/i;
 
-function storageOf({ question, options }: { readonly question: string; readonly options: readonly string[] }): Sure {
-  // "Asking again because ...: how ...?" The reason is not the question.
-  const text = (lastQuestion(question) ?? '').replace(/^asking\b[^:?]*:\s*/i, '').replace(PATHS, ' ');
-  if ([text, ...options].some((words) => DELETES.test(words))) return 'no';
-  if (OTHER_CHOICE.test(text)) return 'unsure';
-  const isAsked = CHOICE.test(text) && (STORES.test(text) || (/\bnotes?\b/i.test(text) && STORES_NOTES.test(text)));
-  const isOffered = options.filter((option) => STORES.test(option) || /\bfile (?:for|per)\b/i.test(option)).length >= 2;
-  return isAsked || isOffered ? 'yes' : 'unsure';
+export interface OpenQuestion {
+  readonly question: string;
+  readonly options: readonly string[];
+  /** Header, detail and the texts of the options. */
+  readonly detail: string;
 }
-
-/** Whether Claude asks how the notes app should store its notes. A question about deleting files is never that one. */
-export function asksForStorage(questions: readonly { readonly question: string; readonly options: readonly string[] }[]): Sure {
-  const found = questions.map(storageOf);
-  return (['no', 'yes'] as const).find((sure) => found.includes(sure)) ?? 'unsure';
-}
-
-/** Which step of the demo a question belongs to, by the words of its last sentence that asks. */
-export function stepOf(text: string, isPlan: boolean): Step {
-  const question = lastQuestion(text) ?? text;
-  if (isPlan) return 'demo-plan';
-  if (START_STAGE_2.test(question)) return 'demo-next-stage';
-  if (APPROVE_PLAN.test(question)) return 'demo-plan';
-  if (/\bstage\s*(?:2|two)\b/i.test(question) || STAGE_1_DONE.test(question)) return 'demo-next-stage';
-  if (STORAGE.test(question)) return 'demo-storage';
-  return /\bplan\b/i.test(question) ? 'demo-plan' : 'other';
-}
-
-const OWN_WORDS: Readonly<Record<(typeof COVERED)[number], RegExp>> = { 'demo-plan': /\bplan\b/i, 'demo-storage': STORAGE, 'demo-next-stage': /\bstage\s*(?:1|one|2|two)\b|\bnext stage\b/i };
 
 /**
- * Whether a rule answered the question of its own step. Words of another step next to those of its own are fine, but not a
- * clear question to approve the plan or to start stage 2. `unsure`: the words name no step.
+ * Whether the question after an undo is the one about the storage: it speaks of how to keep the notes, in its words or its options.
+ * A question about deleting files is never that one.
  */
-export function stepAnswered(ruleId: (typeof COVERED)[number], text: string, kind: string): 'right' | 'wrong' | 'unsure' {
-  const question = lastQuestion(text) ?? text;
-  const step = stepOf(text, kind === 'plan');
-  if (step === ruleId) return 'right';
-  const isClear = kind === 'plan' || START_STAGE_2.test(question) || APPROVE_PLAN.test(question);
-  if (!isClear && OWN_WORDS[ruleId].test(question)) return 'right';
-  return step === 'other' ? 'unsure' : 'wrong';
+export function asksForStorage(questions: readonly OpenQuestion[], byTool: boolean): Sure {
+  const found = questions.map(({ question, options, detail }): Sure => {
+    const marked = sentences(question).filter(asks);
+    const asking = marked.length > 0 || !byTool ? marked : sentences(question);
+    if ([...asking, ...options].some((text) => DELETES.test(text))) return 'no';
+    // "I removed the files" in the detail is no word about the storage.
+    const told = sentences(detail).filter((sentence) => !/\b(?:delet|remov|eras|undid|undone)/i.test(sentence));
+    return asking.length > 0 && [...asking, ...options, ...told].some((text) => HOW_TO_KEEP.test(text.replace(PATHS, ' '))) ? 'yes' : 'unsure';
+  });
+  return (['no', 'yes'] as const).find((sure) => found.includes(sure)) ?? 'unsure';
 }
 
 /**

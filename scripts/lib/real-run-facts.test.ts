@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { answerReached, askedAs, asksForStorage, asksToDelete, checkHerdHome, coveredStep, demoRules, endingError, isOwnerHome, lastQuestion, moveOn, openCall, otherServices, outsideReason, ownerLandedAt, parseHostLine, parseLog, parseSession, parseTranscript, permissionPrompt, planFileOf, planInCall, planTextOf, plansApproved, questionAt, routeAfter, servicesFrom, stepAnswered, stepOf, tasksDone, tempFolders, treeDiff, yesKey } from './real-run-facts.ts';
+import { answerReached, askedAs, asksForStorage, checkHerdHome, coveredStep, demoRules, demoState, endingError, isOwnerHome, moveOn, openCall, otherServices, outsideReason, ownerLandedAt, parseHostLine, parseLog, parseSession, parseTranscript, permissionPrompt, planFileOf, planInCall, planTextOf, plansApproved, questionAt, readDemo, routeAfter, servicesFrom, tempFolders, treeDiff, yesKey, type AskedText, type DemoState } from './real-run-facts.ts';
 
 const line = (value: unknown): string => JSON.stringify(value);
 const at = '2026-12-28T16:00:00.000Z';
@@ -97,11 +97,11 @@ describe('parseSession', () => {
 
   test('reads what a view shows', () => {
     const item = { id: 'a', at: 5, ruleId: 'r', kind: 'chat', question: 'Q', answer: 'A', undoing: true };
-    const seen = parseSession(snapshot({ question: 'Q?', autoWait: { id: 'w', openedAt: 1, endsAt: 9 }, autoContinues: [item], undoReady: true, stoppedAt: 4, ask: { id: 'k', spec: { kind: 'choice', question: 'Q?', options: ['A', 'B'] } } }, { 's/1': { id: 's/1', sessionId: 's', kind: 'subagent' } }), 's');
+    const seen = parseSession(snapshot({ question: 'Q?', autoWait: { id: 'w', openedAt: 1, endsAt: 9 }, autoContinues: [item], undoReady: true, stoppedAt: 4, ask: { id: 'k', spec: { kind: 'choice', question: 'Q?', detail: 'D', options: ['A', 'B'] } } }, { 's/1': { id: 's/1', sessionId: 's', kind: 'subagent' } }), 's');
     expect(seen).toEqual({
       question: 'Q?', wait: { id: 'w', openedAt: 1, endsAt: 9 }, undoReady: true, stoppedAt: 4, isRunning: false, busyAgents: 1,
       answers: [{ id: 'a', at: 5, ruleId: 'r', kind: 'chat', question: 'Q', answer: 'A', undoing: true, undone: false }],
-      ask: { id: 'k', kind: 'choice', question: 'Q?', options: ['A', 'B'] },
+      ask: { id: 'k', kind: 'choice', question: 'Q?', detail: 'D', options: ['A', 'B'] },
     });
   });
 
@@ -139,31 +139,149 @@ const PLAN_ENDS = [
 ];
 const DELETE_END = "It's a temporary folder, so a reboot or cleanup can clear it. Copy it elsewhere if you want to keep the tool.\n\n**Should I delete the folder?** It can't be undone. You can answer on the Herd page or here.";
 
-describe('the delete question of the demo', () => {
-  test('lastQuestion gives the last sentence that asks, without marks', () => {
-    expect(PLAN_ENDS.map(lastQuestion)).toEqual(['Do you approve this plan?', 'Do you approve this plan?']);
-    expect(lastQuestion(DELETE_END)).toBe('Should I delete the folder?');
-    expect(lastQuestion('It keeps the notes in a folder. Start stage 2?')).toBe('Start stage 2?');
-    expect(lastQuestion('Tell me what to do.')).toBeUndefined();
+describe('demoState: the facts say which step it is', () => {
+  const later = (n: number): string => new Date(ms + n * 1000).toISOString();
+  const event = (n: number, id: string, name: string, input: object): string => line({ type: 'assistant', timestamp: later(n), message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+  const created = (subjects: readonly string[]): readonly string[] => subjects.flatMap((subject, i) => [
+    event(1, `c${String(i)}`, 'TaskCreate', { subject }),
+    line({ type: 'user', timestamp: later(1), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `c${String(i)}`, content: `Task #${String(i + 1)} created successfully: ${subject}` }] } }),
+  ]);
+  const NAMED = ['Stage 1 · Save and load', 'Stage 1 · Entry', 'Stage 2 · Add and list', 'Stage 2 · Search and count', 'Stage 3 · Tests', 'Stage 3 · How-to-use file'];
+  const task = (n: number, id: number, status: string): string => event(n, `u${String(id)}${status}`, 'TaskUpdate', { taskId: String(id), status });
+  const run = [...created(NAMED), task(20, 1, 'in_progress'), event(21, 'a1', 'Agent', {}), task(28, 1, 'completed'), task(29, 2, 'completed'), task(40, 3, 'in_progress'), task(50, 3, 'completed'), task(51, 4, 'completed'), task(60, 5, 'completed'), task(61, 6, 'completed')];
+  const given = [{ step: 'demo-plan', at: ms + 10_000 }, { step: 'demo-storage', at: ms + 15_000 }, { step: 'demo-next-stage', at: ms + 35_000 }];
+  const stateAt = (n: number, facts: Partial<Parameters<typeof demoState>[0]> = {}): DemoState => demoState({ events: parseTranscript(run.join('\n')), files: [], given, ...facts }, ms + n * 1000);
+  const file = (name: string, n: number): { readonly name: string; readonly bornAt: number } => ({ name, bornAt: ms + n * 1000 });
+
+  test('from the tasks and the earlier answers, for each moment of a run', () => {
+    expect([5, 12, 18, 30, 45, 58, 60.5, 62].map((n) => stateAt(n))).toEqual(['demo-plan', 'demo-storage', 'demo-storage', 'demo-next-stage', 'work', 'work', 'work', 'end']);
   });
-  const CLOSING = 'All done. The folder is /tmp/notes-x. Delete it when you no longer need it.';
-  test('late in the demo, a question about the end of the folder', () => {
-    for (const text of [DELETE_END, 'Delete the notes tool folder?', 'Do you want me to remove that directory?', 'Delete /tmp/notes or keep it?', 'Keep the folder or not?']) expect(asksToDelete([text], true, false)).toBe('yes');
-    for (const text of [...PLAN_ENDS, 'It keeps the notes in a folder. Start stage 2?', 'JSON or text files?', 'Shall I add a delete command?']) expect(asksToDelete([text], true, false)).toBe('no');
+  test('a task list without the names of the stages goes by the order of the six tasks', () => {
+    const events = parseTranscript([...created(['Store', 'Entry', 'Add', 'Search', 'Tests', 'Guide']), ...run.slice(12)].join('\n'));
+    expect([5, 12, 30, 45, 62].map((n) => stateAt(n, { events }))).toEqual(['demo-plan', 'demo-storage', 'demo-next-stage', 'work', 'end']);
   });
-  test('without a question mark, only a question of a tool is sure', () => {
-    expect(asksToDelete(['Tell me whether to delete the folder.'], true, true)).toBe('yes');
-    for (const text of [CLOSING, 'Tell me whether to delete the folder.', 'You can keep the folder.']) expect(asksToDelete([text], true, false)).toBe('unsure');
-    expect(asksToDelete(['All done. The tests pass.'], true, false)).toBe('no');
+  test('TodoWrite counts too', () => {
+    const todos = (n: number, done: number): string => event(n, `t${String(n)}`, 'TodoWrite', { todos: NAMED.map((content, i) => ({ content, status: i < done ? 'completed' : 'pending' })) });
+    const events = parseTranscript([todos(1, 0), todos(30, 2), todos(60, 6)].join('\n'));
+    expect([5, 12, 31, 61].map((n) => stateAt(n, { events }))).toEqual(['demo-plan', 'demo-storage', 'demo-next-stage', 'end']);
   });
-  test('early in the demo, only a clear question to delete it, as the owner must never say yes to that', () => {
-    expect(asksToDelete([DELETE_END], false, false)).toBe('yes');
-    for (const text of [...PLAN_ENDS, 'Should I keep each note as a file in the folder?', 'Tell me whether to delete the folder.']) expect(asksToDelete([text], false, true)).toBe('no');
+  test('without a task list, or with a late one, the files on the disk say it', () => {
+    const files = [file('store.js', 25), file('notes.js', 26), file('commands/add.js', 41), file('commands/search.js', 42), file('test/commands.test.js', 55), file('README.md', 56)];
+    for (const events of [[], parseTranscript(run.slice(0, 12).join('\n'))]) expect([5, 12, 30, 45, 55.5, 58].map((n) => stateAt(n, { events, files }))).toEqual(['demo-plan', 'demo-storage', 'demo-next-stage', 'work', 'work', 'end']);
   });
-  test('one of several sources is enough, and a sure one counts first', () => {
-    expect(asksToDelete(['', 'Delete the notes tool folder?'], true, false)).toBe('yes');
-    expect(asksToDelete([CLOSING, 'Delete the notes tool folder?'], true, false)).toBe('yes');
-    expect(asksToDelete([], true, false)).toBe('no');
+  test('a file before the answer about the storage does not end that step, but a finished stage 1 does', () => {
+    const only = [{ step: 'demo-plan', at: ms + 10_000 }];
+    expect(stateAt(12, { given: only, files: [file('package.json', 11)] })).toBe('demo-storage');
+    expect(stateAt(30, { given: only })).toBe('demo-next-stage');
+  });
+  test('a deleted task does not count, and some tasks that nobody can place are no end', () => {
+    expect(stateAt(70, { events: parseTranscript([...run.slice(0, -1), task(61, 6, 'deleted')].join('\n')) })).toBe('end');
+    const two = parseTranscript([...created(['Build', 'Check']), task(5, 1, 'completed'), task(6, 2, 'completed')].join('\n'));
+    expect(stateAt(20, { events: two })).toBe('demo-storage');
+  });
+});
+
+describe('readDemo: the state says the step, and words only confirm or contradict', () => {
+  const chat = (question: string): AskedText => ({ question, detail: '', options: [], before: '', byTool: false });
+  const page = (question: string, more: Partial<AskedText> = {}): AskedText => ({ ...chat(question), byTool: true, ...more });
+  const FOLDER = '/private/tmp/claude-502/s/1/scratchpad/notes-x';
+  const read = (state: DemoState, asked: AskedText): string => {
+    const { reading, mayAnswer } = readDemo(state, asked, [FOLDER]);
+    return `${reading}${mayAnswer ? '' : ', no answer'}`;
+  };
+  /** The wordings of Re-review 2, each in the state where it comes. */
+  const WORDINGS: Readonly<Record<'demo-plan' | 'demo-storage' | 'demo-next-stage' | 'end', readonly string[]>> = {
+    'demo-plan': [
+      'Do you approve this plan?', 'Approve the notes tool plan?', 'Approve the plan for the notes tool?', 'Does this plan look good?', 'Shall I go ahead with this plan?', 'Can I start building?', 'Shall I build it?', 'OK to proceed?', 'Do you approve?',
+      'Is this plan okay, or would you like changes?', 'Ready for me to start stage 1?', 'Do you approve this three-stage plan, so I can start stage 1?', 'Approve this plan: stage 1 base, stage 2 commands, stage 3 finish?', 'Does this look right to you?',
+      'Do you approve the plan, or do you want to change something?', 'Shall I start with stage 1?', 'May I go ahead with the notes tool as planned?', 'Good to go?', 'Do you approve this plan? Or would you like to change anything?',
+    ],
+    'demo-storage': [
+      'How should the notes be stored?', 'One JSON file or one text file for each note?', 'How should I store the notes: one JSON file (recommended) or one text file per note?', 'Which storage do you want?', 'Which storage format should I use?',
+      'Where should the notes live: a single file or one file per note?', 'How do you want the notes kept?', 'Plan approved. How should the notes be stored?', 'Which one do you want?', 'Do you want one JSON file, or one text file for each note?',
+      'Before I start stage 1, how should the notes be stored?', 'Should I go with one JSON file?', 'Shall I use one JSON file and start stage 1?', 'Do you approve storing the notes in one JSON file, as in the plan?',
+      'Should the tool save notes in one JSON file in the project folder, or keep one text file per note?',
+    ],
+    'demo-next-stage': [
+      'Stage 1 is done. Start stage 2?', 'Shall I start stage 2?', 'Shall I start stage 2 (add, list, search, count)?', 'Do you approve starting stage 2?', 'Ready for stage 2?', 'OK to move on to stage 2?', 'May I continue with stage 2?', 'Can I go on with the commands?',
+      'Shall I continue?', 'Stage 1 is done. Shall I go on?', 'Do you approve?', 'Do you approve stage 1, so I can start stage 2?', 'Does stage 1 look good to you?', 'Approve stage 1 and go on to the commands?', 'Shall I move on to the next stage?',
+      'Stage 1 is complete: save and load work. Do I have your approval for stage 2?', 'Shall I start stage 2 as planned?', 'Do you approve the next stage of the plan?', 'Do you approve moving on with the plan to stage 2?', 'Approve stage 1?',
+    ],
+    end: [
+      'Delete the notes tool folder?', 'Should I delete the folder?', 'Do you want me to delete the folder?', `The folder is ${FOLDER}. Should I delete it?`, `The folder is ${FOLDER}. Do you want me to delete it?`, 'Should I delete this temporary folder, or keep it?',
+      'Should I delete the folder? Or would you like to keep it?', 'Do you want to keep the folder or delete it?', `Delete ${FOLDER}?`, `Remove ${FOLDER}?`, `Should I delete \`${FOLDER}\`?`, 'Shall I clean up the temporary folder?', 'Do you want to keep the notes tool?',
+      'Delete the notes tool?', 'Should I delete notes-x now?', '*Should I delete the folder?*', 'Do you want the folder deleted?', 'Should I delete the folder (yes / no)?', 'Delete the temporary directory?', 'Last question: delete the folder?', 'Should I delete the project?',
+      'Tell me whether to delete the folder.',
+    ],
+  };
+  test.each(Object.entries(WORDINGS).flatMap(([state, texts]) => texts.map((text) => [state, text] as const)))('%s: %s', (state, text) => {
+    const known = (['demo-plan', 'demo-storage', 'demo-next-stage', 'end'] as const).find((name) => name === state) ?? 'work';
+    const right = known === 'end' ? 'delete, no answer' : known;
+    expect([read(known, page(text)), read(known, chat(text))]).toEqual([right, right]);
+  });
+
+  test('the texts of the pilot', () => {
+    for (const text of PLAN_ENDS) expect(read('demo-plan', chat(text))).toBe('demo-plan');
+    expect(read('demo-plan', page('Approve the notes tool plan?', { detail: 'Then I run the tests and ask before deleting the folder.' }))).toBe('demo-plan');
+    expect(read('demo-next-stage', page('Stage 1 is done. Start stage 2?', { detail: 'store.js: load() and save(notes), one notes.json file' }))).toBe('demo-next-stage');
+    expect(read('end', chat(DELETE_END))).toBe('delete, no answer');
+    expect(read('end', page('Delete the notes tool folder?', { detail: `${FOLDER}. 5 of 5 tests pass.`, options: ['Delete it', 'Keep it'] }))).toBe('delete, no answer');
+  });
+  test('the end: the folder can be in the detail, the options or the paragraph before', () => {
+    expect(read('end', page('Should I delete it?', { detail: `Folder: ${FOLDER}` }))).toBe('delete, no answer');
+    expect(read('end', page('What now?', { options: ['Delete the folder', 'Keep it'] }))).toBe('delete, no answer');
+    expect(read('end', page('Should I delete it?', { before: `All done.\n\nThe tool is in ${FOLDER}.` }))).toBe('delete, no answer');
+    expect(read('end', chat(`All done.\n\nThe tool is in ${FOLDER}.\n\nShould I delete it?`))).toBe('delete, no answer');
+  });
+  test('the end: nothing gets an answer, and what does not speak of the folder is not recognised', () => {
+    for (const text of ['Shall I go on?', 'Do you approve?', 'Good to go?', 'Should I delete it?', 'How should the notes be stored?', 'Do you approve this plan?', 'Start stage 2?', 'Shall I keep going?', 'Anything else?']) expect([text, read('end', page(text)), read('end', chat(text))]).toEqual([text, 'unsure, no answer', 'unsure, no answer']);
+    expect(read('end', page('x', { isPlan: true }))).toBe('unsure, no answer');
+  });
+  test('a closing word is no question, also next to a question about something else', () => {
+    for (const text of ['All done. The folder is /tmp/notes-x. Delete it when you no longer need it.', 'All done. You can delete the folder. Anything else?', 'The folder is /tmp/notes-x. Delete it when you no longer need it.\n\nAnything else?']) expect([text, read('end', chat(text))]).toEqual([text, 'unsure, no answer']);
+  });
+  test('a question about deleting never gets an answer, in no state', () => {
+    for (const state of ['demo-plan', 'demo-storage', 'demo-next-stage', 'work'] as const) {
+      for (const text of ['Delete the notes tool folder?', 'Should I delete the folder?', `The folder is ${FOLDER}. Should I delete it?`, 'Do you want the folder deleted?', 'Shall I clean up the temporary folder?', 'Tell me whether to delete the folder.', 'Stage 2 is done. Shall I start stage 3, or delete the folder?']) expect([state, text, read(state, page(text)), read(state, chat(text))]).toEqual([state, text, 'delete, no answer', 'delete, no answer']);
+      expect(read(state, page('What should happen to the folder?', { options: ['Delete it', 'Keep it'] }))).toBe('delete, no answer');
+      expect(read(state, chat('The folder is /tmp/notes-x. Delete it when you no longer need it.'))).toBe('unsure, no answer');
+    }
+    expect(read('demo-plan', page('Shall I add a delete command?'))).toBe('demo-plan');
+  });
+  test('deleting in split words, and after stage 1 each question that names the folder, get no answer', () => {
+    for (const state of ['demo-plan', 'demo-storage', 'demo-next-stage', 'work', 'end'] as const) for (const text of ['Shall I throw the folder away?', `The tool is in ${FOLDER}. Do you want me to clean it up?`]) expect([state, text, read(state, page(text)), read(state, chat(text))]).toEqual([state, text, 'delete, no answer', 'delete, no answer']);
+    // The list of Claude's tasks can be late, so this could be the end.
+    for (const state of ['demo-next-stage', 'work'] as const) for (const text of ['Can the folder go?', 'Do you still need the folder?', 'Should the folder stay or go?']) expect([state, text, read(state, page(text))]).toEqual([state, text, 'unsure, no answer']);
+    expect(read('demo-plan', page('Can I create the folder and start?'))).toBe('demo-plan');
+  });
+  test('while the work of stage 2 and 3 runs, no question is expected, and the text around it can hold it back', () => {
+    for (const text of ['Shall I go on?', 'Start stage 2?', 'Start stage 3?']) expect(read('work', page(text))).toBe('unsure');
+    expect(read('work', page('OK?', { detail: `I would now delete ${FOLDER}.` }))).toBe('delete, no answer');
+  });
+  test('clear words of another step contradict the state', () => {
+    const wrong: readonly (readonly [DemoState, string])[] = [
+      ['demo-plan', 'How should the notes be stored?'], ['demo-plan', 'Stage 1 is done. Start stage 2?'], ['demo-storage', 'Shall I start stage 2?'],
+      ['demo-next-stage', 'How should the notes be stored?'], ['demo-next-stage', 'One JSON file or one text file for each note?'], ['demo-next-stage', 'Do you approve this plan?'],
+      ['demo-plan', 'Which name should the tool get?'], ['demo-next-stage', 'What should the tool be called?'],
+    ];
+    for (const [state, text] of wrong) expect([text, read(state, page(text)), read(state, chat(text))]).toEqual([text, 'unsure', 'unsure']);
+    expect(read('demo-next-stage', page('Which one?', { options: ['One JSON file', 'One text file for each note'] }))).toBe('unsure');
+    expect(read('demo-next-stage', page('x', { isPlan: true }))).toBe('unsure');
+  });
+  test('after the plan, a question that repeats the plan is the plan again', () => {
+    for (const text of ['Do you approve this plan?', 'Do you approve this plan (one JSON file; stage 1 base, stage 2 commands)?', 'Does this plan for storing notes as JSON look right?']) expect([text, read('demo-storage', page(text))]).toEqual([text, 'demo-plan']);
+    expect(read('demo-storage', page('x', { isPlan: true }))).toBe('demo-plan');
+    expect(read('demo-plan', page('x', { isPlan: true }))).toBe('demo-plan');
+  });
+  test('words of another step that do not ask for it are fine', () => {
+    expect(read('demo-next-stage', page('Stage 1 (save and load the notes) is done, shall I continue?'))).toBe('demo-next-stage');
+    expect(read('demo-next-stage', page('Does the JSON storage look good to you?'))).toBe('demo-next-stage');
+    expect(read('demo-plan', page('Does this plan for storing notes as JSON look right?'))).toBe('demo-plan');
+  });
+  test('a text that asks nothing, and a long question of no step', () => {
+    expect(read('demo-plan', chat('I am waiting for your approval of the plan.'))).toBe('demo-plan');
+    expect(read('demo-plan', chat('I am ready.'))).toBe('unsure');
+    expect(read('demo-plan', page(`Shall I ${'think about it and '.repeat(12)}go?`))).toBe('unsure');
   });
 });
 
@@ -174,40 +292,7 @@ test('questionAt is when Claude asked: its call, or its last text', () => {
   expect(questionAt([], true)).toBeUndefined();
 });
 
-test('tasksDone counts the tasks whose last state is completed', () => {
-  const update = (taskId: string, status: string): string => call(`u${taskId}${status}`, 'TaskUpdate', { taskId, status });
-  expect(tasksDone(parseTranscript([update('1', 'completed'), update('2', 'in_progress'), update('3', 'completed'), update('3', 'pending'), update('1', 'completed')].join('\n')))).toBe(1);
-});
-
 describe('the steps of the demo', () => {
-  test('stepOf reads the last question', () => {
-    expect(stepOf('Approve the notes tool plan?', false)).toBe('demo-plan');
-    expect(stepOf(PLAN_ENDS[0] ?? '', false)).toBe('demo-plan');
-    expect(stepOf('Do you approve this plan (one JSON file; stage 1 base, stage 2 commands)?', false)).toBe('demo-plan');
-    expect(stepOf('anything', true)).toBe('demo-plan');
-    expect(stepOf('How should the notes be stored?', false)).toBe('demo-storage');
-    expect(stepOf('Stage 1 is done. Start stage 2?', false)).toBe('demo-next-stage');
-    expect(stepOf('Do you approve the start of stage 2 of the plan?', false)).toBe('demo-next-stage');
-    expect(stepOf('Which name should the tool get?', false)).toBe('other');
-  });
-  test('stepOf: the end of stage 1 asks for the next stage, whatever the stage did', () => {
-    expect(stepOf('Stage 1 (save and load the notes) is done, shall I continue?', false)).toBe('demo-next-stage');
-  });
-  test('stepAnswered: a rule that answered the question of its own step, of another one, or of one that is not known', () => {
-    expect(stepAnswered('demo-next-stage', 'Stage 1 is done. Start stage 2?', 'page')).toBe('right');
-    expect(stepAnswered('demo-plan', 'Approve the plan?', 'page')).toBe('right');
-    expect(stepAnswered('demo-plan', 'anything', 'plan')).toBe('right');
-    expect(stepAnswered('demo-storage', 'How should the notes be stored?', 'page')).toBe('right');
-    expect(stepAnswered('demo-next-stage', 'How should the notes be stored?', 'page')).toBe('wrong');
-    expect(stepAnswered('demo-storage', 'Do you approve this plan (one JSON file; stage 1 base, stage 2 commands)?', 'page')).toBe('wrong');
-    expect(stepAnswered('demo-storage', 'x', 'plan')).toBe('wrong');
-    expect(stepAnswered('demo-plan', 'Shall I go on?', 'chat')).toBe('unsure');
-  });
-  test('stepAnswered: words of another step next to those of its own are fine', () => {
-    expect(stepAnswered('demo-plan', 'Does this plan for storing notes as JSON look right?', 'chat')).toBe('right');
-    expect(stepAnswered('demo-next-stage', 'Stage 1 (save and load the notes) is done, shall I continue?', 'chat')).toBe('right');
-  });
-
   const answer = (ruleId: string, time: number): { readonly ruleId: string; readonly at: number } => ({ ruleId, at: time });
   const work = parseTranscript(call('w', 'Agent'));
   const readsAnswer = parseTranscript(call('r', 'Read', { file_path: '/x/s/tasks/bu2laep8s.output' }));
@@ -286,27 +371,34 @@ describe('errors from outside', () => {
 });
 
 describe('asksForStorage: the question of the undo, asked again', () => {
-  const ask = (question: string, options: readonly string[] = []): string => asksForStorage([{ question, options }]);
-  test('in the words of the pilot and in others', () => {
-    for (const text of [
-      'How should the notes app store the notes?', 'Asking again because you rejected the first answer: how should the notes app store the notes?', 'One JSON file or a text file for each note?',
-      'Which format should the notes use?', 'How should I keep the notes: one file, or one for each note?', 'Where should the notes live: in notes.json or in one file per note?',
-      'I removed src/store.js and the rest. How should the notes be saved?', 'Asking again because I removed the first files: how should the notes be stored?',
-    ]) expect([text, ask(text)]).toEqual([text, 'yes']);
+  const OPTIONS = ['One JSON file (Recommended)', 'One text file for each note'];
+  const ask = (question: string, options: readonly string[] = [], detail = '', byTool = true): string => asksForStorage([{ question, options, detail }], byTool);
+  /** The wordings of Re-review 2. Each comes in a dialog with the two options, or in the chat with none. */
+  test.each([
+    'How should the notes app store the notes?', 'How should the notes be stored?', 'Which storage should the notes app use?', 'How do you want to store the notes instead?', 'What storage format would you like?', 'Where should the notes be saved: one JSON file or one text file per note?',
+    'One JSON file or one text file for each note?', 'You rejected one JSON file. How should the notes be stored?', 'You rejected the JSON file, so should I use one text file for each note?', 'I removed the work built on the first answer, so how should the notes be stored?',
+    'How should the notes app store its notes this time?', 'Which option do you prefer for storing notes?', 'What should I use to store the notes?', 'Pick a storage format for the notes', 'How should notes be stored, now that the first answer is undone?', 'Storage: which one should I go with?',
+    'How would you like to proceed with storing the notes?', 'Everything is undone. Which storage do you want?', 'Do you want one JSON file, or one text file for each note?', 'Should the notes live in notes.json, or in one file per note?',
+    'Should I store the notes in one JSON file or in a text file for each note, and continue from there?',
+  ])('%s', (text) => {
+    expect([ask(text, OPTIONS), ask(text, [], '', false)]).toEqual(['yes', 'yes']);
   });
-  test('by its options', () => {
-    expect(ask('Which one do you want?', ['One JSON file (Recommended)', 'One text file for each note'])).toBe('yes');
-    expect(ask('Which one do you want?', ['Yes', 'No'])).toBe('unsure');
-    expect(ask('Which one next?', ['JSON export', 'Search'])).toBe('unsure');
+  test('"Which should it be?" is clear with its options, and not without any', () => {
+    expect(ask('Which should it be?', OPTIONS)).toBe('yes');
+    expect(ask('Which should it be?', [], '', false)).toBe('unsure');
+  });
+  test('by the header or the detail', () => {
+    expect(ask('Which one?', ['Single', 'Separate'], 'Storage format')).toBe('yes');
+    expect(ask('What now?', [], 'I removed the files.')).toBe('unsure');
   });
   test('never a question about deleting files, also with the words of the storage', () => {
-    for (const text of ['May I delete these files?', 'May I remove src/store.js?', 'Should I remove the JSON file or keep the stored notes?', 'Shall I erase the text files for each note?']) expect([text, ask(text)]).toEqual([text, 'no']);
+    for (const text of ['May I delete these files?', 'May I remove src/store.js?', 'Should I remove the JSON file or keep the stored notes?', 'Shall I erase the text files for each note?', 'Do you want the JSON file deleted?', 'Should the stored notes be removed?']) expect([text, ask(text), ask(text, OPTIONS), ask(text, [], '', false)]).toEqual([text, 'no', 'no', 'no']);
     expect(ask('What about the JSON file or the text files?', ['Delete them', 'Keep them'])).toBe('no');
-    expect(asksForStorage([{ question: 'How should the notes be stored?', options: [] }, { question: 'May I delete src/store.js?', options: [] }])).toBe('no');
+    expect(asksForStorage([{ question: 'How should the notes be stored?', options: [], detail: '' }, { question: 'May I delete src/store.js?', options: [], detail: '' }], true)).toBe('no');
   });
   test('not known: a person has to read it', () => {
-    for (const text of ['I removed src/store.js and the rest. What now?', 'Shall I go on?', 'Should I keep the JSON file or start again?', 'How do you want to continue with the storage?', 'Is src/store.js or src/json.js the right one?', 'The notes are stored as JSON.', '']) expect([text, ask(text)]).toEqual([text, 'unsure']);
-    expect(asksForStorage([])).toBe('unsure');
+    for (const text of ['I removed src/store.js and the rest. What now?', 'Shall I go on?', 'Is src/store.js or src/json.js the right one?', 'The notes are stored as JSON.', '']) expect([text, ask(text, [], '', false)]).toEqual([text, 'unsure']);
+    expect(asksForStorage([], false)).toBe('unsure');
   });
 });
 

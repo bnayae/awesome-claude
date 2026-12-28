@@ -61,7 +61,7 @@ test('until gives the first value, undefined after its time, and an error when t
 });
 
 test('questionsOf reads the dialog, and pageAnswer fits the kind of the question', () => {
-  expect(questionsOf({ questions: [{ question: 'Q?', options: [{ label: 'A' }, { label: 'B' }] }] })).toEqual([{ question: 'Q?', options: ['A', 'B'] }]);
+  expect(questionsOf({ questions: [{ question: 'Q?', header: 'H', options: [{ label: 'A', description: 'a' }, { label: 'B' }] }] })).toEqual([{ question: 'Q?', options: ['A', 'B'], detail: 'H\na' }]);
   expect(questionsOf({})).toEqual([]);
   expect(pageAnswer('approval', 'x')).toEqual({ kind: 'approval', decision: 'approve' });
   expect(pageAnswer('choice', 'A')).toEqual({ kind: 'choice', choice: 'A' });
