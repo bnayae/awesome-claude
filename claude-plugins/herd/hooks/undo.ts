@@ -1,7 +1,8 @@
 // Gives Claude the prompts that the service has for this session: the owner's undo of an automatic answer, and the answer
-// of a rule to a question in the chat. Runs also when the Agent pane is off, and never writes to the chat itself.
+// of a rule to a question in the chat. Also tells the service which prompts the owner sent, as no hook says that.
+// Runs also when the Agent pane is off, and never writes to the chat itself.
 import { atom, update } from 'claude-code'
-import type { EngineInterface, On } from 'claude-code'
+import type { EngineInterface, On, PromptOrigin } from 'claude-code'
 
 import { readServiceInfo, type ServiceInfo } from './connection'
 import { hex, hmacSha256 } from './hmac'
@@ -14,6 +15,11 @@ const IDLE_MS = 5_000
 const UNDOABLE_MS = 1_000
 const MAX_BACKOFF_MS = 30_000
 const TIMEOUT_MS = 3_000
+/** `PROMPT_MAX` of the model: a hook reports no more of a prompt. */
+const PROMPT_MAX = 4_000
+
+/** A person sent the prompt: in the session, through Remote Control, or as the owner of the session in Slack. */
+const OWNER_ORIGINS: ReadonlySet<PromptOrigin['kind']> = new Set(['composer', 'bridge', 'slack-ping'])
 
 interface Prompt {
   /** An undo stops the turn that runs. An answer goes in only while none does. */
@@ -26,8 +32,19 @@ interface Reply {
   readonly prompt: Prompt | null
 }
 
-/** Counts the prompts that went into the session. One that the owner just sent is not known to the service yet. */
+/** Changes when a prompt is sent, and again when its hooks are over. The service may not know it before that. */
 let entered = 0
+/** The prompts whose hooks still run. */
+let entering = 0
+/** What the last look found in the service file. */
+let service: ServiceInfo | null = null
+
+interface Report {
+  /** The answer that Claude did not take. */
+  readonly failed: string | undefined
+  /** The answer whose submit still runs: its prompt may wait for the running turn, or for a slow hook. */
+  readonly pending: string | undefined
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -47,13 +64,13 @@ async function promptOf(reply: Record<string, unknown>, sessionId: string, nonce
 }
 
 /** Asks once. Null when the service is away, is an older one, or could not prove who it is. */
-async function askNext($: EngineInterface, info: ServiceInfo, failed: string | undefined): Promise<Reply | null> {
+async function askNext($: EngineInterface, info: ServiceInfo, report: Report): Promise<Reply | null> {
   const sessionId = await $.session.id()
   const nonce = hex(crypto.getRandomValues(new Uint8Array(16)))
   const res = await $.http.fetch(`http://127.0.0.1:${String(info.port)}/auto-undo/next`, {
     method: 'POST',
     headers: { 'x-herd-token': info.token, 'x-herd-nonce': nonce, 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId, ...(failed === undefined ? {} : { failed }) }),
+    body: JSON.stringify({ sessionId, tells: true, ...report }),
     timeoutMs: TIMEOUT_MS,
   })
   const json: unknown = res.ok ? JSON.parse(res.text) : null
@@ -66,7 +83,7 @@ async function askNext($: EngineInterface, info: ServiceInfo, failed: string | u
 async function submit($: EngineInterface, { kind, text }: Prompt, seen: number): Promise<boolean> {
   try {
     const turnId = (await $.state.get({ plugin: 'herd', key: 'mainTurn' } as const)).value ?? ''
-    if (kind === 'answer' && (turnId !== '' || entered !== seen)) return false
+    if (kind === 'answer' && (turnId !== '' || entering > 0 || entered !== seen)) return false
     // The turn may have ended just now: then the stop is refused, and there is nothing to stop.
     if (kind === 'undo' && turnId !== '') await $.turn.abort({ turnId }).catch(() => undefined)
     return (await $.prompt.submit({ text })).drop === undefined
@@ -75,12 +92,32 @@ async function submit($: EngineInterface, { kind, text }: Prompt, seen: number):
   }
 }
 
+/** Tells the service that the owner sent this prompt. An older service does not know the route, and needs no word. */
+async function tell($: EngineInterface, text: string): Promise<void> {
+  // Without the loop the service does not expect it.
+  if ((await $.session.surfaces()).length === 0) return
+  const body = JSON.stringify({ sessionId: await $.session.id(), text: text.slice(0, PROMPT_MAX) })
+  // A second try: another service may have taken the file.
+  for (const known of [service, null]) {
+    const info = known ?? await readServiceInfo($)
+    if (info === null) return
+    service = info
+    const res = await $.http.fetch(`http://127.0.0.1:${String(info.port)}/auto-prompt`, {
+      method: 'POST',
+      headers: { 'x-herd-token': info.token, 'content-type': 'application/json' },
+      body,
+      timeoutMs: TIMEOUT_MS,
+    }).catch(() => null)
+    if (res !== null && res.status !== 401) return
+  }
+}
+
 /** Runs until a newer loop (after a module reload) takes over. */
 async function loop($: EngineInterface, id: string): Promise<void> {
   let backoff = UNDOABLE_MS
-  let info: ServiceInfo | null = null
-  /** A prompt that Claude did not take, until the service knows. */
-  let failed: string | undefined
+  /** The answers that Claude did not take, until the service knows. */
+  const failed: string[] = []
+  let pending: string | undefined
   for (;;) {
     let wait = IDLE_MS
     try {
@@ -88,20 +125,28 @@ async function loop($: EngineInterface, id: string): Promise<void> {
       // With no surface, as in `claude -p`, the run ends with its turn: a mod that asks would promise an answer that never comes.
       if ((await $.session.surfaces()).length > 0) {
         const seen = entered
-        const told = failed
-        info ??= await readServiceInfo($)
-        const reply = info === null ? null : await askNext($, info, told)
+        const report = { failed: failed[0], pending }
+        service ??= await readServiceInfo($)
+        const reply = service === null ? null : await askNext($, service, report)
         if (reply === null) throw new Error('no service')
-        if (failed === told) failed = undefined
+        if (report.failed !== undefined) failed.shift()
         backoff = UNDOABLE_MS
         if (reply.undoable) wait = UNDOABLE_MS
         const { prompt } = reply
         // Not awaited: it can take until the running turn ends, and the service must see that the mod is there.
-        if (prompt !== null) void submit($, prompt, seen).then((done) => { if (!done) failed = prompt.answerId })
+        if (prompt !== null) {
+          const { answerId } = prompt
+          pending = answerId
+          // At once, so that no look says neither: the service would take the prompt for one that went in.
+          void submit($, prompt, seen).then((done) => {
+            if (pending === answerId) pending = undefined
+            if (!done) failed.push(answerId)
+          })
+        }
       }
     } catch {
       // Another service may have taken the file.
-      info = null
+      service = null
       backoff = Math.min(backoff * 2, MAX_BACKOFF_MS)
       wait = backoff
     }
@@ -126,8 +171,17 @@ export function registerUndo(on: On): void {
     if (e.agentId === undefined) await update($, mainTurnAtom, (turnId) => (turnId === e.turnId ? '' : turnId))
     return next(e)
   })
-  on('prompt.submit', ($, e, next) => {
+  on('prompt.submit', async ($, e, next) => {
+    // Not awaited: the prompt must go in also when the service is slow or away.
+    if (OWNER_ORIGINS.has(e.origin.kind)) void tell($, e.text).catch(() => undefined)
     entered += 1
-    return next(e)
+    entering += 1
+    try {
+      // The hooks of the settings run in here.
+      return await next(e)
+    } finally {
+      entered += 1
+      entering -= 1
+    }
   })
 }

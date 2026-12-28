@@ -1,13 +1,13 @@
 // The loop that takes undos and chat answers from the service and gives them to Claude.
 import { expect, mock, test, type Engine } from 'claude-code/testing'
-import type { On } from 'claude-code'
+import type { On, PromptOrigin } from 'claude-code'
 
 import { hmacSha256 } from './hmac'
 
 const INFO = { port: 4711, token: 't0k', answerKey: 'k3y', pid: 99 }
 const START = { cwd: '/', surface: 'terminal', isInteractive: true } as const
 interface Prompt { readonly kind: 'undo' | 'answer'; readonly answerId: string; readonly text: string }
-interface Request { readonly path: string; readonly sessionId: unknown; readonly failed: unknown; readonly at: number }
+interface Request { readonly path: string; readonly sessionId: unknown; readonly failed: unknown; readonly pending: unknown; readonly tells: unknown; readonly at: number }
 
 const undo: Prompt = { kind: 'undo', answerId: 'a1', text: 'Stop. Ask me again.' }
 const answer: Prompt = { kind: 'answer', answerId: 'c1', text: 'Answered by a rule.' }
@@ -17,9 +17,11 @@ function world(on: On) {
   mock.env(on, { HOME: '/home/test' })
   const clock = mock.clock(on, { now: 1_000 })
   const requests: Request[] = []
+  /** The prompts of the owner that the service was told of. */
+  const told: unknown[] = []
   const steps: string[] = []
   const toasts: string[] = []
-  const service = { isUp: true, isOld: false, undoable: false, next: undefined as Prompt | undefined, key: INFO.answerKey, sessionId: 's1', surfaces: ['terminal'] as ('terminal' | 'vscode')[], hangs: false, during: async (): Promise<void> => undefined }
+  const service = { isUp: true, isOld: false, undoable: false, next: undefined as Prompt | undefined, key: INFO.answerKey, sessionId: 's1', surfaces: ['terminal'] as ('terminal' | 'vscode')[], hangs: false, during: async (): Promise<void> => undefined, telling: async (): Promise<void> => undefined }
   const claude: { abort: () => void; submit: () => Promise<void> | void } = { abort: () => undefined, submit: () => undefined }
   on('session.id', () => ({ value: service.sessionId }))
   on('session.surfaces', () => ({ value: service.surfaces }))
@@ -35,9 +37,14 @@ function world(on: On) {
   on('http.fetch', async (_, e) => {
     const path = e.url.replace(`http://127.0.0.1:${String(INFO.port)}`, '')
     const reply = (status: number, body: object) => ({ value: { status, ok: status < 300, headers: {}, text: JSON.stringify(body) } })
-    if (path !== '/auto-undo/next') return reply(503, {})
-    const body: { sessionId?: unknown; failed?: unknown } = JSON.parse(String(e.init?.body))
-    requests.push({ path, sessionId: body.sessionId, failed: body.failed, at: clock.now() })
+    if (path !== '/auto-undo/next' && path !== '/auto-prompt') return reply(503, {})
+    const body: { sessionId?: unknown; failed?: unknown; pending?: unknown; tells?: unknown } = JSON.parse(String(e.init?.body))
+    if (path === '/auto-prompt') {
+      told.push(body)
+      await service.telling()
+      return reply(service.isOld ? 404 : 204, {})
+    }
+    requests.push({ path, sessionId: body.sessionId, failed: body.failed, pending: body.pending, tells: body.tells, at: clock.now() })
     if (service.hangs) return new Promise(() => undefined)
     if (!service.isUp) throw new Error('ECONNREFUSED')
     if (service.isOld) return reply(404, {})
@@ -49,7 +56,7 @@ function world(on: On) {
     const nonce = e.init?.headers?.['x-herd-nonce'] ?? ''
     return reply(200, { undoable: true, [kind]: { answerId, text }, sig: await hmacSha256(service.key, `${nonce}:${kind}:${JSON.stringify([service.sessionId, answerId, text])}`) })
   })
-  return { clock, requests, steps, toasts, service, claude }
+  return { clock, requests, told, steps, toasts, service, claude }
 }
 type World = ReturnType<typeof world>
 
@@ -136,14 +143,35 @@ test('a submit that fails is told once; a wait for the turn does not stop the lo
   await until(w, () => w.steps.length === 1)
   await look(w, 1_001)
   await look(w, 1_001)
-  expect(w.requests.at(-1)?.failed).toBeUndefined()
+  expect(w.requests.at(-1)).toMatchObject({ failed: undefined, pending: 'a1' })
   fail(new Error('refused'))
   await w.clock.settle()
   await look(w, 1_001)
-  expect(w.requests.at(-1)?.failed).toBe('a1')
+  expect(w.requests.at(-1)).toMatchObject({ failed: 'a1', pending: undefined })
   await look(w, 1_001)
-  expect(w.requests.at(-1)?.failed).toBeUndefined()
+  expect(w.requests.at(-1)).toMatchObject({ failed: undefined, pending: undefined })
   expect(w.steps).toHaveLength(1)
+})
+
+test('an undo that comes while an older submit still runs: both are told', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  const fails: ((why: Error) => void)[] = []
+  w.claude.submit = () => new Promise((_, reject) => { fails.push(reject) })
+  w.service.undoable = true
+  w.service.next = answer
+  await look(w)
+  await until(w, () => fails.length === 1)
+  w.service.next = undo
+  await look(w, 1_001)
+  await until(w, () => fails.length === 2)
+  await look(w, 1_001)
+  expect(w.requests.at(-1)?.pending).toBe('a1')
+  for (const fail of fails) fail(new Error('refused'))
+  await w.clock.settle()
+  await look(w, 1_001)
+  await look(w, 1_001)
+  expect(w.requests.slice(-2).map(({ failed }) => failed)).toEqual(['c1', 'a1'])
 })
 
 test('a chat answer goes in without a stop', async ($, on) => {
@@ -179,6 +207,85 @@ test('a chat answer does not follow a prompt that the owner sent while the servi
   await look(w)
   expect(w.steps).toEqual(['submit Blue.'])
   expect(w.requests.at(-1)?.failed).toBe('c1')
+})
+
+test('a chat answer does not follow a prompt of the owner whose hooks still run', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  let done: () => void = () => undefined
+  w.claude.submit = () => new Promise((resolve) => { done = resolve })
+  // Sent before the window ended. The service has not heard of it, as a hook beneath is slow.
+  const sent = $.prompt.submit({ text: 'Blue.', wait: false, origin: { kind: 'composer' } })
+  await until(w, () => w.steps.length === 1)
+  w.service.next = answer
+  const refused = (): number => w.requests.filter(({ failed }) => failed === 'c1').length
+  await look(w)
+  await look(w)
+  await until(w, () => refused() === 1)
+  // The hooks end while the service is asked.
+  w.service.next = answer
+  w.service.during = async () => {
+    w.service.during = () => Promise.resolve()
+    done()
+    await sent
+  }
+  await look(w)
+  await look(w)
+  await until(w, () => refused() === 2)
+  expect(w.steps).toEqual(['submit Blue.'])
+})
+
+const ORIGINS: readonly (readonly [PromptOrigin, boolean])[] = [
+  [{ kind: 'composer' }, true],
+  [{ kind: 'bridge' }, true],
+  [{ kind: 'scheduled-trigger' }, false],
+  [{ kind: 'sdk' }, false],
+]
+for (const [origin, isOwner] of ORIGINS) {
+  test(`the service hears of a prompt of the owner only: ${origin.kind}`, async ($, on) => {
+    const w = world(on)
+    await begin($, w)
+    await $.prompt.submit({ text: 'Go on.', wait: false, origin })
+    await look(w)
+    expect(w.told).toEqual(isOwner ? [{ sessionId: 's1', text: 'Go on.' }] : [])
+  })
+}
+
+test('the service knows from the first look on that it hears of them', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  expect(w.requests[0]?.tells).toBe(true)
+})
+
+test('only the part of a long prompt that a hook reports is told', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  await $.prompt.submit({ text: 'x'.repeat(5_000), wait: false, origin: { kind: 'composer' } })
+  await until(w, () => w.told.length === 1)
+  expect(w.told).toEqual([{ sessionId: 's1', text: 'x'.repeat(4_000) }])
+})
+
+test('a service that is slow, away or too old does not hold a prompt of the owner back', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  w.service.telling = () => new Promise(() => undefined)
+  await $.prompt.submit({ text: 'One.', wait: false, origin: { kind: 'composer' } })
+  w.service.telling = () => Promise.reject(new Error('ECONNREFUSED'))
+  await $.prompt.submit({ text: 'Two.', wait: false, origin: { kind: 'composer' } })
+  w.service.telling = async () => undefined
+  w.service.isOld = true
+  await $.prompt.submit({ text: 'Three.', wait: false, origin: { kind: 'composer' } })
+  expect(w.steps).toEqual(['submit One.', 'submit Two.', 'submit Three.'])
+  expect(w.toasts).toEqual([])
+})
+
+test('a run that nobody sees tells of no prompt', async ($, on) => {
+  const w = world(on)
+  w.service.surfaces = []
+  await $.session.start({ cwd: '/', surface: null, isInteractive: false })
+  await $.prompt.submit({ text: 'Go on.', wait: false, origin: { kind: 'composer' } })
+  await w.clock.advance(5_000)
+  expect(w.told).toEqual([])
 })
 
 test('a text that the real service did not sign goes nowhere, and nothing is said about it', async ($, on) => {

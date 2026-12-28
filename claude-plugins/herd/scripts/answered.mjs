@@ -5,11 +5,11 @@ import { newNonce, post, printNote, readStdin } from './lib.mjs';
 const WAIT_MS = 2_000;
 
 try {
-  const { session_id: sessionId, agent_id: agentId } = JSON.parse(await readStdin());
+  const { session_id: sessionId, agent_id: agentId, tool_use_id: toolUseId } = JSON.parse(await readStdin());
   // Rules answer the main session only.
   if (typeof sessionId === 'string' && (agentId === undefined || agentId === null)) {
     const nonce = newNonce();
-    const response = await post('/auto-note', JSON.stringify({ sessionId }), WAIT_MS, { 'x-herd-nonce': nonce });
+    const response = await post('/auto-note', JSON.stringify({ sessionId, toolUseId }), WAIT_MS, { 'x-herd-nonce': nonce });
     if (response?.ok) await printNote('PostToolUse', nonce, await response.json());
   }
 } catch {

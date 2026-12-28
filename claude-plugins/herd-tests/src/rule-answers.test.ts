@@ -223,10 +223,10 @@ describe('the note that a rule answered', () => {
 
   test('answered.mjs asks for the note of its session and prints it', async () => {
     const seen = await fakeService(json(note));
-    const r = await run('answered.mjs', { ...base, hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion', tool_response: { answers: ANSWERS } });
+    const r = await run('answered.mjs', { ...base, hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion', tool_use_id: 'toolu_1', tool_response: { answers: ANSWERS } });
     expect(JSON.parse(r.stdout)).toEqual(asContext('PostToolUse'));
-    // Only the session id: the service does not need the question or the answer.
-    expect(seen.map(({ route, body }) => [route, body])).toEqual([['/auto-note', '{"sessionId":"s1"}']]);
+    // Only the ids: the service does not need the question or the answer.
+    expect(seen.map(({ route, body }) => [route, body])).toEqual([['/auto-note', '{"sessionId":"s1","toolUseId":"toolu_1"}']]);
   }, SLOW);
 
   test('report.mjs prints it on a PreToolUse of the main session only', async () => {
