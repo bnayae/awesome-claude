@@ -13,6 +13,8 @@ export interface ServiceInfo {
 
 /** The only service protocol this mod speaks. */
 const PROTOCOL = 5
+/** A service that hangs must not hold the poll loop or a button. */
+const LIMIT_MS = 5_000
 
 export async function herdHome($: EngineInterface): Promise<string> {
   const fromEnv = await $.env.get('HERD_HOME')
@@ -48,7 +50,7 @@ export type Verdict =
 export async function verify($: EngineInterface, info: ServiceInfo): Promise<Verdict> {
   const challenge = hex(crypto.getRandomValues(new Uint8Array(16)))
   try {
-    const res = await $.http.fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-herd-token': info.token, 'x-herd-challenge': challenge } })
+    const res = await $.http.fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-herd-token': info.token, 'x-herd-challenge': challenge }, timeoutMs: LIMIT_MS })
     if (!res.ok) return { ok: false, kind: 'refused', reason: `the service refused this plugin (${String(res.status)})` }
     const body: unknown = JSON.parse(res.text)
     if (!isRecord(body) || typeof body.protocol !== 'number') return { ok: false, kind: 'refused', reason: 'the service sent no health data' }
@@ -63,7 +65,7 @@ export async function verify($: EngineInterface, info: ServiceInfo): Promise<Ver
 
 /** Asks an older service to stop, so this plugin's bundled one can start (spec 5.1). */
 export async function askToStop($: EngineInterface, info: ServiceInfo): Promise<void> {
-  await $.http.fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-herd-token': info.token } }).catch(() => undefined)
+  await $.http.fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-herd-token': info.token }, timeoutMs: LIMIT_MS }).catch(() => undefined)
 }
 
 export async function fetchSnapshot($: EngineInterface, info: ServiceInfo): Promise<string | null> {

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { connect, readServiceInfo, startServer, type HerdClient, type RunningServer } from '@herd/herd-service';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { scriptEnv } from './script-env.js';
 
 const scripts = path.join(import.meta.dirname, '..', '..', 'herd', 'scripts');
 let home: string;
@@ -26,7 +27,7 @@ afterEach(async () => {
 function runScript(name: string, input: object, env: NodeJS.ProcessEnv = {}): Promise<{ code: number | null; stdout: string; ms: number }> {
   const started = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(scripts, name)], { env: { ...process.env, HERD_HOME: home, ...env } });
+    const child = spawn(process.execPath, [path.join(scripts, name)], { env: scriptEnv(home, env) });
     let stdout = '';
     child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
     child.on('close', (code) => { resolve({ code, stdout, ms: Date.now() - started }); });
@@ -83,7 +84,7 @@ test('report: prints nothing for a prompt or a tool call, also when the service 
 
 test('report: bad stdin still exits 0 silently', async () => {
   server = await startTestServer();
-  const child = spawn(process.execPath, [path.join(scripts, 'report.mjs')], { env: { ...process.env, HERD_HOME: home } });
+  const child = spawn(process.execPath, [path.join(scripts, 'report.mjs')], { env: scriptEnv(home) });
   child.stdin.end('not json');
   const code = await new Promise<number | null>((resolve) => { child.on('close', resolve); });
   expect(code).toBe(0);
@@ -146,7 +147,7 @@ describe('auto-start on SessionStart', () => {
   });
 
   async function runCopy(input: object): Promise<void> {
-    const child = spawn(process.execPath, [path.join(plugin, 'scripts', 'report.mjs')], { env: { ...process.env, HERD_HOME: home } });
+    const child = spawn(process.execPath, [path.join(plugin, 'scripts', 'report.mjs')], { env: scriptEnv(home) });
     child.stdin.end(JSON.stringify(input));
     await new Promise((r) => { child.on('close', r); });
     await new Promise((r) => setTimeout(r, 300));

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import {
   applyAnswerMark,
   applyAutoAnswer,
@@ -33,8 +34,9 @@ import {
 import { AUTO_DECIDE_TIMEOUT_MS, type DecideAuto } from './auto-decide.js';
 import { createGates, type GateDeps, type GateEnd, type GateInput } from './auto-gate.js';
 import { createUndos, type Outgoing, type Undos } from './auto-undo.js';
-import { isUnanswered, pause, readBeforeCall, wasDone, type ToolCall } from './before-call.js';
+import { isUnanswered, pause, readBeforeCall, readBeforeStop, wasDone, type ToolCall, type TurnText } from './before-call.js';
 import { createPromptOrigins } from './prompt-origin.js';
+import { readRuleFile } from './rule-file-read.js';
 import { createUndoPauses } from './undo-pause.js';
 
 type StopEvent = Extract<HookEvent, { readonly event: 'Stop' }>;
@@ -46,7 +48,7 @@ export interface AnswerRule {
   readonly id: string;
   readonly scope: AutoScope;
 }
-export type DialogReply = { readonly decision: 'answer'; readonly answers: Readonly<Record<string, string>> } | { readonly decision: 'approve-plan' };
+export type DialogReply = { readonly decision: 'answer'; readonly answers: Readonly<Record<string, string>> } | { readonly decision: 'approve-plan'; readonly plan: string };
 export interface ChatReply {
   readonly ruleId: string;
   readonly reason: string;
@@ -74,6 +76,8 @@ export interface AutoAnswersDeps {
   readonly applyStop: (event: StopEvent, at?: number) => boolean;
   /** True while the session still stands at the `Stop` of that time. */
   readonly stillStopped: (sessionId: string, stoppedAt: number) => boolean;
+  /** The last prompt of the session was the owner's, although its event did not say so. */
+  readonly ownerPrompted: (sessionId: string) => void;
   /** The check that shows a chat question when no rule is there to answer it. */
   readonly checkTurnEnd: (sessionId: string, stoppedAt: number, message: string) => void;
   /** The sessions that were paused by an undo in the last run of the service, and what stores a change. Must not throw. */
@@ -141,6 +145,8 @@ export interface AutoAnswers {
   takeNote(sessionId: string): string | undefined;
   /** True while a rule may answer this `Stop`, so no other check needs to run for it. */
   claims(sessionId: string, stoppedAt: number): boolean;
+  /** True while a session with its mod has something to undo, to answer or to send. The service must not stop then: all of it is only in memory. */
+  isNeeded(): boolean;
   /** Leaves every open question to the owner. */
   stop(): void;
 }
@@ -170,12 +176,19 @@ const PLAN_FIELDS: ReadonlySet<string> = new Set(['plan', 'planFilePath']);
 /** The input of `AskUserQuestion` in Claude Code 2.1.358. */
 const DIALOG_FIELDS: ReadonlySet<string> = new Set(['questions', 'answers', 'annotations', 'metadata']);
 
-/** The plan to approve. Null when the approval would cover something that is not in its text, such as permissions. */
+/**
+ * The plan to approve: the text of the plan file, as Claude Code approves that and not the text of the call. Claude Code
+ * 2.1.358 puts the path in the input itself, over one that Claude wrote. Null when the file cannot be read whole, or when the
+ * approval would cover something that is not in it, such as permissions. Never throws.
+ */
 function planOf(toolInput: unknown): string | null {
   if (!isRecord(toolInput)) return null;
-  const plan = str(toolInput, 'plan');
+  const file = str(toolInput, 'planFilePath');
   const known = Object.entries(toolInput).every(([key, value]) => PLAN_FIELDS.has(key) || (Array.isArray(value) && value.length === 0));
-  return plan === undefined || plan.trim() === '' || !known ? null : plan;
+  if (file === undefined || !path.isAbsolute(file) || !known) return null;
+  const read = readRuleFile(file);
+  const plan = read.kind === 'ok' ? read.bytes.toString('utf8') : '';
+  return plan.trim() === '' ? null : plan;
 }
 
 const isEmpty = (value: unknown): boolean => value === undefined || (isRecord(value) && Object.keys(value).length === 0);
@@ -190,7 +203,7 @@ function asksOnly(toolInput: Readonly<Record<string, unknown>>): boolean {
   return Object.keys(toolInput).every((key) => DIALOG_FIELDS.has(key)) && isEmpty(answers) && isEmpty(annotations) && knownMetadata;
 }
 
-/** The question of a dialog tool's input. Null when it cannot be read whole. */
+/** The question of a dialog tool's input, a plan from its file. Null when it cannot be read whole. */
 export function questionOf(toolName: string, toolInput: unknown): Extract<AutoQuestion, { readonly kind: 'dialog' | 'plan' }> | null {
   if (toolName === 'ExitPlanMode') {
     const plan = planOf(toolInput);
@@ -231,7 +244,7 @@ function dialogAnswers(items: readonly AutoItem[], { answers }: AnswerDecision):
 /** The reason Claude gets with a continue. */
 function chatReason({ decision, rule }: AnswerEnd): string {
   const said = (decision.text ?? 'approved').trimEnd().replace(/\.$/, '');
-  return `Answered by the owner's Herd rule "${rule.id}" (${rule.scope}), not typed by the owner: ${said}. Go on with that one step. The owner can undo this later.`;
+  return `Answered by the owner's Herd rule "${rule.id}" (${rule.scope}), not typed by the owner: ${said}. The owner lets this rule answer such questions for them. This counts as the owner's answer to your question, so do not wait for another one. Go on with that one step. The owner can undo this later.`;
 }
 
 /** `permission.mjs` can only print the choice, so this goes to Claude with the next hook. */
@@ -351,15 +364,21 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
 
   /** True when a new read of the rules still gives this one: up to 10 minutes passed since the agent used it. */
   const stillApplies = (cwd: string): NonNullable<GateInput['applies']> => (rule) => deps.rulesFor(cwd).some((found) => isSameRule(found, rule));
-  /** Adds what Claude wrote before the question. The word check and the agent must see it. */
-  const withBefore = (question: Exclude<AutoQuestion, { readonly kind: 'chat' }>, call: ToolCall | undefined): NonNullable<GateInput['prepare']> => async (signal) => {
-    const before = call === undefined ? new Error('the transcript of the question is not known') : await readBeforeCall(call, deps.schedule, signal);
+  /** Adds what Claude wrote before the question in the same turn. The word check and the agent must see it. */
+  const withBefore = (question: AutoQuestion, read: (signal: AbortSignal) => Promise<TurnText | Error>): NonNullable<GateInput['prepare']> => async (signal) => {
+    const before = await read(signal);
     if (before instanceof Error) {
       if (!signal.aborted) log(`auto check failed: ${before.message}`);
       return before;
     }
-    return before.text === undefined ? question : { ...question, lastMessage: before.text };
+    const { text, ...rest } = before;
+    // The last message of a chat is the hook's own.
+    return { ...question, ...(text === undefined || question.kind === 'chat' ? {} : { lastMessage: text }), ...rest };
   };
+  const NO_TRANSCRIPT = new Error('the transcript of the question is not known');
+  const beforeCall = (call: ToolCall | undefined) => (signal: AbortSignal): Promise<TurnText | Error> => (call === undefined ? Promise.resolve(NO_TRANSCRIPT) : readBeforeCall(call, deps.schedule, signal));
+  const beforeStop = ({ event: { transcriptPath }, message }: ChatTurn) => (signal: AbortSignal): Promise<TurnText | Error> =>
+    transcriptPath === undefined ? Promise.resolve(NO_TRANSCRIPT) : readBeforeStop(transcriptPath, message, deps.schedule, signal);
 
   /** Counts and logs an answer that goes out now. False when nobody waits for it or the session moved on: then it must not go out. */
   const count = (sessionId: string, cwd: string, item: AutoContinue, gone: AbortSignal, apply: (from: HerdState) => HerdState): boolean => {
@@ -382,8 +401,10 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
   });
 
   /** The question at the end of an applied `Stop`. Null when it stays with the owner: then it shows. */
-  const gateChat = async ({ event: { sessionId, cwd }, message, rules, at }: ChatTurn, show: (question: string) => void, gone?: AbortSignal): Promise<AnswerEnd | null> => {
-    const end = await gates.open({ sessionId, kind: 'chat', question: { kind: 'chat', lastMessage: message }, rules, openedAt: at, ...(gone === undefined ? {} : { gone }), asked: show, applies: stillApplies(cwd) });
+  const gateChat = async (turn: ChatTurn, show: (question: string) => void, gone?: AbortSignal): Promise<AnswerEnd | null> => {
+    const { event: { sessionId, cwd }, message, rules, at } = turn;
+    const question = { kind: 'chat', lastMessage: message } as const;
+    const end = await gates.open({ sessionId, kind: 'chat', question, rules, openedAt: at, ...(gone === undefined ? {} : { gone }), prepare: withBefore(question, beforeStop(turn)), asked: show, applies: stillApplies(cwd) });
     if (stopped || !deps.stillStopped(sessionId, at)) return null;
     if (end.kind === 'answer') return end;
     if (end.question !== undefined) show(end.question);
@@ -419,11 +440,12 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     // It stays the owner's question until Claude has the answer.
     show(end.decision.question);
     const planned = chatItem(end);
+    let isCounted = false;
     const given = (at: number): void => {
       const item = { ...planned, at };
-      const next = applyAutoContinue(state(), sessionId, item, turn.at);
+      const next = isCounted ? state() : applyAutoContinue(state(), sessionId, item, turn.at);
       // A prompt, or the end of the turn, may have come before the mod reported. Claude has it, so it counts all the same.
-      update(next === state() ? applyAutoCount(state(), sessionId, item) : next);
+      update(next === state() ? applyAutoCount(state(), sessionId, isCounted ? 0 : 1, item) : next);
       deps.record(sessionId, cwd, item, 'answer');
     };
     undos.sendAnswer(sessionId, {
@@ -432,29 +454,47 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       mayGo: () => deps.stillStopped(sessionId, turn.at) && rulesIn(sessionId, cwd).some((found) => isSameRule(found, end.rule)),
       arrived: given,
       lost: () => {
-        // No prompt came since: the question is still the owner's, so nothing may say that it was answered.
-        if (deps.stillStopped(sessionId, turn.at)) update(applyAutoCount(state(), sessionId));
-        else given(now());
+        // It may never have reached the mod, so nothing may say that it was given.
+        isCounted = true;
+        update(applyAutoCount(state(), sessionId, 1));
       },
     });
+  };
+
+  /** The mod has something to wait for in this session. */
+  const isAwaited = (sessionId: string): boolean => {
+    const session = sessionOf(sessionId);
+    const canUndo = session?.closedAt === undefined && session?.autoContinues?.some((item) => item.id !== undefined && item.undone !== true) === true;
+    return canUndo || undos.busy(sessionId) || isViaMod(sessionId);
   };
 
   return {
     dialog: async (event, toolInput, gone, opened) => {
       const { sessionId, cwd } = event;
-      const question = event.agentId === undefined ? questionOf(event.toolName, toolInput) : null;
+      if (event.agentId !== undefined) return null;
+      const question = questionOf(event.toolName, toolInput);
       const call = question === null ? undefined : takeCall(sessionId, question.kind);
-      const rules = question === null ? [] : rulesIn(sessionId, cwd);
-      if (question === null || rules.length === 0) return null;
+      const rules = rulesIn(sessionId, cwd);
+      if (rules.length === 0) return null;
+      if (question === null) {
+        if (event.toolName === 'ExitPlanMode') log('auto check failed: the plan could not be read whole');
+        return null;
+      }
+      const isSamePlan = (): boolean => {
+        const isSame = question.kind !== 'plan' || planOf(toolInput) === question.plan;
+        if (!isSame) log('auto check failed: the plan changed while it waited');
+        return isSame;
+      };
+      const applies = stillApplies(cwd);
       opened();
       // No event comes when the owner approves or rejects a plan, and the hook may go on.
       const stillOpen = async (signal: AbortSignal): Promise<boolean> => {
         await pause(LAST_LOOK_MS, deps.schedule, signal);
         return call !== undefined && (await isUnanswered(call));
       };
-      const end = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, call), stillOpen, applies: stillApplies(cwd) });
+      const end = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, beforeCall(call)), stillOpen, applies: (rule) => applies(rule) && isSamePlan() });
       if (end.kind !== 'answer') return null;
-      const reply: DialogReply = question.kind === 'plan' ? { decision: 'approve-plan' } : { decision: 'answer', answers: dialogAnswers(question.items, end.decision) };
+      const reply: DialogReply = question.kind === 'plan' ? { decision: 'approve-plan', plan: question.plan } : { decision: 'answer', answers: dialogAnswers(question.items, end.decision) };
       const shown = question.kind === 'plan' ? 'Approved' : end.decision.answers.map(labelsText).join('; ');
       const item = itemOf(question.kind, event.dialogQuestion ?? '', shown, end);
       if (!count(sessionId, cwd, item, gone, (from) => applyAutoAnswer(from, sessionId, item))) return null;
@@ -495,7 +535,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       const rules = cwd === undefined || spec.kind === 'text' ? [] : rulesIn(sessionId, cwd);
       if (cwd === undefined || rules.length === 0) return null;
       const question = { kind: 'page', spec } as const;
-      const end = await gates.open({ sessionId, kind: 'page', question, rules, openedAt, gone, prepare: withBefore(question, call), applies: stillApplies(cwd) });
+      const end = await gates.open({ sessionId, kind: 'page', question, rules, openedAt, gone, prepare: withBefore(question, beforeCall(call)), applies: stillApplies(cwd) });
       if (end.kind !== 'answer') return null;
       const choice = end.decision.answers[0]?.[0];
       if (spec.kind === 'choice' && choice === undefined) return null;
@@ -554,11 +594,17 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       if (failed !== undefined) undos.failed(sessionId, failed);
       if (done !== undefined) undos.done(sessionId, done);
       const prompt = undos.take(sessionId, pending);
-      const session = sessionOf(sessionId);
-      const canUndo = session?.closedAt === undefined && session?.autoContinues?.some((item) => item.id !== undefined && item.undone !== true) === true;
-      return { undoable: canUndo || undos.busy(sessionId) || isViaMod(sessionId), prompt };
+      return { undoable: isAwaited(sessionId), prompt };
     },
-    typed: (sessionId, text) => { origins.typed(sessionId, text); },
+    isNeeded: () => undos.presentSessions().some((sessionId) => isAwaited(sessionId) || gates.openKind(sessionId) !== undefined),
+    typed: (sessionId, text) => {
+      const missed = origins.typed(sessionId, text);
+      if (missed === undefined) return;
+      // The hook was first, so the prompt counted as another's.
+      update(applyAutoCount(state(), sessionId, -missed.count));
+      deps.ownerPrompted(sessionId);
+      pauses.wasOwner(sessionId);
+    },
     received: (event, at, apply) => {
       const { sessionId } = event;
       if (event.agentId !== undefined) return event;
@@ -569,7 +615,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       const prompt = event.prompt ?? '';
       const byHerd: HookEvent = { ...event, byHerd: true };
       const arrival = undos.arrived(sessionId, prompt, (heldUntil) => { apply(byHerd, heldUntil); });
-      if (arrival === 'no') return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt, !undos.answerDue(sessionId)) ? event : { ...event, byOther: true };
+      if (arrival === 'no') return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt, !undos.answerDue(sessionId), sessionOf(sessionId)?.autoSincePrompt) ? event : { ...event, byOther: true };
       if (pauses.isOn(sessionId)) gates.ownerActed(sessionId);
       return arrival === 'held' ? null : byHerd;
     },

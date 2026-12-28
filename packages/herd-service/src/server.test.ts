@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { request as httpRequest } from 'node:http';
+import { createServer, request as httpRequest, type Server } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,7 +13,7 @@ import type { RuleScan } from './auto-rules-store.js';
 import { createTrustStore } from './auto-trust-store.js';
 import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
-import { parseClientMessage, parseServerMessage, PROTOCOL_VERSION, type ClientRole, type ServerMessage } from './protocol.js';
+import { parseClientMessage, parseServerMessage, PROTOCOL_VERSION, proveChallenge, type ClientRole, type ServerMessage } from './protocol.js';
 import { buildShell, shellPolicy } from './page-shell.js';
 import { startServer, type ChromeEnv, type RunningServer } from './server.js';
 import type { Summarize } from './summarizer.js';
@@ -390,7 +390,6 @@ describe('robustness (review fixes)', () => {
     const first = await start();
     // Stop the real service, then put a fake on its port that echoes the pid from the old file.
     await server?.stop();
-    const { createServer } = await import('node:http');
     const squatter = createServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ protocol: 1, pid: first.pid }));
     });
@@ -409,6 +408,81 @@ describe('robustness (review fixes)', () => {
     await expect(startServer({ home, exec, gitRun, pollMs: 20, idleStopMs: 60_000, permissionWaitMs: 2_000 })).rejects.toThrow(/already running/);
     expect(readServiceInfo(home)?.port).toBe(first.port);
     expect(await health(first)).toBe(200);
+  });
+
+  /** A service of another process on this home, by its file. It takes requests, and answers only as `reply` says. */
+  async function other(reply: (n: number) => 'nothing' | 'proof', pid = process.pid): Promise<ServiceInfo> {
+    const info = { token: 'a'.repeat(64), answerKey: 'b'.repeat(64), pid, protocol: 5 };
+    let asked = 0;
+    const http = createServer((req, res) => {
+      asked += 1;
+      if (reply(asked) === 'proof') res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ protocol: 5, pid, proof: proveChallenge(info.answerKey, String(req.headers['x-herd-challenge'])) }));
+    });
+    others.push(http);
+    await new Promise<void>((done) => http.listen(0, '127.0.0.1', done));
+    const address = http.address();
+    if (address === null || typeof address === 'string') throw new Error('no port');
+    const full = { ...info, port: address.port };
+    writeServiceInfo(home, full);
+    return full;
+  }
+  const others: Server[] = [];
+  afterEach(() => {
+    for (const http of others.splice(0)) {
+      http.closeAllConnections();
+      http.close();
+    }
+  });
+  const serviceLog = (): unknown[] => readFileSync(path.join(home, 'service.log'), 'utf8').trim().split('\n').map((line): unknown => JSON.parse(line));
+  const DEAD_PID = 2 ** 30;
+
+  test('a service that is stuck for a while keeps its place', async () => {
+    const first = await other((n) => (n <= 3 ? 'nothing' : 'proof'));
+    await expect(start({ takeover: { checkMs: 500, waitMs: 3_000 } })).rejects.toThrow(/already running/);
+    expect(readServiceInfo(home)).toEqual(first);
+    expect(serviceLog()).toEqual([{ at: expect.any(Number) as number, pid: process.pid, event: 'left', reason: 'running', from: process.pid }]);
+  });
+
+  test('one that never answers is replaced when the time is over, also when its pid lives: another program may have it', async () => {
+    const first = await other(() => 'nothing');
+    const started = performance.now();
+    const info = await start({ takeover: { checkMs: 100, waitMs: 500 } });
+    expect(performance.now() - started).toBeGreaterThanOrEqual(490);
+    expect(info.port).not.toBe(first.port);
+    expect(serviceLog()).toMatchObject([{ event: 'takeover', reason: 'no-answer', from: process.pid }]);
+  });
+
+  test.each([
+    ['its process is gone', 'dead', DEAD_PID, false],
+    ['nothing listens on its port', 'refused', process.pid, true],
+  ])('it is replaced at once when %s', async (_name, reason, pid, closed) => {
+    await other(() => 'nothing', pid);
+    if (closed) await new Promise((done) => others[0]?.close(done));
+    await start({ takeover: { checkMs: 100, waitMs: 60_000 } });
+    expect(serviceLog()).toMatchObject([{ event: 'takeover', reason, from: pid }]);
+  });
+
+  test('while it waits, a third service takes the file: it leaves', async () => {
+    await other(() => 'nothing');
+    const starting = start({ takeover: { checkMs: 100, waitMs: 600 } });
+    const failed = expect(starting).rejects.toThrow(/already running/);
+    await new Promise((done) => setTimeout(done, 250));
+    const third = await other(() => 'proof');
+    await failed;
+    expect(readServiceInfo(home)).toEqual(third);
+  });
+
+  test('each start and stop leaves one line with its reason', async () => {
+    const info = await start();
+    await post(info, '/shutdown', {});
+    await server?.stop();
+    expect(serviceLog()).toEqual([
+      { at: expect.any(Number) as number, pid: process.pid, event: 'start', reason: 'first' },
+      { at: expect.any(Number) as number, pid: process.pid, event: 'stop', reason: 'asked' },
+    ]);
+    const again = await start();
+    writeServiceInfo(home, { ...again, pid: again.pid + 1, port: again.port + 1 });
+    await expect.poll(() => serviceLog().at(-1)).toMatchObject({ event: 'stop', reason: 'replaced' });
   });
 
   test('a service whose file was taken over stops itself', async () => {
@@ -1584,7 +1658,7 @@ describe('local session page (session monitor)', () => {
     const script = path.join(import.meta.dirname, '../../../claude-plugins/herd/scripts/tasks.mjs');
     /** Runs the plugin's own tasks.mjs against this service, as Claude does. */
     const tasksMjs = (tasks: readonly object[]): Promise<{ code: number | null; stdout: string }> => new Promise((done) => {
-      const child = spawn(process.execPath, [script, 's1', JSON.stringify(tasks)], { env: { ...process.env, HERD_HOME: home } });
+      const child = spawn(process.execPath, [script, 's1', JSON.stringify(tasks)], { env: { ...process.env, HERD_HOME: home, HERD_CLAUDE: 'false', HERD_IDLE_STOP_MS: '5000' } });
       let stdout = '';
       child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
       child.on('close', (code) => { done({ code, stdout }); });

@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -45,6 +45,10 @@ let timers: Set<{ readonly at: number; readonly run: () => void }>;
 let calls: Call[];
 /** What Claude wrote before the question. Null: nothing in this turn. */
 let before: string | null;
+/** False: a test writes the plan file itself. */
+let writesPlan: boolean;
+/** False: Claude Code writes the last text later, or never. */
+let writesText: boolean;
 let toolCalls: number;
 /** What the agent says. A promise that never settles: it is still thinking. */
 let agent: (question: AutoQuestion) => Promise<AutoDecision | Error>;
@@ -67,18 +71,19 @@ const FITS: Readonly<Record<AutoKind, Answer>> = {
 };
 /** The question as the card shows it. */
 const SHOWN: Readonly<Record<AutoKind, string>> = { chat: 'Which color do you want?', dialog: 'Which color? (+1 more)', plan: 'Approve the plan?', page: 'Which paint?' };
-const REASON = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner: ZEBRA text. Go on with that one step. The owner can undo this later.';
+const REASON = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner: ZEBRA text. The owner lets this rule answer such questions for them. This counts as the owner\'s answer to your question, so do not wait for another one. Go on with that one step. The owner can undo this later.';
 const NOTE = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner.';
 const sign = (text: string): string => createHmac('sha256', info.answerKey).update(`n0:${text}`).digest('hex');
 const DIALOG_ANSWERS = { 'Which color?': 'ZEBRA blue', 'Which sizes?': 'Small, Large' };
-const replyOf = (kind: AutoKind): unknown => {
+/** `planText`: what the plan file holds. */
+const replyOf = (kind: AutoKind, planText = 'Paint the wall.'): unknown => {
   switch (kind) {
     case 'chat':
       return { decision: 'continue', ruleId: 'zebra-rule', reason: REASON, sig: sign(`continue:${REASON}`) };
     case 'dialog':
       return { decision: 'answer', answers: DIALOG_ANSWERS, sig: sign(`answer:${JSON.stringify(DIALOG_ANSWERS)}`) };
     case 'plan':
-      return { decision: 'approve-plan', sig: sign('approve-plan') };
+      return { decision: 'approve-plan', sig: sign(`approve-plan:${createHash('sha256').update(planText).digest('hex')}`) };
     case 'page':
       return { answer: { kind: 'choice', choice: 'Green', rule: { id: 'zebra-rule', scope: 'project' } } };
   }
@@ -92,7 +97,7 @@ const requestOf = (kind: AutoKind, extra = ''): readonly [string, object] => {
     case 'dialog':
       return ['/permission', hookBody('PermissionRequest', { tool_name: 'AskUserQuestion', tool_input: { questions: [...ITEMS.slice(0, 1), { ...ITEMS[1], ...(extra === '' ? {} : { header: extra }) }] } })];
     case 'plan':
-      return ['/permission', hookBody('PermissionRequest', { tool_name: 'ExitPlanMode', tool_input: { plan: `Paint the wall.${extra}`, planFilePath: '/r/plan.md' } })];
+      return ['/permission', hookBody('PermissionRequest', { tool_name: 'ExitPlanMode', tool_input: { plan: `Paint the wall.${extra}`, planFilePath: planFile() } })];
     case 'page':
       return ['/ask', { sessionId: 's1', spec: { kind: 'choice', question: 'Which paint?', detail: extra, options: ['Green', 'Red'] } }];
   }
@@ -106,6 +111,8 @@ beforeEach(() => {
   calls = [];
   before = 'I have two colors.';
   toolCalls = 0;
+  writesText = true;
+  writesPlan = true;
   logs = [];
   rules = [rule(30)];
   agent = (question) => Promise.resolve(FITS[question.kind]);
@@ -153,16 +160,26 @@ async function start(over: Partial<ServerOptions> = {}, engine = true): Promise<
   await hook('UserPromptSubmit', { prompt: 'paint the wall' });
 }
 
+/** Claude Code has written a plan, a prompt and the last text of a turn when their hooks run. Gives the body with the path. */
+function written(body: object): object {
+  if (isRecord(body) && body['tool_name'] === 'ExitPlanMode' && isRecord(body['tool_input']) && typeof body['tool_input']['plan'] === 'string' && writesPlan) writeFileSync(planFile(), body['tool_input']['plan']);
+  if (!isRecord(body) || body['transcript_path'] !== undefined || body['agent_id'] !== undefined) return body;
+  const [type, content] = body['hook_event_name'] === 'Stop' ? ['assistant', body['last_assistant_message']] : ['user', body['prompt']];
+  if (typeof content !== 'string') return body;
+  if (writesText) appendFileSync(transcript(), line(type, [{ type: 'text', text: content }]));
+  return { ...body, transcript_path: transcript() };
+}
 function post(route: string, body: object, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<Response> {
   return fetch(`http://127.0.0.1:${String(info.port)}${route}`, {
     method: 'POST',
     headers: { 'x-herd-token': info.token, 'x-herd-nonce': 'n0', 'x-herd-accepts': 'dialog-answer', ...headers },
-    body: JSON.stringify(body),
+    body: JSON.stringify(written(body)),
     ...(signal === undefined ? {} : { signal }),
   });
 }
 const hook = (event: string, over: object = {}, headers: Record<string, string> = {}): Promise<Response> => post('/hook', hookBody(event, over), headers);
 
+const planFile = (): string => path.join(home, 'plan.md');
 const transcript = (): string => path.join(home, 's1.jsonl');
 const line = (type: string, content: unknown): string => `${JSON.stringify({ type, message: { content } })}\n`;
 /** The tool call that asks: its hook runs first, then Claude Code writes the call after the text of the turn. */
@@ -745,9 +762,7 @@ describe('a question dialog and a plan', () => {
 });
 
 test.each([
-  ['a plan', 'ExitPlanMode', { plan: 'Do it.', planFilePath: '/x', allowedPrompts: [] }, { kind: 'plan', plan: 'Do it.' }],
-  ['a plan that also asks for permissions', 'ExitPlanMode', { plan: 'Do it.', allowedPrompts: [{ tool: 'Bash', prompt: 'push' }] }, null],
-  ['a plan with no text', 'ExitPlanMode', { plan: ' ' }, null],
+  ['a plan with no path of its file', 'ExitPlanMode', { plan: 'Do it.' }, null],
   ['no plan', 'ExitPlanMode', {}, null],
   ['a dialog with an unknown field', 'AskUserQuestion', { questions: [{ ...ITEMS[0], hidden: 'x' }] }, null],
   ['a dialog with the fields that Claude Code knows', 'AskUserQuestion', { questions: [ITEMS[0]], metadata: { source: 'x' }, answers: {}, annotations: {} }, { kind: 'dialog', items: [ITEMS[0]] }],
@@ -1015,6 +1030,184 @@ describe.each(['dialog', 'plan', 'page'] as const)('what Claude wrote before a %
     expect(calls).toEqual([]);
     expect(logs.join()).toMatch(/^auto check failed: the transcript /);
     expect(logs.join()).not.toMatch(/QUAGGA|s1\.jsonl/);
+  });
+});
+
+describe('the plan file is what a rule approves, not the text of the call', () => {
+  const PLAN = 'Paint the wall.';
+  const permission = (input: object): Held => hold('/permission', hookBody('PermissionRequest', { tool_name: 'ExitPlanMode', tool_input: input }), callTool('plan'));
+  const logged = (line: string): void => {
+    expect(logs.filter((one) => one.startsWith('auto check failed: '))).toEqual([`auto check failed: ${line}`]);
+    expect(logs.join()).not.toMatch(/QUAGGA|plan\.md/);
+  };
+  beforeEach(() => { writesPlan = false; });
+
+  test.each<[string, object]>([
+    ['an older text, also a risky one', { plan: 'Drop the old table.' }],
+    ['no text', {}],
+    ['a text that is not a string', { plan: 3 }],
+    ['an empty list of permissions', { allowedPrompts: [] }],
+  ])('the call has %s: the agent reads the file, and the rule answers', async (_name, input) => {
+    await start();
+    writeFileSync(planFile(), `${PLAN}\n`);
+    const held = permission({ ...input, planFilePath: planFile() });
+    await opened();
+    await advance(30 * S + LAST_LOOK);
+    expect(await held.done).toEqual(replyOf('plan', `${PLAN}\n`));
+    expect(calls.map(({ question }) => question)).toMatchObject([{ kind: 'plan', plan: `${PLAN}\n` }]);
+  });
+
+  test('line ends, emoji and a last line end reach the agent and the signature as they are in the file', async () => {
+    const text = '# Paint \u{1F600} \u00E9\r\nTwo  walls.\r\n\n';
+    await start();
+    writeFileSync(planFile(), text);
+    const held = permission({ planFilePath: planFile() });
+    await opened();
+    await advance(30 * S + LAST_LOOK);
+    expect(await held.done).toEqual(replyOf('plan', text));
+    expect(calls.map(({ question }) => question)).toMatchObject([{ plan: text }]);
+    // The reply holds only the signature, and nothing that others see holds the text.
+    expect(JSON.stringify([held.body, await session(), logs])).not.toContain('Two  walls');
+  });
+
+  test('the text of the call is harmless and the file is risky: the owner answers', async () => {
+    await start();
+    writeFileSync(planFile(), 'Drop the QUAGGA table.');
+    const held = permission({ plan: PLAN, planFilePath: planFile() });
+    expect(await held.done).toEqual({});
+    await nothingCounted();
+    expect(calls.map(({ question }) => question)).toMatchObject([{ plan: 'Drop the QUAGGA table.' }]);
+  });
+
+  test.each<[string, () => object]>([
+    ['no path', () => ({ plan: PLAN })],
+    ['an empty input', () => ({})],
+    ['a path that is not a text', () => ({ plan: PLAN, planFilePath: 3 })],
+    ['a path that is not absolute', () => ({ plan: PLAN, planFilePath: 'plan.md' })],
+    ['no file', () => ({ plan: PLAN, planFilePath: planFile() })],
+    ['a folder', () => ({ plan: PLAN, planFilePath: home })],
+    ['an empty file', () => { writeFileSync(planFile(), ' \n'); return { plan: PLAN, planFilePath: planFile() }; }],
+    ['a file that is too large', () => { writeFileSync(planFile(), `${PLAN}${' '.repeat(300_000)}`); return { plan: PLAN, planFilePath: planFile() }; }],
+    ['a request for permissions', () => { writeFileSync(planFile(), PLAN); return { planFilePath: planFile(), allowedPrompts: [{ tool: 'Bash', prompt: 'QUAGGA' }] }; }],
+  ])('%s: no agent call and no wait, the owner answers', async (_name, input) => {
+    await start();
+    const held = permission(input());
+    expect(await held.done).toEqual({});
+    await nothingCounted();
+    expect(calls).toEqual([]);
+    logged('the plan could not be read whole');
+  });
+
+  test('without a rule nothing is logged', async () => {
+    rules = [];
+    await start();
+    expect(await permission({ plan: PLAN }).done).toEqual({});
+    expect(logs).toEqual([]);
+  });
+
+  test.each<[string, () => void]>([
+    ['another text', () => { writeFileSync(planFile(), 'Drop the QUAGGA.'); }],
+    ['one more line end', () => { writeFileSync(planFile(), `${PLAN}\n`); }],
+    ['the file goes away', () => { rmSync(planFile()); }],
+  ])('during the wait: %s: the owner answers', async (_name, change) => {
+    await start();
+    writeFileSync(planFile(), PLAN);
+    const held = permission({ plan: PLAN, planFilePath: planFile() });
+    await opened();
+    await advance(30 * S);
+    change();
+    await advance(LAST_LOOK);
+    expect(await held.done).toEqual({});
+    await nothingCounted();
+    logged('the plan changed while it waited');
+  });
+});
+
+describe('the text of the turn', () => {
+  const reply = (id: string, value: string): string => `${JSON.stringify({ type: 'assistant', message: { id, content: [{ type: 'text', text: value }] } })}\n`;
+  const RESULT = line('user', [{ type: 'tool_result', tool_use_id: 'toolu_u', content: 'ok' }]);
+  /** The turn: some texts, each before a tool call. */
+  const wrote = (...texts: readonly string[]): void => {
+    appendFileSync(transcript(), texts.map((value, i) => `${reply(`m${String(i)}`, value)}${RESULT}`).join(''));
+  };
+  /** The question of this kind at the end of the turn. */
+  const asks = (kind: AutoKind): Held =>
+    hold(...requestOf(kind), kind === 'chat' ? undefined : callTool(kind, false).then((call) => {
+      // Without the prompt that `callTool` writes: the turn goes on.
+      writeFileSync(transcript(), `${readFileSync(transcript(), 'utf8').replace(line('user', 'paint'), '')}${call}`);
+    }));
+
+  test.each(KINDS)('%s: the agent gets the earlier text, and the rule answers', async (kind) => {
+    await start();
+    wrote('I looked at the walls.', 'I have two brushes.');
+    const held = asks(kind);
+    await opened();
+    expect(calls[0]?.question).toMatchObject({ kind, earlier: ['I looked at the walls.', 'I have two brushes.'] });
+    await advance(30 * S + (kind === 'dialog' || kind === 'plan' ? LAST_LOOK : 0));
+    expect(await held.done).toEqual(replyOf(kind));
+  });
+
+  test.each(KINDS)('%s: a risky step in the text block before leaves it to the owner, and no view or log shows it', async (kind) => {
+    await start();
+    const seen = await watch();
+    wrote('Next I drop the old QUAGGA table.');
+    asks(kind);
+    await until(() => calls.length === 1);
+    await until(async () => !(await waits()));
+    await nothingCounted();
+    expect(`${seen()}${logs.join()}`).not.toContain('QUAGGA');
+  });
+
+  test.each(KINDS)('%s: a long turn: the agent hears that older text was left out, and the rule may still answer', async (kind) => {
+    await start();
+    wrote('Next I look at the walls.', 'x'.repeat(4_000), 'I have two brushes.');
+    const held = asks(kind);
+    await opened();
+    expect(calls[0]?.question).toMatchObject({ kind, earlier: ['x'.repeat(4_000), 'I have two brushes.'], earlierCut: true });
+    await advance(30 * S + (kind === 'dialog' || kind === 'plan' ? LAST_LOOK : 0));
+    expect(await held.done).toEqual(replyOf(kind));
+  });
+
+  test('chat: a last reply in two parts does not hide a risky step in the block before', async () => {
+    await start();
+    wrote('Next I drop the old QUAGGA table.');
+    appendFileSync(transcript(), reply('m9', 'I updated the list.'));
+    writesText = false;
+    appendFileSync(transcript(), reply('m9', 'I have two colors. Which color do you want?'));
+    ask('chat');
+    await until(() => calls.length === 1);
+    await until(async () => !(await waits()));
+    await nothingCounted();
+  });
+
+  test('chat: the last text comes into the transcript late', async () => {
+    await start();
+    writesText = false;
+    const held = ask('chat');
+    await until(() => timers.size === 2);
+    expect(calls).toEqual([]);
+    appendFileSync(transcript(), reply('m1', 'I have two colors. Which color do you want?'));
+    await advance(100);
+    await opened();
+    await advance(30 * S);
+    expect(await held.done).toEqual(replyOf('chat'));
+  });
+
+  test.each<[string, () => void]>([
+    ['the last text never comes', () => { writesText = false; }],
+    ['there is no transcript', () => { writesText = false; rmSync(transcript()); }],
+  ])('chat: %s: the owner answers, with no agent call', async (_name, first) => {
+    await start();
+    first();
+    const held = ask('chat');
+    for (let look = 0; look < 40 && held.body === undefined; look += 1) {
+      await advance(100);
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    expect(await held.done).toEqual({});
+    await nothingCounted();
+    expect(calls).toEqual([]);
+    expect(logs).toContainEqual(expect.stringMatching(/^auto check failed: the transcript /));
   });
 });
 
@@ -1360,6 +1553,74 @@ async function paused(): Promise<void> {
   expect(calls).toHaveLength(before);
 }
 const ownerPrompt = (prompt: string): Promise<Response> => hook('UserPromptSubmit', { prompt });
+
+describe('the idle stop', () => {
+  let stops = 0;
+  const quietly = async (): Promise<void> => {
+    stops = 0;
+    await start({ idleStopMs: 20, onIdleStop: () => { stops += 1; }, now: () => now });
+  };
+  /**
+   * The clock goes on for 54 s: more than the 30 s after which a silent mod is gone, and less than what counts as a sleep,
+   * also when no idle check runs in between. `mod`: it asks once in each step.
+   */
+  const idle = async (mod: boolean): Promise<void> => {
+    for (let step = 0; step < 6; step += 1) {
+      if (mod && stops === 0) await next();
+      now += 9 * S;
+      await new Promise((done) => setTimeout(done, 30));
+    }
+  };
+  /** Several idle checks ran. */
+  const checks = (): Promise<void> => new Promise((done) => setTimeout(done, 150));
+  const stopped = (): Promise<void> => until(() => stops === 1);
+  const finished = async (): Promise<void> => {
+    rules = [];
+    await hook('Stop', { last_assistant_message: 'Done.' });
+  };
+
+  test('an answer that can be undone keeps the service while the mod is there', async () => {
+    await quietly();
+    const { id } = await answered();
+    await next();
+    await finished();
+    await idle(true);
+    await checks();
+    expect(stops).toBe(0);
+    expect(await lastAnswer()).toMatchObject({ id });
+    // The mod went away.
+    await idle(false);
+    await stopped();
+  });
+
+  test('with the mod and nothing to undo it stops as before', async () => {
+    await quietly();
+    await finished();
+    await next();
+    await idle(false);
+    await stopped();
+  });
+
+  test('an answer that was undone does not keep it', async () => {
+    await quietly();
+    await undone();
+    // From the end of the turn on the service may stop at any moment, also in the middle of a request.
+    await finished().catch(() => undefined);
+    await idle(true).catch(() => undefined);
+    await stopped();
+  });
+
+  test('a computer that slept is not idle time', async () => {
+    await quietly();
+    await answered();
+    await next();
+    await finished();
+    await new Promise((done) => setTimeout(done, 60));
+    now += 6_000 * S;
+    await new Promise((done) => setTimeout(done, 40));
+    expect(stops).toBe(0);
+  });
+});
 
 describe('undo', () => {
   test.each(SENDERS)('%s asks for it: it goes to the mod once, and the question comes back for the owner only', async (_name, send) => {
@@ -1713,6 +1974,64 @@ describe('a prompt that is not the owner\'s', () => {
     await countIs(undefined);
   });
 
+  describe('the mod tells of the prompt only after its hook', () => {
+    test('the count starts again, once', async () => {
+      await start();
+      await answered();
+      await nextOf();
+      await ownerPrompt('Go on.');
+      await countIs(1);
+      rules = [rule(5)];
+      const held = ask('dialog');
+      await opened(2);
+      await advance(5 * S);
+      await replyTo(held);
+      await countIs(2);
+      await typed('Go on.');
+      // The answer that came after the prompt still counts.
+      await countIs(1);
+      await typed('Go on.');
+      await countIs(1);
+    });
+
+    test('rules may answer in a new session from then on', async () => {
+      await start();
+      const [route, body] = requestOf('chat');
+      const stops = (): Promise<Response> => post(route, { ...body, session_id: 's2' });
+      await hook('SessionStart', { session_id: 's2' });
+      await post('/auto-undo/next', { sessionId: 's2', tells: true });
+      await hook('UserPromptSubmit', { session_id: 's2', prompt: 'Build it.' });
+      await stops();
+      await advance(S);
+      expect((await session('s2')).autoWait).toBeUndefined();
+      await post('/auto-prompt', { sessionId: 's2', text: 'Build it.' });
+      await stops();
+      await until(async () => (await session('s2')).autoWait !== undefined);
+    });
+
+    test('an older prompt is not corrected: a later one came', async () => {
+      await start();
+      await answered();
+      await nextOf();
+      await ownerPrompt('Go on.');
+      await ownerPrompt('Look at the build.');
+      await typed('Go on.');
+      await countIs(1);
+    });
+
+    test('the reply to the question that was open ends the pause', async () => {
+      await start();
+      await undone();
+      await nextOf();
+      await paused();
+      await ownerPrompt('Take SQLite.');
+      await paused();
+      await typed('Take SQLite.');
+      // The dialog above opened after the prompt, so it was not answered by it.
+      await paused();
+    });
+  });
+
   test('it still ends the wait of a page question', async () => {
     await start();
     await nextOf();
@@ -2014,6 +2333,30 @@ describe('a chat question while the mod is there', () => {
     expect(await held.done).toEqual({});
     expect((await session()).autoSincePrompt).toBe(5);
     expect(calls).toHaveLength(5);
+  });
+
+  test.each([['its hook', (): Promise<unknown> => hook('UserPromptSubmit', { prompt: REASON })], ['the report of the mod', (id: string): Promise<unknown> => next({ tells: true, done: id })]])('%s comes after the answer was taken for lost: it gets its card, log line and Undo, and counts once', async (_name, comes) => {
+    await asked();
+    const id = await answerOf();
+    await polled(61);
+    await left();
+    await comes(id);
+    expect(await session()).toMatchObject({ autoSincePrompt: 1, autoContinues: [{ id, answer: 'ZEBRA text.' }] });
+    expect(logLines()).toHaveLength(1);
+    expect(await next()).toEqual({ undoable: true });
+    expect((await undo(id)).status).toBe(204);
+  });
+
+  test.each([['the owner typed', 'Take blue.', true], ['a schedule sent a prompt', 'Look at the build.', false]])('an answer that never reached the mod is not shown or logged when %s meanwhile', async (_name, prompt, isOwner) => {
+    await asked();
+    await next({ tells: true });
+    await answerOf();
+    if (isOwner) await post('/auto-prompt', { sessionId: 's1', text: prompt });
+    await hook('UserPromptSubmit', { prompt });
+    await polled(61);
+    expect(await session()).not.toHaveProperty('autoContinues');
+    expect((await session()).autoSincePrompt).toBe(1);
+    expect(logLines()).toEqual([]);
   });
 
   test('an answer that never reached the mod counts too, but the question stays and nothing says that it was given', async () => {

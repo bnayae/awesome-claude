@@ -3,8 +3,9 @@ import { statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, isOwnerPrompt, promptExcerpt, AUTO_LOOP_CAP, parseAutoChangeRequest, parseAutoListRequest, parseAutoTrustRequest, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type AutoChangeAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type ScopedRule, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, isOwnerPrompt, promptExcerpt, AUTO_LOOP_CAP, parseAutoChangeRequest, parseAutoListRequest, parseAutoTrustRequest, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type AutoChangeAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, projectLine, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type ScopedRule, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { isAlive } from './alive.js';
 import { createAutoAnswers, type AnswerRule } from './auto-answers.js';
 import type { DecideAuto } from './auto-decide.js';
 import type { GateDeps } from './auto-gate.js';
@@ -13,22 +14,24 @@ import type { RuleAdmin } from './auto-rules-admin.js';
 import type { RuleScan, UntrustedFile } from './auto-rules-store.js';
 import { errorCode } from './error-code.js';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
-import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
+import { readServiceInfo, removeServiceInfo, writeServiceInfo } from './discovery.js';
 import { pageHostFor, pageTicket, pageUrl, SESSION_ID, type PageHost } from './page-access.js';
 import { createPageClients, pageMessage, pageSocketSession, servePage, type PageAccess } from './page-clients.js';
 import { buildShell, fallbackPolicy, fallbackShell, shellPolicy, type PageFonts } from './page-shell.js';
 import { freshLinks, loadMonitorLinks, saveMonitorLinks, type MonitorLinks } from './monitor-links-store.js';
+import { findPlace, TAKEOVER_TIMES, type TakeoverTimes } from './takeover.js';
 import { freshGuides, loadTaskGuides, saveTaskGuides, type TaskGuides } from './task-guides-store.js';
 import { loadUndoPauses, saveUndoPause } from './undo-pause.js';
 import { loadHistory, saveHistory } from './history-store.js';
 import { loadStats, saveStats } from './stats-store.js';
+import { logService, type ServiceLogLine, type StopReason } from './service-log.js';
 import type { Summarize } from './summarizer.js';
 import type { JudgeTurnEnd } from './turn-judge.js';
 import { loadUsage, saveUsage } from './usage-store.js';
 import { rebuildFromTranscript } from './rebuild.js';
 import { parseTranscriptLine, readNewLines, type ReadPoint } from './transcript.js';
 import { rawText } from './ws-text.js';
-import { parseAutoClose, parseAutoHold, parseAutoUndo, parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, signContinue, signDialogAnswer, signNote, signPlanApproval, signPrompt, verifiedHealth, type Behavior, type ClientRole, type OpenChoice, type Pages, type ServerMessage } from './protocol.js';
+import { parseAutoClose, parseAutoHold, parseAutoUndo, parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, signContinue, signDialogAnswer, signNote, signPlanApproval, signPrompt, type Behavior, type ClientRole, type OpenChoice, type Pages, type ServerMessage } from './protocol.js';
 
 export type { ChromeEnv } from './chrome-opener.js';
 
@@ -38,6 +41,8 @@ export interface ServerOptions {
   readonly gitRun: GitRun;
   readonly pollMs: number;
   readonly idleStopMs: number;
+  /** How long a service that gives no answer keeps its place. */
+  readonly takeover?: TakeoverTimes;
   readonly permissionWaitMs: number;
   /** Plugin version the setup check expects, and the version `/health` reports. */
   readonly pluginVersion?: string;
@@ -87,7 +92,7 @@ export type AskReply = { readonly answer: AskAnswer & { readonly rule?: AnswerRu
 
 export interface RunningServer {
   readonly port: number;
-  readonly stop: () => Promise<void>;
+  readonly stop: (reason?: StopReason) => Promise<void>;
   /** Applies an event as if a hook had posted it. */
   readonly emit: (event: HookEvent) => void;
 }
@@ -137,21 +142,8 @@ function nonceOf(req: IncomingMessage): string | undefined {
   return typeof nonce === 'string' && nonce !== '' ? nonce : undefined;
 }
 
-/** True when another service (another port) in the file is alive and proves the answer key. */
-async function otherServiceAlive(info: ServiceInfo, ownPort: number): Promise<boolean> {
-  if (info.port === ownPort) return false;
-  return (await verifiedHealth(info, 2_000)) !== null;
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM: the process exists but belongs to someone else.
-    return error instanceof Error && 'code' in error && error.code === 'EPERM';
-  }
-}
+/** No idle check for so long: the computer slept. The checks run every 5 s at most. */
+const SLEPT_MS = 60_000;
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -466,8 +458,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (pageTemplate === undefined) return fallbackShell(sessionId);
     const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
     if (session === undefined) return buildShell(pageTemplate, sessionId, 'Herd monitor', '');
-    const subtitle = [session.repo.name, session.place.name].filter((part) => part !== '').join(' · ');
-    return buildShell(pageTemplate, sessionId, session.name === '' ? 'Herd monitor' : session.name, subtitle);
+    return buildShell(pageTemplate, sessionId, session.name === '' ? 'Herd monitor' : session.name, projectLine(session));
   };
   const pageAccess = (): PageAccess => ({
     port,
@@ -712,6 +703,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     decide: options.decideAuto,
     rulesFor,
     belowCap: belowLoopCap,
+    ownerPrompted: (sessionId) => {
+      if (isKnown(sessionId)) promptSeen.add(sessionId);
+    },
     now,
     schedule: options.schedule ?? realSchedule,
     state: () => state,
@@ -998,7 +992,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           await holdForRule(res, async (gone, opened) => {
             const reply = await auto.dialog(event, toolInput, gone, opened);
             if (reply === null) return {};
-            return { ...reply, sig: reply.decision === 'answer' ? signDialogAnswer(answerKey, nonce, reply.answers) : signPlanApproval(answerKey, nonce) };
+            if (reply.decision === 'answer') return { ...reply, sig: signDialogAnswer(answerKey, nonce, reply.answers) };
+            // The text itself stays here: the hook has the file.
+            return { decision: reply.decision, sig: signPlanApproval(answerKey, nonce, reply.plan) };
           });
           return;
         }
@@ -1133,7 +1129,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }
       if (route === '/shutdown') {
         send(res, 204);
-        void stop();
+        void stop('asked');
         return;
       }
       send(res, 404);
@@ -1220,7 +1216,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const owner = readServiceInfo(options.home);
     if (owner?.pid !== process.pid || owner.port !== port) {
       log('service file now names another service, stopping');
-      await stop();
+      await stop('replaced');
       options.onIdleStop?.();
       return;
     }
@@ -1269,18 +1265,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       http6.close(() => { done(); });
       http6.closeAllConnections();
     });
+  const logLine = (line: Omit<ServiceLogLine, 'at' | 'pid'>): void => {
+    logService(options.home, { at: now(), pid: process.pid, ...line });
+  };
   // One service per home: when a live one owns the file, this one leaves before writing it.
-  const existing = readServiceInfo(options.home);
-  if (existing !== null && (await otherServiceAlive(existing, port))) {
+  const place = await findPlace(options.home, options.takeover ?? TAKEOVER_TIMES);
+  if (place.kind === 'taken') {
+    logLine({ event: 'left', reason: 'running', from: place.pid });
     await closeHttp6();
     await new Promise<void>((done) => {
       http.close(() => {
         done();
       });
     });
-    throw new Error(`Herd service already running (pid ${String(existing.pid)})`);
+    throw new Error(`Herd service already running (pid ${String(place.pid)})`);
   }
   writeServiceInfo(options.home, { port, token, answerKey, pid: process.pid, protocol: PROTOCOL_VERSION });
+  logLine(place.reason === 'first' ? { event: 'start', reason: 'first' } : { event: 'takeover', reason: place.reason, from: place.from });
   // `claude plugin list` can take seconds; clients must not wait for it.
   void refreshSetup();
   // Two starters (the reporter hook and the mod, or two windows) can both pass the check above and
@@ -1289,7 +1290,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const owner = readServiceInfo(options.home);
     if (owner?.pid === process.pid && owner.port === port) return;
     log('another service took the service file at start, stopping');
-    void stop().then(() => options.onIdleStop?.());
+    void stop('replaced').then(() => options.onIdleStop?.());
   }, RACE_CHECK_MS);
 
   let polling = false;
@@ -1300,18 +1301,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       polling = false;
     });
   }, options.pollMs);
+  let idleCheckAt = now();
   const idleTimer = setInterval(() => {
-    if (clients.size > 0 || Object.keys(state.agents).length > 0) lastBusyAt = now();
+    // The computer slept: no mod could ask in that time.
+    const slept = now() - idleCheckAt >= SLEPT_MS;
+    idleCheckAt = now();
+    if (slept || clients.size > 0 || Object.keys(state.agents).length > 0 || auto.isNeeded()) lastBusyAt = now();
     else if (now() - lastBusyAt >= options.idleStopMs) {
       log('idle, stopping');
-      void stop().then(() => options.onIdleStop?.());
+      void stop('idle').then(() => options.onIdleStop?.());
     }
   }, Math.max(10, Math.min(options.idleStopMs / 2, 5_000)));
   const stopSource = options.source?.(emit);
 
   let stopped: Promise<void> | undefined;
-  const stop = (): Promise<void> => {
+  const stop = (reason: StopReason = 'signal'): Promise<void> => {
     stopped ??= (async () => {
+      logLine({ event: 'stop', reason });
       clearTimeout(raceCheck);
       // Before the files are written: the end of a wait changes the state.
       auto.stop();

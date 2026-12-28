@@ -2,6 +2,8 @@
 // A question dialog or a plan waits for an automation rule (auto everywhere design). Any other tool waits a bounded
 // time for Allow or Deny from a Herd view (spec 5.2, S7).
 // Prints a decision only for a signed answer that fits the hook's own tool; else nothing. Exit 0 always.
+import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import { RULE_WAIT_MS, isSigned, newNonce, postAndWait, print, readStdin, waitFrom } from './lib.mjs';
 
 function isRecord(value) {
@@ -20,7 +22,18 @@ function answeredInput({ questions, metadata }, answers) {
   return { questions, ...(metadata === undefined ? {} : { metadata }), answers };
 }
 
-/** The decision to print, or null. The input is always the hook's own: the service only sends the choice. */
+/** As the service: it approves no larger plan. */
+const PLAN_FILE_MAX_BYTES = 262_144;
+
+/** True when the plan file holds the text that the service judged. Claude Code approves that file. A file that cannot be read throws. */
+function isJudgedPlan({ planFilePath }, nonce, sig) {
+  const stat = statSync(planFilePath);
+  if (!stat.isFile() || stat.size > PLAN_FILE_MAX_BYTES) return false;
+  const hash = createHash('sha256').update(readFileSync(planFilePath)).digest('hex');
+  return isSigned(nonce, `approve-plan:${hash}`, sig);
+}
+
+/** The decision to print, or null. The service only sends the choice. */
 function decisionFor(toolName, toolInput, nonce, reply) {
   if (toolName === 'AskUserQuestion') {
     const { decision, answers, sig } = reply;
@@ -28,8 +41,9 @@ function decisionFor(toolName, toolInput, nonce, reply) {
     return fits ? { behavior: 'allow', updatedInput: answeredInput(toolInput, answers) } : null;
   }
   if (toolName === 'ExitPlanMode') {
-    const fits = reply.decision === 'approve-plan' && isRecord(toolInput) && isSigned(nonce, 'approve-plan', reply.sig);
-    return fits ? { behavior: 'allow', updatedInput: toolInput } : null;
+    const fits = reply.decision === 'approve-plan' && isRecord(toolInput) && isJudgedPlan(toolInput, nonce, reply.sig);
+    // Without `updatedInput` the dialog stays open. A `plan` in it would be approved in place of the plan file, and written over it.
+    return fits ? { behavior: 'allow', updatedInput: {} } : null;
   }
   const { behavior, sig } = reply;
   if ((behavior !== 'allow' && behavior !== 'deny') || !isSigned(nonce, behavior, sig)) return null;

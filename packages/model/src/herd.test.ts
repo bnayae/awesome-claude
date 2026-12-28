@@ -1402,12 +1402,17 @@ describe('automatic answers', () => {
   test('an answer that is known late is kept and counted, and changes nothing else', () => {
     for (const state of [ended, run([{ event: 'SessionStart', ...b }, dialog])]) {
       const was = state.agents['s1'] ?? state.history[0];
-      const counted = applyAutoCount(state, 's1', item);
+      const counted = applyAutoCount(state, 's1', 1, item);
       expect(counted.agents['s1'] ?? counted.history[0]).toEqual({ ...was, autoContinues: [item], autoSincePrompt: 1 });
-      const only = applyAutoCount(state, 's1');
+      const only = applyAutoCount(state, 's1', 1);
       expect(only.agents['s1'] ?? only.history[0]).toEqual({ ...was, autoSincePrompt: 1 });
     }
-    expect(applyAutoCount(EMPTY_HERD, 's1', item)).toBe(EMPTY_HERD);
+    const two = applyAutoCount(applyAutoCount(ended, 's1', 2), 's1', 0, item);
+    expect(two.history[0]).toMatchObject({ autoContinues: [item], autoSincePrompt: 2 });
+    // The owner's prompt was known late: what counted before it goes.
+    expect(applyAutoCount(two, 's1', -1).history[0]?.autoSincePrompt).toBe(1);
+    expect(applyAutoCount(two, 's1', -2).history[0]).not.toHaveProperty('autoSincePrompt');
+    expect(applyAutoCount(EMPTY_HERD, 's1', 1, item)).toBe(EMPTY_HERD);
   });
 
   test('an answer for a session that does not run gives the same state', () => {

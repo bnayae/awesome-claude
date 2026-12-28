@@ -192,6 +192,38 @@ describe('what ends it: the answer to a question that opened after the undo', ()
   });
 });
 
+describe('a prompt that turns out to be the owner\'s', () => {
+  beforeEach(() => {
+    undone();
+    pauses.opened('s1', CHAT);
+  });
+
+  test('was the reply to the open question', () => {
+    pauses.asks('s1', CHAT.id);
+    pauses.prompt('s1', false);
+    pauses.wasOwner('s1');
+    expect(isOn()).toBe(false);
+  });
+  test('was the reply to what is a question only later', () => {
+    pauses.prompt('s1', false);
+    pauses.wasOwner('s1');
+    expect(isOn()).toBe(true);
+    pauses.asks('s1', CHAT.id);
+    expect(isOn()).toBe(false);
+  });
+  test.each<[string, () => void]>([
+    ['Claude asked again since', () => { pauses.prompt('s1', false); pauses.opened('s1', { ...CHAT, id: 'later' }); pauses.asks('s1', 'later'); }],
+    ['another prompt came first', () => { pauses.prompt('s1', false); pauses.prompt('s1', false); }],
+    ['Claude went on before it', () => { pauses.movedOn('s1'); pauses.prompt('s1', false); }],
+    ['a new undo came since', () => { pauses.prompt('s1', false); pauses.start('s1', 'a2'); }],
+  ])('does not end the pause when %s', (_name, first) => {
+    pauses.asks('s1', CHAT.id);
+    first();
+    pauses.wasOwner('s1');
+    expect(isOn()).toBe(true);
+  });
+});
+
 test('with two undos on their way the question must open after the last', () => {
   pauses.start('s1', 'a1');
   pauses.start('s1', 'a2');

@@ -9,10 +9,16 @@ import { wellFormed } from './well-formed.js';
 export interface PromptOrigins {
   /** The mod of the session runs, and is one that tells. */
   heard(sessionId: string): void;
-  /** The owner sent this text. */
-  typed(sessionId: string, text: string): void;
-  /** Call it once for each prompt. With the mod there, false for one that it did not tell of; without it, `ifUnknown` (true). */
-  isOwner(sessionId: string, prompt: string, ifUnknown?: boolean): boolean;
+  /**
+   * The owner sent this text. On a busy computer the hook can be first. When it was the last prompt that `isOwner` gave
+   * false for, this gives what was known then, once.
+   */
+  typed(sessionId: string, text: string): Missed | undefined;
+  /**
+   * Call it once for each prompt. With the mod there, false for one that it did not tell of; without it, `ifUnknown` (true).
+   * `count`: the automatic answers before this prompt.
+   */
+  isOwner(sessionId: string, prompt: string, ifUnknown?: boolean, count?: number): boolean;
   ended(sessionId: string): void;
   stop(): void;
 }
@@ -25,6 +31,10 @@ const TYPED_MAX = 10;
 /** A session that was killed sends no end. One that runs is heard again soon. */
 export const SESSIONS_MAX = 1_000;
 
+export interface Missed {
+  readonly count: number;
+}
+
 interface Typed {
   readonly text: string;
   readonly cancel: () => void;
@@ -33,6 +43,7 @@ interface Session {
   readonly heardAt: number;
   readonly typed: readonly Typed[];
 }
+interface MissedPrompt extends Missed, Typed {}
 
 /** As the hook reports it. */
 const reported = (text: string): string => wellFormed(text.slice(0, PROMPT_MAX)).trim();
@@ -40,9 +51,16 @@ const reported = (text: string): string => wellFormed(text.slice(0, PROMPT_MAX))
 export function createPromptOrigins(now: () => number, schedule: GateDeps['schedule']): PromptOrigins {
   /** The one that was heard last comes last. */
   const sessions = new Map<string, Session>();
+  /** The last prompt of each session, while it does not count as the owner's. */
+  const missed = new Map<string, MissedPrompt>();
+  const forgetMissed = (sessionId: string): void => {
+    missed.get(sessionId)?.cancel();
+    missed.delete(sessionId);
+  };
   const end = (sessionId: string): void => {
     for (const { cancel } of sessions.get(sessionId)?.typed ?? []) cancel();
     sessions.delete(sessionId);
+    forgetMissed(sessionId);
   };
   const hear = (sessionId: string, typed: Session['typed']): void => {
     sessions.delete(sessionId);
@@ -56,26 +74,44 @@ export function createPromptOrigins(now: () => number, schedule: GateDeps['sched
     const session = sessions.get(sessionId);
     if (session !== undefined) sessions.set(sessionId, { ...session, typed: session.typed.filter((other) => other !== one) });
   };
+  const isOwner = (sessionId: string, prompt: string, ifUnknown: boolean): boolean => {
+    const session = sessions.get(sessionId);
+    if (session === undefined) return ifUnknown;
+    const found = session.typed.find(({ text }) => text === reported(prompt));
+    if (found !== undefined) {
+      forget(sessionId, found);
+      return true;
+    }
+    if (now() - session.heardAt <= GONE_MS) return false;
+    end(sessionId);
+    return ifUnknown;
+  };
+
   return {
     heard: (sessionId) => { hear(sessionId, typedIn(sessionId)); },
     typed: (sessionId, text) => {
+      const last = missed.get(sessionId);
+      if (last?.text === reported(text)) {
+        hear(sessionId, typedIn(sessionId));
+        forgetMissed(sessionId);
+        return { count: last.count };
+      }
       const one: Typed = { text: reported(text), cancel: schedule(TYPED_MS, () => { forget(sessionId, one); }) };
       hear(sessionId, [...typedIn(sessionId), one]);
       for (const old of typedIn(sessionId).slice(0, -TYPED_MAX)) forget(sessionId, old);
     },
-    isOwner: (sessionId, prompt, ifUnknown = true) => {
-      const session = sessions.get(sessionId);
-      if (session === undefined) return ifUnknown;
-      const found = session.typed.find(({ text }) => text === reported(prompt));
-      if (found !== undefined) {
-        forget(sessionId, found);
-        return true;
-      }
-      if (now() - session.heardAt <= GONE_MS) return false;
-      end(sessionId);
-      return ifUnknown;
+    isOwner: (sessionId, prompt, ifUnknown = true, count = 0) => {
+      forgetMissed(sessionId);
+      if (isOwner(sessionId, prompt, ifUnknown)) return true;
+      const cancel = schedule(TYPED_MS, () => { missed.delete(sessionId); });
+      missed.set(sessionId, { text: reported(prompt), count, cancel });
+      for (const oldest of [...missed.keys()].slice(0, -SESSIONS_MAX)) forgetMissed(oldest);
+      return false;
     },
     ended: end,
-    stop: () => { for (const sessionId of [...sessions.keys()]) end(sessionId); },
+    stop: () => {
+      for (const sessionId of [...sessions.keys()]) end(sessionId);
+      for (const sessionId of [...missed.keys()]) forgetMissed(sessionId);
+    },
   };
 }

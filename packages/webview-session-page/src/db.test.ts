@@ -68,7 +68,7 @@ describe('snapshots', () => {
     expect(got.tasks).toHaveLength(1);
     expect(got.asks).toEqual([{ open: true, question: 'Which DB?', options: [{ label: 'A' }, { label: 'B' }], replyLabel: 'Or write your own answer' }]);
     // Task 1 runs: the main session works on it.
-    expect(got.metas).toEqual([{ title: 'Fix login', subtitle: 'api · main · Running', main: ['1'] }]);
+    expect(got.metas).toEqual([{ title: 'Fix login', project: 'api · main', subtitle: 'Running', main: ['1'] }]);
   });
 
   test('no listener is called before the first message', () => {
@@ -227,14 +227,15 @@ describe('offline and untracked', () => {
     expect(got.taskErrors).toHaveLength(1);
   });
 
-  test('while offline the subtitle says so; the next receive restores it', () => {
+  test('while offline the subtitle says so and the project stays; the next receive restores the subtitle', () => {
     herd.receive(page());
     const got = listen();
     herd.offline();
     expect(got.metas.at(-1)?.subtitle).toBe(OFFLINE_SUBTITLE);
+    expect(got.metas.at(-1)?.project).toBe('api · main');
     expect(OFFLINE_SUBTITLE).toBe('Herd restarted or stopped. Open the monitor again from Herd.');
     herd.receive(page({ nowMs: NOW + 2_000 }));
-    expect(got.metas.at(-1)?.subtitle).toBe('api · main · Running');
+    expect(got.metas.at(-1)?.subtitle).toBe('Running');
   });
 
   test('offline does not call the ask listener', () => {

@@ -236,7 +236,7 @@ function fileSection(el: AutoPaneElements, view: AutoRulesView, file: AutoFileVi
 function recentRows({ Box, Text }: AutoPaneElements, recent: readonly AutoLogView[], now: number): RenderElement {
   return (
     <Box key="recent" flexDirection="column" marginTop={1}>
-      <Text bold>Recent auto-approvals</Text>
+      <Text bold>Recent answers</Text>
       <Box flexDirection="column" marginLeft={INDENT}>
         {recent.length === 0 ? <Text dimColor>None yet.</Text> : null}
         {/* The service sends the newest first. */}

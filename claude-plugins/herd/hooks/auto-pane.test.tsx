@@ -229,13 +229,14 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 
-  test(`auto ${surface}: recent auto-approvals, newest first, with the folder of each root`, async ($, on) => {
+  test(`auto ${surface}: recent answers, newest first, with the folder of each root`, async ($, on) => {
     const now = Date.now()
     fake(on, () => ok(view({}, { recent: [
       { at: now - 60_000, ruleId: 'plan-gate', scope: 'user', root: '/work/awesome-claude' },
       { at: now - 120_000, ruleId: 'spec-gate', scope: 'project', root: '/other/billing' },
     ] })))
     const ui = await openPane($, surface)
+    expect(await ui.find({ type: 'Text', text: 'Recent answers' })).toBeTruthy()
     const rows = (await ui.findAll({ type: 'Text', text: /-gate \(/ })).map((t) => t.text)
     expect(rows).toEqual([
       `${formatClock(now - 60_000, now)}  plan-gate (user)  awesome-claude`,

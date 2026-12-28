@@ -14,12 +14,14 @@ function blocks(html: string, tag: 'style' | 'script'): string[] {
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('base64');
 
 describe('buildShell', () => {
-  test('fills the title and subtitle, escaped, and points fonts and the app script at the service', () => {
+  test('fills the title and project, escaped, with an empty status line, and points fonts and the app script at the service', () => {
     const shell = buildShell(template, 'abc', 'My <b> & "job"', 'api · main');
     expect(shell).toContain('<title>My &lt;b&gt; &amp; &quot;job&quot;</title>');
     expect(shell).toContain('<h1>My &lt;b&gt; &amp; &quot;job&quot;</h1>');
-    expect(shell).toContain('>api · main</div>');
+    expect(shell).toContain('<div class="project" id="project">api · main</div>');
+    expect(shell).toContain('<div class="sub" id="sub"></div>');
     expect(shell).not.toContain('__TITLE__');
+    expect(shell).not.toContain('__PROJECT__');
     expect(shell).not.toContain('__SUBTITLE__');
     expect(shell).not.toContain('fonts.googleapis.com');
     expect(shell).toContain('<link rel="stylesheet" href="/m/abc/fonts.css">');

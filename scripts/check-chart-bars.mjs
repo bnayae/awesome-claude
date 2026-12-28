@@ -134,7 +134,7 @@ const tasks = [
   ...['blocked', 'failed', 'pending', 'skipped'].map((status, i) => ({ id: String(5 + i), title: `A ${status} task`, group: 'Release', status, note: '', order: 4 + i, updatedAt: '2026-12-16T09:40:00.000Z', ...(status === 'blocked' ? { waiting: true } : {}) })),
 ];
 const meta = {
-  title: 'Chart bars', subtitle: 'repo · main · Running',
+  title: 'Chart bars', project: 'repo · main', subtitle: 'Running',
   activity: chart(60),
   groups: [
     { name: 'Setup', activity: chart(2), startedAt: local(0, 5), endedAt: local(0, 9) },
@@ -464,7 +464,8 @@ try {
   // No outside fonts: the check makes no network request.
   let page = replaceOnce(template, /<link rel="stylesheet" href="https:\/\/fonts\.googleapis\.com[^>]*>\n?/, '');
   page = replaceEvery(page, '__TITLE__', 'Chart bars');
-  page = replaceEvery(page, '__SUBTITLE__', 'repo · main');
+  page = replaceEvery(page, '__PROJECT__', 'repo · main');
+  page = replaceEvery(page, '__SUBTITLE__', 'Running');
   page = replaceOnce(page, '<script>', `${fakeDb}<script>`) + measure;
   /** The harness at a page width, with an extra harness-only rule and a palette (`data-theme`). The served page has neither. */
   const harness = (name, width, extra = '', theme = undefined) => {
