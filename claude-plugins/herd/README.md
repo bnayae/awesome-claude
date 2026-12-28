@@ -39,7 +39,7 @@ Type `/herd` to open the pane. It never opens by itself. It works in the termina
 - **Status line**: this session's own tasks, `◉ 38% · 3/8 done · 1 in progress · 4 pending`, from its task list (TodoWrite, or TaskCreate and TaskUpdate). Nothing shows while the session has no tasks. Every session at once is in the `/herd` pane.
 - **⧉** opens the full agent view in VS Code (in the Herd sidebar), when VS Code and the Herd extension are installed. When VS Code is installed without the extension, the pane shows how to get it. Nothing installs without your press.
 
-The plugin starts the local Herd service itself when none runs, so the pane works with VS Code closed. It reads `~/.claude-herd/service.json` and asks the service for its state every 2 seconds once you have opened the pane in a session (every 10 seconds before that). If the service cannot start, the pane says why, for example when `node` is not on the PATH Claude Code sees. It answers no permission prompts and stops no session, on every surface. In Claude Desktop and the VS Code chat panel the pane never prints the monitor address, because it holds the page's token. The **Monitor ↗** button opens it.
+The plugin starts the local Herd service itself when none runs, so the pane works with VS Code closed. It reads `~/.claude-herd/service.json` and asks the service for its state every 2 seconds once you have opened the pane in a session (every 10 seconds before that). If the service cannot start, the pane says why, for example when `node` is not on the PATH Claude Code sees. It answers no permission prompts, on every surface. It stops a turn only when you send an **Undo** (see [Automation rules](#automation-rules-answer-a-question-by-itself)). In Claude Desktop and the VS Code chat panel the pane never prints the monitor address, because it holds the page's token. The **Monitor ↗** button opens it.
 
 ### Turn the pane off
 
@@ -65,7 +65,7 @@ The Herd page is the task page:
 - **Activity charts.** Bar height is the number of tool calls, for the session, each group and each task.
 - **Task groups.** Every task as a row with its state, a one-line note such as a commit or a failing test, its activity chart, and its start, end and duration (the times show on wide pages; on a narrow page they are in the tooltip). A group heading shows its chart, then its own times.
 - **The `/herd:monitor` box.** A session with no task list that never got the start note's task part (it started before the plugin, or with an older plugin) and never ran `/herd:monitor` shows an orange box: type `/herd:monitor` in the session for the full monitor.
-- **The ask card.** Claude opens a blocking question, a choice or an approval with `scripts/ask.mjs`. A choice also has a box for your own answer. You answer on the page or in the chat. Stopping the script closes the ask. A closed ask sets the session's blocked tasks back to running. While the card is open the session shows as Needs you on every Herd surface.
+- **The ask card.** Claude opens a blocking question, a choice or an approval with `scripts/ask.mjs`. A choice also has a box for your own answer. You answer on the page or in the chat. Stopping the script closes the ask. A closed ask sets the session's blocked tasks back to running. While the card is open the session shows as Needs you on every Herd surface. An [automation rule](#automation-rules-answer-a-question-by-itself) may answer a choice or an approval. Then `ask.mjs` prints the rule inside the answer, as `rule` with its `id` and `scope`. A free text question always waits for you.
 
 Pick the view that fits:
 
@@ -85,13 +85,56 @@ The optional claude.ai page starts private to you, and only you (and people you 
 
 Type `/herd:context` to open the Herd Context view in VS Code. It prints one line: that the view opened, that Herd for VS Code is missing (with the install command), or that VS Code is missing.
 
-## Try the monitor: /herd:demo
+## Try it: /herd:demo
 
-Type `/herd:demo` to run a short fake job (10 tasks, a few minutes, haiku subagents that only sleep). It walks through every monitor state: running, review, fixing, blocked (with a question on the Herd page), done, failed and skipped. Open the Herd band to watch. It costs next to nothing and changes no files.
+Type `/herd:demo`. Claude builds a small notes tool in a new temporary folder, as in any normal session. It shows a short plan for your approval, then asks you how to store the notes. It works through 3 stages with 2 tasks each, and runs tasks with agents at the same time where it can. It asks again before stage 2. At the end it asks before it deletes the folder.
+
+Open the Herd band or the `/herd` pane to watch. It is real work, so it uses tokens as any small project does. It writes only in the temporary folder. A task in a real run shows as waiting, running or done. States such as review or blocked may not appear.
+
+With no rules, every question waits for you. Claude may also ask for permission to write or run files. Rules never answer those.
+
+### Rules to try with the demo
+
+Add these rules to `~/.claude/herd/auto.json`, or add them in the `/herd:auto` pane. A user rule applies in all your projects, so turn these off when you finish.
+
+All three are `decide` rules: an `approve` rule only says yes, and it does not pick an option in a dialog.
+
+```json
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "demo-plan",
+      "when": "Claude asks me to approve the plan for the small notes tool before it builds it",
+      "action": "decide",
+      "how": "Approve the plan and go on",
+      "enabled": true
+    },
+    {
+      "id": "demo-storage",
+      "when": "Claude asks how to store the notes and marks one option as recommended",
+      "action": "decide",
+      "how": "Take the recommended option",
+      "waitSeconds": 30,
+      "enabled": true
+    },
+    {
+      "id": "demo-next-stage",
+      "when": "Claude finished stage 1 of the small notes tool and asks me to approve the start of stage 2",
+      "action": "decide",
+      "how": "Approve the start of stage 2 and go on",
+      "waitSeconds": 30,
+      "enabled": true
+    }
+  ]
+}
+```
+
+No rule covers the question about the folder, so it waits for you.
 
 ## What the hooks report
 
-Each hook sends its event to the Herd service on `127.0.0.1` and exits at once, except the `Stop` hook. It waits up to 23 s for the auto judge (see below). The other hooks print nothing, except the `SessionStart` note (`additionalContext`) that teaches a session to ask and to report tasks. They never block your session. The `Stop` hook blocks a turn end only for a signed auto verdict. If the service is not running, they do nothing.
+Each hook sends its event to the Herd service on `127.0.0.1` and exits at once, except the `Stop` and `PermissionRequest` hooks (see below). The hooks print nothing, with these exceptions: the `SessionStart` note (`additionalContext`) that teaches a session to ask and to report tasks, a short note that tells Claude when a rule answered a dialog or approved a plan, and the signed answers of your automation rules. The `Stop` hook blocks a turn end only for a signed automatic answer. If the service is not running, the hooks do nothing.
 
 | Events | What Herd shows |
 |---|---|
@@ -101,18 +144,52 @@ Each hook sends its event to the Herd service on `127.0.0.1` and exits at once, 
 | `SubagentStart`, `SubagentStop` | Subagents under their session |
 | `TaskCreated`, `TaskCompleted` | Task progress |
 | `PostToolUse` (`TaskCreate`, `TaskUpdate`, `TodoWrite` only) | Task list and states |
+| `PostToolUse` (`AskUserQuestion` only) | Nothing new. It tells Claude that a rule answered |
 
-A turn that ends with a question shows as **Needs you**, with the question, on every Herd view. It counts when Claude cannot go on without you: it asks you to approve or review something, to choose, to answer a question it needs, or to do something only you can do. An optional offer at the end of finished work ("Want me to also add tests?") does not count. Answer in the chat. Herd has no answer button for it. The question shows a few seconds after the turn ends. If the check takes more than 30 seconds or fails, the session shows as idle, as before.
+A turn that ends with a question shows as **Needs you**, with the question, on every Herd view. It counts when Claude cannot go on without you: it asks you to approve or review something, to choose, to answer a question it needs, or to do something only you can do. An optional offer at the end of finished work ("Want me to also add tests?") does not count. Answer in the chat. Herd has no answer button for it. When a rule covers it, the card shows a countdown. The question shows a few seconds after the turn ends. If the check takes more than 30 seconds or fails, the session shows as idle, as before.
 
-The question dialog and plan approval show their own question text. Herd offers no Allow and Deny for these two: the session's own dialog handles them.
+The question dialog and plan approval show their own question text. Herd offers no Allow and Deny for these two: the session's own dialog handles them. An automation rule may answer them after its wait.
 
-Two exceptions to "exits at once": the `Stop` hook waits up to 23 seconds for the auto judge, and the `PermissionRequest` hook waits up to 120 seconds for Allow or Deny from an open VS Code Herd view. An open Herd page does not hold it. Your own permission dialog stays open and works while it waits; whichever answers first applies. With no VS Code view open, it exits at once. Change the limit with the `HERD_PERMISSION_WAIT_MS` environment variable.
+Two hooks can wait:
 
-## Automation rules: approve a gate by itself
+- The `Stop` hook. Where Herd's mod runs, it does not wait for your rules. Without the mod, when rules are in scope, it waits for the agent, up to 15 seconds. When a rule covers the question, it then waits until the countdown ends. Its time limit is 630 seconds.
+- The `PermissionRequest` hook. For a permission prompt, it waits up to 120 seconds for Allow or Deny from an open VS Code Herd view. An open Herd page does not hold it. With no VS Code view open, it exits at once. Change the limit with the `HERD_PERMISSION_WAIT_MS` environment variable. For the question dialog and plan approval with rules in scope, it waits for the rule's answer, with a time limit of 630 seconds.
 
-A rule tells Herd that a gate is safe to approve. When a main-session turn ends with a question and one rule clearly covers it, Herd lets the session continue. Claude gets a reason that names the rule, so you can see why. This works only for a question in the chat. The question dialog and plan approval (`AskUserQuestion`, `ExitPlanMode`) are never auto-approved.
+Your own dialog stays open and works while a hook waits. Whichever answers first applies.
+
+## Automation rules: answer a question by itself
+
+A rule tells Herd which questions it may answer for you, and when. An agent reads the question and your rules. It answers by one rule that clearly covers it, or it leaves the question to you. The agent has no tools and changes nothing itself. Every question shows at once, as always. The first answer wins: yours, or the rule's.
+
+It works in the terminal, in Claude Desktop and in VS Code. No Herd view has to be open. Only the background service must run.
+
+| How Claude asks | How the answer goes back |
+| --- | --- |
+| Text at the end of a turn | Herd's mod sends it as a prompt. Without the mod, the `Stop` hook continues the turn |
+| Question dialog (`AskUserQuestion`) | The chosen options. The open dialog closes |
+| Plan approval (`ExitPlanMode`) | The plan is approved. The open dialog closes |
+| A choice or approval on the Herd page (`ask.mjs`) | The script prints the answer |
+
+A dialog with several questions gets an answer to all of them, or to none.
 
 Type `/herd:auto` to see and change your rules in a pane (see [below](#the-herdauto-pane)). You can also edit the files by hand.
+
+**The countdown.** Herd waits 90 seconds before it answers, or the `waitSeconds` of the rule. No automatic answer comes before the end. The card of the question in the Herd views shows one quiet line: a thin ring that empties, **Automation may answer**, and an **I'll answer** button. The tooltip holds the seconds left. **I'll answer** stops automation for this question only. The card never shows the answer before it is given.
+
+- Until the agent decides, the ring uses 90 seconds, or the rules' own time when all rules in scope have the same one. Then it moves to the time of the rule that fits. If that time is over, the answer comes at once.
+- When no rule fits, the line fades out and the question stays with you. The same happens when the agent gives no decision in 15 seconds.
+- A question dialog or a plan is still answered in its own dialog. Claude's own dialogs show no countdown. There, answer in time to stop automation.
+- A question in the chat ends the turn as usual, so you can type at any time. After the wait, Herd's mod sends the answer as a prompt. Where the mod does not run, Claude waits in its `Stop` hook instead, and **I'll answer** ends that wait at once.
+
+**The answered card and Undo.** After an automatic answer, the card says **Answered for you**, with the question, the answer, the reason and the rule. It says **Claude goes on with it**, or **Claude finished the work**. It stays until you close it with **✕**. Closing keeps the answer. At most 3 cards show. Older and closed ones are in the recent list of the session, each with its own **Undo**.
+
+**Undo** opens the message for Claude, ready to send and free to edit. It asks Claude to stop, to undo the work that used the answer, to tell you what cannot be undone, and to ask the question again. Claude goes on until you send it with **Undo and ask me again**. Then Herd stops the running turn and sends the message as a prompt. If Claude has finished, the message starts a new turn. **Keep the answer** closes the box and sends nothing. After an undo, automation is off in that session until you answer one question. Where Herd's mod does not run, the button is **Copy the message**: paste it into the chat.
+
+**Limits.**
+- A plan in the `/plan` sidebar is not caught. The sidebar does not use the plan dialog.
+- Without an open Herd view, nothing warns you that a rule will answer. A dialog closes after 90 seconds, or the rule's time, also while you read it.
+- An undo is Claude's work. It can miss a file, or remove too much. Some things cannot be undone, such as a sent message.
+- Herd never answers permission prompts, forms from MCP servers, or questions from subagents.
 
 **Three files.** The `<root>` is the git top level of the session folder, or the folder itself without git. Herd does not use a git top level that git config moves to another place.
 
@@ -134,13 +211,24 @@ A file looks like this:
       "action": "approve",
       "enabled": true,
       "note": "I read every plan in the spec step anyway"
+    },
+    {
+      "id": "take-recommended",
+      "when": "Claude offers options and marks one as recommended",
+      "action": "decide",
+      "how": "Take the recommended one",
+      "waitSeconds": 120,
+      "enabled": true
     }
   ]
 }
 ```
 
 - `id`: letters, digits, `-` and `_`, up to 64 characters, starting with a letter or digit. Case does not matter: Herd reads every id in lowercase, and the page and log show it in lowercase.
-- `when`: which gate the rule covers, in plain words. `note` is optional. Each is at most 300 characters. Control, invisible, bidirectional and blank characters, and variation selectors, are rejected (so are emoji joined with a zero-width joiner or followed by U+FE0F).
+- `action`: `approve` or `decide`. With `approve`, Herd may approve: a gate in the chat, a plan, or an approval on the page. It never picks an option. With `decide`, Herd may answer as `how` says.
+- `how`: how to answer, in plain words. A `decide` rule needs it, and an `approve` rule cannot have it.
+- `waitSeconds` (optional): how long Herd waits before this rule answers. A whole number from 5 to 600. Without it: 90.
+- `when`: which question the rule covers, in plain words. `note` is optional. `when`, `how` and `note` are each at most 300 characters. Control, invisible, bidirectional and blank characters, and variation selectors, are rejected (so are emoji joined with a zero-width joiner or followed by U+FE0F).
 - `createdAt` and `updatedAt` are optional.
 - A rule applies only when `enabled` is `true`. A record with a valid `id` and any other `enabled` value is a disable entry.
 - A file that does not parse is skipped. Other files still apply.
@@ -148,26 +236,28 @@ A file looks like this:
 
 **Merge by id.** When two files have a rule with the same `id`, the narrower scope wins: local over project over user. A local rule with `"enabled": false` turns off a shared project rule for you only.
 
-**Trust.** A project or local file applies only after you trust it: the session page lists each untrusted file with its rules and a **Trust** button, and the `/herd:auto` pane has a **Trust this file** button. Herd keeps the SHA-256 of the file in `~/.claude-herd/auto-trust.json`. Any edit to the file needs trust again, but a save in the pane keeps the trust. Disable entries of an untrusted file still apply, as they only turn automation off. The user file needs no trust. Limit: an agent that is already compromised runs as you and can reach the service like the page and the pane do. Trust stops a cloned repo from turning on rules by itself, nothing more.
+**Trust.** A project or local file applies only after you trust it: the session page lists each untrusted file with its rules and a **Trust** button, and the `/herd:auto` pane has a **Trust this file** button. The trust box shows each rule's `when`, `how` and wait. Herd keeps the SHA-256 of the file in `~/.claude-herd/auto-trust.json`. Any edit to the file needs trust again, but a save in the pane keeps the trust. Disable entries of an untrusted file still apply, as they only turn automation off. The user file needs no trust. After this update, Herd asks you once more to trust each project or local rule file, because an older version could not show the new parts of a rule. Limit: an agent that is already compromised runs as you and can reach the service like the page and the pane do. Trust stops a cloned repo from turning on rules by itself, nothing more.
 
-**Hard limits.** No rule changes these.
-- The judge never matches a risky gate: deleting data, a migration, a push, a merge, a deploy, a release, sending a message, a payment, a change to credentials or permissions.
-- In code, a match becomes Needs you when the message is 3,999 characters or longer, the question is empty, or the question or the last two paragraphs hold a risky word (English only).
-- At most 5 auto-approvals per prompt of yours. After that the gate shows Needs you. After a service restart, a session needs one new prompt before auto-approval works again.
-- The judge waits at most 20 seconds. On an error, the normal turn-end check runs.
+**What always waits for you.** No rule changes these.
+- Anything hard to undo or that leaves your machine: delete, migrate, push, merge, deploy, send, pay, credentials. The agent is told so, and a word check in code also stops it. The check reads the whole question, the options and the plan. It is English only, and it sometimes stops a harmless question.
+- A question that only a person can answer, such as a password or a fact that is not in the context.
+- A plan, unless the rule that fits has the word "plan" or "plans" in its `when`. An approved plan also turns on "accept edits".
+- A question that no rule covers, and any failure: the service is down, an error, no clear answer, or no decision in 15 seconds.
 
-**What you see.** The session page lists each auto-approval (rule, scope, time, question), newest first. The log `~/.claude-herd/auto-log.jsonl` (`HERD_HOME` moves it) keeps at most 1,000 lines with time, session, root, rule id and scope. It holds no message text.
+At most 5 automatic answers come after each prompt of yours, counted over all kinds of question. After that the question waits for you. After a service restart, a session needs one new prompt before automation works again.
 
-**Stop hook.** One hook, `scripts/auto.mjs`, runs on `Stop` (timeout 25 s) in place of `report.mjs`. It posts to the service `/auto` route and acts only on an answer with a valid signature. When an older service answers 404, it falls back to `/hook`. A subagent `Stop` goes to `/hook`.
+**What you see.** The session page shows the answered cards and the recent list. Claude is told that the answer came from your rule, not from you. The log `~/.claude-herd/auto-log.jsonl` (`HERD_HOME` moves it) keeps at most 1,000 lines with time, session, root, rule id, scope, kind of question, and whether it was an answer or an undo. It holds no question, answer or undo text.
 
-`HERD_AUTO=off` or `HERD_SUMMARY=off` in the service's environment turns the engine off.
+**Hooks.** `scripts/auto.mjs` runs on `Stop` in place of `report.mjs`. It posts to the service `/auto` route and acts only on an answer with a valid signature. When an older service answers 404, it falls back to `/hook`. A subagent `Stop` goes to `/hook`. `scripts/permission.mjs` gets the signed answer for a dialog or a plan.
+
+`HERD_AUTO=off` or `HERD_SUMMARY=off` in the service's environment turns the engine off. With the engine off, or with no rule in scope, there is no agent call and no wait.
 
 ### The `/herd:auto` pane
 
 Type `/herd:auto`. It works in the terminal, in Claude Desktop, and in the VS Code chat panel.
 
-- **What you see**: the rules of the user, project and local files, each with its text and a status: `on`, `off`, `not trusted`, `overridden by <scope>` or `turned off by <scope>`. Below them, the last 10 auto-approvals of all projects. The pane does not watch the files. Press **Refresh** to read them again.
-- **Change rules**: **+ Add rule**, **Edit**, **Delete**, **Turn on** and **Turn off**. To move a rule to another file, press **Edit** and pick another place under **Where**. **Delete** asks you once more.
+- **What you see**: the rules of the user, project and local files, each with its text and a status: `on`, `off`, `not trusted`, `overridden by <scope>` or `turned off by <scope>`. Below them, the last 10 automatic answers of all projects. The pane does not watch the files. Press **Refresh** to read them again.
+- **Change rules**: **+ Add rule**, **Edit**, **Delete**, **Turn on** and **Turn off**. In the form, **What Herd may do** is **Approve** or **Answer**. An **Answer** rule has **How to answer**. **Wait before answering, in seconds** left empty means 90. To move a rule to another file, press **Edit** and pick another place under **Where**. **Delete** asks you once more.
 - **Shared rules**: **Turn off** on a project rule edits the shared file, so others get the change through git. To turn it off for you only, add a local rule with the same `id` and turn it off. Its text can stay empty.
 - **Another rule turns on**: for example, you delete a local off rule and the project rule under it applies again. The pane names each such rule with its text. Nothing is saved until you press **Save and turn on**.
 - **Trust**: you can change a project or local file only when it is trusted. Read its rules, then press **Trust this file**. A save keeps a trusted file trusted. A new project or local file made by the pane is trusted.
@@ -183,6 +273,7 @@ The plugin option **Agent pane** turns this pane off too.
 - **Hooks** run `node` on the scripts in `scripts/`. They send each event to the Herd service on `127.0.0.1` and nowhere else.
 - **The Herd service** is `bin/herd-service.cjs`, a background `node` process the plugin starts when none runs. It listens on loopback only (`127.0.0.1` and `::1`, same port), needs a token stored in `~/.claude-herd/service.json` with owner-only permissions, and keeps its state (sessions, stats, history) in `~/.claude-herd/`. It also runs `claude` and `git` commands on this machine, to list sessions and plugins and to name each session's branch. The file is generated, not minified, from the readable source in [`packages/herd-service`](../../packages/herd-service) by `pnpm build`; CI fails when it is stale. `hooks/lib/herd-view.js` is generated the same way from [`packages/model`](../../packages/model).
 - **The pane** (`hooks/mod.tsx`) reads the service's state on `127.0.0.1`, and ⧉ opens a `vscode://` link. The `/herd:auto` pane sends your rule changes to the service on `127.0.0.1`, and the service writes the rule files.
+- **Undo** needs Herd's mod. Automatic answers in the chat use the mod where it runs, and the `Stop` hook where it does not. The mod asks the service on `127.0.0.1` for a waiting answer or undo, stops the turn for an undo, and sends the text as a prompt. The undo message is text from the Herd page that becomes a prompt. It uses the same secret token as the answers on the page, goes only to the session that asked, and only for an answer that a rule gave.
 - **The Herd page** is served by the service at `/m/<session>`. Its URL carries a page ticket: it opens that one session's page, and nothing else. It is not the service token. The service swaps the ticket for a cookie limited to that page and drops it from the address. The service checks `Host` and `Origin` on page requests, so other sites cannot reach the page. A service restart makes old page links stop working; Herd surfaces always hand out a fresh one.
 - **The `SessionStart` note** (`scripts/session-note.mjs`) adds a short text to every session's context while the service runs: how to run `scripts/ask.mjs` and `scripts/tasks.mjs`. It holds neither the page URL nor the service token.
 - **Trust:** Herd treats Claude on this machine as trusted. Claude's tools run as you, so a script Claude starts can read `~/.claude-herd/service.json` and answer Herd's Allow/Deny prompts itself. Herd keeps the page URL out of the model's context, but does not stop a script that goes looking. A key that Claude cannot read is planned.
@@ -193,7 +284,7 @@ The plugin option **Agent pane** turns this pane off too.
 - **A newer plugin replaces an older service.** The service reports its version in `/health`. When the plugin is newer, it stops the old service and starts its own. A newer service is never replaced by an older plugin.
 - **The summary sends your prompt to Anthropic.** It is on by default. When a main-session prompt is longer than its first lines show (more than 3 lines, or a line over 120 characters), the service runs `claude -p --model haiku` on this machine, in its own helper folder, with no tools, and sends that prompt (up to 4000 characters) to Anthropic's Haiku model, as any Claude Code request is sent. Subagent prompts and short prompts are never sent. The prompt text stays in memory and never goes to disk. Set `HERD_SUMMARY=off` in the service's environment to stop it; the first lines of the prompt then stay as the summary.
 - **The turn-end check sends the end of Claude's last chat message to Anthropic.** It is on by default. At each turn end of a main session, the service reads the end of the session's last chat message (up to 4000 characters) and, a moment later, runs `claude -p --model haiku` the same way, to ask one thing: does Claude now wait for you? A session that closes before the check is skipped. The text stays in memory and never goes to disk or to a log. Set `HERD_SUMMARY=off` in the service's environment to stop it; a turn that ends with a question then does not show as Needs you.
-- **The automation check sends the end of Claude's last chat message and your rule text to Anthropic.** It is on by default, but runs only in a session that has automation rules in scope. At each turn end of a main session, the service runs `claude -p --model haiku` the same way and sends the last 4,000 characters of the last chat message and the `when` text of the rules in scope, to ask whether one rule covers the gate Claude waits at. The text stays in memory. The log on disk (`auto-log.jsonl`) holds no message text. Set `HERD_AUTO=off` in the service's environment to stop it; `HERD_SUMMARY=off` stops it too.
+- **The automation check sends your question and your rules to Anthropic.** It is on by default, but runs only for a session with automation rules in scope. At each turn end of a main session, also when Claude asks nothing, and at each question dialog, plan approval and page question, the service asks Anthropic's Sonnet model through `claude -p`, with no tools. It sends the kind of question, its full text, the options, the plan if there is one, the end of Claude's last message, and the `when` and `how` text of the rules in scope. Herd keeps the question, the answer and the reason of an automatic answer with the session, to show the card. The log on disk (`auto-log.jsonl`) holds none of them. Set `HERD_AUTO=off` in the service's environment to stop it; `HERD_SUMMARY=off` stops it too.
 - **`scripts/session-note.mjs`** also tells the service it sent the note (`/task-guide`). The service keeps the session ids that got it, or ran `/herd:monitor`, in `~/.claude-herd/task-guides.json` for 30 days, so the orange box stays away after a restart.
 - **`scripts/task-state.mjs`** posts one task state to the service on `127.0.0.1` and exits 0, also on failure.
 
