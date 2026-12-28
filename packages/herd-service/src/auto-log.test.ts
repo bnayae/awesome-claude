@@ -6,7 +6,7 @@ import { appendAutoLog, AUTO_LOG_MAX, readAutoLog } from './auto-log.js';
 
 let home: string;
 const file = (): string => path.join(home, 'auto-log.jsonl');
-const entry = (i: number) => ({ at: i, sessionId: `s${String(i)}`, root: '/r/api', ruleId: 'plan-gate', scope: 'project' as const });
+const entry = (i: number) => ({ at: i, sessionId: `s${String(i)}`, root: '/r/api', ruleId: 'plan-gate', scope: 'project' as const, kind: 'dialog' as const, event: 'answer' as const });
 
 beforeEach(() => {
   home = mkdtempSync(path.join(tmpdir(), 'herd-auto-log-'));
@@ -15,13 +15,13 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-test('one JSON line per call, exactly the five keys, mode 0600', () => {
+test('one JSON line per call, exactly the seven keys, mode 0600', () => {
   appendAutoLog(home, { ...entry(1), ...{ question: 'never saved' } });
   appendAutoLog(home, entry(2));
   const lines = readFileSync(file(), 'utf8').trim().split('\n');
   expect(lines).toHaveLength(2);
   expect(JSON.parse(lines[0] ?? '')).toEqual(entry(1));
-  expect(Object.keys(JSON.parse(lines[1] ?? '') as object).sort()).toEqual(['at', 'root', 'ruleId', 'scope', 'sessionId']);
+  expect(Object.keys(JSON.parse(lines[1] ?? '') as object).sort()).toEqual(['at', 'event', 'kind', 'root', 'ruleId', 'scope', 'sessionId']);
   expect(statSync(file()).mode & 0o777).toBe(0o600);
 });
 
@@ -43,6 +43,13 @@ test('read gives the newest first, at most the limit', () => {
 
 test('read of a missing file gives nothing', () => {
   expect(readAutoLog(home, 10)).toEqual([]);
+});
+
+test('a line from before the kinds reads as an answer in the chat; an unknown kind or event is skipped', () => {
+  const { kind: _kind, event: _event, ...old } = entry(1);
+  appendFileSync(file(), `${JSON.stringify(old)}\n${JSON.stringify({ ...entry(2), kind: 'form' })}\n${JSON.stringify({ ...entry(3), event: 'other' })}\n`);
+  appendAutoLog(home, { ...entry(4), event: 'undo' });
+  expect(readAutoLog(home, 5)).toEqual([{ ...entry(4), event: 'undo' }, { ...old, kind: 'chat', event: 'answer' }]);
 });
 
 test('read skips a broken line', () => {

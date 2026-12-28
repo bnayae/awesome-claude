@@ -1,6 +1,8 @@
 // Shared by the hook scripts. Node built-ins only: the plugin runs without an install step.
 import { spawn } from 'node:child_process';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -39,6 +41,77 @@ export async function post(route, body, timeoutMs, extraHeaders = {}) {
   } catch {
     return null;
   }
+}
+
+/** How long a question may wait for a rule: the longest wait of a rule (600 s) and some time to spare. The hook's own limit is 630 s. */
+export const RULE_WAIT_MS = 620_000;
+/** The longest time a timer takes: a longer one would run at once. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/** A wait in ms from the environment, for tests. A bad value gives the default: it must not skip the request. */
+export function waitFrom(name, defaultMs) {
+  const asked = Number(process.env[name] ?? defaultMs);
+  return Number.isFinite(asked) && asked > 0 && asked <= MAX_TIMER_MS ? asked : defaultMs;
+}
+
+/**
+ * As `post`, for an answer that may take minutes: `fetch` gives up when no headers came for 300 s.
+ * Resolves with the status and the whole body as text, or null on any failure or timeout.
+ * @returns {Promise<{ status: number, text: string } | null>}
+ */
+export function postAndWait(route, body, timeoutMs, extraHeaders = {}) {
+  const info = readServiceInfo();
+  if (info === null) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const req = request(
+      {
+        host: '127.0.0.1',
+        port: info.port,
+        path: route,
+        method: 'POST',
+        headers: { 'x-herd-token': info.token, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), ...extraHeaders },
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+      (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { text += chunk; });
+        res.on('error', () => { resolve(null); });
+        res.on('close', () => { resolve(res.complete ? { status: res.statusCode ?? 0, text } : null); });
+      },
+    );
+    req.on('error', () => { resolve(null); });
+    req.end(body);
+  });
+}
+
+/** A new nonce for one request: a signed answer counts for that request only. */
+export function newNonce() {
+  return randomBytes(16).toString('hex');
+}
+
+/**
+ * True when `sig` signs `text` for this nonce with the answer key from the 0600 service file.
+ * The request token goes over the wire, so it must not be the signing key (see signAnswer).
+ */
+export function isSigned(nonce, text, sig) {
+  const info = readServiceInfo();
+  if (info === null || typeof sig !== 'string') return false;
+  const expected = Buffer.from(createHmac('sha256', info.answerKey).update(`${nonce}:${text}`).digest('hex'));
+  const given = Buffer.from(sig);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
+/** Prints one JSON value. Resolves once it is written: the rest of a long one would be lost at the exit. */
+export function print(value) {
+  return new Promise((resolve) => { process.stdout.write(JSON.stringify(value), () => { resolve(); }); });
+}
+
+/** Tells Claude, on this hook event, that a rule answered. Prints nothing for a reply without a signed note. */
+export async function printNote(event, nonce, reply) {
+  const note = reply?.note;
+  if (typeof note !== 'string' || !isSigned(nonce, `note:${note}`, reply.sig)) return;
+  await print({ hookSpecificOutput: { hookEventName: event, additionalContext: note } });
 }
 
 /** This plugin's version from `.claude-plugin/plugin.json`. `'0.0.0'` on any error. */

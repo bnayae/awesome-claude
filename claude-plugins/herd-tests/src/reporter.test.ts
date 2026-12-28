@@ -51,7 +51,8 @@ test('report: a live service receives the event', async () => {
   server = await startTestServer();
   const info = readServiceInfo(home);
   if (info === null) throw new Error('no info');
-  const r = await runScript('report.mjs', sessionStart);
+  // Not SessionStart: on a loaded machine the post may time out, and then the script starts the real bundled service.
+  const r = await runScript('report.mjs', { ...sessionStart, hook_event_name: 'UserPromptSubmit' });
   expect(r).toMatchObject({ code: 0, stdout: '' });
   const seen = await new Promise<boolean>((resolve) => {
     client = connect(info, 'mod', (m) => { if (m.type === 'snapshot') resolve(m.state.agents['s1'] !== undefined); });
@@ -68,7 +69,7 @@ test('report: prints nothing for a prompt or a tool call, also when the service 
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
   const address = fake.address();
   if (address === null || typeof address === 'string') throw new Error('no port');
-  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: 'a'.repeat(64), answerKey: 'b'.repeat(64), pid: process.pid, protocol: 4 }));
+  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: 'a'.repeat(64), answerKey: 'b'.repeat(64), pid: process.pid, protocol: 5 }));
   const prompt = { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit', prompt: 'go on' };
   const tool = { session_id: 's1', cwd: '/r/api', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } };
   try {

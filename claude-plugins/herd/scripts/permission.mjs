@@ -1,30 +1,47 @@
-// PermissionRequest hook: waits a bounded time for Allow or Deny from a Herd view (spec 5.2, S7).
-// The session's own dialog stays open meanwhile; whichever answers first applies.
-// Exits at once with no output when the service is down or no view is connected.
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { post, readServiceInfo, readStdin } from './lib.mjs';
+// PermissionRequest hook. The session's own dialog stays open meanwhile; whichever answers first applies.
+// A question dialog or a plan waits for an automation rule (auto everywhere design). Any other tool waits a bounded
+// time for Allow or Deny from a Herd view (spec 5.2, S7).
+// Prints a decision only for a signed answer that fits the hook's own tool; else nothing. Exit 0 always.
+import { RULE_WAIT_MS, isSigned, newNonce, postAndWait, print, readStdin, waitFrom } from './lib.mjs';
 
-const waitMs = Number(process.env.HERD_PERMISSION_WAIT_MS ?? 120_000);
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
-function signed(answerKey, nonce, behavior, sig) {
-  if (typeof sig !== 'string') return false;
-  const expected = Buffer.from(createHmac('sha256', answerKey).update(`${nonce}:${behavior}`).digest('hex'));
-  const given = Buffer.from(sig);
-  return given.length === expected.length && timingSafeEqual(given, expected);
+/** True when `answers` holds one text for each question of this dialog, and nothing else. */
+function fitsQuestions(answers, toolInput) {
+  if (!isRecord(answers) || !Array.isArray(toolInput.questions)) return false;
+  const asked = toolInput.questions.map((item) => item?.question);
+  return asked.length === Object.keys(answers).length && asked.every((question) => Object.hasOwn(answers, question) && typeof answers[question] === 'string');
+}
+
+/** The decision to print, or null. The input is always the hook's own: the service only sends the choice. */
+function decisionFor(toolName, toolInput, nonce, reply) {
+  if (toolName === 'AskUserQuestion') {
+    const { decision, answers, sig } = reply;
+    const fits = decision === 'answer' && isRecord(toolInput) && fitsQuestions(answers, toolInput) && isSigned(nonce, `answer:${JSON.stringify(answers)}`, sig);
+    return fits ? { behavior: 'allow', updatedInput: { ...toolInput, answers } } : null;
+  }
+  if (toolName === 'ExitPlanMode') {
+    const fits = reply.decision === 'approve-plan' && isRecord(toolInput) && isSigned(nonce, 'approve-plan', reply.sig);
+    return fits ? { behavior: 'allow', updatedInput: toolInput } : null;
+  }
+  const { behavior, sig } = reply;
+  if ((behavior !== 'allow' && behavior !== 'deny') || !isSigned(nonce, behavior, sig)) return null;
+  return behavior === 'allow' ? { behavior } : { behavior, message: 'Denied from Herd' };
 }
 
 try {
   const input = await readStdin();
-  const info = readServiceInfo();
-  const nonce = randomBytes(16).toString('hex');
-  const response = await post('/permission', input, waitMs + 2_000, { 'x-herd-nonce': nonce });
-  const body = response?.ok ? await response.json() : {};
-  // Fail closed: only an answer signed with the answer key from the 0600 service file counts.
-  // The request token is sent over the wire, so it must not be the signing key (see signAnswer).
-  if ((body.behavior === 'allow' || body.behavior === 'deny') && info !== null && signed(info.answerKey, nonce, body.behavior, body.sig)) {
-    const decision = body.behavior === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: 'Denied from Herd' };
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }));
-  }
+  const { tool_name: toolName, tool_input: toolInput } = JSON.parse(input);
+  const isDialog = toolName === 'AskUserQuestion' || toolName === 'ExitPlanMode';
+  const waitMs = isDialog ? waitFrom('HERD_AUTO_WAIT_MS', RULE_WAIT_MS) : waitFrom('HERD_PERMISSION_WAIT_MS', 120_000) + 2_000;
+  const nonce = newNonce();
+  // Without `x-herd-accepts` the service gives no dialog answer: it would count one that an older script cannot print.
+  const response = await postAndWait('/permission', input, waitMs, { 'x-herd-nonce': nonce, 'x-herd-accepts': 'dialog-answer' });
+  const reply = response?.status === 200 ? JSON.parse(response.text) : null;
+  const decision = isRecord(reply) ? decisionFor(toolName, toolInput, nonce, reply) : null;
+  if (decision !== null) await print({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } });
 } catch {
   // No decision: the session's own dialog handles it.
 }

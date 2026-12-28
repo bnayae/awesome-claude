@@ -253,7 +253,7 @@ test('a cwd that is not an existing absolute folder gives null and creates nothi
 });
 
 test('recent has at most 10 entries, newest first, without sessionId', () => {
-  for (let i = 0; i < 12; i += 1) appendAutoLog(home, { at: i, sessionId: 's', root: '/other', ruleId: 'plan-gate', scope: 'user' });
+  for (let i = 0; i < 12; i += 1) appendAutoLog(home, { at: i, sessionId: 's', root: '/other', ruleId: 'plan-gate', scope: 'user', kind: 'chat', event: 'answer' });
   const { recent } = viewOf(root);
   expect(recent.map((item) => item.at)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
   expect(recent[0]).toEqual({ at: 11, root: '/other', ruleId: 'plan-gate', scope: 'user' });

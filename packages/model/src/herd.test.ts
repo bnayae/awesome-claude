@@ -1269,6 +1269,27 @@ describe('auto-continue', () => {
     expect(after.agents['s1']).toBeDefined();
   });
 
+  test('a question that shows while its rule waits is answered: it goes, and its wait is not run time', () => {
+    const shown = applyTurnQuestion(stopped, 's1', 'Approve the plan?', STOP);
+    const s = applyAutoContinue(shown, 's1', item(T0 + 5000), STOP);
+    const agent = s.agents['s1'];
+    for (const field of ['question', 'waitingSince', 'turnQuestion', 'stoppedAt']) expect(agent).not.toHaveProperty(field);
+    expect(agent).toMatchObject({ turnStartedAt: T0 + 5000, autoSincePrompt: 1 });
+    expect(s.today).toBe(stopped.today);
+    // Another turn end, or a prompt of the owner, still drops the answer.
+    expect(applyAutoContinue(shown, 's1', item(T0 + 5000), STOP + 1)).toBe(shown);
+    const prompted = ev({ event: 'UserPromptSubmit', ...b, prompt: 'no' }, shown, T0 + 4000);
+    expect(applyAutoContinue(prompted, 's1', item(T0 + 5000), STOP)).toBe(prompted);
+  });
+
+  test('the same for a turn whose end waits for a subagent', () => {
+    const shown = applyTurnQuestion(deferred, 's1', 'Approve the plan?', DEFERRED_STOP);
+    const s = applyAutoContinue(shown, 's1', item(T0 + 5000), DEFERRED_STOP);
+    for (const field of ['question', 'waitingSince', 'turnQuestion', 'stoppedAt']) expect(s.agents['s1']).not.toHaveProperty(field);
+    expect(s.turnEnded['s1']).toBeUndefined();
+    expect(s.agents['s1']?.autoSincePrompt).toBe(1);
+  });
+
   test('a late or blocked call gives the same state back', () => {
     const ask: Ask = { id: 'k1', spec: { kind: 'text', question: 'Name?' }, openedAt: T0 };
     const asked = applyAskOpen(deferred, 's1', ask, T0 + 2500);

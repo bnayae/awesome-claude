@@ -1,6 +1,7 @@
 // Opens a blocking ask on the Herd page and prints the answer.
 // Usage: node ask.mjs <session-id> '<AskSpec JSON>'. Run it with Bash run_in_background; stopping it closes the ask.
 // Prints exactly one JSON line and always exits 0: the service body, or {"error":"..."}.
+// An answer that an automation rule gave also holds `rule: { id, scope }`.
 import { request } from 'node:http';
 import { readServiceInfo } from './lib.mjs';
 

@@ -3,7 +3,7 @@ import type { PartState, SetupState } from '@herd/claude-cli';
 import { isHerdState, isRecord, num, parseChromeInfo, parseDays, parseOpenChoice, parseOpenPageResult, parseProfileSetting, str, type ChromeInfo, type DayKey, type DayStats, type HerdState, type OpenPageResult } from '@herd/model';
 
 /** Raised on any breaking change to the messages or HTTP routes below. */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** `view` can answer permission prompts; `mod` and `status` only watch (spec 5.2: the hook waits only for a view). */
 export type ClientRole = 'view' | 'mod' | 'status';
@@ -157,6 +157,21 @@ export function signAnswer(answerKey: string, nonce: string, behavior: Behavior)
 /** Signs an auto-continue for `auto.mjs`: HMAC over `<nonce>:continue:<reason>`, hex. */
 export function signContinue(answerKey: string, nonce: string, reason: string): string {
   return createHmac('sha256', answerKey).update(`${nonce}:continue:${reason}`).digest('hex');
+}
+
+/** Signs the answer to a question dialog for `permission.mjs`: HMAC over `<nonce>:answer:<answers as JSON>`, hex. */
+export function signDialogAnswer(answerKey: string, nonce: string, answers: Readonly<Record<string, string>>): string {
+  return createHmac('sha256', answerKey).update(`${nonce}:answer:${JSON.stringify(answers)}`).digest('hex');
+}
+
+/** Signs a plan approval for `permission.mjs`: HMAC over `<nonce>:approve-plan`, hex. */
+export function signPlanApproval(answerKey: string, nonce: string): string {
+  return createHmac('sha256', answerKey).update(`${nonce}:approve-plan`).digest('hex');
+}
+
+/** Signs the note that a hook gives to Claude: HMAC over `<nonce>:note:<note>`, hex. */
+export function signNote(answerKey: string, nonce: string, note: string): string {
+  return createHmac('sha256', answerKey).update(`${nonce}:note:${note}`).digest('hex');
 }
 
 /** Proof that a service knows the answer key: HMAC over `challenge:<challenge>`. */

@@ -7,7 +7,7 @@ import { gitRunner } from '@herd/git';
 import pageTemplate from 'monitor-template';
 import pageFonts from 'page-fonts';
 import sessionPageScript from 'session-page-bundle';
-import { claudeAutoJudge } from './auto-judge.js';
+import { claudeDecideAuto } from './auto-decide.js';
 import { createRuleAdmin } from './auto-rules-admin.js';
 import { createRuleReader } from './auto-rules-store.js';
 import { createTrustStore } from './auto-trust-store.js';
@@ -18,6 +18,9 @@ import { prepareHome } from './legacy-home.js';
 import { startServer } from './server.js';
 import { claudeSummarizer } from './summarizer.js';
 import { claudeTurnJudge } from './turn-judge.js';
+
+/** Haiku gave a wrong answer in the question set of the agent. Sonnet gave none. */
+const AUTO_MODEL = 'sonnet';
 
 function isAlive(pid: number): boolean {
   try {
@@ -44,7 +47,7 @@ async function main(): Promise<void> {
   mkdirSync(helperCwd, { recursive: true });
   const helperReal = realpathSync(helperCwd);
   const fake = process.argv.includes('--fake');
-  // HERD_AUTO=off turns off the auto judge; HERD_SUMMARY=off turns off every Haiku call, so it too. Then `/auto` answers `{}` at once.
+  // HERD_AUTO=off turns off the automatic answers; HERD_SUMMARY=off turns off every model call, so them too. Then every question waits for the owner.
   // The rule files can still be listed and changed: the admin and its trust record do not depend on the engine.
   const engineOn = autoEnabled(process.env);
   const userFile = path.join(homedir(), '.claude', 'herd', 'auto.json');
@@ -52,7 +55,7 @@ async function main(): Promise<void> {
   const ruleAdmin = createRuleAdmin({ userFile, home, engineOn, gitRun: gitRunner, trust, log });
   const auto = engineOn
     ? {
-        judgeAuto: claudeAutoJudge(claude, helperReal),
+        decideAuto: claudeDecideAuto(claude, helperReal, AUTO_MODEL),
         readRules: createRuleReader({ userFile, gitRun: gitRunner, trust, log }),
         trustRules: (file: string, hash: string): boolean => trust.trust(file, hash),
       }

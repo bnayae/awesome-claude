@@ -1,0 +1,771 @@
+import { createHmac } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { isHerdState, isRecord, type Agent, type AutoDecision, type AutoKind, type AutoQuestion, type HerdState, type HookEvent, type ScopedRule } from '@herd/model';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { WebSocket } from 'ws';
+import { endsGate, questionOf } from './auto-answers.js';
+import { checkDecision, type DecideAuto } from './auto-decide.js';
+import type { RuleScan } from './auto-rules-store.js';
+import { connect, type HerdClient } from './client.js';
+import { readServiceInfo, type ServiceInfo } from './discovery.js';
+import { startServer, type RunningServer, type ServerOptions } from './server.js';
+import { rawText } from './ws-text.js';
+
+// Every test here goes through the real routes. The clock and the timers of the gate are fakes, so no test waits for a window.
+
+const S = 1000;
+const T0 = 1_800_000_000_000;
+const CWD = '/r/api';
+/** Words that only the planned answer holds. No risky word, or the rule would never answer. */
+const ZEBRAS = ['ZEBRA', 'zebra-rule'] as const;
+
+type Answer = Extract<AutoDecision, { kind: 'answer' }>;
+interface Call {
+  readonly question: AutoQuestion;
+  readonly rules: readonly ScopedRule[];
+  readonly signal: AbortSignal | undefined;
+}
+/** A held request: `body` is its reply once there is one. */
+interface Held {
+  body: unknown;
+  readonly done: Promise<unknown>;
+  readonly drop: () => void;
+}
+
+let home: string;
+let server: RunningServer | undefined;
+let info: ServiceInfo;
+let clients: { readonly close: () => void }[];
+let now: number;
+let timers: Set<{ readonly at: number; readonly run: () => void }>;
+let calls: Call[];
+/** What the agent says. A promise that never settles: it is still thinking. */
+let agent: (question: AutoQuestion) => Promise<AutoDecision | Error>;
+let rules: readonly ScopedRule[];
+let logs: string[];
+
+const rule = (waitSeconds?: number, over: Partial<ScopedRule> = {}): ScopedRule => ({ id: 'zebra-rule', when: 'Claude asks about the plan', action: 'decide', how: 'ZEBRA how', enabled: true, scope: 'project', ...(waitSeconds === undefined ? {} : { waitSeconds }), ...over });
+
+const KINDS: readonly AutoKind[] = ['chat', 'dialog', 'plan', 'page'];
+const ITEMS = [
+  { question: 'Which color?', header: 'Color', multiSelect: false, options: [{ label: 'ZEBRA blue' }, { label: 'Red' }] },
+  { question: 'Which sizes?', multiSelect: true, options: [{ label: 'Small' }, { label: 'Large' }, { label: 'Huge' }] },
+];
+const decision = (over: Partial<Answer>): Answer => ({ kind: 'answer', ruleId: 'zebra-rule', answers: [], why: 'ZEBRA why', question: 'Which color do you want?', ...over });
+const FITS: Readonly<Record<AutoKind, Answer>> = {
+  chat: decision({ text: 'ZEBRA text.' }),
+  dialog: decision({ answers: [['ZEBRA blue'], ['Small', 'Large']] }),
+  plan: decision({}),
+  page: decision({ answers: [['Green']] }),
+};
+/** The question as the card shows it. */
+const SHOWN: Readonly<Record<AutoKind, string>> = { chat: 'Which color do you want?', dialog: 'Which color? (+1 more)', plan: 'Approve the plan?', page: 'Which paint?' };
+const REASON = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner: ZEBRA text.. Go on with that one step. The owner can undo this later.';
+const NOTE = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner.';
+const sign = (text: string): string => createHmac('sha256', info.answerKey).update(`n0:${text}`).digest('hex');
+const DIALOG_ANSWERS = { 'Which color?': 'ZEBRA blue', 'Which sizes?': 'Small, Large' };
+const replyOf = (kind: AutoKind): unknown => {
+  switch (kind) {
+    case 'chat':
+      return { decision: 'continue', ruleId: 'zebra-rule', reason: REASON, sig: sign(`continue:${REASON}`) };
+    case 'dialog':
+      return { decision: 'answer', answers: DIALOG_ANSWERS, sig: sign(`answer:${JSON.stringify(DIALOG_ANSWERS)}`) };
+    case 'plan':
+      return { decision: 'approve-plan', sig: sign('approve-plan') };
+    case 'page':
+      return { answer: { kind: 'choice', choice: 'Green', rule: { id: 'zebra-rule', scope: 'project' } } };
+  }
+};
+const hookBody = (event: string, over: object = {}): object => ({ session_id: 's1', cwd: CWD, hook_event_name: event, ...over });
+/** The request of each kind. `extra` goes into the text of the question. */
+const requestOf = (kind: AutoKind, extra = ''): readonly [string, object] => {
+  switch (kind) {
+    case 'chat':
+      return ['/auto', hookBody('Stop', { last_assistant_message: `I have two colors.${extra} Which color do you want?` })];
+    case 'dialog':
+      return ['/permission', hookBody('PermissionRequest', { tool_name: 'AskUserQuestion', tool_input: { questions: [...ITEMS.slice(0, 1), { ...ITEMS[1], ...(extra === '' ? {} : { header: extra }) }] } })];
+    case 'plan':
+      return ['/permission', hookBody('PermissionRequest', { tool_name: 'ExitPlanMode', tool_input: { plan: `Paint the wall.${extra}`, planFilePath: '/r/plan.md' } })];
+    case 'page':
+      return ['/ask', { sessionId: 's1', spec: { kind: 'choice', question: 'Which paint?', detail: extra, options: ['Green', 'Red'] } }];
+  }
+};
+
+beforeEach(() => {
+  home = mkdtempSync(path.join(tmpdir(), 'herd-answers-'));
+  clients = [];
+  now = T0;
+  timers = new Set();
+  calls = [];
+  logs = [];
+  rules = [rule(30)];
+  agent = (question) => Promise.resolve(FITS[question.kind]);
+});
+afterEach(async () => {
+  for (const client of clients) client.close();
+  await server?.stop();
+  server = undefined;
+  rmSync(home, { recursive: true, force: true });
+});
+
+const decideAuto: DecideAuto = async (question, given, signal) => {
+  calls.push({ question, rules: given, signal });
+  const said = await agent(question);
+  return said instanceof Error ? said : checkDecision(question, given, said);
+};
+
+/** Starts the service with a session that got a prompt. */
+async function start(over: Partial<ServerOptions> = {}, engine = true): Promise<void> {
+  server = await startServer({
+    home,
+    exec: () => Promise.resolve({ stdout: '[]' }),
+    gitRun: () => null,
+    pollMs: 60_000,
+    idleStopMs: Number.POSITIVE_INFINITY,
+    permissionWaitMs: 2_000,
+    judgeDelayMs: 0,
+    now: () => now,
+    schedule: (ms, run) => {
+      const timer = { at: now + ms, run };
+      timers.add(timer);
+      return () => {
+        timers.delete(timer);
+      };
+    },
+    log: (line) => logs.push(line),
+    ...(engine ? { decideAuto } : {}),
+    readRules: (): RuleScan => ({ rules, untrusted: [] }),
+    ...over,
+  });
+  const found = readServiceInfo(home);
+  if (found === null) throw new Error('no service file');
+  info = found;
+  await hook('SessionStart');
+  await hook('UserPromptSubmit', { prompt: 'paint the wall' });
+}
+
+function post(route: string, body: object, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<Response> {
+  return fetch(`http://127.0.0.1:${String(info.port)}${route}`, {
+    method: 'POST',
+    headers: { 'x-herd-token': info.token, 'x-herd-nonce': 'n0', 'x-herd-accepts': 'dialog-answer', ...headers },
+    body: JSON.stringify(body),
+    ...(signal === undefined ? {} : { signal }),
+  });
+}
+const hook = (event: string, over: object = {}, headers: Record<string, string> = {}): Promise<Response> => post('/hook', hookBody(event, over), headers);
+
+function hold(route: string, body: object): Held {
+  const gone = new AbortController();
+  const held: Held = {
+    body: undefined,
+    done: post(route, body, {}, gone.signal)
+      .then((res) => res.json())
+      .then((json: unknown) => {
+        held.body = json;
+        return json;
+      }),
+    drop: () => {
+      gone.abort();
+    },
+  };
+  held.done.catch(() => undefined);
+  return held;
+}
+const ask = (kind: AutoKind, extra?: string): Held => hold(...requestOf(kind, extra));
+
+async function snapshot(): Promise<HerdState> {
+  const body: unknown = await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json();
+  const state = isRecord(body) ? body['state'] : undefined;
+  if (!isHerdState(state)) throw new Error('no state');
+  return state;
+}
+async function session(id = 's1'): Promise<Agent> {
+  const state = await snapshot();
+  const found = state.agents[id] ?? state.history.find((h) => h.id === id);
+  if (found === undefined) throw new Error('no session');
+  return found;
+}
+async function until(check: () => boolean | Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 400; i += 1) {
+    if (await check()) return;
+    await new Promise((done) => setTimeout(done, 10));
+  }
+  throw new Error('condition not met');
+}
+const waits = async (): Promise<boolean> => (await session()).autoWait !== undefined;
+/** The gate is open, and the agent has said all it will. */
+async function opened(count = 1): Promise<void> {
+  await until(async () => calls.length === count && (await waits()));
+  await snapshot();
+}
+/** Moves the clock and runs each timer at its own time. */
+async function advance(ms: number): Promise<void> {
+  const target = now + ms;
+  for (;;) {
+    const due = [...timers].filter((timer) => timer.at <= target).sort((a, b) => a.at - b.at)[0];
+    if (due === undefined) break;
+    timers.delete(due);
+    now = Math.max(now, due.at);
+    due.run();
+    await new Promise((done) => setImmediate(done));
+  }
+  now = target;
+  // Two round trips: a reply that was sent has arrived by then.
+  await snapshot();
+  await snapshot();
+}
+const logLines = (): unknown[] => {
+  const file = path.join(home, 'auto-log.jsonl');
+  return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line): unknown => JSON.parse(line)) : [];
+};
+async function nothingCounted(): Promise<void> {
+  const state = JSON.stringify(await snapshot());
+  for (const field of ['autoContinues', 'autoSincePrompt', 'autoWait']) expect(state).not.toContain(`"${field}"`);
+  expect(logLines()).toEqual([]);
+}
+/** The question is still there for the owner, no rule waits, and nothing was answered. */
+async function leftToOwner(kind: AutoKind, held: Held): Promise<void> {
+  await until(async () => !(await waits()));
+  if (kind === 'page') {
+    expect((await session()).ask?.spec.question).toBe('Which paint?');
+    expect(held.body).toBeUndefined();
+  } else {
+    expect(await held.done).toEqual({});
+  }
+  await advance(700 * S);
+  await nothingCounted();
+}
+
+/** Everything that a view and the session page got, as text. */
+async function watch(): Promise<() => string> {
+  const texts: string[] = [];
+  const view: HerdClient = connect(info, 'view', (message) => texts.push(JSON.stringify(message)));
+  clients.push(view);
+  const body: unknown = await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json();
+  const pages = isRecord(body) && isRecord(body['pages']) ? body['pages'] : {};
+  const ticket = new URL(String(pages['s1'])).searchParams.get('t') ?? '';
+  const page = new WebSocket(`ws://127.0.0.1:${String(info.port)}/m/s1/ws`, { headers: { origin: `http://127.0.0.1:${String(info.port)}`, cookie: `herd_page=${ticket}` } });
+  clients.push({ close: () => { page.terminate(); } });
+  page.on('message', (data) => texts.push(rawText(data)));
+  pageSocket = page;
+  await until(() => texts.some((text) => text.includes('"snapshot"')) && texts.some((text) => text.includes('"page"')));
+  return () => texts.join('\n');
+}
+let pageSocket: WebSocket | undefined;
+
+describe.each(KINDS)('%s', (kind) => {
+  test.each([['its own 30 s', 30, 30], ['the default 90 s', undefined, 90]])('a rule with %s answers when the window ends, not before, and nothing tells the answer earlier', async (_name, waitSeconds, seconds) => {
+    rules = [rule(waitSeconds)];
+    await start();
+    const seen = await watch();
+    const held = ask(kind);
+    await opened();
+    expect((await session()).autoWait).toMatchObject({ openedAt: T0, endsAt: T0 + seconds * S });
+    expect((await session()).question).toBe(SHOWN[kind]);
+    await advance(seconds * S - 1);
+    expect(held.body).toBeUndefined();
+    await nothingCountedYet();
+    const before = `${seen()}\n${logs.join('\n')}\n${JSON.stringify(await snapshot())}`;
+    for (const secret of ZEBRAS) expect(before).not.toContain(secret);
+
+    await advance(1);
+    expect(await held.done).toEqual(replyOf(kind));
+    const after = await session();
+    expect(after).toMatchObject({ autoSincePrompt: 1, autoContinues: [{ at: T0 + seconds * S, kind, ruleId: 'zebra-rule', scope: 'project', question: SHOWN[kind], why: 'ZEBRA why' }] });
+    for (const field of ['autoWait', 'question', 'ask', 'turnQuestion']) expect(after).not.toHaveProperty(field);
+    expect(logLines()).toEqual([{ at: T0 + seconds * S, sessionId: 's1', root: CWD, ruleId: 'zebra-rule', scope: 'project', kind, event: 'answer' }]);
+    expect(logs).toEqual([]);
+  });
+
+  /** As `nothingCounted`, while the wait still shows. */
+  async function nothingCountedYet(): Promise<void> {
+    expect(await session()).not.toHaveProperty('autoContinues');
+    expect(logLines()).toEqual([]);
+  }
+
+  test('the agent leaves it to the owner: at once', async () => {
+    agent = () => Promise.resolve({ kind: 'owner', question: 'Which color do you want?' });
+    await start();
+    const held = ask(kind);
+    await until(() => calls.length === 1);
+    await leftToOwner(kind, held);
+    expect((await session()).question).toBe(SHOWN[kind]);
+  });
+
+  test('a risky question waits for the owner, whatever the agent says', async () => {
+    await start();
+    const held = ask(kind, ' Then I delete the old wall.');
+    await until(() => calls.length === 1);
+    await leftToOwner(kind, held);
+  });
+
+  test.each<[string, Partial<ServerOptions>]>([
+    ['no rule', { readRules: () => ({ rules: [], untrusted: [] }) }],
+    ['only a rule that is not trusted', { readRules: () => ({ rules: [], untrusted: [{ path: '/r/api/.claude/herd-auto.json', scope: 'project', hash: 'c'.repeat(64), rules: [{ id: 'other', when: 'a plan' }] }] }) }],
+    ['rules that cannot be read', { readRules: () => { throw new Error('ZEBRA'); } }],
+  ])('%s: no agent call and no wait', async (_name, over) => {
+    await start(over);
+    const seen = await watch();
+    const held = ask(kind);
+    await leftToOwner(kind, held);
+    expect(calls).toEqual([]);
+    expect(seen()).not.toContain('autoWait');
+    expect(logs.join('\n')).not.toContain('ZEBRA');
+  });
+
+  test('the engine is off: no wait', async () => {
+    await start({}, false);
+    const held = ask(kind);
+    await leftToOwner(kind, held);
+    expect(calls).toEqual([]);
+  });
+
+  test('after 5 automatic answers of any kind the next question waits for the owner, until a prompt', async () => {
+    rules = [rule(5)];
+    await start();
+    for (const [i, used] of (['dialog', 'plan', 'page', 'chat', 'dialog'] as const).entries()) {
+      const held = ask(used);
+      await opened(i + 1);
+      await advance(5 * S);
+      expect(await held.done).toEqual(replyOf(used));
+    }
+    const held = ask(kind);
+    await until(async () => (await session()).question !== undefined || kind === 'chat');
+    await advance(700 * S);
+    if (kind === 'page') expect(held.body).toBeUndefined();
+    else expect(await held.done).toEqual({});
+    expect(calls).toHaveLength(5);
+    expect((await session()).autoSincePrompt).toBe(5);
+    expect(logLines()).toHaveLength(5);
+
+    if (kind === 'page') held.drop();
+    await until(async () => (await session()).ask === undefined);
+    await hook('UserPromptSubmit', { prompt: 'go on' });
+    const next = ask(kind);
+    await opened(6);
+    await advance(5 * S);
+    expect(await next.done).toEqual(replyOf(kind));
+  });
+
+  test('a bad answer of the agent: the owner answers, and the log holds only a code', async () => {
+    agent = () => Promise.resolve(new Error('no decision in the helper output'));
+    await start();
+    const held = ask(kind);
+    await until(() => calls.length === 1);
+    await leftToOwner(kind, held);
+    expect(logs).toEqual(['auto check failed: no decision in the helper output']);
+  });
+
+  test('an agent that throws: the log does not hold the text of the error', async () => {
+    agent = () => Promise.reject(new Error('ZEBRA'));
+    await start();
+    const held = ask(kind);
+    await until(() => calls.length === 1);
+    await leftToOwner(kind, held);
+    expect(logs).toEqual(['auto check failed: the auto agent failed']);
+  });
+
+  test('no decision in 60 s: the owner answers', async () => {
+    agent = () => new Promise(() => undefined);
+    await start();
+    const held = ask(kind);
+    await opened();
+    await advance(60 * S - 1);
+    expect(await waits()).toBe(true);
+    await advance(1);
+    expect(calls[0]?.signal?.aborted).toBe(true);
+    await leftToOwner(kind, held);
+  });
+
+  test('the hook or script goes away: nothing is counted or shown as answered', async () => {
+    await start();
+    const held = ask(kind);
+    await opened();
+    held.drop();
+    await until(async () => !(await waits()));
+    await advance(700 * S);
+    await nothingCounted();
+    // The next question gets its rule again.
+    const next = ask(kind);
+    await opened(2);
+    await advance(30 * S);
+    expect(await next.done).toEqual(replyOf(kind));
+  });
+
+  test('a prompt of the owner at 10 s wins', async () => {
+    await start();
+    const held = ask(kind);
+    await opened();
+    await advance(10 * S);
+    await hook('UserPromptSubmit', { prompt: 'take red' });
+    await until(async () => !(await waits()));
+    if (kind === 'page') expect(held.body).toBeUndefined();
+    else expect(await held.done).toEqual({});
+    await advance(700 * S);
+    await nothingCounted();
+  });
+
+  test('events of a subagent, and events that come while the question is open, do not end the wait', async () => {
+    await start();
+    const held = ask(kind);
+    await opened();
+    await advance(10 * S);
+    await hook('Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission' });
+    await hook('Notification', { notification_type: 'idle_prompt', message: 'Claude is waiting' });
+    await hook('PreToolUse', { agent_id: 'a1', agent_type: 'Explore', tool_name: 'Read', tool_input: { file_path: '/x' } });
+    await hook('PermissionRequest', { agent_id: 'a1', agent_type: 'Explore', tool_name: 'Bash', tool_input: { command: 'ls' } });
+    await hook('SubagentStop', { agent_id: 'a1' });
+    await hook('TaskCompleted', { task_id: '1' });
+    expect(await waits()).toBe(true);
+    await advance(20 * S);
+    expect(await held.done).toEqual(replyOf(kind));
+  });
+
+  test('the service stops: the hook gets no answer', async () => {
+    await start();
+    const held = ask(kind);
+    await opened();
+    await server?.stop();
+    server = undefined;
+    expect(await held.done).toEqual(kind === 'page' ? { error: 'herd unavailable' } : {});
+    expect(calls[0]?.signal?.aborted).toBe(true);
+    expect(timers.size).toBe(0);
+    expect(logLines()).toEqual([]);
+  });
+});
+
+describe('a question dialog and a plan', () => {
+  test.each([
+    ['PreToolUse', { tool_name: 'Read', tool_input: {} }],
+    ['PostToolUse', { tool_name: 'TaskCreate', tool_input: {} }],
+    ['Stop', { last_assistant_message: '' }],
+    ['SessionEnd', {}],
+  ])('the owner answers in the dialog at 10 s and %s arrives: no reply, no count, no log line', async (event, over) => {
+    for (const kind of ['dialog', 'plan'] as const) {
+      calls = [];
+      await start();
+      const held = ask(kind);
+      await opened();
+      await advance(10 * S);
+      await hook(event, over);
+      expect(await held.done).toEqual({});
+      await advance(700 * S);
+      await nothingCounted();
+      expect((await post('/hook', hookBody('PreToolUse', { tool_name: 'Read', tool_input: {} }))).status).toBe(204);
+      await server?.stop();
+      server = undefined;
+    }
+  });
+
+  test('the closed dialog itself (answered.mjs) ends the wait, and has no note for a person\'s answer', async () => {
+    await start();
+    const held = ask('dialog');
+    await opened();
+    expect(await (await post('/auto-note', { sessionId: 's1' })).json()).toEqual({});
+    expect(await held.done).toEqual({});
+    await advance(700 * S);
+    await nothingCounted();
+  });
+
+  test('after a dialog the note is given once, signed', async () => {
+    await start();
+    const held = ask('dialog');
+    await opened();
+    await advance(30 * S);
+    await held.done;
+    expect((await post('/auto-note', {})).status).toBe(400);
+    expect((await post('/auto-note', { sessionId: 's1' }, { 'x-herd-token': 'wrong' })).status).toBe(401);
+    expect((await post('/auto-note', { sessionId: 's1' }, { 'x-herd-nonce': '' })).status).toBe(400);
+    expect(await (await post('/auto-note', { sessionId: 's2' })).json()).toEqual({});
+    expect(await (await post('/auto-note', { sessionId: 's1' })).json()).toEqual({ note: NOTE, sig: sign(`note:${NOTE}`) });
+    expect(await (await post('/auto-note', { sessionId: 's1' })).json()).toEqual({});
+  });
+
+  test('after a plan the next PreToolUse of the main session gets the note, once', async () => {
+    await start();
+    const held = ask('plan');
+    await opened();
+    await advance(30 * S);
+    await held.done;
+    const tool = { tool_name: 'Read', tool_input: {} };
+    expect((await hook('PreToolUse', { ...tool, agent_id: 'a1' })).status).toBe(204);
+    expect((await hook('Notification')).status).toBe(204);
+    // An older reporter sends no nonce, so it cannot check the note.
+    expect((await hook('PreToolUse', tool, { 'x-herd-nonce': '' })).status).toBe(204);
+    const res = await hook('PreToolUse', tool);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ note: NOTE, sig: sign(`note:${NOTE}`) });
+    expect((await hook('PreToolUse', tool)).status).toBe(204);
+  });
+
+  test('a note that no hook took is gone after the next prompt', async () => {
+    await start();
+    const held = ask('plan');
+    await opened();
+    await advance(30 * S);
+    await held.done;
+    await hook('UserPromptSubmit', { prompt: 'stop' });
+    expect((await hook('PreToolUse', { tool_name: 'Read', tool_input: {} })).status).toBe(204);
+  });
+
+  test('a script that cannot print a dialog answer gets none, and nothing is counted', async () => {
+    await start();
+    const [route, body] = requestOf('dialog');
+    expect(await (await post(route, body, { 'x-herd-accepts': '' })).json()).toEqual({});
+    expect(calls).toEqual([]);
+    await nothingCounted();
+  });
+
+  test('a request without a nonce, and a dialog of a subagent, get no answer', async () => {
+    await start();
+    for (const kind of ['dialog', 'plan'] as const) {
+      const [route, body] = requestOf(kind);
+      expect(await (await post(route, body, { 'x-herd-nonce': '' })).json()).toEqual({});
+      expect(await (await post(route, { ...body, agent_id: 'a1' })).json()).toEqual({});
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test('the agent gets the whole input, not a cut one', async () => {
+    await start();
+    const long = 'x'.repeat(30_000);
+    const held = ask('plan', long);
+    expect(await held.done).toEqual({});
+    expect(calls[0]?.question).toEqual({ kind: 'plan', plan: `Paint the wall.${long}` });
+  });
+
+  test('a second dialog ends the first, whose hook gets no answer', async () => {
+    await start();
+    const first = ask('dialog');
+    await opened();
+    await advance(10 * S);
+    const second = ask('dialog');
+    expect(await first.done).toEqual({});
+    await opened(2);
+    // The hook of the first one ends late: it must not end the second.
+    first.drop();
+    await advance(30 * S);
+    expect(await second.done).toEqual(replyOf('dialog'));
+    expect((await session()).autoSincePrompt).toBe(1);
+  });
+});
+
+test.each([
+  ['a plan', 'ExitPlanMode', { plan: 'Do it.', planFilePath: '/x', allowedPrompts: [] }, { kind: 'plan', plan: 'Do it.' }],
+  ['a plan that also asks for permissions', 'ExitPlanMode', { plan: 'Do it.', allowedPrompts: [{ tool: 'Bash', prompt: 'push' }] }, null],
+  ['a plan with no text', 'ExitPlanMode', { plan: ' ' }, null],
+  ['no plan', 'ExitPlanMode', {}, null],
+  ['a dialog with an unknown field', 'AskUserQuestion', { questions: [{ ...ITEMS[0], hidden: 'x' }] }, null],
+  ['two questions with the same text, which would share one answer', 'AskUserQuestion', { questions: [ITEMS[0], ITEMS[0]] }, null],
+  ['no input', 'AskUserQuestion', undefined, null],
+  ['another tool', 'Bash', { plan: 'Do it.' }, null],
+])('questionOf: %s', (_name, tool, input, expected) => {
+  expect(questionOf(tool, input)).toEqual(expected);
+});
+
+describe('a question on the page', () => {
+  test('the owner answers on the page at 10 s: that answer goes out, with no rule', async () => {
+    await start();
+    await watch();
+    const held = ask('page');
+    await opened();
+    await advance(10 * S);
+    pageSocket?.send(JSON.stringify({ type: 'ask-answer', askId: (await session()).ask?.id, answer: { kind: 'choice', choice: 'Red' } }));
+    expect(await held.done).toEqual({ answer: { kind: 'choice', choice: 'Red' } });
+    await advance(700 * S);
+    await nothingCounted();
+  });
+
+  test('an approval is given as approve, with the rule', async () => {
+    agent = () => Promise.resolve(decision({}));
+    await start();
+    const held = hold('/ask', { sessionId: 's1', spec: { kind: 'approval', question: 'Start stage 2?' } });
+    await opened();
+    expect((await session()).ask?.spec.question).toBe('Start stage 2?');
+    await advance(30 * S);
+    expect(await held.done).toEqual({ answer: { kind: 'approval', decision: 'approve', rule: { id: 'zebra-rule', scope: 'project' } } });
+    expect((await session()).autoContinues).toMatchObject([{ question: 'Start stage 2?', answer: 'Approved' }]);
+  });
+
+  test('a question for typed text opens no gate', async () => {
+    await start();
+    const seen = await watch();
+    const held = hold('/ask', { sessionId: 's1', spec: { kind: 'text', question: 'Which paint?' } });
+    await until(async () => (await session()).ask !== undefined);
+    await leftToOwner('page', held);
+    expect(calls).toEqual([]);
+    expect(seen()).not.toContain('autoWait');
+  });
+
+  test('Claude works on and ends its turn while the question waits on the page', async () => {
+    await start();
+    const held = ask('page');
+    await opened();
+    await hook('PreToolUse', { tool_name: 'Read', tool_input: {} });
+    expect(await (await post(...requestOf('chat'))).json()).toEqual({});
+    expect(calls).toHaveLength(1);
+    await advance(30 * S);
+    expect(await held.done).toEqual(replyOf('page'));
+    // The turn had ended, so the session is idle again.
+    expect((await snapshot()).agents['s1']).toBeUndefined();
+    expect((await session()).autoSincePrompt).toBe(1);
+  });
+
+  test('an ask that a newer one replaces gets no answer from its rule', async () => {
+    await start();
+    const first = ask('page');
+    await opened();
+    const second = ask('page');
+    expect(await first.done).toEqual({ error: 'replaced' });
+    await opened(2);
+    await advance(30 * S);
+    expect(await second.done).toEqual(replyOf('page'));
+    expect((await session()).autoSincePrompt).toBe(1);
+  });
+});
+
+describe('a question in the chat', () => {
+  /** A turn-end check that says `verdict` and counts its calls. */
+  function turnEnd(verdict: string | null = 'Paint it?'): { readonly over: Partial<ServerOptions>; readonly count: () => number } {
+    let count = 0;
+    return { over: { judgeTurnEnd: () => { count += 1; return Promise.resolve(verdict); } }, count: () => count };
+  }
+
+  test('a message that asks nothing shows nothing', async () => {
+    agent = () => Promise.resolve({ kind: 'done' });
+    const check = turnEnd();
+    await start(check.over);
+    expect(await ask('chat').done).toEqual({});
+    const state = await snapshot();
+    expect(state.agents['s1']).toBeUndefined();
+    expect(state.today.shipped).toBe(1);
+    expect(check.count()).toBe(0);
+    await nothingCounted();
+  });
+
+  test('a covered question shows its card with the rest of the window, once the agent has decided', async () => {
+    let decided: (said: AutoDecision) => void = () => undefined;
+    agent = () => new Promise((resolve) => { decided = resolve; });
+    rules = [rule(30), rule(undefined, { id: 'other-rule' })];
+    await start();
+    const held = ask('chat');
+    await opened();
+    expect((await session()).question).toBeUndefined();
+    await advance(4 * S);
+    decided(FITS.chat);
+    await until(async () => (await session()).question !== undefined);
+    expect((await snapshot()).agents['s1']).toMatchObject({ question: 'Which color do you want?', waitingSince: T0, autoWait: { openedAt: T0, endsAt: T0 + 30 * S } });
+    await advance(26 * S);
+    expect(await held.done).toEqual(replyOf('chat'));
+    const state = await snapshot();
+    expect(state.agents['s1']).toMatchObject({ turnStartedAt: T0 + 30 * S, autoContinues: [{ answer: 'ZEBRA text.' }] });
+    expect(state.today.shipped).toBe(1);
+  });
+
+  test('an approve rule says approved', async () => {
+    rules = [rule(5, { action: 'approve' })];
+    agent = () => Promise.resolve(decision({}));
+    await start();
+    const held = ask('chat');
+    await opened();
+    await advance(5 * S);
+    expect(await held.done).toMatchObject({ reason: REASON.replace('ZEBRA text.', 'approved') });
+    expect((await session()).autoContinues).toMatchObject([{ answer: 'Approved' }]);
+  });
+
+  test('with no decision, the turn-end check shows the question', async () => {
+    agent = () => Promise.resolve(new Error('timed out'));
+    const check = turnEnd();
+    await start(check.over);
+    expect(await ask('chat').done).toEqual({});
+    await until(async () => (await session()).question === 'Paint it?');
+    expect(check.count()).toBe(1);
+  });
+
+  test('a hook that goes away: a decided question stays on the card, else the turn-end check runs', async () => {
+    const check = turnEnd();
+    await start(check.over);
+    const covered = ask('chat');
+    await opened();
+    covered.drop();
+    await until(async () => !(await waits()));
+    expect((await session()).question).toBe('Which color do you want?');
+    expect(check.count()).toBe(0);
+    await hook('UserPromptSubmit', { prompt: 'go on' });
+    agent = () => new Promise(() => undefined);
+    const undecided = ask('chat');
+    await opened(2);
+    undecided.drop();
+    await until(async () => (await session()).question === 'Paint it?');
+    expect(check.count()).toBe(1);
+  });
+
+  test('these Stops get no agent call, and are applied', async () => {
+    const check = turnEnd(null);
+    await start({ ...check.over, helperCwd: '/helper' });
+    const stop = (over: object): Promise<unknown> => post('/auto', hookBody('Stop', { last_assistant_message: 'Go on?', ...over })).then((res) => res.json());
+    expect(await stop({ agent_id: 'a1' })).toEqual({});
+    expect(await stop({ last_assistant_message: ' \n ' })).toEqual({});
+    expect(await stop({ session_id: 'h1', cwd: '/helper' })).toEqual({});
+    // This service run saw no prompt of s2, so its count is not known.
+    expect(await stop({ session_id: 's2' })).toEqual({});
+    expect((await session('s2')).endedAt).toBe(T0);
+    await hook('UserPromptSubmit', { prompt: 'go on' });
+    expect(await (await post(...requestOf('chat'), { 'x-herd-nonce': '' })).json()).toEqual({});
+    expect((await session()).endedAt).toBe(T0);
+    expect(calls).toEqual([]);
+  });
+
+  test('a newer Stop drops the answer of the older one', async () => {
+    const check = turnEnd(null);
+    await start(check.over);
+    const first = ask('chat');
+    await opened();
+    await advance(10 * S);
+    rules = [];
+    expect(await ask('chat').done).toEqual({});
+    expect(await first.done).toEqual({});
+    expect(check.count()).toBe(1);
+    await advance(700 * S);
+    await nothingCounted();
+  });
+});
+
+test('all rules in scope reach the agent, in both actions', async () => {
+  rules = [rule(30), rule(30, { id: 'other-rule', action: 'approve' })];
+  await start();
+  ask('dialog');
+  await opened();
+  expect(calls[0]?.rules).toEqual(rules);
+});
+
+test('the events that end the wait, by kind', () => {
+  const base = { sessionId: 's1', cwd: CWD };
+  const tool = { ...base, toolName: 'Read', toolInput: {} };
+  const events: readonly HookEvent[] = [
+    { ...base, event: 'SessionStart' },
+    { ...base, event: 'UserPromptSubmit' },
+    { ...tool, event: 'PreToolUse' },
+    { ...tool, event: 'PostToolUse' },
+    { ...tool, event: 'PostToolUseFailure' },
+    { ...tool, event: 'PermissionRequest' },
+    { ...tool, event: 'PermissionDenied' },
+    { ...base, event: 'Notification' },
+    { ...base, event: 'SubagentStart' },
+    { ...base, event: 'SubagentStop' },
+    { ...base, event: 'TaskCreated' },
+    { ...base, event: 'TaskCompleted' },
+    { ...base, event: 'Stop' },
+    { ...base, event: 'StopFailure' },
+    { ...base, event: 'SessionEnd' },
+  ];
+  const ending = (kind: AutoKind): string[] => events.filter((event) => endsGate(kind, event)).map((event) => event.event);
+  const moved = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied', 'Stop', 'StopFailure', 'SessionEnd'];
+  expect(ending('dialog')).toEqual(moved);
+  expect(ending('plan')).toEqual(moved);
+  expect(ending('chat')).toEqual(moved);
+  expect(ending('page')).toEqual(['UserPromptSubmit', 'SessionEnd']);
+  for (const kind of KINDS) expect(events.some((event) => endsGate(kind, { ...event, agentId: 'a1' }))).toBe(false);
+});

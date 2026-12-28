@@ -5,7 +5,7 @@ export function summaryEnabled(env: Env): boolean {
   return env['HERD_SUMMARY'] !== 'off';
 }
 
-/** HERD_AUTO=off turns off the auto judge; HERD_SUMMARY=off turns off every Haiku call, so it too. */
+/** HERD_AUTO=off turns off the automatic answers; HERD_SUMMARY=off turns off every model call, so them too. */
 export function autoEnabled(env: Env): boolean {
   return env['HERD_AUTO'] !== 'off' && summaryEnabled(env);
 }

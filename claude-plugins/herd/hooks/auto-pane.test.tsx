@@ -66,7 +66,7 @@ interface Fake {
 
 /** The world under the mod: a service file, a service that proves who it is, and a surface that opens panes. */
 function fake(on: On, answer: Fake['answer']): Fake {
-  const world: Fake = { requests: [], opened: [], passedOn: [], answer, health: { protocol: 4, forged: false }, hasServiceFile: true, isUp: true, onShutdown: () => undefined, onRead: () => undefined }
+  const world: Fake = { requests: [], opened: [], passedOn: [], answer, health: { protocol: 5, forged: false }, hasServiceFile: true, isUp: true, onShutdown: () => undefined, onRead: () => undefined }
   mock.env(on, { HOME })
   on('fs.read', () => {
     world.onRead()
@@ -283,7 +283,7 @@ for (const surface of SURFACES) {
 
   test(`auto ${surface}: a service that cannot prove itself gets no rule request, and the reason is shown`, async ($, on) => {
     const world = fake(on, () => ok(view({ user: { rules: [rule('from-a-stranger')] } })))
-    world.health = { protocol: 4, forged: true }
+    world.health = { protocol: 5, forged: true }
     const ui = await openPane($, surface)
     expect(world.requests).toEqual([])
     expect(await ui.find({ type: 'Text', text: /the service could not prove who it is/ })).toBeTruthy()
@@ -557,7 +557,7 @@ test('auto: Restart starts none when the poll loop started one meanwhile', async
 test('auto: Restart sends no token to a stranger that took the port', async ($, on) => {
   const world = fake(on, () => failing(404))
   const ui = await openPane($, 'terminal')
-  world.health = { protocol: 4, forged: true }
+  world.health = { protocol: 5, forged: true }
   await ui.press({ key: 'restart' })
   expect(world.requests.some((r) => r.path === '/shutdown')).toBe(false)
   expect(await ui.find({ type: 'Text', text: /could not prove who it is/ })).toBeTruthy()
@@ -665,7 +665,7 @@ test('auto: with no service file, the pane says that no service runs, and sends 
 
 test('auto: a service with a newer protocol: the pane says to update the plugin, and offers no restart', async ($, on) => {
   const world = fake(on, () => ok(view()))
-  world.health = { protocol: 5, forged: false }
+  world.health = { protocol: 6, forged: false }
   const ui = await openPane($, 'terminal')
   expect(await ui.find({ type: 'Text', text: /newer than this plugin: update the plugin/ })).toBeTruthy()
   expect(world.requests).toEqual([])

@@ -1,0 +1,285 @@
+import { randomUUID } from 'node:crypto';
+import {
+  applyAutoAnswer,
+  applyAutoContinue,
+  applyAutoWait,
+  applyAutoWaitEnd,
+  applyTurnQuestion,
+  isRecord,
+  parseDialogItems,
+  str,
+  type AnswerDecision,
+  type Ask,
+  type AskAnswer,
+  type AutoContinue,
+  type AutoItem,
+  type AutoKind,
+  type AutoQuestion,
+  type AutoScope,
+  type HerdState,
+  type HookEvent,
+  type HookEventName,
+  type ScopedRule,
+} from '@herd/model';
+import { AUTO_DECIDE_TIMEOUT_MS, type DecideAuto } from './auto-decide.js';
+import { createGates, type GateDeps, type GateEnd } from './auto-gate.js';
+
+type StopEvent = Extract<HookEvent, { readonly event: 'Stop' }>;
+type PermissionEvent = Extract<HookEvent, { readonly event: 'PermissionRequest' }>;
+type AnswerEnd = Extract<GateEnd, { readonly kind: 'answer' }>;
+
+/** The rule that gave an answer, as `ask.mjs` prints it. A person's answer has none. */
+export interface AnswerRule {
+  readonly id: string;
+  readonly scope: AutoScope;
+}
+export type DialogReply = { readonly decision: 'answer'; readonly answers: Readonly<Record<string, string>> } | { readonly decision: 'approve-plan' };
+export interface ChatReply {
+  readonly ruleId: string;
+  readonly reason: string;
+}
+export interface PageReply {
+  readonly answer: AskAnswer;
+  readonly rule: AnswerRule;
+}
+
+export interface AutoAnswersDeps {
+  /** Absent: the engine is off, and every question waits for the owner. */
+  readonly decide: DecideAuto | undefined;
+  /** The trusted, enabled rules for a folder. */
+  readonly rulesFor: (cwd: string) => readonly ScopedRule[];
+  readonly belowCap: GateDeps['belowCap'];
+  readonly now: () => number;
+  readonly schedule: GateDeps['schedule'];
+  readonly state: () => HerdState;
+  readonly update: (next: HerdState) => void;
+  /** Writes the log line of an answer that goes out. Must not throw. */
+  readonly record: (sessionId: string, cwd: string, item: AutoContinue) => void;
+  readonly log: (line: string) => void;
+  /** Applies a `Stop` at a time. False when there is nothing to answer after it. */
+  readonly applyStop: (event: StopEvent, at?: number) => boolean;
+  /** True while the session still stands at the `Stop` of that time. */
+  readonly stillStopped: (sessionId: string, stoppedAt: number) => boolean;
+  /** The check that shows a chat question when no rule is there to answer it. */
+  readonly checkTurnEnd: (sessionId: string, stoppedAt: number, message: string) => void;
+}
+
+/** Each of these three gives null when the question stays with the owner. An answer it gives is counted already: send it. */
+export interface AutoAnswers {
+  /** A question dialog or a plan. `toolInput` is the hook's own, not parsed. */
+  dialog(event: PermissionEvent, toolInput: unknown, gone: AbortSignal): Promise<DialogReply | null>;
+  /** Applies the `Stop`, once, and answers the question at the end of its message. */
+  chat(event: StopEvent, gone: AbortSignal): Promise<ChatReply | null>;
+  page(sessionId: string, ask: Ask, gone: AbortSignal): Promise<PageReply | null>;
+  /** Call it for each event, before the event is applied: the owner may have answered. */
+  onEvent(event: HookEvent): void;
+  /** The question dialog of the session closed. */
+  dialogClosed(sessionId: string): void;
+  /** What Claude must hear about the last answered dialog or plan. Given once. */
+  takeNote(sessionId: string): string | undefined;
+  /** True while a rule may answer this `Stop`, so no other check needs to run for it. */
+  claims(sessionId: string, stoppedAt: number): boolean;
+  /** Leaves every open question to the owner. */
+  stop(): void;
+}
+
+/** The events that Claude Code sends only after the question of the main session is over. Others, such as `Notification`, come while it is open. */
+const MOVED_ON: ReadonlySet<HookEventName> = new Set(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied', 'Stop', 'StopFailure', 'SessionEnd']);
+/** Claude works on, and may even stop, while a question waits on the page. Closing the ask ends that gate too. */
+const PAGE_MOVED_ON: ReadonlySet<HookEventName> = new Set(['UserPromptSubmit', 'SessionEnd']);
+
+/** True when the event means that nobody waits for the answer to an open question of this kind. */
+export function endsGate(kind: AutoKind, event: HookEvent): boolean {
+  return event.agentId === undefined && (kind === 'page' ? PAGE_MOVED_ON : MOVED_ON).has(event.event);
+}
+
+const PLAN_FIELDS: ReadonlySet<string> = new Set(['plan', 'planFilePath']);
+
+/** The plan to approve. Null when the approval would cover something that is not in its text, such as permissions. */
+function planOf(toolInput: unknown): string | null {
+  if (!isRecord(toolInput)) return null;
+  const plan = str(toolInput, 'plan');
+  const known = Object.entries(toolInput).every(([key, value]) => PLAN_FIELDS.has(key) || (Array.isArray(value) && value.length === 0));
+  return plan === undefined || plan.trim() === '' || !known ? null : plan;
+}
+
+/** The question of a dialog tool's input. Null when it cannot be read whole. */
+export function questionOf(toolName: string, toolInput: unknown): Extract<AutoQuestion, { readonly kind: 'dialog' | 'plan' }> | null {
+  if (toolName === 'ExitPlanMode') {
+    const plan = planOf(toolInput);
+    return plan === null ? null : { kind: 'plan', plan };
+  }
+  const items = toolName === 'AskUserQuestion' ? parseDialogItems(toolInput) : null;
+  // The answers go out by question text: two equal texts would share one answer.
+  return items === null || new Set(items.map(({ question }) => question)).size < items.length ? null : { kind: 'dialog', items };
+}
+
+const labelsText = (labels: readonly string[] = []): string => labels.join(', ');
+
+function dialogAnswers(items: readonly AutoItem[], { answers }: AnswerDecision): Readonly<Record<string, string>> {
+  return Object.fromEntries(items.map((item, i) => [item.question, labelsText(answers[i])]));
+}
+
+/** The reason Claude gets with a continue. */
+function chatReason({ decision, rule }: AnswerEnd): string {
+  return `Answered by the owner's Herd rule "${rule.id}" (${rule.scope}), not typed by the owner: ${decision.text ?? 'approved'}. Go on with that one step. The owner can undo this later.`;
+}
+
+/** `permission.mjs` can only print the choice, so this goes to Claude with the next hook. */
+function dialogNote({ id, scope }: ScopedRule): string {
+  return `Answered by the owner's Herd rule "${id}" (${scope}), not typed by the owner.`;
+}
+
+/** Opens a gate for each question that a rule may answer, and turns its end into the reply of the hook or script. No HTTP. */
+export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
+  const { state, update, now, log } = deps;
+  const notes = new Map<string, string>();
+  /** The `Stop` that each session's gate decides. A newer `Stop` has another time, so an old claim never blocks it. */
+  const claimed = new Map<string, number>();
+  const release = (sessionId: string, at: number): void => {
+    if (claimed.get(sessionId) === at) claimed.delete(sessionId);
+  };
+  let stopped = false;
+
+  /** Logs why there was no decision: the gate only leaves the question to the owner. */
+  const decide: DecideAuto = async (question, rules, signal) => {
+    const startedAt = now();
+    let decision: Awaited<ReturnType<DecideAuto>>;
+    try {
+      decision = deps.decide === undefined ? new Error('the engine is off') : await deps.decide(question, rules, signal);
+    } catch {
+      decision = new Error('the auto agent failed');
+    }
+    const timedOut = now() - startedAt >= AUTO_DECIDE_TIMEOUT_MS;
+    if (decision instanceof Error && (signal?.aborted !== true || timedOut)) log(`auto check failed: ${timedOut ? 'no decision in time' : decision.message}`);
+    return decision;
+  };
+
+  const gates = createGates({
+    decide,
+    now,
+    schedule: deps.schedule,
+    belowCap: deps.belowCap,
+    paused: () => false,
+    changed: (sessionId, wait) => {
+      if (wait !== null) {
+        update(applyAutoWait(state(), sessionId, wait));
+        return;
+      }
+      const session = state().agents[sessionId] ?? state().history.find((h) => h.id === sessionId);
+      if (session?.autoWait !== undefined) update(applyAutoWaitEnd(state(), sessionId, session.autoWait.id));
+    },
+  });
+
+  /** The rules that may answer now. None when the engine is off or the session had all its automatic answers. */
+  const rulesIn = (sessionId: string, cwd: string): readonly ScopedRule[] => (deps.decide === undefined || !deps.belowCap(sessionId) ? [] : deps.rulesFor(cwd));
+
+  /** Counts and logs an answer that goes out now. False when nobody waits for it or the session moved on: then it must not go out. */
+  const count = (sessionId: string, cwd: string, item: AutoContinue, gone: AbortSignal, apply: (from: HerdState) => HerdState): boolean => {
+    if (gone.aborted || stopped) return false;
+    const next = apply(state());
+    if (next === state()) return false;
+    update(next);
+    deps.record(sessionId, cwd, item);
+    return true;
+  };
+  const itemOf = (kind: AutoKind, question: string, answer: string, { decision, rule }: AnswerEnd): AutoContinue => ({
+    id: randomUUID(),
+    at: now(),
+    kind,
+    ruleId: rule.id,
+    scope: rule.scope,
+    question,
+    answer,
+    why: decision.why,
+  });
+
+  const answerChat = async (event: StopEvent, message: string, rules: readonly ScopedRule[], at: number, gone: AbortSignal): Promise<ChatReply | null> => {
+    const { sessionId } = event;
+    if (!deps.applyStop(event, at)) return null;
+    const show = (question: string): void => {
+      update(applyTurnQuestion(state(), sessionId, question, at));
+    };
+    const end = await gates.open({ sessionId, kind: 'chat', question: { kind: 'chat', lastMessage: message }, rules, openedAt: at, gone, asked: show });
+    if (stopped || !deps.stillStopped(sessionId, at)) return null;
+    if (end.kind === 'answer') {
+      const item = itemOf('chat', end.decision.question, end.decision.text ?? 'Approved', end);
+      if (count(sessionId, event.cwd, item, gone, (from) => applyAutoContinue(from, sessionId, item, at))) return { ruleId: end.rule.id, reason: chatReason(end) };
+      show(end.decision.question);
+      return null;
+    }
+    if (end.question !== undefined) show(end.question);
+    else if (end.done !== true) {
+      release(sessionId, at);
+      deps.checkTurnEnd(sessionId, at, message);
+    }
+    return null;
+  };
+
+  return {
+    dialog: async (event, toolInput, gone) => {
+      const { sessionId, cwd } = event;
+      const question = event.agentId === undefined ? questionOf(event.toolName, toolInput) : null;
+      const rules = question === null ? [] : rulesIn(sessionId, cwd);
+      if (question === null || rules.length === 0) return null;
+      const end = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone });
+      if (end.kind !== 'answer') return null;
+      const reply: DialogReply = question.kind === 'plan' ? { decision: 'approve-plan' } : { decision: 'answer', answers: dialogAnswers(question.items, end.decision) };
+      const shown = question.kind === 'plan' ? 'Approved' : end.decision.answers.map(labelsText).join('; ');
+      const item = itemOf(question.kind, event.dialogQuestion ?? '', shown, end);
+      if (!count(sessionId, cwd, item, gone, (from) => applyAutoAnswer(from, sessionId, item))) return null;
+      notes.set(sessionId, dialogNote(end.rule));
+      return reply;
+    },
+    chat: async (event, gone) => {
+      const { sessionId } = event;
+      const message = event.lastAssistantMessage ?? '';
+      const rules = event.agentId === undefined && message.trim() !== '' ? rulesIn(sessionId, event.cwd) : [];
+      if (rules.length === 0) {
+        deps.applyStop(event);
+        return null;
+      }
+      const at = now();
+      claimed.set(sessionId, at);
+      try {
+        return await answerChat(event, message, rules, at, gone);
+      } finally {
+        release(sessionId, at);
+      }
+    },
+    page: async (sessionId, { spec, openedAt }, gone) => {
+      const cwd = state().agents[sessionId]?.cwd;
+      // A question that asks for typed text needs the owner. No gate, so no wait shows.
+      const rules = cwd === undefined || spec.kind === 'text' ? [] : rulesIn(sessionId, cwd);
+      if (cwd === undefined || rules.length === 0) return null;
+      const end = await gates.open({ sessionId, kind: 'page', question: { kind: 'page', spec }, rules, openedAt, gone });
+      if (end.kind !== 'answer') return null;
+      const choice = end.decision.answers[0]?.[0];
+      if (spec.kind === 'choice' && choice === undefined) return null;
+      const answer: AskAnswer = choice === undefined ? { kind: 'approval', decision: 'approve' } : { kind: 'choice', choice };
+      const item = itemOf('page', spec.question, choice ?? 'Approved', end);
+      if (!count(sessionId, cwd, item, gone, (from) => applyAutoAnswer(from, sessionId, item))) return null;
+      return { answer, rule: { id: end.rule.id, scope: end.rule.scope } };
+    },
+    onEvent: (event) => {
+      const { sessionId } = event;
+      const kind = gates.openKind(sessionId);
+      if (kind !== undefined && endsGate(kind, event)) gates.ownerActed(sessionId);
+      // A note that no hook took is about an older turn.
+      if (event.agentId === undefined && (event.event === 'UserPromptSubmit' || event.event === 'SessionEnd')) notes.delete(sessionId);
+    },
+    dialogClosed: (sessionId) => {
+      if (gates.openKind(sessionId) === 'dialog') gates.ownerActed(sessionId);
+    },
+    takeNote: (sessionId) => {
+      const note = notes.get(sessionId);
+      notes.delete(sessionId);
+      return note;
+    },
+    claims: (sessionId, stoppedAt) => claimed.get(sessionId) === stoppedAt,
+    stop: () => {
+      stopped = true;
+      gates.stop();
+    },
+  };
+}

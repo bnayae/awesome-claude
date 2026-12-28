@@ -34,7 +34,7 @@ test('trust with the current hash saves a 0600 file a new store sees', () => {
   const hash = current();
   expect(createTrustStore(home, log).trust(target, hash)).toBe(true);
   const file = path.join(home, 'auto-trust.json');
-  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ version: 1, files: { [target]: hash } });
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ version: 2, files: { [target]: hash } });
   expect(statSync(file).mode & 0o777).toBe(0o600);
   const other = createTrustStore(home, log);
   expect(other.isTrusted(target, hash)).toBe(true);
@@ -157,4 +157,18 @@ test('an undo that cannot be saved throws', () => {
 test('trustAhead of no files saves nothing', () => {
   expect(createTrustStore(home, log).trustAhead([])).not.toBeNull();
   expect(() => statSync(path.join(home, 'auto-trust.json'))).toThrow();
+});
+
+test('a record of the older version trusts nothing, and a new yes is saved in the new version', () => {
+  const lines: string[] = [];
+  const other = path.join(home, 'other.json');
+  writeFileSync(path.join(home, 'auto-trust.json'), JSON.stringify({ version: 1, files: { [target]: current(), [other]: 'x' }, extra: { keep: true } }));
+  const store = createTrustStore(home, (line) => lines.push(line));
+  expect(store.isTrusted(target, current())).toBe(false);
+  expect(store.isTrusted(other, 'x')).toBe(false);
+  expect(store.trust(target, current())).toBe(true);
+  expect(store.isTrusted(target, current())).toBe(true);
+  // Only the old yes goes: other data in the record stays.
+  expect(recorded()).toEqual({ version: 2, files: { [target]: current() }, extra: { keep: true } });
+  expect(lines).toEqual([]);
 });

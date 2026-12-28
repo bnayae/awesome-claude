@@ -6,15 +6,14 @@ import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Exec } from '@herd/claude-cli';
-import { isRecord, parseAgent, parsePageServerMessage, sessionSummary, type Agent, type AutoChangeAnswer, type AutoRulesView, type HerdState, type HookEvent, type PageServerMessage, type ScopedRule } from '@herd/model';
+import { isRecord, parseAgent, parsePageServerMessage, sessionSummary, type Agent, type AutoChangeAnswer, type AutoRulesView, type HerdState, type HookEvent, type PageServerMessage } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import type { AutoVerdict, JudgeAuto } from './auto-judge.js';
 import { createRuleAdmin, type RuleAdmin } from './auto-rules-admin.js';
 import type { RuleScan } from './auto-rules-store.js';
 import { createTrustStore } from './auto-trust-store.js';
 import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
-import { parseClientMessage, parseServerMessage, PROTOCOL_VERSION, signContinue, type ClientRole, type ServerMessage } from './protocol.js';
+import { parseClientMessage, parseServerMessage, PROTOCOL_VERSION, type ClientRole, type ServerMessage } from './protocol.js';
 import { buildShell, shellPolicy } from './page-shell.js';
 import { startServer, type ChromeEnv, type RunningServer } from './server.js';
 import type { Summarize } from './summarizer.js';
@@ -130,7 +129,7 @@ describe('herd service', () => {
   test('health answers protocol, pid and version', async () => {
     const info = await start({ pluginVersion: '1.6.0' });
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, { headers: { 'x-herd-token': info.token } });
-    expect(await res.json()).toEqual({ protocol: 4, pid: process.pid, version: '1.6.0' });
+    expect(await res.json()).toEqual({ protocol: 5, pid: process.pid, version: '1.6.0' });
   });
 
   test('a hook event reaches a client snapshot', async () => {
@@ -434,7 +433,7 @@ describe('robustness (review fixes)', () => {
 describe('old clients (chrome profile)', () => {
   const state = { agents: {}, history: [], today: { day: '' }, sources: {}, pids: {}, turnEnded: {}, kinds: {} };
   test('old-style client without chrome field still parses', () => {
-    const snapshot = { type: 'snapshot', protocol: 4, state, setup: null, days: {} };
+    const snapshot = { type: 'snapshot', protocol: 5, state, setup: null, days: {} };
     expect(parseServerMessage(snapshot)).toEqual(snapshot);
     expect(parseServerMessage({ ...snapshot, chrome: { profiles: 5 } })).toEqual(snapshot);
     const chrome = { profiles: [{ dir: 'Default', name: 'Work' }], defaultProfile: 'Default' };
@@ -838,7 +837,7 @@ describe('GET /snapshot (M4)', () => {
     await post(info, '/hook', { session_id: 's1', cwd: '/r', hook_event_name: 'SessionStart' });
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } });
     const body: unknown = await res.json();
-    expect(isRecord(body) && body['protocol']).toBe(4);
+    expect(isRecord(body) && body['protocol']).toBe(5);
     expect(isRecord(body) && isRecord(body['state']) && isRecord(body['state']['agents']) && 's1' in body['state']['agents']).toBe(true);
     expect(isRecord(body) && 'days' in body && 'setup' in body && !('type' in body)).toBe(true);
     expect((await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`)).status).toBe(401);
@@ -871,7 +870,7 @@ describe('usage (M5)', () => {
     const res = await get(info);
     expect(res.status).toBe(200);
     const body: unknown = await res.json();
-    expect(isRecord(body) ? body['protocol'] : undefined).toBe(4);
+    expect(isRecord(body) ? body['protocol'] : undefined).toBe(5);
     const days = isRecord(body) && isRecord(body['days']) ? Object.values(body['days']) : [];
     expect(days).toEqual([{ 'skill:superpowers:writing-plans': 2, 'mcp:plugin_postman_postman': 1 }]);
   });
@@ -881,8 +880,8 @@ describe('usage (M5)', () => {
     expect((await get(info, 'wrong')).status).toBe(401);
   });
 
-  test('protocol is 4', () => {
-    expect(PROTOCOL_VERSION).toBe(4);
+  test('protocol is 5', () => {
+    expect(PROTOCOL_VERSION).toBe(5);
   });
 
   test('counts reach usage.json', async () => {
@@ -2271,318 +2270,5 @@ describe('turn-end question', () => {
     await restart();
     await later(150);
     expect(fake.messages).toEqual([]);
-  });
-});
-
-describe('auto-continue (/auto)', () => {
-  const rule: ScopedRule = { id: 'plan-gate', when: 'the plan is written and asks to go on', action: 'approve', enabled: true, scope: 'project' };
-  const REASON = 'Herd auto-approved this by the rule "plan-gate" (project): the plan is written and asks to go on. Continue with the next step. Do not ask again for this approval.';
-  const MESSAGE = 'The plan is written. Shall I go on?';
-  const withRules = (rules: readonly ScopedRule[] = [rule]) => (): RuleScan => ({ rules, untrusted: [] });
-  const later = (ms = 60): Promise<void> => new Promise((done) => setTimeout(done, ms));
-  /** A fake auto judge whose calls end when the test says so. */
-  function deferred(): { judge: JudgeAuto; messages: string[]; signals: (AbortSignal | undefined)[]; settle: (i: number, verdict: AutoVerdict | Error) => void } {
-    const messages: string[] = [];
-    const signals: (AbortSignal | undefined)[] = [];
-    const waiting: ((v: AutoVerdict | Error) => void)[] = [];
-    return {
-      messages,
-      signals,
-      judge: (message, _rules, signal) => new Promise((resolve) => {
-        messages.push(message);
-        signals.push(signal);
-        waiting.push(resolve);
-      }),
-      settle: (i, verdict) => { waiting[i]?.(verdict); },
-    };
-  }
-  /** A turn-end judge that counts its calls and gives `verdict`. */
-  function turnJudge(verdict: string | null = null): { judge: JudgeTurnEnd; calls: () => number } {
-    let calls = 0;
-    return { judge: () => { calls += 1; return Promise.resolve(verdict); }, calls: () => calls };
-  }
-  const stopBody = (extra: object = {}): object => ({ session_id: 's1', cwd: '/r/api', hook_event_name: 'Stop', last_assistant_message: MESSAGE, ...extra });
-  /** A session this service run saw a prompt of: only such a session is auto-judged. */
-  const begin = async (info: ServiceInfo): Promise<void> => {
-    await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
-    await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit', prompt: 'write the plan' });
-  };
-  const shippedOf = async (info: ServiceInfo): Promise<number> => (await snapshot(info)).today.shipped;
-  const auto = async (info: ServiceInfo, body: object = stopBody(), nonce = 'n0'): Promise<unknown> => (await post(info, '/auto', body, info.token, nonce)).json();
-  async function snapshot(info: ServiceInfo): Promise<HerdState> {
-    const body = (await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json()) as { state: HerdState };
-    return body.state;
-  }
-  const logLines = (): string[] => (existsSync(path.join(home, 'auto-log.jsonl')) ? readFileSync(path.join(home, 'auto-log.jsonl'), 'utf8').trim().split('\n') : []);
-
-  const decideRule: ScopedRule = { id: 'answer-gate', when: 'a question', how: 'say yes', action: 'decide', enabled: true, scope: 'user' };
-
-  test('the auto judge gets only the approve rules', async () => {
-    const given: (readonly ScopedRule[])[] = [];
-    const judge: JudgeAuto = (_message, rules) => { given.push(rules); return Promise.resolve({ kind: 'done' }); };
-    const info = await start({ judgeAuto: judge, readRules: withRules([decideRule, rule]), judgeDelayMs: 0 });
-    await begin(info);
-    expect(await auto(info)).toEqual({});
-    expect(given).toEqual([[rule]]);
-  });
-
-  test('with only decide rules the auto judge is not called, and the turn-end judge runs', async () => {
-    const fake = deferred();
-    const turn = turnJudge();
-    const info = await start({ judgeAuto: fake.judge, readRules: withRules([decideRule]), judgeTurnEnd: turn.judge, judgeDelayMs: 0 });
-    await begin(info);
-    expect(await auto(info)).toEqual({});
-    await later();
-    expect(fake.messages).toEqual([]);
-    expect(turn.calls()).toBe(1);
-  });
-
-  test('no rules, or only untrusted ones: {} at once, no auto judge, the turn-end judge once', async () => {
-    const scans: (() => RuleScan)[] = [withRules([]), () => ({ rules: [], untrusted: [{ path: '/r/api/.claude/herd-auto.json', scope: 'project', hash: 'c'.repeat(64), rules: [{ id: 'plan-gate', when: 'a plan' }] }] })];
-    for (const readRules of scans) {
-      const fake = deferred();
-      const turn = turnJudge();
-      const info = await start({ judgeAuto: fake.judge, readRules, judgeTurnEnd: turn.judge, judgeDelayMs: 0 });
-      await begin(info);
-      const shipped = await shippedOf(info);
-      const t = Date.now();
-      expect(await auto(info)).toEqual({});
-      expect(Date.now() - t).toBeLessThan(1_000);
-      expect(await shippedOf(info)).toBe(shipped + 1);
-      expect(fake.messages).toEqual([]);
-      expect(turn.calls()).toBe(1);
-      await server?.stop();
-      server = undefined;
-    }
-  });
-
-  test('a match continues the session with a signed reason and one log line', async () => {
-    const fake = deferred();
-    const turn = turnJudge();
-    const info = await start({ judgeAuto: fake.judge, readRules: withRules(), judgeTurnEnd: turn.judge, judgeDelayMs: 0 });
-    await begin(info);
-    const shipped = (await snapshot(info)).today.shipped;
-    const answer = auto(info);
-    for (let i = 0; i < 100 && fake.messages.length === 0; i += 1) await later(10);
-    expect(fake.messages).toEqual([MESSAGE]);
-    fake.settle(0, { kind: 'match', ruleId: 'plan-gate', question: 'Go on?' });
-    const sig = createHmac('sha256', info.answerKey).update(`n0:continue:${REASON}`).digest('hex');
-    expect(await answer).toEqual({ decision: 'continue', ruleId: 'plan-gate', reason: REASON, sig });
-    expect(signContinue(info.answerKey, 'n0', REASON)).toBe(sig);
-    const state = await snapshot(info);
-    expect(state.agents['s1']?.autoContinues).toMatchObject([{ ruleId: 'plan-gate', scope: 'project', question: 'Go on?', kind: 'chat', answer: 'Approved' }]);
-    expect(state.agents['s1']?.endedAt).toBeUndefined();
-    expect(state.today.shipped).toBe(shipped + 1);
-    expect(logLines()).toHaveLength(1);
-    expect(JSON.parse(logLines()[0] ?? '')).toMatchObject({ sessionId: 's1', root: '/r/api', ruleId: 'plan-gate', scope: 'project' });
-    expect(turn.calls()).toBe(0);
-  });
-
-  test('waiting shows the question; done leaves the session idle; neither calls the turn-end judge', async () => {
-    const fake = deferred();
-    const turn = turnJudge();
-    const info = await start({ judgeAuto: fake.judge, readRules: withRules(), judgeTurnEnd: turn.judge, judgeDelayMs: 0 });
-    await begin(info);
-    const waiting = auto(info);
-    for (let i = 0; i < 100 && fake.messages.length < 1; i += 1) await later(10);
-    fake.settle(0, { kind: 'waiting', question: '' });
-    expect(await waiting).toEqual({});
-    expect((await snapshot(info)).agents['s1']?.question).toBe('Claude is waiting for you');
-    await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit', prompt: 'yes' });
-    const shipped = (await snapshot(info)).today.shipped;
-    const done = auto(info);
-    for (let i = 0; i < 100 && fake.messages.length < 2; i += 1) await later(10);
-    fake.settle(1, { kind: 'done' });
-    expect(await done).toEqual({});
-    const state = await snapshot(info);
-    expect(state.agents['s1']).toBeUndefined();
-    expect(state.history[0]?.id).toBe('s1');
-    expect(state.today.shipped).toBe(shipped + 1);
-    expect(turn.calls()).toBe(0);
-    expect(logLines()).toEqual([]);
-  });
-
-  test('an Error answers {} and the turn-end judge runs once for that Stop', async () => {
-    const fake = deferred();
-    const turn = turnJudge('Approve the plan?');
-    const info = await start({ judgeAuto: fake.judge, readRules: withRules(), judgeTurnEnd: turn.judge, judgeDelayMs: 0 });
-    await begin(info);
-    const shipped = await shippedOf(info);
-    const answer = auto(info);
-    for (let i = 0; i < 100 && fake.messages.length === 0; i += 1) await later(10);
-    expect(turn.calls()).toBe(0);
-    fake.settle(0, new Error('timed out'));
-    expect(await answer).toEqual({});
-    expect(await shippedOf(info)).toBe(shipped + 1);
-    await later();
-    expect(turn.calls()).toBe(1);
-    expect((await snapshot(info)).agents['s1']?.question).toBe('Approve the plan?');
-  });
-
-  test('these Stops answer {} without an auto judge call', async () => {
-    const fake = deferred();
-    const info = await start({ judgeAuto: fake.judge, readRules: withRules(), judgeDelayMs: 0, helperCwd: '/helper' });
-    await begin(info);
-    expect(await auto(info, stopBody({ agent_id: 'a1', agent_type: 'Plan' }))).toEqual({});
-    expect(await auto(info, stopBody({ last_assistant_message: '  \n ' }))).toEqual({});
-    expect(await auto(info, { session_id: 'h1', cwd: '/helper', hook_event_name: 'Stop', last_assistant_message: MESSAGE })).toEqual({});
-    await begin(info);
-    const held = fetch(`http://127.0.0.1:${String(info.port)}/ask`, { method: 'POST', headers: { 'x-herd-token': info.token }, body: JSON.stringify({ sessionId: 's1', spec: { kind: 'text', question: 'Name?' } }) });
-    held.catch(() => undefined);
-    for (let i = 0; i < 100 && (await snapshot(info)).agents['s1']?.ask === undefined; i += 1) await later(20);
-    expect(await auto(info)).toEqual({});
-    expect(fake.messages).toEqual([]);
-    await server?.stop();
-    server = undefined;
-
-    // No auto judge: the Stop is still applied.
-    const plain = await start({ readRules: withRules(), judgeDelayMs: 0 });
-    await begin(plain);
-    expect(await auto(plain)).toEqual({});
-    expect((await snapshot(plain)).history[0]?.id).toBe('s1');
-  });
-
-  test('a Stop without a nonce is applied but not judged', async () => {
-    const fake = deferred();
-    const info = await start({ judgeAuto: fake.judge, readRules: withRules(), judgeDelayMs: 0 });
-    await begin(info);
-    const shipped = await shippedOf(info);
-    expect(await auto(info, stopBody(), '')).toEqual({});
-    expect(fake.messages).toEqual([]);
-    expect(await shippedOf(info)).toBe(shipped + 1);
-    expect((await snapshot(info)).history[0]?.id).toBe('s1');
-  });
-
-  test('after 5 auto-continues the next Stop is not judged; a prompt starts the count again', async () => {
-    let calls = 0;
-    const judge: JudgeAuto = () => { calls += 1; return Promise.resolve({ kind: 'match', ruleId: 'plan-gate', question: 'Go on?' }); };
-    const turn = turnJudge();
-    const info = await start({ judgeAuto: judge, readRules: withRules(), judgeTurnEnd: turn.judge, judgeDelayMs: 0 });
-    await begin(info);
-    for (let i = 0; i < 5; i += 1) expect(await auto(info)).toMatchObject({ decision: 'continue' });
-    expect((await snapshot(info)).agents['s1']?.autoSincePrompt).toBe(5);
-    const shipped = await shippedOf(info);
-    expect(await auto(info)).toEqual({});
-    expect(await shippedOf(info)).toBe(shipped + 1);
-    expect(calls).toBe(5);
-    expect(turn.calls()).toBe(1);
-    await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit', prompt: 'go' });
-    expect(await auto(info)).toMatchObject({ decision: 'continue' });
-    expect(calls).toBe(6);
-  });
-
-  test('a prompt while the judge runs drops a late match', async () => {
-    const fake = deferred();
-    const info = await start({ judgeAuto: fake.judge, readRules: withRules(), judgeDelayMs: 0 });
-    await begin(info);
-    const answer = auto(info);
-    for (let i = 0; i < 100 && fake.messages.length === 0; i += 1) await later(10);
-    await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit', prompt: 'stop there' });
-    fake.settle(0, { kind: 'match', ruleId: 'plan-gate', question: 'Go on?' });
-    expect(await answer).toEqual({});
-    expect(logLines()).toEqual([]);
-    expect((await snapshot(info)).agents['s1']?.autoContinues).toBeUndefined();
-  });
-
-  test('stopping the service answers {} and aborts the judge', async () => {
-    const fake = deferred();
-    const info = await start({ judgeAuto: fake.judge, readRules: withRules(), judgeDelayMs: 0 });
-    await begin(info);
-    const answer = auto(info);
-    for (let i = 0; i < 100 && fake.messages.length === 0; i += 1) await later(10);
-    expect(fake.signals[0]?.aborted).toBe(false);
-    await server?.stop();
-    server = undefined;
-    expect(await answer).toEqual({});
-    expect(fake.signals[0]?.aborted).toBe(true);
-  });
-
-  test('no log line holds the message text', async () => {
-    const lines: string[] = [];
-    const fake = deferred();
-    const info = await start({ judgeAuto: fake.judge, readRules: withRules(), judgeDelayMs: 0, log: (line) => { lines.push(line); } });
-    await begin(info);
-    const answer = auto(info);
-    for (let i = 0; i < 100 && fake.messages.length === 0; i += 1) await later(10);
-    fake.settle(0, new Error('boom'));
-    await answer;
-    expect(lines.filter((line) => line.includes('Shall I go on'))).toEqual([]);
-  });
-  test('a hook that went away gets no continue: a match shows as Needs you, an Error runs the turn-end judge', async () => {
-    for (const verdict of [{ kind: 'match', ruleId: 'plan-gate', question: 'Go on with the build?' }, new Error('timed out')] as const) {
-      const fake = deferred();
-      const turn = turnJudge('Approve the plan?');
-      const info = await start({ judgeAuto: fake.judge, readRules: withRules(), judgeTurnEnd: turn.judge, judgeDelayMs: 0 });
-      await begin(info);
-      const controller = new AbortController();
-      const answer = fetch(`http://127.0.0.1:${String(info.port)}/auto`, { method: 'POST', headers: { 'x-herd-token': info.token, 'x-herd-nonce': 'n0' }, body: JSON.stringify(stopBody()), signal: controller.signal });
-      answer.catch(() => undefined);
-      for (let i = 0; i < 100 && fake.messages.length === 0; i += 1) await later(10);
-      controller.abort();
-      await later();
-      fake.settle(0, verdict);
-      await later();
-      const state = await snapshot(info);
-      expect(state.agents['s1']?.autoContinues).toBeUndefined();
-      expect(logLines()).toEqual([]);
-      if (verdict instanceof Error) {
-        expect(turn.calls()).toBe(1);
-        expect(state.agents['s1']?.question).toBe('Approve the plan?');
-      } else {
-        expect(turn.calls()).toBe(0);
-        expect(state.agents['s1']?.question).toBe('Go on with the build?');
-      }
-      await server?.stop();
-      server = undefined;
-    }
-  });
-
-  test('a match the service cannot apply shows the question as Needs you', async () => {
-    const fake = deferred();
-    const info = await start({ judgeAuto: fake.judge, readRules: withRules(), judgeDelayMs: 0 });
-    await begin(info);
-    const answer = auto(info);
-    for (let i = 0; i < 100 && fake.messages.length === 0; i += 1) await later(10);
-    // A rule id the service did not pass: the continue cannot apply.
-    fake.settle(0, { kind: 'match', ruleId: 'other-rule', question: 'Go on?' });
-    expect(await answer).toEqual({});
-    const state = await snapshot(info);
-    expect(state.agents['s1']?.question).toBe('Go on?');
-    expect(state.agents['s1']?.autoContinues).toBeUndefined();
-    expect(logLines()).toEqual([]);
-  });
-
-  test('a pending claim does not block the turn-end judge for a newer Stop', async () => {
-    const fake = deferred();
-    const turn = turnJudge();
-    let rules: readonly ScopedRule[] = [rule];
-    const info = await start({ judgeAuto: fake.judge, readRules: () => ({ rules, untrusted: [] }), judgeTurnEnd: turn.judge, judgeDelayMs: 0 });
-    await begin(info);
-    const first = auto(info);
-    for (let i = 0; i < 100 && fake.messages.length === 0; i += 1) await later(10);
-    await later(5);
-    rules = [];
-    expect(await auto(info)).toEqual({});
-    expect(turn.calls()).toBe(1);
-    fake.settle(0, { kind: 'match', ruleId: 'plan-gate', question: 'Go on?' });
-    expect(await first).toEqual({});
-  });
-
-  test('a session with no prompt seen by this service run is not auto-judged', async () => {
-    const fake = deferred();
-    const turn = turnJudge();
-    const info = await start({ judgeAuto: fake.judge, readRules: withRules(), judgeTurnEnd: turn.judge, judgeDelayMs: 0 });
-    await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
-    const shipped = await shippedOf(info);
-    expect(await auto(info)).toEqual({});
-    expect(fake.messages).toEqual([]);
-    expect(turn.calls()).toBe(1);
-    expect(await shippedOf(info)).toBe(shipped + 1);
-    await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit', prompt: 'go' });
-    const answer = auto(info);
-    for (let i = 0; i < 100 && fake.messages.length === 0; i += 1) await later(10);
-    expect(fake.messages).toEqual([MESSAGE]);
-    fake.settle(0, { kind: 'done' });
-    expect(await answer).toEqual({});
   });
 });

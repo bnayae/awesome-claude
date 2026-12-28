@@ -5,8 +5,12 @@ import { errorCode } from './error-code.js';
 import { loadVersioned, saveVersioned, type VersionedFile } from './versioned-file.js';
 
 /** Raised with a new entry in MIGRATIONS whenever the file shape changes. */
-export const AUTO_TRUST_VERSION = 1;
-const MIGRATIONS: readonly ((data: JsonRecord) => JsonRecord)[] = [(data) => data];
+export const AUTO_TRUST_VERSION = 2;
+const MIGRATIONS: readonly ((data: JsonRecord) => JsonRecord)[] = [
+  (data) => data,
+  // The trust box before version 2 showed no `decide` rule, `how` or wait, so its yes does not count any more.
+  (data) => ({ ...data, files: {} }),
+];
 
 const SPEC: VersionedFile = { name: 'auto-trust.json', version: AUTO_TRUST_VERSION, migrations: MIGRATIONS };
 
@@ -34,7 +38,7 @@ export function hashFile(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-function loadFiles(home: string, log: (line: string) => void): { files: Record<string, string>; writable: boolean } {
+function loadFiles(home: string, log: (line: string) => void): { data: JsonRecord; files: Record<string, string>; writable: boolean } {
   const { data, writable } = loadVersioned(home, SPEC, log);
   const raw = data === null ? undefined : data['files'];
   const files: Record<string, string> = {};
@@ -43,18 +47,18 @@ function loadFiles(home: string, log: (line: string) => void): { files: Record<s
       if (typeof hash === 'string') files[file] = hash;
     }
   }
-  return { files, writable };
+  return { data: data ?? {}, files, writable };
 }
 
 export function createTrustStore(home: string, log: (line: string) => void): TrustStore {
   /** Puts all entries in the record, in one save. Returns what they replaced, or null when the save failed. */
   function save(entries: readonly TrustEntry[]): readonly TrustEntry[] | null {
-    const { files, writable } = loadFiles(home, log);
+    const { data, files, writable } = loadFiles(home, log);
     if (!writable) return null;
     // An undefined hash is not written, so its path is gone from the file.
     const changed = Object.fromEntries(entries.map(({ path, hash }) => [path, hash]));
     try {
-      saveVersioned(home, SPEC, { files: { ...files, ...changed } });
+      saveVersioned(home, SPEC, { ...data, files: { ...files, ...changed } });
     } catch (error) {
       log('auto-trust.json could not be saved');
       log(`the save of auto-trust.json failed with ${errorCode(error)}`);

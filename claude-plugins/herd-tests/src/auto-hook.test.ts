@@ -11,7 +11,7 @@ const SLOW = 30_000;
 const scripts = path.join(import.meta.dirname, '..', '..', 'herd', 'scripts');
 const ANSWER_KEY = 'b'.repeat(64);
 const TOKEN = 'a'.repeat(64);
-const REASON = 'Herd auto-approved this by the rule "plan-gate" (project): the plan is approved. Continue with the next step. Do not ask again for this approval.';
+const REASON = 'Answered by the owner\'s Herd rule "plan-gate" (project), not typed by the owner: approved. Go on with that one step. The owner can undo this later.';
 
 let home: string;
 let fake: Server | undefined;
@@ -58,7 +58,7 @@ async function fakeService(answer: Answer): Promise<Seen[]> {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('no port');
-  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: TOKEN, answerKey: ANSWER_KEY, pid: process.pid, protocol: 4 }));
+  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: TOKEN, answerKey: ANSWER_KEY, pid: process.pid, protocol: 5 }));
   return seen;
 }
 
@@ -125,7 +125,7 @@ test('auto: a service that hangs past the wait limit prints nothing and the hook
   });
   const r = await runAuto(stop, { HERD_AUTO_WAIT_MS: '1500' });
   expect(r).toMatchObject({ code: 0, stdout: '' });
-  // Loose bound: the machine may be loaded. Far below the 23 s default.
+  // Loose bound: the machine may be loaded. Far below the 620 s default.
   expect(r.ms).toBeLessThan(15_000);
   // A timeout may already have applied the Stop: no fallback to /hook.
   expect(seen.map((s) => s.route)).not.toContain('/hook');
@@ -174,9 +174,9 @@ test('auto: an older service (/auto is 404) gets the same body on /hook; prints 
   expect(seen[1]?.body).toBe(seen[0]?.body);
 }, SLOW);
 
-test('hooks.json: Stop runs auto.mjs alone, with a 25 s timeout', () => {
+test('hooks.json: Stop runs auto.mjs alone, with a 630 s timeout', () => {
   const hooks: unknown = JSON.parse(readFileSync(path.join(scripts, '..', 'hooks', 'hooks.json'), 'utf8'));
   expect(hooks).toMatchObject({
-    hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node "${CLAUDE_PLUGIN_ROOT}/scripts/auto.mjs"', timeout: 25 }] }] },
+    hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node "${CLAUDE_PLUGIN_ROOT}/scripts/auto.mjs"', timeout: 630 }] }] },
   });
 }, SLOW);

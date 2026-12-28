@@ -729,15 +729,17 @@ function withAutoContinue(agent: Agent, item: AutoContinue): Agent {
  * A rule let the session go on after the turn that ended at `stoppedAt` (auto-continue spec, section 6). The `Stop`
  * was applied and counted before. An ended session comes back to `agents` running, as a new turn from `item.at`.
  * A session whose end is deferred stays and is no longer ending: like a typed prompt, its turn goes on. Either way
- * the stamp goes, so a late turn-end verdict is dropped. Checks as `applyTurnQuestion`; any other case gives the
- * same state.
+ * the stamp goes, so a late turn-end verdict is dropped. The chat question may show already: it goes too. Checks as
+ * `applyTurnQuestion`; any other case gives the same state.
  */
 export function applyAutoContinue(state: HerdState, sessionId: string, item: AutoContinue, stoppedAt: number): HerdState {
   const running = state.agents[sessionId];
   if (running !== undefined) {
-    if (running.kind !== 'session' || running.stoppedAt !== stoppedAt || state.turnEnded[sessionId] !== true || running.ask !== undefined || running.turnQuestion !== undefined) return state;
-    const { stoppedAt: _stopped, ...rest } = clearQuestion(running, item.at);
-    return { ...put(state, withAutoContinue({ ...rest, lastStepAt: item.at }, item)), turnEnded: withoutKey(state.turnEnded, sessionId) };
+    // A session is still here after its turn end when work holds that end back, or when its chat question shows.
+    const ended = state.turnEnded[sessionId] === true || running.turnQuestion !== undefined;
+    if (running.kind !== 'session' || running.stoppedAt !== stoppedAt || !ended || running.ask !== undefined) return state;
+    const next = clearQuestion(newTurn(running, item.at), item.at);
+    return { ...put(state, withAutoContinue({ ...next, lastStepAt: item.at }, item)), turnEnded: withoutKey(state.turnEnded, sessionId) };
   }
   const entry = state.history.find((h) => h.id === sessionId);
   if (entry === undefined || entry.kind !== 'session' || entry.stoppedAt !== stoppedAt || entry.failReason !== undefined || entry.closedAt !== undefined) return state;
