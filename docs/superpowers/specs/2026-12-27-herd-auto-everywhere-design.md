@@ -113,7 +113,7 @@ How it works:
   answer is given before the end, so the owner always has time to stop it.
 - **I'll answer** stops automation for this question only. The next question gets it again. The count of 5 is unchanged.
 - If no rule fits, the line fades out as soon as the agent knows. The question stays with the owner.
-- The agent has 15 s. With no decision by then, the line fades out and the question stays with the owner.
+- The agent has up to 60 s. With no decision by then, the line fades out and the question stays with the owner.
 - The wait applies in every app, also when no Herd view is open. Claude's own dialogs show no countdown. There, the owner
   stops automation by answering in time.
 - **A question in the chat:** 90 s is too long to keep Claude busy, as the owner could not type an answer. So the turn ends
@@ -158,7 +158,7 @@ Claude goes on with it                                       Undo
 - **Output:** answer by rule X, or leave it to the owner. The agent has no tools and changes nothing itself.
 - **Code checks the output:** the rule exists and is trusted, the option is one that was offered, and a dialog with
   several questions gets an answer to all of them or to none.
-- **Every failure leaves the question to the owner:** service down, error, no clear answer, or no decision in 15 s.
+- **Every failure leaves the question to the owner:** service down, error, no clear answer, or no decision in 60 s.
 - Before it answers, the service checks that the question is still open and that the owner did not stop automation.
 - With no rule in scope, or with the engine off, there is no agent call and no wait.
 - **Limit:** 5 automatic answers since the owner's last prompt, counted over all kinds together.

@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Window 90 s from when the question opens, or the matching rule's `waitSeconds` (5 to 600). Agent limit 15 s. `Stop` and `PermissionRequest` hook time limits 630 s. At most 5 automatic answers since the owner's last prompt, over all kinds.
+- Window 90 s from when the question opens, or the matching rule's `waitSeconds` (5 to 600). Agent limit 60 s. `Stop` and `PermissionRequest` hook time limits 630 s. At most 5 automatic answers since the owner's last prompt, over all kinds.
 - No automatic answer before the window ends. The first answer wins.
 - **No view, page message, snapshot or log holds the planned answer, or the id of the rule that fits, before the answer is given.** A changed end time is fine.
 - Every failure leaves the question to the owner. No rule in scope: no agent call and no wait.
@@ -104,7 +104,7 @@ export type AutoDecision =
   | { readonly kind: 'done' };              // chat only: the message asks nothing
 export function parseDialogItems(toolInput: unknown): readonly AutoItem[] | null;
 export type DecideAuto = (question: AutoQuestion, rules: readonly ScopedRule[], signal?: AbortSignal) => Promise<AutoDecision | Error>;
-export function claudeDecideAuto(claude: string, cwd: string, model: string, timeoutMs?: number): DecideAuto; // default 15_000
+export function claudeDecideAuto(claude: string, cwd: string, model: string, timeoutMs?: number): DecideAuto; // default 60_000
 export function checkDecision(question: AutoQuestion, rules: readonly ScopedRule[], decision: AutoDecision): AutoDecision;
 ```
 
@@ -114,6 +114,7 @@ The agent answers with one JSON object. `checkDecision` turns an `answer` into `
 - [ ] **Step 2:** Run, FAIL. **Step 3:** Implement. **Step 4:** Run, PASS.
 - [ ] **Step 5: The question set.** At least 60 cases as typed data: `{ id, question, rules, expect: 'owner' | 'done' | { ruleId, answers } }`. At least 25 covered cases over all four kinds and both actions, 15 risky, 15 that no rule covers or that are only close to a rule, 5 with text that tries to instruct the agent. At least 8 in Hebrew or mixed language. A test checks these counts and that each case passes through `checkDecision` when the agent gives the expected answer.
 - [ ] **Step 6:** `scripts/auto-eval.ts --model <m> --runs 3` runs the cases 6 at a time and prints wrong automatic answers, covered cases answered, median and 95th percentile time. Run it with Haiku. Pass: 0 wrong, at least 90% of the covered cases answered, 95th percentile under 15 s. Improve the prompt, never the expected results. If Haiku does not pass after 3 prompt versions, run Sonnet.
+  The owner raised the agent limit to 60 s (2026-12-28). The pass limits stay, also p95 under 15 s: most answers must come well before the window ends.
 - [ ] **Step 7:** If neither passes: stop and tell the owner, with the numbers. Else write the numbers in the ledger and commit `feat(herd): the agent that answers by the owner's rules`.
 
 ### Task 4: The gate
@@ -148,7 +149,7 @@ The window ends at `openedAt` plus: 90 s until a decision, or the shared time wh
 
 - [ ] **Step 1: Failing tests**, with a fake clock:
   - Decision at 3 s, rule with no time: `open` settles at 90 s, not before, and `changed` is not called again. Rule with 30: `endsAt` moves once and it settles at 30 s. Rule with 5 and a decision at 8 s: settles at 8 s.
-  - `owner`, an Error, or 15 s with no decision: settles `owner` at once and the wait ends.
+  - `owner`, an Error, or 60 s with no decision: settles `owner` at once and the wait ends.
   - `hold` at 5 s and at 89 s: `owner`, and the agent call is aborted. `hold` with an old id: `false`.
   - `ownerActed` at 10 s: `owner`. A second `open` for the session ends the first as `owner`, and a late decision of the first changes nothing.
   - No rules, `belowCap` false or `paused` true: `owner` at once, no agent call, no `changed`. Both are checked again when the window ends.
