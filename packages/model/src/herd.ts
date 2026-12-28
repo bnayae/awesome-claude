@@ -760,6 +760,16 @@ export function applyAutoAnswer(state: HerdState, sessionId: string, item: AutoC
 }
 
 /**
+ * Counts an automatic answer of a session, running or in history, whose place in the turn is not known any more. `item`:
+ * absent when Claude may never have got it. The question stays as it is.
+ */
+export function applyAutoCount(state: HerdState, sessionId: string, item?: AutoContinue): HerdState {
+  const session = findSession(state, sessionId);
+  if (session === undefined) return state;
+  return replaceSession(state, item === undefined ? { ...session, autoSincePrompt: (session.autoSincePrompt ?? 0) + 1 } : withAutoContinue(session, item));
+}
+
+/**
  * Sets the wait of a session, running or in history: a chat question opens after its turn ended, and
  * `applyTurnQuestion` brings the session back with its wait. Any other id gives the same state.
  */

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
 import { deriveState } from './state.js';
-import { applyAgentsPoll, applyAnswerMark, applyAskClose, applyAskOpen, applyAutoAnswer, applyAutoContinue, applyAutoWait, applyAutoWaitEnd, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, applyUndoReady, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt, findAnswer } from './herd.js';
+import { applyAgentsPoll, applyAnswerMark, applyAskClose, applyAskOpen, applyAutoAnswer, applyAutoContinue, applyAutoCount, applyAutoWait, applyAutoWaitEnd, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, applyUndoReady, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt, findAnswer } from './herd.js';
 import type { Agent, AutoContinue, AutoWait, ShellJob } from './agent.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
@@ -1397,6 +1397,17 @@ describe('automatic answers', () => {
     expect(two.agents['s1']?.autoSincePrompt).toBe(2);
     expect(two.agents['s1']?.autoContinues?.map(({ id }) => id)).toEqual(['c1', 'c2']);
     expect(ev({ event: 'UserPromptSubmit', ...b, prompt: 'go' }, two, T0 + 99_000).agents['s1']?.autoSincePrompt).toBeUndefined();
+  });
+
+  test('an answer that is known late is kept and counted, and changes nothing else', () => {
+    for (const state of [ended, run([{ event: 'SessionStart', ...b }, dialog])]) {
+      const was = state.agents['s1'] ?? state.history[0];
+      const counted = applyAutoCount(state, 's1', item);
+      expect(counted.agents['s1'] ?? counted.history[0]).toEqual({ ...was, autoContinues: [item], autoSincePrompt: 1 });
+      const only = applyAutoCount(state, 's1');
+      expect(only.agents['s1'] ?? only.history[0]).toEqual({ ...was, autoSincePrompt: 1 });
+    }
+    expect(applyAutoCount(EMPTY_HERD, 's1', item)).toBe(EMPTY_HERD);
   });
 
   test('an answer for a session that does not run gives the same state', () => {

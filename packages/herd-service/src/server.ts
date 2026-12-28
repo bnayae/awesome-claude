@@ -19,7 +19,7 @@ import { createPageClients, pageMessage, pageSocketSession, servePage, type Page
 import { buildShell, fallbackPolicy, fallbackShell, shellPolicy, type PageFonts } from './page-shell.js';
 import { freshLinks, loadMonitorLinks, saveMonitorLinks, type MonitorLinks } from './monitor-links-store.js';
 import { freshGuides, loadTaskGuides, saveTaskGuides, type TaskGuides } from './task-guides-store.js';
-import { loadUndoPauses, saveUndoPauses } from './undo-pause.js';
+import { loadUndoPauses, saveUndoPause } from './undo-pause.js';
 import { loadHistory, saveHistory } from './history-store.js';
 import { loadStats, saveStats } from './stats-store.js';
 import type { Summarize } from './summarizer.js';
@@ -708,7 +708,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
     return (session?.autoSincePrompt ?? 0) < AUTO_LOOP_CAP;
   };
-  const storedPauses = loadUndoPauses(options.home, log);
   const auto = createAutoAnswers({
     decide: options.decideAuto,
     rulesFor,
@@ -728,11 +727,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     applyStop: (event, at = now()) => emit(event, at) !== undefined && stillStopped(event.sessionId, at),
     stillStopped,
     checkTurnEnd,
-    pausedSessions: storedPauses.sessions,
-    savePaused: (sessionIds) => {
-      if (!storedPauses.writable) return;
+    pausedSessions: loadUndoPauses(options.home, log),
+    savePaused: (sessionId, isOn) => {
       try {
-        saveUndoPauses(options.home, sessionIds);
+        saveUndoPause(options.home, sessionId, isOn, log);
       } catch (error) {
         log(`could not write the undo pauses file: ${String(error)}`);
       }
@@ -1070,7 +1068,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         // The mod of the session asks for a prompt to submit. Without a nonce it could not check the text.
         const raw = parseJson(body);
         const sessionId = isRecord(raw) ? raw['sessionId'] : undefined;
-        const { failed, pending, tells } = isRecord(raw) ? raw : {};
+        const { failed, done, pending, tells } = isRecord(raw) ? raw : {};
         const nonce = nonceOf(req);
         if (typeof sessionId !== 'string' || sessionId === '' || nonce === undefined) {
           send(res, 400);
@@ -1078,6 +1076,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         }
         const { undoable, prompt } = auto.nextPrompt(sessionId, {
           failed: typeof failed === 'string' ? failed : undefined,
+          done: typeof done === 'string' ? done : undefined,
           pending: typeof pending === 'string' ? pending : undefined,
           tells: tells === true,
         });

@@ -71,7 +71,7 @@ const goesIn = (text: string): void => {
 };
 const chat = (over: Partial<ChatAnswer> = {}): ChatAnswer & { readonly got: string[] } => {
   const got: string[] = [];
-  return { answerId: 'c1', text: 'Answered by a rule.', mayGo: () => true, arrived: () => { got.push('arrived'); }, got, ...over };
+  return { answerId: 'c1', text: 'Answered by a rule.', mayGo: () => true, arrived: () => { got.push('arrived'); }, lost: () => { got.push('lost'); }, got, ...over };
 };
 
 describe('an undo', () => {
@@ -205,18 +205,146 @@ describe('a prompt that was reported but may not have gone in', () => {
     expect(pause).toEqual(['start a1', 'arrived a1', 'start a1', 'arrived a1', 'dropped a1']);
   });
 
-  test('went in when its turn does something, once', () => {
+  test('is applied when a turn does something, but counts only when the mod reports it', () => {
     undos.turnRuns('s1', 77);
-    expect([applied, logged]).toEqual([[77], ['a1']]);
-    undos.take('s1');
     undos.turnRuns('s1', 78);
-    expect(applied).toEqual([77]);
+    expect([applied, logged]).toEqual([[77], []]);
+    undos.done('s1', 'a1');
+    expect([applied, logged]).toEqual([[77], ['a1']]);
+  });
+
+  test('a late event of the stopped turn does not confirm one that is refused afterwards', () => {
+    undos.turnRuns('s1', 77);
+    undos.failed('s1', 'a1');
+    expect(undos.take('s1')?.answerId).toBe('a1');
+    undos.failed('s1', 'a1');
+    undos.workDone('s1');
+    expect(items['a1']).toEqual(item('a1'));
+    expect(logged).toEqual([]);
+  });
+
+  test.each([
+    ['done', () => { undos.workDone('s1'); }, { ...item('a1'), undone: true }],
+    ['failed', () => { undos.workFailed('s1'); }, item('a1')],
+  ])('its work is %s before the mod reports it', (_name, over, expected) => {
+    undos.turnRuns('s1', 77);
+    over();
+    undos.done('s1', 'a1');
+    expect(items['a1']).toEqual(expected);
+    expect(logged).toEqual(['a1']);
   });
 
   test('counts as gone in when the mod goes away', () => {
     advance(10 * S);
     expect(applied).toHaveLength(1);
     expect(items['a1']).toMatchObject({ undoing: true });
+  });
+});
+
+describe('the mod reports by id that a prompt went in', () => {
+  const answer = (): ReturnType<typeof chat> => {
+    const given = chat();
+    undos.take('s1');
+    undos.sendAnswer('s1', given);
+    undos.take('s1');
+    return given;
+  };
+
+  test('a chat answer that another plugin rewrote counts, once', () => {
+    const given = answer();
+    expect(lands('Answered by a rule. Be brief.')).toBe('no');
+    undos.done('s1', 'c1');
+    undos.done('s1', 'c1');
+    expect(given.got).toEqual(['arrived']);
+  });
+
+  test('a rewritten undo is with Claude: it is logged, and the pause waits for a new question', () => {
+    undos.take('s1');
+    undos.request('s1', 'a1', TEXT);
+    undos.take('s1');
+    lands('Stop. Be brief.');
+    undos.done('s1', 'a1');
+    expect(logged).toEqual(['a1']);
+    expect(pause).toEqual(['start a1', 'arrived a1']);
+    undos.workDone('s1');
+    expect(items['a1']).toMatchObject({ undone: true });
+  });
+
+  test('before the hook: the hook still knows the prompt, and it counts once', () => {
+    const given = answer();
+    undos.done('s1', 'c1');
+    expect(lands(given.text)).toBe('now');
+    expect(given.got).toEqual(['arrived']);
+  });
+
+  test('after an undo replaced the answer', () => {
+    const given = answer();
+    undos.request('s1', 'a1', TEXT);
+    undos.take('s1');
+    undos.done('s1', 'c1');
+    expect(given.got).toEqual(['arrived']);
+    undos.done('s1', 'a1');
+    expect(logged).toEqual(['a1']);
+  });
+
+  test('a text that an earlier answer had too belongs to the answer that is with the mod', () => {
+    answer();
+    undos.done('s1', 'c1');
+    const second = chat({ answerId: 'c2' });
+    undos.sendAnswer('s1', second);
+    undos.take('s1');
+    expect(lands(second.text)).toBe('held');
+  });
+});
+
+describe('a chat answer whose end is not known counts all the same, once', () => {
+  let given: ReturnType<typeof chat>;
+  beforeEach(() => {
+    given = chat();
+    undos.take('s1');
+    undos.sendAnswer('s1', given);
+    undos.take('s1');
+  });
+
+  test('after a minute, also when its prompt comes later', () => {
+    for (let i = 0; i < 60; i += 1) {
+      expect(given.got).toEqual([]);
+      advance(S);
+      undos.take('s1');
+    }
+    expect(given.got).toEqual(['lost']);
+    lands(given.text);
+    undos.done('s1', 'c1');
+    expect(given.got).toEqual(['lost']);
+  });
+
+  test('when an undo replaced it', () => {
+    undos.request('s1', 'a1', TEXT);
+    undos.take('s1');
+    undos.done('s1', 'a1');
+    for (let i = 0; i < 60; i += 1) {
+      advance(S);
+      undos.take('s1');
+    }
+    expect(given.got).toEqual(['lost']);
+  });
+
+  test('when the mod goes away', () => {
+    advance(10 * S);
+    expect(given.got).toEqual(['lost']);
+  });
+
+  test('when the session ends', () => {
+    undos.ended('s1');
+    expect(given.got).toEqual(['lost']);
+  });
+
+  test('not when it was refused', () => {
+    undos.failed('s1', 'c1');
+    undos.take('s1');
+    undos.failed('s1', 'c1');
+    advance(10 * S);
+    expect(given.got).toEqual([]);
   });
 });
 

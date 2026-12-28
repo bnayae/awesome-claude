@@ -7,7 +7,7 @@ import { hmacSha256 } from './hmac'
 const INFO = { port: 4711, token: 't0k', answerKey: 'k3y', pid: 99 }
 const START = { cwd: '/', surface: 'terminal', isInteractive: true } as const
 interface Prompt { readonly kind: 'undo' | 'answer'; readonly answerId: string; readonly text: string }
-interface Request { readonly path: string; readonly sessionId: unknown; readonly failed: unknown; readonly pending: unknown; readonly tells: unknown; readonly at: number }
+interface Request { readonly path: string; readonly sessionId: unknown; readonly failed: unknown; readonly pending: unknown; readonly done: unknown; readonly tells: unknown; readonly at: number }
 
 const undo: Prompt = { kind: 'undo', answerId: 'a1', text: 'Stop. Ask me again.' }
 const answer: Prompt = { kind: 'answer', answerId: 'c1', text: 'Answered by a rule.' }
@@ -38,13 +38,13 @@ function world(on: On) {
     const path = e.url.replace(`http://127.0.0.1:${String(INFO.port)}`, '')
     const reply = (status: number, body: object) => ({ value: { status, ok: status < 300, headers: {}, text: JSON.stringify(body) } })
     if (path !== '/auto-undo/next' && path !== '/auto-prompt') return reply(503, {})
-    const body: { sessionId?: unknown; failed?: unknown; pending?: unknown; tells?: unknown } = JSON.parse(String(e.init?.body))
+    const body: { sessionId?: unknown; failed?: unknown; pending?: unknown; done?: unknown; tells?: unknown } = JSON.parse(String(e.init?.body))
     if (path === '/auto-prompt') {
       told.push(body)
       await service.telling()
       return reply(service.isOld ? 404 : 204, {})
     }
-    requests.push({ path, sessionId: body.sessionId, failed: body.failed, pending: body.pending, tells: body.tells, at: clock.now() })
+    requests.push({ path, sessionId: body.sessionId, failed: body.failed, pending: body.pending, done: body.done, tells: body.tells, at: clock.now() })
     if (service.hangs) return new Promise(() => undefined)
     if (!service.isUp) throw new Error('ECONNREFUSED')
     if (service.isOld) return reply(404, {})
@@ -153,6 +153,23 @@ test('a submit that fails is told once; a wait for the turn does not stop the lo
   expect(w.steps).toHaveLength(1)
 })
 
+test('a submit that went in is told by its id until the service knows, once', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  w.service.undoable = true
+  w.service.next = undo
+  w.claude.submit = () => { w.service.isUp = false }
+  await look(w)
+  await until(w, () => w.steps.length === 1)
+  await look(w, 1_001)
+  expect(w.requests.at(-1)?.done).toBe('a1')
+  w.service.isUp = true
+  await look(w, 2_001)
+  expect(w.requests.at(-1)).toMatchObject({ done: 'a1', failed: undefined, pending: undefined })
+  await look(w, 1_001)
+  expect(w.requests.at(-1)?.done).toBeUndefined()
+})
+
 test('an undo that comes while an older submit still runs: both are told', async ($, on) => {
   const w = world(on)
   await begin($, w)
@@ -170,8 +187,10 @@ test('an undo that comes while an older submit still runs: both are told', async
   for (const fail of fails) fail(new Error('refused'))
   await w.clock.settle()
   await look(w, 1_001)
+  // Without `pending` the service would take the undo for one that went in.
+  expect(w.requests.at(-1)).toMatchObject({ failed: 'c1', pending: 'a1' })
   await look(w, 1_001)
-  expect(w.requests.slice(-2).map(({ failed }) => failed)).toEqual(['c1', 'a1'])
+  expect(w.requests.at(-1)).toMatchObject({ failed: 'a1', pending: undefined })
 })
 
 test('a chat answer goes in without a stop', async ($, on) => {
@@ -219,9 +238,12 @@ test('a chat answer does not follow a prompt of the owner whose hooks still run'
   await until(w, () => w.steps.length === 1)
   w.service.next = answer
   const refused = (): number => w.requests.filter(({ failed }) => failed === 'c1').length
-  await look(w)
-  await look(w)
-  await until(w, () => refused() === 1)
+  // The refusal is known a little later: the look after it tells.
+  const refusals = async (count: number): Promise<void> => {
+    for (let i = 0; i < 4 && refused() < count; i += 1) await look(w)
+    expect(refused()).toBe(count)
+  }
+  await refusals(1)
   // The hooks end while the service is asked.
   w.service.next = answer
   w.service.during = async () => {
@@ -230,8 +252,7 @@ test('a chat answer does not follow a prompt of the owner whose hooks still run'
     await sent
   }
   await look(w)
-  await look(w)
-  await until(w, () => refused() === 2)
+  await refusals(2)
   expect(w.steps).toEqual(['submit Blue.'])
 })
 

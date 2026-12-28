@@ -1669,7 +1669,23 @@ describe('a prompt that is not the owner\'s', () => {
     await paused();
   });
 
-  test('an undo that another plugin rewrote: the count and the pause stay, and the button is back after a minute', async () => {
+  test('an undo that another plugin rewrote and that the mod reports: it is logged, undone, and the pause waits for a new question', async () => {
+    await start();
+    const { id } = await answered();
+    await nextOf();
+    await undo(id);
+    await nextOf();
+    await ownerPrompt(`${UNDO} Be brief.`);
+    await next({ tells: true, done: id });
+    await countIs(1);
+    expect(logLines()[1]).toMatchObject({ event: 'undo' });
+    await paused();
+    expect(await lastAnswer()).toMatchObject({ undone: true });
+    await closeDialog();
+    await automated();
+  });
+
+  test('an undo that another plugin rewrote, and no report: the count and the pause stay, and the button is back after a minute', async () => {
     await start();
     const { id } = await answered();
     await nextOf();
@@ -1911,6 +1927,70 @@ describe('a chat question while the mod is there', () => {
     await land(REASON);
     expect((await session()).autoContinues).toHaveLength(2);
     await paused();
+  });
+
+  /** The id of the answer that the mod gets when the window ends. */
+  const answerOf = async (): Promise<string> => {
+    const given = await handedOut();
+    if (!isRecord(given) || !isRecord(given['answer'])) throw new Error('no answer');
+    return String(given['answer']['answerId']);
+  };
+
+  test('six answers that another plugin rewrites: five are counted, logged and shown, and the sixth question waits for the owner', async () => {
+    await start();
+    for (let i = 1; i <= 5; i += 1) {
+      await next({ tells: true });
+      await stop();
+      await opened(i);
+      const done = await answerOf();
+      await hook('UserPromptSubmit', { prompt: `${REASON} Be brief.` });
+      await next({ tells: true, done });
+      expect(await session()).toMatchObject({ autoSincePrompt: i });
+      expect(await lastAnswer()).toMatchObject({ id: done, answer: 'ZEBRA text.' });
+      expect(logLines()).toHaveLength(i);
+    }
+    expect(answerViews(await session()).cards).toHaveLength(3);
+    await stop();
+    expect(await waits()).toBe(false);
+    expect((await polled(60)).some((got) => isRecord(got) && 'answer' in got)).toBe(false);
+    expect(calls).toHaveLength(5);
+  });
+
+  test('the turn of a rewritten answer ends before the report: it still counts', async () => {
+    await asked();
+    const done = await answerOf();
+    await hook('UserPromptSubmit', { prompt: `${REASON} Be brief.` });
+    rules = [];
+    await stop();
+    await next({ done });
+    expect(await session()).toMatchObject({ autoSincePrompt: 1, autoContinues: [{ id: done }] });
+    expect(logLines()).toHaveLength(1);
+  });
+
+  test('a rewritten answer whose report is lost counts after a minute', async () => {
+    await asked();
+    await answerOf();
+    await hook('UserPromptSubmit', { prompt: `${REASON} Be brief.` });
+    await polled(60);
+    expect(await session()).toMatchObject({ autoSincePrompt: 1, autoContinues: [{ answer: 'ZEBRA text.' }] });
+    expect(logLines()).toHaveLength(1);
+  });
+
+  test('an answer that never reached the mod counts too, but the question stays and nothing says that it was given', async () => {
+    await asked();
+    await answerOf();
+    await polled(60);
+    await left();
+    expect((await session()).autoSincePrompt).toBe(1);
+  });
+
+  test('the report comes before the hook: one answer, and the prompt is not the owner\'s', async () => {
+    await asked();
+    const done = await answerOf();
+    await next({ tells: true, done });
+    await hook('UserPromptSubmit', { prompt: REASON });
+    expect(await session()).toMatchObject({ autoSincePrompt: 1, task: 'paint the wall' });
+    expect(logLines()).toHaveLength(1);
   });
 
   test('the owner types right after the answer went in: both are with Claude', async () => {

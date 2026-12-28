@@ -52,21 +52,20 @@ interface Pause {
 
 const NEW: Pause = { onWay: [] };
 
-/** `from`: the sessions that were paused before, oldest first. `save` gets them in the same way. */
-export function createUndoPauses(from: readonly string[], save: (sessionIds: readonly string[]) => void): UndoPauses {
+/** `from`: the sessions that were paused before, oldest first. */
+export function createUndoPauses(from: readonly string[], save: (sessionId: string, isOn: boolean) => void): UndoPauses {
   const pauses = new Map<string, Pause>(from.map((sessionId) => [sessionId, NEW]));
 
   /** A new undo makes every question before it an old one. */
   const restart = (sessionId: string, onWay: readonly string[]): void => {
-    const isNew = !pauses.has(sessionId);
     pauses.delete(sessionId);
     pauses.set(sessionId, { onWay });
     for (const oldest of [...pauses.keys()].slice(0, -PAUSES_MAX)) pauses.delete(oldest);
-    if (isNew) save([...pauses.keys()]);
+    save(sessionId, true);
   };
   const end = (sessionId: string): void => {
     pauses.delete(sessionId);
-    save([...pauses.keys()]);
+    save(sessionId, false);
   };
   const others = (sessionId: string, answerId: string): readonly string[] => pauses.get(sessionId)?.onWay.filter((id) => id !== answerId) ?? [];
   const setTurn = (sessionId: string, pause: Pause, change: Partial<TurnQuestion>): void => {
@@ -119,14 +118,24 @@ export function createUndoPauses(from: readonly string[], save: (sessionIds: rea
 /** Raised with a new entry in `migrations` whenever the file shape changes. */
 const SPEC: VersionedFile = { name: 'undo-pauses.json', version: 1, migrations: [(data) => data] };
 
-/** The file is untrusted. A missing, bad or newer one gives no pause. */
-export function loadUndoPauses(home: string, log: (line: string) => void): { readonly sessions: readonly string[]; readonly writable: boolean } {
+type Log = (line: string) => void;
+
+function read(home: string, log: Log): { readonly sessions: readonly string[]; readonly writable: boolean } {
   const { data, writable } = loadVersioned(home, SPEC, log);
   const raw: readonly unknown[] = Array.isArray(data?.['sessions']) ? data['sessions'] : [];
   const ids = raw.filter((id): id is string => typeof id === 'string' && id !== '');
   return { sessions: [...new Set(ids)].slice(-PAUSES_MAX), writable };
 }
 
-export function saveUndoPauses(home: string, sessions: readonly string[]): void {
-  saveVersioned(home, SPEC, { sessions });
+/** The file is untrusted. A missing, bad or newer one gives no pause. */
+export function loadUndoPauses(home: string, log: Log): readonly string[] {
+  return read(home, log).sessions;
+}
+
+/** Changes only this session in the file as it is now: another service may have changed it too. */
+export function saveUndoPause(home: string, sessionId: string, isOn: boolean, log: Log): void {
+  const { sessions, writable } = read(home, log);
+  if (!writable || (isOn ? sessions.at(-1) === sessionId : !sessions.includes(sessionId))) return;
+  const others = sessions.filter((id) => id !== sessionId);
+  saveVersioned(home, SPEC, { sessions: isOn ? [...others, sessionId].slice(-PAUSES_MAX) : others });
 }
