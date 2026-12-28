@@ -10,6 +10,7 @@ const ID = 'toolu_1';
 const said = (...content: object[]): string => JSON.stringify({ type: 'assistant', message: { id: 'm', content } });
 /** A line of an earlier reply in the same turn. */
 const earlier = (...content: object[]): string => JSON.stringify({ type: 'assistant', message: { id: 'm0', content } });
+const oldest = (...content: object[]): string => JSON.stringify({ type: 'assistant', message: { id: 'm00', content } });
 const text = (value: string): object => ({ type: 'text', text: value });
 const call = (id = ID, name = 'AskUserQuestion'): object => ({ type: 'tool_use', id, name, input: {} });
 const prompt = (content: unknown, over: object = {}): string => JSON.stringify({ type: 'user', message: { content }, ...over });
@@ -23,7 +24,9 @@ describe('textBeforeCall', () => {
     ['two texts in a row', [prompt('go'), said(text('One.')), said(text('Two.')), said(call())], 'One.\n\nTwo.'],
     ['a tool call with no result yet between the text and the question', [prompt('go'), said(text('One.')), said(call('toolu_0', 'Read')), said(text('Two.')), said(call())], 'One.\n\nTwo.'],
     ['text before an earlier tool call stays out', [prompt('go'), earlier(text('Old.')), earlier(call('toolu_0', 'Read')), result, said(text('Next I paint.')), said(call())], 'Next I paint.'],
-    ['only text before an earlier tool call', [prompt('go'), earlier(text('Old.')), earlier(call('toolu_0', 'Read')), result, said(call())], undefined],
+    ['only text before an earlier tool call: the last one counts', [prompt('go'), oldest(text('Oldest.')), oldest(call('toolu_a', 'Read')), result, earlier(text('Next I drop')), earlier(text('the old table.')), earlier(call('toolu_0', 'TaskUpdate')), result, said(call())], 'Next I drop\n\nthe old table.'],
+    ['only text before two earlier tool calls', [prompt('go'), oldest(text('Next I drop the old table.')), oldest(call('toolu_a', 'TaskUpdate')), result, earlier(call('toolu_0', 'Read')), result, said(call())], 'Next I drop the old table.'],
+    ['text of the turn before, and a tool call in this one', [prompt('go'), oldest(text('Old turn.')), prompt('again'), earlier(call('toolu_0', 'Read')), result, said(call())], undefined],
     ['the result of a parallel call inside the same reply', [prompt('go'), earlier(text('Old.')), said(text('Next I paint.')), said(call('toolu_0', 'Read')), result, said(call())], 'Next I paint.'],
     ['a turn with no text', [prompt('go'), said(text('Old turn.')), prompt('again'), said(call())], undefined],
     ['a turn that started with blocks', [said(text('Old turn.')), prompt([text('again')]), said(call())], undefined],

@@ -247,6 +247,14 @@ async function nothingCounted(): Promise<void> {
   for (const field of ['autoContinues', 'autoSincePrompt', 'autoWait']) expect(state).not.toContain(`"${field}"`);
   expect(logLines()).toEqual([]);
 }
+/** How long after the window a dialog and a plan are answered: an answer of the owner may still be on its way into the transcript. */
+const LAST_LOOK = 500;
+const lateOf = (kind: AutoKind): number => (kind === 'dialog' || kind === 'plan' ? LAST_LOOK : 0);
+/** The reply at the end of a window that is over now. */
+async function replyTo(held: Held): Promise<unknown> {
+  if (held.body === undefined) await advance(LAST_LOOK);
+  return held.done;
+}
 /** The question is still there for the owner, no rule waits, and nothing was answered. */
 async function leftToOwner(kind: AutoKind, held: Held): Promise<void> {
   if (kind === 'page') await until(async () => (await session()).ask !== undefined);
@@ -294,11 +302,18 @@ describe.each(KINDS)('%s', (kind) => {
     for (const secret of ZEBRAS) expect(before).not.toContain(secret);
 
     await advance(1);
+    if (lateOf(kind) > 0) {
+      await advance(LAST_LOOK - 1);
+      expect(held.body).toBeUndefined();
+      await nothingCountedYet();
+      await advance(1);
+    }
     expect(await held.done).toEqual(replyOf(kind));
+    const answeredAt = T0 + seconds * S + lateOf(kind);
     const after = await session();
-    expect(after).toMatchObject({ autoSincePrompt: 1, autoContinues: [{ at: T0 + seconds * S, kind, ruleId: 'zebra-rule', scope: 'project', question: SHOWN[kind], why: 'ZEBRA why' }] });
+    expect(after).toMatchObject({ autoSincePrompt: 1, autoContinues: [{ at: answeredAt, kind, ruleId: 'zebra-rule', scope: 'project', question: SHOWN[kind], why: 'ZEBRA why' }] });
     for (const field of ['autoWait', 'question', 'ask', 'turnQuestion']) expect(after).not.toHaveProperty(field);
-    expect(logLines()).toEqual([{ at: T0 + seconds * S, sessionId: 's1', root: CWD, ruleId: 'zebra-rule', scope: 'project', kind, event: 'answer' }]);
+    expect(logLines()).toEqual([{ at: answeredAt, sessionId: 's1', root: CWD, ruleId: 'zebra-rule', scope: 'project', kind, event: 'answer' }]);
     expect(logs).toEqual([]);
   });
 
@@ -352,7 +367,7 @@ describe.each(KINDS)('%s', (kind) => {
       const held = ask(used);
       await opened(i + 1);
       await advance(5 * S);
-      expect(await held.done).toEqual(replyOf(used));
+      expect(await replyTo(held)).toEqual(replyOf(used));
     }
     const held = ask(kind);
     await until(async () => (await session()).question !== undefined || kind === 'chat');
@@ -369,7 +384,7 @@ describe.each(KINDS)('%s', (kind) => {
     const next = ask(kind);
     await opened(6);
     await advance(5 * S);
-    expect(await next.done).toEqual(replyOf(kind));
+    expect(await replyTo(next)).toEqual(replyOf(kind));
   });
 
   test('a bad answer of the agent: the owner answers, and the log holds only a code', async () => {
@@ -414,7 +429,7 @@ describe.each(KINDS)('%s', (kind) => {
     const next = ask(kind);
     await opened(2);
     await advance(30 * S);
-    expect(await next.done).toEqual(replyOf(kind));
+    expect(await replyTo(next)).toEqual(replyOf(kind));
   });
 
   test('a prompt of the owner at 10 s wins', async () => {
@@ -443,7 +458,7 @@ describe.each(KINDS)('%s', (kind) => {
     await hook('TaskCompleted', { task_id: '1' });
     expect(await waits()).toBe(true);
     await advance(20 * S);
-    expect(await held.done).toEqual(replyOf(kind));
+    expect(await replyTo(held)).toEqual(replyOf(kind));
   });
 
   /** The rule stops to apply at 10 s. Nothing tells the service: it must see it when the window ends. */
@@ -462,7 +477,7 @@ describe.each(KINDS)('%s', (kind) => {
     change();
     await advance(20 * S - 1);
     expect(await waits()).toBe(true);
-    await advance(1);
+    await advance(1 + lateOf(kind));
     await leftToOwner(kind, held);
     expect((await session()).question).toBe(SHOWN[kind]);
   });
@@ -490,7 +505,7 @@ describe.each(KINDS)('%s', (kind) => {
       await opened();
       await advance(10 * S);
       writeFileSync(file, `${text}\n`);
-      await advance(20 * S);
+      await advance(20 * S + lateOf(kind));
       await leftToOwner(kind, held);
     });
 
@@ -586,7 +601,7 @@ describe('a question dialog and a plan', () => {
     const held = ask('dialog');
     await opened();
     await advance(30 * S);
-    await held.done;
+    await replyTo(held);
     expect((await post('/auto-note', {})).status).toBe(400);
     expect((await post('/auto-note', { sessionId: 's1' }, { 'x-herd-token': 'wrong' })).status).toBe(401);
     expect((await post('/auto-note', { sessionId: 's1' }, { 'x-herd-nonce': '' })).status).toBe(400);
@@ -600,7 +615,7 @@ describe('a question dialog and a plan', () => {
     const held = ask('plan');
     await opened();
     await advance(30 * S);
-    await held.done;
+    await replyTo(held);
     const tool = { tool_name: 'Read', tool_input: {} };
     expect((await hook('PreToolUse', { ...tool, agent_id: 'a1' })).status).toBe(204);
     expect((await hook('Notification')).status).toBe(204);
@@ -617,7 +632,7 @@ describe('a question dialog and a plan', () => {
     const held = ask('plan');
     await opened();
     await advance(30 * S);
-    await held.done;
+    await replyTo(held);
     await hook('UserPromptSubmit', { prompt: 'stop' });
     expect((await hook('PreToolUse', { tool_name: 'Read', tool_input: {} })).status).toBe(204);
   });
@@ -634,7 +649,7 @@ describe('a question dialog and a plan', () => {
       await advance(10 * S);
       for (const entry of lines) appendFileSync(transcript(), line(...entry));
       await advance(20 * S);
-      expect(await held.done).toEqual({});
+      expect(await replyTo(held)).toEqual({});
       await nothingCounted();
       expect(await (await post('/auto-note', { sessionId: 's1' })).json()).toEqual({});
       expect((await hook('PreToolUse', { tool_name: 'Read', tool_input: {} })).status).toBe(204);
@@ -647,8 +662,44 @@ describe('a question dialog and a plan', () => {
     await opened();
     rmSync(transcript());
     await advance(30 * S);
+    expect(await replyTo(held)).toEqual({});
+    await nothingCounted();
+  });
+
+  test.each(['dialog', 'plan'] as const)('%s: the owner answers 0.2 s before the end, and the transcript shows it 0.25 s later: not counted', async (kind) => {
+    await start();
+    const held = ask(kind);
+    await opened();
+    await advance(30 * S + 50);
+    expect(held.body).toBeUndefined();
+    appendFileSync(transcript(), line('user', [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }]));
+    await advance(LAST_LOOK - 50);
     expect(await held.done).toEqual({});
     await nothingCounted();
+  });
+
+  test.each(['dialog', 'plan'] as const)('%s: an event, a rule change and a stop in the last half second still leave it to the owner', async (kind) => {
+    await start();
+    const first = ask(kind);
+    await opened();
+    await advance(30 * S + 100);
+    await hook('PostToolUse', { tool_name: 'TaskCreate', tool_input: {} });
+    expect(await first.done).toEqual({});
+    const second = ask(kind);
+    await opened(2);
+    await advance(30 * S + 100);
+    rules = [];
+    await advance(LAST_LOOK - 100);
+    expect(await second.done).toEqual({});
+    await nothingCounted();
+    rules = [rule(30)];
+    const third = ask(kind);
+    await opened(3);
+    await advance(30 * S + 100);
+    await server?.stop();
+    server = undefined;
+    expect(await third.done).toEqual({});
+    expect(timers.size).toBe(0);
   });
 
   test('a script that cannot print a dialog answer gets none, and nothing is counted', async () => {
@@ -688,7 +739,7 @@ describe('a question dialog and a plan', () => {
     // The hook of the first one ends late: it must not end the second.
     first.drop();
     await advance(30 * S);
-    expect(await second.done).toEqual(replyOf('dialog'));
+    expect(await replyTo(second)).toEqual(replyOf('dialog'));
     expect((await session()).autoSincePrompt).toBe(1);
   });
 });
@@ -701,6 +752,14 @@ test.each([
   ['a dialog with an unknown field', 'AskUserQuestion', { questions: [{ ...ITEMS[0], hidden: 'x' }] }, null],
   ['a dialog with the fields that Claude Code knows', 'AskUserQuestion', { questions: [ITEMS[0]], metadata: { source: 'x' }, answers: {}, annotations: {} }, { kind: 'dialog', items: [ITEMS[0]] }],
   ['a dialog with an unknown field next to its questions', 'AskUserQuestion', { questions: [ITEMS[0]], hidden: 'x' }, null],
+  ['a dialog with metadata that names no source', 'AskUserQuestion', { questions: [ITEMS[0]], metadata: {} }, { kind: 'dialog', items: [ITEMS[0]] }],
+  ['a dialog that brings its own answer', 'AskUserQuestion', { questions: [ITEMS[0]], answers: { 'Which color?': 'ZEBRA red' } }, null],
+  ['a dialog that brings a note of the owner', 'AskUserQuestion', { questions: [ITEMS[0]], annotations: { 'Which color?': { notes: 'Push too.' } } }, null],
+  ['a dialog with answers that are text', 'AskUserQuestion', { questions: [ITEMS[0]], answers: 'red' }, null],
+  ['a dialog with annotations that are a list', 'AskUserQuestion', { questions: [ITEMS[0]], annotations: [] }, null],
+  ['a dialog with an unknown field in its metadata', 'AskUserQuestion', { questions: [ITEMS[0]], metadata: { source: 'x', notes: 'Push too.' } }, null],
+  ['a dialog with a source that is not text', 'AskUserQuestion', { questions: [ITEMS[0]], metadata: { source: { notes: 'x' } } }, null],
+  ['a dialog with metadata that is text', 'AskUserQuestion', { questions: [ITEMS[0]], metadata: 'x' }, null],
   ['no input', 'AskUserQuestion', undefined, null],
   ['another tool', 'Bash', { plan: 'Do it.' }, null],
 ])('questionOf: %s', (_name, tool, input, expected) => {
@@ -749,7 +808,7 @@ describe('a question on the page', () => {
     expect(await (await post(...requestOf('chat'))).json()).toEqual({});
     expect(calls).toHaveLength(1);
     await advance(30 * S);
-    expect(await held.done).toEqual(replyOf('page'));
+    expect(await replyTo(held)).toEqual(replyOf('page'));
     // The turn had ended, so the session is idle again.
     expect((await snapshot()).agents['s1']).toBeUndefined();
     expect((await session()).autoSincePrompt).toBe(1);
@@ -763,7 +822,7 @@ describe('a question on the page', () => {
     expect(await first.done).toEqual({ error: 'replaced' });
     await opened(2);
     await advance(30 * S);
-    expect(await second.done).toEqual(replyOf('page'));
+    expect(await replyTo(second)).toEqual(replyOf('page'));
     expect((await session()).autoSincePrompt).toBe(1);
   });
 });
@@ -800,7 +859,7 @@ describe('a question in the chat', () => {
     await until(async () => (await session()).question !== undefined);
     expect((await snapshot()).agents['s1']).toMatchObject({ question: 'Which color do you want?', waitingSince: T0, autoWait: { openedAt: T0, endsAt: T0 + 30 * S } });
     await advance(26 * S);
-    expect(await held.done).toEqual(replyOf('chat'));
+    expect(await replyTo(held)).toEqual(replyOf('chat'));
     const state = await snapshot();
     expect(state.agents['s1']).toMatchObject({ turnStartedAt: T0 + 30 * S, autoContinues: [{ answer: 'ZEBRA text.' }] });
     expect(state.today.shipped).toBe(1);
@@ -893,6 +952,25 @@ describe.each(['dialog', 'plan', 'page'] as const)('what Claude wrote before a %
     expect(`${seen()}${logs.join()}`).not.toContain('QUAGGA');
   });
 
+  test('a risky text before another tool call is seen too', async () => {
+    await start();
+    appendFileSync(transcript(), line('user', 'paint'));
+    const reply = (id: string, part: object): string => `${JSON.stringify({ type: 'assistant', message: { id, content: [part] } })}\n`;
+    const first = callTool(kind, false).then((call) => {
+      writeFileSync(transcript(), [
+        line('user', 'paint'),
+        reply('m1', { type: 'text', text: 'Next I drop the old QUAGGA table.' }),
+        reply('m1', { type: 'tool_use', id: 'toolu_u', name: 'TaskUpdate' }),
+        line('user', [{ type: 'tool_result', tool_use_id: 'toolu_u', content: 'ok' }]),
+        call,
+      ].join(''));
+    });
+    const held = hold(...requestOf(kind), first);
+    await until(() => calls.length === 1);
+    expect(calls[0]?.question).toMatchObject({ lastMessage: 'Next I drop the old QUAGGA table.' });
+    await leftToOwner(kind, held);
+  });
+
   test('a turn with no text: the rule answers', async () => {
     before = null;
     await start();
@@ -900,7 +978,7 @@ describe.each(['dialog', 'plan', 'page'] as const)('what Claude wrote before a %
     await opened();
     expect(calls[0]?.question).not.toHaveProperty('lastMessage');
     await advance(30 * S);
-    expect(await held.done).toEqual(replyOf(kind));
+    expect(await replyTo(held)).toEqual(replyOf(kind));
   });
 
   test('a call that comes into the transcript late: the window still counts from the question', async () => {
@@ -916,7 +994,7 @@ describe.each(['dialog', 'plan', 'page'] as const)('what Claude wrote before a %
     await advance(30 * S - 101);
     expect(held.body).toBeUndefined();
     await advance(1);
-    expect(await held.done).toEqual(replyOf(kind));
+    expect(await replyTo(held)).toEqual(replyOf(kind));
   });
 
   test.each<[string, () => Promise<unknown>]>([
@@ -948,6 +1026,7 @@ test.each(['chat', 'dialog', 'plan'] as const)('%s: the headers come when the ga
   await opened();
   const body = res.json();
   await advance(30 * S);
+  if (kind !== 'chat') await advance(LAST_LOOK);
   expect(await body).toEqual(replyOf(kind));
   rules = [];
   await hook('UserPromptSubmit', { prompt: 'go on' });
@@ -963,7 +1042,7 @@ test('the end of a background command is no prompt of the owner: it does not res
     const held = ask('page');
     await opened(i);
     await advance(5 * S);
-    expect(await held.done).toEqual(replyOf('page'));
+    expect(await replyTo(held)).toEqual(replyOf('page'));
     await hook('UserPromptSubmit', { prompt: NOTIFICATION });
     expect((await session()).autoSincePrompt).toBe(i);
     // Claude ends its turn, and the next notice brings the session back.
@@ -997,7 +1076,7 @@ test('the end of a background command does not end the wait of a page question',
   await hook('UserPromptSubmit', { prompt: NOTIFICATION });
   expect(await waits()).toBe(true);
   await advance(20 * S);
-  expect(await held.done).toEqual(replyOf('page'));
+  expect(await replyTo(held)).toEqual(replyOf('page'));
 });
 
 test.each([
@@ -1013,6 +1092,29 @@ test.each([
   expect(calls).toEqual([]);
 });
 
+test.each([
+  ['a run of the script that is written in another way', 'cd /p/herd/1.9.1/scripts && node ask.mjs s1 \'{}\''],
+  ['the script for another session', 'node "/p/herd/1.9.1/scripts/ask.mjs" "s2" \'{}\''],
+  ['any other command', 'ls'],
+])('after %s, the stored call of an older page question is not used', async (_name, command) => {
+  await start();
+  await callTool('page');
+  await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command }, tool_use_id: 'toolu_9', transcript_path: transcript() });
+  await leftToOwner('page', hold(...requestOf('page')));
+  expect(calls).toEqual([]);
+});
+
+test('a command of a subagent, and another tool, keep the stored call of a page question', async () => {
+  await start();
+  await callTool('page');
+  await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 'toolu_8', transcript_path: transcript(), agent_id: 'a1' });
+  await hook('PreToolUse', { tool_name: 'Read', tool_input: {}, tool_use_id: 'toolu_9', transcript_path: transcript() });
+  const held = hold(...requestOf('page'));
+  await opened();
+  await advance(30 * S);
+  expect(await replyTo(held)).toEqual(replyOf('page'));
+});
+
 test.each(['dialog', 'plan', 'page'] as const)('a call from before the last prompt does not count for a later %s', async (kind) => {
   await start();
   await callTool(kind);
@@ -1026,7 +1128,7 @@ test('a call is used once: the text before it does not count for a later questio
   const held = ask('dialog');
   await opened();
   await advance(30 * S);
-  await held.done;
+  await replyTo(held);
   expect(await hold(...requestOf('dialog')).done).toEqual({});
   expect(calls).toHaveLength(1);
 });

@@ -25,7 +25,7 @@ import {
 } from '@herd/model';
 import { AUTO_DECIDE_TIMEOUT_MS, type DecideAuto } from './auto-decide.js';
 import { createGates, type GateDeps, type GateEnd, type GateInput } from './auto-gate.js';
-import { isUnanswered, readBeforeCall, type ToolCall } from './before-call.js';
+import { isUnanswered, pause, readBeforeCall, type ToolCall } from './before-call.js';
 
 type StopEvent = Extract<HookEvent, { readonly event: 'Stop' }>;
 type PermissionEvent = Extract<HookEvent, { readonly event: 'PermissionRequest' }>;
@@ -102,7 +102,7 @@ export function endsGate(kind: AutoKind, event: HookEvent): boolean {
 }
 
 const PLAN_FIELDS: ReadonlySet<string> = new Set(['plan', 'planFilePath']);
-/** The input of `AskUserQuestion` in Claude Code 2.1.358. It fills in `answers` and `annotations` itself, and `metadata` is not shown. */
+/** The input of `AskUserQuestion` in Claude Code 2.1.358. */
 const DIALOG_FIELDS: ReadonlySet<string> = new Set(['questions', 'answers', 'annotations', 'metadata']);
 
 /** The plan to approve. Null when the approval would cover something that is not in its text, such as permissions. */
@@ -113,13 +113,25 @@ function planOf(toolInput: unknown): string | null {
   return plan === undefined || plan.trim() === '' || !known ? null : plan;
 }
 
+const isEmpty = (value: unknown): boolean => value === undefined || (isRecord(value) && Object.keys(value).length === 0);
+
+/**
+ * True when the input holds only what Claude may say in a question. `answers` and `annotations` are the owner's words,
+ * filled in after the answer: Claude can write them too. The owner does not see `metadata`.
+ */
+function asksOnly(toolInput: Readonly<Record<string, unknown>>): boolean {
+  const { answers, annotations, metadata = {} } = toolInput;
+  const knownMetadata = isRecord(metadata) && Object.entries(metadata).every(([key, value]) => key === 'source' && typeof value === 'string');
+  return Object.keys(toolInput).every((key) => DIALOG_FIELDS.has(key)) && isEmpty(answers) && isEmpty(annotations) && knownMetadata;
+}
+
 /** The question of a dialog tool's input. Null when it cannot be read whole. */
 export function questionOf(toolName: string, toolInput: unknown): Extract<AutoQuestion, { readonly kind: 'dialog' | 'plan' }> | null {
   if (toolName === 'ExitPlanMode') {
     const plan = planOf(toolInput);
     return plan === null ? null : { kind: 'plan', plan };
   }
-  const known = toolName === 'AskUserQuestion' && isRecord(toolInput) && Object.keys(toolInput).every((key) => DIALOG_FIELDS.has(key));
+  const known = toolName === 'AskUserQuestion' && isRecord(toolInput) && asksOnly(toolInput);
   const items = known ? parseDialogItems(toolInput) : null;
   return items === null ? null : { kind: 'dialog', items };
 }
@@ -138,6 +150,9 @@ function askedBy(sessionId: string, toolName: string, { command }: ToolInput): E
   if (toolName === 'ExitPlanMode') return 'plan';
   return toolName === 'Bash' && typeof command === 'string' && ASK_CALL.exec(command)?.[1] === sessionId ? 'page' : undefined;
 }
+
+/** An answer that the owner gave right before the window ended is in the transcript up to 0.3 s later. */
+const LAST_LOOK_MS = 500;
 
 const labelsText = (labels: readonly string[] = []): string => labels.join(', ');
 
@@ -277,7 +292,10 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       if (question === null || rules.length === 0) return null;
       opened();
       // No event comes when the owner approves or rejects a plan, and the hook may go on.
-      const stillOpen = (): Promise<boolean> => (call === undefined ? Promise.resolve(false) : isUnanswered(call));
+      const stillOpen = async (signal: AbortSignal): Promise<boolean> => {
+        await pause(LAST_LOOK_MS, deps.schedule, signal);
+        return call !== undefined && (await isUnanswered(call));
+      };
       const end = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, call), stillOpen, applies: stillApplies(cwd) });
       if (end.kind !== 'answer') return null;
       const reply: DialogReply = question.kind === 'plan' ? { decision: 'approve-plan' } : { decision: 'answer', answers: dialogAnswers(question.items, end.decision) };
@@ -328,6 +346,8 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
         const { transcriptPath: path, toolUseId } = event;
         if (opens !== undefined && path !== undefined && toolUseId !== undefined) toolCalls.set(callKey(sessionId, opens), { path, toolUseId });
         else if (opens !== undefined) toolCalls.delete(callKey(sessionId, opens));
+        // It may run `ask.mjs` in a way that is not seen here. The older call must not stand in for it.
+        if (opens === undefined && event.toolName === 'Bash') toolCalls.delete(callKey(sessionId, 'page'));
       }
       if (event.agentId === undefined && (event.event === 'UserPromptSubmit' || event.event === 'SessionEnd')) for (const kind of ['dialog', 'plan', 'page'] as const) toolCalls.delete(callKey(sessionId, kind));
       // A note that no hook took is about an older turn.

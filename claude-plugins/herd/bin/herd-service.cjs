@@ -6837,7 +6837,7 @@ function createGates({ decide, now, schedule, belowCap, paused, changed }) {
         end2(open2 && mayAnswer2(sessionId, () => input.applies?.(answer.rule) ?? true) ? answer : OWNER);
       };
       if (input.stillOpen === void 0) last(true);
-      else input.stillOpen().then(last, onGone);
+      else input.stillOpen(call.signal).then(last, onGone);
     };
     const answerAtEnd = (answer, windowMs, budget = windowMs + GRACE_MS) => {
       const ms = Math.min(wait.endsAt - now(), windowMs, budget);
@@ -7062,7 +7062,10 @@ function textBeforeCall(lines, toolUseId, whole) {
       continue;
     }
     const id = replyId(value);
-    if (pastResult && (id === void 0 || id !== reply)) return found();
+    if (pastResult && (id === void 0 || id !== reply)) {
+      if (texts.length > 0) return found();
+      reply = id;
+    }
     const call = parts.findIndex((part) => isCall(part, toolUseId));
     if (call !== -1) reply = id;
     for (const part of (call === -1 ? parts : parts.slice(0, call)).toReversed()) {
@@ -7089,6 +7092,19 @@ async function isUnanswered({ path: path12, toolUseId }) {
   const at2 = callAt(tail.lines, toolUseId);
   return at2 !== -1 && !tail.lines.slice(at2 + 1).some((line) => line.includes(toolUseId));
 }
+function pause(ms, schedule, signal) {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const cancel = schedule(ms, resolve);
+    signal.addEventListener("abort", () => {
+      cancel();
+      resolve();
+    }, { once: true });
+  });
+}
 async function readBeforeCall(call, schedule, signal) {
   for (let looks = 0; ; looks += 1) {
     const tail = await readTail(call.path);
@@ -7096,13 +7112,7 @@ async function readBeforeCall(call, schedule, signal) {
     if (seen instanceof Error) return seen;
     if (seen.found) return seen.text === void 0 ? {} : { text: seen.text };
     if (looks === LOOKS || signal.aborted) return new Error(NOT_THERE);
-    await new Promise((resolve) => {
-      const cancel = schedule(LOOK_EVERY_MS, resolve);
-      signal.addEventListener("abort", () => {
-        cancel();
-        resolve();
-      }, { once: true });
-    });
+    await pause(LOOK_EVERY_MS, schedule, signal);
   }
 }
 
@@ -7120,12 +7130,18 @@ function planOf(toolInput2) {
   const known = Object.entries(toolInput2).every(([key, value]) => PLAN_FIELDS.has(key) || Array.isArray(value) && value.length === 0);
   return plan === void 0 || plan.trim() === "" || !known ? null : plan;
 }
+var isEmpty = (value) => value === void 0 || isRecord(value) && Object.keys(value).length === 0;
+function asksOnly(toolInput2) {
+  const { answers, annotations, metadata = {} } = toolInput2;
+  const knownMetadata = isRecord(metadata) && Object.entries(metadata).every(([key, value]) => key === "source" && typeof value === "string");
+  return Object.keys(toolInput2).every((key) => DIALOG_FIELDS.has(key)) && isEmpty(answers) && isEmpty(annotations) && knownMetadata;
+}
 function questionOf(toolName, toolInput2) {
   if (toolName === "ExitPlanMode") {
     const plan = planOf(toolInput2);
     return plan === null ? null : { kind: "plan", plan };
   }
-  const known = toolName === "AskUserQuestion" && isRecord(toolInput2) && Object.keys(toolInput2).every((key) => DIALOG_FIELDS.has(key));
+  const known = toolName === "AskUserQuestion" && isRecord(toolInput2) && asksOnly(toolInput2);
   const items = known ? parseDialogItems(toolInput2) : null;
   return items === null ? null : { kind: "dialog", items };
 }
@@ -7138,6 +7154,7 @@ function askedBy(sessionId, toolName, { command }) {
   if (toolName === "ExitPlanMode") return "plan";
   return toolName === "Bash" && typeof command === "string" && ASK_CALL.exec(command)?.[1] === sessionId ? "page" : void 0;
 }
+var LAST_LOOK_MS = 500;
 var labelsText = (labels = []) => labels.join(", ");
 function dialogAnswers(items, { answers }) {
   return Object.fromEntries(items.map((item, i) => [item.question, labelsText(answers[i])]));
@@ -7250,7 +7267,10 @@ function createAutoAnswers(deps) {
       const rules = question === null ? [] : rulesIn(sessionId, cwd);
       if (question === null || rules.length === 0) return null;
       opened();
-      const stillOpen = () => call === void 0 ? Promise.resolve(false) : isUnanswered(call);
+      const stillOpen = async (signal) => {
+        await pause(LAST_LOOK_MS, deps.schedule, signal);
+        return call !== void 0 && await isUnanswered(call);
+      };
       const end2 = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, call), stillOpen, applies: stillApplies(cwd) });
       if (end2.kind !== "answer") return null;
       const reply = question.kind === "plan" ? { decision: "approve-plan" } : { decision: "answer", answers: dialogAnswers(question.items, end2.decision) };
@@ -7300,6 +7320,7 @@ function createAutoAnswers(deps) {
         const { transcriptPath: path12, toolUseId } = event;
         if (opens !== void 0 && path12 !== void 0 && toolUseId !== void 0) toolCalls.set(callKey(sessionId, opens), { path: path12, toolUseId });
         else if (opens !== void 0) toolCalls.delete(callKey(sessionId, opens));
+        if (opens === void 0 && event.toolName === "Bash") toolCalls.delete(callKey(sessionId, "page"));
       }
       if (event.agentId === void 0 && (event.event === "UserPromptSubmit" || event.event === "SessionEnd")) for (const kind2 of ["dialog", "plan", "page"]) toolCalls.delete(callKey(sessionId, kind2));
       if (isOwnerPrompt(event) || event.agentId === void 0 && event.event === "SessionEnd") notes.delete(sessionId);

@@ -22,8 +22,8 @@ export interface GateInput {
   readonly asked?: (question: string) => void;
   /** Completes the question for the agent, while the window already runs. An Error leaves it to the owner. Without it: `question` as it is. */
   readonly prepare?: (signal: AbortSignal) => Promise<AutoQuestion | Error>;
-  /** Asked once when the window ends, while the gate is still open. False: the person has answered, and no event told it. */
-  readonly stillOpen?: () => Promise<boolean>;
+  /** Asked once when the window ends, while the gate is still open. `signal`: the gate is over. False: the person has answered, and no event told it. */
+  readonly stillOpen?: (signal: AbortSignal) => Promise<boolean>;
   /** Asked last, right before the answer: false when the rule may not answer any more. */
   readonly applies?: (rule: ScopedRule) => boolean;
 }
@@ -159,7 +159,7 @@ export function createGates({ decide, now, schedule, belowCap, paused, changed }
           end(open && mayAnswer(sessionId, () => input.applies?.(answer.rule) ?? true) ? answer : OWNER);
         };
         if (input.stillOpen === undefined) last(true);
-        else input.stillOpen().then(last, onGone);
+        else input.stillOpen(call.signal).then(last, onGone);
       };
       /** Answers when the window is over. `budget`: how long its timers may still run, whatever the clock says. */
       const answerAtEnd = (answer: AnswerEnd, windowMs: number, budget = windowMs + GRACE_MS): void => {

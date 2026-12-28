@@ -15,12 +15,17 @@ function fitsQuestions(answers, toolInput) {
   return asked.length === Object.keys(answers).length && asked.every((question) => Object.hasOwn(answers, question) && typeof answers[question] === 'string');
 }
 
+/** The dialog's input with the signed answers. Claude wrote the input, so any other field in it could pass for the owner's words. */
+function answeredInput({ questions, metadata }, answers) {
+  return { questions, ...(metadata === undefined ? {} : { metadata }), answers };
+}
+
 /** The decision to print, or null. The input is always the hook's own: the service only sends the choice. */
 function decisionFor(toolName, toolInput, nonce, reply) {
   if (toolName === 'AskUserQuestion') {
     const { decision, answers, sig } = reply;
     const fits = decision === 'answer' && isRecord(toolInput) && fitsQuestions(answers, toolInput) && isSigned(nonce, `answer:${JSON.stringify(answers)}`, sig);
-    return fits ? { behavior: 'allow', updatedInput: { ...toolInput, answers } } : null;
+    return fits ? { behavior: 'allow', updatedInput: answeredInput(toolInput, answers) } : null;
   }
   if (toolName === 'ExitPlanMode') {
     const fits = reply.decision === 'approve-plan' && isRecord(toolInput) && isSigned(nonce, 'approve-plan', reply.sig);

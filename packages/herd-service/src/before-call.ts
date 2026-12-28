@@ -55,8 +55,9 @@ function replyId({ message }: JsonRecord): string | undefined {
 }
 
 /**
- * All that Claude wrote between the last tool result, or the prompt, and a tool call. A result that stands inside the
- * reply of the call belongs to a parallel call, so it cuts nothing off. `whole`: the lines start at the start of the
+ * All that Claude wrote between the last tool result, or the prompt, and a tool call. With no text there: the last text
+ * before it in the same turn, as in "Next I drop the table", a task update, "Shall I go on?". A result that stands
+ * inside the reply of the call belongs to a parallel call, so it cuts nothing off. `whole`: the lines start at the start of the
  * file. An Error when a text may be missing: then the question is not clear.
  */
 export function textBeforeCall(lines: readonly string[], toolUseId: string, whole: boolean): FoundCall | Error {
@@ -81,7 +82,11 @@ export function textBeforeCall(lines: readonly string[], toolUseId: string, whol
       continue;
     }
     const id = replyId(value);
-    if (pastResult && (id === undefined || id !== reply)) return found();
+    if (pastResult && (id === undefined || id !== reply)) {
+      if (texts.length > 0) return found();
+      // An earlier reply of the turn: its text counts only when no later one had any.
+      reply = id;
+    }
     const call = parts.findIndex((part) => isCall(part, toolUseId));
     if (call !== -1) reply = id;
     for (const part of (call === -1 ? parts : parts.slice(0, call)).toReversed()) {
@@ -118,6 +123,18 @@ export async function isUnanswered({ path, toolUseId }: ToolCall): Promise<boole
   return at !== -1 && !tail.lines.slice(at + 1).some((line) => line.includes(toolUseId));
 }
 
+/** Waits. Ends early when the gate is over. */
+export function pause(ms: number, schedule: GateDeps['schedule'], signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const cancel = schedule(ms, resolve);
+    signal.addEventListener('abort', () => { cancel(); resolve(); }, { once: true });
+  });
+}
+
 /** Reads what Claude wrote before a tool call from the end of the transcript. Looks again for 2 s while the call is not there. Never throws. */
 export async function readBeforeCall(call: ToolCall, schedule: GateDeps['schedule'], signal: AbortSignal): Promise<{ readonly text?: string } | Error> {
   for (let looks = 0; ; looks += 1) {
@@ -126,9 +143,6 @@ export async function readBeforeCall(call: ToolCall, schedule: GateDeps['schedul
     if (seen instanceof Error) return seen;
     if (seen.found) return seen.text === undefined ? {} : { text: seen.text };
     if (looks === LOOKS || signal.aborted) return new Error(NOT_THERE);
-    await new Promise<void>((resolve) => {
-      const cancel = schedule(LOOK_EVERY_MS, resolve);
-      signal.addEventListener('abort', () => { cancel(); resolve(); }, { once: true });
-    });
+    await pause(LOOK_EVERY_MS, schedule, signal);
   }
 }
