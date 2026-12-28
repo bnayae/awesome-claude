@@ -288,8 +288,10 @@ export async function startTerminal(options: ClaudeOptions): Promise<Claude> {
     return /^\s*[>❯]\s/m.test(text) && !/trust/i.test(text) ? true : undefined;
   }, 45_000, signal, 700);
   if (ready !== true) {
+    const text = await screen().catch(() => '');
+    writeFileSync(path.join(dir, 'last-screen.txt'), text);
     await stopFamily([server, pane]);
-    throw new Error('the terminal of Claude did not get ready');
+    throw new Error(`the terminal of Claude ${ready === false ? 'ended at its start' : 'did not get ready in 45 s'}: ${text.split('\n').map((line) => line.trim()).filter((line) => line !== '').slice(-4).join(' | ').slice(0, 300)}`);
   }
   return {
     roots: [server, pane],
