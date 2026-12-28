@@ -1669,6 +1669,26 @@ describe('a prompt that is not the owner\'s', () => {
     await paused();
   });
 
+  test('an undo that another plugin rewrote: the count and the pause stay, and the button is back after a minute', async () => {
+    await start();
+    const { id } = await answered();
+    await nextOf();
+    await undo(id);
+    await nextOf();
+    await ownerPrompt(`${UNDO} Be brief.`);
+    await countIs(1);
+    await paused();
+    await closeDialog();
+    await paused();
+    for (let i = 0; i < 61; i += 1) {
+      now += S;
+      await nextOf();
+    }
+    expect(await lastAnswer()).not.toHaveProperty('undoing');
+    expect(await lastAnswer()).not.toHaveProperty('undone');
+    await paused();
+  });
+
   test.each<[string, object | undefined]>([['with no mod', undefined], ['with a mod that does not tell', {}]])('%s a prompt starts the count again, as no origin is known', async (_name, over) => {
     await start();
     await answered();
@@ -1875,6 +1895,22 @@ describe('a chat question while the mod is there', () => {
     await hook('UserPromptSubmit', { prompt: REASON });
     await next({ failed: answerId });
     await left();
+  });
+
+  test('an answer that an undo replaced and that comes late all the same does not end the pause', async () => {
+    await start();
+    const { id } = await answered();
+    await next();
+    await stop();
+    await opened(2);
+    expect(await handedOut()).toHaveProperty('answer');
+    await undo(id);
+    expect(await next()).toHaveProperty('undo');
+    await land(UNDO);
+    await paused();
+    await land(REASON);
+    expect((await session()).autoContinues).toHaveLength(2);
+    await paused();
   });
 
   test('the owner types right after the answer went in: both are with Claude', async () => {
