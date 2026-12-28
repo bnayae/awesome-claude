@@ -250,7 +250,7 @@ A file looks like this:
 - A choice or approval on the page when Claude ran another Bash command between the call of `ask.mjs` and the question.
 - A question that no rule covers, and any failure: the service is down, an error, no clear answer, or no decision in 1 minute.
 
-At most 5 automatic answers come after each prompt of yours, counted over all kinds of question. After that the question waits for you. Where Herd runs inside your session, only a prompt that you send starts the count again (also from Remote Control or Slack). Elsewhere, as in `claude -p`, prompts from schedules and channels do too. Herd's own messages and notices of background tasks never do. After a service restart, a session needs one new prompt before automation works again.
+At most 5 automatic answers come after each prompt of yours, counted over all kinds of question. After that the question waits for you. Where Herd runs inside your session, only a prompt that you send starts the count again (also from Remote Control or Slack). Elsewhere, as in `claude -p`, prompts from schedules and channels do too. Herd's own messages and notices of background tasks never do. When another plugin changes the text of your own prompts, Herd cannot tell that they are yours, so rules do not answer in that session. After a service restart, a session needs one new prompt before automation works again.
 
 **What you see.** The answered cards and **Recent answers**, as above. Claude is told that the answer came from your rule, not from you. The log `~/.claude-herd/auto-log.jsonl` (`HERD_HOME` moves it) keeps at most 1,000 lines with time, session, root, rule id, scope, kind of question, and whether it was an answer or an undo. It holds no question, answer or undo text.
 
