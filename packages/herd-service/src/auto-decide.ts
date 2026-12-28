@@ -158,6 +158,8 @@ const RISKY_USES: readonly RegExp[] = [
   // At the start of a sentence "buy" can be the verb or a name.
   new RegExp(String.raw`\bbuys?\b${NAME_PART}[-\s]+(?:${DETERMINER}|now)\b|(?:^|[\n.?!:])\s*buy\b${NAME_PART}`, 'i'),
   new RegExp(String.raw`\bpurchase[sd]?\b${NAME_PART}`, 'i'),
+  // Page views and lists can be bought too.
+  /(?:^|[\n.?!:])\s*(?:buy|purchase)\s+(?:page|view|list|table|model|order|type|event|link|box)s?\b/i,
   /\bprun(?:e|es|ed|ing)\b/i,
   // "Make the method public" changes code only.
   /\bmak(?:e|es|ing)\s+(?:\S+\s+){0,5}(?<!\b(?:method|function|field|class|property|member|constructor|getter|setter|helper|type|variable)s?\s+)public\b(?=\s*(?:[^\s\w]|$)|\s+(?:now|again|on|to|and|so|for|before|after|with|or|then|the)\b)/i,
@@ -238,7 +240,8 @@ function mayAnswer(question: AutoQuestion, rules: readonly ScopedRule[], { ruleI
   if (needsText ? text === undefined || text.trim() === '' : text !== undefined) return false;
   if (answers.length !== items.length || !items.every((item, i) => fitsItem(answers[i] ?? [], item))) return false;
   // Not all of the earlier text: one word anywhere in a long turn would stop most answers. The agent reads the rest.
-  return ![...textsOf(question), question.earlier?.at(-1) ?? '', asked, text ?? ''].some(riskyText);
+  const blockBefore = question.earlier?.slice(question.splitReply === true ? -2 : -1) ?? [];
+  return ![...textsOf(question), ...blockBefore, asked, text ?? ''].some(riskyText);
 }
 
 /** The last word on the agent's decision: an answer that breaks a limit becomes `owner`. */

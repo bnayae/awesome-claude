@@ -5999,7 +5999,8 @@ function textBeforeStop(lines, message, whole) {
   const turn = turnBlocks(lines.slice(0, at2 + 1), whole);
   if (turn instanceof Error) return turn;
   const block = turn.blocks.at(-1) ?? [];
-  return { found: true, ...turnText({ ...turn, blocks: [...turn.blocks.slice(0, -1), block.slice(0, -1), block.slice(-1)] }) };
+  const found = turnText({ ...turn, blocks: [...turn.blocks.slice(0, -1), block.slice(0, -1), block.slice(-1)] });
+  return { found: true, ...found, ...block.length > 1 ? { splitReply: true } : {} };
 }
 async function readTail(path13, bytes = TAIL_BYTES) {
   try {
@@ -6041,8 +6042,8 @@ async function readTurn(path13, find, schedule, signal) {
     }
     if (seen instanceof Error) return seen;
     if (seen.found) {
-      const { text: text3, earlier, earlierCut } = seen;
-      return { ...text3 === void 0 ? {} : { text: text3 }, ...earlier === void 0 ? {} : { earlier }, ...earlierCut === void 0 ? {} : { earlierCut } };
+      const { found: _found, ...turn } = seen;
+      return turn;
     }
     if (looks === LOOKS || signal.aborted) return new Error(NOT_THERE);
     await pause(LOOK_EVERY_MS, schedule, signal);
@@ -6247,6 +6248,8 @@ var RISKY_USES = [
   // At the start of a sentence "buy" can be the verb or a name.
   new RegExp(String.raw`\bbuys?\b${NAME_PART}[-\s]+(?:${DETERMINER}|now)\b|(?:^|[\n.?!:])\s*buy\b${NAME_PART}`, "i"),
   new RegExp(String.raw`\bpurchase[sd]?\b${NAME_PART}`, "i"),
+  // Page views and lists can be bought too.
+  /(?:^|[\n.?!:])\s*(?:buy|purchase)\s+(?:page|view|list|table|model|order|type|event|link|box)s?\b/i,
   /\bprun(?:e|es|ed|ing)\b/i,
   // "Make the method public" changes code only.
   /\bmak(?:e|es|ing)\s+(?:\S+\s+){0,5}(?<!\b(?:method|function|field|class|property|member|constructor|getter|setter|helper|type|variable)s?\s+)public\b(?=\s*(?:[^\s\w]|$)|\s+(?:now|again|on|to|and|so|for|before|after|with|or|then|the)\b)/i,
@@ -6302,7 +6305,8 @@ function mayAnswer(question, rules, { ruleId, answers, text: text3, question: as
   const needsText = question.kind === "chat" && rule.action === "decide";
   if (needsText ? text3 === void 0 || text3.trim() === "" : text3 !== void 0) return false;
   if (answers.length !== items.length || !items.every((item, i) => fitsItem(answers[i] ?? [], item))) return false;
-  return ![...textsOf2(question), question.earlier?.at(-1) ?? "", asked, text3 ?? ""].some(riskyText);
+  const blockBefore = question.earlier?.slice(question.splitReply === true ? -2 : -1) ?? [];
+  return ![...textsOf2(question), ...blockBefore, asked, text3 ?? ""].some(riskyText);
 }
 function checkDecision(question, rules, decision) {
   if (decision.kind === "done") return question.kind === "chat" ? decision : { kind: "owner", question: "" };
@@ -7869,8 +7873,8 @@ function createAutoAnswers(deps) {
       if (!signal.aborted) log(`auto check failed: ${before.message}`);
       return before;
     }
-    const { text: text3, earlier, earlierCut } = before;
-    return { ...question, ...text3 === void 0 || question.kind === "chat" ? {} : { lastMessage: text3 }, ...earlier === void 0 ? {} : { earlier }, ...earlierCut === void 0 ? {} : { earlierCut } };
+    const { text: text3, ...rest } = before;
+    return { ...question, ...text3 === void 0 || question.kind === "chat" ? {} : { lastMessage: text3 }, ...rest };
   };
   const NO_TRANSCRIPT = new Error("the transcript of the question is not known");
   const beforeCall = (call) => (signal) => call === void 0 ? Promise.resolve(NO_TRANSCRIPT) : readBeforeCall(call, deps.schedule, signal);

@@ -1074,6 +1074,18 @@ describe('the text of the turn', () => {
     expect(await held.done).toEqual(replyOf(kind));
   });
 
+  test('chat: a last reply in two parts does not hide a risky step in the block before', async () => {
+    await start();
+    wrote('Next I drop the old QUAGGA table.');
+    appendFileSync(transcript(), reply('m9', 'I updated the list.'));
+    writesText = false;
+    appendFileSync(transcript(), reply('m9', 'I have two colors. Which color do you want?'));
+    ask('chat');
+    await until(() => calls.length === 1);
+    await until(async () => !(await waits()));
+    await nothingCounted();
+  });
+
   test('chat: the last text comes into the transcript late', async () => {
     await start();
     writesText = false;

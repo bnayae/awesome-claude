@@ -15,6 +15,8 @@ export interface TurnText {
   readonly earlier?: readonly string[];
   /** The turn has, or may have, text before `earlier`. */
   readonly earlierCut?: true;
+  /** The last block of `earlier` is the start of the reply that ends with the question. */
+  readonly splitReply?: true;
 }
 export type FoundText = { readonly found: false } | ({ readonly found: true } & TurnText);
 
@@ -163,7 +165,8 @@ export function textBeforeStop(lines: readonly string[], message: string, whole:
   const turn = turnBlocks(lines.slice(0, at + 1), whole);
   if (turn instanceof Error) return turn;
   const block = turn.blocks.at(-1) ?? [];
-  return { found: true, ...turnText({ ...turn, blocks: [...turn.blocks.slice(0, -1), block.slice(0, -1), block.slice(-1)] }) };
+  const found = turnText({ ...turn, blocks: [...turn.blocks.slice(0, -1), block.slice(0, -1), block.slice(-1)] });
+  return { found: true, ...found, ...(block.length > 1 ? { splitReply: true } : {}) };
 }
 
 /** The last lines of a transcript. `rest`: a last line that is still being written. `whole`: they are all its lines. */
@@ -215,8 +218,8 @@ async function readTurn(path: string, find: (lines: readonly string[], whole: bo
     }
     if (seen instanceof Error) return seen;
     if (seen.found) {
-      const { text, earlier, earlierCut } = seen;
-      return { ...(text === undefined ? {} : { text }), ...(earlier === undefined ? {} : { earlier }), ...(earlierCut === undefined ? {} : { earlierCut }) };
+      const { found: _found, ...turn } = seen;
+      return turn;
     }
     if (looks === LOOKS || signal.aborted) return new Error(NOT_THERE);
     await pause(LOOK_EVERY_MS, schedule, signal);

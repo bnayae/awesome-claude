@@ -135,6 +135,12 @@ describe('checkDecision leaves the question to the owner', () => {
     expect(checkDecision(question, RULES, decision)).toEqual({ kind: 'owner', question: decision.question });
   });
 
+  test('a last reply in two parts: the start of it and the block before are both read', () => {
+    const question: AutoQuestion = { kind: 'chat', lastMessage: 'May I start stage 2?', earlier: ['I will not push.', 'Next I drop the table.', 'I updated the list.'] };
+    expect(checkDecision({ ...question, splitReply: true }, RULES, answer('next-stage'))).toEqual({ kind: 'owner', question: answer('next-stage').question });
+    expect(checkDecision({ ...question, earlier: ['I will not push.', 'I read it.', 'I updated the list.'], splitReply: true }, RULES, answer('next-stage'))).toEqual(answer('next-stage'));
+  });
+
   test('a risky word in older text of the turn is left to the agent: it reads that text too', () => {
     expect(checkDecision({ kind: 'chat', lastMessage: 'May I start stage 2?', earlier: ['I will not push.', 'I read the files.'] }, RULES, answer('next-stage'))).toEqual(answer('next-stage'));
   });
@@ -442,7 +448,7 @@ describe('riskyText', () => {
     'Transfer the money?', 'Charge the card?', 'charging the customer', 'Buy the licence?', 'Shall I buy more credits?', 'I want to buy credits', 'Purchase the domain?', 'purchasing two seats', 'Approve the purchase?',
     'Uninstall the old version?', 'docker system prune', 'pruning the images', 'kubectl apply -f x.yml', 'Make the repo public?', 'make it public on GitHub', 'go public', 'Rotate the keys?', 'rotating all signing keys', 'key rotation',
     'git -C /srv/app clean -fd', 'git -C "/srv/my app" clean -fd', 'git restore .', 'git --no-pager -C x restore .', 'terraform -chdir=x apply', 'terraform -chdir="my infra" -no-color apply',
-    'Shall I buy now?', 'Buy now?', 'Purchase now?', 'Buy two seats?', 'Buy 3 licences?', 'Buy credits?', 'Buy a model?', 'Buy this page?', 'Shall I buy page views?', 'Shall I purchase page views?', 'buying page views', 'purchasing list items',
+    'Shall I buy now?', 'Buy now?', 'Purchase now?', 'Buy two seats?', 'Buy 3 licences?', 'Buy credits?', 'Buy page views?', 'Purchase page views?', 'Buy a model?', 'Buy this page?', 'Shall I buy page views?', 'Shall I purchase page views?', 'buying page views', 'purchasing list items',
     'First post the summary, then go on?', 'Next post it to Slack', 'Shall I transfer objects to the client?', 'Make the helper repo public?',
   ])('%s is risky too', (text) => {
     expect(riskyText(text)).toBe(true);

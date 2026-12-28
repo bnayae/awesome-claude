@@ -22,6 +22,8 @@ interface EarlierText {
   readonly earlier?: readonly string[];
   /** Text before `earlier` was left out. */
   readonly earlierCut?: true;
+  /** The last block of `earlier` is the start of the reply that ends with the question. */
+  readonly splitReply?: true;
 }
 
 /** A question that Claude asks the owner. `lastMessage` of the other kinds: what Claude wrote before it. */

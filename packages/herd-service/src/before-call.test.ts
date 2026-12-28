@@ -129,8 +129,10 @@ describe('textBeforeStop', () => {
     ['a hook that let the turn go on', [prompt('go'), oldest(text('Next I paint.')), prompt('Stop hook feedback', { isMeta: true }), said(text(ASKS))], ['Next I paint.']],
     ['lines of Claude Code after it', [prompt('go'), said(text(ASKS)), other, JSON.stringify({ type: 'last-prompt' }), JSON.stringify({ type: 'assistant', isSidechain: true, message: { content: [text('Sub.')] } })]],
   ])('%s', (_name, lines, before) => {
-    expect(textBeforeStop(lines, ASKS, true)).toMatchObject({ found: true, ...(before === undefined ? {} : { earlier: before }) });
+    const isSplit = before?.at(-1)?.trim() === 'Next I paint.';
+    expect(textBeforeStop(lines, ASKS, true)).toMatchObject({ found: true, ...(isSplit ? { splitReply: true } : {}), ...(before === undefined ? {} : { earlier: before }) });
     if (before === undefined) expect(textBeforeStop(lines, ASKS, true)).not.toHaveProperty('earlier');
+    if (!isSplit) expect(textBeforeStop(lines, ASKS, true)).not.toHaveProperty('splitReply');
   });
 
   test.each<[string, string[]]>([
