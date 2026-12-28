@@ -7,7 +7,7 @@ export type DecideAuto = (question: AutoQuestion, rules: readonly ScopedRule[], 
 type AutoAnswer = Extract<AutoDecision, { kind: 'answer' }>;
 
 /** How long the agent may take. */
-export const AUTO_DECIDE_TIMEOUT_MS = 15_000;
+export const AUTO_DECIDE_TIMEOUT_MS = 60_000;
 /** The longest plan and the longest dialog the agent reads whole. A longer one waits for the owner. */
 export const AUTO_PLAN_MAX = 20_000;
 /** The longest answer to a chat question. */

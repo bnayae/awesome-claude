@@ -3,6 +3,7 @@ import type { AutoDecision } from '../../packages/model/src/index.ts';
 import type { AutoCase } from '../../packages/herd-service/src/fixtures/auto-questions.ts';
 
 const MIN_ANSWERED = 0.9;
+// Shorter than the agent's own time limit on purpose: that one is for a rare stall, this one is for normal speed.
 const MAX_P95_MS = 15_000;
 
 export interface EvalRun {

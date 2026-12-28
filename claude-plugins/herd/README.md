@@ -152,7 +152,7 @@ The question dialog and plan approval show their own question text. Herd offers 
 
 Two hooks can wait:
 
-- The `Stop` hook. Where Herd's mod runs, it does not wait for your rules. Without the mod, when rules are in scope, it waits for the agent, up to 15 seconds. When a rule covers the question, it then waits until the countdown ends. Its time limit is 630 seconds.
+- The `Stop` hook. Where Herd's mod runs, it does not wait for your rules. Without the mod, when rules are in scope, it waits for the agent, up to 60 seconds. When a rule covers the question, it then waits until the countdown ends. Its time limit is 630 seconds.
 - The `PermissionRequest` hook. For a permission prompt, it waits up to 120 seconds for Allow or Deny from an open VS Code Herd view. An open Herd page does not hold it. With no VS Code view open, it exits at once. Change the limit with the `HERD_PERMISSION_WAIT_MS` environment variable. For the question dialog and plan approval with rules in scope, it waits for the rule's answer, with a time limit of 630 seconds.
 
 Your own dialog stays open and works while a hook waits. Whichever answers first applies.
@@ -177,7 +177,7 @@ Type `/herd:auto` to see and change your rules in a pane (see [below](#the-herda
 **The countdown.** Herd waits 90 seconds before it answers, or the `waitSeconds` of the rule. No automatic answer comes before the end. The card of the question in the Herd views shows one quiet line: a thin ring that empties, **Automation may answer**, and an **I'll answer** button. The tooltip holds the seconds left. **I'll answer** stops automation for this question only. The card never shows the answer before it is given.
 
 - Until the agent decides, the ring uses 90 seconds, or the rules' own time when all rules in scope have the same one. Then it moves to the time of the rule that fits. If that time is over, the answer comes at once.
-- When no rule fits, the line fades out and the question stays with you. The same happens when the agent gives no decision in 15 seconds.
+- When no rule fits, the line fades out and the question stays with you. The same happens when the agent gives no decision in 60 seconds.
 - A question dialog or a plan is still answered in its own dialog. Claude's own dialogs show no countdown. There, answer in time to stop automation.
 - A question in the chat ends the turn as usual, so you can type at any time. After the wait, Herd's mod sends the answer as a prompt. Where the mod does not run, Claude waits in its `Stop` hook instead, and **I'll answer** ends that wait at once.
 
@@ -242,7 +242,7 @@ A file looks like this:
 - Anything hard to undo or that leaves your machine: delete, migrate, push, merge, deploy, send, pay, credentials. The agent is told so, and a word check in code also stops it. The check reads the whole question, the options and the plan. It is English only, and it sometimes stops a harmless question.
 - A question that only a person can answer, such as a password or a fact that is not in the context.
 - A plan, unless the rule that fits has the word "plan" or "plans" in its `when`. An approved plan also turns on "accept edits".
-- A question that no rule covers, and any failure: the service is down, an error, no clear answer, or no decision in 15 seconds.
+- A question that no rule covers, and any failure: the service is down, an error, no clear answer, or no decision in 60 seconds.
 
 At most 5 automatic answers come after each prompt of yours, counted over all kinds of question. After that the question waits for you. After a service restart, a session needs one new prompt before automation works again.
 

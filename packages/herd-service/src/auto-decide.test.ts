@@ -291,8 +291,8 @@ describe('decideInput', () => {
 describe('claudeDecideAuto', () => {
   const question = chat('Stage 1 is done. May I start stage 2?');
 
-  test('the agent may take 15 seconds', () => {
-    expect(AUTO_DECIDE_TIMEOUT_MS).toBe(15_000);
+  test('the agent may take a minute', () => {
+    expect(AUTO_DECIDE_TIMEOUT_MS).toBe(60_000);
   });
 
   test('sends the input on stdin only, with the given model', async () => {
