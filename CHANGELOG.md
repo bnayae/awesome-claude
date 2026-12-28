@@ -25,8 +25,7 @@ Fixed:
 - Claude plugin: Herd for VS Code is no longer reported as missing when `code --list-extensions` is slow. On a busy machine that command could outlast its 3 second limit. `/herd:context` then printed the install command, and the `/herd` pane offered "get Herd for VS Code" for the whole session. This was seen in Claude Desktop. Now the plugin first looks for Herd in VS Code's own list of installed extensions (`~/.vscode/extensions/extensions.json`), which starts no process. A run of `code` that gives no answer counts as "not known", not as "not installed": `/herd:context` still tries to open the view, and the pane offers nothing and looks again after 30 seconds and after 5 minutes.
 
 Breaking:
-- Herd asks you once more to trust each project or local rule file after this update, because an older version could not show the new parts of a rule. Trust each file again, on the session page or in the `/herd:auto` pane.
-- `ask.mjs` may print `rule` (`id` and `scope`) inside the answer. An automation rule gave that answer. A caller must not treat it as typed by the user.
+- `ask.mjs` may print `rule` (`id` and `scope`) inside the answer. An automation rule gave that answer. A caller must not treat it as typed by the user. The line then also has a `note` that says so.
 - Service protocol 5: the plugin replaces a service older than protocol 5. A client that speaks protocol 4 must move to protocol 5. Update the Herd extension together with the plugin.
 - `/herd:demo` no longer shows scripted states. It does not walk through review, fixing, blocked, failed or skipped. Use a real job to see the Herd views.
 
