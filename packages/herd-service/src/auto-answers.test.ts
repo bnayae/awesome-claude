@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -75,14 +75,15 @@ const REASON = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not t
 const NOTE = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner.';
 const sign = (text: string): string => createHmac('sha256', info.answerKey).update(`n0:${text}`).digest('hex');
 const DIALOG_ANSWERS = { 'Which color?': 'ZEBRA blue', 'Which sizes?': 'Small, Large' };
-const replyOf = (kind: AutoKind): unknown => {
+/** `planText`: what the plan file holds. */
+const replyOf = (kind: AutoKind, planText = 'Paint the wall.'): unknown => {
   switch (kind) {
     case 'chat':
       return { decision: 'continue', ruleId: 'zebra-rule', reason: REASON, sig: sign(`continue:${REASON}`) };
     case 'dialog':
       return { decision: 'answer', answers: DIALOG_ANSWERS, sig: sign(`answer:${JSON.stringify(DIALOG_ANSWERS)}`) };
     case 'plan':
-      return { decision: 'approve-plan', sig: sign('approve-plan') };
+      return { decision: 'approve-plan', sig: sign(`approve-plan:${createHash('sha256').update(planText).digest('hex')}`) };
     case 'page':
       return { answer: { kind: 'choice', choice: 'Green', rule: { id: 'zebra-rule', scope: 'project' } } };
   }
@@ -1052,8 +1053,21 @@ describe('the plan file is what a rule approves, not the text of the call', () =
     const held = permission({ ...input, planFilePath: planFile() });
     await opened();
     await advance(30 * S + LAST_LOOK);
-    expect(await held.done).toEqual(replyOf('plan'));
+    expect(await held.done).toEqual(replyOf('plan', `${PLAN}\n`));
     expect(calls.map(({ question }) => question)).toMatchObject([{ kind: 'plan', plan: `${PLAN}\n` }]);
+  });
+
+  test('line ends, emoji and a last line end reach the agent and the signature as they are in the file', async () => {
+    const text = '# Paint \u{1F600} \u00E9\r\nTwo  walls.\r\n\n';
+    await start();
+    writeFileSync(planFile(), text);
+    const held = permission({ planFilePath: planFile() });
+    await opened();
+    await advance(30 * S + LAST_LOOK);
+    expect(await held.done).toEqual(replyOf('plan', text));
+    expect(calls.map(({ question }) => question)).toMatchObject([{ plan: text }]);
+    // The reply holds only the signature, and nothing that others see holds the text.
+    expect(JSON.stringify([held.body, await session(), logs])).not.toContain('Two  walls');
   });
 
   test('the text of the call is harmless and the file is risky: the owner answers', async () => {

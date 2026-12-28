@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startServer, type RunningServer } from '@herd/herd-service';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { scriptEnv } from './script-env.js';
 
 // What the hook scripts print for the answer of a rule. The service is a fake on a free port, with its file in a temp home.
@@ -80,7 +80,17 @@ const questions = [
   { question: 'Which sizes?', header: 'Size', multiSelect: true, options: [{ label: 'Small' }, { label: 'Large' }] },
 ];
 const dialog = { ...base, hook_event_name: 'PermissionRequest', tool_name: 'AskUserQuestion', tool_input: { questions, metadata: { source: 'x' } } };
-const plan = { ...base, hook_event_name: 'PermissionRequest', tool_name: 'ExitPlanMode', tool_input: { plan: 'Paint the wall.', planFilePath: '/r/plan.md' } };
+const PLAN_DIR = mkdtempSync(path.join(tmpdir(), 'herd-plan-'));
+afterAll(() => { rmSync(PLAN_DIR, { recursive: true, force: true }); });
+const planAt = (name: string, text: string): string => {
+  const file = path.join(PLAN_DIR, name);
+  writeFileSync(file, text);
+  return file;
+};
+const PLAN = '# Paint \u{1F600} \u00E9\r\nTwo  walls.\r\n\n';
+const planHash = (text: string): string => createHash('sha256').update(text).digest('hex');
+const signPlan = (nonce: string, text = PLAN): string => signed(`${nonce}:approve-plan:${planHash(text)}`);
+const plan = { ...base, hook_event_name: 'PermissionRequest', tool_name: 'ExitPlanMode', tool_input: { plan: 'An older plan.', planFilePath: planAt('plan.md', PLAN) } };
 const bash = { ...base, hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'ls' } };
 const ANSWERS = { 'Which color?': 'Blue', 'Which sizes?': 'Small, Large' };
 const signAnswers = (nonce: string, answers: object, key?: string): string => signed(`${nonce}:answer:${JSON.stringify(answers)}`, key);
@@ -109,12 +119,21 @@ describe('permission.mjs', () => {
     expect(JSON.parse(r.stdout)).toEqual(allow({ questions, ...kept, answers: ANSWERS }));
   }, SLOW);
 
-  test('a signed approval prints no plan text: Claude Code would approve that text and write it over the plan file', async () => {
-    await fakeService(json((nonce) => ({ decision: 'approve-plan', sig: signed(`${nonce}:approve-plan`), plan: 'Other' })));
-    const long = { ...plan, tool_input: { ...plan.tool_input, plan: 'x'.repeat(300_000) } };
-    const r = await run('permission.mjs', long);
+  test('a signed approval of the text in the plan file prints no text: Claude Code approves the file', async () => {
+    await fakeService(json((nonce) => ({ decision: 'approve-plan', sig: signPlan(nonce), plan: 'Other' })));
+    const r = await run('permission.mjs', plan);
     expect(r.code).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual(allow({}));
+    expect(readFileSync(plan.tool_input.planFilePath, 'utf8')).toBe(PLAN);
+  }, SLOW);
+
+  test('the file changes while the hook waits: nothing is printed', async () => {
+    const file = planAt('changed.md', PLAN);
+    await fakeService((res, nonce) => {
+      writeFileSync(file, 'Drop the table.');
+      json((n) => ({ decision: 'approve-plan', sig: signPlan(n) }))(res, nonce);
+    });
+    expect(await run('permission.mjs', { ...plan, tool_input: { planFilePath: file } })).toMatchObject({ code: 0, stdout: '' });
   }, SLOW);
 
   const good = { 'Which color?': 'Red', 'Which sizes?': 'Small' };
@@ -129,13 +148,20 @@ describe('permission.mjs', () => {
     ['an answer that is not text', dialog, (nonce) => ({ decision: 'answer', answers: { ...ANSWERS, 'Which color?': 1 }, sig: signAnswers(nonce, { ...ANSWERS, 'Which color?': 1 }) })],
     ['one question without an answer', dialog, (nonce) => ({ decision: 'answer', answers: { 'Which color?': 'Blue' }, sig: signAnswers(nonce, { 'Which color?': 'Blue' }) })],
     ['an answer to a question that was not asked', dialog, (nonce) => ({ decision: 'answer', answers: { ...ANSWERS, 'Push?': 'Yes' }, sig: signAnswers(nonce, { ...ANSWERS, 'Push?': 'Yes' }) })],
-    ['a plan approval for a dialog', dialog, (nonce) => ({ decision: 'approve-plan', sig: signed(`${nonce}:approve-plan`) })],
+    ['a plan approval for a dialog', dialog, (nonce) => ({ decision: 'approve-plan', sig: signPlan(nonce) })],
     ['a plain Allow for a dialog', dialog, (nonce) => ({ behavior: 'allow', sig: signed(`${nonce}:allow`) })],
     ['an answer for a plan', plan, (nonce) => ({ decision: 'answer', answers: {}, sig: signAnswers(nonce, {}) })],
     ['a plain Allow for a plan', plan, (nonce) => ({ behavior: 'allow', sig: signed(`${nonce}:allow`) })],
     ['an approval with the signature of an Allow', plan, (nonce) => ({ decision: 'approve-plan', sig: signed(`${nonce}:allow`) })],
     ['an approval that is not signed', plan, () => ({ decision: 'approve-plan' })],
-    ['a plan approval for another tool', bash, (nonce) => ({ decision: 'approve-plan', sig: signed(`${nonce}:approve-plan`) })],
+    ['an approval signed without the text, as before', plan, (nonce) => ({ decision: 'approve-plan', sig: signed(`${nonce}:approve-plan`) })],
+    ['an approval of another text', plan, (nonce) => ({ decision: 'approve-plan', plan: 'Other', sig: signPlan(nonce, 'Other') })],
+    ['an approval of the text without its last line end', plan, (nonce) => ({ decision: 'approve-plan', sig: signPlan(nonce, PLAN.trimEnd()) })],
+    ['an approval for another nonce', plan, () => ({ decision: 'approve-plan', sig: signPlan('f'.repeat(32)) })],
+    ['an approval with no path of the file', { ...plan, tool_input: { plan: PLAN } }, (nonce) => ({ decision: 'approve-plan', sig: signPlan(nonce) })],
+    ['an approval when the file is gone', { ...plan, tool_input: { plan: PLAN, planFilePath: path.join(PLAN_DIR, 'gone.md') } }, (nonce) => ({ decision: 'approve-plan', sig: signPlan(nonce) })],
+    ['an approval of a file that is too large', { ...plan, tool_input: { planFilePath: planAt('large.md', 'x'.repeat(262_145)) } }, (nonce) => ({ decision: 'approve-plan', sig: signPlan(nonce, 'x'.repeat(262_145)) })],
+    ['a plan approval for another tool', bash, (nonce) => ({ decision: 'approve-plan', sig: signPlan(nonce) })],
     ['an answer for another tool', bash, (nonce) => ({ decision: 'answer', answers: {}, sig: signAnswers(nonce, {}) })],
     ['an empty reply', dialog, () => ({})],
   ])('%s prints nothing, exit 0', async (_name, input, reply) => {
@@ -153,7 +179,7 @@ describe('permission.mjs', () => {
 /** What each script gets, with a reply that it would print. */
 const CASES: readonly (readonly [string, object, Reply])[] = [
   ['permission.mjs', dialog, (nonce) => ({ decision: 'answer', answers: ANSWERS, sig: signAnswers(nonce, ANSWERS) })],
-  ['permission.mjs', plan, (nonce) => ({ decision: 'approve-plan', sig: signed(`${nonce}:approve-plan`) })],
+  ['permission.mjs', plan, (nonce) => ({ decision: 'approve-plan', sig: signPlan(nonce) })],
   ['auto.mjs', { ...base, hook_event_name: 'Stop', last_assistant_message: 'Go on?' }, (nonce) => ({ decision: 'continue', reason: 'Go on.', sig: signed(`${nonce}:continue:Go on.`) })],
   ['answered.mjs', { ...base, hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion' }, (nonce) => ({ note: NOTE, sig: signed(`${nonce}:note:${NOTE}`) })],
   ['report.mjs', { ...base, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {} }, (nonce) => ({ note: NOTE, sig: signed(`${nonce}:note:${NOTE}`) })],

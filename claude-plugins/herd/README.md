@@ -246,7 +246,7 @@ A file looks like this:
 - A question that only a person can answer, such as a password or a fact that is not in the context.
 - A plan, unless the rule that fits has the word "plan" or "plans" in its `when`. An approved plan also turns on "accept edits".
 - A plan that also asks for permissions.
-- A plan whose file Herd cannot read, or whose file changes while the plan waits. The file is what Claude Code approves, so the agent and the word check read the file, not the text that Claude sent with the question.
+- A plan whose file Herd cannot read, or whose file changes before the answer. The file is what Claude Code approves, so the agent and the word check read the file, not the text that Claude sent with the question.
 - A question that Herd cannot read whole: it is too long, the session's transcript cannot be read or does not show it, or Claude Code compacted the session in the same turn and Claude has written little since.
 - A choice or approval on the page when Claude ran another Bash command between the call of `ask.mjs` and the question.
 - A question that no rule covers, and any failure: the service is down, an error, no clear answer, or no decision in 1 minute.

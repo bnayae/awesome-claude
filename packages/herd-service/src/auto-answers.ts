@@ -48,7 +48,7 @@ export interface AnswerRule {
   readonly id: string;
   readonly scope: AutoScope;
 }
-export type DialogReply = { readonly decision: 'answer'; readonly answers: Readonly<Record<string, string>> } | { readonly decision: 'approve-plan' };
+export type DialogReply = { readonly decision: 'answer'; readonly answers: Readonly<Record<string, string>> } | { readonly decision: 'approve-plan'; readonly plan: string };
 export interface ChatReply {
   readonly ruleId: string;
   readonly reason: string;
@@ -494,7 +494,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       };
       const end = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, beforeCall(call)), stillOpen, applies: (rule) => applies(rule) && isSamePlan() });
       if (end.kind !== 'answer') return null;
-      const reply: DialogReply = question.kind === 'plan' ? { decision: 'approve-plan' } : { decision: 'answer', answers: dialogAnswers(question.items, end.decision) };
+      const reply: DialogReply = question.kind === 'plan' ? { decision: 'approve-plan', plan: question.plan } : { decision: 'answer', answers: dialogAnswers(question.items, end.decision) };
       const shown = question.kind === 'plan' ? 'Approved' : end.decision.answers.map(labelsText).join('; ');
       const item = itemOf(question.kind, event.dialogQuestion ?? '', shown, end);
       if (!count(sessionId, cwd, item, gone, (from) => applyAutoAnswer(from, sessionId, item))) return null;

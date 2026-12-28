@@ -992,7 +992,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           await holdForRule(res, async (gone, opened) => {
             const reply = await auto.dialog(event, toolInput, gone, opened);
             if (reply === null) return {};
-            return { ...reply, sig: reply.decision === 'answer' ? signDialogAnswer(answerKey, nonce, reply.answers) : signPlanApproval(answerKey, nonce) };
+            if (reply.decision === 'answer') return { ...reply, sig: signDialogAnswer(answerKey, nonce, reply.answers) };
+            // The text itself stays here: the hook has the file.
+            return { decision: reply.decision, sig: signPlanApproval(answerKey, nonce, reply.plan) };
           });
           return;
         }

@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { PartState, SetupState } from '@herd/claude-cli';
 import { isHerdState, isRecord, num, parseAnswerId, parseChromeInfo, parseDays, parseOpenChoice, parseOpenPageResult, parseProfileSetting, parseUndoRequest, str, type ChromeInfo, type DayKey, type DayStats, type HerdState, type OpenPageResult, type UndoRequest } from '@herd/model';
 import type { Outgoing } from './auto-undo.js';
@@ -204,9 +204,13 @@ export function signDialogAnswer(answerKey: string, nonce: string, answers: Read
   return createHmac('sha256', answerKey).update(`${nonce}:answer:${JSON.stringify(answers)}`).digest('hex');
 }
 
-/** Signs a plan approval for `permission.mjs`: HMAC over `<nonce>:approve-plan`, hex. */
-export function signPlanApproval(answerKey: string, nonce: string): string {
-  return createHmac('sha256', answerKey).update(`${nonce}:approve-plan`).digest('hex');
+/**
+ * Signs a plan approval for `permission.mjs`: HMAC over `<nonce>:approve-plan:<SHA-256 of the plan as hex>`, hex. The hook
+ * takes the hash from the plan file, so the approval counts only for the text that was judged.
+ */
+export function signPlanApproval(answerKey: string, nonce: string, plan: string): string {
+  const hash = createHash('sha256').update(plan).digest('hex');
+  return createHmac('sha256', answerKey).update(`${nonce}:approve-plan:${hash}`).digest('hex');
 }
 
 /** Signs the note that a hook gives to Claude: HMAC over `<nonce>:note:<note>`, hex. */

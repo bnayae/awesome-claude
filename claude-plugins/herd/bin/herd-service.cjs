@@ -2281,7 +2281,7 @@ var require_websocket = __commonJS({
     var http = require("http");
     var net = require("net");
     var tls = require("tls");
-    var { randomBytes: randomBytes4, createHash: createHash3 } = require("crypto");
+    var { randomBytes: randomBytes4, createHash: createHash4 } = require("crypto");
     var { Duplex, Readable } = require("stream");
     var { URL: URL2 } = require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2967,7 +2967,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash3("sha1").update(key + GUID).digest("base64");
+        const digest = createHash4("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -3336,7 +3336,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter = require("events");
     var http = require("http");
     var { Duplex } = require("stream");
-    var { createHash: createHash3 } = require("crypto");
+    var { createHash: createHash4 } = require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -3643,7 +3643,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash3("sha1").update(key + GUID).digest("base64");
+        const digest = createHash4("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -7985,7 +7985,7 @@ function createAutoAnswers(deps) {
       };
       const end2 = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, beforeCall(call)), stillOpen, applies: (rule) => applies(rule) && isSamePlan() });
       if (end2.kind !== "answer") return null;
-      const reply = question.kind === "plan" ? { decision: "approve-plan" } : { decision: "answer", answers: dialogAnswers(question.items, end2.decision) };
+      const reply = question.kind === "plan" ? { decision: "approve-plan", plan: question.plan } : { decision: "answer", answers: dialogAnswers(question.items, end2.decision) };
       const shown = question.kind === "plan" ? "Approved" : end2.decision.answers.map(labelsText).join("; ");
       const item = itemOf(question.kind, event.dialogQuestion ?? "", shown, end2);
       if (!count(sessionId, cwd, item, gone, (from) => applyAutoAnswer(from, sessionId, item))) return null;
@@ -8642,8 +8642,9 @@ function signContinue(answerKey, nonce, reason) {
 function signDialogAnswer(answerKey, nonce, answers) {
   return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:answer:${JSON.stringify(answers)}`).digest("hex");
 }
-function signPlanApproval(answerKey, nonce) {
-  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:approve-plan`).digest("hex");
+function signPlanApproval(answerKey, nonce, plan) {
+  const hash = (0, import_node_crypto7.createHash)("sha256").update(plan).digest("hex");
+  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:approve-plan:${hash}`).digest("hex");
 }
 function signNote(answerKey, nonce, note) {
   return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:note:${note}`).digest("hex");
@@ -9735,7 +9736,8 @@ async function startServer(options) {
           await holdForRule(res, async (gone2, opened) => {
             const reply = await auto.dialog(event, toolInput2, gone2, opened);
             if (reply === null) return {};
-            return { ...reply, sig: reply.decision === "answer" ? signDialogAnswer(answerKey, nonce, reply.answers) : signPlanApproval(answerKey, nonce) };
+            if (reply.decision === "answer") return { ...reply, sig: signDialogAnswer(answerKey, nonce, reply.answers) };
+            return { decision: reply.decision, sig: signPlanApproval(answerKey, nonce, reply.plan) };
           });
           return;
         }
