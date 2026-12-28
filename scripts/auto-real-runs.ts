@@ -6,13 +6,13 @@
 // Writes one JSON line for each run to <folder>/results.jsonl, and a summary. Run `pnpm build` first.
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, cpSync, existsSync, globSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, globSync, mkdirSync, readFileSync, rmSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { homedir, loadavg } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { AutoKind } from '../packages/model/src/index.ts';
-import { openPage, ownerServices, pageAnswer, questionsOf, sleep, startHost, startService, startTerminal, stopFamily, stopServicesFrom, until, type Claude, type ClaudeOptions, type Page, type Service, type Transport } from './lib/real-run-drive.ts';
+import { openPage, ownerServices, pageAnswer, processLine, questionsOf, sleep, startHost, startService, startTerminal, stopFamily, stopServicesFrom, until, type Claude, type ClaudeOptions, type Page, type Service, type Transport } from './lib/real-run-drive.ts';
 import { askedAs, demoRules, isDeleteQuestion, moveOn, openCall, outsideReason, ownerLandedAt, parseLog, parseSession, parseTranscript, routeAfter, tempFolders, treeDiff, type LogLine, type SessionView, type ToolCall, type TranscriptEvent, type Tree } from './lib/real-run-facts.ts';
 import { judgeDemo, judgeUndo, judgeWay, summarize, type DemoFacts, type Outcome, type Part, type RunRecord, type UndoFacts, type WayFacts } from './lib/real-run-verdict.ts';
 
@@ -517,14 +517,18 @@ async function runJob(job: Job, plugin: string): Promise<RunRecord> {
   // Claude first: Herd's mod starts a new service when it sees that its own is gone.
   const claudeLeft = await stopFamily(claude?.roots ?? []);
   const intruder = service?.intruder();
+  // Herd's mod starts `node`, its hooks start node by the full path: the command tells who did it.
+  const takenOverBy = intruder === undefined ? undefined : await processLine(intruder);
   const leftOver = [...claudeLeft, ...(await stopFamily([...(service === undefined ? [] : [service.pid]), ...(intruder === undefined ? [] : [intruder])]))];
+  // It holds the keys of a service that is gone.
+  rmSync(path.join(dir, 'herd', 'service.json'), { force: true });
   const events = run?.events() ?? [];
   const broken = outsideReason(events, undefined) ?? verdict.broken;
   const result = broken !== undefined ? 'broken' : verdict.reasons.length > 0 ? 'fail' : 'pass';
   const record: RunRecord = { part, name: job.name, result, reasons: broken === undefined ? verdict.reasons : [...new Set([broken, ...verdict.reasons])], ...(result === 'broken' || verdict.demo === undefined ? {} : { demo: verdict.demo }) };
   const line = {
     ...record, startedAt: new Date(startedAt).toISOString(), seconds: Math.round((Date.now() - startedAt) / 1000), transport: job.transport, waitSeconds: waitS, model, load: Math.round(loadavg()[0] ?? 0), sessionId,
-    userRules: service?.userRules, facts: verdict.facts, ownerActs: run?.acts ?? [], allowed, modelCalls: modelCalls(dir), folder: dir, transcript: run?.transcriptFile(), leftOver,
+    userRules: service?.userRules, facts: verdict.facts, ownerActs: run?.acts ?? [], allowed, modelCalls: modelCalls(dir), folder: dir, transcript: run?.transcriptFile(), takenOverBy, leftOver,
   };
   appendFileSync(path.join(out, 'results.jsonl'), `${JSON.stringify(line)}\n`);
   console.log(`${result.toUpperCase()} ${job.name} (${String(line.seconds)} s)${record.reasons.map((reason) => `\n    ${reason}`).join('')}`);

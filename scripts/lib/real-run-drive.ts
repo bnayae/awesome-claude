@@ -97,6 +97,12 @@ export async function ownerServices(ownDir: string): Promise<readonly number[]> 
   return otherServices(stdout, ownDir);
 }
 
+/** The start time, parent and command of a process. Undefined when it is gone. */
+export async function processLine(pid: number): Promise<string | undefined> {
+  const { stdout } = await exec('ps', ['-o', 'lstart=,ppid=,command=', '-p', String(pid)]).catch(() => ({ stdout: '' }));
+  return stdout.trim() === '' ? undefined : stdout.trim();
+}
+
 /** Ends the Herd services of this plugin copy. A session of a run can start one after the run looked for the last time. */
 export async function stopServicesFrom(plugin: string): Promise<readonly number[]> {
   const { stdout } = await exec('ps', ['-axo', 'pid=,command='], { maxBuffer: 16 * 1024 * 1024 });
