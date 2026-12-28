@@ -26,6 +26,8 @@ export interface UndoPauses {
   answered(sessionId: string, id: string): void;
   /** Any prompt of the main session that Herd did not send. */
   prompt(sessionId: string, isOwner: boolean): void;
+  /** The last prompt was the owner's: `prompt` was told otherwise. */
+  wasOwner(sessionId: string): void;
   /** Claude works again, so a prompt from now on does not answer the last question. */
   movedOn(sessionId: string): void;
   ended(sessionId: string): void;
@@ -41,6 +43,8 @@ interface TurnQuestion extends PauseQuestion {
   readonly asks: boolean;
   /** The owner sent a prompt before it was known to be a question. */
   readonly hasReply: boolean;
+  /** The last prompt was the reply, if it was the owner's. */
+  readonly mayHaveReply?: boolean;
 }
 
 interface Pause {
@@ -100,9 +104,15 @@ export function createUndoPauses(from: readonly string[], save: (sessionId: stri
       if (pause?.turn === undefined) return;
       const { kind, isOpen, asks, hasReply } = pause.turn;
       // A prompt after a plan may be the reason for a no.
-      const isReply = isOwner && isOpen && kind !== 'plan';
-      if (isReply && asks) end(sessionId);
-      else setTurn(sessionId, pause, { isOpen: false, hasReply: hasReply || isReply });
+      const mayBeReply = isOpen && kind !== 'plan';
+      if (isOwner && mayBeReply && asks) end(sessionId);
+      else setTurn(sessionId, pause, { isOpen: false, hasReply: hasReply || (isOwner && mayBeReply), mayHaveReply: mayBeReply });
+    },
+    wasOwner: (sessionId) => {
+      const pause = pauses.get(sessionId);
+      if (pause?.turn?.mayHaveReply !== true) return;
+      if (pause.turn.asks) end(sessionId);
+      else setTurn(sessionId, pause, { hasReply: true });
     },
     movedOn: (sessionId) => {
       const pause = pauses.get(sessionId);

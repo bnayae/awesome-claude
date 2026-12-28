@@ -1362,21 +1362,25 @@ async function paused(): Promise<void> {
 const ownerPrompt = (prompt: string): Promise<Response> => hook('UserPromptSubmit', { prompt });
 
 describe('the idle stop', () => {
-  const IDLE = 600 * S;
   let stops = 0;
   const quietly = async (): Promise<void> => {
     stops = 0;
-    await start({ idleStopMs: 60, onIdleStop: () => { stops += 1; }, now: () => now });
+    await start({ idleStopMs: 20, onIdleStop: () => { stops += 1; }, now: () => now });
   };
-  /** The session ends its turn, and the clock passes the idle time in small steps. `mod`: it asks once in each. */
+  /**
+   * The clock goes on for 54 s: more than the 30 s after which a silent mod is gone, and less than what counts as a sleep,
+   * also when no idle check runs in between. `mod`: it asks once in each step.
+   */
   const idle = async (mod: boolean): Promise<void> => {
-    for (let ms = 0; ms < IDLE; ms += 9 * S) {
+    for (let step = 0; step < 6; step += 1) {
       if (mod && stops === 0) await next();
       now += 9 * S;
-      await new Promise((done) => setTimeout(done, 1));
+      await new Promise((done) => setTimeout(done, 30));
     }
-    await new Promise((done) => setTimeout(done, 100));
   };
+  /** Several idle checks ran. */
+  const checks = (): Promise<void> => new Promise((done) => setTimeout(done, 150));
+  const stopped = (): Promise<void> => until(() => stops === 1);
   const finished = async (): Promise<void> => {
     rules = [];
     await hook('Stop', { last_assistant_message: 'Done.' });
@@ -1385,13 +1389,15 @@ describe('the idle stop', () => {
   test('an answer that can be undone keeps the service while the mod is there', async () => {
     await quietly();
     const { id } = await answered();
+    await next();
     await finished();
     await idle(true);
+    await checks();
     expect(stops).toBe(0);
     expect(await lastAnswer()).toMatchObject({ id });
     // The mod went away.
     await idle(false);
-    expect(stops).toBe(1);
+    await stopped();
   });
 
   test('with the mod and nothing to undo it stops as before', async () => {
@@ -1399,26 +1405,25 @@ describe('the idle stop', () => {
     await finished();
     await next();
     await idle(false);
-    expect(stops).toBe(1);
+    await stopped();
   });
 
   test('an answer that was undone does not keep it', async () => {
     await quietly();
     await undone();
-    await finished();
-    expect((await lastAnswer()).undone).toBe(true);
-    await next();
+    // From the end of the turn on the service may stop at any moment, also in the middle of a request.
+    await finished().catch(() => undefined);
     await idle(true).catch(() => undefined);
-    expect(stops).toBe(1);
+    await stopped();
   });
 
   test('a computer that slept is not idle time', async () => {
     await quietly();
     await answered();
-    await finished();
     await next();
+    await finished();
     await new Promise((done) => setTimeout(done, 60));
-    now += 10 * IDLE;
+    now += 6_000 * S;
     await new Promise((done) => setTimeout(done, 40));
     expect(stops).toBe(0);
   });
@@ -1776,6 +1781,64 @@ describe('a prompt that is not the owner\'s', () => {
     await countIs(undefined);
   });
 
+  describe('the mod tells of the prompt only after its hook', () => {
+    test('the count starts again, once', async () => {
+      await start();
+      await answered();
+      await nextOf();
+      await ownerPrompt('Go on.');
+      await countIs(1);
+      rules = [rule(5)];
+      const held = ask('dialog');
+      await opened(2);
+      await advance(5 * S);
+      await replyTo(held);
+      await countIs(2);
+      await typed('Go on.');
+      // The answer that came after the prompt still counts.
+      await countIs(1);
+      await typed('Go on.');
+      await countIs(1);
+    });
+
+    test('rules may answer in a new session from then on', async () => {
+      await start();
+      const [route, body] = requestOf('chat');
+      const stops = (): Promise<Response> => post(route, { ...body, session_id: 's2' });
+      await hook('SessionStart', { session_id: 's2' });
+      await post('/auto-undo/next', { sessionId: 's2', tells: true });
+      await hook('UserPromptSubmit', { session_id: 's2', prompt: 'Build it.' });
+      await stops();
+      await advance(S);
+      expect((await session('s2')).autoWait).toBeUndefined();
+      await post('/auto-prompt', { sessionId: 's2', text: 'Build it.' });
+      await stops();
+      await until(async () => (await session('s2')).autoWait !== undefined);
+    });
+
+    test('an older prompt is not corrected: a later one came', async () => {
+      await start();
+      await answered();
+      await nextOf();
+      await ownerPrompt('Go on.');
+      await ownerPrompt('Look at the build.');
+      await typed('Go on.');
+      await countIs(1);
+    });
+
+    test('the reply to the question that was open ends the pause', async () => {
+      await start();
+      await undone();
+      await nextOf();
+      await paused();
+      await ownerPrompt('Take SQLite.');
+      await paused();
+      await typed('Take SQLite.');
+      // The dialog above opened after the prompt, so it was not answered by it.
+      await paused();
+    });
+  });
+
   test('it still ends the wait of a page question', async () => {
     await start();
     await nextOf();
@@ -2077,6 +2140,30 @@ describe('a chat question while the mod is there', () => {
     expect(await held.done).toEqual({});
     expect((await session()).autoSincePrompt).toBe(5);
     expect(calls).toHaveLength(5);
+  });
+
+  test.each([['its hook', (): Promise<unknown> => hook('UserPromptSubmit', { prompt: REASON })], ['the report of the mod', (id: string): Promise<unknown> => next({ tells: true, done: id })]])('%s comes after the answer was taken for lost: it gets its card, log line and Undo, and counts once', async (_name, comes) => {
+    await asked();
+    const id = await answerOf();
+    await polled(61);
+    await left();
+    await comes(id);
+    expect(await session()).toMatchObject({ autoSincePrompt: 1, autoContinues: [{ id, answer: 'ZEBRA text.' }] });
+    expect(logLines()).toHaveLength(1);
+    expect(await next()).toEqual({ undoable: true });
+    expect((await undo(id)).status).toBe(204);
+  });
+
+  test.each([['the owner typed', 'Take blue.', true], ['a schedule sent a prompt', 'Look at the build.', false]])('an answer that never reached the mod is not shown or logged when %s meanwhile', async (_name, prompt, isOwner) => {
+    await asked();
+    await next({ tells: true });
+    await answerOf();
+    if (isOwner) await post('/auto-prompt', { sessionId: 's1', text: prompt });
+    await hook('UserPromptSubmit', { prompt });
+    await polled(61);
+    expect(await session()).not.toHaveProperty('autoContinues');
+    expect((await session()).autoSincePrompt).toBe(1);
+    expect(logLines()).toEqual([]);
   });
 
   test('an answer that never reached the mod counts too, but the question stays and nothing says that it was given', async () => {

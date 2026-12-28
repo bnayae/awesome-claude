@@ -315,7 +315,21 @@ describe('a chat answer whose end is not known counts all the same, once', () =>
     expect(given.got).toEqual(['lost']);
     lands(given.text);
     undos.done('s1', 'c1');
-    expect(given.got).toEqual(['lost']);
+    // Claude has it after all. That is told once.
+    expect(given.got).toEqual(['lost', 'arrived']);
+  });
+
+  test('the mod reports it after it was taken for lost', () => {
+    advance(10 * S);
+    undos.done('s1', 'c1');
+    lands(given.text);
+    expect(given.got).toEqual(['lost', 'arrived']);
+  });
+
+  test('a prompt that holds its text came, but no report: Claude has it', () => {
+    lands(`${given.text} Be brief.`);
+    advance(10 * S);
+    expect(given.got).toEqual(['arrived']);
   });
 
   test('when an undo replaced it', () => {

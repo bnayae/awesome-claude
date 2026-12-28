@@ -4850,10 +4850,12 @@ function applyAutoAnswer(state, sessionId, item) {
   if (running?.kind !== "session") return state;
   return put(state, withAutoContinue({ ...settleQuestion(running, item.at), lastStepAt: item.at }, item));
 }
-function applyAutoCount(state, sessionId, item) {
+function applyAutoCount(state, sessionId, by, item) {
   const session2 = findSession(state, sessionId);
   if (session2 === void 0) return state;
-  return replaceSession(state, item === void 0 ? { ...session2, autoSincePrompt: (session2.autoSincePrompt ?? 0) + 1 } : withAutoContinue(session2, item));
+  const count = Math.max(0, (session2.autoSincePrompt ?? 0) + by);
+  const shown = item === void 0 ? session2 : withAutoContinue(session2, item);
+  return replaceSession(state, count === 0 ? withoutAutoCount(shown) : { ...shown, autoSincePrompt: count });
 }
 function applyAutoWait(state, sessionId, wait) {
   const running = state.agents[sessionId];
@@ -7037,13 +7039,13 @@ function createUndos(deps) {
   const lose = (sessionId, box, sent) => {
     const { letter } = sent;
     drop(box, sent);
-    expect(box, letter.kind === "answer" ? known(letter) : letter);
+    expect(box, letter);
     giveUp(sessionId, letter);
     letter.lost();
   };
   const settleOrLose = (sessionId, box, sent) => {
     for (const one of sent) {
-      if (one.hasLanded === true) settle(sessionId, box, one, now());
+      if (one.hasLanded === true || one.isInPrompt === true) settle(sessionId, box, one, now());
       else lose(sessionId, box, one);
     }
   };
@@ -7160,7 +7162,17 @@ function createUndos(deps) {
     done: (sessionId, answerId) => {
       const box = boxes.get(sessionId);
       const sent = box?.sent.find((one) => idOf(one) === answerId);
-      if (box !== void 0 && sent !== void 0) settle(sessionId, box, sent, now());
+      if (box === void 0) return;
+      if (sent !== void 0) {
+        settle(sessionId, box, sent, now());
+        return;
+      }
+      const letter = box.expected.find((one) => one.answerId === answerId);
+      if (letter === void 0) return;
+      box.expected = box.expected.map((one) => one === letter ? known(letter) : one);
+      box.queue = box.queue.filter((one) => one.answerId !== answerId);
+      letter.reported();
+      letter.arrived(now());
     },
     arrived: (sessionId, prompt, apply) => {
       const box = boxes.get(sessionId);
@@ -7168,7 +7180,12 @@ function createUndos(deps) {
       const isIt = ({ text: text3 }) => text3.trim() === reported2;
       const sent = box?.sent.find((one) => one.hasLanded !== true && isIt(one.letter));
       const letter = sent?.letter ?? box?.expected.find(isIt);
-      if (box === void 0 || letter === void 0) return "no";
+      if (box === void 0) return "no";
+      if (letter === void 0) {
+        const holds = ({ letter: { kind, text: text3 } }) => kind === "answer" && reported2.includes(text3.trim());
+        box.sent = box.sent.map((one) => holds(one) ? { ...one, isInPrompt: true } : one);
+        return "no";
+      }
       const isOther = ({ answerId }) => answerId !== letter.answerId;
       box.expected = box.expected.filter(isOther);
       box.queue = box.queue.filter(isOther);
@@ -7450,9 +7467,15 @@ var SESSIONS_MAX = 1e3;
 var reported = (text3) => wellFormed(text3.slice(0, PROMPT_MAX)).trim();
 function createPromptOrigins(now, schedule) {
   const sessions = /* @__PURE__ */ new Map();
+  const missed = /* @__PURE__ */ new Map();
+  const forgetMissed = (sessionId) => {
+    missed.get(sessionId)?.cancel();
+    missed.delete(sessionId);
+  };
   const end2 = (sessionId) => {
     for (const { cancel } of sessions.get(sessionId)?.typed ?? []) cancel();
     sessions.delete(sessionId);
+    forgetMissed(sessionId);
   };
   const hear = (sessionId, typed) => {
     sessions.delete(sessionId);
@@ -7465,32 +7488,49 @@ function createPromptOrigins(now, schedule) {
     const session2 = sessions.get(sessionId);
     if (session2 !== void 0) sessions.set(sessionId, { ...session2, typed: session2.typed.filter((other) => other !== one) });
   };
+  const isOwner = (sessionId, prompt, ifUnknown) => {
+    const session2 = sessions.get(sessionId);
+    if (session2 === void 0) return ifUnknown;
+    const found = session2.typed.find(({ text: text3 }) => text3 === reported(prompt));
+    if (found !== void 0) {
+      forget(sessionId, found);
+      return true;
+    }
+    if (now() - session2.heardAt <= GONE_MS) return false;
+    end2(sessionId);
+    return ifUnknown;
+  };
   return {
     heard: (sessionId) => {
       hear(sessionId, typedIn(sessionId));
     },
     typed: (sessionId, text3) => {
+      const last = missed.get(sessionId);
+      if (last?.text === reported(text3)) {
+        hear(sessionId, typedIn(sessionId));
+        forgetMissed(sessionId);
+        return { count: last.count };
+      }
       const one = { text: reported(text3), cancel: schedule(TYPED_MS, () => {
         forget(sessionId, one);
       }) };
       hear(sessionId, [...typedIn(sessionId), one]);
       for (const old of typedIn(sessionId).slice(0, -TYPED_MAX)) forget(sessionId, old);
     },
-    isOwner: (sessionId, prompt, ifUnknown = true) => {
-      const session2 = sessions.get(sessionId);
-      if (session2 === void 0) return ifUnknown;
-      const found = session2.typed.find(({ text: text3 }) => text3 === reported(prompt));
-      if (found !== void 0) {
-        forget(sessionId, found);
-        return true;
-      }
-      if (now() - session2.heardAt <= GONE_MS) return false;
-      end2(sessionId);
-      return ifUnknown;
+    isOwner: (sessionId, prompt, ifUnknown = true, count = 0) => {
+      forgetMissed(sessionId);
+      if (isOwner(sessionId, prompt, ifUnknown)) return true;
+      const cancel = schedule(TYPED_MS, () => {
+        missed.delete(sessionId);
+      });
+      missed.set(sessionId, { text: reported(prompt), count, cancel });
+      for (const oldest of [...missed.keys()].slice(0, -SESSIONS_MAX)) forgetMissed(oldest);
+      return false;
     },
     ended: end2,
     stop: () => {
       for (const sessionId of [...sessions.keys()]) end2(sessionId);
+      for (const sessionId of [...missed.keys()]) forgetMissed(sessionId);
     }
   };
 }
@@ -7545,9 +7585,15 @@ function createUndoPauses(from, save) {
       const pause2 = pauses.get(sessionId);
       if (pause2?.turn === void 0) return;
       const { kind, isOpen, asks, hasReply } = pause2.turn;
-      const isReply = isOwner && isOpen && kind !== "plan";
-      if (isReply && asks) end2(sessionId);
-      else setTurn(sessionId, pause2, { isOpen: false, hasReply: hasReply || isReply });
+      const mayBeReply = isOpen && kind !== "plan";
+      if (isOwner && mayBeReply && asks) end2(sessionId);
+      else setTurn(sessionId, pause2, { isOpen: false, hasReply: hasReply || isOwner && mayBeReply, mayHaveReply: mayBeReply });
+    },
+    wasOwner: (sessionId) => {
+      const pause2 = pauses.get(sessionId);
+      if (pause2?.turn?.mayHaveReply !== true) return;
+      if (pause2.turn.asks) end2(sessionId);
+      else setTurn(sessionId, pause2, { hasReply: true });
     },
     movedOn: (sessionId) => {
       const pause2 = pauses.get(sessionId);
@@ -7784,10 +7830,11 @@ function createAutoAnswers(deps) {
     if (end2 === null) return;
     show(end2.decision.question);
     const planned = chatItem(end2);
+    let isCounted = false;
     const given = (at2) => {
       const item = { ...planned, at: at2 };
-      const next = applyAutoContinue(state(), sessionId, item, turn.at);
-      update(next === state() ? applyAutoCount(state(), sessionId, item) : next);
+      const next = isCounted ? state() : applyAutoContinue(state(), sessionId, item, turn.at);
+      update(next === state() ? applyAutoCount(state(), sessionId, isCounted ? 0 : 1, item) : next);
       deps.record(sessionId, cwd, item, "answer");
     };
     undos.sendAnswer(sessionId, {
@@ -7796,8 +7843,8 @@ function createAutoAnswers(deps) {
       mayGo: () => deps.stillStopped(sessionId, turn.at) && rulesIn(sessionId, cwd).some((found) => isSameRule(found, end2.rule)),
       arrived: given,
       lost: () => {
-        if (deps.stillStopped(sessionId, turn.at)) update(applyAutoCount(state(), sessionId));
-        else given(now());
+        isCounted = true;
+        update(applyAutoCount(state(), sessionId, 1));
       }
     });
   };
@@ -7922,7 +7969,11 @@ function createAutoAnswers(deps) {
     },
     isNeeded: () => undos.presentSessions().some((sessionId) => isAwaited(sessionId) || gates.openKind(sessionId) !== void 0),
     typed: (sessionId, text3) => {
-      origins.typed(sessionId, text3);
+      const missed = origins.typed(sessionId, text3);
+      if (missed === void 0) return;
+      update(applyAutoCount(state(), sessionId, -missed.count));
+      deps.ownerPrompted(sessionId);
+      pauses.wasOwner(sessionId);
     },
     received: (event, at2, apply) => {
       const { sessionId } = event;
@@ -7936,7 +7987,7 @@ function createAutoAnswers(deps) {
       const arrival = undos.arrived(sessionId, prompt, (heldUntil) => {
         apply(byHerd, heldUntil);
       });
-      if (arrival === "no") return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt, !undos.answerDue(sessionId)) ? event : { ...event, byOther: true };
+      if (arrival === "no") return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt, !undos.answerDue(sessionId), sessionOf(sessionId)?.autoSincePrompt) ? event : { ...event, byOther: true };
       if (pauses.isOn(sessionId)) gates.ownerActed(sessionId);
       return arrival === "held" ? null : byHerd;
     },
@@ -9302,6 +9353,9 @@ async function startServer(options) {
     decide: options.decideAuto,
     rulesFor,
     belowCap: belowLoopCap,
+    ownerPrompted: (sessionId) => {
+      if (isKnown(sessionId)) promptSeen.add(sessionId);
+    },
     now,
     schedule: options.schedule ?? realSchedule,
     state: () => state,

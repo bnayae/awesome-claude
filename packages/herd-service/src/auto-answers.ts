@@ -74,6 +74,8 @@ export interface AutoAnswersDeps {
   readonly applyStop: (event: StopEvent, at?: number) => boolean;
   /** True while the session still stands at the `Stop` of that time. */
   readonly stillStopped: (sessionId: string, stoppedAt: number) => boolean;
+  /** The last prompt of the session was the owner's, although its event did not say so. */
+  readonly ownerPrompted: (sessionId: string) => void;
   /** The check that shows a chat question when no rule is there to answer it. */
   readonly checkTurnEnd: (sessionId: string, stoppedAt: number, message: string) => void;
   /** The sessions that were paused by an undo in the last run of the service, and what stores a change. Must not throw. */
@@ -421,11 +423,12 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     // It stays the owner's question until Claude has the answer.
     show(end.decision.question);
     const planned = chatItem(end);
+    let isCounted = false;
     const given = (at: number): void => {
       const item = { ...planned, at };
-      const next = applyAutoContinue(state(), sessionId, item, turn.at);
+      const next = isCounted ? state() : applyAutoContinue(state(), sessionId, item, turn.at);
       // A prompt, or the end of the turn, may have come before the mod reported. Claude has it, so it counts all the same.
-      update(next === state() ? applyAutoCount(state(), sessionId, item) : next);
+      update(next === state() ? applyAutoCount(state(), sessionId, isCounted ? 0 : 1, item) : next);
       deps.record(sessionId, cwd, item, 'answer');
     };
     undos.sendAnswer(sessionId, {
@@ -434,9 +437,9 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       mayGo: () => deps.stillStopped(sessionId, turn.at) && rulesIn(sessionId, cwd).some((found) => isSameRule(found, end.rule)),
       arrived: given,
       lost: () => {
-        // No prompt came since: the question is still the owner's, so nothing may say that it was answered.
-        if (deps.stillStopped(sessionId, turn.at)) update(applyAutoCount(state(), sessionId));
-        else given(now());
+        // It may never have reached the mod, so nothing may say that it was given.
+        isCounted = true;
+        update(applyAutoCount(state(), sessionId, 1));
       },
     });
   };
@@ -566,7 +569,14 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       return { undoable: isAwaited(sessionId), prompt };
     },
     isNeeded: () => undos.presentSessions().some((sessionId) => isAwaited(sessionId) || gates.openKind(sessionId) !== undefined),
-    typed: (sessionId, text) => { origins.typed(sessionId, text); },
+    typed: (sessionId, text) => {
+      const missed = origins.typed(sessionId, text);
+      if (missed === undefined) return;
+      // The hook was first, so the prompt counted as another's.
+      update(applyAutoCount(state(), sessionId, -missed.count));
+      deps.ownerPrompted(sessionId);
+      pauses.wasOwner(sessionId);
+    },
     received: (event, at, apply) => {
       const { sessionId } = event;
       if (event.agentId !== undefined) return event;
@@ -577,7 +587,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       const prompt = event.prompt ?? '';
       const byHerd: HookEvent = { ...event, byHerd: true };
       const arrival = undos.arrived(sessionId, prompt, (heldUntil) => { apply(byHerd, heldUntil); });
-      if (arrival === 'no') return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt, !undos.answerDue(sessionId)) ? event : { ...event, byOther: true };
+      if (arrival === 'no') return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt, !undos.answerDue(sessionId), sessionOf(sessionId)?.autoSincePrompt) ? event : { ...event, byOther: true };
       if (pauses.isOn(sessionId)) gates.ownerActed(sessionId);
       return arrival === 'held' ? null : byHerd;
     },

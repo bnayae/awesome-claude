@@ -1,5 +1,5 @@
 import { PROMPT_MAX } from '@herd/model';
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 import { createPromptOrigins, SESSIONS_MAX, type PromptOrigins } from './prompt-origin.js';
 
 let now: number;
@@ -21,7 +21,7 @@ test('with no mod in the session no origin is known, so a prompt counts as the o
 
 test('with the mod only a prompt that it told of is the owner\'s, once', () => {
   origins.heard('s1');
-  expect(origins.isOwner('s1', 'go')).toBe(false);
+  expect(origins.isOwner('s1', 'stop')).toBe(false);
   origins.typed('s1', ' go\n');
   expect(origins.isOwner('s1', 'go on')).toBe(false);
   expect(origins.isOwner('s1', 'go')).toBe(true);
@@ -94,4 +94,30 @@ test('the end of the session forgets it', () => {
   origins.heard('s1');
   origins.ended('s1');
   expect(origins.isOwner('s1', 'go')).toBe(true);
+});
+
+describe('the owner\'s prompt that the mod tells of after its hook', () => {
+  beforeEach(() => {
+    origins.heard('s1');
+    expect(origins.isOwner('s1', 'go', true, 3)).toBe(false);
+  });
+
+  test('is found once, with what was known at its hook, and does not stand for a later one', () => {
+    expect(origins.typed('s1', ' go')).toEqual({ count: 3 });
+    expect(origins.typed('s1', 'go')).toBeUndefined();
+  });
+  test('its text is forgotten after 30 s', () => {
+    expect([...timers.values()]).toEqual([31_000]);
+    for (const run of [...timers.keys()]) run();
+    expect(origins.typed('s1', 'go')).toBeUndefined();
+  });
+  test.each([['another prompt', 'stop'], ['the owner\'s next prompt', 'typed']])('not when %s came after it', (_name, prompt) => {
+    origins.typed('s1', 'typed');
+    origins.isOwner('s1', prompt, true, 4);
+    expect(origins.typed('s1', 'go')).toBeUndefined();
+  });
+  test('no timer is left after the end of the session', () => {
+    origins.ended('s1');
+    expect(timers.size).toBe(0);
+  });
 });

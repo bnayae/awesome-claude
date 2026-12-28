@@ -16,9 +16,9 @@ export interface ChatAnswer {
   readonly text: string;
   /** Asked each time right before it goes out. False, or a throw: the question stays with the owner. */
   readonly mayGo: () => boolean;
-  /** Claude got it at this time. Only now is the question answered. */
+  /** Claude got it at this time. Only now is the question answered. It may come after `lost`. */
   readonly arrived: (at: number) => void;
-  /** It went out, and nobody told how it ended. Called in place of `arrived`. */
+  /** It went out, and nothing says that Claude got it. */
   readonly lost: () => void;
 }
 
@@ -111,6 +111,8 @@ interface Sent {
   readonly isReplaced?: true;
   /** The hook reported it. */
   readonly hasLanded?: true;
+  /** A chat answer: a prompt came that holds its text and more. Another plugin may have added the rest. */
+  readonly isInPrompt?: true;
   /** The held prompt, until it is applied. */
   readonly apply?: (at: number) => void;
   /** How the turn of an undo ended before the mod reported. */
@@ -166,18 +168,18 @@ export function createUndos(deps: UndoDeps): Undos {
     apply?.(at);
     if (over !== undefined) workEnds(sessionId, [letter.answerId], over);
   };
-  /** Nobody told how it ended. A chat answer counts, or the limit of answers would not hold. */
+  /** Nobody told how it ended. A chat answer counts, or the limit of answers would not hold. Its hook or its report may still come. */
   const lose = (sessionId: string, box: Box, sent: Sent): void => {
     const { letter } = sent;
     drop(box, sent);
-    expect(box, letter.kind === 'answer' ? known(letter) : letter);
+    expect(box, letter);
     giveUp(sessionId, letter);
     letter.lost();
   };
   /** The mod went away, or says nothing about these any more. */
   const settleOrLose = (sessionId: string, box: Box, sent: readonly Sent[]): void => {
     for (const one of sent) {
-      if (one.hasLanded === true) settle(sessionId, box, one, now());
+      if (one.hasLanded === true || one.isInPrompt === true) settle(sessionId, box, one, now());
       else lose(sessionId, box, one);
     }
   };
@@ -299,7 +301,18 @@ export function createUndos(deps: UndoDeps): Undos {
     done: (sessionId, answerId) => {
       const box = boxes.get(sessionId);
       const sent = box?.sent.find((one) => idOf(one) === answerId);
-      if (box !== undefined && sent !== undefined) settle(sessionId, box, sent, now());
+      if (box === undefined) return;
+      if (sent !== undefined) {
+        settle(sessionId, box, sent, now());
+        return;
+      }
+      // It was taken for lost.
+      const letter = box.expected.find((one) => one.answerId === answerId);
+      if (letter === undefined) return;
+      box.expected = box.expected.map((one) => (one === letter ? known(letter) : one));
+      box.queue = box.queue.filter((one) => one.answerId !== answerId);
+      letter.reported();
+      letter.arrived(now());
     },
     arrived: (sessionId, prompt, apply) => {
       const box = boxes.get(sessionId);
@@ -307,7 +320,12 @@ export function createUndos(deps: UndoDeps): Undos {
       const isIt = ({ text }: Letter): boolean => text.trim() === reported;
       const sent = box?.sent.find((one) => one.hasLanded !== true && isIt(one.letter));
       const letter = sent?.letter ?? box?.expected.find(isIt);
-      if (box === undefined || letter === undefined) return 'no';
+      if (box === undefined) return 'no';
+      if (letter === undefined) {
+        const holds = ({ letter: { kind, text } }: Sent): boolean => kind === 'answer' && reported.includes(text.trim());
+        box.sent = box.sent.map((one) => (holds(one) ? { ...one, isInPrompt: true } : one));
+        return 'no';
+      }
       // The same undo may also be copied, or wait for the mod.
       const isOther = ({ answerId }: Letter): boolean => answerId !== letter.answerId;
       box.expected = box.expected.filter(isOther);

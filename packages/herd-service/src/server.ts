@@ -703,6 +703,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     decide: options.decideAuto,
     rulesFor,
     belowCap: belowLoopCap,
+    ownerPrompted: (sessionId) => {
+      if (isKnown(sessionId)) promptSeen.add(sessionId);
+    },
     now,
     schedule: options.schedule ?? realSchedule,
     state: () => state,
