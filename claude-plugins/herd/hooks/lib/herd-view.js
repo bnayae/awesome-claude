@@ -990,7 +990,7 @@ var ANSWER_WORDS = {
 };
 function quote(text2) {
   const safe = text2.trim().split(/\r?\n/).map(drawableText).join("\n").replace(/["\u201C-\u201F]/g, "'").replace(/@(?=\S)/g, "@ ");
-  return `"${safe.length > QUOTE_MAX ? `${safe.slice(0, QUOTE_MAX).replace(/[\uD800-\uDBFF]$/, "")}\u2026` : safe}"`;
+  return `"${safe.length > QUOTE_MAX ? `${safe.slice(0, QUOTE_MAX)}\u2026` : safe}"`;
 }
 function undoText(question, answer) {
   return `Stop. I do not agree with this answer: ${quote(answer)} (question: ${quote(question)}).

@@ -10,6 +10,10 @@ let marks: [string, AnswerMark][];
 let present: boolean[];
 let logged: string[];
 let undos: Undos;
+/** What the pause was told. */
+let pause: string[];
+/** The prompts that were applied to the session, by the time given for them. */
+let applied: number[];
 
 const item = (id: string): AutoContinue => ({ id, at: 0, kind: 'dialog', ruleId: 'r', scope: 'local', question: 'Which storage?', answer: 'One JSON file', why: '' });
 
@@ -20,6 +24,8 @@ beforeEach(() => {
   marks = [];
   present = [];
   logged = [];
+  pause = [];
+  applied = [];
   undos = createUndos({
     now: () => nowMs,
     schedule: (ms, run) => {
@@ -35,6 +41,11 @@ beforeEach(() => {
     },
     present: (_sessionId, on) => { if (present.at(-1) !== on) present.push(on); },
     record: (_sessionId, { id }) => { logged.push(id); },
+    pauses: {
+      start: (_sessionId, id) => { pause.push(`start ${id}`); },
+      arrived: (_sessionId, id) => { pause.push(`arrived ${id}`); },
+      dropped: (_sessionId, id) => { pause.push(`dropped ${id}`); },
+    },
   });
 });
 
@@ -51,6 +62,13 @@ function advance(ms: number): void {
 }
 
 const TEXT = 'Stop. Ask me again.';
+/** The hook reports a prompt of the session. */
+const lands = (text: string, sessionId = 's1'): string => undos.arrived(sessionId, text, (at) => { applied.push(at); });
+/** The prompt of the mod went in, and the mod asks again: its submit went well. */
+const goesIn = (text: string): void => {
+  expect(lands(text)).toBe('held');
+  undos.take('s1');
+};
 const chat = (over: Partial<ChatAnswer> = {}): ChatAnswer & { readonly got: string[] } => {
   const got: string[] = [];
   return { answerId: 'c1', text: 'Answered by a rule.', mayGo: () => true, arrived: () => { got.push('arrived'); }, got, ...over };
@@ -60,16 +78,18 @@ describe('an undo', () => {
   test('waits for the mod, goes out once, and arrives as a prompt', () => {
     expect(undos.take('s1')).toBeNull();
     expect(undos.request('s1', 'a1', TEXT)).toBe('waiting');
-    expect(undos.paused('s1')).toBe(true);
+    expect(pause).toEqual(['start a1']);
     expect(marks).toEqual([['a1', 'undoing']]);
     expect(undos.take('s2')).toBeNull();
     expect(undos.take('s1')).toEqual({ kind: 'undo', answerId: 'a1', text: TEXT });
     expect(undos.take('s1')).toBeNull();
-    expect(undos.arrived('s2', TEXT)).toBe(false);
-    expect(undos.arrived('s1', `${TEXT} `)).toBe(true);
+    expect(lands(TEXT, 's2')).toBe('no');
+    expect(lands(`${TEXT} `)).toBe('held');
+    expect(pause).toEqual(['start a1', 'arrived a1']);
+    undos.take('s1');
     expect(logged).toEqual(['a1']);
     // The same words again are typed by a person.
-    expect(undos.arrived('s1', TEXT)).toBe(false);
+    expect(lands(TEXT)).toBe('no');
     undos.workDone('s1');
     expect(items['a1']).toMatchObject({ undone: true });
     undos.workDone('s1');
@@ -80,7 +100,7 @@ describe('an undo', () => {
     undos.take('s1');
     expect(undos.request('s1', 'zz', TEXT)).toBe('unknown');
     expect(undos.request('s2', 'a1', TEXT)).toBe('unknown');
-    expect(undos.paused('s1')).toBe(false);
+    expect(pause).toEqual([]);
     expect(undos.take('s1')).toBeNull();
   });
 
@@ -90,7 +110,7 @@ describe('an undo', () => {
     expect(undos.request('s1', 'a1', 'Other words.')).toBe('already');
     expect(undos.take('s1')?.text).toBe(TEXT);
     expect(undos.take('s1')).toBeNull();
-    undos.arrived('s1', TEXT);
+    goesIn(TEXT);
     undos.workDone('s1');
     expect(undos.request('s1', 'a1', TEXT)).toBe('already');
   });
@@ -101,7 +121,7 @@ describe('an undo', () => {
     undos.request('s1', 'a2', 'Second.');
     expect(undos.take('s1')?.answerId).toBe('a1');
     expect(undos.take('s1')).toBeNull();
-    undos.arrived('s1', TEXT);
+    lands(TEXT);
     expect(undos.take('s1')?.answerId).toBe('a2');
   });
 
@@ -116,7 +136,7 @@ describe('an undo', () => {
     undos.failed('s1', 'a1');
     expect(undos.take('s1')).toBeNull();
     expect(items['a1']).toEqual(item('a1'));
-    expect(undos.paused('s1')).toBe(true);
+    expect(pause).toEqual(['start a1', 'start a1', 'dropped a1']);
     expect(undos.request('s1', 'a1', TEXT)).toBe('waiting');
   });
 
@@ -130,7 +150,7 @@ describe('an undo', () => {
       undos.take('s1');
     }
     expect(items['a1']).toEqual(item('a1'));
-    expect(undos.arrived('s1', TEXT)).toBe(true);
+    expect(lands(TEXT)).toBe('now');
     expect(items['a1']).toMatchObject({ undoing: true });
   });
 
@@ -140,40 +160,125 @@ describe('an undo', () => {
     undos.ended('s1');
     expect(items['a1']).toEqual(item('a1'));
     expect(undos.modPresent('s1')).toBe(false);
-    expect(undos.paused('s1')).toBe(false);
     expect(undos.take('s1')).toBeNull();
-    expect(undos.arrived('s1', TEXT)).toBe(false);
+    expect(lands(TEXT)).toBe('no');
   });
 });
 
-describe('the pause', () => {
-  test('ends when the owner answers a question, not before the undo is with Claude', () => {
+describe('a prompt that was reported but may not have gone in', () => {
+  // Another plugin's hook can refuse a prompt after Herd's hook reported it.
+  beforeEach(() => {
     undos.take('s1');
     undos.request('s1', 'a1', TEXT);
-    undos.ownerAnswered('s1');
-    expect(undos.paused('s1')).toBe(true);
     undos.take('s1');
-    undos.ownerAnswered('s1');
-    expect(undos.paused('s1')).toBe(true);
-    undos.arrived('s1', TEXT);
-    expect(undos.paused('s1')).toBe(true);
-    undos.ownerAnswered('s1');
-    expect(undos.paused('s1')).toBe(false);
+    advance(S);
+    expect(lands(TEXT)).toBe('held');
+    marks = [];
+  });
+
+  test('is not applied, and not logged, until the mod asks again', () => {
+    expect([applied, logged]).toEqual([[], []]);
+    undos.workDone('s1');
+    expect(marks).toEqual([]);
+    advance(S);
+    undos.take('s1');
+    expect([applied, logged]).toEqual([[nowMs], ['a1']]);
+    undos.workDone('s1');
+    expect(items['a1']).toMatchObject({ undone: true });
+  });
+
+  test('is still open while the mod says that its submit runs', () => {
+    undos.take('s1', 'a1');
+    expect(applied).toEqual([]);
+    undos.take('s1');
+    expect(applied).toHaveLength(1);
+  });
+
+  test('was refused: it goes out once more, then the undo button is back', () => {
+    undos.failed('s1', 'a1');
+    expect(undos.take('s1')?.answerId).toBe('a1');
+    expect(lands(TEXT)).toBe('held');
+    undos.failed('s1', 'a1');
+    expect(undos.take('s1')).toBeNull();
+    expect(items['a1']).toEqual(item('a1'));
+    expect([applied, logged]).toEqual([[], []]);
+    expect(pause).toEqual(['start a1', 'arrived a1', 'start a1', 'arrived a1', 'dropped a1']);
+  });
+
+  test('went in when its turn does something, once', () => {
+    undos.turnRuns('s1', 77);
+    expect([applied, logged]).toEqual([[77], ['a1']]);
+    undos.take('s1');
+    undos.turnRuns('s1', 78);
+    expect(applied).toEqual([77]);
+  });
+
+  test('counts as gone in when the mod goes away', () => {
+    advance(10 * S);
+    expect(applied).toHaveLength(1);
+    expect(items['a1']).toMatchObject({ undoing: true });
+  });
+});
+
+describe('the work of an undo', () => {
+  test('that failed gives the undo button back', () => {
+    undos.take('s1');
+    undos.request('s1', 'a1', TEXT);
+    undos.take('s1');
+    goesIn(TEXT);
+    undos.workFailed('s1');
+    expect(items['a1']).toEqual(item('a1'));
+    undos.workDone('s1');
+    expect(items['a1']).toEqual(item('a1'));
+    expect(undos.request('s1', 'a1', TEXT)).toBe('waiting');
+  });
+});
+
+describe('no undo goes in twice', () => {
+  test('a submit that still waits after a minute is not lost', () => {
+    undos.take('s1');
+    undos.request('s1', 'a1', TEXT);
+    undos.take('s1');
+    for (let i = 0; i < 90; i += 1) {
+      advance(S);
+      expect(undos.take('s1', 'a1')).toBeNull();
+    }
+    expect(items['a1']).toMatchObject({ undoing: true });
+    expect(undos.request('s1', 'a1', TEXT)).toBe('already');
+  });
+
+  test('a copied message and one through the mod: the first that arrives drops the other', () => {
+    undos.request('s1', 'a1', 'Copied.');
+    undos.take('s1');
+    undos.request('s1', 'a1', TEXT);
+    expect(lands('Copied.')).toBe('now');
+    expect(undos.take('s1')).toBeNull();
+    expect(lands(TEXT)).toBe('no');
+  });
+
+  test('the same when the mod has it already', () => {
+    undos.request('s1', 'a1', 'Copied.');
+    undos.take('s1');
+    undos.request('s1', 'a1', TEXT);
+    undos.take('s1');
+    goesIn(TEXT);
+    expect(lands('Copied.')).toBe('no');
+    expect(logged).toEqual(['a1']);
   });
 });
 
 describe('without the mod', () => {
   test('a copied message pauses only when it arrives', () => {
     expect(undos.request('s1', 'a1', TEXT)).toBe('waiting');
-    expect(undos.paused('s1')).toBe(false);
+    expect(pause).toEqual([]);
     expect(marks).toEqual([]);
     // Pressed again with other words: the last copy counts.
     expect(undos.request('s1', 'a1', 'Other words.')).toBe('waiting');
     // A mod that comes later must not send what the owner pastes.
     expect(undos.take('s1')).toBeNull();
-    expect(undos.arrived('s1', TEXT)).toBe(false);
-    expect(undos.arrived('s1', 'Other words.')).toBe(true);
-    expect(undos.paused('s1')).toBe(true);
+    expect(lands(TEXT)).toBe('no');
+    expect(lands('Other words.')).toBe('now');
+    expect(pause).toEqual(['arrived a1']);
     expect(items['a1']).toMatchObject({ undoing: true });
   });
 });
@@ -207,7 +312,7 @@ describe('the mod', () => {
     undos.take('s1');
     undos.request('s1', 'a1', TEXT);
     undos.take('s1');
-    undos.arrived('s1', TEXT);
+    goesIn(TEXT);
     advance(10 * S);
     expect(items['a1']).toMatchObject({ undoing: true });
   });
@@ -220,18 +325,19 @@ describe('a chat answer', () => {
     undos.sendAnswer('s1', answer);
     expect(undos.take('s1')).toEqual({ kind: 'answer', answerId: 'c1', text: answer.text });
     expect(undos.take('s1')).toBeNull();
+    expect(lands(answer.text)).toBe('held');
     expect(answer.got).toEqual([]);
-    expect(undos.arrived('s1', answer.text)).toBe(true);
+    undos.take('s1');
     expect(answer.got).toEqual(['arrived']);
-    expect(undos.arrived('s1', answer.text)).toBe(false);
-    expect(undos.paused('s1')).toBe(false);
+    expect(lands(answer.text)).toBe('no');
+    expect(pause).toEqual([]);
   });
 
   test.each([['says no', () => false], ['throws', () => { throw new Error('x'); }]])('the check right before it goes out %s: it never goes', (_name, mayGo: () => boolean) => {
     undos.take('s1');
     undos.sendAnswer('s1', chat({ mayGo }));
     expect(undos.take('s1')).toBeNull();
-    expect(undos.arrived('s1', chat().text)).toBe(false);
+    expect(lands(chat().text)).toBe('no');
   });
 
   test('a submit that failed is checked again and tried once more, then dropped', () => {
@@ -252,8 +358,33 @@ describe('a chat answer', () => {
     undos.sendAnswer('s1', chat());
     undos.request('s1', 'a1', TEXT);
     expect(undos.take('s1')?.kind).toBe('undo');
-    undos.arrived('s1', TEXT);
+    lands(TEXT);
     expect(undos.take('s1')).toBeNull();
+  });
+
+  test('an undo replaces the chat answer that the mod has; one that arrives late still counts', () => {
+    const answer = chat();
+    undos.take('s1');
+    undos.sendAnswer('s1', answer);
+    undos.take('s1');
+    undos.request('s1', 'a1', TEXT);
+    expect(undos.take('s1', 'c1')?.kind).toBe('undo');
+    expect(lands(answer.text)).toBe('now');
+    expect(answer.got).toEqual(['arrived']);
+  });
+
+  test('one that was reported and then refused never counts', () => {
+    const answer = chat();
+    undos.take('s1');
+    undos.sendAnswer('s1', answer);
+    undos.take('s1');
+    lands(answer.text);
+    undos.failed('s1', 'c1');
+    undos.take('s1');
+    lands(answer.text);
+    undos.failed('s1', 'c1');
+    expect(undos.take('s1')).toBeNull();
+    expect([answer.got, applied]).toEqual([[], []]);
   });
 });
 

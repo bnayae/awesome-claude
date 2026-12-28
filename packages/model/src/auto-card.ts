@@ -44,8 +44,7 @@ interface Answers {
  */
 function quote(text: string): string {
   const safe = text.trim().split(/\r?\n/).map(drawableText).join('\n').replace(/["\u201C-\u201F]/g, "'").replace(/@(?=\S)/g, '@ ');
-  // The cut must not leave half a surrogate pair.
-  return `"${safe.length > QUOTE_MAX ? `${safe.slice(0, QUOTE_MAX).replace(/[\uD800-\uDBFF]$/, '')}…` : safe}"`;
+  return `"${safe.length > QUOTE_MAX ? `${safe.slice(0, QUOTE_MAX)}…` : safe}"`;
 }
 
 /** The message that an undo sends to Claude. The owner may change it first. */

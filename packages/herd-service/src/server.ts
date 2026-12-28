@@ -19,6 +19,7 @@ import { createPageClients, pageMessage, pageSocketSession, servePage, type Page
 import { buildShell, fallbackPolicy, fallbackShell, shellPolicy, type PageFonts } from './page-shell.js';
 import { freshLinks, loadMonitorLinks, saveMonitorLinks, type MonitorLinks } from './monitor-links-store.js';
 import { freshGuides, loadTaskGuides, saveTaskGuides, type TaskGuides } from './task-guides-store.js';
+import { loadUndoPauses, saveUndoPauses } from './undo-pause.js';
 import { loadHistory, saveHistory } from './history-store.js';
 import { loadStats, saveStats } from './stats-store.js';
 import type { Summarize } from './summarizer.js';
@@ -429,7 +430,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // Checked against the spec the service stored, never one the page sends.
       const answer = parseAskAnswer(raw, ask.spec);
       if (answer === null) return;
-      auto.ownerAnswered(sessionId);
+      auto.pageAnswered(sessionId, askId);
       held.finish({ answer });
     },
     trustRules: (sessionId, file, hash) => {
@@ -561,6 +562,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return;
       }
       if (verdict === null || stopped !== undefined) return;
+      auto.turnAsks(sessionId, stoppedAt);
       update(applyTurnQuestion(state, sessionId, verdict, stoppedAt));
     } catch (error) {
       log(`turn-end check failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -654,8 +656,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
    */
   const emit = (given: HookEvent, at: number = now()): number | undefined => {
     if (options.helperCwd !== undefined && given.cwd === options.helperCwd) return undefined;
-    const event = auto.received(given);
-    auto.onEvent(event);
+    const event = auto.received(given, at, applyEvent);
+    if (event !== null) applyEvent(event, at);
+    return at;
+  };
+  const applyEvent = (event: HookEvent, at: number): void => {
+    auto.onEvent(event, at);
     countUsage(event);
     // The turn's last commits: count them before the session moves to history, past the throttle.
     if (event.event === 'Stop' || event.event === 'StopFailure') runCommits(event.sessionId);
@@ -682,7 +688,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (promptExcerpt(event.prompt).cut) void summarizePrompt(event.sessionId, promptCount, event.prompt);
     }
     if (event.event === 'Stop' && event.agentId === undefined) checkTurnEnd(event.sessionId, at, event.lastAssistantMessage);
-    return at;
   };
 
   /** The rules in scope for `cwd`. A read that throws gives none: the question waits for the owner. */
@@ -703,6 +708,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
     return (session?.autoSincePrompt ?? 0) < AUTO_LOOP_CAP;
   };
+  const storedPauses = loadUndoPauses(options.home, log);
   const auto = createAutoAnswers({
     decide: options.decideAuto,
     rulesFor,
@@ -722,6 +728,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     applyStop: (event, at = now()) => emit(event, at) !== undefined && stillStopped(event.sessionId, at),
     stillStopped,
     checkTurnEnd,
+    pausedSessions: storedPauses.sessions,
+    savePaused: (sessionIds) => {
+      if (!storedPauses.writable) return;
+      try {
+        saveUndoPauses(options.home, sessionIds);
+      } catch (error) {
+        log(`could not write the undo pauses file: ${String(error)}`);
+      }
+    },
   });
 
   const authorized = (req: IncomingMessage): boolean => {
@@ -884,12 +899,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         // answered.mjs: the question dialog closed, whoever answered it.
         const raw = parseJson(body);
         const sessionId = isRecord(raw) ? raw['sessionId'] : undefined;
+        const toolUseId = isRecord(raw) ? raw['toolUseId'] : undefined;
         const nonce = nonceOf(req);
         if (typeof sessionId !== 'string' || sessionId === '' || nonce === undefined) {
           send(res, 400);
           return;
         }
-        auto.dialogClosed(sessionId);
+        auto.dialogClosed(sessionId, typeof toolUseId === 'string' ? toolUseId : undefined);
         const note = auto.takeNote(sessionId);
         send(res, 200, note === undefined ? {} : { note, sig: signNote(answerKey, nonce, note) });
         return;
@@ -1038,17 +1054,33 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         else send(res, auto.close(close.sessionId, close.answerId) ? 204 : 404);
         return;
       }
+      if (route === '/auto-prompt') {
+        // The mod of the session saw the owner send this prompt. Its hook, which comes next, does not say who sent it.
+        const raw = parseJson(body);
+        const { sessionId, text } = isRecord(raw) ? raw : {};
+        if (typeof sessionId !== 'string' || sessionId === '' || typeof text !== 'string') {
+          send(res, 400);
+          return;
+        }
+        auto.typed(sessionId, text);
+        send(res, 204);
+        return;
+      }
       if (route === '/auto-undo/next') {
         // The mod of the session asks for a prompt to submit. Without a nonce it could not check the text.
         const raw = parseJson(body);
         const sessionId = isRecord(raw) ? raw['sessionId'] : undefined;
-        const failed = isRecord(raw) ? raw['failed'] : undefined;
+        const { failed, pending, tells } = isRecord(raw) ? raw : {};
         const nonce = nonceOf(req);
         if (typeof sessionId !== 'string' || sessionId === '' || nonce === undefined) {
           send(res, 400);
           return;
         }
-        const { undoable, prompt } = auto.nextPrompt(sessionId, typeof failed === 'string' ? failed : undefined);
+        const { undoable, prompt } = auto.nextPrompt(sessionId, {
+          failed: typeof failed === 'string' ? failed : undefined,
+          pending: typeof pending === 'string' ? pending : undefined,
+          tells: tells === true,
+        });
         if (prompt === null) send(res, 200, { undoable });
         else send(res, 200, { undoable, [prompt.kind]: { answerId: prompt.answerId, text: prompt.text }, sig: signPrompt(answerKey, nonce, sessionId, prompt) });
         return;

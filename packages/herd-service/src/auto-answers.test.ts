@@ -1330,6 +1330,37 @@ const SENDERS: readonly (readonly [string, Send])[] = [
   }],
 ];
 
+/** The prompt of the mod went in: the hook reports it, and the mod asks again. */
+async function land(text: string): Promise<void> {
+  await hook('UserPromptSubmit', { prompt: text });
+  await next();
+}
+/** A rule answered a dialog, the owner pressed Undo, and Claude has the message. */
+async function undone(): Promise<string> {
+  const { id } = await answered();
+  await next();
+  await undo(id);
+  await next();
+  await land(UNDO);
+  return id;
+}
+/** The hook of the newest dialog that the owner answered. */
+const closeDialog = (over: object = {}): Promise<Response> => post('/auto-note', { sessionId: 's1', toolUseId: `toolu_${String(toolCalls)}`, ...over });
+/** The next dialog opens a gate. */
+async function automated(): Promise<void> {
+  const before = calls.length;
+  const held = ask('dialog');
+  await opened(before + 1);
+  held.drop();
+}
+/** The next dialog waits for the owner. */
+async function paused(): Promise<void> {
+  const before = calls.length;
+  expect(await ask('dialog').done).toEqual({});
+  expect(calls).toHaveLength(before);
+}
+const ownerPrompt = (prompt: string): Promise<Response> => hook('UserPromptSubmit', { prompt });
+
 describe('undo', () => {
   test.each(SENDERS)('%s asks for it: it goes to the mod once, and the question comes back for the owner only', async (_name, send) => {
     await start();
@@ -1342,7 +1373,7 @@ describe('undo', () => {
     expect(await next()).toEqual({ undoable: true });
     expect(logLines()).toHaveLength(1);
 
-    await hook('UserPromptSubmit', { prompt: UNDO });
+    await land(UNDO);
     expect(await session()).toMatchObject({ autoSincePrompt: 1, task: 'paint the wall' });
     expect(await lastAnswer()).toMatchObject({ undoing: true });
     expect(logLines()[1]).toMatchObject({ sessionId: 's1', ruleId: 'zebra-rule', scope: 'project', kind: 'dialog', event: 'undo' });
@@ -1359,53 +1390,20 @@ describe('undo', () => {
     expect(item).not.toHaveProperty('undoing');
 
     // The owner answers it in Claude's dialog: the next question gets a rule again.
-    await post('/auto-note', { sessionId: 's1' });
-    ask('dialog');
-    await opened(2);
-  });
-
-  test('a prompt of the owner ends the pause and starts the count again', async () => {
-    await start();
-    const { id } = await answered();
-    await next();
-    await undo(id);
-    await next();
-    await hook('UserPromptSubmit', { prompt: UNDO });
-    expect(await ask('dialog').done).toEqual({});
-    // The same words a second time are typed by a person.
-    await hook('UserPromptSubmit', { prompt: UNDO });
-    expect(await session()).not.toHaveProperty('autoSincePrompt');
-    ask('dialog');
-    await opened(2);
-  });
-
-  test("the answer of a dialog that closed late does not end the pause of an undo that is on its way", async () => {
-    await start();
-    const { id } = await answered();
-    await next();
-    await undo(id);
-    await post('/auto-note', { sessionId: 's1' });
-    await next();
-    await hook('UserPromptSubmit', { prompt: UNDO });
-    expect(await ask('dialog').done).toEqual({});
-    expect(calls).toHaveLength(1);
+    await closeDialog();
+    await automated();
   });
 
   test('an answer on the session page ends the pause', async () => {
     await start();
-    const { id } = await answered();
-    await next();
-    await undo(id);
-    await next();
-    await hook('UserPromptSubmit', { prompt: UNDO });
+    await undone();
     await watch();
     const held = ask('page');
     await until(async () => (await session()).ask !== undefined);
     expect(await lastAnswer()).toMatchObject({ undone: true });
     pageSocket?.send(JSON.stringify({ type: 'ask-answer', askId: (await session()).ask?.id, answer: { kind: 'choice', choice: 'Red' } }));
     expect(await held.done).toEqual({ answer: { kind: 'choice', choice: 'Red' } });
-    ask('dialog');
-    await opened(2);
+    await automated();
   });
 
   test.each(KINDS)('it ends the wait of an open question: %s', async (kind) => {
@@ -1432,7 +1430,7 @@ describe('undo', () => {
     await next();
     expect((await undo(id)).status).toBe(204);
     expect(await next()).toMatchObject({ undo: { answerId: id } });
-    await hook('UserPromptSubmit', { prompt: UNDO });
+    await land(UNDO);
     expect((await snapshot()).agents['s1']).toMatchObject({ autoSincePrompt: 1 });
     await hook('Stop', { last_assistant_message: 'Undone.' });
     expect(await lastAnswer()).toMatchObject({ undone: true });
@@ -1513,6 +1511,217 @@ describe('undo', () => {
   });
 });
 
+describe('after an undo, automation is off until the owner answers a question that opened after it', () => {
+  test('the owner types while Claude undoes, then the question comes again: the count starts again, the pause stays', async () => {
+    await start();
+    await undone();
+    await ownerPrompt('Keep the README too.');
+    expect(await session()).not.toHaveProperty('autoSincePrompt');
+    expect((await lastAnswer()).undone).toBeUndefined();
+    await paused();
+    expect(await lastAnswer()).toMatchObject({ undone: true });
+    await closeDialog();
+    await automated();
+  });
+
+  test('a page question from before the undo, answered after it, does not end it', async () => {
+    await start();
+    await watch();
+    const { id } = await answered();
+    rules = [];
+    const held = ask('page');
+    await until(async () => (await session()).ask !== undefined);
+    rules = [rule(30)];
+    await next();
+    await undo(id);
+    await next();
+    await land(UNDO);
+    pageSocket?.send(JSON.stringify({ type: 'ask-answer', askId: (await session()).ask?.id, answer: { kind: 'choice', choice: 'Red' } }));
+    await held.done;
+    await paused();
+  });
+
+  test.each([['before the undo', 'toolu_1'], ['of an older script, with no id', undefined]])('the end of a dialog %s does not end it', async (_name, toolUseId) => {
+    await start();
+    await undone();
+    await paused();
+    await closeDialog({ toolUseId });
+    await paused();
+  });
+
+  test('a dialog that the owner closed, and then typed', async () => {
+    await start();
+    await undone();
+    await paused();
+    await ownerPrompt('Take SQLite.');
+    await automated();
+  });
+
+  const stop = (over: Partial<ServerOptions> = {}): Promise<unknown> => post('/auto', hookBody('Stop', { last_assistant_message: 'Which paint?', ...over }));
+  test('a chat question ends it when the owner answers it', async () => {
+    await start({ judgeTurnEnd: () => Promise.resolve('Which paint?') });
+    await undone();
+    await stop();
+    await until(async () => (await session()).question === 'Which paint?');
+    await ownerPrompt('Red.');
+    await automated();
+  });
+
+  test('a chat question ends it too when the check comes after the answer', async () => {
+    let say: (question: string) => void = () => undefined;
+    await start({ judgeTurnEnd: () => new Promise((done) => { say = done; }) });
+    await undone();
+    await stop();
+    await ownerPrompt('Red.');
+    say('Which paint?');
+    await snapshot();
+    await automated();
+  });
+
+  test('a turn that ends with no question, and the next prompt, do not end it', async () => {
+    await start({ judgeTurnEnd: () => Promise.resolve(null) });
+    await undone();
+    await stop();
+    await ownerPrompt('Go on.');
+    await paused();
+  });
+
+  test.each([['approves', {}, automated], ['rejects', { is_error: true }, paused]])('the owner %s the plan', async (_name, over, expected) => {
+    await start();
+    await undone();
+    expect(await ask('plan').done).toEqual({});
+    appendFileSync(transcript(), line('user', [{ type: 'tool_result', tool_use_id: `toolu_${String(toolCalls)}`, content: 'x', ...over }]));
+    await hook('PreToolUse', { tool_name: 'Read', tool_input: {} });
+    await new Promise((done) => setTimeout(done, 100));
+    await expected();
+  });
+
+  test('it holds after the session ended and was resumed', async () => {
+    await start();
+    await undone();
+    await hook('SessionEnd');
+    await hook('SessionStart', { source: 'resume' });
+    await ownerPrompt('Go on.');
+    await paused();
+  });
+
+  test('it holds after the service was started again, and the file has only the id', async () => {
+    await start();
+    await undone();
+    await server?.stop();
+    await start();
+    expect(readFileSync(path.join(home, 'undo-pauses.json'), 'utf8')).toContain('"s1"');
+    expect(readFileSync(path.join(home, 'undo-pauses.json'), 'utf8')).not.toContain('Stop.');
+    await paused();
+    await closeDialog();
+    await automated();
+  });
+});
+
+describe('a prompt that is not the owner\'s', () => {
+  /** A mod that tells of the owner's prompts asks. */
+  const nextOf = (): Promise<unknown> => next({ tells: true });
+  const typed = (text: string): Promise<Response> => post('/auto-prompt', { sessionId: 's1', text });
+  async function countIs(count: number | undefined): Promise<void> {
+    expect((await session()).autoSincePrompt).toBe(count);
+  }
+
+  test('of a schedule or a channel: the count and the pause stay, the turn starts', async () => {
+    await start();
+    await answered();
+    await nextOf();
+    await ownerPrompt('Look at the build.');
+    await countIs(1);
+    expect((await session()).task).toBe('Look at the build.');
+    await typed('Paint it.');
+    await ownerPrompt('Paint it.');
+    await countIs(undefined);
+  });
+
+  test('after an undo it does not answer the open question', async () => {
+    await start();
+    await undone();
+    await paused();
+    await nextOf();
+    await ownerPrompt('Look at the build.');
+    await paused();
+  });
+
+  test('a prompt that another plugin rewrote is not known: closed', async () => {
+    await start();
+    await undone();
+    await nextOf();
+    await paused();
+    await typed('Take SQLite.');
+    await ownerPrompt('Take SQLite. Be brief.');
+    await countIs(1);
+    await paused();
+  });
+
+  test.each<[string, object | undefined]>([['with no mod', undefined], ['with a mod that does not tell', {}]])('%s a prompt starts the count again, as no origin is known', async (_name, over) => {
+    await start();
+    await answered();
+    if (over !== undefined) await next(over);
+    await ownerPrompt('Go on.');
+    await countIs(undefined);
+  });
+
+  test('it still ends the wait of a page question', async () => {
+    await start();
+    await nextOf();
+    const held = ask('page');
+    await opened();
+    await ownerPrompt('Look at the build.');
+    await leftToOwner('page', held);
+    held.drop();
+  });
+
+  test('the route needs the token, an id and a text, and logs nothing', async () => {
+    await start();
+    expect((await post('/auto-prompt', { sessionId: 's1', text: 'x' }, { 'x-herd-token': 'wrong' })).status).toBe(401);
+    for (const body of [{}, { sessionId: '', text: 'x' }, { sessionId: 's1' }, { sessionId: 's1', text: 7 }, { text: 'x' }]) expect((await post('/auto-prompt', body)).status).toBe(400);
+    expect((await typed('ZEBRA')).status).toBe(204);
+    expect(logs).toEqual([]);
+  });
+});
+
+describe('the card says Undone only when Claude had the undo and ended its turn', () => {
+  test('a turn that failed gives the button back', async () => {
+    await start();
+    const id = await undone();
+    await hook('StopFailure', { error: 'rate_limit' });
+    expect(await lastAnswer()).not.toHaveProperty('undone');
+    expect(await lastAnswer()).not.toHaveProperty('undoing');
+    expect((await undo(id)).status).toBe(204);
+  });
+
+  test("the owner's prompt does not say it; the end of the turn does", async () => {
+    await start();
+    await undone();
+    await ownerPrompt('Keep the README too.');
+    expect(await lastAnswer()).toMatchObject({ undoing: true });
+    await hook('Stop', { last_assistant_message: 'Done.' });
+    expect(await lastAnswer()).toMatchObject({ undone: true });
+  });
+
+  test('a prompt that a hook refused after the report: it goes out once more, then the button is back', async () => {
+    await start();
+    const { id } = await answered();
+    await next();
+    await undo(id);
+    await next();
+    await hook('UserPromptSubmit', { prompt: UNDO });
+    expect(await next({ failed: id })).toEqual({ undoable: true, ...signed('undo', id, UNDO) });
+    await hook('UserPromptSubmit', { prompt: UNDO });
+    await next({ failed: id });
+    expect(await lastAnswer()).not.toHaveProperty('undoing');
+    expect(logLines()).toHaveLength(1);
+    await hook('Stop', { last_assistant_message: 'Done.' });
+    expect(await lastAnswer()).not.toHaveProperty('undone');
+    await paused();
+  });
+});
+
 test.each(SENDERS)('%s closes the card: only that changes, and it can still be undone', async (_name, send) => {
   await start();
   const item = await answered();
@@ -1571,7 +1780,7 @@ describe('a chat question while the mod is there', () => {
     expect(seen()).not.toContain('ZEBRA');
 
     now += 200;
-    await hook('UserPromptSubmit', { prompt: REASON });
+    await land(REASON);
     const after = await session();
     expect(after).toMatchObject({ autoSincePrompt: 1, task: 'paint the wall', autoContinues: [{ id: given['answer']['answerId'], at: now, kind: 'chat', ruleId: 'zebra-rule', question: SHOWN.chat, answer: 'ZEBRA text.', why: 'ZEBRA why' }] });
     for (const field of ['question', 'turnQuestion', 'autoWait', 'stoppedAt']) expect(after).not.toHaveProperty(field);
@@ -1644,6 +1853,31 @@ describe('a chat question while the mod is there', () => {
     expect(await next({ failed: answerId })).toEqual({ undoable: false });
   });
 
+  test('an answer that a hook refused after the report was never given', async () => {
+    await asked();
+    const given = await handedOut();
+    const answerId = isRecord(given) && isRecord(given['answer']) ? given['answer']['answerId'] : undefined;
+    await hook('UserPromptSubmit', { prompt: REASON });
+    expect(await next({ pending: answerId })).toEqual(quiet);
+    await left();
+    expect(await next({ failed: answerId })).toEqual(given);
+    await hook('UserPromptSubmit', { prompt: REASON });
+    await next({ failed: answerId });
+    await left();
+  });
+
+  test('the owner types right after the answer went in: both are with Claude', async () => {
+    await asked();
+    await handedOut();
+    await hook('UserPromptSubmit', { prompt: REASON });
+    await hook('UserPromptSubmit', { prompt: 'Not blue.' });
+    now += S;
+    await next();
+    const after = await session();
+    expect(after).toMatchObject({ autoSincePrompt: 1, task: 'Not blue.', autoContinues: [{ answer: 'ZEBRA text.' }] });
+    for (const field of ['question', 'stoppedAt']) expect(after).not.toHaveProperty(field);
+  });
+
   test("I'll answer ends the wait", async () => {
     await asked();
     await post('/auto-hold', { sessionId: 's1', waitId: (await session()).autoWait?.id });
@@ -1669,7 +1903,7 @@ describe('a chat question while the mod is there', () => {
       await stop();
       await opened(i);
       await handedOut();
-      await hook('UserPromptSubmit', { prompt: REASON });
+      await land(REASON);
       expect((await session()).autoSincePrompt).toBe(i);
     }
     await stop();

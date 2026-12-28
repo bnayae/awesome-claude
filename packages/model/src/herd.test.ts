@@ -1464,4 +1464,10 @@ describe('undo of an automatic answer', () => {
     expect(state.agents['s1']).toMatchObject({ autoSincePrompt: 1, task: 'go' });
     expect(state.agents['s1']?.stoppedAt).toBeUndefined();
   });
+
+  test("a prompt of a schedule or another plugin starts a turn and names the work, but does not start the count again", () => {
+    const state = run([{ event: 'UserPromptSubmit', ...b, prompt: 'Look at the build.', byOther: true }], idle);
+    expect(state.agents['s1']).toMatchObject({ autoSincePrompt: 1, task: 'Look at the build.' });
+    expect(state.agents['s1']?.stoppedAt).toBeUndefined();
+  });
 });

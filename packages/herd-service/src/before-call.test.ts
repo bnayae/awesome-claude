@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { isUnanswered, readBeforeCall, textBeforeCall } from './before-call.js';
+import { isUnanswered, readBeforeCall, textBeforeCall, wasDone } from './before-call.js';
 
 const ID = 'toolu_1';
 /** A line of Claude's reply that holds the call. */
@@ -138,6 +138,40 @@ describe('readBeforeCall', () => {
 
   test('isUnanswered: a file that cannot be read counts as answered', async () => {
     expect(await isUnanswered({ path: file, toolUseId: ID })).toBe(false);
+  });
+
+  const plan = said(call(ID, 'ExitPlanMode'));
+  const ended = (over: object): string => prompt([{ type: 'tool_result', tool_use_id: ID, content: 'SECRET', ...over }]);
+  const done = (): Promise<boolean> => wasDone({ path: file, toolUseId: ID }, schedule);
+  test.each<[string, string[], boolean]>([
+    ['an approved plan', [plan, ended({})], true],
+    ['an approved plan, and Claude went on', [plan, ended({ is_error: false }), said(call('toolu_2', 'Read'))], true],
+    ['a rejected plan', [plan, ended({ is_error: true })], false],
+    ['a result whose error field is not clear', [plan, ended({ is_error: 'no' })], false],
+    ['a result of a subagent', [plan, prompt([{ type: 'tool_result', tool_use_id: ID }], { isSidechain: true })], false],
+    ['no result', [plan, other], false],
+    ['the result of another call', [plan, result], false],
+    ['a result without its call', [ended({})], false],
+  ])('wasDone: %s', async (_name, lines, expected) => {
+    writeFileSync(file, `${lines.join('\n')}\n`);
+    expect(await done()).toBe(expected);
+  });
+
+  test('wasDone: a result that comes late is found', async () => {
+    writeFileSync(file, `${plan}\n`);
+    onWait = () => {
+      if (waited.length === 3) appendFileSync(file, `${ended({})}\n`);
+    };
+    expect(await done()).toBe(true);
+    expect(waited).toEqual([100, 100, 100]);
+  });
+
+  test('wasDone: it stops looking after 2 s, and a file that cannot be read says no', async () => {
+    writeFileSync(file, `${plan}\n`);
+    expect(await done()).toBe(false);
+    expect(waited).toHaveLength(20);
+    rmSync(file);
+    expect(await done()).toBe(false);
   });
 
   test('an end of the gate stops the looks', async () => {

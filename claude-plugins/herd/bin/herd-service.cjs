@@ -3840,7 +3840,7 @@ function isTaskNotification(prompt) {
   return prompt.trimStart().startsWith("<task-notification>");
 }
 function isOwnerPrompt(event) {
-  return event.event === "UserPromptSubmit" && event.agentId === void 0 && event.byHerd !== true && !isTaskNotification(event.prompt ?? "");
+  return event.event === "UserPromptSubmit" && event.agentId === void 0 && event.byHerd !== true && event.byOther !== true && !isTaskNotification(event.prompt ?? "");
 }
 function parseHookEvent(input) {
   if (!isRecord(input)) return null;
@@ -5790,7 +5790,7 @@ var page_fonts_default = {
 };
 
 // ../webview-session-page/dist/session-page.js
-var session_page_default = '(function(){var e={quietAfterMs:25e3,nearDoneRatio:.75};function t(t,n,r=e,i=!1){if(t.endedAt!==void 0)return t.failReason===void 0?i&&t.closedAt===void 0?`idle`:`shipped`:`failed`;if(t.question!==void 0)return`needs-you`;if(n-t.lastStepAt>=r.quietAfterMs)return`quiet`;let a=t.tasks;return a!==void 0&&a.total>0&&a.done/a.total>=r.nearDoneRatio?`near`:`running`}function n(n,r){return n.endedAt!==void 0&&t(n,n.endedAt,e,r)!==`idle`?n.endedAt:void 0}function r(e){return typeof e==`object`&&!!e&&!Array.isArray(e)}function i(e,t){let n=e[t];return typeof n==`string`?n:void 0}function a(e,t){let n=e[t];return typeof n==`number`&&Number.isFinite(n)?n:void 0}var o=4e3;function s(e){return e.trimStart().startsWith(`<task-notification>`)}var c=/[\\p{Cc}\\p{Cf}\\p{Co}\\p{Cn}\\p{Cs}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800]/u;function l(e){return typeof e==`number`&&Number.isInteger(e)&&e>=5&&e<=600}var u=[`done`,`skipped`],d={running:`Running`,near:`Near done`,"needs-you":`Needs you`,quiet:`Quiet`,idle:`Idle`,shipped:`Shipped`,failed:`Failed`},f={idle:`waiting for your prompt`},p={barPx:3,gapPx:1,idlePx:2,minBarPx:3,taskBars:24,rowBars:12,sessionBars:60,miniPx:14,fullPx:28,dotBandPx:4,waitMarkPx:2,waitGapPx:1,maxDots:3,sizeStepsMin:[1,2,5,10,15,30]};`${JSON.stringify([`Jan`,`Feb`,`Mar`,`Apr`,`May`,`Jun`,`Jul`,`Aug`,`Sep`,`Oct`,`Nov`,`Dec`])}`;var m=(e,t,n)=>new Date(2026,11,e,t,n).getTime();m(16,11,27),m(16,12,32),m(16,0,5),m(16,23,59),m(15,23,10),m(16,12,32),m(2,9,4),m(16,12,32);var h=[`reading`,`editing`,`commands`,`delegating`,`web`,`other`],g=6e4,_=p.sizeStepsMin,v=e=>Math.floor(e/g);function y(e,t){let n=Math.ceil(e/g);return _.find(e=>Math.ceil(n/e)<=t)??30}var b=[`done`,`skipped`,`running`,`review`,`fixing`,`blocked`,`failed`,`pending`],x=` \xB7 `;function S(e){let t=e.indexOf(x);return t<=0||t+3>=e.length?{title:e}:{group:e.slice(0,t),title:e.slice(t+3)}}new Map([...b.map(e=>[e,e]),[`deleted`,`deleted`],[`in_progress`,`running`],[`completed`,`done`]]);var ee=e=>u.some(t=>t===e),te=[`blocked`],ne=(e,t)=>t&&te.some(t=>t===e),C=`herd:monitor`;RegExp(`^\\\\s*/${C}(\\\\s|$)|<command-name>/${C}</command-name>`);function re(e){return e.replace(new RegExp(c.source,`gu`),`\uFFFD`)}var ie=o,w=1800,ae={title:`Answered for you`,close:`Close`,closeHint:`Close. The answer stays.`,undo:`Undo`,send:`Undo and ask me again`,copy:`Copy the message`,keep:`Keep the answer`,label:`This goes to Claude. Change it if you like.`,copyLabel:`Copy this into Claude\'s chat. Change it if you like.`,copied:`Copied. Paste it into Claude\'s chat.`,noCommand:`It must not start with /.`,notSent:`Could not send. Try again.`,notCopied:`Could not copy it.`,undoing:`Undoing`,undone:`Undone`,recent:`Recent answers`};function T(e){let t=e.trim().split(/\\r?\\n/).map(re).join(`\n`).replace(/["\\u201C-\\u201F]/g,`\'`).replace(/@(?=\\S)/g,`@ `);return`"${t.length>w?`${t.slice(0,w).replace(/[\\uD800-\\uDBFF]$/,``)}\u2026`:t}"`}function oe(e,t){return`Stop. I do not agree with this answer: ${T(t)} (question: ${T(e)}).\\nUndo the work that used it. Tell me if something cannot be undone.\\nThen ask me the question again.`}function se(e){let t=e.trimStart();return t!==``&&!t.startsWith(`/`)&&!s(t)&&e.length<=ie}function ce({autoContinues:e=[]}){let t=e.toReversed(),n=t.filter(e=>e.id!==void 0).filter(e=>e.closed!==!0&&e.undone!==!0).slice(0,3);return{cards:n,recent:t.filter(e=>!n.some(({id:t})=>t===e.id))}}function E({why:e,ruleId:t}){let n=e.trim();return`${n}${n===``||/[.!?]$/.test(n)?``:`.`} Your rule: ${t}.`.trimStart()}function le(e,t){if(e.failReason!==void 0)return;let{autoContinues:n=[],autoSincePrompt:r=0}=e;return n.length-n.findIndex(({id:e})=>e===t.id)>r||e.stoppedAt!==void 0||e.endedAt!==void 0||(e.turnStartedAt??0)>t.at?`Claude finished the work`:`Claude goes on with it`}function ue({undoReady:e,closedAt:t},n){if(t===void 0&&n.id!==void 0&&n.undoing!==!0&&n.undone!==!0)return e===!0?`send`:`copy`}function de({answer:e}){return`Claude is undoing the work that used "${e}"`}function fe(e,t){let{at:n,question:r}=t;if(t.id===void 0)return{at:n,question:r,answer:``,reason:E({why:``,ruleId:t.ruleId}),state:`given`,status:``};let i={id:t.id,at:n,question:r,answer:t.answer,reason:E(t)};if(t.undone===!0)return{...i,state:`undone`,status:ae.undone};if(t.undoing===!0)return{...i,state:`undoing`,status:de(t)};let a=ue(e,t);return{...i,state:`given`,status:le(e,t)??``,...a===void 0?{}:{undo:a,undoText:oe(r,t.answer)}}}function pe(e){let{cards:t,recent:n}=ce(e),r=t=>fe(e,t);return{cards:t.map(r),recent:n.map(r)}}var me=/^[0-9a-f]{64}$/;function D(e){return r(e)&&i(e,`id`)!==void 0&&i(e,`sessionId`)!==void 0&&(e.kind===`session`||e.kind===`subagent`)}function he(e){if(!r(e)||i(e,`id`)===void 0||i(e,`when`)===void 0)return!1;let{how:t,waitSeconds:n}=e;return(t===void 0||typeof t==`string`)&&(n===void 0||l(n))}function ge(e){if(!r(e))return!1;let{scope:t,rules:n}=e,a=i(e,`path`),o=i(e,`hash`);return a!==void 0&&a!==``&&o!==void 0&&me.test(o)&&(t===`project`||t===`local`)&&Array.isArray(n)&&n.every(he)}function _e(e){return r(e)&&i(e,`id`)!==void 0&&r(e.spec)}function ve(e){if(!r(e)||e.type!==`page`)return null;let{session:t,subagents:n,ask:i}=e,o=e.finished??[],s=a(e,`nowMs`);if(s===void 0||t!==null&&!D(t)||!Array.isArray(n)||!n.every(D)||!Array.isArray(o)||!o.every(D)||i!==null&&!_e(i))return null;let c={type:`page`,session:t,subagents:n,finished:o,ask:i,nowMs:s,live:e.live===!0};if(!(`untrusted`in e))return c;let l=e.untrusted;return{...c,untrusted:Array.isArray(l)?l.filter(ge):[]}}var ye=`Tasks`,O=[`running`,`review`,`fixing`],k=e=>S(e.subject??``).group??ye;function be(e){return{id:e.jobId??e.toolUseId,kind:`shell`,label:e.label,state:e.state,guessed:e.link?.by===`guess`,startedAt:e.startedAt,...e.endedAt===void 0?{}:{endedAt:e.endedAt},...e.exitCode===void 0?{}:{exitCode:e.exitCode}}}function xe(e){let t=e.endedAt===void 0?`running`:e.failReason===void 0?`done`:`failed`;return{id:e.id,kind:`agent`,label:e.description??e.name,state:t,guessed:e.link?.by===`guess`,startedAt:e.startedAt,...e.endedAt===void 0?{}:{endedAt:e.endedAt}}}function A(e){let t=[...e].sort((e,t)=>e.startedAt-t.startedAt);return{running:t.filter(e=>e.state===`running`),finished:t.filter(e=>e.state!==`running`)}}function Se(e){let t=(e,t)=>e.reduce((e,n)=>e===void 0||t(n)>t(e)?n:e,void 0),n=t(e.filter(e=>O.includes(e.state)),e=>e.startedAt??e.since)??t(e,e=>e.since);return n===void 0?void 0:k(n)}function Ce(e,t){let n=e.taskList??[],r=[...(e.shellJobs??[]).map(e=>({agent:be(e),link:e.link})),...t.map(e=>({agent:xe(e),link:e.link}))],i=new Set(n.map(e=>e.id)),a=new Map,o=[];for(let{agent:e,link:t}of r)t===void 0||!i.has(t.taskId)?o.push(e):a.set(t.taskId,[...a.get(t.taskId)??[],e]);let s=e.endedAt===void 0,c=new Map;for(let e of n){let t=k(e),n={task:e,title:S(e.subject??e.id).title,main:s&&O.includes(e.state),...A(a.get(e.id)??[])};c.set(t,[...c.get(t)??[],n])}let l=Se(n),u=[],d=[];for(let[e,t]of c){let n=t.filter(e=>ee(e.task.state)).length,r=t.some(e=>e.running.length>0);if(e!==l&&n===t.length&&!r){d.push({name:e,done:n,total:t.length});continue}let i={done:0,skipped:0,running:0,review:0,fixing:0,blocked:0,failed:0,pending:0};for(let e of t)i[e.task.state]+=1;u.push({name:e,tasks:t,done:n,total:t.length,counts:i})}d.push(...(e.pastGroups??[]).filter(e=>!c.has(e.name)));let f=r.map(({agent:e})=>e);return{milestones:u,...l===void 0?{}:{current:l},earlier:d,unlinked:A(o),workingCount:f.filter(e=>e.state===`running`).length}}var j=(e,t)=>(3*e+t)/4/1e6;j(4,20),j(5,25),j(3,15),j(2,10),j(1,5),j(.1,.5);function we(e){return e.filter(([e,t])=>e<=t).sort((e,t)=>e[0]-t[0]).reduce((e,t)=>{let n=e[e.length-1];return n!==void 0&&t[0]<=n[1]+1?[...e.slice(0,-1),[n[0],Math.max(n[1],t[1])]]:[...e,t]},[])}function M(e,t){if(e.startedAt!==void 0){let n=v(e.startedAt);return[n,Math.max(n,e.endedAt===void 0?t:v(e.endedAt))]}let n=we(e.work??[]),r=n[0],i=n[n.length-1];return r===void 0||i===void 0?void 0:[r[0],i[1]]}var N=p.taskBars,Te=p.sessionBars;function Ee(e){return Math.max(1,h.reduce((t,n)=>t+(e.kinds[n]??0),0))}function P(e,[t,n],r,i){let a=y((n-t+1)*g,r),o=Math.ceil((n-t+1)/a),s=Math.max(0,o-r),c=t+s*a,l=Array(o-s).fill(0);for(let t of e){if(t.minute<c||t.minute>n)continue;let e=Math.floor((t.minute-c)/a);l[e]=(l[e]??0)+Ee(t)}let u=Math.max(0,...l);if(u!==0)return{bars:l.map(e=>e===0?0:Math.max(.01,Math.round(e/u*100)/100)),barMinutes:a,fromMs:c*g,...i===void 0?{}:{toMs:i}}}var F=(e,t)=>v(e.endedAt??t);function I(e,t){if(e.startedAt!==void 0)return e.endedAt??t}function De(e,t,r,i,a=N){let o=M(e,F(t,r));if(o!==void 0)return P(t.timeline?.detail??[],o,a,I(e,n(t,i)))}function Oe(e,t,r,i){let a=F(t,r),o=e.flatMap(e=>{let t=M(e,a);return t===void 0?[]:[{task:e,span:t}]});if(o.length===0)return;let s=[Math.min(...o.map(({span:[e]})=>e)),Math.max(...o.map(({span:[,e]})=>e))],c=o.flatMap(({task:e})=>{let r=I(e,n(t,i));return r===void 0?[]:[r]}),l=c.length===o.length?Math.max(...c):void 0;return P(t.timeline?.detail??[],s,N,l)}function ke(e,t){let n=e.timeline?.detail;if(n===void 0)return;let r=v(e.startedAt);return P(n,[r,Math.max(r,F(e,t))],Te,e.endedAt)}function L(e){if(!r(e))return;let t=i(e,`id`),n=a(e,`openedAt`),o=a(e,`endsAt`);return t===void 0||n===void 0||o===void 0?void 0:{id:t,openedAt:n,endsAt:o}}var R=(e,t)=>e.openedAt===t?.openedAt;function Ae(e){let{question:t,dialogQuestion:n,turnQuestion:r,ask:i}=e,a=L(e.autoWait);if(a!==void 0&&t!==void 0)return R(a,i)?n!==!0&&t===i?.spec.question?a:void 0:n===!0||t===r?.text?a:void 0}function je(e,t){if(e===null)return;if(t===null)return Ae(e);let n=L(e.autoWait);return n!==void 0&&R(n,t)?n:void 0}var Me={text:`This session shows no steps yet. For the full monitor, with its task list, type this in the session:`,command:`/herd:monitor`};function Ne(e,t){let n=e.endedAt!==void 0&&!t;return e.taskGuide===void 0&&(e.taskList??[]).length===0&&e.closedAt===void 0&&!n}var Pe=`Tasks`,z=`Approve`,B=`Reject`,Fe=`Or reject with a reason`,Ie=`Or write your own answer`;function V(e){if(e===void 0)return{};let{bars:t,barMinutes:n,fromMs:r,toMs:i}=e;return{activity:{bars:t,barMinutes:n,from:new Date(r).toISOString(),...i===void 0?{}:{to:new Date(i).toISOString()}}}}var H=e=>S(e.subject??`Task ${e.id}`).group??Pe;function Le(e,t,r,i){return e===null?[]:(e.taskList??[]).map((a,o)=>{let{title:s}=S(a.subject??`Task ${a.id}`);return{id:a.id,title:s,group:H(a),status:a.state,note:a.note??``,order:o,updatedAt:new Date(a.since).toISOString(),...V(De(a,e,t,r,p.rowBars)),...Re(a,n(e,r)),...ne(a.state,i)?{waiting:!0}:{}}})}var U=e=>new Date(e).toISOString();function Re(e,t){if(e.startedAt===void 0)return{};let n=I(e,t);return{startedAt:U(e.startedAt),...n===void 0?{}:{endedAt:U(n)}}}function ze(e,t){let n=e.flatMap(e=>e.startedAt===void 0?[]:[{start:e.startedAt,end:I(e,t)}]);if(n.length===0)return{};let r=n.flatMap(({end:e})=>e===void 0?[]:[e]);return{startedAt:U(Math.min(...n.map(({start:e})=>e))),...r.length===n.length?{endedAt:U(Math.max(...r))}:{}}}function Be(e,t,r){let i=new Map;for(let t of e.taskList??[])i.set(H(t),[...i.get(H(t))??[],t]);return[...i].flatMap(([i,a])=>{let o=V(Oe(a,e,t,r)),s=ze(a,n(e,r));return`activity`in o||s.startedAt!==void 0?[{name:i,...o,...s}]:[]})}function W(e){return e.session===null?null:Ce(e.session,[...e.subagents,...e.finished])}function Ve(e,t,n){return{id:e.id,kind:e.kind,label:e.label,state:e.state,...t===void 0?{}:{taskId:t},...e.guessed?{guessed:!0}:{},startedAt:U(e.startedAt),...e.endedAt===void 0?{}:{endedAt:U(e.endedAt)},...e.exitCode===void 0?{}:{exitCode:e.exitCode},order:n}}function He(e){let t=W(e);return t===null?[]:[...t.milestones.flatMap(e=>e.tasks.flatMap(e=>[...e.running,...e.finished].map(t=>({agent:t,taskId:e.task.id})))),...[...t.unlinked.running,...t.unlinked.finished].map(e=>({agent:e,taskId:void 0}))].map(({agent:e,taskId:t},n)=>Ve(e,t,n))}function Ue(e){let t=e.ask;if(t===null){let t=e.session?.question;return t===void 0?{open:!1}:{open:!0,question:t,answerOn:`chat`}}let n=t.spec,r={open:!0,question:n.question,...n.detail===void 0?{}:{detail:n.detail}};switch(n.kind){case`choice`:return{...r,options:n.options.map(e=>({label:e})),replyLabel:Ie};case`approval`:return{...r,options:[{label:z},{label:B}],replyLabel:Fe,...n.link===void 0?{}:{link:n.link}};case`text`:return r}}function We(e,t){switch(t){case`running`:case`near`:case`quiet`:return e.currentStep;case`idle`:return f.idle;case`failed`:return e.failReason;case`needs-you`:case`shipped`:return}}function Ge(e,t,r){let i=We(e,t),a=n(e,r);return{state:t,...i===void 0||i===``?{}:{text:i},startedAt:U(e.startedAt),...a===void 0?{}:{endedAt:U(a)}}}function Ke(e){let n=e.session;if(n===null)return{title:``,subtitle:`This session is no longer tracked.`};let r=t(n,e.nowMs,void 0,e.live),i=r===`idle`?` \xB7 ${f.idle}`:``,a=`${n.repo.name} \xB7 ${n.place.name} \xB7 ${d[r]}${i}`,o=Be(n,e.nowMs,e.live),s=W(e),c=s?.milestones.flatMap(e=>e.tasks.filter(e=>e.main).map(e=>e.task.id))??[],l=s?.earlier.map(({name:e,done:t,total:n})=>({name:e,done:t,total:n}))??[];return{title:n.name,subtitle:a,...n.task===void 0||n.task===``?{}:{summary:n.task},...V(ke(n,e.nowMs)),...o.length===0?{}:{groups:o},...Ne(n,e.live)?{notice:Me}:{},...c.length===0?{}:{main:c},...l.length===0?{}:{earlier:l},...(n.taskList??[]).length===0?{session:Ge(n,r,e.live)}:{}}}function qe({session:e}){if(e===null)return{cards:[],recent:[]};let t=e=>({...e,at:U(e.at)}),{cards:n,recent:r}=pe(e);return{cards:n.map(t),recent:r.map(t)}}function Je(e){return{files:e.untrusted??[]}}function Ye({session:e,ask:t,nowMs:n}){let r=je(e,t);return r===void 0?null:{...r,nowMs:n}}function Xe(e,t){if(t.trim()===``||t.length>4e3)return null;switch(e.kind){case`choice`:{let n=e.options.find(e=>e===t||e.trim()===t.trim());return n===void 0?{kind:`choice`,other:t}:{kind:`choice`,choice:n}}case`approval`:return t===z?{kind:`approval`,decision:`approve`}:{kind:`approval`,decision:`reject`,reason:t===B?``:t};case`text`:return{kind:`text`,text:t}}}var G=class extends Error{code;constructor(e){super(e),this.name=`DbError`,this.code=e}},Ze=`Herd restarted or stopped. Open the monitor again from Herd.`;function Qe(e){return{use:t=>Promise.resolve(t===`db`?e:void 0)}}var K=class{snapshot;listeners=new Set;last;constructor(e){this.snapshot=e}get current(){return this.last?.value}set(e){let t=JSON.stringify(e);if(this.last?.key!==t){this.last={key:t,value:e};for(let t of[...this.listeners])t.next(this.snapshot(e))}}fail(e){this.last=void 0;for(let t of[...this.listeners])t.error?.(e)}add(e,t){return this.listeners.add(e),t===void 0?this.last!==void 0&&e.next(this.snapshot(this.last.value)):e.error?.(t),()=>{this.listeners.delete(e)}}},q=e=>({exists:!0,data:()=>e}),J=e=>({docs:e.map(e=>({data:()=>e}))}),Y={onSnapshot:e=>(e({exists:!1,data:()=>({})}),()=>void 0)},$e={orderBy:()=>({onSnapshot:e=>(e({docs:[]}),()=>void 0)})};function et(e){let t=new K(J),n=new K(q),r=new K(q),i=new K(J),a=new K(q),o=new K(q),s=new K(q),c=null,l;function u(e){l?.code!==e&&(l=new G(e),t.fail(l))}function d(t){let n=c?.ask??null;if(n===null)return Promise.reject(new G(`no-ask`));let r=t.answer===void 0?null:Xe(n.spec,t.answer);return r===null?Promise.reject(new G(`bad-answer`)):e.send({type:`ask-answer`,askId:n.id,answer:r})?Promise.resolve():Promise.reject(new G(`herd-offline`))}let f=t=>e.send(t)?Promise.resolve():Promise.reject(new G(`herd-offline`)),p={onSnapshot:(e,t)=>n.add({next:e,error:t},void 0),update:d},m={onSnapshot:(e,t)=>r.add({next:e,error:t},void 0)},h={onSnapshot:(e,t)=>a.add({next:e,error:t},void 0),undo:(e,t)=>se(t)?f({type:`auto-undo`,answerId:e,text:t}):Promise.reject(new G(`bad-answer`)),close:e=>f({type:`auto-close`,answerId:e})},g={onSnapshot:(e,t)=>o.add({next:e,error:t},void 0),trust:(e,t)=>f({type:`trust-rules`,path:e,hash:t})},_={onSnapshot:(e,t)=>s.add({next:e,error:t},void 0),hold:e=>f({type:`auto-hold`,waitId:e})},v={orderBy:()=>({onSnapshot:(e,n)=>t.add({next:e,error:n},l)})},y={orderBy:()=>({onSnapshot:(e,t)=>i.add({next:e,error:t},void 0)})};function b(e){return e===`asks/current`?p:e===`meta/page`?m:e===`auto/continues`?h:e===`auto/untrusted`?g:e===`auto/wait`?_:Y}function x(e){return e===`tasks`?v:e===`agents`?y:$e}return{db:{doc:b,collection:x},receive(e){c=e,s.set(Ye(e));let d=Ue(e);n.set(d),r.set(Ke(e)),i.set(He(e)),a.set(qe(e)),o.set(Je(e)),e.session===null?u(`herd-untracked`):(l=void 0,t.set(Le(e.session,e.nowMs,e.live,d.open)))},offline(){u(`herd-offline`),s.set(null),r.set({...r.current??{title:``},subtitle:Ze})}}}var tt=1e3,nt=1e4,X=null,Z=null,Q=et({send(e){return X?.readyState===WebSocket.OPEN&&(X.send(JSON.stringify(e)),!0)}});window.claude=Qe(Q.db);function rt(e){if(typeof e.data!=`string`)return;let t;try{t=JSON.parse(e.data)}catch{return}let n=ve(t);n!==null&&Q.receive(n)}function $(){let e=new WebSocket(`ws://${location.host}${location.pathname}/ws`);X=e,e.addEventListener(`open`,()=>{Z=null}),e.addEventListener(`message`,rt),e.addEventListener(`close`,()=>{let e=Date.now();Z??=e,e-Z>=nt&&Q.offline(),setTimeout($,tt)})}$()})();';
+var session_page_default = '(function(){var e={quietAfterMs:25e3,nearDoneRatio:.75};function t(t,n,r=e,i=!1){if(t.endedAt!==void 0)return t.failReason===void 0?i&&t.closedAt===void 0?`idle`:`shipped`:`failed`;if(t.question!==void 0)return`needs-you`;if(n-t.lastStepAt>=r.quietAfterMs)return`quiet`;let a=t.tasks;return a!==void 0&&a.total>0&&a.done/a.total>=r.nearDoneRatio?`near`:`running`}function n(n,r){return n.endedAt!==void 0&&t(n,n.endedAt,e,r)!==`idle`?n.endedAt:void 0}function r(e){return typeof e==`object`&&!!e&&!Array.isArray(e)}function i(e,t){let n=e[t];return typeof n==`string`?n:void 0}function a(e,t){let n=e[t];return typeof n==`number`&&Number.isFinite(n)?n:void 0}var o=4e3;function s(e){return e.trimStart().startsWith(`<task-notification>`)}var c=/[\\p{Cc}\\p{Cf}\\p{Co}\\p{Cn}\\p{Cs}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800]/u;function l(e){return typeof e==`number`&&Number.isInteger(e)&&e>=5&&e<=600}var u=[`done`,`skipped`],d={running:`Running`,near:`Near done`,"needs-you":`Needs you`,quiet:`Quiet`,idle:`Idle`,shipped:`Shipped`,failed:`Failed`},f={idle:`waiting for your prompt`},p={barPx:3,gapPx:1,idlePx:2,minBarPx:3,taskBars:24,rowBars:12,sessionBars:60,miniPx:14,fullPx:28,dotBandPx:4,waitMarkPx:2,waitGapPx:1,maxDots:3,sizeStepsMin:[1,2,5,10,15,30]};`${JSON.stringify([`Jan`,`Feb`,`Mar`,`Apr`,`May`,`Jun`,`Jul`,`Aug`,`Sep`,`Oct`,`Nov`,`Dec`])}`;var m=(e,t,n)=>new Date(2026,11,e,t,n).getTime();m(16,11,27),m(16,12,32),m(16,0,5),m(16,23,59),m(15,23,10),m(16,12,32),m(2,9,4),m(16,12,32);var h=[`reading`,`editing`,`commands`,`delegating`,`web`,`other`],g=6e4,_=p.sizeStepsMin,v=e=>Math.floor(e/g);function y(e,t){let n=Math.ceil(e/g);return _.find(e=>Math.ceil(n/e)<=t)??30}var b=[`done`,`skipped`,`running`,`review`,`fixing`,`blocked`,`failed`,`pending`],x=` \xB7 `;function S(e){let t=e.indexOf(x);return t<=0||t+3>=e.length?{title:e}:{group:e.slice(0,t),title:e.slice(t+3)}}new Map([...b.map(e=>[e,e]),[`deleted`,`deleted`],[`in_progress`,`running`],[`completed`,`done`]]);var ee=e=>u.some(t=>t===e),te=[`blocked`],ne=(e,t)=>t&&te.some(t=>t===e),C=`herd:monitor`;RegExp(`^\\\\s*/${C}(\\\\s|$)|<command-name>/${C}</command-name>`);function re(e){return e.replace(new RegExp(c.source,`gu`),`\uFFFD`)}var ie=o,w=1800,ae={title:`Answered for you`,close:`Close`,closeHint:`Close. The answer stays.`,undo:`Undo`,send:`Undo and ask me again`,copy:`Copy the message`,keep:`Keep the answer`,label:`This goes to Claude. Change it if you like.`,copyLabel:`Copy this into Claude\'s chat. Change it if you like.`,copied:`Copied. Paste it into Claude\'s chat.`,noCommand:`It must not start with /.`,notSent:`Could not send. Try again.`,notCopied:`Could not copy it.`,undoing:`Undoing`,undone:`Undone`,recent:`Recent answers`};function T(e){let t=e.trim().split(/\\r?\\n/).map(re).join(`\n`).replace(/["\\u201C-\\u201F]/g,`\'`).replace(/@(?=\\S)/g,`@ `);return`"${t.length>w?`${t.slice(0,w)}\u2026`:t}"`}function oe(e,t){return`Stop. I do not agree with this answer: ${T(t)} (question: ${T(e)}).\\nUndo the work that used it. Tell me if something cannot be undone.\\nThen ask me the question again.`}function se(e){let t=e.trimStart();return t!==``&&!t.startsWith(`/`)&&!s(t)&&e.length<=ie}function ce({autoContinues:e=[]}){let t=e.toReversed(),n=t.filter(e=>e.id!==void 0).filter(e=>e.closed!==!0&&e.undone!==!0).slice(0,3);return{cards:n,recent:t.filter(e=>!n.some(({id:t})=>t===e.id))}}function E({why:e,ruleId:t}){let n=e.trim();return`${n}${n===``||/[.!?]$/.test(n)?``:`.`} Your rule: ${t}.`.trimStart()}function le(e,t){if(e.failReason!==void 0)return;let{autoContinues:n=[],autoSincePrompt:r=0}=e;return n.length-n.findIndex(({id:e})=>e===t.id)>r||e.stoppedAt!==void 0||e.endedAt!==void 0||(e.turnStartedAt??0)>t.at?`Claude finished the work`:`Claude goes on with it`}function ue({undoReady:e,closedAt:t},n){if(t===void 0&&n.id!==void 0&&n.undoing!==!0&&n.undone!==!0)return e===!0?`send`:`copy`}function de({answer:e}){return`Claude is undoing the work that used "${e}"`}function fe(e,t){let{at:n,question:r}=t;if(t.id===void 0)return{at:n,question:r,answer:``,reason:E({why:``,ruleId:t.ruleId}),state:`given`,status:``};let i={id:t.id,at:n,question:r,answer:t.answer,reason:E(t)};if(t.undone===!0)return{...i,state:`undone`,status:ae.undone};if(t.undoing===!0)return{...i,state:`undoing`,status:de(t)};let a=ue(e,t);return{...i,state:`given`,status:le(e,t)??``,...a===void 0?{}:{undo:a,undoText:oe(r,t.answer)}}}function pe(e){let{cards:t,recent:n}=ce(e),r=t=>fe(e,t);return{cards:t.map(r),recent:n.map(r)}}var me=/^[0-9a-f]{64}$/;function D(e){return r(e)&&i(e,`id`)!==void 0&&i(e,`sessionId`)!==void 0&&(e.kind===`session`||e.kind===`subagent`)}function he(e){if(!r(e)||i(e,`id`)===void 0||i(e,`when`)===void 0)return!1;let{how:t,waitSeconds:n}=e;return(t===void 0||typeof t==`string`)&&(n===void 0||l(n))}function ge(e){if(!r(e))return!1;let{scope:t,rules:n}=e,a=i(e,`path`),o=i(e,`hash`);return a!==void 0&&a!==``&&o!==void 0&&me.test(o)&&(t===`project`||t===`local`)&&Array.isArray(n)&&n.every(he)}function _e(e){return r(e)&&i(e,`id`)!==void 0&&r(e.spec)}function ve(e){if(!r(e)||e.type!==`page`)return null;let{session:t,subagents:n,ask:i}=e,o=e.finished??[],s=a(e,`nowMs`);if(s===void 0||t!==null&&!D(t)||!Array.isArray(n)||!n.every(D)||!Array.isArray(o)||!o.every(D)||i!==null&&!_e(i))return null;let c={type:`page`,session:t,subagents:n,finished:o,ask:i,nowMs:s,live:e.live===!0};if(!(`untrusted`in e))return c;let l=e.untrusted;return{...c,untrusted:Array.isArray(l)?l.filter(ge):[]}}var ye=`Tasks`,O=[`running`,`review`,`fixing`],k=e=>S(e.subject??``).group??ye;function be(e){return{id:e.jobId??e.toolUseId,kind:`shell`,label:e.label,state:e.state,guessed:e.link?.by===`guess`,startedAt:e.startedAt,...e.endedAt===void 0?{}:{endedAt:e.endedAt},...e.exitCode===void 0?{}:{exitCode:e.exitCode}}}function xe(e){let t=e.endedAt===void 0?`running`:e.failReason===void 0?`done`:`failed`;return{id:e.id,kind:`agent`,label:e.description??e.name,state:t,guessed:e.link?.by===`guess`,startedAt:e.startedAt,...e.endedAt===void 0?{}:{endedAt:e.endedAt}}}function A(e){let t=[...e].sort((e,t)=>e.startedAt-t.startedAt);return{running:t.filter(e=>e.state===`running`),finished:t.filter(e=>e.state!==`running`)}}function Se(e){let t=(e,t)=>e.reduce((e,n)=>e===void 0||t(n)>t(e)?n:e,void 0),n=t(e.filter(e=>O.includes(e.state)),e=>e.startedAt??e.since)??t(e,e=>e.since);return n===void 0?void 0:k(n)}function Ce(e,t){let n=e.taskList??[],r=[...(e.shellJobs??[]).map(e=>({agent:be(e),link:e.link})),...t.map(e=>({agent:xe(e),link:e.link}))],i=new Set(n.map(e=>e.id)),a=new Map,o=[];for(let{agent:e,link:t}of r)t===void 0||!i.has(t.taskId)?o.push(e):a.set(t.taskId,[...a.get(t.taskId)??[],e]);let s=e.endedAt===void 0,c=new Map;for(let e of n){let t=k(e),n={task:e,title:S(e.subject??e.id).title,main:s&&O.includes(e.state),...A(a.get(e.id)??[])};c.set(t,[...c.get(t)??[],n])}let l=Se(n),u=[],d=[];for(let[e,t]of c){let n=t.filter(e=>ee(e.task.state)).length,r=t.some(e=>e.running.length>0);if(e!==l&&n===t.length&&!r){d.push({name:e,done:n,total:t.length});continue}let i={done:0,skipped:0,running:0,review:0,fixing:0,blocked:0,failed:0,pending:0};for(let e of t)i[e.task.state]+=1;u.push({name:e,tasks:t,done:n,total:t.length,counts:i})}d.push(...(e.pastGroups??[]).filter(e=>!c.has(e.name)));let f=r.map(({agent:e})=>e);return{milestones:u,...l===void 0?{}:{current:l},earlier:d,unlinked:A(o),workingCount:f.filter(e=>e.state===`running`).length}}var j=(e,t)=>(3*e+t)/4/1e6;j(4,20),j(5,25),j(3,15),j(2,10),j(1,5),j(.1,.5);function we(e){return e.filter(([e,t])=>e<=t).sort((e,t)=>e[0]-t[0]).reduce((e,t)=>{let n=e[e.length-1];return n!==void 0&&t[0]<=n[1]+1?[...e.slice(0,-1),[n[0],Math.max(n[1],t[1])]]:[...e,t]},[])}function M(e,t){if(e.startedAt!==void 0){let n=v(e.startedAt);return[n,Math.max(n,e.endedAt===void 0?t:v(e.endedAt))]}let n=we(e.work??[]),r=n[0],i=n[n.length-1];return r===void 0||i===void 0?void 0:[r[0],i[1]]}var N=p.taskBars,Te=p.sessionBars;function Ee(e){return Math.max(1,h.reduce((t,n)=>t+(e.kinds[n]??0),0))}function P(e,[t,n],r,i){let a=y((n-t+1)*g,r),o=Math.ceil((n-t+1)/a),s=Math.max(0,o-r),c=t+s*a,l=Array(o-s).fill(0);for(let t of e){if(t.minute<c||t.minute>n)continue;let e=Math.floor((t.minute-c)/a);l[e]=(l[e]??0)+Ee(t)}let u=Math.max(0,...l);if(u!==0)return{bars:l.map(e=>e===0?0:Math.max(.01,Math.round(e/u*100)/100)),barMinutes:a,fromMs:c*g,...i===void 0?{}:{toMs:i}}}var F=(e,t)=>v(e.endedAt??t);function I(e,t){if(e.startedAt!==void 0)return e.endedAt??t}function De(e,t,r,i,a=N){let o=M(e,F(t,r));if(o!==void 0)return P(t.timeline?.detail??[],o,a,I(e,n(t,i)))}function Oe(e,t,r,i){let a=F(t,r),o=e.flatMap(e=>{let t=M(e,a);return t===void 0?[]:[{task:e,span:t}]});if(o.length===0)return;let s=[Math.min(...o.map(({span:[e]})=>e)),Math.max(...o.map(({span:[,e]})=>e))],c=o.flatMap(({task:e})=>{let r=I(e,n(t,i));return r===void 0?[]:[r]}),l=c.length===o.length?Math.max(...c):void 0;return P(t.timeline?.detail??[],s,N,l)}function ke(e,t){let n=e.timeline?.detail;if(n===void 0)return;let r=v(e.startedAt);return P(n,[r,Math.max(r,F(e,t))],Te,e.endedAt)}function L(e){if(!r(e))return;let t=i(e,`id`),n=a(e,`openedAt`),o=a(e,`endsAt`);return t===void 0||n===void 0||o===void 0?void 0:{id:t,openedAt:n,endsAt:o}}var R=(e,t)=>e.openedAt===t?.openedAt;function Ae(e){let{question:t,dialogQuestion:n,turnQuestion:r,ask:i}=e,a=L(e.autoWait);if(a!==void 0&&t!==void 0)return R(a,i)?n!==!0&&t===i?.spec.question?a:void 0:n===!0||t===r?.text?a:void 0}function je(e,t){if(e===null)return;if(t===null)return Ae(e);let n=L(e.autoWait);return n!==void 0&&R(n,t)?n:void 0}var Me={text:`This session shows no steps yet. For the full monitor, with its task list, type this in the session:`,command:`/herd:monitor`};function Ne(e,t){let n=e.endedAt!==void 0&&!t;return e.taskGuide===void 0&&(e.taskList??[]).length===0&&e.closedAt===void 0&&!n}var Pe=`Tasks`,z=`Approve`,B=`Reject`,Fe=`Or reject with a reason`,Ie=`Or write your own answer`;function V(e){if(e===void 0)return{};let{bars:t,barMinutes:n,fromMs:r,toMs:i}=e;return{activity:{bars:t,barMinutes:n,from:new Date(r).toISOString(),...i===void 0?{}:{to:new Date(i).toISOString()}}}}var H=e=>S(e.subject??`Task ${e.id}`).group??Pe;function Le(e,t,r,i){return e===null?[]:(e.taskList??[]).map((a,o)=>{let{title:s}=S(a.subject??`Task ${a.id}`);return{id:a.id,title:s,group:H(a),status:a.state,note:a.note??``,order:o,updatedAt:new Date(a.since).toISOString(),...V(De(a,e,t,r,p.rowBars)),...Re(a,n(e,r)),...ne(a.state,i)?{waiting:!0}:{}}})}var U=e=>new Date(e).toISOString();function Re(e,t){if(e.startedAt===void 0)return{};let n=I(e,t);return{startedAt:U(e.startedAt),...n===void 0?{}:{endedAt:U(n)}}}function ze(e,t){let n=e.flatMap(e=>e.startedAt===void 0?[]:[{start:e.startedAt,end:I(e,t)}]);if(n.length===0)return{};let r=n.flatMap(({end:e})=>e===void 0?[]:[e]);return{startedAt:U(Math.min(...n.map(({start:e})=>e))),...r.length===n.length?{endedAt:U(Math.max(...r))}:{}}}function Be(e,t,r){let i=new Map;for(let t of e.taskList??[])i.set(H(t),[...i.get(H(t))??[],t]);return[...i].flatMap(([i,a])=>{let o=V(Oe(a,e,t,r)),s=ze(a,n(e,r));return`activity`in o||s.startedAt!==void 0?[{name:i,...o,...s}]:[]})}function W(e){return e.session===null?null:Ce(e.session,[...e.subagents,...e.finished])}function Ve(e,t,n){return{id:e.id,kind:e.kind,label:e.label,state:e.state,...t===void 0?{}:{taskId:t},...e.guessed?{guessed:!0}:{},startedAt:U(e.startedAt),...e.endedAt===void 0?{}:{endedAt:U(e.endedAt)},...e.exitCode===void 0?{}:{exitCode:e.exitCode},order:n}}function He(e){let t=W(e);return t===null?[]:[...t.milestones.flatMap(e=>e.tasks.flatMap(e=>[...e.running,...e.finished].map(t=>({agent:t,taskId:e.task.id})))),...[...t.unlinked.running,...t.unlinked.finished].map(e=>({agent:e,taskId:void 0}))].map(({agent:e,taskId:t},n)=>Ve(e,t,n))}function Ue(e){let t=e.ask;if(t===null){let t=e.session?.question;return t===void 0?{open:!1}:{open:!0,question:t,answerOn:`chat`}}let n=t.spec,r={open:!0,question:n.question,...n.detail===void 0?{}:{detail:n.detail}};switch(n.kind){case`choice`:return{...r,options:n.options.map(e=>({label:e})),replyLabel:Ie};case`approval`:return{...r,options:[{label:z},{label:B}],replyLabel:Fe,...n.link===void 0?{}:{link:n.link}};case`text`:return r}}function We(e,t){switch(t){case`running`:case`near`:case`quiet`:return e.currentStep;case`idle`:return f.idle;case`failed`:return e.failReason;case`needs-you`:case`shipped`:return}}function Ge(e,t,r){let i=We(e,t),a=n(e,r);return{state:t,...i===void 0||i===``?{}:{text:i},startedAt:U(e.startedAt),...a===void 0?{}:{endedAt:U(a)}}}function Ke(e){let n=e.session;if(n===null)return{title:``,subtitle:`This session is no longer tracked.`};let r=t(n,e.nowMs,void 0,e.live),i=r===`idle`?` \xB7 ${f.idle}`:``,a=`${n.repo.name} \xB7 ${n.place.name} \xB7 ${d[r]}${i}`,o=Be(n,e.nowMs,e.live),s=W(e),c=s?.milestones.flatMap(e=>e.tasks.filter(e=>e.main).map(e=>e.task.id))??[],l=s?.earlier.map(({name:e,done:t,total:n})=>({name:e,done:t,total:n}))??[];return{title:n.name,subtitle:a,...n.task===void 0||n.task===``?{}:{summary:n.task},...V(ke(n,e.nowMs)),...o.length===0?{}:{groups:o},...Ne(n,e.live)?{notice:Me}:{},...c.length===0?{}:{main:c},...l.length===0?{}:{earlier:l},...(n.taskList??[]).length===0?{session:Ge(n,r,e.live)}:{}}}function qe({session:e}){if(e===null)return{cards:[],recent:[]};let t=e=>({...e,at:U(e.at)}),{cards:n,recent:r}=pe(e);return{cards:n.map(t),recent:r.map(t)}}function Je(e){return{files:e.untrusted??[]}}function Ye({session:e,ask:t,nowMs:n}){let r=je(e,t);return r===void 0?null:{...r,nowMs:n}}function Xe(e,t){if(t.trim()===``||t.length>4e3)return null;switch(e.kind){case`choice`:{let n=e.options.find(e=>e===t||e.trim()===t.trim());return n===void 0?{kind:`choice`,other:t}:{kind:`choice`,choice:n}}case`approval`:return t===z?{kind:`approval`,decision:`approve`}:{kind:`approval`,decision:`reject`,reason:t===B?``:t};case`text`:return{kind:`text`,text:t}}}var G=class extends Error{code;constructor(e){super(e),this.name=`DbError`,this.code=e}},Ze=`Herd restarted or stopped. Open the monitor again from Herd.`;function Qe(e){return{use:t=>Promise.resolve(t===`db`?e:void 0)}}var K=class{snapshot;listeners=new Set;last;constructor(e){this.snapshot=e}get current(){return this.last?.value}set(e){let t=JSON.stringify(e);if(this.last?.key!==t){this.last={key:t,value:e};for(let t of[...this.listeners])t.next(this.snapshot(e))}}fail(e){this.last=void 0;for(let t of[...this.listeners])t.error?.(e)}add(e,t){return this.listeners.add(e),t===void 0?this.last!==void 0&&e.next(this.snapshot(this.last.value)):e.error?.(t),()=>{this.listeners.delete(e)}}},q=e=>({exists:!0,data:()=>e}),J=e=>({docs:e.map(e=>({data:()=>e}))}),Y={onSnapshot:e=>(e({exists:!1,data:()=>({})}),()=>void 0)},$e={orderBy:()=>({onSnapshot:e=>(e({docs:[]}),()=>void 0)})};function et(e){let t=new K(J),n=new K(q),r=new K(q),i=new K(J),a=new K(q),o=new K(q),s=new K(q),c=null,l;function u(e){l?.code!==e&&(l=new G(e),t.fail(l))}function d(t){let n=c?.ask??null;if(n===null)return Promise.reject(new G(`no-ask`));let r=t.answer===void 0?null:Xe(n.spec,t.answer);return r===null?Promise.reject(new G(`bad-answer`)):e.send({type:`ask-answer`,askId:n.id,answer:r})?Promise.resolve():Promise.reject(new G(`herd-offline`))}let f=t=>e.send(t)?Promise.resolve():Promise.reject(new G(`herd-offline`)),p={onSnapshot:(e,t)=>n.add({next:e,error:t},void 0),update:d},m={onSnapshot:(e,t)=>r.add({next:e,error:t},void 0)},h={onSnapshot:(e,t)=>a.add({next:e,error:t},void 0),undo:(e,t)=>se(t)?f({type:`auto-undo`,answerId:e,text:t}):Promise.reject(new G(`bad-answer`)),close:e=>f({type:`auto-close`,answerId:e})},g={onSnapshot:(e,t)=>o.add({next:e,error:t},void 0),trust:(e,t)=>f({type:`trust-rules`,path:e,hash:t})},_={onSnapshot:(e,t)=>s.add({next:e,error:t},void 0),hold:e=>f({type:`auto-hold`,waitId:e})},v={orderBy:()=>({onSnapshot:(e,n)=>t.add({next:e,error:n},l)})},y={orderBy:()=>({onSnapshot:(e,t)=>i.add({next:e,error:t},void 0)})};function b(e){return e===`asks/current`?p:e===`meta/page`?m:e===`auto/continues`?h:e===`auto/untrusted`?g:e===`auto/wait`?_:Y}function x(e){return e===`tasks`?v:e===`agents`?y:$e}return{db:{doc:b,collection:x},receive(e){c=e,s.set(Ye(e));let d=Ue(e);n.set(d),r.set(Ke(e)),i.set(He(e)),a.set(qe(e)),o.set(Je(e)),e.session===null?u(`herd-untracked`):(l=void 0,t.set(Le(e.session,e.nowMs,e.live,d.open)))},offline(){u(`herd-offline`),s.set(null),r.set({...r.current??{title:``},subtitle:Ze})}}}var tt=1e3,nt=1e4,X=null,Z=null,Q=et({send(e){return X?.readyState===WebSocket.OPEN&&(X.send(JSON.stringify(e)),!0)}});window.claude=Qe(Q.db);function rt(e){if(typeof e.data!=`string`)return;let t;try{t=JSON.parse(e.data)}catch{return}let n=ve(t);n!==null&&Q.receive(n)}function $(){let e=new WebSocket(`ws://${location.host}${location.pathname}/ws`);X=e,e.addEventListener(`open`,()=>{Z=null}),e.addEventListener(`message`,rt),e.addEventListener(`close`,()=>{let e=Date.now();Z??=e,e-Z>=nt&&Q.offline(),setTimeout($,tt)})}$()})();';
 
 // src/summarizer.ts
 var import_node_child_process3 = require("node:child_process");
@@ -6983,7 +6983,7 @@ function createUndos(deps) {
   const { now, find, mark } = deps;
   const boxes = /* @__PURE__ */ new Map();
   const boxOf = (sessionId) => {
-    const box = boxes.get(sessionId) ?? { queue: [], sent: void 0, expected: [], paused: false, undoing: [], seenAt: void 0, cancelWatch: nothing };
+    const box = boxes.get(sessionId) ?? { queue: [], sent: void 0, expected: [], undoing: [], seenAt: void 0, cancelWatch: nothing };
     boxes.set(sessionId, box);
     return box;
   };
@@ -6991,7 +6991,16 @@ function createUndos(deps) {
     box.expected = [...box.expected, letter].slice(-EXPECTED_MAX);
   };
   const giveUp = (sessionId, { kind, answerId }) => {
-    if (kind === "undo") mark(sessionId, answerId, "kept");
+    if (kind !== "undo") return;
+    mark(sessionId, answerId, "kept");
+    deps.pauses.dropped(sessionId, answerId);
+  };
+  const settle = (box, at2) => {
+    const { sent } = box;
+    if (sent?.apply === void 0) return;
+    box.sent = void 0;
+    sent.letter.arrived(at2);
+    sent.apply(at2);
   };
   const mayGo = (letter) => {
     try {
@@ -7008,12 +7017,13 @@ function createUndos(deps) {
         watch(sessionId, box, left);
         return;
       }
+      settle(box, now());
       const waiting = lettersOf(box);
       box.seenAt = void 0;
       box.sent = void 0;
       box.queue = [];
       for (const letter of waiting) giveUp(sessionId, letter);
-      if (!box.paused && box.expected.length === 0 && box.undoing.length === 0) boxes.delete(sessionId);
+      if (box.expected.length === 0 && box.undoing.length === 0) boxes.delete(sessionId);
       deps.present(sessionId, false);
     });
   };
@@ -7027,10 +7037,12 @@ function createUndos(deps) {
     text: text3,
     tries: 1,
     mayGo: () => find(sessionId, answerId) !== void 0,
+    reported: () => {
+      deps.pauses.arrived(sessionId, answerId);
+    },
     arrived: () => {
       const box = boxOf(sessionId);
       const item = find(sessionId, answerId);
-      box.paused = true;
       box.undoing = [...box.undoing.filter((id) => id !== answerId), answerId];
       mark(sessionId, answerId, "undoing");
       if (item !== void 0) deps.record(sessionId, item);
@@ -7049,19 +7061,25 @@ function createUndos(deps) {
         return "waiting";
       }
       box.queue = [...box.queue.filter(({ kind }) => kind === "undo"), letter];
-      box.paused = true;
+      if (box.sent?.letter.kind === "answer" && box.sent.apply === void 0) box.sent = void 0;
+      deps.pauses.start(sessionId, answerId);
       mark(sessionId, answerId, "undoing");
       return "waiting";
     },
     sendAnswer: (sessionId, answer) => {
       const box = boxOf(sessionId);
-      box.queue = [...box.queue, { ...answer, kind: "answer", tries: 1 }];
+      box.queue = [...box.queue, { ...answer, kind: "answer", tries: 1, reported: nothing }];
     },
-    take: (sessionId) => {
+    take: (sessionId, pending) => {
       const box = boxOf(sessionId);
       if (box.seenAt === void 0) watch(sessionId, box, PRESENT_MS);
       box.seenAt = now();
       deps.present(sessionId, true);
+      if (box.sent !== void 0 && box.sent.letter.answerId === pending) {
+        box.sent = { ...box.sent, at: now() };
+        return null;
+      }
+      settle(box, now());
       if (box.sent !== void 0) {
         if (now() - box.sent.at < LOST_MS) return null;
         const { letter } = box.sent;
@@ -7084,31 +7102,50 @@ function createUndos(deps) {
       if (box === void 0 || letter?.answerId !== answerId) return;
       box.sent = void 0;
       box.expected = box.expected.filter((other) => other !== letter);
-      if (letter.tries < TRIES) box.queue = [{ ...letter, tries: letter.tries + 1 }, ...box.queue];
-      else giveUp(sessionId, letter);
+      if (letter.tries >= TRIES) {
+        giveUp(sessionId, letter);
+        return;
+      }
+      box.queue = [{ ...letter, tries: letter.tries + 1 }, ...box.queue];
+      if (letter.kind === "undo") deps.pauses.start(sessionId, answerId);
     },
-    arrived: (sessionId, prompt) => {
+    arrived: (sessionId, prompt, apply) => {
       const box = boxes.get(sessionId);
-      const letter = box?.expected.find(({ text: text3 }) => text3.trim() === prompt.trim());
-      if (box === void 0 || letter === void 0) return false;
-      box.expected = box.expected.filter((other) => other !== letter);
-      if (box.sent?.letter === letter) box.sent = void 0;
-      letter.arrived();
-      return true;
+      const isIt = ({ text: text3 }) => text3.trim() === prompt.trim();
+      const letter = box?.expected.find(isIt);
+      if (box === void 0 || letter === void 0) return "no";
+      const isOther = ({ answerId }) => answerId !== letter.answerId;
+      box.expected = box.expected.filter(isOther);
+      box.queue = box.queue.filter(isOther);
+      letter.reported();
+      if (box.sent !== void 0 && !isOther(box.sent.letter)) {
+        if (isIt(box.sent.letter)) {
+          box.sent = { ...box.sent, apply };
+          return "held";
+        }
+        box.sent = void 0;
+      }
+      letter.arrived(now());
+      return "now";
+    },
+    turnRuns: (sessionId, at2) => {
+      const box = boxes.get(sessionId);
+      if (box !== void 0) settle(box, at2);
     },
     modPresent: present,
-    paused: (sessionId) => boxes.get(sessionId)?.paused === true,
-    ownerAnswered: (sessionId) => {
-      const box = boxes.get(sessionId);
-      if (box === void 0 || box.sent?.letter.kind === "undo" || box.queue.some(({ kind }) => kind === "undo")) return;
-      box.paused = false;
-    },
     workDone: (sessionId) => {
       const box = boxes.get(sessionId);
       if (box === void 0) return;
       const done = box.undoing;
       box.undoing = [];
       for (const answerId of done) mark(sessionId, answerId, "undone");
+    },
+    workFailed: (sessionId) => {
+      const box = boxes.get(sessionId);
+      if (box === void 0) return;
+      const open2 = box.undoing;
+      box.undoing = [];
+      for (const answerId of open2) mark(sessionId, answerId, "kept");
     },
     busy: (sessionId) => {
       const box = boxes.get(sessionId);
@@ -7332,16 +7369,146 @@ async function readBeforeCall(call, schedule, signal) {
     await pause(LOOK_EVERY_MS, schedule, signal);
   }
 }
+function resultOf(lines, toolUseId) {
+  const at2 = callAt(lines, toolUseId);
+  for (const line of at2 === -1 ? [] : lines.slice(at2 + 1)) {
+    const value = line.includes(toolUseId) ? parse(line) : null;
+    if (value === null || value["type"] !== "user" || value["isSidechain"] === true) continue;
+    const result = partsOf(value)?.find((part) => part["type"] === "tool_result" && part["tool_use_id"] === toolUseId);
+    if (result !== void 0) return { error: result["is_error"] };
+  }
+  return void 0;
+}
+async function wasDone({ path: path12, toolUseId }, schedule) {
+  const never = new AbortController().signal;
+  for (let looks = 0; ; looks += 1) {
+    const tail = await readTail(path12);
+    const result = tail instanceof Error ? void 0 : resultOf(tail.lines, toolUseId);
+    if (result !== void 0) return result.error === void 0 || result.error === false;
+    if (tail instanceof Error || looks === LOOKS) return false;
+    await pause(LOOK_EVERY_MS, schedule, never);
+  }
+}
+
+// src/prompt-origin.ts
+var GONE_MS = 6e4;
+var TYPED_MS = 3e4;
+var TYPED_MAX = 10;
+var reported = (text3) => text3.slice(0, PROMPT_MAX).trim();
+function createPromptOrigins(now) {
+  const sessions = /* @__PURE__ */ new Map();
+  const typedIn = (sessionId) => sessions.get(sessionId)?.typed.filter(({ at: at2 }) => now() - at2 <= TYPED_MS) ?? [];
+  return {
+    heard: (sessionId) => {
+      sessions.set(sessionId, { heardAt: now(), typed: typedIn(sessionId) });
+    },
+    typed: (sessionId, text3) => {
+      sessions.set(sessionId, { heardAt: now(), typed: [...typedIn(sessionId), { text: reported(text3), at: now() }].slice(-TYPED_MAX) });
+    },
+    isOwner: (sessionId, prompt) => {
+      const session2 = sessions.get(sessionId);
+      if (session2 === void 0) return true;
+      const typed = typedIn(sessionId);
+      const found = typed.find(({ text: text3 }) => text3 === reported(prompt));
+      if (found === void 0 && now() - session2.heardAt > GONE_MS) {
+        sessions.delete(sessionId);
+        return true;
+      }
+      sessions.set(sessionId, { ...session2, typed: typed.filter((one) => one !== found) });
+      return found !== void 0;
+    },
+    ended: (sessionId) => {
+      sessions.delete(sessionId);
+    }
+  };
+}
+
+// src/undo-pause.ts
+var PAUSES_MAX = 1e3;
+var NEW = { onWay: [] };
+function createUndoPauses(from, save) {
+  const pauses = new Map(from.map((sessionId) => [sessionId, NEW]));
+  const restart = (sessionId, onWay) => {
+    const isNew = !pauses.has(sessionId);
+    pauses.delete(sessionId);
+    pauses.set(sessionId, { onWay });
+    for (const oldest of [...pauses.keys()].slice(0, -PAUSES_MAX)) pauses.delete(oldest);
+    if (isNew) save([...pauses.keys()]);
+  };
+  const end2 = (sessionId) => {
+    pauses.delete(sessionId);
+    save([...pauses.keys()]);
+  };
+  const others = (sessionId, answerId) => pauses.get(sessionId)?.onWay.filter((id) => id !== answerId) ?? [];
+  const setTurn = (sessionId, pause2, change) => {
+    if (pause2.turn !== void 0) pauses.set(sessionId, { ...pause2, turn: { ...pause2.turn, ...change } });
+  };
+  return {
+    isOn: (sessionId) => pauses.has(sessionId),
+    start: (sessionId, answerId) => {
+      restart(sessionId, [...others(sessionId, answerId), answerId]);
+    },
+    arrived: (sessionId, answerId) => {
+      restart(sessionId, others(sessionId, answerId));
+    },
+    dropped: (sessionId, answerId) => {
+      const pause2 = pauses.get(sessionId);
+      if (pause2 !== void 0) pauses.set(sessionId, { ...pause2, onWay: others(sessionId, answerId) });
+    },
+    opened: (sessionId, { kind, id }) => {
+      const pause2 = pauses.get(sessionId);
+      if (pause2 === void 0 || pause2.onWay.length > 0) return;
+      pauses.set(sessionId, kind === "page" ? { ...pause2, page: id } : { ...pause2, turn: { kind, id, isOpen: true, asks: kind !== "chat", hasReply: false } });
+    },
+    asks: (sessionId, id) => {
+      const pause2 = pauses.get(sessionId);
+      if (pause2?.turn?.id !== id) return;
+      if (pause2.turn.hasReply) end2(sessionId);
+      else setTurn(sessionId, pause2, { asks: true });
+    },
+    answered: (sessionId, id) => {
+      const pause2 = pauses.get(sessionId);
+      if (pause2?.page === id || pause2?.turn?.id === id && pause2.turn.kind !== "chat") end2(sessionId);
+    },
+    prompt: (sessionId, isOwner) => {
+      const pause2 = pauses.get(sessionId);
+      if (pause2?.turn === void 0) return;
+      const { kind, isOpen, asks, hasReply } = pause2.turn;
+      const isReply = isOwner && isOpen && kind !== "plan";
+      if (isReply && asks) end2(sessionId);
+      else setTurn(sessionId, pause2, { isOpen: false, hasReply: hasReply || isReply });
+    },
+    movedOn: (sessionId) => {
+      const pause2 = pauses.get(sessionId);
+      if (pause2 !== void 0) setTurn(sessionId, pause2, { isOpen: false });
+    },
+    ended: (sessionId) => {
+      const pause2 = pauses.get(sessionId);
+      if (pause2 !== void 0) pauses.set(sessionId, NEW);
+    }
+  };
+}
+var SPEC2 = { name: "undo-pauses.json", version: 1, migrations: [(data) => data] };
+function loadUndoPauses(home, log) {
+  const { data, writable } = loadVersioned(home, SPEC2, log);
+  const raw = Array.isArray(data?.["sessions"]) ? data["sessions"] : [];
+  const ids = raw.filter((id) => typeof id === "string" && id !== "");
+  return { sessions: [...new Set(ids)].slice(-PAUSES_MAX), writable };
+}
+function saveUndoPauses(home, sessions) {
+  saveVersioned(home, SPEC2, { sessions });
+}
 
 // src/auto-answers.ts
 var MOVED_ON = /* @__PURE__ */ new Set(["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied", "Stop", "StopFailure", "SessionEnd"]);
+var mayBeOwner = (event) => isOwnerPrompt(event) || event.event === "UserPromptSubmit" && event.byOther === true && event.agentId === void 0;
+var TURN_RUNS = /* @__PURE__ */ new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied", "Stop", "StopFailure", "SessionEnd"]);
 function endsGate(kind, event) {
   if (event.agentId !== void 0) return false;
-  return kind === "page" ? event.event === "SessionEnd" || isOwnerPrompt(event) : MOVED_ON.has(event.event);
+  return kind === "page" ? event.event === "SessionEnd" || mayBeOwner(event) : MOVED_ON.has(event.event);
 }
 function endsUndo(event) {
-  if (event.event === "PermissionRequest") return isDialogTool(event.toolName);
-  return event.event === "Stop" || event.event === "StopFailure" || isOwnerPrompt(event);
+  return event.event === "Stop" || event.event === "PermissionRequest" && isDialogTool(event.toolName);
 }
 var PLAN_FIELDS = /* @__PURE__ */ new Set(["plan", "planFilePath"]);
 var DIALOG_FIELDS = /* @__PURE__ */ new Set(["questions", "answers", "annotations", "metadata"]);
@@ -7418,6 +7585,33 @@ function createAutoAnswers(deps) {
   };
   const viaMod = /* @__PURE__ */ new Set();
   const isViaMod = (sessionId) => viaMod.has(sessionId) && gates.openKind(sessionId) === "chat";
+  const origins = createPromptOrigins(now);
+  const pauses = createUndoPauses(deps.pausedSessions, deps.savePaused);
+  const openPlans = /* @__PURE__ */ new Map();
+  const checkPlan = (sessionId) => {
+    const call = openPlans.get(sessionId);
+    openPlans.delete(sessionId);
+    if (call === void 0) return;
+    void wasDone(call, deps.schedule).then((approved) => {
+      if (approved && !stopped) pauses.answered(sessionId, call.toolUseId);
+    });
+  };
+  const tellPause = (event, at2) => {
+    const { sessionId } = event;
+    if (!pauses.isOn(sessionId)) return;
+    if (MOVED_ON.has(event.event)) checkPlan(sessionId);
+    if (event.event === "UserPromptSubmit") {
+      if (event.byHerd !== true) pauses.prompt(sessionId, isOwnerPrompt(event));
+    } else if (event.event === "Stop") pauses.opened(sessionId, { kind: "chat", id: String(at2) });
+    else if (event.event === "SessionEnd") pauses.ended(sessionId);
+    else if (event.event === "PermissionRequest" && isDialogTool(event.toolName)) {
+      const kind = event.toolName === "ExitPlanMode" ? "plan" : "dialog";
+      const call = toolCalls.get(callKey(sessionId, kind));
+      if (call === void 0) return;
+      pauses.opened(sessionId, { kind, id: call.toolUseId });
+      if (kind === "plan") openPlans.set(sessionId, call);
+    } else if (MOVED_ON.has(event.event)) pauses.movedOn(sessionId);
+  };
   const undos = createUndos({
     now,
     schedule: deps.schedule,
@@ -7431,7 +7625,8 @@ function createAutoAnswers(deps) {
     },
     record: (sessionId, item) => {
       deps.record(sessionId, sessionOf(sessionId)?.cwd ?? "", { ...item, at: now() }, "undo");
-    }
+    },
+    pauses
   });
   const sessionOf = (sessionId) => state().agents[sessionId] ?? state().history.find((h) => h.id === sessionId);
   const gates = createGates({
@@ -7439,7 +7634,7 @@ function createAutoAnswers(deps) {
     now,
     schedule: deps.schedule,
     belowCap: deps.belowCap,
-    paused: (sessionId) => undos.paused(sessionId),
+    paused: (sessionId) => pauses.isOn(sessionId),
     changed: (sessionId, wait) => {
       if (wait !== null) {
         update(applyAutoWait(state(), sessionId, wait));
@@ -7449,7 +7644,7 @@ function createAutoAnswers(deps) {
       if (session2?.autoWait !== void 0) update(applyAutoWaitEnd(state(), sessionId, session2.autoWait.id));
     }
   });
-  const rulesIn = (sessionId, cwd) => deps.decide === void 0 || undos.paused(sessionId) || !deps.belowCap(sessionId) ? [] : deps.rulesFor(cwd);
+  const rulesIn = (sessionId, cwd) => deps.decide === void 0 || pauses.isOn(sessionId) || !deps.belowCap(sessionId) ? [] : deps.rulesFor(cwd);
   const stillApplies = (cwd) => (rule) => deps.rulesFor(cwd).some((found) => isSameRule(found, rule));
   const withBefore = (question, call) => async (signal) => {
     const before = call === void 0 ? new Error("the transcript of the question is not known") : await readBeforeCall(call, deps.schedule, signal);
@@ -7515,8 +7710,8 @@ function createAutoAnswers(deps) {
       answerId: planned.id,
       text: chatReason(end2),
       mayGo: () => deps.stillStopped(sessionId, turn.at) && rulesIn(sessionId, cwd).some((found) => isSameRule(found, end2.rule)),
-      arrived: () => {
-        const item = { ...planned, at: now() };
+      arrived: (at2) => {
+        const item = { ...planned, at: at2 };
         const next = applyAutoContinue(state(), sessionId, item, turn.at);
         update(next === state() ? applyAutoAnswer(state(), sessionId, item) : next);
         deps.record(sessionId, cwd, item, "answer");
@@ -7571,8 +7766,9 @@ function createAutoAnswers(deps) {
       opened();
       return answerByHook(turn, gone).finally(done);
     },
-    page: async (sessionId, { spec, openedAt }, gone) => {
+    page: async (sessionId, { id, spec, openedAt }, gone) => {
       undos.workDone(sessionId);
+      pauses.opened(sessionId, { kind: "page", id });
       const cwd = state().agents[sessionId]?.cwd;
       const call = takeCall(sessionId, "page");
       const rules = cwd === void 0 || spec.kind === "text" ? [] : rulesIn(sessionId, cwd);
@@ -7587,14 +7783,18 @@ function createAutoAnswers(deps) {
       if (!count(sessionId, cwd, item, gone, (from) => applyAutoAnswer(from, sessionId, item))) return null;
       return { answer, rule: { id: end2.rule.id, scope: end2.rule.scope } };
     },
-    onEvent: (event) => {
+    onEvent: (event, at2) => {
       const { sessionId } = event;
       const kind = gates.openKind(sessionId);
       if (kind !== void 0 && endsGate(kind, event)) gates.ownerActed(sessionId);
       if (event.agentId === void 0) {
         if (endsUndo(event)) undos.workDone(sessionId);
-        if (isOwnerPrompt(event)) undos.ownerAnswered(sessionId);
-        if (event.event === "SessionEnd") undos.ended(sessionId);
+        if (event.event === "StopFailure") undos.workFailed(sessionId);
+        if (event.event === "SessionEnd") {
+          undos.ended(sessionId);
+          origins.ended(sessionId);
+        }
+        tellPause(event, at2);
       }
       if (event.event === "PreToolUse" && event.agentId === void 0) {
         const opens = askedBy(sessionId, event.toolName, event.toolInput);
@@ -7604,7 +7804,7 @@ function createAutoAnswers(deps) {
         if (opens === void 0 && event.toolName === "Bash") toolCalls.delete(callKey(sessionId, "page"));
       }
       if (event.agentId === void 0 && (event.event === "UserPromptSubmit" || event.event === "SessionEnd")) for (const kind2 of ["dialog", "plan", "page"]) toolCalls.delete(callKey(sessionId, kind2));
-      if (isOwnerPrompt(event) || event.agentId === void 0 && event.event === "SessionEnd") notes.delete(sessionId);
+      if (mayBeOwner(event) || event.agentId === void 0 && event.event === "SessionEnd") notes.delete(sessionId);
     },
     rulesChanged: () => {
       gates.endAll();
@@ -7614,7 +7814,7 @@ function createAutoAnswers(deps) {
     },
     undo: (sessionId, answerId, text3) => {
       const result = undos.request(sessionId, answerId, text3);
-      if (result === "waiting" && undos.paused(sessionId)) {
+      if (result === "waiting" && pauses.isOn(sessionId)) {
         gates.ownerActed(sessionId);
         notes.delete(sessionId);
       }
@@ -7625,23 +7825,41 @@ function createAutoAnswers(deps) {
       update(applyAnswerMark(state(), sessionId, answerId, "closed"));
       return true;
     },
-    nextPrompt: (sessionId, failed) => {
+    nextPrompt: (sessionId, { failed, pending, tells = false }) => {
+      if (tells) origins.heard(sessionId);
       if (failed !== void 0) undos.failed(sessionId, failed);
-      const prompt = undos.take(sessionId);
+      const prompt = undos.take(sessionId, pending);
       const session2 = sessionOf(sessionId);
       const canUndo = session2?.closedAt === void 0 && session2?.autoContinues?.some((item) => item.id !== void 0 && item.undone !== true) === true;
       return { undoable: canUndo || undos.busy(sessionId) || isViaMod(sessionId), prompt };
     },
-    received: (event) => {
-      if (event.event !== "UserPromptSubmit" || event.agentId !== void 0 || !undos.arrived(event.sessionId, event.prompt ?? "")) return event;
-      if (undos.paused(event.sessionId)) gates.ownerActed(event.sessionId);
-      return { ...event, byHerd: true };
+    typed: (sessionId, text3) => {
+      origins.typed(sessionId, text3);
     },
-    ownerAnswered: (sessionId) => {
-      undos.ownerAnswered(sessionId);
+    received: (event, at2, apply) => {
+      const { sessionId } = event;
+      if (event.agentId !== void 0) return event;
+      if (event.event !== "UserPromptSubmit") {
+        if (TURN_RUNS.has(event.event)) undos.turnRuns(sessionId, at2);
+        return event;
+      }
+      const prompt = event.prompt ?? "";
+      const byHerd = { ...event, byHerd: true };
+      const arrival = undos.arrived(sessionId, prompt, (heldUntil) => {
+        apply(byHerd, heldUntil);
+      });
+      if (arrival === "no") return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt) ? event : { ...event, byOther: true };
+      if (pauses.isOn(sessionId)) gates.ownerActed(sessionId);
+      return arrival === "held" ? null : byHerd;
     },
-    dialogClosed: (sessionId) => {
-      undos.ownerAnswered(sessionId);
+    pageAnswered: (sessionId, askId) => {
+      pauses.answered(sessionId, askId);
+    },
+    turnAsks: (sessionId, stoppedAt) => {
+      pauses.asks(sessionId, String(stoppedAt));
+    },
+    dialogClosed: (sessionId, toolUseId) => {
+      if (toolUseId !== void 0) pauses.answered(sessionId, toolUseId);
       if (gates.openKind(sessionId) === "dialog") gates.ownerActed(sessionId);
     },
     takeNote: (sessionId) => {
@@ -7720,17 +7938,17 @@ function chromeOpenCommand(platform, chromeExe, dir, url) {
 // src/settings-store.ts
 var SETTINGS_VERSION = 1;
 var MIGRATIONS2 = [(data) => data];
-var SPEC2 = { name: "settings.json", version: SETTINGS_VERSION, migrations: MIGRATIONS2 };
+var SPEC3 = { name: "settings.json", version: SETTINGS_VERSION, migrations: MIGRATIONS2 };
 function loadSettings(home, log) {
-  const { data } = loadVersioned(home, SPEC2, log);
+  const { data } = loadVersioned(home, SPEC3, log);
   const chromeProfile = data === null ? void 0 : str(data, "chromeProfile");
   return chromeProfile === void 0 ? {} : { chromeProfile };
 }
 function canSaveSettings(home, log) {
-  return loadVersioned(home, SPEC2, log).writable;
+  return loadVersioned(home, SPEC3, log).writable;
 }
 function saveSettings(home, settings) {
-  saveVersioned(home, SPEC2, settings.chromeProfile === void 0 ? {} : { chromeProfile: settings.chromeProfile });
+  saveVersioned(home, SPEC3, settings.chromeProfile === void 0 ? {} : { chromeProfile: settings.chromeProfile });
 }
 
 // src/chrome-opener.ts
@@ -8071,7 +8289,7 @@ function fallbackPolicy(port) {
 // src/monitor-links-store.ts
 var MONITOR_LINKS_VERSION = 1;
 var MIGRATIONS3 = [(data) => data];
-var SPEC3 = { name: "monitor-links.json", version: MONITOR_LINKS_VERSION, migrations: MIGRATIONS3 };
+var SPEC4 = { name: "monitor-links.json", version: MONITOR_LINKS_VERSION, migrations: MIGRATIONS3 };
 var MONITOR_LINK_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1e3;
 function freshLinks(links, now) {
   return Object.fromEntries(
@@ -8079,7 +8297,7 @@ function freshLinks(links, now) {
   );
 }
 function loadMonitorLinks(home, now, log) {
-  const { data, writable } = loadVersioned(home, SPEC3, log);
+  const { data, writable } = loadVersioned(home, SPEC4, log);
   const raw = data === null ? void 0 : data["links"];
   const parsed = {};
   if (isRecord(raw)) {
@@ -8093,19 +8311,19 @@ function loadMonitorLinks(home, now, log) {
   return { links: freshLinks(parsed, now), writable };
 }
 function saveMonitorLinks(home, links) {
-  saveVersioned(home, SPEC3, { links });
+  saveVersioned(home, SPEC4, { links });
 }
 
 // src/task-guides-store.ts
 var TASK_GUIDES_VERSION = 1;
 var MIGRATIONS4 = [(data) => data];
-var SPEC4 = { name: "task-guides.json", version: TASK_GUIDES_VERSION, migrations: MIGRATIONS4 };
+var SPEC5 = { name: "task-guides.json", version: TASK_GUIDES_VERSION, migrations: MIGRATIONS4 };
 var TASK_GUIDE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1e3;
 function freshGuides(guides, now) {
   return Object.fromEntries(Object.entries(guides).filter(([, savedAt]) => now - savedAt <= TASK_GUIDE_MAX_AGE_MS));
 }
 function loadTaskGuides(home, now, log) {
-  const { data, writable } = loadVersioned(home, SPEC4, log);
+  const { data, writable } = loadVersioned(home, SPEC5, log);
   const raw = data === null ? void 0 : data["guides"];
   const parsed = {};
   if (isRecord(raw)) {
@@ -8116,16 +8334,16 @@ function loadTaskGuides(home, now, log) {
   return { guides: freshGuides(parsed, now), writable };
 }
 function saveTaskGuides(home, guides) {
-  saveVersioned(home, SPEC4, { guides });
+  saveVersioned(home, SPEC5, { guides });
 }
 
 // src/history-store.ts
 var HISTORY_VERSION = 1;
 var MIGRATIONS5 = [(data) => data];
-var SPEC5 = { name: "history.json", version: HISTORY_VERSION, migrations: MIGRATIONS5 };
+var SPEC6 = { name: "history.json", version: HISTORY_VERSION, migrations: MIGRATIONS5 };
 var LIMIT = 50;
 function loadHistory(home, log) {
-  const { data, writable } = loadVersioned(home, SPEC5, log);
+  const { data, writable } = loadVersioned(home, SPEC6, log);
   const raw = data === null ? [] : data["history"];
   const history = Array.isArray(raw) ? raw.map(parseAgent).filter((a) => a !== null).slice(0, LIMIT) : [];
   return { history, writable };
@@ -8137,31 +8355,31 @@ function forDisk(agent) {
   return { ...kept, ...taskList === void 0 ? {} : { taskList }, ...shellJobs === void 0 ? {} : { shellJobs }, recentSteps: [], activity: [] };
 }
 function saveHistory(home, history) {
-  saveVersioned(home, SPEC5, { history: history.slice(0, LIMIT).map(forDisk) });
+  saveVersioned(home, SPEC6, { history: history.slice(0, LIMIT).map(forDisk) });
 }
 
 // src/stats-store.ts
 var STATS_VERSION = 1;
 var MIGRATIONS6 = [(data) => data];
-var SPEC6 = { name: "stats.json", version: STATS_VERSION, migrations: MIGRATIONS6 };
+var SPEC7 = { name: "stats.json", version: STATS_VERSION, migrations: MIGRATIONS6 };
 function loadStats(home, log) {
-  const { data, writable } = loadVersioned(home, SPEC6, log);
+  const { data, writable } = loadVersioned(home, SPEC7, log);
   return { days: data === null ? {} : parseDays(data["days"]), writable };
 }
 function saveStats(home, days) {
-  saveVersioned(home, SPEC6, { days });
+  saveVersioned(home, SPEC7, { days });
 }
 
 // src/usage-store.ts
 var USAGE_VERSION = 1;
 var USAGE_MIGRATIONS = [(data) => data];
-var SPEC7 = { name: "usage.json", version: USAGE_VERSION, migrations: USAGE_MIGRATIONS };
+var SPEC8 = { name: "usage.json", version: USAGE_VERSION, migrations: USAGE_MIGRATIONS };
 function loadUsage(home, log) {
-  const { data, writable } = loadVersioned(home, SPEC7, log);
+  const { data, writable } = loadVersioned(home, SPEC8, log);
   return { days: data === null ? {} : parseUsageDays(data["days"]), writable };
 }
 function saveUsage(home, days) {
-  saveVersioned(home, SPEC7, { days });
+  saveVersioned(home, SPEC8, { days });
 }
 
 // src/rebuild.ts
@@ -8720,7 +8938,7 @@ async function startServer(options) {
       if (held?.id !== askId || ask?.id !== askId) return;
       const answer = parseAskAnswer(raw, ask.spec);
       if (answer === null) return;
-      auto.ownerAnswered(sessionId);
+      auto.pageAnswered(sessionId, askId);
       held.finish({ answer });
     },
     trustRules: (sessionId, file, hash) => {
@@ -8839,6 +9057,7 @@ async function startServer(options) {
         return;
       }
       if (verdict === null || stopped !== void 0) return;
+      auto.turnAsks(sessionId, stoppedAt);
       update(applyTurnQuestion(state, sessionId, verdict, stoppedAt));
     } catch (error) {
       log(`turn-end check failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -8914,8 +9133,12 @@ async function startServer(options) {
   };
   const emit = (given, at2 = now()) => {
     if (options.helperCwd !== void 0 && given.cwd === options.helperCwd) return void 0;
-    const event = auto.received(given);
-    auto.onEvent(event);
+    const event = auto.received(given, at2, applyEvent);
+    if (event !== null) applyEvent(event, at2);
+    return at2;
+  };
+  const applyEvent = (event, at2) => {
+    auto.onEvent(event, at2);
     countUsage(event);
     if (event.event === "Stop" || event.event === "StopFailure") runCommits(event.sessionId);
     const stepBefore = state.agents[event.sessionId]?.currentStep;
@@ -8937,7 +9160,6 @@ async function startServer(options) {
       if (promptExcerpt(event.prompt).cut) void summarizePrompt(event.sessionId, promptCount, event.prompt);
     }
     if (event.event === "Stop" && event.agentId === void 0) checkTurnEnd(event.sessionId, at2, event.lastAssistantMessage);
-    return at2;
   };
   const rulesFor = (cwd) => {
     try {
@@ -8952,6 +9174,7 @@ async function startServer(options) {
     const session2 = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
     return (session2?.autoSincePrompt ?? 0) < AUTO_LOOP_CAP;
   };
+  const storedPauses = loadUndoPauses(options.home, log);
   const auto = createAutoAnswers({
     decide: options.decideAuto,
     rulesFor,
@@ -8970,7 +9193,16 @@ async function startServer(options) {
     log,
     applyStop: (event, at2 = now()) => emit(event, at2) !== void 0 && stillStopped(event.sessionId, at2),
     stillStopped,
-    checkTurnEnd
+    checkTurnEnd,
+    pausedSessions: storedPauses.sessions,
+    savePaused: (sessionIds) => {
+      if (!storedPauses.writable) return;
+      try {
+        saveUndoPauses(options.home, sessionIds);
+      } catch (error) {
+        log(`could not write the undo pauses file: ${String(error)}`);
+      }
+    }
   });
   const authorized = (req) => {
     const header = req.headers["x-herd-token"];
@@ -9110,12 +9342,13 @@ async function startServer(options) {
       if (route === "/auto-note") {
         const raw = parseJson2(body);
         const sessionId = isRecord(raw) ? raw["sessionId"] : void 0;
+        const toolUseId = isRecord(raw) ? raw["toolUseId"] : void 0;
         const nonce = nonceOf(req);
         if (typeof sessionId !== "string" || sessionId === "" || nonce === void 0) {
           send(res, 400);
           return;
         }
-        auto.dialogClosed(sessionId);
+        auto.dialogClosed(sessionId, typeof toolUseId === "string" ? toolUseId : void 0);
         const note = auto.takeNote(sessionId);
         send(res, 200, note === void 0 ? {} : { note, sig: signNote(answerKey, nonce, note) });
         return;
@@ -9261,16 +9494,31 @@ async function startServer(options) {
         else send(res, auto.close(close.sessionId, close.answerId) ? 204 : 404);
         return;
       }
+      if (route === "/auto-prompt") {
+        const raw = parseJson2(body);
+        const { sessionId, text: text3 } = isRecord(raw) ? raw : {};
+        if (typeof sessionId !== "string" || sessionId === "" || typeof text3 !== "string") {
+          send(res, 400);
+          return;
+        }
+        auto.typed(sessionId, text3);
+        send(res, 204);
+        return;
+      }
       if (route === "/auto-undo/next") {
         const raw = parseJson2(body);
         const sessionId = isRecord(raw) ? raw["sessionId"] : void 0;
-        const failed = isRecord(raw) ? raw["failed"] : void 0;
+        const { failed, pending: pending2, tells } = isRecord(raw) ? raw : {};
         const nonce = nonceOf(req);
         if (typeof sessionId !== "string" || sessionId === "" || nonce === void 0) {
           send(res, 400);
           return;
         }
-        const { undoable, prompt } = auto.nextPrompt(sessionId, typeof failed === "string" ? failed : void 0);
+        const { undoable, prompt } = auto.nextPrompt(sessionId, {
+          failed: typeof failed === "string" ? failed : void 0,
+          pending: typeof pending2 === "string" ? pending2 : void 0,
+          tells: tells === true
+        });
         if (prompt === null) send(res, 200, { undoable });
         else send(res, 200, { undoable, [prompt.kind]: { answerId: prompt.answerId, text: prompt.text }, sig: signPrompt(answerKey, nonce, sessionId, prompt) });
         return;

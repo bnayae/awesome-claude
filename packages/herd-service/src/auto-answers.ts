@@ -11,6 +11,7 @@ import {
   isDialogTool,
   isOwnerPrompt,
   isRecord,
+  isTaskNotification,
   parseDialogItems,
   str,
   type Agent,
@@ -31,7 +32,9 @@ import {
 import { AUTO_DECIDE_TIMEOUT_MS, type DecideAuto } from './auto-decide.js';
 import { createGates, type GateDeps, type GateEnd, type GateInput } from './auto-gate.js';
 import { createUndos, type Outgoing, type Undos } from './auto-undo.js';
-import { isUnanswered, pause, readBeforeCall, type ToolCall } from './before-call.js';
+import { isUnanswered, pause, readBeforeCall, wasDone, type ToolCall } from './before-call.js';
+import { createPromptOrigins } from './prompt-origin.js';
+import { createUndoPauses } from './undo-pause.js';
 
 type StopEvent = Extract<HookEvent, { readonly event: 'Stop' }>;
 type PermissionEvent = Extract<HookEvent, { readonly event: 'PermissionRequest' }>;
@@ -71,6 +74,18 @@ export interface AutoAnswersDeps {
   readonly stillStopped: (sessionId: string, stoppedAt: number) => boolean;
   /** The check that shows a chat question when no rule is there to answer it. */
   readonly checkTurnEnd: (sessionId: string, stoppedAt: number, message: string) => void;
+  /** The sessions that were paused by an undo in the last run of the service, and what stores them. Must not throw. */
+  readonly pausedSessions: readonly string[];
+  readonly savePaused: (sessionIds: readonly string[]) => void;
+}
+
+/** What the mod of a session tells when it asks for a prompt. */
+export interface ModReport {
+  /** The answer whose submit failed, and the one whose submit still runs. */
+  readonly failed?: string | undefined;
+  readonly pending?: string | undefined;
+  /** It tells of each prompt of the owner (`typed`). An older mod does not. */
+  readonly tells?: boolean;
 }
 
 /** A `Stop` that was applied at `at`, and the rules that may answer its message. */
@@ -94,8 +109,8 @@ export interface AutoAnswers {
    */
   chat(event: StopEvent, gone: AbortSignal, opened: Opened): Promise<ChatReply | null>;
   page(sessionId: string, ask: Ask, gone: AbortSignal): Promise<PageReply | null>;
-  /** Call it for each event, before the event is applied: the owner may have answered. */
-  onEvent(event: HookEvent): void;
+  /** Call it for each event, before the event is applied at this time: the owner may have answered. */
+  onEvent(event: HookEvent, at: number): void;
   /** A rule or its trust changed: leaves every open question to the owner, so that no wait runs for a dead rule. */
   rulesChanged(): void;
   /** "I'll answer": leaves the question of this wait to the owner. An old wait, or one of another session, changes nothing. */
@@ -104,14 +119,21 @@ export interface AutoAnswers {
   undo: Undos['request'];
   /** Closes the card of an answer. False when there is none. */
   close(sessionId: string, answerId: string): boolean;
-  /** What the mod of the session must submit now. `failed`: the one that it could not submit. `undoable`: it should ask often. */
-  nextPrompt(sessionId: string, failed: string | undefined): { readonly undoable: boolean; readonly prompt: Outgoing | null };
-  /** Call it first for each event, once. Gives the event back, marked when it is a prompt that Herd sent. */
-  received(event: HookEvent): HookEvent;
-  /** The owner answered a question on the session page. */
-  ownerAnswered(sessionId: string): void;
-  /** The question dialog of the session closed. */
-  dialogClosed(sessionId: string): void;
+  /** What the mod of the session must submit now. `undoable`: it should ask often. */
+  nextPrompt(sessionId: string, report: ModReport): { readonly undoable: boolean; readonly prompt: Outgoing | null };
+  /** The mod saw the owner send this prompt. */
+  typed(sessionId: string, text: string): void;
+  /**
+   * Call it first for each event, once. Gives the event back, marked when it is a prompt that the owner did not send. Null
+   * for one of Herd that Claude may not have: `apply` gets it later, or never.
+   */
+  received(event: HookEvent, at: number, apply: (event: HookEvent, at: number) => void): HookEvent | null;
+  /** The owner answered this question on the session page. */
+  pageAnswered(sessionId: string, askId: string): void;
+  /** The question dialog of the session closed. An older script does not name its call. */
+  dialogClosed(sessionId: string, toolUseId: string | undefined): void;
+  /** The message of the `Stop` of that time asks the owner something. */
+  turnAsks(sessionId: string, stoppedAt: number): void;
   /** What Claude must hear about the last answered dialog or plan. Given once. */
   takeNote(sessionId: string): string | undefined;
   /** True while a rule may answer this `Stop`, so no other check needs to run for it. */
@@ -123,17 +145,22 @@ export interface AutoAnswers {
 /** The events that Claude Code sends only after the question of the main session is over. Others, such as `Notification`, come while it is open. */
 const MOVED_ON: ReadonlySet<HookEventName> = new Set(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied', 'Stop', 'StopFailure', 'SessionEnd']);
 
+/** A prompt that Herd did not send. Who sent it may be unclear, so a question that waits is left to the owner. */
+const mayBeOwner = (event: HookEvent): boolean => isOwnerPrompt(event) || (event.event === 'UserPromptSubmit' && event.byOther === true && event.agentId === undefined);
+
+/** The events that only a running turn, or its end, sends. */
+const TURN_RUNS: ReadonlySet<HookEventName> = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied', 'Stop', 'StopFailure', 'SessionEnd']);
+
 /** True when the event means that nobody waits for the answer to an open question of this kind. */
 export function endsGate(kind: AutoKind, event: HookEvent): boolean {
   if (event.agentId !== undefined) return false;
   // Claude works on, and may even stop, while a question waits on the page. Closing the ask ends that gate too.
-  return kind === 'page' ? event.event === 'SessionEnd' || isOwnerPrompt(event) : MOVED_ON.has(event.event);
+  return kind === 'page' ? event.event === 'SessionEnd' || mayBeOwner(event) : MOVED_ON.has(event.event);
 }
 
-/** The turn that worked on an undo is over, or it asks the question again. */
+/** The turn that worked on an undo is over, or it asks the question again. A prompt of the owner says nothing about the work. */
 function endsUndo(event: HookEvent): boolean {
-  if (event.event === 'PermissionRequest') return isDialogTool(event.toolName);
-  return event.event === 'Stop' || event.event === 'StopFailure' || isOwnerPrompt(event);
+  return event.event === 'Stop' || (event.event === 'PermissionRequest' && isDialogTool(event.toolName));
 }
 
 const PLAN_FIELDS: ReadonlySet<string> = new Set(['plan', 'planFilePath']);
@@ -250,6 +277,36 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
   /** Sessions whose open chat gate gives its answer to the mod. */
   const viaMod = new Set<string>();
   const isViaMod = (sessionId: string): boolean => viaMod.has(sessionId) && gates.openKind(sessionId) === 'chat';
+  const origins = createPromptOrigins(now);
+  const pauses = createUndoPauses(deps.pausedSessions, deps.savePaused);
+  /** The open plan of each paused session. No hook tells how it ends. */
+  const openPlans = new Map<string, ToolCall>();
+  /** A plan that the owner approved ends the pause. A no, or no result, does not. */
+  const checkPlan = (sessionId: string): void => {
+    const call = openPlans.get(sessionId);
+    openPlans.delete(sessionId);
+    if (call === undefined) return;
+    void wasDone(call, deps.schedule).then((approved) => {
+      if (approved && !stopped) pauses.answered(sessionId, call.toolUseId);
+    });
+  };
+  /** Tells the pause what an event of the main session means for the question that it waits for. */
+  const tellPause = (event: HookEvent, at: number): void => {
+    const { sessionId } = event;
+    if (!pauses.isOn(sessionId)) return;
+    if (MOVED_ON.has(event.event)) checkPlan(sessionId);
+    if (event.event === 'UserPromptSubmit') {
+      if (event.byHerd !== true) pauses.prompt(sessionId, isOwnerPrompt(event));
+    } else if (event.event === 'Stop') pauses.opened(sessionId, { kind: 'chat', id: String(at) });
+    else if (event.event === 'SessionEnd') pauses.ended(sessionId);
+    else if (event.event === 'PermissionRequest' && isDialogTool(event.toolName)) {
+      const kind = event.toolName === 'ExitPlanMode' ? 'plan' : 'dialog';
+      const call = toolCalls.get(callKey(sessionId, kind));
+      if (call === undefined) return;
+      pauses.opened(sessionId, { kind, id: call.toolUseId });
+      if (kind === 'plan') openPlans.set(sessionId, call);
+    } else if (MOVED_ON.has(event.event)) pauses.movedOn(sessionId);
+  };
   const undos = createUndos({
     now,
     schedule: deps.schedule,
@@ -265,6 +322,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     record: (sessionId, item) => {
       deps.record(sessionId, sessionOf(sessionId)?.cwd ?? '', { ...item, at: now() }, 'undo');
     },
+    pauses,
   });
   const sessionOf = (sessionId: string): Agent | undefined => state().agents[sessionId] ?? state().history.find((h) => h.id === sessionId);
 
@@ -273,7 +331,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     now,
     schedule: deps.schedule,
     belowCap: deps.belowCap,
-    paused: (sessionId) => undos.paused(sessionId),
+    paused: (sessionId) => pauses.isOn(sessionId),
     changed: (sessionId, wait) => {
       if (wait !== null) {
         update(applyAutoWait(state(), sessionId, wait));
@@ -285,7 +343,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
   });
 
   /** The rules that may answer now. None when the engine is off, after an undo, or when the session had all its automatic answers. */
-  const rulesIn = (sessionId: string, cwd: string): readonly ScopedRule[] => (deps.decide === undefined || undos.paused(sessionId) || !deps.belowCap(sessionId) ? [] : deps.rulesFor(cwd));
+  const rulesIn = (sessionId: string, cwd: string): readonly ScopedRule[] => (deps.decide === undefined || pauses.isOn(sessionId) || !deps.belowCap(sessionId) ? [] : deps.rulesFor(cwd));
 
   /** True when a new read of the rules still gives this one: up to 10 minutes passed since the agent used it. */
   const stillApplies = (cwd: string): NonNullable<GateInput['applies']> => (rule) => deps.rulesFor(cwd).some((found) => isSameRule(found, rule));
@@ -361,8 +419,8 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       answerId: planned.id,
       text: chatReason(end),
       mayGo: () => deps.stillStopped(sessionId, turn.at) && rulesIn(sessionId, cwd).some((found) => isSameRule(found, end.rule)),
-      arrived: () => {
-        const item = { ...planned, at: now() };
+      arrived: (at) => {
+        const item = { ...planned, at };
         const next = applyAutoContinue(state(), sessionId, item, turn.at);
         // The owner may have typed while it was on its way: Claude has both, so it counts all the same.
         update(next === state() ? applyAutoAnswer(state(), sessionId, item) : next);
@@ -418,8 +476,9 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       opened();
       return answerByHook(turn, gone).finally(done);
     },
-    page: async (sessionId, { spec, openedAt }, gone) => {
+    page: async (sessionId, { id, spec, openedAt }, gone) => {
       undos.workDone(sessionId);
+      pauses.opened(sessionId, { kind: 'page', id });
       const cwd = state().agents[sessionId]?.cwd;
       const call = takeCall(sessionId, 'page');
       // A question that asks for typed text needs the owner. No gate, so no wait shows.
@@ -435,14 +494,18 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       if (!count(sessionId, cwd, item, gone, (from) => applyAutoAnswer(from, sessionId, item))) return null;
       return { answer, rule: { id: end.rule.id, scope: end.rule.scope } };
     },
-    onEvent: (event) => {
+    onEvent: (event, at) => {
       const { sessionId } = event;
       const kind = gates.openKind(sessionId);
       if (kind !== undefined && endsGate(kind, event)) gates.ownerActed(sessionId);
       if (event.agentId === undefined) {
         if (endsUndo(event)) undos.workDone(sessionId);
-        if (isOwnerPrompt(event)) undos.ownerAnswered(sessionId);
-        if (event.event === 'SessionEnd') undos.ended(sessionId);
+        if (event.event === 'StopFailure') undos.workFailed(sessionId);
+        if (event.event === 'SessionEnd') {
+          undos.ended(sessionId);
+          origins.ended(sessionId);
+        }
+        tellPause(event, at);
       }
       if (event.event === 'PreToolUse' && event.agentId === undefined) {
         const opens = askedBy(sessionId, event.toolName, event.toolInput);
@@ -454,7 +517,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       }
       if (event.agentId === undefined && (event.event === 'UserPromptSubmit' || event.event === 'SessionEnd')) for (const kind of ['dialog', 'plan', 'page'] as const) toolCalls.delete(callKey(sessionId, kind));
       // A note that no hook took is about an older turn.
-      if (isOwnerPrompt(event) || (event.agentId === undefined && event.event === 'SessionEnd')) notes.delete(sessionId);
+      if (mayBeOwner(event) || (event.agentId === undefined && event.event === 'SessionEnd')) notes.delete(sessionId);
     },
     rulesChanged: () => {
       gates.endAll();
@@ -464,7 +527,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     },
     undo: (sessionId, answerId, text) => {
       const result = undos.request(sessionId, answerId, text);
-      if (result === 'waiting' && undos.paused(sessionId)) {
+      if (result === 'waiting' && pauses.isOn(sessionId)) {
         gates.ownerActed(sessionId);
         // It tells Claude to go on with the answer.
         notes.delete(sessionId);
@@ -476,21 +539,33 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       update(applyAnswerMark(state(), sessionId, answerId, 'closed'));
       return true;
     },
-    nextPrompt: (sessionId, failed) => {
+    nextPrompt: (sessionId, { failed, pending, tells = false }) => {
+      if (tells) origins.heard(sessionId);
       if (failed !== undefined) undos.failed(sessionId, failed);
-      const prompt = undos.take(sessionId);
+      const prompt = undos.take(sessionId, pending);
       const session = sessionOf(sessionId);
       const canUndo = session?.closedAt === undefined && session?.autoContinues?.some((item) => item.id !== undefined && item.undone !== true) === true;
       return { undoable: canUndo || undos.busy(sessionId) || isViaMod(sessionId), prompt };
     },
-    received: (event) => {
-      if (event.event !== 'UserPromptSubmit' || event.agentId !== undefined || !undos.arrived(event.sessionId, event.prompt ?? '')) return event;
-      if (undos.paused(event.sessionId)) gates.ownerActed(event.sessionId);
-      return { ...event, byHerd: true };
+    typed: (sessionId, text) => { origins.typed(sessionId, text); },
+    received: (event, at, apply) => {
+      const { sessionId } = event;
+      if (event.agentId !== undefined) return event;
+      if (event.event !== 'UserPromptSubmit') {
+        if (TURN_RUNS.has(event.event)) undos.turnRuns(sessionId, at);
+        return event;
+      }
+      const prompt = event.prompt ?? '';
+      const byHerd: HookEvent = { ...event, byHerd: true };
+      const arrival = undos.arrived(sessionId, prompt, (heldUntil) => { apply(byHerd, heldUntil); });
+      if (arrival === 'no') return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt) ? event : { ...event, byOther: true };
+      if (pauses.isOn(sessionId)) gates.ownerActed(sessionId);
+      return arrival === 'held' ? null : byHerd;
     },
-    ownerAnswered: (sessionId) => { undos.ownerAnswered(sessionId); },
-    dialogClosed: (sessionId) => {
-      undos.ownerAnswered(sessionId);
+    pageAnswered: (sessionId, askId) => { pauses.answered(sessionId, askId); },
+    turnAsks: (sessionId, stoppedAt) => { pauses.asks(sessionId, String(stoppedAt)); },
+    dialogClosed: (sessionId, toolUseId) => {
+      if (toolUseId !== undefined) pauses.answered(sessionId, toolUseId);
       if (gates.openKind(sessionId) === 'dialog') gates.ownerActed(sessionId);
     },
     takeNote: (sessionId) => {

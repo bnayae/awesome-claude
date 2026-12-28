@@ -148,3 +148,30 @@ export async function readBeforeCall(call: ToolCall, schedule: GateDeps['schedul
     await pause(LOOK_EVERY_MS, schedule, signal);
   }
 }
+
+/** The error field of the call's result. Undefined while the transcript shows no result. */
+function resultOf(lines: readonly string[], toolUseId: string): { readonly error: unknown } | undefined {
+  const at = callAt(lines, toolUseId);
+  for (const line of at === -1 ? [] : lines.slice(at + 1)) {
+    const value = line.includes(toolUseId) ? parse(line) : null;
+    if (value === null || value['type'] !== 'user' || value['isSidechain'] === true) continue;
+    const result = partsOf(value)?.find((part) => part['type'] === 'tool_result' && part['tool_use_id'] === toolUseId);
+    if (result !== undefined) return { error: result['is_error'] };
+  }
+  return undefined;
+}
+
+/**
+ * True when the transcript shows that the call was done: for a plan, that the person approved it. A no is written as an
+ * error. Looks again for 2 s while there is no result. Never throws.
+ */
+export async function wasDone({ path, toolUseId }: ToolCall, schedule: GateDeps['schedule']): Promise<boolean> {
+  const never = new AbortController().signal;
+  for (let looks = 0; ; looks += 1) {
+    const tail = await readTail(path);
+    const result = tail instanceof Error ? undefined : resultOf(tail.lines, toolUseId);
+    if (result !== undefined) return result.error === undefined || result.error === false;
+    if (tail instanceof Error || looks === LOOKS) return false;
+    await pause(LOOK_EVERY_MS, schedule, never);
+  }
+}
