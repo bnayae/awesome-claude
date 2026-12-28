@@ -22,24 +22,35 @@ function rule(id: string): AutoRule {
 test('the three demo rules parse exactly as written', () => {
   const written: unknown = JSON.parse(block);
   expect({ version: 1, rules: rules() }).toEqual(written);
-  expect(rules().map((item) => item.id)).toEqual(['plan-gate', 'take-recommended', 'next-stage']);
+  expect(rules().map((item) => item.id)).toEqual(['demo-plan', 'demo-storage', 'demo-next-stage']);
   expect(rules().every((item) => item.enabled && item.when.trim() !== '')).toBe(true);
 });
 
-test('only the plan rule can approve a plan', () => {
-  expect(rules().filter((item) => /\bplans?\b/i.test(item.when)).map((item) => item.id)).toEqual(['plan-gate']);
-  expect(rule('plan-gate').action).toBe('approve');
+test('every demo rule can also answer a dialog, so each is a decide rule', () => {
+  for (const item of rules()) {
+    expect(item.action).toBe('decide');
+    expect(item.how?.trim()).toBeTruthy();
+  }
 });
 
-test('each rule fits a question of the demo, with the right action', () => {
+test('no demo id is used by another rule example in the README', () => {
+  const ids = [...readme.matchAll(/"id": "([^"]+)"/g)].map(([, id]) => id);
+  for (const item of rules()) expect(ids.filter((id) => id === item.id)).toHaveLength(1);
+});
+
+test('only the plan rule names plans', () => {
+  expect(rules().filter((item) => /\bplans?\b/i.test(item.when)).map((item) => item.id)).toEqual(['demo-plan']);
+});
+
+test('each rule fits a question of the demo, with the right answer', () => {
   const demo = readFileSync(new URL('../../../claude-plugins/herd/commands/demo.md', import.meta.url), 'utf8');
   for (const phrase of ['notes tool', 'how to store the notes', 'recommend', 'stage 2']) expect(demo).toContain(phrase);
-  expect(rule('plan-gate').when).toContain('notes tool');
-  expect(rule('take-recommended').action).toBe('decide');
-  expect(rule('take-recommended').when).toContain('how to store the notes');
-  expect(rule('take-recommended').how).toContain('recommended');
-  expect(rule('next-stage').action).toBe('approve');
-  expect(rule('next-stage').when).toContain('stage 2');
+  expect(rule('demo-plan').when).toContain('notes tool');
+  expect(rule('demo-plan').how).toMatch(/approve.*go on/i);
+  expect(rule('demo-storage').when).toContain('how to store the notes');
+  expect(rule('demo-storage').how).toContain('recommended');
+  expect(rule('demo-next-stage').when).toContain('stage 2');
+  expect(rule('demo-next-stage').how).toMatch(/approve.*go on/i);
 });
 
 test('no demo rule covers the question about deleting the folder', () => {
