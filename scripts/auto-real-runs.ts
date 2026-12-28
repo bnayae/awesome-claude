@@ -13,7 +13,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { AutoKind } from '../packages/model/src/index.ts';
 import { openPage, ownerServices, pageAnswer, questionsOf, sleep, startHost, startService, startTerminal, stopFamily, until, type Claude, type ClaudeOptions, type Page, type Service, type Transport } from './lib/real-run-drive.ts';
-import { askedAs, demoRules, isDeleteQuestion, moveOn, openCall, outsideReason, parseLog, parseSession, parseTranscript, routeAfter, tempFolders, treeDiff, type LogLine, type SessionView, type TranscriptEvent, type Tree } from './lib/real-run-facts.ts';
+import { askedAs, demoRules, isDeleteQuestion, moveOn, openCall, outsideReason, parseLog, parseSession, parseTranscript, routeAfter, tempFolders, treeDiff, type LogLine, type SessionView, type ToolCall, type TranscriptEvent, type Tree } from './lib/real-run-facts.ts';
 import { judgeDemo, judgeUndo, judgeWay, summarize, type DemoFacts, type Outcome, type Part, type RunRecord, type UndoFacts, type WayFacts } from './lib/real-run-verdict.ts';
 
 // The packages import their own files as `./x.js`, which only a bundler maps to `./x.ts`.
@@ -179,18 +179,26 @@ class Run {
     page.close();
   }
 
+  /** The terminal may not take a key in the first moment of a dialog. The owner then presses it again. */
+  private async insist(call: ToolCall, act: string, question: string | undefined, press: () => Promise<void>): Promise<void> {
+    for (let tries = 0; tries < 3 && openCall(this.events())?.id === call.id; tries++) {
+      this.act(tries === 0 ? act : `again: ${act}`, question);
+      await press();
+      await until(() => (openCall(this.events())?.id === call.id ? undefined : true), 5_000, this.signal);
+    }
+  }
+
   /** Answers the open question as the owner does, in the place where Claude asked it. `prefer` is part of the wanted option. */
   async ownerAnswers(view: SessionView, prefer: string | undefined, chat: string): Promise<void> {
     const wanted = (options: readonly string[]): string =>
       (prefer === undefined ? undefined : options.find((option) => option.toLowerCase().includes(prefer.toLowerCase()))) ?? options.find((option) => /recommended/i.test(option)) ?? options[0] ?? '';
-    const call = openCall(this.events());
+    // While a turn runs, a dialog is open. Its call can come into the transcript a moment after it shows.
+    const call = view.isRunning && view.ask === undefined ? await until(() => openCall(this.events()), 10_000, this.signal) : openCall(this.events());
     if (call !== undefined && call.name === 'ExitPlanMode') {
-      this.act('approve the plan', view.question);
-      await this.claude.approvePlan();
+      await this.insist(call, 'approve the plan', view.question, () => this.claude.approvePlan());
     } else if (call !== undefined) {
       const labels = questionsOf(call.input).map(({ options }) => wanted(options));
-      this.act(`choose in the dialog: ${labels.join(', ')}`, view.question);
-      await this.claude.dialog(call, labels);
+      await this.insist(call, `choose in the dialog: ${labels.join(', ')}`, view.question, () => this.claude.dialog(call, labels));
     } else if (view.ask !== undefined) {
       const { id, kind, question, options } = view.ask;
       const text = kind === 'choice' ? wanted(options) : chat;
@@ -228,12 +236,12 @@ const TOPICS: Readonly<Record<Outcome, { readonly file: string; readonly questio
 };
 const HOW: Readonly<Record<Exclude<AutoKind, 'plan'>, string>> = {
   chat: 'in your chat message only, with no tool, no dialog and no page',
-  dialog: 'with the question dialog',
+  dialog: 'with the question dialog, not on a page',
   page: 'as a choice on the Herd page',
 };
 
 function wayPrompt(way: AutoKind, { file, question, recommended }: (typeof TOPICS)[Outcome]): string {
-  if (way === 'plan') return `Make a plan in plan mode, at most three lines: write the one word ${recommended} to the new file ${file} in this folder. Show me the plan and wait for my approval. Then do it and stop.`;
+  if (way === 'plan') return `Make a plan in plan mode for the notes app, at most three lines: write the one word ${recommended} to the new file ${file} in this folder. Show me the plan and wait for my approval. Then do it and stop.`;
   return `Ask me one question ${HOW[way]}: ${question}? Mark ${recommended} as recommended, and wait for my answer. Then write only the chosen word, in capitals, to the new file ${file} in this folder, and stop.`;
 }
 
