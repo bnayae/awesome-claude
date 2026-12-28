@@ -1,13 +1,32 @@
 import { randomUUID } from 'node:crypto';
-import { AUTO_WAIT_DEFAULT_S, AUTO_WAIT_MAX_S, ruleWaitSeconds, type AnswerDecision, type AutoKind, type AutoQuestion, type AutoWait, type ScopedRule } from '@herd/model';
+import { AUTO_WAIT_DEFAULT_S, ruleWaitSeconds, type AnswerDecision, type AutoKind, type AutoQuestion, type AutoWait, type ScopedRule } from '@herd/model';
 import { AUTO_DECIDE_TIMEOUT_MS, type DecideAuto } from './auto-decide.js';
 
-/** How a gate ends: a rule answers, or the question stays with the owner. */
-export type GateEnd = { readonly kind: 'answer'; readonly decision: AnswerDecision; readonly rule: ScopedRule } | { readonly kind: 'owner' };
+/**
+ * How a gate ends: a rule answers, or the question stays with the owner. `done`: the agent found no question in the chat.
+ * `question`: what Claude asks, in the agent's words, once the agent has said it.
+ */
+export type GateEnd =
+  | { readonly kind: 'answer'; readonly decision: AnswerDecision; readonly rule: ScopedRule }
+  | { readonly kind: 'owner'; readonly done?: true; readonly question?: string };
+
+export interface GateInput {
+  readonly sessionId: string;
+  readonly kind: AutoKind;
+  readonly question: AutoQuestion;
+  readonly rules: readonly ScopedRule[];
+  readonly openedAt: number;
+  /** Aborted when nobody waits for the answer any more: ends this gate, and no newer one. */
+  readonly gone?: AbortSignal;
+  /** The question text, as soon as a rule fits and the window is still open. Never the rule or the answer. */
+  readonly asked?: (question: string) => void;
+}
 
 export interface Gates {
   /** Holds one question open until its window ends. A gate that is still open for the session ends first, as `owner`. Never rejects. */
-  open(input: { readonly sessionId: string; readonly kind: AutoKind; readonly question: AutoQuestion; readonly rules: readonly ScopedRule[]; readonly openedAt: number }): Promise<GateEnd>;
+  open(input: GateInput): Promise<GateEnd>;
+  /** The kind of the question that waits in this session. */
+  openKind(sessionId: string): AutoKind | undefined;
   /** "I'll answer". False when that wait is over. */
   hold(sessionId: string, waitId: string): boolean;
   /** The session went on: the owner answered, or Claude moved past the question. */
@@ -16,6 +35,7 @@ export interface Gates {
   stop(): void;
 }
 
+/** A `belowCap`, `paused`, `changed` or `asked` that throws leaves the question to the owner. */
 export interface GateDeps {
   /** Its answers must have passed `checkDecision`, as those of `claudeDecideAuto` have. The gate does not check them again. */
   readonly decide: DecideAuto;
@@ -31,10 +51,18 @@ export interface GateDeps {
 
 interface OpenGate {
   readonly waitId: string;
+  readonly kind: AutoKind;
   readonly end: (result: GateEnd) => void;
 }
 
-const OWNER: GateEnd = { kind: 'owner' };
+type OwnerEnd = Extract<GateEnd, { readonly kind: 'owner' }>;
+type AnswerEnd = Extract<GateEnd, { readonly kind: 'answer' }>;
+
+const OWNER: OwnerEnd = { kind: 'owner' };
+/** A window timer that runs this much late means that the computer slept. */
+const SLEPT_MS = 5_000;
+/** How long a gate waits after a sleep: an act of the owner may still be on its way. */
+const GRACE_MS = 3_000;
 
 /** The time that all the rules share, else the default: which rule fits is not known yet. */
 function firstWaitSeconds(rules: readonly ScopedRule[]): number {
@@ -54,76 +82,132 @@ export function createGates({ decide, now, schedule, belowCap, paused, changed }
       return new Error('the auto agent failed');
     }
   };
-  const mayAnswer = (sessionId: string): boolean => belowCap(sessionId) && !paused(sessionId);
+  const mayAnswer = (sessionId: string): boolean => {
+    try {
+      return belowCap(sessionId) && !paused(sessionId);
+    } catch {
+      return false;
+    }
+  };
   const endAsOwner = (sessionId: string): void => {
     gates.get(sessionId)?.end(OWNER);
   };
 
-  const run = (sessionId: string, question: AutoQuestion, rules: readonly ScopedRule[], openedAt: number): Promise<GateEnd> =>
+  const run = ({ sessionId, kind, question, rules, openedAt, gone, asked }: GateInput): Promise<GateEnd> =>
     new Promise((resolve) => {
       const calledAt = now();
       const call = new AbortController();
       let wait: AutoWait = { id: randomUUID(), openedAt, endsAt: openedAt + firstWaitSeconds(rules) * 1000 };
+      let ended = false;
+      let shown = false;
+      let cancelTimer = (): void => undefined;
+      /** What an end as `owner` tells: more once the agent has decided. */
+      let left: OwnerEnd = OWNER;
 
-      const isOpen = (): boolean => gates.get(sessionId) === gate;
       const end = (result: GateEnd): void => {
-        if (!isOpen()) return;
-        gates.delete(sessionId);
+        if (ended) return;
+        ended = true;
+        if (gates.get(sessionId) === gate) gates.delete(sessionId);
         cancelTimer();
+        gone?.removeEventListener('abort', onGone);
         call.abort();
-        resolve(result);
-        changed(sessionId, null);
+        resolve(result.kind === 'owner' ? left : result);
+        if (!shown) return;
+        try {
+          changed(sessionId, null);
+        } catch {
+          // The gate is over: only the view missed it.
+        }
       };
-      const gate: OpenGate = { waitId: wait.id, end };
+      const onGone = (): void => {
+        end(OWNER);
+      };
+      /** Runs a callback. False when the gate is over after it: it threw, or it ended the gate. */
+      const tell = (callback: () => void): boolean => {
+        try {
+          callback();
+        } catch {
+          end(OWNER);
+        }
+        return !ended;
+      };
+      const show = (next: AutoWait): boolean => {
+        wait = next;
+        shown = true;
+        return tell(() => {
+          changed(sessionId, next);
+        });
+      };
+      const gate: OpenGate = { waitId: wait.id, kind, end };
 
-      const answerAtEnd = (answer: GateEnd): void => {
-        if (!isOpen()) return;
-        const left = wait.endsAt - now();
-        if (left <= 0) {
-          end(mayAnswer(sessionId) ? answer : OWNER);
+      const answerNow = (answer: AnswerEnd): void => {
+        end(mayAnswer(sessionId) ? answer : OWNER);
+      };
+      /** Answers when the window is over. `budget`: how long its timers may still run, whatever the clock says. */
+      const answerAtEnd = (answer: AnswerEnd, windowMs: number, budget = windowMs + GRACE_MS): void => {
+        const ms = Math.min(wait.endsAt - now(), windowMs, budget);
+        if (ms <= 0) {
+          answerNow(answer);
           return;
         }
-        // A clock that steps back makes `left` long, and a real timer with a very long time fires at once.
-        cancelTimer = schedule(Math.min(left, AUTO_WAIT_MAX_S * 1000), () => {
-          answerAtEnd(answer);
+        const due = now() + ms;
+        cancelTimer = schedule(ms, () => {
+          if (ended) return;
+          if (now() - due > SLEPT_MS) {
+            cancelTimer = schedule(Math.min(GRACE_MS, budget - ms), () => {
+              answerNow(answer);
+            });
+            return;
+          }
+          answerAtEnd(answer, windowMs, budget - ms);
         });
       };
       const decided = (decision: Awaited<ReturnType<DecideAuto>>): void => {
-        if (!isOpen()) return;
+        if (ended) return;
         cancelTimer();
         // After a sleep of the computer, a late decision can come before the timer that should have stopped it.
         const late = now() - calledAt > AUTO_DECIDE_TIMEOUT_MS;
-        if (late || decision instanceof Error || decision.kind !== 'answer') {
+        if (late || decision instanceof Error) {
           end(OWNER);
           return;
         }
-        const rule = rules.find(({ id }) => id === decision.ruleId);
-        if (rule === undefined) {
+        left = decision.kind === 'done' ? { kind: 'owner', done: true } : { kind: 'owner', question: decision.question };
+        const rule = decision.kind === 'answer' ? rules.find(({ id }) => id === decision.ruleId) : undefined;
+        if (decision.kind !== 'answer' || rule === undefined) {
           end(OWNER);
           return;
         }
-        const endsAt = openedAt + ruleWaitSeconds(rule) * 1000;
-        const moved = endsAt !== wait.endsAt;
-        wait = { ...wait, endsAt };
+        const windowMs = ruleWaitSeconds(rule) * 1000;
+        const endsAt = openedAt + windowMs;
         // A wait that is already over ends now: nothing to show.
-        if (moved && endsAt > now()) changed(sessionId, wait);
-        answerAtEnd({ kind: 'answer', decision, rule });
+        if (endsAt > now()) {
+          if (endsAt !== wait.endsAt && !show({ ...wait, endsAt })) return;
+          if (asked !== undefined && !tell(() => { asked(decision.question); })) return;
+        }
+        wait = { ...wait, endsAt };
+        answerAtEnd({ kind: 'answer', decision, rule }, windowMs);
       };
 
+      // The new gate takes the session before the old one ends: `changed` may open one more, which then ends this one.
+      const before = gates.get(sessionId);
       gates.set(sessionId, gate);
-      let cancelTimer = schedule(AUTO_DECIDE_TIMEOUT_MS, () => {
+      before?.end(OWNER);
+      if (gates.get(sessionId) !== gate || !show(wait)) return;
+      gone?.addEventListener('abort', onGone, { once: true });
+      cancelTimer = schedule(AUTO_DECIDE_TIMEOUT_MS, () => {
         end(OWNER);
       });
-      changed(sessionId, wait);
       void ask(question, rules, call.signal).then(decided);
     });
 
   return {
-    open: ({ sessionId, question, rules, openedAt }) => {
+    open: (input) => {
+      const { sessionId, rules, gone } = input;
+      if (!stopped && gone?.aborted !== true && rules.length > 0 && mayAnswer(sessionId)) return run(input);
       endAsOwner(sessionId);
-      if (stopped || rules.length === 0 || !mayAnswer(sessionId)) return Promise.resolve(OWNER);
-      return run(sessionId, question, rules, openedAt);
+      return Promise.resolve(OWNER);
     },
+    openKind: (sessionId) => gates.get(sessionId)?.kind,
     hold: (sessionId, waitId) => {
       if (gates.get(sessionId)?.waitId !== waitId) return false;
       endAsOwner(sessionId);

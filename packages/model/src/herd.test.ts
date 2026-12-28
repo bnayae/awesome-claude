@@ -1314,6 +1314,8 @@ describe('auto-continue', () => {
   });
 });
 
+type AutoItemSeen = NonNullable<Agent['autoContinues']>[number];
+
 describe('automatic answers', () => {
   const wait: AutoWait = { id: 'w1', openedAt: T0 + 1000, endsAt: T0 + 91_000 };
   const running = run([{ event: 'SessionStart', ...b }]);
@@ -1382,9 +1384,12 @@ describe('automatic answers', () => {
   });
 
   test('isHerdState accepts items from before they had an id, a kind and an answer', () => {
-    const old = { at: T0, ruleId: 'plan-gate', scope: 'project', question: 'Go on?' };
+    const old: AutoItemSeen = { at: T0, ruleId: 'plan-gate', scope: 'project', question: 'Go on?' };
     const agent = running.agents['s1'];
     expect(isHerdState({ ...running, agents: { s1: { ...agent, autoContinues: [old] } } })).toBe(true);
     expect(isHerdState({ ...running, history: [{ ...agent, autoContinues: [old] }] })).toBe(true);
+    // The type makes a reader check the id before it reads the newer fields.
+    const answers = [old, item].map((seen) => (seen.id === undefined ? null : seen.answer));
+    expect(answers).toEqual([null, 'JSON file']);
   });
 });

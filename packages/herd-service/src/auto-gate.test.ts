@@ -35,6 +35,9 @@ let changes: [string, AutoWait | null][];
 let below: boolean;
 let paused: boolean;
 let breaks: boolean;
+/** Runs inside each `changed` call, after it is noted. */
+let onChanged: (sessionId: string, wait: AutoWait | null) => void;
+let questions: string[];
 let gates: Gates;
 
 /** Lets every settled promise reach its `then`. */
@@ -57,7 +60,7 @@ async function at(ms: number): Promise<void> {
 /** Opens a gate and notes when and how it settles. */
 function open(rules: readonly ScopedRule[], sessionId = 's1', openedAt = now): { readonly ends: { readonly at: number; readonly end: GateEnd }[] } {
   const ends: { at: number; end: GateEnd }[] = [];
-  void gates.open({ sessionId, kind: 'chat', question: QUESTION, rules, openedAt }).then((end) => ends.push({ at: now - T0, end }));
+  void gates.open({ sessionId, kind: 'chat', question: QUESTION, rules, openedAt, asked: (question) => questions.push(question) }).then((end) => ends.push({ at: now - T0, end }));
   return { ends };
 }
 
@@ -85,6 +88,8 @@ beforeEach(() => {
   below = true;
   paused = false;
   breaks = false;
+  onChanged = () => undefined;
+  questions = [];
   gates = createGates({
     decide: (_question, rules, signal) => {
       if (breaks) throw new Error('broken');
@@ -100,7 +105,10 @@ beforeEach(() => {
     },
     belowCap: () => below,
     paused: () => paused,
-    changed: (sessionId, wait) => changes.push([sessionId, wait]),
+    changed: (sessionId, wait) => {
+      changes.push([sessionId, wait]);
+      onChanged(sessionId, wait);
+    },
   });
 });
 
@@ -193,26 +201,78 @@ describe('the window', () => {
     expect(gate.ends).toMatchObject([{ at: 30 * S, end: { kind: 'answer' } }]);
   });
 
-  test('a clock that steps back by weeks never asks for a time that a real timer cannot hold', async () => {
+  /** Runs the one timer after its own time, while the clock stands `clock(ms)` further. Gives how long the timer ran. */
+  async function runTimer(clock: (ms: number) => number): Promise<number> {
+    const [timer] = timers;
+    if (timer === undefined) throw new Error('no timer');
+    const ms = timer.at - now;
+    timers.delete(timer);
+    now += clock(ms);
+    timer.run();
+    await flush();
+    return ms;
+  }
+
+  test.each([
+    ['once, by weeks, before the decision', -40 * 24 * 3600 * S, (ms: number) => ms],
+    ['by a minute in each timer', 0, () => -60 * S],
+  ])('a clock that steps back %s: the timers run at most the window and 3 s in all', async (_name, step, clock) => {
     const gate = open([HALF]);
-    now = T0 - 40 * 24 * 3600 * S;
+    now += step;
     await decide(0, answer('half'));
+    let ran = 0;
+    for (let i = 0; i < 20 && timers.size > 0; i += 1) ran += await runTimer(clock);
+    expect(ran).toBe(33 * S);
+    expect(gate.ends).toMatchObject([{ end: { kind: 'answer' } }]);
+  });
+
+  test('a timer that runs up to 5 s late answers at once', async () => {
+    const gate = open([HALF]);
+    await decide(0, answer('half'));
+    await runTimer((ms) => ms + 5 * S);
+    expect(gate.ends).toMatchObject([{ at: 35 * S, end: { kind: 'answer' } }]);
+  });
+
+  test('a timer that runs more than 5 s late (the computer slept) waits 3 s more, once', async () => {
+    const gate = open([HALF]);
+    await decide(0, answer('half'));
+    await runTimer((ms) => ms + 3600 * S);
     expect(gate.ends).toEqual([]);
-    expect([...timers].map((timer) => timer.at - now)).toEqual([600 * S]);
+    expect(await runTimer((ms) => ms + 3600 * S)).toBe(3 * S);
+    expect(gate.ends).toMatchObject([{ end: { kind: 'answer' } }]);
+    expect(timers.size).toBe(0);
+  });
+
+  test('an act of the owner in the 3 s after a sleep wins', async () => {
+    const gate = open([HALF]);
+    await decide(0, answer('half'));
+    await runTimer((ms) => ms + 3600 * S);
+    gates.ownerActed('s1');
+    await flush();
+    expect(gate.ends).toMatchObject([{ end: { kind: 'owner' } }]);
+    expect(timers.size).toBe(0);
+  });
+
+  test('the question text of a chat is known when a rule fits, before the window ends, and nothing else is', async () => {
+    open([PLAIN]);
+    expect(questions).toEqual([]);
+    await decide(0, answer('plain'));
+    expect(questions).toEqual(['Go on?']);
   });
 });
 
 describe('the question stays with the owner', () => {
-  test.each<[string, AutoDecision | Error]>([
-    ['owner', { kind: 'owner', question: 'Go on?' }],
-    ['done', { kind: 'done' }],
-    ['an Error', new Error('no decision')],
-    ['a rule that is not in scope', answer('gone')],
-  ])('the agent gives %s: at once', async (_name, decision) => {
+  test.each<[string, AutoDecision | Error, GateEnd]>([
+    ['owner', { kind: 'owner', question: 'Go on?' }, { kind: 'owner', question: 'Go on?' }],
+    ['done', { kind: 'done' }, { kind: 'owner', done: true }],
+    ['an Error', new Error('no decision'), OWNER],
+    ['a rule that is not in scope', answer('gone'), { kind: 'owner', question: 'Go on?' }],
+  ])('the agent gives %s: at once', async (_name, decision, end) => {
     const gate = open([PLAIN]);
     await at(3 * S);
     await decide(0, decision);
-    expect(gate.ends).toEqual([{ at: 3 * S, end: OWNER }]);
+    expect(gate.ends).toEqual([{ at: 3 * S, end }]);
+    expect(questions).toEqual([]);
     expect(shown()).toEqual([90, null]);
     expect(timers.size).toBe(0);
   });
@@ -251,7 +311,7 @@ describe('the question stays with the owner', () => {
     const gate = open([PLAIN]);
     now = T0 + 3600 * S;
     await decide(0, answer('plain'));
-    expect(gate.ends).toMatchObject([{ end: OWNER }]);
+    expect(gate.ends).toMatchObject([{ end: { kind: 'owner' } }]);
   });
 
   test('no rules, too many answers, or a pause: at once, with no agent call and no wait', async () => {
@@ -279,8 +339,8 @@ describe('the question stays with the owner', () => {
     change();
     await decide(1, answer('fast'));
     await at(30 * S);
-    expect(late.ends).toEqual([{ at: 8 * S, end: OWNER }]);
-    expect(timed.ends).toEqual([{ at: 30 * S, end: OWNER }]);
+    expect(late.ends).toEqual([{ at: 8 * S, end: { kind: 'owner', question: 'Go on?' } }]);
+    expect(timed.ends).toEqual([{ at: 30 * S, end: { kind: 'owner', question: 'Go on?' } }]);
     expect(changes.filter(([, wait]) => wait === null)).toEqual([['s2', null], ['s1', null]]);
   });
 });
@@ -307,7 +367,7 @@ describe('the owner steps in', () => {
     expect(gates.hold('s1', waitId())).toBe(true);
     await flush();
     await at(100 * S);
-    expect(gate.ends).toEqual([{ at: 89 * S, end: OWNER }]);
+    expect(gate.ends).toEqual([{ at: 89 * S, end: { kind: 'owner', question: 'Go on?' } }]);
     expect(shown()).toEqual([90, null]);
   });
 
@@ -350,7 +410,7 @@ describe('the owner steps in', () => {
     act();
     for (const timer of late) timer.run();
     await flush();
-    expect(gate.ends).toMatchObject([{ end: OWNER }]);
+    expect(gate.ends).toMatchObject([{ end: { kind: 'owner' } }]);
     expect(shown()).toEqual([90, null]);
   });
 
@@ -404,9 +464,155 @@ test('stop ends every gate, and none opens after it', async () => {
   gates.stop();
   const later = open([PLAIN], 's3');
   await flush();
-  for (const gate of [undecided, decided, later]) expect(gate.ends).toEqual([{ at: 0, end: OWNER }]);
+  for (const gate of [undecided, later]) expect(gate.ends).toEqual([{ at: 0, end: OWNER }]);
+  expect(decided.ends).toEqual([{ at: 0, end: { kind: 'owner', question: 'Go on?' } }]);
   expect(changes.slice(2)).toEqual([['s1', null], ['s2', null]]);
   expect(calls).toHaveLength(2);
   expect(calls[0]?.signal?.aborted).toBe(true);
   expect(timers.size).toBe(0);
+});
+
+describe('a callback that misbehaves', () => {
+  const boom = (): never => { throw new Error('broken'); };
+  /** A gate on its own callbacks, with its clock and timers. */
+  function broken(over: Partial<Parameters<typeof createGates>[0]>): Gates {
+    return createGates({
+      decide: () => Promise.resolve(answer('half')),
+      now: () => now,
+      schedule: (ms, run) => {
+        const timer: Timer = { at: now + ms, run };
+        timers.add(timer);
+        return () => timers.delete(timer);
+      },
+      belowCap: () => true,
+      paused: () => false,
+      changed: () => undefined,
+      ...over,
+    });
+  }
+  const input = { sessionId: 's1', kind: 'chat', question: QUESTION, rules: [HALF], openedAt: T0 } as const;
+
+  test.each([
+    ['belowCap', { belowCap: boom }],
+    ['paused', { paused: boom }],
+    ['changed', { changed: boom }],
+  ])('%s throws from the start: the owner answers', async (_name, over) => {
+    gates = broken(over);
+    const end = gates.open(input);
+    await flush();
+    expect(await end).toEqual(OWNER);
+    expect(timers.size).toBe(0);
+    expect(gates.openKind('s1')).toBeUndefined();
+  });
+
+  test.each<[string, (fail: () => boolean) => Partial<Parameters<typeof createGates>[0]>]>([
+    ['belowCap', (fail) => ({ belowCap: () => (fail() ? boom() : true) })],
+    ['paused', (fail) => ({ paused: () => (fail() ? boom() : false) })],
+  ])('%s throws when the window ends: the owner answers', async (_name, over) => {
+    let fails = false;
+    gates = broken(over(() => fails));
+    const end = gates.open(input);
+    await flush();
+    fails = true;
+    await at(30 * S);
+    expect(await end).toMatchObject({ kind: 'owner' });
+    expect(gates.openKind('s1')).toBeUndefined();
+  });
+
+  test('changed throws when the wait moves, and asked throws: the owner answers', async () => {
+    let calls = 0;
+    gates = broken({ changed: () => { calls += 1; if (calls === 2) boom(); } });
+    const moved = gates.open({ ...input, rules: [PLAIN, HALF] });
+    await flush();
+    expect(await moved).toMatchObject({ kind: 'owner' });
+    gates = broken({});
+    const asked = gates.open({ ...input, asked: boom });
+    await flush();
+    expect(await asked).toMatchObject({ kind: 'owner' });
+    expect(timers.size).toBe(0);
+  });
+
+  test('changed throws when the wait is over: the end stands', async () => {
+    gates = broken({ changed: (_sessionId, wait) => { if (wait === null) boom(); } });
+    const end = gates.open(input);
+    await flush();
+    await at(30 * S);
+    expect(await end).toMatchObject({ kind: 'answer' });
+    expect(gates.openKind('s1')).toBeUndefined();
+  });
+
+  test.each([
+    ['when the wait shows', false],
+    ['when the wait of the gate before is over', true],
+  ])('a second open from inside changed, %s: every gate settles and every call is aborted', async (_name, onEnd) => {
+    const inner: { readonly ends: unknown[] }[] = [];
+    const first = open([PLAIN]);
+    let once = false;
+    onChanged = (_sessionId, wait) => {
+      if (once || (wait === null) !== onEnd) return;
+      once = true;
+      inner.push(open([HALF]));
+    };
+    const second = open([PLAIN]);
+    await flush();
+    expect(inner).toHaveLength(1);
+    expect(first.ends).toHaveLength(1);
+    expect(second.ends).toHaveLength(1);
+    // The one that opened last holds the session, and its wait is the one that shows.
+    expect(inner[0]?.ends).toEqual([]);
+    expect(changes.at(-1)?.[1]?.endsAt).toBe(T0 + 30 * S);
+    expect(timers.size).toBe(1);
+    expect(calls.filter((call) => call.signal?.aborted === false)).toHaveLength(1);
+    gates.stop();
+    await flush();
+    expect(inner[0]?.ends).toHaveLength(1);
+    expect(calls.every((call) => call.signal?.aborted === true)).toBe(true);
+    expect(timers.size).toBe(0);
+  });
+});
+
+describe('the hook that waits goes away', () => {
+  const openFor = (gone: AbortSignal): GateEnd[] => {
+    const ends: GateEnd[] = [];
+    void gates.open({ sessionId: 's1', kind: 'dialog', question: QUESTION, rules: [HALF], openedAt: now, gone }).then((end) => ends.push(end));
+    return ends;
+  };
+
+  test('its gate ends as owner and the agent call is aborted', async () => {
+    const hook = new AbortController();
+    const ends = openFor(hook.signal);
+    await at(10 * S);
+    hook.abort();
+    await flush();
+    expect(ends).toEqual([OWNER]);
+    expect(calls[0]?.signal?.aborted).toBe(true);
+    expect(timers.size).toBe(0);
+  });
+
+  test('a hook that went away before the gate opens gets no agent call', async () => {
+    const ends = openFor(AbortSignal.abort());
+    await flush();
+    expect(ends).toEqual([OWNER]);
+    expect(calls).toEqual([]);
+    expect(changes).toEqual([]);
+  });
+
+  test('a hook of an older question does not end the gate of a newer one', async () => {
+    const old = new AbortController();
+    openFor(old.signal);
+    const newer = open([PLAIN]);
+    old.abort();
+    await flush();
+    expect(newer.ends).toEqual([]);
+    expect(gates.openKind('s1')).toBe('chat');
+  });
+});
+
+test('openKind tells what kind of question is open', async () => {
+  expect(gates.openKind('s1')).toBeUndefined();
+  open([PLAIN]);
+  expect(gates.openKind('s1')).toBe('chat');
+  gates.ownerActed('s1');
+  await flush();
+  expect(gates.openKind('s1')).toBeUndefined();
 });

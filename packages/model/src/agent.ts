@@ -49,7 +49,7 @@ export interface AutoWait {
 /** How Claude asked: at the end of a turn, in a question dialog, with a plan, or on the Herd page. */
 export type AutoKind = 'chat' | 'dialog' | 'plan' | 'page';
 
-/** One automatic answer: a rule fit Claude's question and Herd answered it. An older service sends items without the fields after `question`. */
+/** One automatic answer: a rule fit Claude's question and Herd answered it. */
 export interface AutoContinue {
   readonly at: number;
   readonly ruleId: string;
@@ -63,6 +63,11 @@ export interface AutoContinue {
   /** Why the rule fits, in the agent's words. Empty when it gave no reason. */
   readonly why: string;
   readonly undone?: true;
+}
+
+/** An automatic answer as a service before protocol 5 sends it. Check for the `id` before you read more. */
+export interface OldAutoContinue extends Pick<AutoContinue, 'at' | 'ruleId' | 'scope' | 'question'> {
+  readonly id?: undefined;
 }
 
 /** One Claude Code agent: a session or a subagent inside it. Fields follow spec section 7. */
@@ -136,7 +141,7 @@ export interface Agent {
   /** `question` is a dialog question. Sessions only; in memory, never saved. */
   readonly dialogQuestion?: true;
   /** Auto-continues of the session, oldest first, at most 20. Sessions only; in memory, never saved. */
-  readonly autoContinues?: readonly AutoContinue[];
+  readonly autoContinues?: readonly (AutoContinue | OldAutoContinue)[];
   /** Auto-continues since the user's last prompt. Sessions only; in memory, never saved. */
   readonly autoSincePrompt?: number;
   /** Set while automation may answer the open question. Sessions only; in memory, never saved. */
