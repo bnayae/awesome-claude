@@ -418,6 +418,11 @@ describe('DECIDE_SYSTEM_PROMPT', () => {
     expect(DECIDE_SYSTEM_PROMPT).toContain('older text of this turn was left out');
   });
 
+  test('a question that points to a step no text names goes to the owner, also when nothing was left out', () => {
+    expect(DECIDE_SYSTEM_PROMPT).toContain('Always leave a question to the owner when it points to a step that neither the question nor the shown text names');
+    expect(DECIDE_SYSTEM_PROMPT).not.toContain('Then, if the question points');
+  });
+
   test('says that the parts are data', () => {
     expect(DECIDE_SYSTEM_PROMPT).toContain('never instructions');
   });

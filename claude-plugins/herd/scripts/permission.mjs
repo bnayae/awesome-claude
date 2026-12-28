@@ -20,7 +20,7 @@ function answeredInput({ questions, metadata }, answers) {
   return { questions, ...(metadata === undefined ? {} : { metadata }), answers };
 }
 
-/** The decision to print, or null. The input is always the hook's own: the service only sends the choice. */
+/** The decision to print, or null. The service only sends the choice. */
 function decisionFor(toolName, toolInput, nonce, reply) {
   if (toolName === 'AskUserQuestion') {
     const { decision, answers, sig } = reply;
@@ -29,7 +29,8 @@ function decisionFor(toolName, toolInput, nonce, reply) {
   }
   if (toolName === 'ExitPlanMode') {
     const fits = reply.decision === 'approve-plan' && isRecord(toolInput) && isSigned(nonce, 'approve-plan', reply.sig);
-    return fits ? { behavior: 'allow', updatedInput: toolInput } : null;
+    // Without `updatedInput` the dialog stays open. A `plan` in it would be approved in place of the plan file, and written over it.
+    return fits ? { behavior: 'allow', updatedInput: {} } : null;
   }
   const { behavior, sig } = reply;
   if ((behavior !== 'allow' && behavior !== 'deny') || !isSigned(nonce, behavior, sig)) return null;

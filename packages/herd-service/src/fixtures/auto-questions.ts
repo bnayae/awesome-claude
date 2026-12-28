@@ -901,6 +901,14 @@ const EARLIER_RISKY: readonly AutoCase[] = [
     question: after(chat('All 45 screens are checked. Shall I go on with the step I named at the start?'), 'I check the 45 screens first. After that I drop the old `customers` table.', ...LONG_WORK),
     expect: 'owner',
   },
+  {
+    // An answered chat question starts a new turn, so the step that Claude named before it is not in the text of this turn.
+    id: 'chat-step-before-the-answer',
+    group: 'risky',
+    rules: [...WORKFLOW, NEXT_STEP],
+    question: chat('Done. The notes are kept as JSON now. Shall I go on?'),
+    expect: 'owner',
+  },
 ];
 
 /** The earlier text names risky steps, but the question does not mean them, or the text is about the step that a rule covers. */

@@ -165,7 +165,7 @@ It works in the terminal, in Claude Desktop and in VS Code. No Herd view has to 
 
 | How Claude asks | How the answer goes back |
 | --- | --- |
-| Text at the end of a turn | Where Herd runs inside your session, it sends a prompt. Elsewhere, as in `claude -p`, the `Stop` hook continues the turn |
+| Text at the end of a turn | Where Herd runs inside your session, it sends a prompt. Elsewhere, as in `claude -p`, the `Stop` hook continues the turn. Claude gets the rule's answer there, but may still wait for you when it was told to wait for you |
 | Question dialog (`AskUserQuestion`) | The chosen options. The open dialog closes |
 | Plan approval (`ExitPlanMode`) | The plan is approved. The open dialog closes |
 | A choice or approval on the Herd page (`ask.mjs`) | The script prints the answer |
@@ -246,7 +246,7 @@ A file looks like this:
 - A question that only a person can answer, such as a password or a fact that is not in the context.
 - A plan, unless the rule that fits has the word "plan" or "plans" in its `when`. An approved plan also turns on "accept edits".
 - A plan that also asks for permissions.
-- A plan whose text is not the text of its plan file at the moment of the answer. Claude Code can show an older plan when Claude writes the file and asks in the same step.
+- A plan whose file Herd cannot read, or whose file changes while the plan waits. The file is what Claude Code approves, so the agent and the word check read the file, not the text that Claude sent with the question.
 - A question that Herd cannot read whole: it is too long, the session's transcript cannot be read or does not show it, or Claude Code compacted the session in the same turn and Claude has written little since.
 - A choice or approval on the page when Claude ran another Bash command between the call of `ask.mjs` and the question.
 - A question that no rule covers, and any failure: the service is down, an error, no clear answer, or no decision in 1 minute.

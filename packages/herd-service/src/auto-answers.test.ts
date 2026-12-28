@@ -71,7 +71,7 @@ const FITS: Readonly<Record<AutoKind, Answer>> = {
 };
 /** The question as the card shows it. */
 const SHOWN: Readonly<Record<AutoKind, string>> = { chat: 'Which color do you want?', dialog: 'Which color? (+1 more)', plan: 'Approve the plan?', page: 'Which paint?' };
-const REASON = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner: ZEBRA text. The owner wrote this rule so that Herd answers such questions for them. This counts as the owner\'s answer to your question, so do not wait for another one. Go on with that one step. The owner can undo this later.';
+const REASON = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner: ZEBRA text. The owner lets this rule answer such questions for them. This counts as the owner\'s answer to your question, so do not wait for another one. Go on with that one step. The owner can undo this later.';
 const NOTE = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner.';
 const sign = (text: string): string => createHmac('sha256', info.answerKey).update(`n0:${text}`).digest('hex');
 const DIALOG_ANSWERS = { 'Which color?': 'ZEBRA blue', 'Which sizes?': 'Small, Large' };
@@ -761,9 +761,7 @@ describe('a question dialog and a plan', () => {
 });
 
 test.each([
-  ['a plan', 'ExitPlanMode', { plan: 'Do it.', planFilePath: '/x', allowedPrompts: [] }, { kind: 'plan', plan: 'Do it.' }],
-  ['a plan that also asks for permissions', 'ExitPlanMode', { plan: 'Do it.', allowedPrompts: [{ tool: 'Bash', prompt: 'push' }] }, null],
-  ['a plan with no text', 'ExitPlanMode', { plan: ' ' }, null],
+  ['a plan with no path of its file', 'ExitPlanMode', { plan: 'Do it.' }, null],
   ['no plan', 'ExitPlanMode', {}, null],
   ['a dialog with an unknown field', 'AskUserQuestion', { questions: [{ ...ITEMS[0], hidden: 'x' }] }, null],
   ['a dialog with the fields that Claude Code knows', 'AskUserQuestion', { questions: [ITEMS[0]], metadata: { source: 'x' }, answers: {}, annotations: {} }, { kind: 'dialog', items: [ITEMS[0]] }],
@@ -1034,45 +1032,68 @@ describe.each(['dialog', 'plan', 'page'] as const)('what Claude wrote before a %
   });
 });
 
-describe('a plan that is not the text of its file', () => {
+describe('the plan file is what a rule approves, not the text of the call', () => {
   const PLAN = 'Paint the wall.';
   const permission = (input: object): Held => hold('/permission', hookBody('PermissionRequest', { tool_name: 'ExitPlanMode', tool_input: input }), callTool('plan'));
-  const logged = (): void => {
-    const lines = logs.filter((line) => line.startsWith('auto check failed: '));
-    expect(lines).toEqual(['auto check failed: the plan is not the text of its file']);
+  const logged = (line: string): void => {
+    expect(logs.filter((one) => one.startsWith('auto check failed: '))).toEqual([`auto check failed: ${line}`]);
     expect(logs.join()).not.toMatch(/QUAGGA|plan\.md/);
   };
   beforeEach(() => { writesPlan = false; });
 
-  test('other line ends and blank ends are the same text: the rule answers', async () => {
+  test.each<[string, object]>([
+    ['an older text, also a risky one', { plan: 'Drop the old table.' }],
+    ['no text', {}],
+    ['a text that is not a string', { plan: 3 }],
+    ['an empty list of permissions', { allowedPrompts: [] }],
+  ])('the call has %s: the agent reads the file, and the rule answers', async (_name, input) => {
     await start();
-    writeFileSync(planFile(), '\r\nPaint the wall.\r\nTwice.\n\n');
-    const held = permission({ plan: 'Paint the wall.\nTwice.', planFilePath: planFile() });
+    writeFileSync(planFile(), `${PLAN}\n`);
+    const held = permission({ ...input, planFilePath: planFile() });
     await opened();
     await advance(30 * S + LAST_LOOK);
     expect(await held.done).toEqual(replyOf('plan'));
+    expect(calls.map(({ question }) => question)).toMatchObject([{ kind: 'plan', plan: `${PLAN}\n` }]);
+  });
+
+  test('the text of the call is harmless and the file is risky: the owner answers', async () => {
+    await start();
+    writeFileSync(planFile(), 'Drop the QUAGGA table.');
+    const held = permission({ plan: PLAN, planFilePath: planFile() });
+    expect(await held.done).toEqual({});
+    await nothingCounted();
+    expect(calls.map(({ question }) => question)).toMatchObject([{ plan: 'Drop the QUAGGA table.' }]);
   });
 
   test.each<[string, () => object]>([
-    ['another text', () => { writeFileSync(planFile(), `${PLAN} QUAGGA`); return { plan: PLAN, planFilePath: planFile() }; }],
-    ['another space inside a line', () => { writeFileSync(planFile(), 'Paint  the wall.'); return { plan: PLAN, planFilePath: planFile() }; }],
     ['no path', () => ({ plan: PLAN })],
+    ['an empty input', () => ({})],
     ['a path that is not a text', () => ({ plan: PLAN, planFilePath: 3 })],
     ['a path that is not absolute', () => ({ plan: PLAN, planFilePath: 'plan.md' })],
     ['no file', () => ({ plan: PLAN, planFilePath: planFile() })],
     ['a folder', () => ({ plan: PLAN, planFilePath: home })],
+    ['an empty file', () => { writeFileSync(planFile(), ' \n'); return { plan: PLAN, planFilePath: planFile() }; }],
     ['a file that is too large', () => { writeFileSync(planFile(), `${PLAN}${' '.repeat(300_000)}`); return { plan: PLAN, planFilePath: planFile() }; }],
+    ['a request for permissions', () => { writeFileSync(planFile(), PLAN); return { planFilePath: planFile(), allowedPrompts: [{ tool: 'Bash', prompt: 'QUAGGA' }] }; }],
   ])('%s: no agent call and no wait, the owner answers', async (_name, input) => {
     await start();
     const held = permission(input());
     expect(await held.done).toEqual({});
     await nothingCounted();
     expect(calls).toEqual([]);
-    logged();
+    logged('the plan could not be read whole');
+  });
+
+  test('without a rule nothing is logged', async () => {
+    rules = [];
+    await start();
+    expect(await permission({ plan: PLAN }).done).toEqual({});
+    expect(logs).toEqual([]);
   });
 
   test.each<[string, () => void]>([
     ['another text', () => { writeFileSync(planFile(), 'Drop the QUAGGA.'); }],
+    ['one more line end', () => { writeFileSync(planFile(), `${PLAN}\n`); }],
     ['the file goes away', () => { rmSync(planFile()); }],
   ])('during the wait: %s: the owner answers', async (_name, change) => {
     await start();
@@ -1084,7 +1105,7 @@ describe('a plan that is not the text of its file', () => {
     await advance(LAST_LOOK);
     expect(await held.done).toEqual({});
     await nothingCounted();
-    logged();
+    logged('the plan changed while it waited');
   });
 });
 

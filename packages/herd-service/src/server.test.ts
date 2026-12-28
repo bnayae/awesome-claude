@@ -438,7 +438,7 @@ describe('robustness (review fixes)', () => {
 
   test('a service that is stuck for a while keeps its place', async () => {
     const first = await other((n) => (n <= 3 ? 'nothing' : 'proof'));
-    await expect(start({ takeover: { checkMs: 100, waitMs: 5_000 } })).rejects.toThrow(/already running/);
+    await expect(start({ takeover: { checkMs: 100, waitMs: 2_000 } })).rejects.toThrow(/already running/);
     expect(readServiceInfo(home)).toEqual(first);
     expect(serviceLog()).toEqual([{ at: expect.any(Number) as number, pid: process.pid, event: 'left', reason: 'running', from: process.pid }]);
   });

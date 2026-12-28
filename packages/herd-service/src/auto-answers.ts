@@ -176,26 +176,19 @@ const PLAN_FIELDS: ReadonlySet<string> = new Set(['plan', 'planFilePath']);
 /** The input of `AskUserQuestion` in Claude Code 2.1.358. */
 const DIALOG_FIELDS: ReadonlySet<string> = new Set(['questions', 'answers', 'annotations', 'metadata']);
 
-/** The plan to approve. Null when the approval would cover something that is not in its text, such as permissions. */
+/**
+ * The plan to approve: the text of the plan file, as Claude Code approves that and not the text of the call. Claude Code
+ * 2.1.358 puts the path in the input itself, over one that Claude wrote. Null when the file cannot be read whole, or when the
+ * approval would cover something that is not in it, such as permissions. Never throws.
+ */
 function planOf(toolInput: unknown): string | null {
   if (!isRecord(toolInput)) return null;
-  const plan = str(toolInput, 'plan');
+  const file = str(toolInput, 'planFilePath');
   const known = Object.entries(toolInput).every(([key, value]) => PLAN_FIELDS.has(key) || (Array.isArray(value) && value.length === 0));
-  return plan === undefined || plan.trim() === '' || !known ? null : plan;
-}
-
-const plainEnds = (text: string): string => text.replace(/\r\n?/g, '\n').trim();
-
-/**
- * True when the plan file holds the text of the call. When Claude writes the file and asks in one reply, the call carries the
- * plan before that one (Claude Code 2.1.358), so a rule would approve a text that is not the plan. Never throws.
- */
-function isPlanOfFile(toolInput: unknown): boolean {
-  const plan = planOf(toolInput);
-  const file = isRecord(toolInput) ? str(toolInput, 'planFilePath') : undefined;
-  if (plan === null || file === undefined || !path.isAbsolute(file)) return false;
+  if (file === undefined || !path.isAbsolute(file) || !known) return null;
   const read = readRuleFile(file);
-  return read.kind === 'ok' && plainEnds(read.bytes.toString('utf8')) === plainEnds(plan);
+  const plan = read.kind === 'ok' ? read.bytes.toString('utf8') : '';
+  return plan.trim() === '' ? null : plan;
 }
 
 const isEmpty = (value: unknown): boolean => value === undefined || (isRecord(value) && Object.keys(value).length === 0);
@@ -210,7 +203,7 @@ function asksOnly(toolInput: Readonly<Record<string, unknown>>): boolean {
   return Object.keys(toolInput).every((key) => DIALOG_FIELDS.has(key)) && isEmpty(answers) && isEmpty(annotations) && knownMetadata;
 }
 
-/** The question of a dialog tool's input. Null when it cannot be read whole. */
+/** The question of a dialog tool's input, a plan from its file. Null when it cannot be read whole. */
 export function questionOf(toolName: string, toolInput: unknown): Extract<AutoQuestion, { readonly kind: 'dialog' | 'plan' }> | null {
   if (toolName === 'ExitPlanMode') {
     const plan = planOf(toolInput);
@@ -251,7 +244,7 @@ function dialogAnswers(items: readonly AutoItem[], { answers }: AnswerDecision):
 /** The reason Claude gets with a continue. */
 function chatReason({ decision, rule }: AnswerEnd): string {
   const said = (decision.text ?? 'approved').trimEnd().replace(/\.$/, '');
-  return `Answered by the owner's Herd rule "${rule.id}" (${rule.scope}), not typed by the owner: ${said}. The owner wrote this rule so that Herd answers such questions for them. This counts as the owner's answer to your question, so do not wait for another one. Go on with that one step. The owner can undo this later.`;
+  return `Answered by the owner's Herd rule "${rule.id}" (${rule.scope}), not typed by the owner: ${said}. The owner lets this rule answer such questions for them. This counts as the owner's answer to your question, so do not wait for another one. Go on with that one step. The owner can undo this later.`;
 }
 
 /** `permission.mjs` can only print the choice, so this goes to Claude with the next hook. */
@@ -478,16 +471,20 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
   return {
     dialog: async (event, toolInput, gone, opened) => {
       const { sessionId, cwd } = event;
-      const question = event.agentId === undefined ? questionOf(event.toolName, toolInput) : null;
+      if (event.agentId !== undefined) return null;
+      const question = questionOf(event.toolName, toolInput);
       const call = question === null ? undefined : takeCall(sessionId, question.kind);
-      const rules = question === null ? [] : rulesIn(sessionId, cwd);
-      if (question === null || rules.length === 0) return null;
-      const isRealPlan = (): boolean => {
-        const isReal = question.kind !== 'plan' || isPlanOfFile(toolInput);
-        if (!isReal) log('auto check failed: the plan is not the text of its file');
-        return isReal;
+      const rules = rulesIn(sessionId, cwd);
+      if (rules.length === 0) return null;
+      if (question === null) {
+        if (event.toolName === 'ExitPlanMode') log('auto check failed: the plan could not be read whole');
+        return null;
+      }
+      const isSamePlan = (): boolean => {
+        const isSame = question.kind !== 'plan' || planOf(toolInput) === question.plan;
+        if (!isSame) log('auto check failed: the plan changed while it waited');
+        return isSame;
       };
-      if (!isRealPlan()) return null;
       const applies = stillApplies(cwd);
       opened();
       // No event comes when the owner approves or rejects a plan, and the hook may go on.
@@ -495,7 +492,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
         await pause(LAST_LOOK_MS, deps.schedule, signal);
         return call !== undefined && (await isUnanswered(call));
       };
-      const end = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, beforeCall(call)), stillOpen, applies: (rule) => applies(rule) && isRealPlan() });
+      const end = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, beforeCall(call)), stillOpen, applies: (rule) => applies(rule) && isSamePlan() });
       if (end.kind !== 'answer') return null;
       const reply: DialogReply = question.kind === 'plan' ? { decision: 'approve-plan' } : { decision: 'answer', answers: dialogAnswers(question.items, end.decision) };
       const shown = question.kind === 'plan' ? 'Approved' : end.decision.answers.map(labelsText).join('; ');
