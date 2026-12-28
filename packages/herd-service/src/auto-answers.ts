@@ -569,7 +569,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       const prompt = event.prompt ?? '';
       const byHerd: HookEvent = { ...event, byHerd: true };
       const arrival = undos.arrived(sessionId, prompt, (heldUntil) => { apply(byHerd, heldUntil); });
-      if (arrival === 'no') return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt) ? event : { ...event, byOther: true };
+      if (arrival === 'no') return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt, !undos.answerDue(sessionId)) ? event : { ...event, byOther: true };
       if (pauses.isOn(sessionId)) gates.ownerActed(sessionId);
       return arrival === 'held' ? null : byHerd;
     },

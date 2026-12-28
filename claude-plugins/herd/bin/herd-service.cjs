@@ -7186,6 +7186,7 @@ function createUndos(deps) {
       return box !== void 0 && (box.sent.length > 0 || box.queue.length > 0);
     },
     answersOut: (sessionId) => boxes.get(sessionId)?.sent.filter(({ letter }) => letter.kind === "answer").length ?? 0,
+    answerDue: (sessionId) => boxes.get(sessionId)?.sent.some(({ letter, hasLanded }) => letter.kind === "answer" && hasLanded !== true) === true,
     ended: (sessionId) => {
       const box = boxes.get(sessionId);
       if (box === void 0) return;
@@ -7460,9 +7461,9 @@ function createPromptOrigins(now, schedule) {
       hear(sessionId, [...typedIn(sessionId), one]);
       for (const old of typedIn(sessionId).slice(0, -TYPED_MAX)) forget(sessionId, old);
     },
-    isOwner: (sessionId, prompt) => {
+    isOwner: (sessionId, prompt, ifUnknown = true) => {
       const session2 = sessions.get(sessionId);
-      if (session2 === void 0) return true;
+      if (session2 === void 0) return ifUnknown;
       const found = session2.typed.find(({ text: text3 }) => text3 === reported(prompt));
       if (found !== void 0) {
         forget(sessionId, found);
@@ -7470,7 +7471,7 @@ function createPromptOrigins(now, schedule) {
       }
       if (now() - session2.heardAt <= GONE_MS) return false;
       end2(sessionId);
-      return true;
+      return ifUnknown;
     },
     ended: end2,
     stop: () => {
@@ -7916,7 +7917,7 @@ function createAutoAnswers(deps) {
       const arrival = undos.arrived(sessionId, prompt, (heldUntil) => {
         apply(byHerd, heldUntil);
       });
-      if (arrival === "no") return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt) ? event : { ...event, byOther: true };
+      if (arrival === "no") return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt, !undos.answerDue(sessionId)) ? event : { ...event, byOther: true };
       if (pauses.isOn(sessionId)) gates.ownerActed(sessionId);
       return arrival === "held" ? null : byHerd;
     },

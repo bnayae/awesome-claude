@@ -11,8 +11,8 @@ export interface PromptOrigins {
   heard(sessionId: string): void;
   /** The owner sent this text. */
   typed(sessionId: string, text: string): void;
-  /** Call it once for each prompt. With the mod there, false for one that it did not tell of; without it, always true. */
-  isOwner(sessionId: string, prompt: string): boolean;
+  /** Call it once for each prompt. With the mod there, false for one that it did not tell of; without it, `ifUnknown` (true). */
+  isOwner(sessionId: string, prompt: string, ifUnknown?: boolean): boolean;
   ended(sessionId: string): void;
   stop(): void;
 }
@@ -63,9 +63,9 @@ export function createPromptOrigins(now: () => number, schedule: GateDeps['sched
       hear(sessionId, [...typedIn(sessionId), one]);
       for (const old of typedIn(sessionId).slice(0, -TYPED_MAX)) forget(sessionId, old);
     },
-    isOwner: (sessionId, prompt) => {
+    isOwner: (sessionId, prompt, ifUnknown = true) => {
       const session = sessions.get(sessionId);
-      if (session === undefined) return true;
+      if (session === undefined) return ifUnknown;
       const found = session.typed.find(({ text }) => text === reported(prompt));
       if (found !== undefined) {
         forget(sessionId, found);
@@ -73,7 +73,7 @@ export function createPromptOrigins(now: () => number, schedule: GateDeps['sched
       }
       if (now() - session.heardAt <= GONE_MS) return false;
       end(sessionId);
-      return true;
+      return ifUnknown;
     },
     ended: end,
     stop: () => { for (const sessionId of [...sessions.keys()]) end(sessionId); },

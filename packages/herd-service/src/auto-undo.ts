@@ -66,6 +66,8 @@ export interface Undos {
   busy(sessionId: string): boolean;
   /** The chat answers that the mod has and that are not counted yet. */
   answersOut(sessionId: string): number;
+  /** One of them was not seen by the hook yet: the next prompt may be that answer with other words. */
+  answerDue(sessionId: string): boolean;
   ended(sessionId: string): void;
   stop(): void;
 }
@@ -336,6 +338,7 @@ export function createUndos(deps: UndoDeps): Undos {
       return box !== undefined && (box.sent.length > 0 || box.queue.length > 0);
     },
     answersOut: (sessionId) => boxes.get(sessionId)?.sent.filter(({ letter }) => letter.kind === 'answer').length ?? 0,
+    answerDue: (sessionId) => boxes.get(sessionId)?.sent.some(({ letter, hasLanded }) => letter.kind === 'answer' && hasLanded !== true) === true,
     ended: (sessionId) => {
       const box = boxes.get(sessionId);
       if (box === undefined) return;

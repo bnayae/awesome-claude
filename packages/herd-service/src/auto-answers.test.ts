@@ -1976,6 +1976,27 @@ describe('a chat question while the mod is there', () => {
     expect(logLines()).toHaveLength(1);
   });
 
+  test.each([['tells of prompts but not how a submit ended', { tells: true }], ['tells neither', {}]])('six rewritten answers with a mod that %s: the sixth question waits for the owner', async (_name, body) => {
+    await start();
+    for (let i = 1; i <= 5; i += 1) {
+      await next(body);
+      await stop();
+      await opened(i);
+      await answerOf();
+      await hook('UserPromptSubmit', { prompt: `${REASON} Be brief.` });
+      for (let s = 0; s < 60; s += 1) {
+        await advance(S);
+        await next(body);
+      }
+      expect(await session()).toMatchObject({ autoSincePrompt: i });
+      expect(logLines()).toHaveLength(i);
+    }
+    await stop();
+    expect(await waits()).toBe(false);
+    expect((await polled(60)).some((got) => isRecord(got) && 'answer' in got)).toBe(false);
+    expect(calls).toHaveLength(5);
+  });
+
   test('a fifth answer whose end is not known yet counts already: a dialog in its turn waits for the owner', async () => {
     await start();
     for (let i = 1; i <= 5; i += 1) {
