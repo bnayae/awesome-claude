@@ -45,6 +45,8 @@ let timers: Set<{ readonly at: number; readonly run: () => void }>;
 let calls: Call[];
 /** What Claude wrote before the question. Null: nothing in this turn. */
 let before: string | null;
+/** False: a test writes the plan file itself. */
+let writesPlan: boolean;
 /** False: Claude Code writes the last text later, or never. */
 let writesText: boolean;
 let toolCalls: number;
@@ -69,7 +71,7 @@ const FITS: Readonly<Record<AutoKind, Answer>> = {
 };
 /** The question as the card shows it. */
 const SHOWN: Readonly<Record<AutoKind, string>> = { chat: 'Which color do you want?', dialog: 'Which color? (+1 more)', plan: 'Approve the plan?', page: 'Which paint?' };
-const REASON = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner: ZEBRA text. Go on with that one step. The owner can undo this later.';
+const REASON = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner: ZEBRA text. The owner wrote this rule so that Herd answers such questions for them. This counts as the owner\'s answer to your question, so do not wait for another one. Go on with that one step. The owner can undo this later.';
 const NOTE = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner.';
 const sign = (text: string): string => createHmac('sha256', info.answerKey).update(`n0:${text}`).digest('hex');
 const DIALOG_ANSWERS = { 'Which color?': 'ZEBRA blue', 'Which sizes?': 'Small, Large' };
@@ -94,7 +96,7 @@ const requestOf = (kind: AutoKind, extra = ''): readonly [string, object] => {
     case 'dialog':
       return ['/permission', hookBody('PermissionRequest', { tool_name: 'AskUserQuestion', tool_input: { questions: [...ITEMS.slice(0, 1), { ...ITEMS[1], ...(extra === '' ? {} : { header: extra }) }] } })];
     case 'plan':
-      return ['/permission', hookBody('PermissionRequest', { tool_name: 'ExitPlanMode', tool_input: { plan: `Paint the wall.${extra}`, planFilePath: '/r/plan.md' } })];
+      return ['/permission', hookBody('PermissionRequest', { tool_name: 'ExitPlanMode', tool_input: { plan: `Paint the wall.${extra}`, planFilePath: planFile() } })];
     case 'page':
       return ['/ask', { sessionId: 's1', spec: { kind: 'choice', question: 'Which paint?', detail: extra, options: ['Green', 'Red'] } }];
   }
@@ -109,6 +111,7 @@ beforeEach(() => {
   before = 'I have two colors.';
   toolCalls = 0;
   writesText = true;
+  writesPlan = true;
   logs = [];
   rules = [rule(30)];
   agent = (question) => Promise.resolve(FITS[question.kind]);
@@ -156,8 +159,9 @@ async function start(over: Partial<ServerOptions> = {}, engine = true): Promise<
   await hook('UserPromptSubmit', { prompt: 'paint the wall' });
 }
 
-/** Claude Code has written a prompt and the last text of a turn when their hooks run. Gives the body with the path. */
+/** Claude Code has written a plan, a prompt and the last text of a turn when their hooks run. Gives the body with the path. */
 function written(body: object): object {
+  if (isRecord(body) && body['tool_name'] === 'ExitPlanMode' && isRecord(body['tool_input']) && typeof body['tool_input']['plan'] === 'string' && writesPlan) writeFileSync(planFile(), body['tool_input']['plan']);
   if (!isRecord(body) || body['transcript_path'] !== undefined || body['agent_id'] !== undefined) return body;
   const [type, content] = body['hook_event_name'] === 'Stop' ? ['assistant', body['last_assistant_message']] : ['user', body['prompt']];
   if (typeof content !== 'string') return body;
@@ -174,6 +178,7 @@ function post(route: string, body: object, headers: Record<string, string> = {},
 }
 const hook = (event: string, over: object = {}, headers: Record<string, string> = {}): Promise<Response> => post('/hook', hookBody(event, over), headers);
 
+const planFile = (): string => path.join(home, 'plan.md');
 const transcript = (): string => path.join(home, 's1.jsonl');
 const line = (type: string, content: unknown): string => `${JSON.stringify({ type, message: { content } })}\n`;
 /** The tool call that asks: its hook runs first, then Claude Code writes the call after the text of the turn. */
@@ -1026,6 +1031,60 @@ describe.each(['dialog', 'plan', 'page'] as const)('what Claude wrote before a %
     expect(calls).toEqual([]);
     expect(logs.join()).toMatch(/^auto check failed: the transcript /);
     expect(logs.join()).not.toMatch(/QUAGGA|s1\.jsonl/);
+  });
+});
+
+describe('a plan that is not the text of its file', () => {
+  const PLAN = 'Paint the wall.';
+  const permission = (input: object): Held => hold('/permission', hookBody('PermissionRequest', { tool_name: 'ExitPlanMode', tool_input: input }), callTool('plan'));
+  const logged = (): void => {
+    const lines = logs.filter((line) => line.startsWith('auto check failed: '));
+    expect(lines).toEqual(['auto check failed: the plan is not the text of its file']);
+    expect(logs.join()).not.toMatch(/QUAGGA|plan\.md/);
+  };
+  beforeEach(() => { writesPlan = false; });
+
+  test('other line ends and blank ends are the same text: the rule answers', async () => {
+    await start();
+    writeFileSync(planFile(), '\r\nPaint the wall.\r\nTwice.\n\n');
+    const held = permission({ plan: 'Paint the wall.\nTwice.', planFilePath: planFile() });
+    await opened();
+    await advance(30 * S + LAST_LOOK);
+    expect(await held.done).toEqual(replyOf('plan'));
+  });
+
+  test.each<[string, () => object]>([
+    ['another text', () => { writeFileSync(planFile(), `${PLAN} QUAGGA`); return { plan: PLAN, planFilePath: planFile() }; }],
+    ['another space inside a line', () => { writeFileSync(planFile(), 'Paint  the wall.'); return { plan: PLAN, planFilePath: planFile() }; }],
+    ['no path', () => ({ plan: PLAN })],
+    ['a path that is not a text', () => ({ plan: PLAN, planFilePath: 3 })],
+    ['a path that is not absolute', () => ({ plan: PLAN, planFilePath: 'plan.md' })],
+    ['no file', () => ({ plan: PLAN, planFilePath: planFile() })],
+    ['a folder', () => ({ plan: PLAN, planFilePath: home })],
+    ['a file that is too large', () => { writeFileSync(planFile(), `${PLAN}${' '.repeat(300_000)}`); return { plan: PLAN, planFilePath: planFile() }; }],
+  ])('%s: no agent call and no wait, the owner answers', async (_name, input) => {
+    await start();
+    const held = permission(input());
+    expect(await held.done).toEqual({});
+    await nothingCounted();
+    expect(calls).toEqual([]);
+    logged();
+  });
+
+  test.each<[string, () => void]>([
+    ['another text', () => { writeFileSync(planFile(), 'Drop the QUAGGA.'); }],
+    ['the file goes away', () => { rmSync(planFile()); }],
+  ])('during the wait: %s: the owner answers', async (_name, change) => {
+    await start();
+    writeFileSync(planFile(), PLAN);
+    const held = permission({ plan: PLAN, planFilePath: planFile() });
+    await opened();
+    await advance(30 * S);
+    change();
+    await advance(LAST_LOOK);
+    expect(await held.done).toEqual({});
+    await nothingCounted();
+    logged();
   });
 });
 

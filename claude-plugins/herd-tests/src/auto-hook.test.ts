@@ -12,7 +12,7 @@ const SLOW = 30_000;
 const scripts = path.join(import.meta.dirname, '..', '..', 'herd', 'scripts');
 const ANSWER_KEY = 'b'.repeat(64);
 const TOKEN = 'a'.repeat(64);
-const REASON = 'Answered by the owner\'s Herd rule "plan-gate" (project), not typed by the owner: approved. Go on with that one step. The owner can undo this later.';
+const REASON = 'Answered by the owner\'s Herd rule "plan-gate" (project), not typed by the owner: approved. The owner wrote this rule so that Herd answers such questions for them. This counts as the owner\'s answer to your question, so do not wait for another one. Go on with that one step. The owner can undo this later.';
 
 let home: string;
 let fake: Server | undefined;

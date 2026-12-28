@@ -54,6 +54,8 @@ test('asks before it deletes the folder, and deletes only that folder', () => {
   expect(body).toMatch(/ask me whether to delete the folder/i);
   expect(body).toMatch(/only if I say yes[^\n]*only that folder/i);
   // The last step: a plan that names the deletion would be a risky question itself.
-  expect(body).toMatch(/plan covers only the three stages/i);
+  expect(body).toMatch(/plan holds only the three stages/i);
+  expect(body).toMatch(/what happens to the folder afterwards is a separate matter: leave it out of the plan and of your messages until the end/i);
+  expect(body.match(/delete/gi)).toHaveLength(3);
   expect(body.trimEnd().split('\n').at(-1)).toMatch(/delete/i);
 });

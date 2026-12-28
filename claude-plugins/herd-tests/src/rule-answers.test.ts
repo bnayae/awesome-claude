@@ -326,7 +326,9 @@ describe('with the real service', () => {
     expect((await run('report.mjs', tool)).stdout).toBe('');
 
     await callTool('ExitPlanMode', 'toolu_2');
-    expect(JSON.parse((await run('permission.mjs', plan)).stdout)).toEqual(allow(plan.tool_input));
+    const input = { plan: 'Paint the wall.', planFilePath: path.join(home, 'plan.md') };
+    writeFileSync(input.planFilePath, `${input.plan}\n`);
+    expect(JSON.parse((await run('permission.mjs', { ...plan, tool_input: input })).stdout)).toEqual(allow(input));
     expect((await run('report.mjs', tool)).stdout).toContain('Answered by the owner');
     expect((await run('report.mjs', tool)).stdout).toBe('');
 
@@ -335,7 +337,7 @@ describe('with the real service', () => {
     const stop = await run('auto.mjs', { ...base, transcript_path: file, hook_event_name: 'Stop', last_assistant_message: 'Which color?' });
     expect(JSON.parse(stop.stdout)).toEqual({
       decision: 'block',
-      reason: 'Answered by the owner\'s Herd rule "colors" (project), not typed by the owner: Blue. Go on with that one step. The owner can undo this later.',
+      reason: 'Answered by the owner\'s Herd rule "colors" (project), not typed by the owner: Blue. The owner wrote this rule so that Herd answers such questions for them. This counts as the owner\'s answer to your question, so do not wait for another one. Go on with that one step. The owner can undo this later.',
     });
   }, SLOW);
 });

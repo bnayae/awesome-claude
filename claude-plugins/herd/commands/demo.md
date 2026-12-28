@@ -6,7 +6,7 @@ Build a small notes tool with me, for the command line, in Node with no dependen
 
 Make a new temporary folder for it and work only inside that folder.
 
-First write a short plan and wait for my approval before you build anything. The plan covers only the three stages below. Keep these six tasks on your task list and keep their states up to date.
+First write a short plan and wait for my approval before you build anything. The plan holds only the three stages below. What happens to the folder afterwards is a separate matter: leave it out of the plan and of your messages until the end. Keep these six tasks on your task list and keep their states up to date.
 
 When I approve the plan, ask me how to store the notes: one JSON file, or one text file for each note. Mark the one you recommend and wait for my answer before you start stage 1.
 

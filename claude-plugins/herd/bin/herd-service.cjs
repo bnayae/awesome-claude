@@ -3733,7 +3733,7 @@ var require_websocket_server = __commonJS({
 // src/main.ts
 var import_node_fs15 = require("node:fs");
 var import_node_os4 = require("node:os");
-var import_node_path12 = __toESM(require("node:path"), 1);
+var import_node_path13 = __toESM(require("node:path"), 1);
 
 // ../model/src/guards.ts
 function isRecord(value) {
@@ -5420,8 +5420,8 @@ function listOf(value, parse2) {
   return parsed;
 }
 function pathOf(json, key) {
-  const path13 = str(json, key);
-  return path13 !== void 0 && ABSOLUTE_PATH.test(path13) ? path13 : null;
+  const path14 = str(json, key);
+  return path14 !== void 0 && ABSOLUTE_PATH.test(path14) ? path14 : null;
 }
 function parseRef(json) {
   if (!isRecord(json)) return null;
@@ -5574,10 +5574,10 @@ function parsePageClientMessage(json) {
     return { type, askId, answer: json["answer"] };
   }
   if (type === "trust-rules") {
-    const path13 = str(json, "path");
+    const path14 = str(json, "path");
     const hash = str(json, "hash");
-    if (path13 === void 0 || path13 === "" || hash === void 0 || !SHA256_HEX.test(hash)) return null;
-    return { type, path: path13, hash };
+    if (path14 === void 0 || path14 === "" || hash === void 0 || !SHA256_HEX.test(hash)) return null;
+    return { type, path: path14, hash };
   }
   if (type === "auto-hold") {
     const waitId = str(json, "waitId");
@@ -5873,10 +5873,10 @@ function cutCharBytes(bytes) {
   }
   return 0;
 }
-async function readNewLines(path13, from, maxBytes = MAX_READ) {
+async function readNewLines(path14, from, maxBytes = MAX_READ) {
   try {
-    if (!(await (0, import_promises.stat)(path13)).isFile()) return new Error(`not a regular file: ${path13}`);
-    const file = await (0, import_promises.open)(path13, "r");
+    if (!(await (0, import_promises.stat)(path14)).isFile()) return new Error(`not a regular file: ${path14}`);
+    const file = await (0, import_promises.open)(path14, "r");
     try {
       const { size } = await file.stat();
       const start = size < from.offset ? { offset: 0, rest: "" } : from;
@@ -6002,19 +6002,19 @@ function textBeforeStop(lines, message, whole) {
   const found = turnText({ ...turn, blocks: [...turn.blocks.slice(0, -1), block.slice(0, -1), block.slice(-1)] });
   return { found: true, ...found, ...block.length > 1 ? { splitReply: true } : {} };
 }
-async function readTail(path13, bytes = TAIL_BYTES) {
+async function readTail(path14, bytes = TAIL_BYTES) {
   try {
-    const { size } = await (0, import_promises2.stat)(path13);
+    const { size } = await (0, import_promises2.stat)(path14);
     const offset = Math.max(0, size - bytes);
-    const read2 = await readNewLines(path13, { offset, rest: "" }, bytes);
+    const read2 = await readNewLines(path14, { offset, rest: "" }, bytes);
     if (read2 instanceof Error) return new Error(UNREADABLE);
     return { lines: offset === 0 ? read2.lines : read2.lines.slice(1), rest: read2.rest, whole: offset === 0 };
   } catch {
     return new Error(UNREADABLE);
   }
 }
-async function isUnanswered({ path: path13, toolUseId }) {
-  const tail = await readTail(path13);
+async function isUnanswered({ path: path14, toolUseId }) {
+  const tail = await readTail(path14);
   if (tail instanceof Error) return false;
   const at2 = callAt(tail.lines, toolUseId);
   return at2 !== -1 && ![...tail.lines.slice(at2 + 1), tail.rest].some((line) => line.includes(toolUseId));
@@ -6032,12 +6032,12 @@ function pause(ms, schedule, signal) {
     }, { once: true });
   });
 }
-async function readTurn(path13, find, schedule, signal) {
+async function readTurn(path14, find, schedule, signal) {
   for (let looks = 0; ; looks += 1) {
-    let tail = await readTail(path13);
+    let tail = await readTail(path14);
     let seen = tail instanceof Error ? tail : find(tail.lines, tail.whole);
     if (seen instanceof Error && !(tail instanceof Error) && !tail.whole) {
-      tail = await readTail(path13, LONG_TAIL_BYTES);
+      tail = await readTail(path14, LONG_TAIL_BYTES);
       seen = tail instanceof Error ? tail : find(tail.lines, tail.whole);
     }
     if (seen instanceof Error) return seen;
@@ -6049,11 +6049,11 @@ async function readTurn(path13, find, schedule, signal) {
     await pause(LOOK_EVERY_MS, schedule, signal);
   }
 }
-function readBeforeCall({ path: path13, toolUseId }, schedule, signal) {
-  return readTurn(path13, (lines, whole) => textBeforeCall(lines, toolUseId, whole), schedule, signal);
+function readBeforeCall({ path: path14, toolUseId }, schedule, signal) {
+  return readTurn(path14, (lines, whole) => textBeforeCall(lines, toolUseId, whole), schedule, signal);
 }
-function readBeforeStop(path13, message, schedule, signal) {
-  return readTurn(path13, (lines, whole) => textBeforeStop(lines, message, whole), schedule, signal);
+function readBeforeStop(path14, message, schedule, signal) {
+  return readTurn(path14, (lines, whole) => textBeforeStop(lines, message, whole), schedule, signal);
 }
 function resultOf(lines, toolUseId) {
   const at2 = callAt(lines, toolUseId);
@@ -6065,10 +6065,10 @@ function resultOf(lines, toolUseId) {
   }
   return void 0;
 }
-async function wasDone({ path: path13, toolUseId }, schedule) {
+async function wasDone({ path: path14, toolUseId }, schedule) {
   const never = new AbortController().signal;
   for (let looks = 0; ; looks += 1) {
-    const tail = await readTail(path13);
+    const tail = await readTail(path14);
     const result = tail instanceof Error ? void 0 : resultOf(tail.lines, toolUseId);
     if (result !== void 0) return result.error === void 0 || result.error === false;
     if (tail instanceof Error || looks === LOOKS) return false;
@@ -6492,7 +6492,7 @@ function createTrustStore(home, log) {
   function save(entries) {
     const { data, files: files2, writable } = loadFiles(home, log);
     if (!writable) return null;
-    const changed = Object.fromEntries(entries.map(({ path: path13, hash }) => [path13, hash]));
+    const changed = Object.fromEntries(entries.map(({ path: path14, hash }) => [path14, hash]));
     try {
       saveVersioned(home, SPEC, { ...data, files: { ...files2, ...changed } });
     } catch (error) {
@@ -6500,25 +6500,25 @@ function createTrustStore(home, log) {
       log(`the save of auto-trust.json failed with ${errorCode(error)}`);
       return null;
     }
-    return entries.map(({ path: path13 }) => ({ path: path13, hash: files2[path13] }));
+    return entries.map(({ path: path14 }) => ({ path: path14, hash: files2[path14] }));
   }
   return {
-    isTrusted: (path13, hash) => loadFiles(home, log).files[path13] === hash,
-    trust: (path13, hash) => {
+    isTrusted: (path14, hash) => loadFiles(home, log).files[path14] === hash,
+    trust: (path14, hash) => {
       let current;
       try {
-        current = hashFile((0, import_node_fs3.readFileSync)(path13));
+        current = hashFile((0, import_node_fs3.readFileSync)(path14));
       } catch {
         return false;
       }
-      return current === hash && save([{ path: path13, hash }]) !== null;
+      return current === hash && save([{ path: path14, hash }]) !== null;
     },
     trustAhead: (files2) => {
       if (files2.length === 0) return () => void 0;
       const replaced = save(files2);
       if (replaced === null) return null;
       return (paths) => {
-        if (save(replaced.filter(({ path: path13 }) => paths.includes(path13))) === null) throw new Error("the old trust could not be put back in auto-trust.json");
+        if (save(replaced.filter(({ path: path14 }) => paths.includes(path14))) === null) throw new Error("the old trust could not be put back in auto-trust.json");
       };
     }
   };
@@ -7154,6 +7154,7 @@ function isAlive(pid) {
 
 // src/auto-answers.ts
 var import_node_crypto4 = require("node:crypto");
+var import_node_path10 = __toESM(require("node:path"), 1);
 
 // src/auto-gate.ts
 var import_node_crypto3 = require("node:crypto");
@@ -7738,6 +7739,14 @@ function planOf(toolInput2) {
   const known = Object.entries(toolInput2).every(([key, value]) => PLAN_FIELDS.has(key) || Array.isArray(value) && value.length === 0);
   return plan === void 0 || plan.trim() === "" || !known ? null : plan;
 }
+var plainEnds = (text3) => text3.replace(/\r\n?/g, "\n").trim();
+function isPlanOfFile(toolInput2) {
+  const plan = planOf(toolInput2);
+  const file = isRecord(toolInput2) ? str(toolInput2, "planFilePath") : void 0;
+  if (plan === null || file === void 0 || !import_node_path10.default.isAbsolute(file)) return false;
+  const read2 = readRuleFile(file);
+  return read2.kind === "ok" && plainEnds(read2.bytes.toString("utf8")) === plainEnds(plan);
+}
 var isEmpty = (value) => value === void 0 || isRecord(value) && Object.keys(value).length === 0;
 function asksOnly(toolInput2) {
   const { answers, annotations, metadata = {} } = toolInput2;
@@ -7770,7 +7779,7 @@ function dialogAnswers(items, { answers }) {
 }
 function chatReason({ decision, rule }) {
   const said = (decision.text ?? "approved").trimEnd().replace(/\.$/, "");
-  return `Answered by the owner's Herd rule "${rule.id}" (${rule.scope}), not typed by the owner: ${said}. Go on with that one step. The owner can undo this later.`;
+  return `Answered by the owner's Herd rule "${rule.id}" (${rule.scope}), not typed by the owner: ${said}. The owner wrote this rule so that Herd answers such questions for them. This counts as the owner's answer to your question, so do not wait for another one. Go on with that one step. The owner can undo this later.`;
 }
 function dialogNote({ id, scope }) {
   return `Answered by the owner's Herd rule "${id}" (${scope}), not typed by the owner.`;
@@ -7963,12 +7972,19 @@ function createAutoAnswers(deps) {
       const call = question === null ? void 0 : takeCall(sessionId, question.kind);
       const rules = question === null ? [] : rulesIn(sessionId, cwd);
       if (question === null || rules.length === 0) return null;
+      const isRealPlan = () => {
+        const isReal = question.kind !== "plan" || isPlanOfFile(toolInput2);
+        if (!isReal) log("auto check failed: the plan is not the text of its file");
+        return isReal;
+      };
+      if (!isRealPlan()) return null;
+      const applies = stillApplies(cwd);
       opened();
       const stillOpen = async (signal) => {
         await pause(LAST_LOOK_MS, deps.schedule, signal);
         return call !== void 0 && await isUnanswered(call);
       };
-      const end2 = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, beforeCall(call)), stillOpen, applies: stillApplies(cwd) });
+      const end2 = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, beforeCall(call)), stillOpen, applies: (rule) => applies(rule) && isRealPlan() });
       if (end2.kind !== "answer") return null;
       const reply = question.kind === "plan" ? { decision: "approve-plan" } : { decision: "answer", answers: dialogAnswers(question.items, end2.decision) };
       const shown = question.kind === "plan" ? "Approved" : end2.decision.answers.map(labelsText).join("; ");
@@ -8036,8 +8052,8 @@ function createAutoAnswers(deps) {
       }
       if (event.event === "PreToolUse" && event.agentId === void 0) {
         const opens = askedBy(sessionId, event.toolName, event.toolInput);
-        const { transcriptPath: path13, toolUseId } = event;
-        if (opens !== void 0 && path13 !== void 0 && toolUseId !== void 0) toolCalls.set(callKey(sessionId, opens), { path: path13, toolUseId });
+        const { transcriptPath: path14, toolUseId } = event;
+        if (opens !== void 0 && path14 !== void 0 && toolUseId !== void 0) toolCalls.set(callKey(sessionId, opens), { path: path14, toolUseId });
         else if (opens !== void 0) toolCalls.delete(callKey(sessionId, opens));
         if (opens === void 0 && event.toolName === "Bash") toolCalls.delete(callKey(sessionId, "page"));
       }
@@ -8126,13 +8142,13 @@ var import_node_os3 = require("node:os");
 
 // src/chrome-profiles.ts
 var import_node_fs10 = require("node:fs");
-var import_node_path10 = __toESM(require("node:path"), 1);
+var import_node_path11 = __toESM(require("node:path"), 1);
 function localStatePath(platform, env, home) {
-  if (platform === "darwin") return import_node_path10.default.join(home, "Library", "Application Support", "Google", "Chrome", "Local State");
-  if (platform === "linux") return import_node_path10.default.join(home, ".config", "google-chrome", "Local State");
+  if (platform === "darwin") return import_node_path11.default.join(home, "Library", "Application Support", "Google", "Chrome", "Local State");
+  if (platform === "linux") return import_node_path11.default.join(home, ".config", "google-chrome", "Local State");
   if (platform === "win32") {
     const local = env["LOCALAPPDATA"];
-    return local === void 0 || local === "" ? null : import_node_path10.default.join(local, "Google", "Chrome", "User Data", "Local State");
+    return local === void 0 || local === "" ? null : import_node_path11.default.join(local, "Google", "Chrome", "User Data", "Local State");
   }
   return null;
 }
@@ -8165,7 +8181,7 @@ function findChromeExe(env, exists) {
   for (const key of ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]) {
     const root = env[key];
     if (root === void 0 || root === "") continue;
-    const exe = import_node_path10.default.join(root, "Google", "Chrome", "Application", "chrome.exe");
+    const exe = import_node_path11.default.join(root, "Google", "Chrome", "Application", "chrome.exe");
     if (exists(exe)) return exe;
   }
   return null;
@@ -8357,13 +8373,13 @@ function servePage(req, res, route, access) {
     res.writeHead(403).end();
     return;
   }
-  const path13 = pagePath(route);
-  if (path13 === null || path13.part === "socket" || req.method !== "GET") {
+  const path14 = pagePath(route);
+  if (path14 === null || path14.part === "socket" || req.method !== "GET") {
     res.writeHead(404).end();
     return;
   }
-  const { sessionId } = path13;
-  const ticket = path13.part === "shell" ? new URL(req.url ?? "/", "http://x").searchParams.get("t") : null;
+  const { sessionId } = path14;
+  const ticket = path14.part === "shell" ? new URL(req.url ?? "/", "http://x").searchParams.get("t") : null;
   if (ticket !== null) {
     if (!ticketValid(access.pageKey, sessionId, ticket)) {
       res.writeHead(403).end();
@@ -8376,16 +8392,16 @@ function servePage(req, res, route, access) {
     res.writeHead(403).end();
     return;
   }
-  if (path13.part === "shell") {
+  if (path14.part === "shell") {
     res.writeHead(200, { ...PRIVATE, "content-type": "text/html; charset=utf-8", "content-security-policy": access.shellPolicy }).end(access.shell(sessionId));
     return;
   }
-  if (path13.part === "fonts-css") {
+  if (path14.part === "fonts-css") {
     res.writeHead(200, { ...PRIVATE, "content-type": "text/css; charset=utf-8", "x-content-type-options": "nosniff" }).end(access.fonts.css);
     return;
   }
-  if (path13.part === "font") {
-    const bytes = Object.hasOwn(access.fonts.files, path13.font) ? access.fonts.files[path13.font] : void 0;
+  if (path14.part === "font") {
+    const bytes = Object.hasOwn(access.fonts.files, path14.font) ? access.fonts.files[path14.font] : void 0;
     if (bytes === void 0) {
       res.writeHead(404).end();
       return;
@@ -8396,10 +8412,10 @@ function servePage(req, res, route, access) {
   res.writeHead(200, { ...PRIVATE, "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff" }).end(access.pageAsset());
 }
 function pageSocketSession(req, route, access) {
-  const path13 = pagePath(route);
-  if (path13?.part !== "socket") return null;
+  const path14 = pagePath(route);
+  if (path14?.part !== "socket") return null;
   if (!hostAllowed(req.headers.host, access.port) || !originAllowed(req.headers.origin, access.port)) return null;
-  return cookieValid(req, access, path13.sessionId) ? path13.sessionId : null;
+  return cookieValid(req, access, path14.sessionId) ? path14.sessionId : null;
 }
 function untrustedOf(session2, read2) {
   const cwd = session2?.cwd;
@@ -8745,11 +8761,11 @@ function saveStats(home, days) {
 
 // src/service-log.ts
 var import_node_fs12 = require("node:fs");
-var import_node_path11 = __toESM(require("node:path"), 1);
+var import_node_path12 = __toESM(require("node:path"), 1);
 var SERVICE_LOG_MAX = 500;
 var FILE3 = "service.log";
 function logService(home, line) {
-  const file = import_node_path11.default.join(home, FILE3);
+  const file = import_node_path12.default.join(home, FILE3);
   try {
     (0, import_node_fs12.appendFileSync)(file, `${JSON.stringify(line)}
 `, { mode: 384 });
@@ -8919,15 +8935,15 @@ function createBuilder() {
   const result = () => ({ changes: [...changes], jobs: jobs.map(settled), subagents: subs.map((sub) => ({ ...sub })) });
   return { add, result };
 }
-async function rebuildFromTranscript(path13) {
+async function rebuildFromTranscript(path14) {
   try {
-    if (!(await (0, import_promises3.stat)(path13)).isFile()) return new Error(`not a regular file: ${path13}`);
+    if (!(await (0, import_promises3.stat)(path14)).isFile()) return new Error(`not a regular file: ${path14}`);
   } catch (error) {
     return error instanceof Error ? error : new Error(String(error));
   }
   const builder = createBuilder();
   return new Promise((resolve) => {
-    const stream = (0, import_node_fs13.createReadStream)(path13, { encoding: "utf8" });
+    const stream = (0, import_node_fs13.createReadStream)(path14, { encoding: "utf8" });
     const lines = (0, import_node_readline.createInterface)({ input: stream, crlfDelay: Number.POSITIVE_INFINITY });
     const fail = (error) => {
       resolve(error);
@@ -10112,12 +10128,12 @@ async function main() {
   await prepareHome({ home, alive: isAlive2, log });
   const claude = process.env["HERD_CLAUDE"] ?? "claude";
   const exec = (_file, args) => execFileRunner(claude, args);
-  const helperCwd = import_node_path12.default.join(home, "helper");
+  const helperCwd = import_node_path13.default.join(home, "helper");
   (0, import_node_fs15.mkdirSync)(helperCwd, { recursive: true });
   const helperReal = (0, import_node_fs15.realpathSync)(helperCwd);
   const fake = process.argv.includes("--fake");
   const engineOn = autoEnabled(process.env);
-  const userFile = import_node_path12.default.join((0, import_node_os4.homedir)(), ".claude", "herd", "auto.json");
+  const userFile = import_node_path13.default.join((0, import_node_os4.homedir)(), ".claude", "herd", "auto.json");
   const trust = createTrustStore(home, log);
   const ruleAdmin = createRuleAdmin({ userFile, home, engineOn, gitRun: gitRunner, trust, log });
   const auto = engineOn ? {

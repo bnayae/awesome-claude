@@ -130,7 +130,7 @@ All three are `decide` rules: an `approve` rule only says yes, and it does not p
 }
 ```
 
-No rule covers the question about the folder, so it waits for you.
+No rule covers the question about the folder, so it waits for you. A plan that mentions deleting also waits for you, even one that says "ask before deleting".
 
 ## What the hooks report
 
@@ -246,6 +246,7 @@ A file looks like this:
 - A question that only a person can answer, such as a password or a fact that is not in the context.
 - A plan, unless the rule that fits has the word "plan" or "plans" in its `when`. An approved plan also turns on "accept edits".
 - A plan that also asks for permissions.
+- A plan whose text is not the text of its plan file at the moment of the answer. Claude Code can show an older plan when Claude writes the file and asks in the same step.
 - A question that Herd cannot read whole: it is too long, the session's transcript cannot be read or does not show it, or Claude Code compacted the session in the same turn and Claude has written little since.
 - A choice or approval on the page when Claude ran another Bash command between the call of `ask.mjs` and the question.
 - A question that no rule covers, and any failure: the service is down, an error, no clear answer, or no decision in 1 minute.

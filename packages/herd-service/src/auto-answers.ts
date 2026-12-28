@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import {
   applyAnswerMark,
   applyAutoAnswer,
@@ -35,6 +36,7 @@ import { createGates, type GateDeps, type GateEnd, type GateInput } from './auto
 import { createUndos, type Outgoing, type Undos } from './auto-undo.js';
 import { isUnanswered, pause, readBeforeCall, readBeforeStop, wasDone, type ToolCall, type TurnText } from './before-call.js';
 import { createPromptOrigins } from './prompt-origin.js';
+import { readRuleFile } from './rule-file-read.js';
 import { createUndoPauses } from './undo-pause.js';
 
 type StopEvent = Extract<HookEvent, { readonly event: 'Stop' }>;
@@ -182,6 +184,20 @@ function planOf(toolInput: unknown): string | null {
   return plan === undefined || plan.trim() === '' || !known ? null : plan;
 }
 
+const plainEnds = (text: string): string => text.replace(/\r\n?/g, '\n').trim();
+
+/**
+ * True when the plan file holds the text of the call. When Claude writes the file and asks in one reply, the call carries the
+ * plan before that one (Claude Code 2.1.358), so a rule would approve a text that is not the plan. Never throws.
+ */
+function isPlanOfFile(toolInput: unknown): boolean {
+  const plan = planOf(toolInput);
+  const file = isRecord(toolInput) ? str(toolInput, 'planFilePath') : undefined;
+  if (plan === null || file === undefined || !path.isAbsolute(file)) return false;
+  const read = readRuleFile(file);
+  return read.kind === 'ok' && plainEnds(read.bytes.toString('utf8')) === plainEnds(plan);
+}
+
 const isEmpty = (value: unknown): boolean => value === undefined || (isRecord(value) && Object.keys(value).length === 0);
 
 /**
@@ -235,7 +251,7 @@ function dialogAnswers(items: readonly AutoItem[], { answers }: AnswerDecision):
 /** The reason Claude gets with a continue. */
 function chatReason({ decision, rule }: AnswerEnd): string {
   const said = (decision.text ?? 'approved').trimEnd().replace(/\.$/, '');
-  return `Answered by the owner's Herd rule "${rule.id}" (${rule.scope}), not typed by the owner: ${said}. Go on with that one step. The owner can undo this later.`;
+  return `Answered by the owner's Herd rule "${rule.id}" (${rule.scope}), not typed by the owner: ${said}. The owner wrote this rule so that Herd answers such questions for them. This counts as the owner's answer to your question, so do not wait for another one. Go on with that one step. The owner can undo this later.`;
 }
 
 /** `permission.mjs` can only print the choice, so this goes to Claude with the next hook. */
@@ -466,13 +482,20 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       const call = question === null ? undefined : takeCall(sessionId, question.kind);
       const rules = question === null ? [] : rulesIn(sessionId, cwd);
       if (question === null || rules.length === 0) return null;
+      const isRealPlan = (): boolean => {
+        const isReal = question.kind !== 'plan' || isPlanOfFile(toolInput);
+        if (!isReal) log('auto check failed: the plan is not the text of its file');
+        return isReal;
+      };
+      if (!isRealPlan()) return null;
+      const applies = stillApplies(cwd);
       opened();
       // No event comes when the owner approves or rejects a plan, and the hook may go on.
       const stillOpen = async (signal: AbortSignal): Promise<boolean> => {
         await pause(LAST_LOOK_MS, deps.schedule, signal);
         return call !== undefined && (await isUnanswered(call));
       };
-      const end = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, beforeCall(call)), stillOpen, applies: stillApplies(cwd) });
+      const end = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, beforeCall(call)), stillOpen, applies: (rule) => applies(rule) && isRealPlan() });
       if (end.kind !== 'answer') return null;
       const reply: DialogReply = question.kind === 'plan' ? { decision: 'approve-plan' } : { decision: 'answer', answers: dialogAnswers(question.items, end.decision) };
       const shown = question.kind === 'plan' ? 'Approved' : end.decision.answers.map(labelsText).join('; ');
