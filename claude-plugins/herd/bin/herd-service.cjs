@@ -7102,7 +7102,7 @@ function loadHistory(home, log) {
   return { history, writable };
 }
 function forDisk(agent) {
-  const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, task: _t, agentCalls: _calls, description: _d, pastGroups: _p, stoppedAt: _st, turnQuestion: _tq, dialogQuestion: _dq, autoContinues: _ac, autoSincePrompt: _as, shellJobs: jobs, ...kept } = agent;
+  const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, task: _t, agentCalls: _calls, description: _d, pastGroups: _p, stoppedAt: _st, turnQuestion: _tq, dialogQuestion: _dq, autoContinues: _ac, autoSincePrompt: _as, autoWait: _aw, shellJobs: jobs, ...kept } = agent;
   const taskList = kept.taskList?.map(({ subject: _s, note: _n, blockedReason: _b, ...row }) => row);
   const shellJobs = jobs?.map(({ label: _l, ...job }) => job);
   return { ...kept, ...taskList === void 0 ? {} : { taskList }, ...shellJobs === void 0 ? {} : { shellJobs }, recentSteps: [], activity: [] };
@@ -7965,7 +7965,7 @@ async function startServer(options) {
   const continueSession = (event, verdict, rules, stoppedAt, nonce) => {
     const rule = rules.find((r) => r.id === verdict.ruleId);
     if (rule === void 0) return showQuestion(event.sessionId, verdict.question, stoppedAt);
-    const item = { at: now(), ruleId: rule.id, scope: rule.scope, question: verdict.question };
+    const item = { at: now(), ruleId: rule.id, scope: rule.scope, question: verdict.question, id: (0, import_node_crypto6.randomUUID)(), kind: "chat", answer: "Approved", why: "" };
     const next = applyAutoContinue(state, event.sessionId, item, stoppedAt);
     if (next === state) return showQuestion(event.sessionId, verdict.question, stoppedAt);
     update(next);

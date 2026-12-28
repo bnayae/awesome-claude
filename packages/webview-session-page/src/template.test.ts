@@ -1094,8 +1094,8 @@ describe('automation', () => {
     const at1 = Date.UTC(2026, 11, 23, 9, 5);
     const at2 = Date.UTC(2026, 11, 23, 9, 40);
     herd.receive(page({ session: agent({ autoContinues: [
-      { at: at1, ruleId: 'plan-gate', scope: 'project', question: 'Approve the plan?' },
-      { at: at2, ruleId: 'spec-gate', scope: 'local', question: '<b>Approve</b> the spec?' },
+      { at: at1, ruleId: 'plan-gate', scope: 'project', question: 'Approve the plan?', id: 'c1', kind: 'chat', answer: 'Approved', why: 'It fits.' },
+      { at: at2, ruleId: 'spec-gate', scope: 'local', question: '<b>Approve</b> the spec?', id: 'c2', kind: 'chat', answer: 'Approved', why: 'It fits.' },
     ] }) }));
     expect(byId('autoLog').hidden).toBe(false);
     expect(lines()).toEqual([

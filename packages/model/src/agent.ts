@@ -38,13 +38,31 @@ export interface TurnQuestion {
   readonly counted: boolean;
 }
 
-/** One auto-continue: a rule matched the turn's last message and Herd let the session go on. */
+/** An open question that automation may answer. It must never tell which rule fits, or the answer. */
+export interface AutoWait {
+  readonly id: string;
+  readonly openedAt: number;
+  /** When the answer may be given. It can move once, when the agent has decided. */
+  readonly endsAt: number;
+}
+
+/** How Claude asked: at the end of a turn, in a question dialog, with a plan, or on the Herd page. */
+export type AutoKind = 'chat' | 'dialog' | 'plan' | 'page';
+
+/** One automatic answer: a rule fit Claude's question and Herd answered it. An older service sends items without the fields after `question`. */
 export interface AutoContinue {
   readonly at: number;
   readonly ruleId: string;
   readonly scope: AutoScope;
   /** The gate's question as shown: one line, never empty. */
   readonly question: string;
+  readonly id: string;
+  readonly kind: AutoKind;
+  /** The answer as shown. */
+  readonly answer: string;
+  /** Why the rule fits, in the agent's words. Empty when it gave no reason. */
+  readonly why: string;
+  readonly undone?: true;
 }
 
 /** One Claude Code agent: a session or a subagent inside it. Fields follow spec section 7. */
@@ -121,4 +139,6 @@ export interface Agent {
   readonly autoContinues?: readonly AutoContinue[];
   /** Auto-continues since the user's last prompt. Sessions only; in memory, never saved. */
   readonly autoSincePrompt?: number;
+  /** Set while automation may answer the open question. Sessions only; in memory, never saved. */
+  readonly autoWait?: AutoWait;
 }

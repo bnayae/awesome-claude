@@ -39,6 +39,8 @@ export type AutoDecision =
   /** Chat only: the message asks nothing. */
   | { readonly kind: 'done' };
 
+export type AnswerDecision = Extract<AutoDecision, { readonly kind: 'answer' }>;
+
 const OPTION_FIELDS: ReadonlySet<string> = new Set(['label', 'description', 'preview']);
 const ITEM_FIELDS: ReadonlySet<string> = new Set(['question', 'header', 'options', 'multiSelect']);
 

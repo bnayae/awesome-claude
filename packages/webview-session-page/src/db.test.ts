@@ -172,7 +172,7 @@ describe('automation docs', () => {
     herd.db.doc('auto/continues').onSnapshot((s) => { continues.push(s.data()); });
     herd.db.doc('auto/untrusted').onSnapshot((s) => { untrusted.push(s.data()); });
     herd.receive(page());
-    herd.receive(page({ untrusted: [file], session: agent({ autoContinues: [{ at: NOW, ruleId: 'plan-gate', scope: 'project', question: 'Go on?' }] }) }));
+    herd.receive(page({ untrusted: [file], session: agent({ autoContinues: [{ at: NOW, ruleId: 'plan-gate', scope: 'project', question: 'Go on?', id: 'c1', kind: 'chat', answer: 'Approved', why: 'It fits.' }] }) }));
     expect(continues).toEqual([{ items: [] }, { items: [{ at: new Date(NOW).toISOString(), ruleId: 'plan-gate', scope: 'project', question: 'Go on?' }] }]);
     expect(untrusted).toEqual([{ files: [] }, { files: [file] }]);
   });

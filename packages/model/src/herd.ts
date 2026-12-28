@@ -1,4 +1,4 @@
-import type { Agent, AgentCall, AutoContinue, ShellJob } from './agent.js';
+import type { Agent, AgentCall, AutoContinue, AutoWait, ShellJob } from './agent.js';
 import { AUTO_CONTINUES_MAX } from './auto-rules.js';
 import { ROW_WORDS } from './design-tokens.js';
 import { isHerdJob, linkAgent, type TaskLink } from './agent-link.js';
@@ -744,6 +744,42 @@ export function applyAutoContinue(state: HerdState, sessionId: string, item: Aut
   const { turnQuestion: _marker, ...back } = withoutDialogMark(reopen(entry, item.at));
   const next: HerdState = { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: 'hook' } };
   return put(next, withAutoContinue(back, item));
+}
+
+/**
+ * A rule answered a dialog, a plan or a page question. Claude goes on, so a dialog question goes. An open ask stays
+ * until `applyAskClose`. A session that does not run gives the same state: the answer was not counted, so do not give it.
+ */
+export function applyAutoAnswer(state: HerdState, sessionId: string, item: AutoContinue): HerdState {
+  const running = state.agents[sessionId];
+  if (running?.kind !== 'session') return state;
+  return put(state, withAutoContinue({ ...settleQuestion(running, item.at), lastStepAt: item.at }, item));
+}
+
+/**
+ * Sets the wait of a session, running or in history: a chat question opens after its turn ended, and
+ * `applyTurnQuestion` brings the session back with its wait. Any other id gives the same state.
+ */
+export function applyAutoWait(state: HerdState, sessionId: string, wait: AutoWait): HerdState {
+  const running = state.agents[sessionId];
+  if (running !== undefined) return running.kind === 'session' ? put(state, { ...running, autoWait: wait }) : state;
+  const entry = state.history.find((h) => h.id === sessionId);
+  if (entry?.kind !== 'session') return state;
+  return { ...state, history: state.history.map((h) => (h === entry ? { ...h, autoWait: wait } : h)) };
+}
+
+/** Removes the wait `waitId` of a session, running or in history. An old id gives the same state. */
+export function applyAutoWaitEnd(state: HerdState, sessionId: string, waitId: string): HerdState {
+  const running = state.agents[sessionId];
+  if (running !== undefined) return running.autoWait?.id === waitId ? put(state, withoutAutoWait(running)) : state;
+  const entry = state.history.find((h) => h.id === sessionId);
+  if (entry?.autoWait?.id !== waitId) return state;
+  return { ...state, history: state.history.map((h) => (h === entry ? withoutAutoWait(h) : h)) };
+}
+
+function withoutAutoWait(agent: Agent): Agent {
+  const { autoWait: _wait, ...rest } = agent;
+  return rest;
 }
 
 /** Sets the commit count of a running session. Any other session leaves the state as it was. */

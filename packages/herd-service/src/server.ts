@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
@@ -692,7 +692,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const continueSession = (event: StopEvent, verdict: MatchVerdict, rules: readonly ScopedRule[], stoppedAt: number, nonce: string): AutoAnswer => {
     const rule = rules.find((r) => r.id === verdict.ruleId);
     if (rule === undefined) return showQuestion(event.sessionId, verdict.question, stoppedAt);
-    const item: AutoContinue = { at: now(), ruleId: rule.id, scope: rule.scope, question: verdict.question };
+    const item: AutoContinue = { at: now(), ruleId: rule.id, scope: rule.scope, question: verdict.question, id: randomUUID(), kind: 'chat', answer: 'Approved', why: '' };
     const next = applyAutoContinue(state, event.sessionId, item, stoppedAt);
     if (next === state) return showQuestion(event.sessionId, verdict.question, stoppedAt);
     update(next);

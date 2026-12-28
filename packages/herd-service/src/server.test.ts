@@ -2370,7 +2370,7 @@ describe('auto-continue (/auto)', () => {
     expect(await answer).toEqual({ decision: 'continue', ruleId: 'plan-gate', reason: REASON, sig });
     expect(signContinue(info.answerKey, 'n0', REASON)).toBe(sig);
     const state = await snapshot(info);
-    expect(state.agents['s1']?.autoContinues).toMatchObject([{ ruleId: 'plan-gate', scope: 'project', question: 'Go on?' }]);
+    expect(state.agents['s1']?.autoContinues).toMatchObject([{ ruleId: 'plan-gate', scope: 'project', question: 'Go on?', kind: 'chat', answer: 'Approved' }]);
     expect(state.agents['s1']?.endedAt).toBeUndefined();
     expect(state.today.shipped).toBe(shipped + 1);
     expect(logLines()).toHaveLength(1);

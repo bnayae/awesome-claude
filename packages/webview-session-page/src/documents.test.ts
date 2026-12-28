@@ -407,8 +407,8 @@ describe('automation docs', () => {
   test('auto/continues lists the session\'s auto-continues newest first, with ISO times', () => {
     const session = agent({
       autoContinues: [
-        { at: Date.UTC(2026, 11, 23, 9, 0), ruleId: 'plan-gate', scope: 'project', question: 'Approve the plan?' },
-        { at: Date.UTC(2026, 11, 23, 10, 0), ruleId: 'spec-gate', scope: 'user', question: 'Approve the spec?' },
+        { at: Date.UTC(2026, 11, 23, 9, 0), ruleId: 'plan-gate', scope: 'project', question: 'Approve the plan?', id: 'c1', kind: 'chat', answer: 'Approved', why: 'It fits.' },
+        { at: Date.UTC(2026, 11, 23, 10, 0), ruleId: 'spec-gate', scope: 'user', question: 'Approve the spec?', id: 'c2', kind: 'chat', answer: 'Approved', why: 'It fits.' },
       ],
     });
     expect(autoContinuesDoc(page({ session }))).toEqual({
