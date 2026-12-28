@@ -1421,6 +1421,17 @@ describe('undo', () => {
     held.drop();
   });
 
+  test('half a character in the text does not hide the undo, on its whole way', async () => {
+    await start();
+    const { id } = await answered();
+    await next();
+    expect((await undo(id, `${UNDO} \uD83D`)).status).toBe(204);
+    expect(await next()).toEqual({ undoable: true, ...signed('undo', id, `${UNDO} \uFFFD`) });
+    await land(`${UNDO} \uFFFD`);
+    expect(await session()).toMatchObject({ autoSincePrompt: 1, task: 'paint the wall' });
+    expect(logLines()[1]).toMatchObject({ event: 'undo' });
+  });
+
   test('after the turn, a new turn undoes it', async () => {
     await start();
     const { id } = await answered();

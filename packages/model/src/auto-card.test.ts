@@ -27,8 +27,10 @@ describe('undoText', () => {
     expect(text).not.toMatch(/@\S/);
     expect(text.split('"')).toHaveLength(5);
   });
-  test.each(['"', '@', '@"', '\u001b'])('a very long text of %j still fits', (part) => {
-    expect(isUndoText(undoText(part.repeat(9_000), part.repeat(9_000)))).toBe(true);
+  test.each(['"', '@', '@"', '\u001b', '\u{1F600}'])('a very long text of %j still fits, with no half character', (part) => {
+    const text = undoText(part.repeat(9_000), `a${part.repeat(9_000)}`);
+    expect(isUndoText(text)).toBe(true);
+    expect(text).not.toMatch(/\p{Cs}/u);
   });
 });
 

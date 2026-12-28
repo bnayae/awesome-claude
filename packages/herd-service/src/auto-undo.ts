@@ -1,6 +1,7 @@
 import type { AnswerMark, AutoContinue } from '@herd/model';
 import type { GateDeps } from './auto-gate.js';
 import type { UndoPauses } from './undo-pause.js';
+import { wellFormed } from './well-formed.js';
 
 /** A prompt for Herd's mod to submit. An undo stops the running turn first. An answer never does. */
 export interface Outgoing {
@@ -164,7 +165,7 @@ export function createUndos(deps: UndoDeps): Undos {
   const undoLetter = (sessionId: string, answerId: string, text: string): Letter => ({
     kind: 'undo',
     answerId,
-    text,
+    text: wellFormed(text),
     tries: 1,
     mayGo: () => find(sessionId, answerId) !== undefined,
     reported: () => { deps.pauses.arrived(sessionId, answerId); },
@@ -198,7 +199,7 @@ export function createUndos(deps: UndoDeps): Undos {
     },
     sendAnswer: (sessionId, answer) => {
       const box = boxOf(sessionId);
-      box.queue = [...box.queue, { ...answer, kind: 'answer', tries: 1, reported: nothing }];
+      box.queue = [...box.queue, { ...answer, text: wellFormed(answer.text), kind: 'answer', tries: 1, reported: nothing }];
     },
     take: (sessionId, pending) => {
       const box = boxOf(sessionId);
@@ -241,7 +242,8 @@ export function createUndos(deps: UndoDeps): Undos {
     },
     arrived: (sessionId, prompt, apply) => {
       const box = boxes.get(sessionId);
-      const isIt = ({ text }: Letter): boolean => text.trim() === prompt.trim();
+      const reported = wellFormed(prompt).trim();
+      const isIt = ({ text }: Letter): boolean => text.trim() === reported;
       const letter = box?.expected.find(isIt);
       if (box === undefined || letter === undefined) return 'no';
       // The same undo may also be copied, or wait for the mod.

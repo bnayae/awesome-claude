@@ -220,6 +220,28 @@ describe('a prompt that was reported but may not have gone in', () => {
   });
 });
 
+// Half a character does not come through the hook as it was sent, so an exact match would fail.
+describe('a text with half a character', () => {
+  const HALF = 'Stop. \uD83D';
+  const WHOLE = 'Stop. \uFFFD';
+  test.each([HALF, WHOLE])('an undo goes out whole and is known by what the hook reports: %j', (reported) => {
+    undos.take('s1');
+    undos.request('s1', 'a1', HALF);
+    expect(undos.take('s1')?.text).toBe(WHOLE);
+    expect(lands(reported)).toBe('held');
+  });
+  test('a copied undo too', () => {
+    undos.request('s1', 'a1', HALF);
+    expect(lands(WHOLE)).toBe('now');
+  });
+  test('a chat answer too', () => {
+    undos.take('s1');
+    undos.sendAnswer('s1', chat({ text: HALF }));
+    expect(undos.take('s1')?.text).toBe(WHOLE);
+    expect(lands(HALF)).toBe('held');
+  });
+});
+
 describe('the work of an undo', () => {
   test('that failed gives the undo button back', () => {
     undos.take('s1');

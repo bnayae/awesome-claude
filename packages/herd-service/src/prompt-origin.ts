@@ -1,4 +1,5 @@
 import { PROMPT_MAX } from '@herd/model';
+import { wellFormed } from './well-formed.js';
 
 /**
  * Tells the owner's prompts from those of a schedule, a channel or another plugin. The hook of a prompt does not say who
@@ -26,7 +27,7 @@ interface Session {
 }
 
 /** As the hook reports it. */
-const reported = (text: string): string => text.slice(0, PROMPT_MAX).trim();
+const reported = (text: string): string => wellFormed(text.slice(0, PROMPT_MAX)).trim();
 
 export function createPromptOrigins(now: () => number): PromptOrigins {
   const sessions = new Map<string, Session>();

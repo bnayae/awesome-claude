@@ -34,6 +34,12 @@ test('a long prompt is known by the part that the hook reports', () => {
   expect(origins.isOwner('s1', 'x'.repeat(PROMPT_MAX))).toBe(true);
 });
 
+test('a long prompt that is cut in the middle of a character is known too', () => {
+  const text = `${'x'.repeat(PROMPT_MAX - 1)}\u{1F600}`;
+  origins.typed('s1', text.slice(0, PROMPT_MAX));
+  expect(origins.isOwner('s1', `${'x'.repeat(PROMPT_MAX - 1)}\uFFFD`)).toBe(true);
+});
+
 test('a prompt that never came is forgotten after 30 s', () => {
   origins.typed('s1', 'go');
   now += 30_001;
