@@ -18,6 +18,8 @@ export interface ChatAnswer {
   readonly mayGo: () => boolean;
   /** Claude got it at this time. Only now is the question answered. */
   readonly arrived: (at: number) => void;
+  /** It went out, and nobody told how it ended. Called in place of `arrived`. */
+  readonly lost: () => void;
 }
 
 /**
@@ -28,7 +30,8 @@ export type Arrival = 'no' | 'now' | 'held';
 
 /**
  * The prompts that wait for the mod of each session. Claude Code reports a prompt of the mod as it does one of the owner,
- * so the service knows its own ones by their exact text, once each.
+ * so the service knows its own ones by their exact text, once each. Another plugin may change that text, so the mod
+ * also reports by id how its submit ended.
  */
 export interface Undos {
   /** The text must have passed `isUndoText`. With no mod the owner copies it: then it counts only once it arrives. */
@@ -41,12 +44,17 @@ export interface Undos {
   take(sessionId: string, pending?: string): Outgoing | null;
   /** The mod could not submit the prompt that it took. It goes out once more. Call it before `take`. */
   failed(sessionId: string, answerId: string): void;
+  /** Claude has the prompt that the mod took, whatever text the hook reports. Call it before `take`. */
+  done(sessionId: string, answerId: string): void;
   /**
-   * Call it once for each prompt of the main session. A `held` one gets its `apply` once Claude surely has it, and never
-   * when it was refused.
+   * Call it once for each prompt of the main session. A `held` one gets its `apply` once Claude has it or a turn runs, and
+   * never when it was refused before that.
    */
   arrived(sessionId: string, prompt: string, apply: (at: number) => void): Arrival;
-  /** The main session did something that only a running turn does, so Claude has the held prompt. */
+  /**
+   * The main session did something that only a running turn does, so the held prompt is applied first. It may be a late event
+   * of the turn that the undo stopped: only the mod says that Claude has the prompt.
+   */
   turnRuns(sessionId: string, at: number): void;
   /** Took within the last 10 s. */
   modPresent(sessionId: string): boolean;
@@ -56,6 +64,10 @@ export interface Undos {
   workFailed(sessionId: string): void;
   /** A prompt waits for the mod, or is with it. */
   busy(sessionId: string): boolean;
+  /** The chat answers that the mod has and that are not counted yet. */
+  answersOut(sessionId: string): number;
+  /** One of them was not seen by the hook yet: the next prompt may be that answer with other words. */
+  answerDue(sessionId: string): boolean;
   ended(sessionId: string): void;
   stop(): void;
 }
@@ -86,13 +98,27 @@ interface Letter extends Outgoing {
   /** The hook reported it. */
   readonly reported: () => void;
   readonly arrived: (at: number) => void;
+  readonly lost: () => void;
+}
+
+/** A letter that the mod has, until it is known how that ended. */
+interface Sent {
+  readonly letter: Letter;
+  readonly at: number;
+  /** An undo took its place: it does not hold the queue up, and does not go out again. */
+  readonly isReplaced?: true;
+  /** The hook reported it. */
+  readonly hasLanded?: true;
+  /** The held prompt, until it is applied. */
+  readonly apply?: (at: number) => void;
+  /** How the turn of an undo ended before the mod reported. */
+  readonly over?: 'undone' | 'kept';
 }
 
 interface Box {
   queue: readonly Letter[];
-  /** With the mod, and maybe not with Claude yet. `apply`: the held prompt. */
-  sent: { readonly letter: Letter; readonly at: number; readonly apply?: (at: number) => void } | undefined;
-  /** All prompts that may still arrive, also those that are taken for lost. */
+  sent: readonly Sent[];
+  /** Prompts that the mod does not have and that may still arrive: copied ones, and those whose hook is late. */
   expected: readonly Letter[];
   /** The undos that Claude works on. */
   undoing: readonly string[];
@@ -101,13 +127,13 @@ interface Box {
 }
 
 const nothing = (): void => undefined;
-const lettersOf = ({ sent, queue }: Box): readonly Letter[] => (sent === undefined ? queue : [sent.letter, ...queue]);
+const idOf = ({ letter }: Sent): string => letter.answerId;
 
 export function createUndos(deps: UndoDeps): Undos {
   const { now, find, mark } = deps;
   const boxes = new Map<string, Box>();
   const boxOf = (sessionId: string): Box => {
-    const box = boxes.get(sessionId) ?? { queue: [], sent: undefined, expected: [], undoing: [], seenAt: undefined, cancelWatch: nothing };
+    const box = boxes.get(sessionId) ?? { queue: [], sent: [], expected: [], undoing: [], seenAt: undefined, cancelWatch: nothing };
     boxes.set(sessionId, box);
     return box;
   };
@@ -121,13 +147,49 @@ export function createUndos(deps: UndoDeps): Undos {
     mark(sessionId, answerId, 'kept');
     deps.pauses.dropped(sessionId, answerId);
   };
-  /** Claude has the held prompt. */
-  const settle = (box: Box, at: number): void => {
-    const { sent } = box;
-    if (sent?.apply === undefined) return;
-    box.sent = undefined;
-    sent.letter.arrived(at);
-    sent.apply(at);
+  const drop = (box: Box, sent: Sent): void => {
+    box.sent = box.sent.filter((other) => other !== sent);
+  };
+  /** Its hook may still come. It must be known then, and not count again. */
+  const known = (letter: Letter): Letter => ({ ...letter, reported: nothing, arrived: nothing });
+  /** Claude has it. */
+  const settle = (sessionId: string, box: Box, sent: Sent, at: number): void => {
+    const { letter, hasLanded, apply, over } = sent;
+    drop(box, sent);
+    if (hasLanded !== true) {
+      letter.reported();
+      expect(box, known(letter));
+    }
+    letter.arrived(at);
+    apply?.(at);
+    if (over !== undefined) workEnds(sessionId, [letter.answerId], over);
+  };
+  /** Nobody told how it ended. A chat answer counts, or the limit of answers would not hold. */
+  const lose = (sessionId: string, box: Box, sent: Sent): void => {
+    const { letter } = sent;
+    drop(box, sent);
+    expect(box, letter.kind === 'answer' ? known(letter) : letter);
+    giveUp(sessionId, letter);
+    letter.lost();
+  };
+  /** The mod went away, or says nothing about these any more. */
+  const settleOrLose = (sessionId: string, box: Box, sent: readonly Sent[]): void => {
+    for (const one of sent) {
+      if (one.hasLanded === true) settle(sessionId, box, one, now());
+      else lose(sessionId, box, one);
+    }
+  };
+  /** The turn that worked on the undos is over. One that the mod did not report yet keeps that for later. */
+  const workEnds = (sessionId: string, answerIds: readonly string[], as: 'undone' | 'kept'): void => {
+    const box = boxOf(sessionId);
+    box.undoing = box.undoing.filter((id) => !answerIds.includes(id));
+    for (const answerId of answerIds) mark(sessionId, answerId, as);
+  };
+  const allWorkEnds = (sessionId: string, as: 'undone' | 'kept'): void => {
+    const box = boxes.get(sessionId);
+    if (box === undefined) return;
+    box.sent = box.sent.map((one) => (one.hasLanded === true && one.apply === undefined && one.letter.kind === 'undo' ? { ...one, over: as } : one));
+    workEnds(sessionId, box.undoing, as);
   };
   const mayGo = (letter: Letter): boolean => {
     try {
@@ -146,10 +208,9 @@ export function createUndos(deps: UndoDeps): Undos {
         watch(sessionId, box, left);
         return;
       }
-      settle(box, now());
-      const waiting = lettersOf(box);
+      settleOrLose(sessionId, box, box.sent);
+      const waiting = box.queue;
       box.seenAt = undefined;
-      box.sent = undefined;
       box.queue = [];
       for (const letter of waiting) giveUp(sessionId, letter);
       if (box.expected.length === 0 && box.undoing.length === 0) boxes.delete(sessionId);
@@ -169,6 +230,7 @@ export function createUndos(deps: UndoDeps): Undos {
     tries: 1,
     mayGo: () => find(sessionId, answerId) !== undefined,
     reported: () => { deps.pauses.arrived(sessionId, answerId); },
+    lost: nothing,
     arrived: () => {
       const box = boxOf(sessionId);
       const item = find(sessionId, answerId);
@@ -192,7 +254,7 @@ export function createUndos(deps: UndoDeps): Undos {
       }
       box.queue = [...box.queue.filter(({ kind }) => kind === 'undo'), letter];
       // An answer that the mod still has must not keep the undo waiting. It may arrive all the same.
-      if (box.sent?.letter.kind === 'answer' && box.sent.apply === undefined) box.sent = undefined;
+      box.sent = box.sent.map((one) => (one.letter.kind === 'answer' && one.hasLanded !== true ? { ...one, isReplaced: true } : one));
       deps.pauses.start(sessionId, answerId);
       mark(sessionId, answerId, 'undoing');
       return 'waiting';
@@ -206,33 +268,25 @@ export function createUndos(deps: UndoDeps): Undos {
       if (box.seenAt === undefined) watch(sessionId, box, PRESENT_MS);
       box.seenAt = now();
       deps.present(sessionId, true);
-      if (box.sent !== undefined && box.sent.letter.answerId === pending) {
-        box.sent = { ...box.sent, at: now() };
-        return null;
-      }
-      settle(box, now());
-      if (box.sent !== undefined) {
-        if (now() - box.sent.at < LOST_MS) return null;
-        const { letter } = box.sent;
-        box.sent = undefined;
-        giveUp(sessionId, letter);
-      }
+      box.sent = box.sent.map((one) => (idOf(one) === pending ? { ...one, at: now() } : one));
+      settleOrLose(sessionId, box, box.sent.filter((one) => idOf(one) !== pending && (one.hasLanded === true || now() - one.at >= LOST_MS)));
+      if (box.sent.some(({ isReplaced }) => isReplaced !== true)) return null;
       for (;;) {
         const [letter, ...queue] = box.queue;
         if (letter === undefined) return null;
         box.queue = queue;
         if (!mayGo(letter)) continue;
-        box.sent = { letter, at: now() };
-        expect(box, letter);
+        box.sent = [...box.sent, { letter, at: now() }];
         return { kind: letter.kind, answerId: letter.answerId, text: letter.text };
       }
     },
     failed: (sessionId, answerId) => {
       const box = boxes.get(sessionId);
-      const letter = box?.sent?.letter;
-      if (box === undefined || letter?.answerId !== answerId) return;
-      box.sent = undefined;
-      box.expected = box.expected.filter((other) => other !== letter);
+      const sent = box?.sent.find((one) => idOf(one) === answerId);
+      if (box === undefined || sent === undefined) return;
+      const { letter } = sent;
+      drop(box, sent);
+      if (sent.isReplaced === true) return;
       if (letter.tries >= TRIES) {
         giveUp(sessionId, letter);
         return;
@@ -240,56 +294,58 @@ export function createUndos(deps: UndoDeps): Undos {
       box.queue = [{ ...letter, tries: letter.tries + 1 }, ...box.queue];
       if (letter.kind === 'undo') deps.pauses.start(sessionId, answerId);
     },
+    done: (sessionId, answerId) => {
+      const box = boxes.get(sessionId);
+      const sent = box?.sent.find((one) => idOf(one) === answerId);
+      if (box !== undefined && sent !== undefined) settle(sessionId, box, sent, now());
+    },
     arrived: (sessionId, prompt, apply) => {
       const box = boxes.get(sessionId);
       const reported = wellFormed(prompt).trim();
       const isIt = ({ text }: Letter): boolean => text.trim() === reported;
-      const letter = box?.expected.find(isIt);
+      const sent = box?.sent.find((one) => one.hasLanded !== true && isIt(one.letter));
+      const letter = sent?.letter ?? box?.expected.find(isIt);
       if (box === undefined || letter === undefined) return 'no';
       // The same undo may also be copied, or wait for the mod.
       const isOther = ({ answerId }: Letter): boolean => answerId !== letter.answerId;
       box.expected = box.expected.filter(isOther);
       box.queue = box.queue.filter(isOther);
       letter.reported();
-      if (box.sent !== undefined && !isOther(box.sent.letter)) {
-        if (isIt(box.sent.letter)) {
-          box.sent = { ...box.sent, apply };
-          return 'held';
-        }
-        box.sent = undefined;
+      if (sent !== undefined && sent.isReplaced !== true) {
+        box.sent = box.sent.map((one) => (one === sent ? { ...one, hasLanded: true, apply } : one));
+        return 'held';
       }
+      box.sent = box.sent.filter((one) => isOther(one.letter));
       letter.arrived(now());
       return 'now';
     },
     turnRuns: (sessionId, at) => {
       const box = boxes.get(sessionId);
-      if (box !== undefined) settle(box, at);
+      if (box === undefined) return;
+      const held = box.sent;
+      box.sent = held.map(({ apply: _apply, ...one }) => one);
+      for (const { apply } of held) apply?.(at);
     },
     modPresent: present,
     workDone: (sessionId) => {
-      const box = boxes.get(sessionId);
-      if (box === undefined) return;
-      const done = box.undoing;
-      box.undoing = [];
-      for (const answerId of done) mark(sessionId, answerId, 'undone');
+      allWorkEnds(sessionId, 'undone');
     },
     workFailed: (sessionId) => {
-      const box = boxes.get(sessionId);
-      if (box === undefined) return;
-      const open = box.undoing;
-      box.undoing = [];
-      for (const answerId of open) mark(sessionId, answerId, 'kept');
+      allWorkEnds(sessionId, 'kept');
     },
     busy: (sessionId) => {
       const box = boxes.get(sessionId);
-      return box !== undefined && (box.sent !== undefined || box.queue.length > 0);
+      return box !== undefined && (box.sent.length > 0 || box.queue.length > 0);
     },
+    answersOut: (sessionId) => boxes.get(sessionId)?.sent.filter(({ letter }) => letter.kind === 'answer').length ?? 0,
+    answerDue: (sessionId) => boxes.get(sessionId)?.sent.some(({ letter, hasLanded }) => letter.kind === 'answer' && hasLanded !== true) === true,
     ended: (sessionId) => {
       const box = boxes.get(sessionId);
       if (box === undefined) return;
       box.cancelWatch();
-      for (const letter of lettersOf(box)) giveUp(sessionId, letter);
-      for (const answerId of box.undoing) mark(sessionId, answerId, 'kept');
+      settleOrLose(sessionId, box, box.sent);
+      for (const letter of box.queue) giveUp(sessionId, letter);
+      workEnds(sessionId, box.undoing, 'kept');
       boxes.delete(sessionId);
       deps.present(sessionId, false);
     },

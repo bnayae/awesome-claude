@@ -42,6 +42,8 @@ let service: ServiceInfo | null = null
 interface Report {
   /** The answer that Claude did not take. */
   readonly failed: string | undefined
+  /** The answer that Claude has. The text in the hook may be another one, as a plugin can change it. */
+  readonly done: string | undefined
   /** The answer whose submit still runs: its prompt may wait for the running turn, or for a slow hook. */
   readonly pending: string | undefined
 }
@@ -115,8 +117,8 @@ async function tell($: EngineInterface, text: string): Promise<void> {
 /** Runs until a newer loop (after a module reload) takes over. */
 async function loop($: EngineInterface, id: string): Promise<void> {
   let backoff = UNDOABLE_MS
-  /** The answers that Claude did not take, until the service knows. */
-  const failed: string[] = []
+  /** How the submits ended, until the service knows. */
+  const ended: { readonly answerId: string; readonly isIn: boolean }[] = []
   let pending: string | undefined
   for (;;) {
     let wait = IDLE_MS
@@ -125,11 +127,13 @@ async function loop($: EngineInterface, id: string): Promise<void> {
       // With no surface, as in `claude -p`, the run ends with its turn: a mod that asks would promise an answer that never comes.
       if ((await $.session.surfaces()).length > 0) {
         const seen = entered
-        const report = { failed: failed[0], pending }
+        const [first, second] = ended
+        // One at a time. The next one is still pending for the service.
+        const report = { failed: first?.isIn === false ? first.answerId : undefined, done: first?.isIn === true ? first.answerId : undefined, pending: pending ?? second?.answerId }
         service ??= await readServiceInfo($)
         const reply = service === null ? null : await askNext($, service, report)
         if (reply === null) throw new Error('no service')
-        if (report.failed !== undefined) failed.shift()
+        if (first !== undefined) ended.shift()
         backoff = UNDOABLE_MS
         if (reply.undoable) wait = UNDOABLE_MS
         const { prompt } = reply
@@ -138,9 +142,9 @@ async function loop($: EngineInterface, id: string): Promise<void> {
           const { answerId } = prompt
           pending = answerId
           // At once, so that no look says neither: the service would take the prompt for one that went in.
-          void submit($, prompt, seen).then((done) => {
+          void submit($, prompt, seen).then((isIn) => {
             if (pending === answerId) pending = undefined
-            if (!done) failed.push(answerId)
+            ended.push({ answerId, isIn })
           })
         }
       }

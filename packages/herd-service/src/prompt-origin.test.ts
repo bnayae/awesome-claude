@@ -1,12 +1,17 @@
 import { PROMPT_MAX } from '@herd/model';
 import { beforeEach, expect, test } from 'vitest';
-import { createPromptOrigins, type PromptOrigins } from './prompt-origin.js';
+import { createPromptOrigins, SESSIONS_MAX, type PromptOrigins } from './prompt-origin.js';
 
 let now: number;
 let origins: PromptOrigins;
+let timers: Map<() => void, number>;
 beforeEach(() => {
   now = 1_000;
-  origins = createPromptOrigins(() => now);
+  timers = new Map();
+  origins = createPromptOrigins(() => now, (ms, run) => {
+    timers.set(run, now + ms);
+    return () => { timers.delete(run); };
+  });
 });
 
 test('with no mod in the session no origin is known, so a prompt counts as the owner\'s', () => {
@@ -42,8 +47,34 @@ test('a long prompt that is cut in the middle of a character is known too', () =
 
 test('a prompt that never came is forgotten after 30 s', () => {
   origins.typed('s1', 'go');
-  now += 30_001;
+  // A timer drops it, not the next call: nothing else may ever come from this session.
+  expect([...timers.values()]).toEqual([now + 30_000]);
+  now += 30_000;
+  for (const run of timers.keys()) run();
   expect(origins.isOwner('s1', 'go')).toBe(false);
+});
+
+test('no timer is left of a prompt that came, that was pushed out, of a session that ended, and after stop', () => {
+  origins.typed('s1', 'go');
+  origins.isOwner('s1', 'go');
+  expect(timers.size).toBe(0);
+  for (let i = 0; i < 12; i += 1) origins.typed('s1', 'go');
+  expect(timers.size).toBe(10);
+  origins.ended('s1');
+  expect(timers.size).toBe(0);
+  origins.typed('s1', 'go');
+  origins.stop();
+  expect(timers.size).toBe(0);
+});
+
+test('the session that was not heard for the longest time goes when there are too many', () => {
+  origins.typed('s1', 'go');
+  origins.heard('s2');
+  origins.heard('s1');
+  for (let i = 0; i < SESSIONS_MAX - 1; i += 1) origins.heard(`p${String(i)}`);
+  expect([origins.isOwner('s2', 'x'), origins.isOwner('s1', 'x')]).toEqual([true, false]);
+  origins.heard('new');
+  expect(timers.size).toBe(0);
 });
 
 test('only the newest ten are kept', () => {

@@ -2,11 +2,11 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { createUndoPauses, loadUndoPauses, PAUSES_MAX, saveUndoPauses, type UndoPauses } from './undo-pause.js';
+import { createUndoPauses, loadUndoPauses, PAUSES_MAX, saveUndoPause, type UndoPauses } from './undo-pause.js';
 
-let saved: (readonly string[])[];
+let saved: string[];
 let pauses: UndoPauses;
-const create = (from: readonly string[] = []): UndoPauses => createUndoPauses(from, (ids) => { saved.push(ids); });
+const create = (from: readonly string[] = []): UndoPauses => createUndoPauses(from, (id, isOn) => { saved.push(`${id} ${isOn ? 'on' : 'off'}`); });
 beforeEach(() => {
   saved = [];
   pauses = create();
@@ -202,11 +202,11 @@ test('with two undos on their way the question must open after the last', () => 
   expect(isOn()).toBe(true);
 });
 
-test('it is saved when it starts and when it ends, once each', () => {
+test('it is saved when it starts, when Claude has the undo, and when it ends', () => {
   undone();
   pauses.opened('s1', DIALOG);
   pauses.answered('s1', DIALOG.id);
-  expect(saved).toEqual([['s1'], []]);
+  expect(saved).toEqual(['s1 on', 's1 on', 's1 off']);
 });
 
 test('a pause of an earlier service run holds until a question is answered', () => {
@@ -216,7 +216,7 @@ test('a pause of an earlier service run holds until a question is answered', () 
   pauses.opened('s1', DIALOG);
   pauses.answered('s1', DIALOG.id);
   expect(isOn()).toBe(false);
-  expect(saved).toEqual([[]]);
+  expect(saved).toEqual(['s1 off']);
 });
 
 test('the oldest pause goes when there are too many; a new undo makes one the newest', () => {
@@ -224,7 +224,6 @@ test('the oldest pause goes when there are too many; a new undo makes one the ne
   pauses.arrived('p0', 'a1');
   pauses.arrived('s1', 'a1');
   expect([pauses.isOn('p0'), pauses.isOn('p1'), isOn()]).toEqual([true, false, true]);
-  expect(saved.at(-1)).toHaveLength(PAUSES_MAX);
 });
 
 describe('the file', () => {
@@ -236,26 +235,48 @@ describe('the file', () => {
   });
   afterEach(() => { rmSync(home, { recursive: true, force: true }); });
   const file = (): string => path.join(home, 'undo-pauses.json');
-  const load = (): ReturnType<typeof loadUndoPauses> => loadUndoPauses(home, (line) => logs.push(line));
+  const log = (line: string): void => { logs.push(line); };
+  const load = (): ReturnType<typeof loadUndoPauses> => loadUndoPauses(home, log);
+  const save = (id: string, isOn = true): void => { saveUndoPause(home, id, isOn, log); };
 
   test('holds only the ids, for the owner alone', () => {
-    saveUndoPauses(home, ['s1', 's2']);
+    save('s1');
+    save('s2');
     expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ version: 1, sessions: ['s1', 's2'] });
     expect(statSync(file()).mode & 0o777).toBe(0o600);
-    expect(load()).toEqual({ sessions: ['s1', 's2'], writable: true });
+    expect(load()).toEqual(['s1', 's2']);
+  });
+  test('two services write it: neither loses the pause of the other, and one that ended stays away', () => {
+    save('s1');
+    // The other service, which has not read s1.
+    save('s2');
+    expect(load()).toEqual(['s1', 's2']);
+    save('s1', false);
+    save('s3');
+    expect(load()).toEqual(['s2', 's3']);
+    save('s2');
+    expect(load()).toEqual(['s3', 's2']);
+  });
+  test('holds the newest thousand', () => {
+    writeFileSync(file(), JSON.stringify({ version: 1, sessions: Array.from({ length: PAUSES_MAX }, (_, i) => `p${String(i)}`) }));
+    save('s1');
+    expect(load()).toHaveLength(PAUSES_MAX);
+    expect([load()[0], load().at(-1)]).toEqual(['p1', 's1']);
   });
   test('missing: no pause', () => {
-    expect(load()).toEqual({ sessions: [], writable: true });
+    expect(load()).toEqual([]);
     expect(logs).toEqual([]);
   });
   test('what is no id is dropped', () => {
     writeFileSync(file(), JSON.stringify({ version: 1, sessions: ['s1', '', 7, null, 's1', 's2'] }));
-    expect(load().sessions).toEqual(['s1', 's2']);
+    expect(load()).toEqual(['s1', 's2']);
     writeFileSync(file(), JSON.stringify({ version: 1, sessions: { a: 1 } }));
-    expect(load().sessions).toEqual([]);
+    expect(load()).toEqual([]);
   });
   test('from a newer Herd: not overwritten', () => {
     writeFileSync(file(), JSON.stringify({ version: 2, sessions: ['s1'] }));
-    expect(load()).toEqual({ sessions: [], writable: false });
+    expect(load()).toEqual([]);
+    save('s2');
+    expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ version: 2, sessions: ['s1'] });
   });
 });

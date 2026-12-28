@@ -4846,6 +4846,11 @@ function applyAutoAnswer(state, sessionId, item) {
   if (running?.kind !== "session") return state;
   return put(state, withAutoContinue({ ...settleQuestion(running, item.at), lastStepAt: item.at }, item));
 }
+function applyAutoCount(state, sessionId, item) {
+  const session2 = findSession(state, sessionId);
+  if (session2 === void 0) return state;
+  return replaceSession(state, item === void 0 ? { ...session2, autoSincePrompt: (session2.autoSincePrompt ?? 0) + 1 } : withAutoContinue(session2, item));
+}
 function applyAutoWait(state, sessionId, wait) {
   const running = state.agents[sessionId];
   if (running !== void 0) return running.kind === "session" ? put(state, { ...running, autoWait: wait }) : state;
@@ -6107,16 +6112,16 @@ function migrate(data, migrations) {
 }
 function loadVersioned(home, spec, log) {
   const file = import_node_path3.default.join(home, spec.name);
-  const read = readText(file);
-  if (read.kind === "missing") return { data: null, writable: true };
-  if (read.kind === "error") {
+  const read2 = readText(file);
+  if (read2.kind === "missing") return { data: null, writable: true };
+  if (read2.kind === "error") {
     log(`${spec.name} could not be read; it will not be overwritten`);
     return { data: null, writable: false };
   }
-  if (read.text.trim() === "") return { data: null, writable: true };
+  if (read2.text.trim() === "") return { data: null, writable: true };
   let json;
   try {
-    json = JSON.parse(read.text);
+    json = JSON.parse(read2.text);
   } catch {
     return { data: null, writable: keepBad(file, spec.name, log, "was not valid JSON") };
   }
@@ -6265,10 +6270,10 @@ function parseRuleBytes(bytes) {
   return parsed instanceof Error ? { ok: false, hash, error: parsed.message } : { ok: true, hash, json, rules: parsed.rules };
 }
 function readRules(file) {
-  const read = readRuleFile(file);
-  if (read.kind === "missing") return new Error("rule file could not be read");
-  if (read.kind === "bad") return new Error(read.error);
-  const parsed = parseRuleBytes(read.bytes);
+  const read2 = readRuleFile(file);
+  if (read2.kind === "missing") return new Error("rule file could not be read");
+  if (read2.kind === "bad") return new Error(read2.error);
+  const parsed = parseRuleBytes(read2.bytes);
   return parsed.ok ? { hash: parsed.hash, rules: parsed.rules } : new Error(parsed.error);
 }
 function activeRules(statuses) {
@@ -6290,14 +6295,14 @@ function createRuleReader(options) {
     }
     const hit = cache.get(file);
     if (hit?.mtimeMs === mtimeMs && hit.size === size && hit.ino === ino) return hit;
-    const read = readRules(file);
-    if (read instanceof Error) {
-      options.log(`automation rule file ${file} was skipped: ${read.message}`);
+    const read2 = readRules(file);
+    if (read2 instanceof Error) {
+      options.log(`automation rule file ${file} was skipped: ${read2.message}`);
       const bad = { mtimeMs, size, ino, hash: "", rules: [] };
       cache.set(file, bad);
       return bad;
     }
-    const fresh = { mtimeMs, size, ino, ...read };
+    const fresh = { mtimeMs, size, ino, ...read2 };
     cache.set(file, fresh);
     return fresh;
   }
@@ -6493,13 +6498,13 @@ function createRuleAdmin(options) {
   const now = options.now ?? Date.now;
   const rename = options.rename ?? import_node_fs7.renameSync;
   function readState(file) {
-    const read = readRuleFile(file);
-    if (read.kind === "missing") return { state: "missing", hash: null };
-    if (read.kind === "bad") {
-      options.log(`automation rule file ${file} was skipped: ${read.error}`);
+    const read2 = readRuleFile(file);
+    if (read2.kind === "missing") return { state: "missing", hash: null };
+    if (read2.kind === "bad") {
+      options.log(`automation rule file ${file} was skipped: ${read2.error}`);
       return { state: "bad", hash: null };
     }
-    const { bytes } = read;
+    const { bytes } = read2;
     const parsed = parseRuleBytes(bytes);
     if (!parsed.ok) return { state: "bad", hash: parsed.hash };
     return { state: "ok", hash: parsed.hash, bytes, json: parsed.json, rules: parsed.rules };
@@ -6515,20 +6520,20 @@ function createRuleAdmin(options) {
   }
   function readScopes(root) {
     const paths = rulePaths(options.userFile, root);
-    const read = (scope) => {
+    const read2 = (scope) => {
       const file = paths[scope];
       const current = readState(file);
       return { scope, file, current, trusted: isTrusted(scope, file, current) };
     };
-    return { user: read("user"), project: read("project"), local: read("local") };
+    return { user: read2("user"), project: read2("project"), local: read2("local") };
   }
   const rootOf = (cwd) => ruleRoot(cwd, options.gitRun);
   function view(cwd) {
     const root = rootOf(cwd);
     const scopes = readScopes(root);
-    const read = AUTO_SCOPES.map((scope) => scopes[scope]);
-    const statuses = ruleStatuses(read.map(ruleFileOf));
-    const files2 = read.map(({ scope, file, current, trusted }) => {
+    const read2 = AUTO_SCOPES.map((scope) => scopes[scope]);
+    const statuses = ruleStatuses(read2.map(ruleFileOf));
+    const files2 = read2.map(({ scope, file, current, trusted }) => {
       const ignored = scope === "local" ? gitIgnored(cwd, root, file) : void 0;
       const complete = current.state === "ok" ? completeIds(current.json) : /* @__PURE__ */ new Set();
       return {
@@ -6572,10 +6577,10 @@ function createRuleAdmin(options) {
     const same = pairs.find(([first, second]) => isSameFile(first.file, second.file));
     if (same !== void 0) return { code: "unsafe-path", message: `${same[0].file} and ${same[1].file} are the same file` };
     const targets = [];
-    for (const read of touched) {
-      const target = safeTarget(read.scope, read.file, root);
-      if (target === null) return { code: "unsafe-path", message: `Herd does not write ${read.file}: a link may lead it to another place` };
-      targets.push({ ...read, target });
+    for (const read2 of touched) {
+      const target = safeTarget(read2.scope, read2.file, root);
+      if (target === null) return { code: "unsafe-path", message: `Herd does not write ${read2.file}: a link may lead it to another place` };
+      targets.push({ ...read2, target });
     }
     const raw = { user: jsonOf(reads.user), project: jsonOf(reads.project), local: jsonOf(reads.local) };
     const edited = applyRuleChanges(raw, changes, new Date(now()).toISOString());
@@ -6983,12 +6988,12 @@ var LOST_MS = 6e4;
 var TRIES = 2;
 var EXPECTED_MAX = 10;
 var nothing = () => void 0;
-var lettersOf = ({ sent, queue }) => sent === void 0 ? queue : [sent.letter, ...queue];
+var idOf = ({ letter }) => letter.answerId;
 function createUndos(deps) {
   const { now, find, mark } = deps;
   const boxes = /* @__PURE__ */ new Map();
   const boxOf = (sessionId) => {
-    const box = boxes.get(sessionId) ?? { queue: [], sent: void 0, expected: [], undoing: [], seenAt: void 0, cancelWatch: nothing };
+    const box = boxes.get(sessionId) ?? { queue: [], sent: [], expected: [], undoing: [], seenAt: void 0, cancelWatch: nothing };
     boxes.set(sessionId, box);
     return box;
   };
@@ -7000,12 +7005,44 @@ function createUndos(deps) {
     mark(sessionId, answerId, "kept");
     deps.pauses.dropped(sessionId, answerId);
   };
-  const settle = (box, at2) => {
-    const { sent } = box;
-    if (sent?.apply === void 0) return;
-    box.sent = void 0;
-    sent.letter.arrived(at2);
-    sent.apply(at2);
+  const drop = (box, sent) => {
+    box.sent = box.sent.filter((other) => other !== sent);
+  };
+  const known = (letter) => ({ ...letter, reported: nothing, arrived: nothing });
+  const settle = (sessionId, box, sent, at2) => {
+    const { letter, hasLanded, apply, over } = sent;
+    drop(box, sent);
+    if (hasLanded !== true) {
+      letter.reported();
+      expect(box, known(letter));
+    }
+    letter.arrived(at2);
+    apply?.(at2);
+    if (over !== void 0) workEnds(sessionId, [letter.answerId], over);
+  };
+  const lose = (sessionId, box, sent) => {
+    const { letter } = sent;
+    drop(box, sent);
+    expect(box, letter.kind === "answer" ? known(letter) : letter);
+    giveUp(sessionId, letter);
+    letter.lost();
+  };
+  const settleOrLose = (sessionId, box, sent) => {
+    for (const one of sent) {
+      if (one.hasLanded === true) settle(sessionId, box, one, now());
+      else lose(sessionId, box, one);
+    }
+  };
+  const workEnds = (sessionId, answerIds, as) => {
+    const box = boxOf(sessionId);
+    box.undoing = box.undoing.filter((id) => !answerIds.includes(id));
+    for (const answerId of answerIds) mark(sessionId, answerId, as);
+  };
+  const allWorkEnds = (sessionId, as) => {
+    const box = boxes.get(sessionId);
+    if (box === void 0) return;
+    box.sent = box.sent.map((one) => one.hasLanded === true && one.apply === void 0 && one.letter.kind === "undo" ? { ...one, over: as } : one);
+    workEnds(sessionId, box.undoing, as);
   };
   const mayGo = (letter) => {
     try {
@@ -7022,10 +7059,9 @@ function createUndos(deps) {
         watch(sessionId, box, left);
         return;
       }
-      settle(box, now());
-      const waiting = lettersOf(box);
+      settleOrLose(sessionId, box, box.sent);
+      const waiting = box.queue;
       box.seenAt = void 0;
-      box.sent = void 0;
       box.queue = [];
       for (const letter of waiting) giveUp(sessionId, letter);
       if (box.expected.length === 0 && box.undoing.length === 0) boxes.delete(sessionId);
@@ -7045,6 +7081,7 @@ function createUndos(deps) {
     reported: () => {
       deps.pauses.arrived(sessionId, answerId);
     },
+    lost: nothing,
     arrived: () => {
       const box = boxOf(sessionId);
       const item = find(sessionId, answerId);
@@ -7066,7 +7103,7 @@ function createUndos(deps) {
         return "waiting";
       }
       box.queue = [...box.queue.filter(({ kind }) => kind === "undo"), letter];
-      if (box.sent?.letter.kind === "answer" && box.sent.apply === void 0) box.sent = void 0;
+      box.sent = box.sent.map((one) => one.letter.kind === "answer" && one.hasLanded !== true ? { ...one, isReplaced: true } : one);
       deps.pauses.start(sessionId, answerId);
       mark(sessionId, answerId, "undoing");
       return "waiting";
@@ -7080,33 +7117,25 @@ function createUndos(deps) {
       if (box.seenAt === void 0) watch(sessionId, box, PRESENT_MS);
       box.seenAt = now();
       deps.present(sessionId, true);
-      if (box.sent !== void 0 && box.sent.letter.answerId === pending) {
-        box.sent = { ...box.sent, at: now() };
-        return null;
-      }
-      settle(box, now());
-      if (box.sent !== void 0) {
-        if (now() - box.sent.at < LOST_MS) return null;
-        const { letter } = box.sent;
-        box.sent = void 0;
-        giveUp(sessionId, letter);
-      }
+      box.sent = box.sent.map((one) => idOf(one) === pending ? { ...one, at: now() } : one);
+      settleOrLose(sessionId, box, box.sent.filter((one) => idOf(one) !== pending && (one.hasLanded === true || now() - one.at >= LOST_MS)));
+      if (box.sent.some(({ isReplaced }) => isReplaced !== true)) return null;
       for (; ; ) {
         const [letter, ...queue] = box.queue;
         if (letter === void 0) return null;
         box.queue = queue;
         if (!mayGo(letter)) continue;
-        box.sent = { letter, at: now() };
-        expect(box, letter);
+        box.sent = [...box.sent, { letter, at: now() }];
         return { kind: letter.kind, answerId: letter.answerId, text: letter.text };
       }
     },
     failed: (sessionId, answerId) => {
       const box = boxes.get(sessionId);
-      const letter = box?.sent?.letter;
-      if (box === void 0 || letter?.answerId !== answerId) return;
-      box.sent = void 0;
-      box.expected = box.expected.filter((other) => other !== letter);
+      const sent = box?.sent.find((one) => idOf(one) === answerId);
+      if (box === void 0 || sent === void 0) return;
+      const { letter } = sent;
+      drop(box, sent);
+      if (sent.isReplaced === true) return;
       if (letter.tries >= TRIES) {
         giveUp(sessionId, letter);
         return;
@@ -7114,55 +7143,57 @@ function createUndos(deps) {
       box.queue = [{ ...letter, tries: letter.tries + 1 }, ...box.queue];
       if (letter.kind === "undo") deps.pauses.start(sessionId, answerId);
     },
+    done: (sessionId, answerId) => {
+      const box = boxes.get(sessionId);
+      const sent = box?.sent.find((one) => idOf(one) === answerId);
+      if (box !== void 0 && sent !== void 0) settle(sessionId, box, sent, now());
+    },
     arrived: (sessionId, prompt, apply) => {
       const box = boxes.get(sessionId);
       const reported2 = wellFormed(prompt).trim();
       const isIt = ({ text: text3 }) => text3.trim() === reported2;
-      const letter = box?.expected.find(isIt);
+      const sent = box?.sent.find((one) => one.hasLanded !== true && isIt(one.letter));
+      const letter = sent?.letter ?? box?.expected.find(isIt);
       if (box === void 0 || letter === void 0) return "no";
       const isOther = ({ answerId }) => answerId !== letter.answerId;
       box.expected = box.expected.filter(isOther);
       box.queue = box.queue.filter(isOther);
       letter.reported();
-      if (box.sent !== void 0 && !isOther(box.sent.letter)) {
-        if (isIt(box.sent.letter)) {
-          box.sent = { ...box.sent, apply };
-          return "held";
-        }
-        box.sent = void 0;
+      if (sent !== void 0 && sent.isReplaced !== true) {
+        box.sent = box.sent.map((one) => one === sent ? { ...one, hasLanded: true, apply } : one);
+        return "held";
       }
+      box.sent = box.sent.filter((one) => isOther(one.letter));
       letter.arrived(now());
       return "now";
     },
     turnRuns: (sessionId, at2) => {
       const box = boxes.get(sessionId);
-      if (box !== void 0) settle(box, at2);
+      if (box === void 0) return;
+      const held = box.sent;
+      box.sent = held.map(({ apply: _apply, ...one }) => one);
+      for (const { apply } of held) apply?.(at2);
     },
     modPresent: present,
     workDone: (sessionId) => {
-      const box = boxes.get(sessionId);
-      if (box === void 0) return;
-      const done = box.undoing;
-      box.undoing = [];
-      for (const answerId of done) mark(sessionId, answerId, "undone");
+      allWorkEnds(sessionId, "undone");
     },
     workFailed: (sessionId) => {
-      const box = boxes.get(sessionId);
-      if (box === void 0) return;
-      const open2 = box.undoing;
-      box.undoing = [];
-      for (const answerId of open2) mark(sessionId, answerId, "kept");
+      allWorkEnds(sessionId, "kept");
     },
     busy: (sessionId) => {
       const box = boxes.get(sessionId);
-      return box !== void 0 && (box.sent !== void 0 || box.queue.length > 0);
+      return box !== void 0 && (box.sent.length > 0 || box.queue.length > 0);
     },
+    answersOut: (sessionId) => boxes.get(sessionId)?.sent.filter(({ letter }) => letter.kind === "answer").length ?? 0,
+    answerDue: (sessionId) => boxes.get(sessionId)?.sent.some(({ letter, hasLanded }) => letter.kind === "answer" && hasLanded !== true) === true,
     ended: (sessionId) => {
       const box = boxes.get(sessionId);
       if (box === void 0) return;
       box.cancelWatch();
-      for (const letter of lettersOf(box)) giveUp(sessionId, letter);
-      for (const answerId of box.undoing) mark(sessionId, answerId, "kept");
+      settleOrLose(sessionId, box, box.sent);
+      for (const letter of box.queue) giveUp(sessionId, letter);
+      workEnds(sessionId, box.undoing, "kept");
       boxes.delete(sessionId);
       deps.present(sessionId, false);
     },
@@ -7251,13 +7282,13 @@ async function readNewLines(path12, from, maxBytes = MAX_READ) {
       const { size } = await file.stat();
       const start = size < from.offset ? { offset: 0, rest: "" } : from;
       const bytes = Buffer.alloc(Math.min(size - start.offset, maxBytes));
-      let read = 0;
-      while (read < bytes.length) {
-        const { bytesRead } = await file.read(bytes, read, bytes.length - read, start.offset + read);
+      let read2 = 0;
+      while (read2 < bytes.length) {
+        const { bytesRead } = await file.read(bytes, read2, bytes.length - read2, start.offset + read2);
         if (bytesRead === 0) break;
-        read += bytesRead;
+        read2 += bytesRead;
       }
-      const whole = bytes.subarray(0, read);
+      const whole = bytes.subarray(0, read2);
       const kept = whole.subarray(0, whole.length - cutCharBytes(whole));
       const parts = (start.rest + kept.toString("utf8")).split("\n");
       const rest = parts.pop() ?? "";
@@ -7339,9 +7370,9 @@ async function readTail(path12) {
   try {
     const { size } = await (0, import_promises2.stat)(path12);
     const offset = Math.max(0, size - TAIL_BYTES);
-    const read = await readNewLines(path12, { offset, rest: "" }, TAIL_BYTES);
-    if (read instanceof Error) return new Error(UNREADABLE);
-    return { lines: offset === 0 ? read.lines : read.lines.slice(1), rest: read.rest, whole: offset === 0 };
+    const read2 = await readNewLines(path12, { offset, rest: "" }, TAIL_BYTES);
+    if (read2 instanceof Error) return new Error(UNREADABLE);
+    return { lines: offset === 0 ? read2.lines : read2.lines.slice(1), rest: read2.rest, whole: offset === 0 };
   } catch {
     return new Error(UNREADABLE);
   }
@@ -7400,31 +7431,51 @@ async function wasDone({ path: path12, toolUseId }, schedule) {
 var GONE_MS = 6e4;
 var TYPED_MS = 3e4;
 var TYPED_MAX = 10;
+var SESSIONS_MAX = 1e3;
 var reported = (text3) => wellFormed(text3.slice(0, PROMPT_MAX)).trim();
-function createPromptOrigins(now) {
+function createPromptOrigins(now, schedule) {
   const sessions = /* @__PURE__ */ new Map();
-  const typedIn = (sessionId) => sessions.get(sessionId)?.typed.filter(({ at: at2 }) => now() - at2 <= TYPED_MS) ?? [];
+  const end2 = (sessionId) => {
+    for (const { cancel } of sessions.get(sessionId)?.typed ?? []) cancel();
+    sessions.delete(sessionId);
+  };
+  const hear = (sessionId, typed) => {
+    sessions.delete(sessionId);
+    sessions.set(sessionId, { heardAt: now(), typed });
+    for (const oldest of [...sessions.keys()].slice(0, -SESSIONS_MAX)) end2(oldest);
+  };
+  const typedIn = (sessionId) => sessions.get(sessionId)?.typed ?? [];
+  const forget = (sessionId, one) => {
+    one.cancel();
+    const session2 = sessions.get(sessionId);
+    if (session2 !== void 0) sessions.set(sessionId, { ...session2, typed: session2.typed.filter((other) => other !== one) });
+  };
   return {
     heard: (sessionId) => {
-      sessions.set(sessionId, { heardAt: now(), typed: typedIn(sessionId) });
+      hear(sessionId, typedIn(sessionId));
     },
     typed: (sessionId, text3) => {
-      sessions.set(sessionId, { heardAt: now(), typed: [...typedIn(sessionId), { text: reported(text3), at: now() }].slice(-TYPED_MAX) });
+      const one = { text: reported(text3), cancel: schedule(TYPED_MS, () => {
+        forget(sessionId, one);
+      }) };
+      hear(sessionId, [...typedIn(sessionId), one]);
+      for (const old of typedIn(sessionId).slice(0, -TYPED_MAX)) forget(sessionId, old);
     },
-    isOwner: (sessionId, prompt) => {
+    isOwner: (sessionId, prompt, ifUnknown = true) => {
       const session2 = sessions.get(sessionId);
-      if (session2 === void 0) return true;
-      const typed = typedIn(sessionId);
-      const found = typed.find(({ text: text3 }) => text3 === reported(prompt));
-      if (found === void 0 && now() - session2.heardAt > GONE_MS) {
-        sessions.delete(sessionId);
+      if (session2 === void 0) return ifUnknown;
+      const found = session2.typed.find(({ text: text3 }) => text3 === reported(prompt));
+      if (found !== void 0) {
+        forget(sessionId, found);
         return true;
       }
-      sessions.set(sessionId, { ...session2, typed: typed.filter((one) => one !== found) });
-      return found !== void 0;
+      if (now() - session2.heardAt <= GONE_MS) return false;
+      end2(sessionId);
+      return ifUnknown;
     },
-    ended: (sessionId) => {
-      sessions.delete(sessionId);
+    ended: end2,
+    stop: () => {
+      for (const sessionId of [...sessions.keys()]) end2(sessionId);
     }
   };
 }
@@ -7435,15 +7486,14 @@ var NEW = { onWay: [] };
 function createUndoPauses(from, save) {
   const pauses = new Map(from.map((sessionId) => [sessionId, NEW]));
   const restart = (sessionId, onWay) => {
-    const isNew = !pauses.has(sessionId);
     pauses.delete(sessionId);
     pauses.set(sessionId, { onWay });
     for (const oldest of [...pauses.keys()].slice(0, -PAUSES_MAX)) pauses.delete(oldest);
-    if (isNew) save([...pauses.keys()]);
+    save(sessionId, true);
   };
   const end2 = (sessionId) => {
     pauses.delete(sessionId);
-    save([...pauses.keys()]);
+    save(sessionId, false);
   };
   const others = (sessionId, answerId) => pauses.get(sessionId)?.onWay.filter((id) => id !== answerId) ?? [];
   const setTurn = (sessionId, pause2, change) => {
@@ -7495,14 +7545,20 @@ function createUndoPauses(from, save) {
   };
 }
 var SPEC2 = { name: "undo-pauses.json", version: 1, migrations: [(data) => data] };
-function loadUndoPauses(home, log) {
+function read(home, log) {
   const { data, writable } = loadVersioned(home, SPEC2, log);
   const raw = Array.isArray(data?.["sessions"]) ? data["sessions"] : [];
   const ids = raw.filter((id) => typeof id === "string" && id !== "");
   return { sessions: [...new Set(ids)].slice(-PAUSES_MAX), writable };
 }
-function saveUndoPauses(home, sessions) {
-  saveVersioned(home, SPEC2, { sessions });
+function loadUndoPauses(home, log) {
+  return read(home, log).sessions;
+}
+function saveUndoPause(home, sessionId, isOn, log) {
+  const { sessions, writable } = read(home, log);
+  if (!writable || (isOn ? sessions.at(-1) === sessionId : !sessions.includes(sessionId))) return;
+  const others = sessions.filter((id) => id !== sessionId);
+  saveVersioned(home, SPEC2, { sessions: isOn ? [...others, sessionId].slice(-PAUSES_MAX) : others });
 }
 
 // src/auto-answers.ts
@@ -7591,7 +7647,7 @@ function createAutoAnswers(deps) {
   };
   const viaMod = /* @__PURE__ */ new Set();
   const isViaMod = (sessionId) => viaMod.has(sessionId) && gates.openKind(sessionId) === "chat";
-  const origins = createPromptOrigins(now);
+  const origins = createPromptOrigins(now, deps.schedule);
   const pauses = createUndoPauses(deps.pausedSessions, deps.savePaused);
   const openPlans = /* @__PURE__ */ new Map();
   const checkPlan = (sessionId) => {
@@ -7635,11 +7691,12 @@ function createAutoAnswers(deps) {
     pauses
   });
   const sessionOf = (sessionId) => state().agents[sessionId] ?? state().history.find((h) => h.id === sessionId);
+  const belowCap = (sessionId) => deps.belowCap(sessionId, undos.answersOut(sessionId));
   const gates = createGates({
     decide,
     now,
     schedule: deps.schedule,
-    belowCap: deps.belowCap,
+    belowCap,
     paused: (sessionId) => pauses.isOn(sessionId),
     changed: (sessionId, wait) => {
       if (wait !== null) {
@@ -7650,7 +7707,7 @@ function createAutoAnswers(deps) {
       if (session2?.autoWait !== void 0) update(applyAutoWaitEnd(state(), sessionId, session2.autoWait.id));
     }
   });
-  const rulesIn = (sessionId, cwd) => deps.decide === void 0 || pauses.isOn(sessionId) || !deps.belowCap(sessionId) ? [] : deps.rulesFor(cwd);
+  const rulesIn = (sessionId, cwd) => deps.decide === void 0 || pauses.isOn(sessionId) || !belowCap(sessionId) ? [] : deps.rulesFor(cwd);
   const stillApplies = (cwd) => (rule) => deps.rulesFor(cwd).some((found) => isSameRule(found, rule));
   const withBefore = (question, call) => async (signal) => {
     const before = call === void 0 ? new Error("the transcript of the question is not known") : await readBeforeCall(call, deps.schedule, signal);
@@ -7712,15 +7769,20 @@ function createAutoAnswers(deps) {
     if (end2 === null) return;
     show(end2.decision.question);
     const planned = chatItem(end2);
+    const given = (at2) => {
+      const item = { ...planned, at: at2 };
+      const next = applyAutoContinue(state(), sessionId, item, turn.at);
+      update(next === state() ? applyAutoCount(state(), sessionId, item) : next);
+      deps.record(sessionId, cwd, item, "answer");
+    };
     undos.sendAnswer(sessionId, {
       answerId: planned.id,
       text: chatReason(end2),
       mayGo: () => deps.stillStopped(sessionId, turn.at) && rulesIn(sessionId, cwd).some((found) => isSameRule(found, end2.rule)),
-      arrived: (at2) => {
-        const item = { ...planned, at: at2 };
-        const next = applyAutoContinue(state(), sessionId, item, turn.at);
-        update(next === state() ? applyAutoAnswer(state(), sessionId, item) : next);
-        deps.record(sessionId, cwd, item, "answer");
+      arrived: given,
+      lost: () => {
+        if (deps.stillStopped(sessionId, turn.at)) update(applyAutoCount(state(), sessionId));
+        else given(now());
       }
     });
   };
@@ -7831,9 +7893,10 @@ function createAutoAnswers(deps) {
       update(applyAnswerMark(state(), sessionId, answerId, "closed"));
       return true;
     },
-    nextPrompt: (sessionId, { failed, pending, tells = false }) => {
+    nextPrompt: (sessionId, { failed, done, pending, tells = false }) => {
       if (tells) origins.heard(sessionId);
       if (failed !== void 0) undos.failed(sessionId, failed);
+      if (done !== void 0) undos.done(sessionId, done);
       const prompt = undos.take(sessionId, pending);
       const session2 = sessionOf(sessionId);
       const canUndo = session2?.closedAt === void 0 && session2?.autoContinues?.some((item) => item.id !== void 0 && item.undone !== true) === true;
@@ -7854,7 +7917,7 @@ function createAutoAnswers(deps) {
       const arrival = undos.arrived(sessionId, prompt, (heldUntil) => {
         apply(byHerd, heldUntil);
       });
-      if (arrival === "no") return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt) ? event : { ...event, byOther: true };
+      if (arrival === "no") return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt, !undos.answerDue(sessionId)) ? event : { ...event, byOther: true };
       if (pauses.isOn(sessionId)) gates.ownerActed(sessionId);
       return arrival === "held" ? null : byHerd;
     },
@@ -7877,6 +7940,7 @@ function createAutoAnswers(deps) {
     stop: () => {
       stopped = true;
       undos.stop();
+      origins.stop();
       gates.stop();
     }
   };
@@ -8164,11 +8228,11 @@ function pageSocketSession(req, route, access) {
   if (!hostAllowed(req.headers.host, access.port) || !originAllowed(req.headers.origin, access.port)) return null;
   return cookieValid(req, access, path12.sessionId) ? path12.sessionId : null;
 }
-function untrustedOf(session2, read) {
+function untrustedOf(session2, read2) {
   const cwd = session2?.cwd;
-  if (read === void 0 || cwd === void 0) return [];
+  if (read2 === void 0 || cwd === void 0) return [];
   try {
-    return read(cwd);
+    return read2(cwd);
   } catch {
     return [];
   }
@@ -9103,17 +9167,17 @@ async function startServer(options) {
         transcriptErrors.delete(sessionId);
         continue;
       }
-      const read = await readNewLines(point.path, point);
+      const read2 = await readNewLines(point.path, point);
       if (stopped !== void 0) return;
-      if (read instanceof Error) {
-        if (!transcriptErrors.has(sessionId)) log(`could not read the transcript of ${sessionId}: ${read.message}`);
+      if (read2 instanceof Error) {
+        if (!transcriptErrors.has(sessionId)) log(`could not read the transcript of ${sessionId}: ${read2.message}`);
         transcriptErrors.add(sessionId);
         continue;
       }
       transcriptErrors.delete(sessionId);
-      transcripts.set(sessionId, { path: point.path, offset: read.offset, rest: read.rest });
+      transcripts.set(sessionId, { path: point.path, offset: read2.offset, rest: read2.rest });
       let next = state;
-      for (const fact of read.lines.flatMap(parseTranscriptLine)) {
+      for (const fact of read2.lines.flatMap(parseTranscriptLine)) {
         if (fact.kind === "job-id") next = applyShellJobId(next, sessionId, fact.toolUseId, fact.jobId);
         else if (fact.kind === "job-end") next = applyShellJobEnd(next, sessionId, fact.jobId, fact, now());
       }
@@ -9175,12 +9239,11 @@ async function startServer(options) {
       return [];
     }
   };
-  const belowLoopCap = (sessionId) => {
+  const belowLoopCap = (sessionId, onTheWay) => {
     if (!promptSeen.has(sessionId)) return false;
     const session2 = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
-    return (session2?.autoSincePrompt ?? 0) < AUTO_LOOP_CAP;
+    return (session2?.autoSincePrompt ?? 0) + onTheWay < AUTO_LOOP_CAP;
   };
-  const storedPauses = loadUndoPauses(options.home, log);
   const auto = createAutoAnswers({
     decide: options.decideAuto,
     rulesFor,
@@ -9200,11 +9263,10 @@ async function startServer(options) {
     applyStop: (event, at2 = now()) => emit(event, at2) !== void 0 && stillStopped(event.sessionId, at2),
     stillStopped,
     checkTurnEnd,
-    pausedSessions: storedPauses.sessions,
-    savePaused: (sessionIds) => {
-      if (!storedPauses.writable) return;
+    pausedSessions: loadUndoPauses(options.home, log),
+    savePaused: (sessionId, isOn) => {
       try {
-        saveUndoPauses(options.home, sessionIds);
+        saveUndoPause(options.home, sessionId, isOn, log);
       } catch (error) {
         log(`could not write the undo pauses file: ${String(error)}`);
       }
@@ -9514,7 +9576,7 @@ async function startServer(options) {
       if (route === "/auto-undo/next") {
         const raw = parseJson2(body);
         const sessionId = isRecord(raw) ? raw["sessionId"] : void 0;
-        const { failed, pending: pending2, tells } = isRecord(raw) ? raw : {};
+        const { failed, done, pending: pending2, tells } = isRecord(raw) ? raw : {};
         const nonce = nonceOf(req);
         if (typeof sessionId !== "string" || sessionId === "" || nonce === void 0) {
           send(res, 400);
@@ -9522,6 +9584,7 @@ async function startServer(options) {
         }
         const { undoable, prompt } = auto.nextPrompt(sessionId, {
           failed: typeof failed === "string" ? failed : void 0,
+          done: typeof done === "string" ? done : void 0,
           pending: typeof pending2 === "string" ? pending2 : void 0,
           tells: tells === true
         });
