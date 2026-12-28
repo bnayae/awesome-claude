@@ -22,7 +22,9 @@ export interface GateInput {
   readonly asked?: (question: string) => void;
   /** Completes the question for the agent, while the window already runs. An Error leaves it to the owner. Without it: `question` as it is. */
   readonly prepare?: (signal: AbortSignal) => Promise<AutoQuestion | Error>;
-  /** Asked when the window ends: false when the rule may not answer any more. */
+  /** Asked once when the window ends, while the gate is still open. False: the person has answered, and no event told it. */
+  readonly stillOpen?: () => Promise<boolean>;
+  /** Asked last, right before the answer: false when the rule may not answer any more. */
   readonly applies?: (rule: ScopedRule) => boolean;
 }
 
@@ -41,7 +43,7 @@ export interface Gates {
   stop(): void;
 }
 
-/** A `belowCap`, `paused`, `changed`, `asked`, `prepare` or `applies` that throws leaves the question to the owner. */
+/** A `belowCap`, `paused`, `changed`, `asked`, `prepare`, `stillOpen` or `applies` that throws leaves the question to the owner. */
 export interface GateDeps {
   /** Its answers must have passed `checkDecision`, as those of `claudeDecideAuto` have. The gate does not check them again. */
   readonly decide: DecideAuto;
@@ -153,7 +155,11 @@ export function createGates({ decide, now, schedule, belowCap, paused, changed }
       const gate: OpenGate = { waitId: wait.id, kind, end };
 
       const answerNow = (answer: AnswerEnd): void => {
-        end(mayAnswer(sessionId, () => input.applies?.(answer.rule) ?? true) ? answer : OWNER);
+        const last = (open: boolean): void => {
+          end(open && mayAnswer(sessionId, () => input.applies?.(answer.rule) ?? true) ? answer : OWNER);
+        };
+        if (input.stillOpen === undefined) last(true);
+        else input.stillOpen().then(last, onGone);
       };
       /** Answers when the window is over. `budget`: how long its timers may still run, whatever the clock says. */
       const answerAtEnd = (answer: AnswerEnd, windowMs: number, budget = windowMs + GRACE_MS): void => {

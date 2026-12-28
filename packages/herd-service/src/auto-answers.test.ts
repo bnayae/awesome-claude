@@ -67,7 +67,7 @@ const FITS: Readonly<Record<AutoKind, Answer>> = {
 };
 /** The question as the card shows it. */
 const SHOWN: Readonly<Record<AutoKind, string>> = { chat: 'Which color do you want?', dialog: 'Which color? (+1 more)', plan: 'Approve the plan?', page: 'Which paint?' };
-const REASON = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner: ZEBRA text.. Go on with that one step. The owner can undo this later.';
+const REASON = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner: ZEBRA text. Go on with that one step. The owner can undo this later.';
 const NOTE = 'Answered by the owner\'s Herd rule "zebra-rule" (project), not typed by the owner.';
 const sign = (text: string): string => createHmac('sha256', info.answerKey).update(`n0:${text}`).digest('hex');
 const DIALOG_ANSWERS = { 'Which color?': 'ZEBRA blue', 'Which sizes?': 'Small, Large' };
@@ -169,7 +169,7 @@ const line = (type: string, content: unknown): string => `${JSON.stringify({ typ
 async function callTool(kind: AutoKind, write = true): Promise<string> {
   toolCalls += 1;
   const id = `toolu_${String(toolCalls)}`;
-  const [name, input] = kind === 'page' ? ['Bash', { command: 'node "/p/scripts/ask.mjs" "s1" \'{}\'' }] : [kind === 'plan' ? 'ExitPlanMode' : 'AskUserQuestion', {}];
+  const [name, input] = kind === 'page' ? ['Bash', { command: 'node "/p/herd/1.9.1/scripts/ask.mjs" "s1" \'{}\'' }] : [kind === 'plan' ? 'ExitPlanMode' : 'AskUserQuestion', {}];
   await hook('PreToolUse', { tool_name: name, tool_input: input, tool_use_id: id, transcript_path: transcript() });
   appendFileSync(transcript(), `${line('user', 'paint')}${before === null ? '' : line('assistant', [{ type: 'text', text: before }])}`);
   const call = line('assistant', [{ type: 'tool_use', id, name, input }]);
@@ -494,6 +494,19 @@ describe.each(KINDS)('%s', (kind) => {
       await leftToOwner(kind, held);
     });
 
+    test('trust given to another file through Herd: the wait ends at once', async () => {
+      const { root, text } = await startWithFiles();
+      const local = path.join(root, '.claude', 'herd-auto.local.json');
+      const other = text.replace('zebra-rule', 'other-rule');
+      writeFileSync(local, other);
+      const held = ask(kind);
+      await opened();
+      const res = await post('/auto-rules/trust', { cwd: root, root, scope: 'local', hash: hashFile(Buffer.from(other)) });
+      expect(await res.json()).toMatchObject({ ok: true });
+      expect(await waits()).toBe(false);
+      await leftToOwner(kind, held);
+    });
+
     test.each<[string, object]>([
       ['the rule is turned off', { kind: 'edit', scope: 'project', id: 'zebra-rule', set: { enabled: false } }],
       ['another rule comes into the same file', { kind: 'add', scope: 'project', rule: { id: 'other', when: 'a cat', action: 'approve', enabled: false } }],
@@ -609,6 +622,35 @@ describe('a question dialog and a plan', () => {
     expect((await hook('PreToolUse', { tool_name: 'Read', tool_input: {} })).status).toBe(204);
   });
 
+  describe.each<[string, readonly [string, unknown][]]>([
+    ['answers or approves', [['user', [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }]]]],
+    ['rejects', [['user', [{ type: 'tool_result', tool_use_id: 'toolu_1', is_error: true, content: 'no' }]]]],
+    ['presses Esc', [['user', [{ type: 'tool_result', tool_use_id: 'toolu_1', is_error: true, content: 'no' }]], ['user', [{ type: 'text', text: '[Request interrupted by user for tool use]' }]]]],
+  ])('the owner %s at 10 s and no hook event comes', (_name, lines) => {
+    test.each(['dialog', 'plan'] as const)('%s: no reply, no count, no log line, no note', async (kind) => {
+      await start();
+      const held = ask(kind);
+      await opened();
+      await advance(10 * S);
+      for (const entry of lines) appendFileSync(transcript(), line(...entry));
+      await advance(20 * S);
+      expect(await held.done).toEqual({});
+      await nothingCounted();
+      expect(await (await post('/auto-note', { sessionId: 's1' })).json()).toEqual({});
+      expect((await hook('PreToolUse', { tool_name: 'Read', tool_input: {} })).status).toBe(204);
+    });
+  });
+
+  test.each(['dialog', 'plan'] as const)('%s: a transcript that cannot be read at the end leaves it to the owner', async (kind) => {
+    await start();
+    const held = ask(kind);
+    await opened();
+    rmSync(transcript());
+    await advance(30 * S);
+    expect(await held.done).toEqual({});
+    await nothingCounted();
+  });
+
   test('a script that cannot print a dialog answer gets none, and nothing is counted', async () => {
     await start();
     const [route, body] = requestOf('dialog');
@@ -657,6 +699,8 @@ test.each([
   ['a plan with no text', 'ExitPlanMode', { plan: ' ' }, null],
   ['no plan', 'ExitPlanMode', {}, null],
   ['a dialog with an unknown field', 'AskUserQuestion', { questions: [{ ...ITEMS[0], hidden: 'x' }] }, null],
+  ['a dialog with the fields that Claude Code knows', 'AskUserQuestion', { questions: [ITEMS[0]], metadata: { source: 'x' }, answers: {}, annotations: {} }, { kind: 'dialog', items: [ITEMS[0]] }],
+  ['a dialog with an unknown field next to its questions', 'AskUserQuestion', { questions: [ITEMS[0]], hidden: 'x' }, null],
   ['no input', 'AskUserQuestion', undefined, null],
   ['another tool', 'Bash', { plan: 'Do it.' }, null],
 ])('questionOf: %s', (_name, tool, input, expected) => {
@@ -769,7 +813,7 @@ describe('a question in the chat', () => {
     const held = ask('chat');
     await opened();
     await advance(5 * S);
-    expect(await held.done).toMatchObject({ reason: REASON.replace('ZEBRA text.', 'approved') });
+    expect(await held.done).toMatchObject({ reason: REASON.replace('ZEBRA text', 'approved') });
     expect((await session()).autoContinues).toMatchObject([{ answer: 'Approved' }]);
   });
 
@@ -880,7 +924,7 @@ describe.each(['dialog', 'plan', 'page'] as const)('what Claude wrote before a %
     ['no transcript', async () => { await callTool(kind); rmSync(transcript()); }],
     ['a transcript that is not clear', async () => { before = null; await callTool(kind); writeFileSync(transcript(), `{"QUAGGA"\n${readFileSync(transcript(), 'utf8').split('\n')[1] ?? ''}\n`); }],
     ['a tool call that the service did not see', () => Promise.resolve()],
-    ['a tool call of a subagent', () => hook('PreToolUse', { agent_id: 'a1', tool_name: kind === 'page' ? 'Bash' : 'AskUserQuestion', tool_input: { command: 'ask.mjs' }, tool_use_id: 'toolu_1', transcript_path: transcript() })],
+    ['a tool call of a subagent', () => hook('PreToolUse', { agent_id: 'a1', tool_name: kind === 'page' ? 'Bash' : 'AskUserQuestion', tool_input: { command: 'node "/p/herd/1.9.1/scripts/ask.mjs" "s1"' }, tool_use_id: 'toolu_1', transcript_path: transcript() })],
   ])('%s: the owner answers, with no agent call', async (_name, first) => {
     await start();
     const held = hold(...requestOf(kind), first());
@@ -894,6 +938,87 @@ describe.each(['dialog', 'plan', 'page'] as const)('what Claude wrote before a %
     expect(logs.join()).toMatch(/^auto check failed: the transcript /);
     expect(logs.join()).not.toMatch(/QUAGGA|s1\.jsonl/);
   });
+});
+
+test.each(['chat', 'dialog', 'plan'] as const)('%s: the headers come when the gate opens; with no gate the answer comes at once', async (kind) => {
+  await start();
+  if (kind !== 'chat') await callTool(kind);
+  const res = await post(...requestOf(kind));
+  expect(res.status).toBe(200);
+  await opened();
+  const body = res.json();
+  await advance(30 * S);
+  expect(await body).toEqual(replyOf(kind));
+  rules = [];
+  await hook('UserPromptSubmit', { prompt: 'go on' });
+  expect(await (await post(...requestOf(kind))).json()).toEqual({});
+});
+
+const NOTIFICATION = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
+
+test('the end of a background command is no prompt of the owner: it does not reset the count', async () => {
+  rules = [rule(5)];
+  await start();
+  for (let i = 1; i <= 5; i += 1) {
+    const held = ask('page');
+    await opened(i);
+    await advance(5 * S);
+    expect(await held.done).toEqual(replyOf('page'));
+    await hook('UserPromptSubmit', { prompt: NOTIFICATION });
+    expect((await session()).autoSincePrompt).toBe(i);
+    // Claude ends its turn, and the next notice brings the session back.
+    await hook('Stop', { last_assistant_message: '' });
+    await hook('UserPromptSubmit', { prompt: NOTIFICATION });
+  }
+  await overTheLimit(ask('page'));
+  await hook('UserPromptSubmit', { prompt: 'go on' });
+  expect((await session()).autoSincePrompt).toBeUndefined();
+});
+async function overTheLimit(held: Held): Promise<void> {
+  await until(async () => (await session()).ask !== undefined);
+  await advance(700 * S);
+  expect(held.body).toBeUndefined();
+  expect(calls).toHaveLength(5);
+}
+
+test('a service that saw only the end of a background command does not know the count, so no rule answers', async () => {
+  await start();
+  await hook('SessionStart', { session_id: 's2' });
+  await hook('UserPromptSubmit', { session_id: 's2', prompt: NOTIFICATION });
+  expect(await (await post('/auto', hookBody('Stop', { session_id: 's2', last_assistant_message: 'Go on?' }))).json()).toEqual({});
+  expect(calls).toEqual([]);
+});
+
+test('the end of a background command does not end the wait of a page question', async () => {
+  await start();
+  const held = ask('page');
+  await opened();
+  await advance(10 * S);
+  await hook('UserPromptSubmit', { prompt: NOTIFICATION });
+  expect(await waits()).toBe(true);
+  await advance(20 * S);
+  expect(await held.done).toEqual(replyOf('page'));
+});
+
+test.each([
+  ['another script with that name', 'node "/tmp/ask.mjs" "s1" \'{}\''],
+  ['a command that only names the script', 'cat /p/herd/1.9.1/scripts/ask.mjs'],
+  ['the script for another session', 'node "/p/herd/1.9.1/scripts/ask.mjs" "s2" \'{}\''],
+])('%s is not the call of a page question', async (_name, command) => {
+  await start();
+  await callTool('page');
+  await hook('UserPromptSubmit', { prompt: 'go on' });
+  await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command }, tool_use_id: 'toolu_1', transcript_path: transcript() });
+  await leftToOwner('page', hold(...requestOf('page')));
+  expect(calls).toEqual([]);
+});
+
+test.each(['dialog', 'plan', 'page'] as const)('a call from before the last prompt does not count for a later %s', async (kind) => {
+  await start();
+  await callTool(kind);
+  await hook('UserPromptSubmit', { prompt: 'go on' });
+  await leftToOwner(kind, hold(...requestOf(kind)));
+  expect(calls).toEqual([]);
 });
 
 test('a call is used once: the text before it does not count for a later question', async () => {
@@ -928,6 +1053,8 @@ test('all rules in scope reach the agent, in both actions', async () => {
 });
 
 test('the events that end the wait, by kind', () => {
+  expect(endsGate('page', { sessionId: 's1', cwd: CWD, event: 'UserPromptSubmit', prompt: NOTIFICATION })).toBe(false);
+  expect(endsGate('chat', { sessionId: 's1', cwd: CWD, event: 'UserPromptSubmit', prompt: NOTIFICATION })).toBe(true);
   const base = { sessionId: 's1', cwd: CWD };
   const tool = { ...base, toolName: 'Read', toolInput: {} };
   const events: readonly HookEvent[] = [

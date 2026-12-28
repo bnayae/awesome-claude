@@ -3,10 +3,13 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { readBeforeCall, textBeforeCall } from './before-call.js';
+import { isUnanswered, readBeforeCall, textBeforeCall } from './before-call.js';
 
 const ID = 'toolu_1';
+/** A line of Claude's reply that holds the call. */
 const said = (...content: object[]): string => JSON.stringify({ type: 'assistant', message: { id: 'm', content } });
+/** A line of an earlier reply in the same turn. */
+const earlier = (...content: object[]): string => JSON.stringify({ type: 'assistant', message: { id: 'm0', content } });
 const text = (value: string): object => ({ type: 'text', text: value });
 const call = (id = ID, name = 'AskUserQuestion'): object => ({ type: 'tool_use', id, name, input: {} });
 const prompt = (content: unknown, over: object = {}): string => JSON.stringify({ type: 'user', message: { content }, ...over });
@@ -18,7 +21,10 @@ describe('textBeforeCall', () => {
     ['one line for each part, as Claude Code writes it', [prompt('go'), other, said({ type: 'thinking', thinking: 'x' }), said(text('Next I paint.')), said(call())], 'Next I paint.'],
     ['one line with all parts', [prompt('go'), said(text('Next I paint.'), call(), text('later'))], 'Next I paint.'],
     ['two texts in a row', [prompt('go'), said(text('One.')), said(text('Two.')), said(call())], 'One.\n\nTwo.'],
-    ['a tool call between the text and the question', [prompt('go'), said(text('Old.')), said(call('toolu_a', 'Read')), result, said(text('Next I paint.')), said(call('toolu_0', 'TaskUpdate')), result, said(call())], 'Next I paint.'],
+    ['a tool call with no result yet between the text and the question', [prompt('go'), said(text('One.')), said(call('toolu_0', 'Read')), said(text('Two.')), said(call())], 'One.\n\nTwo.'],
+    ['text before an earlier tool call stays out', [prompt('go'), earlier(text('Old.')), earlier(call('toolu_0', 'Read')), result, said(text('Next I paint.')), said(call())], 'Next I paint.'],
+    ['only text before an earlier tool call', [prompt('go'), earlier(text('Old.')), earlier(call('toolu_0', 'Read')), result, said(call())], undefined],
+    ['the result of a parallel call inside the same reply', [prompt('go'), earlier(text('Old.')), said(text('Next I paint.')), said(call('toolu_0', 'Read')), result, said(call())], 'Next I paint.'],
     ['a turn with no text', [prompt('go'), said(text('Old turn.')), prompt('again'), said(call())], undefined],
     ['a turn that started with blocks', [said(text('Old turn.')), prompt([text('again')]), said(call())], undefined],
     ['a note of Claude Code inside the turn', [prompt('go'), said(text('Next I paint.')), prompt('note', { isMeta: true }), said(call())], 'Next I paint.'],
@@ -100,6 +106,22 @@ describe('readBeforeCall', () => {
     execFileSync('mkfifo', [file]);
     expect(await read()).toEqual(new Error('the transcript could not be read'));
     expect(waited).toEqual([]);
+  });
+
+  test.each<[string, string[], boolean]>([
+    ['the call has no result', [said(call()), other], true],
+    ['only another call has a result', [said(call()), result], true],
+    ['the owner answered or approved', [said(call()), prompt([{ type: 'tool_result', tool_use_id: ID, content: 'ok' }])], false],
+    ['the owner rejected or pressed Esc', [said(call()), prompt([{ type: 'tool_result', tool_use_id: ID, is_error: true, content: 'no' }]), prompt([text('[Request interrupted by user for tool use]')])], false],
+    ['a broken line may be the result', [said(call()), `{"tool_use_id":"${ID}"`], false],
+    ['the call is not there', [prompt('go')], false],
+  ])('isUnanswered: %s', async (_name, lines, expected) => {
+    writeFileSync(file, `${lines.join('\n')}\n`);
+    expect(await isUnanswered({ path: file, toolUseId: ID })).toBe(expected);
+  });
+
+  test('isUnanswered: a file that cannot be read counts as answered', async () => {
+    expect(await isUnanswered({ path: file, toolUseId: ID })).toBe(false);
   });
 
   test('an end of the gate stops the looks', async () => {

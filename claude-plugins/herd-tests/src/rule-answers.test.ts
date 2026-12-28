@@ -183,6 +183,29 @@ describe.each(CASES)('%s fails closed', (script, input, reply) => {
   }, SLOW);
 });
 
+describe.each(CASES.slice(0, 3))('%s waits long only for a service that said it is there', (script, input, reply) => {
+  test('no headers: it gives up after 5 s', async () => {
+    await fakeService(() => undefined);
+    const r = await run(script, input);
+    expect(r).toMatchObject({ code: 0, stdout: '' });
+    expect(r.ms).toBeGreaterThanOrEqual(5_000);
+    expect(r.ms).toBeLessThan(15_000);
+  }, SLOW);
+
+  test('headers first: an answer after 6 s is printed', async () => {
+    await fakeService((res, nonce) => {
+      res.writeHead(200, { 'content-type': 'application/json' }).flushHeaders();
+      setTimeout(() => { res.end(JSON.stringify(reply(nonce))); }, 6_000);
+    });
+    expect((await run(script, input)).stdout).not.toBe('');
+  }, SLOW);
+
+  test('headers, then nothing: it gives up when the wait is over', async () => {
+    await fakeService((res) => { res.writeHead(200).flushHeaders(); });
+    expect(await run(script, input, { HERD_AUTO_WAIT_MS: '1000' })).toMatchObject({ code: 0, stdout: '' });
+  }, SLOW);
+});
+
 describe('the note that a rule answered', () => {
   const asContext = (event: string): object => ({ hookSpecificOutput: { hookEventName: event, additionalContext: NOTE } });
   const note: Reply = (nonce) => ({ note: NOTE, sig: signed(`${nonce}:note:${NOTE}`) });

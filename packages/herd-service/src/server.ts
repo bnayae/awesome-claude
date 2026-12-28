@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, promptExcerpt, AUTO_LOOP_CAP, parseAutoChangeRequest, parseAutoListRequest, parseAutoTrustRequest, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type AutoChangeAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type ScopedRule, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, isOwnerPrompt, promptExcerpt, AUTO_LOOP_CAP, parseAutoChangeRequest, parseAutoListRequest, parseAutoTrustRequest, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type AutoChangeAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type ScopedRule, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { createAutoAnswers, type AnswerRule } from './auto-answers.js';
 import type { DecideAuto } from './auto-decide.js';
@@ -661,7 +661,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     // Shell jobs belong to the main session: a subagent's events do not move the tail.
     if (event.agentId === undefined && event.transcriptPath !== undefined) watchTranscript(event.sessionId, event.transcriptPath);
     refreshCommits(event.sessionId, stepBefore);
-    if (event.event === 'UserPromptSubmit' && event.agentId === undefined && isKnown(event.sessionId)) promptSeen.add(event.sessionId);
+    if (isOwnerPrompt(event) && isKnown(event.sessionId)) promptSeen.add(event.sessionId);
     if (event.event === 'UserPromptSubmit' && event.agentId === undefined && event.prompt !== undefined && isKnown(event.sessionId)) {
       promptCount += 1;
       newestPrompt.set(event.sessionId, promptCount);
@@ -799,12 +799,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     });
   };
 
-  /** Answers `res` with what `reply` gives, unless `stop()` or a closed connection was first. */
-  const holdForRule = async (res: ServerResponse, reply: (gone: AbortSignal) => Promise<object>): Promise<void> => {
+  /** Sends the whole answer, or the rest of one whose headers are out. */
+  const endHeld = (res: ServerResponse, body: object): void => {
+    if (res.writableEnded) return;
+    if (res.headersSent) res.end(JSON.stringify(body));
+    else send(res, 200, body);
+  };
+  /**
+   * Answers `res` with what `reply` gives, unless `stop()` or a closed connection was first. The headers go out when a
+   * gate opens: the script waits minutes only for a service that showed that it is there.
+   */
+  const holdForRule = async (res: ServerResponse, reply: (gone: AbortSignal, opened: () => void) => Promise<object>): Promise<void> => {
     autoWaits.add(res);
     try {
-      const body = await reply(goneSignal(res));
-      if (!res.headersSent) send(res, 200, body);
+      const opened = (): void => {
+        res.writeHead(200, { 'content-type': 'application/json' }).flushHeaders();
+      };
+      endHeld(res, await reply(goneSignal(res), opened));
     } finally {
       autoWaits.delete(res);
     }
@@ -956,8 +967,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
             send(res, 200, {});
             return;
           }
-          await holdForRule(res, async (gone) => {
-            const reply = await auto.dialog(event, toolInput, gone);
+          await holdForRule(res, async (gone, opened) => {
+            const reply = await auto.dialog(event, toolInput, gone, opened);
             if (reply === null) return {};
             return { ...reply, sig: reply.decision === 'answer' ? signDialogAnswer(answerKey, nonce, reply.answers) : signPlanApproval(answerKey, nonce) };
           });
@@ -986,8 +997,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           send(res, 200, {});
           return;
         }
-        await holdForRule(res, async (gone) => {
-          const reply = await auto.chat(event, gone);
+        await holdForRule(res, async (gone, opened) => {
+          const reply = await auto.chat(event, gone, opened);
           return reply === null ? {} : { decision: 'continue', ...reply, sig: signContinue(answerKey, nonce, reply.reason) };
         });
         return;
@@ -1048,6 +1059,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     })().catch((error: unknown) => {
       log(`request failed: ${String(error)}`);
       if (!res.headersSent) send(res, 500);
+      // The headers of a held hook are out: without a whole body, the script prints nothing.
+      else if (!res.writableEnded) res.destroy();
     });
   });
 
@@ -1243,7 +1256,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       for (const { finish } of pending.values()) finish(undefined);
       for (const { finish } of [...asks.values()]) finish({ error: 'herd unavailable' });
       // Hooks that still wait get no answer: they print nothing, and the question stays with the owner.
-      for (const res of autoWaits) if (!res.headersSent) send(res, 200, {});
+      for (const res of autoWaits) endHeld(res, {});
       autoWaits.clear();
       for (const ws of clients.keys()) ws.terminate();
       pages.closeAll();

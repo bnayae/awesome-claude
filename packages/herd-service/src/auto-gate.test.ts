@@ -665,4 +665,49 @@ describe('the checks around the agent and the answer', () => {
     await at(30 * S);
     expect(next.ends).toMatchObject([{ end: { kind: 'answer' } }]);
   });
+
+  describe('`stillOpen`, asked when the window ends', () => {
+    let settle: (open: boolean) => void;
+    let fail: (error: Error) => void;
+    let asked: number;
+    /** Opens a gate and runs it to the end of its window, where the last look still runs. */
+    async function toTheEnd(applies = (): boolean => true): Promise<{ readonly end: Promise<GateEnd> }> {
+      asked = 0;
+      const end = gates.open({ ...input, applies, stillOpen: () => new Promise((resolve, reject) => { asked += 1; settle = resolve; fail = reject; }) });
+      await decide(0, answer('half'));
+      await at(30 * S - 1);
+      expect(asked).toBe(0);
+      await at(30 * S);
+      expect(asked).toBe(1);
+      return { end };
+    }
+    const LEFT: GateEnd = { kind: 'owner', question: 'Go on?' };
+
+    test('true: the rule answers', async () => {
+      const { end } = await toTheEnd();
+      settle(true);
+      expect(await end).toMatchObject({ kind: 'answer' });
+    });
+
+    test.each<[string, () => void]>([
+      ['false', () => { settle(false); }],
+      ['an error', () => { fail(new Error('broken')); }],
+      ['the owner acts while it runs', () => { gates.ownerActed('s1'); settle(true); }],
+      ['the service stops while it runs', () => { gates.stop(); settle(true); }],
+      ['the limit is reached while it runs', () => { below = false; settle(true); }],
+      ['automation is paused while it runs', () => { paused = true; settle(true); }],
+    ])('%s: the owner answers', async (_name, act) => {
+      const { end } = await toTheEnd();
+      act();
+      expect(await end).toEqual(LEFT);
+    });
+
+    test('the rule stops to apply while it runs: the owner answers', async () => {
+      let applies = true;
+      const { end } = await toTheEnd(() => applies);
+      applies = false;
+      settle(true);
+      expect(await end).toEqual(LEFT);
+    });
+  });
 });

@@ -6,7 +6,7 @@ import type { Ask } from './ask.js';
 import { isRecord } from './guards.js';
 import { dayKey, type DayStats } from './stats.js';
 import { promptExcerpt, SUMMARY_MAX } from './prompt-excerpt.js';
-import { summarizeTool, type HookEvent, type ToolInput } from './hook-event.js';
+import { isOwnerPrompt, summarizeTool, type HookEvent, type ToolInput } from './hook-event.js';
 import { isUpkeep, toolKind, type ToolKind } from './activity.js';
 import { applyTaskChange, keepPastGroups, markTaskWork, MAX_PAST, taskCounts, type PastGroup, type SessionTask, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 import { addWaiting, markWork, minuteOf } from './timeline.js';
@@ -379,8 +379,9 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
       // Only the user's own prompt sets the task: a subagent's prompt does not, and an empty one keeps the old text.
       const excerpt = event.agentId === undefined && event.prompt !== undefined ? promptExcerpt(event.prompt).text : '';
+      const turn = event.agentId === undefined ? newTurn(agent, now) : agent;
       // The user's own prompt also starts the auto-continue count again.
-      const own = event.agentId === undefined ? withoutAutoCount(newTurn(agent, now)) : agent;
+      const own = isOwnerPrompt(event) ? withoutAutoCount(turn) : turn;
       return put(next, work({ ...settleQuestion(own, now), lastStepAt: now, ...(excerpt === '' ? {} : { task: excerpt }), ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) }, now, undefined, subagentCount(next, event.sessionId)));
     }
     case 'PreToolUse': {

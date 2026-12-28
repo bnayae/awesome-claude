@@ -130,6 +130,14 @@ function dialogQuestion(toolName: string, raw: JsonRecord): string | undefined {
   return questions.length > 1 ? `${text} (+${String(questions.length - 1)} more)` : text;
 }
 
+/** Claude Code sends the end of a background command to Claude as a prompt. No field of the hook tells it apart. */
+const NOTIFICATION = '<task-notification>';
+
+/** True when the owner sent this prompt: not a subagent's, and not a notice that Claude Code wrote. */
+export function isOwnerPrompt(event: HookEvent): boolean {
+  return event.event === 'UserPromptSubmit' && event.agentId === undefined && event.prompt?.trimStart().startsWith(NOTIFICATION) !== true;
+}
+
 /** Parses one hook's stdin JSON. Returns null for anything Herd does not use. */
 export function parseHookEvent(input: unknown): HookEvent | null {
   if (!isRecord(input)) return null;

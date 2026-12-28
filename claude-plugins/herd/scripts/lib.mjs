@@ -45,6 +45,8 @@ export async function post(route, body, timeoutMs, extraHeaders = {}) {
 
 /** How long a question may wait for a rule: the longest wait of a rule (600 s) and some time to spare. The hook's own limit is 630 s. */
 export const RULE_WAIT_MS = 620_000;
+/** How soon the service must send its headers. It sends them at once, also when the answer takes minutes. */
+const HEADERS_WAIT_MS = 5_000;
 /** The longest time a timer takes: a longer one would run at once. */
 const MAX_TIMER_MS = 2_147_483_647;
 
@@ -56,10 +58,11 @@ export function waitFrom(name, defaultMs) {
 
 /**
  * As `post`, for an answer that may take minutes: `fetch` gives up when no headers came for 300 s.
+ * `headersWaitMs`: gives up when no headers came by then. A service that hangs must not hold the session.
  * Resolves with the status and the whole body as text, or null on any failure or timeout.
  * @returns {Promise<{ status: number, text: string } | null>}
  */
-export function postAndWait(route, body, timeoutMs, extraHeaders = {}) {
+export function postAndWait(route, body, timeoutMs, extraHeaders = {}, headersWaitMs = HEADERS_WAIT_MS) {
   const info = readServiceInfo();
   if (info === null) return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -73,6 +76,7 @@ export function postAndWait(route, body, timeoutMs, extraHeaders = {}) {
         signal: AbortSignal.timeout(timeoutMs),
       },
       (res) => {
+        clearTimeout(noHeaders);
         let text = '';
         res.setEncoding('utf8');
         res.on('data', (chunk) => { text += chunk; });
@@ -80,6 +84,7 @@ export function postAndWait(route, body, timeoutMs, extraHeaders = {}) {
         res.on('close', () => { resolve(res.complete ? { status: res.statusCode ?? 0, text } : null); });
       },
     );
+    const noHeaders = setTimeout(() => { req.destroy(new Error('no headers')); }, Math.min(headersWaitMs, timeoutMs));
     req.on('error', () => { resolve(null); });
     req.end(body);
   });

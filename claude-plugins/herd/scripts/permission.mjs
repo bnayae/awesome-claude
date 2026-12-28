@@ -37,8 +37,9 @@ try {
   const isDialog = toolName === 'AskUserQuestion' || toolName === 'ExitPlanMode';
   const waitMs = isDialog ? waitFrom('HERD_AUTO_WAIT_MS', RULE_WAIT_MS) : waitFrom('HERD_PERMISSION_WAIT_MS', 120_000) + 2_000;
   const nonce = newNonce();
+  // Allow and Deny send no headers before the answer, so only a dialog gives up early.
   // Without `x-herd-accepts` the service gives no dialog answer: it would count one that an older script cannot print.
-  const response = await postAndWait('/permission', input, waitMs, { 'x-herd-nonce': nonce, 'x-herd-accepts': 'dialog-answer' });
+  const response = await postAndWait('/permission', input, waitMs, { 'x-herd-nonce': nonce, 'x-herd-accepts': 'dialog-answer' }, isDialog ? undefined : waitMs);
   const reply = response?.status === 200 ? JSON.parse(response.text) : null;
   const decision = isRecord(reply) ? decisionFor(toolName, toolInput, nonce, reply) : null;
   if (decision !== null) await print({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } });

@@ -3836,6 +3836,10 @@ function dialogQuestion(toolName, raw) {
   if (text3 === void 0 || text3 === "") return void 0;
   return questions.length > 1 ? `${text3} (+${String(questions.length - 1)} more)` : text3;
 }
+var NOTIFICATION = "<task-notification>";
+function isOwnerPrompt(event) {
+  return event.event === "UserPromptSubmit" && event.agentId === void 0 && event.prompt?.trimStart().startsWith(NOTIFICATION) !== true;
+}
 function parseHookEvent(input) {
   if (!isRecord(input)) return null;
   const sessionId = str(input, "session_id");
@@ -4580,7 +4584,8 @@ function applyHookEvent(input, event, now, resolve) {
     case "UserPromptSubmit": {
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
       const excerpt = event.agentId === void 0 && event.prompt !== void 0 ? promptExcerpt(event.prompt).text : "";
-      const own = event.agentId === void 0 ? withoutAutoCount(newTurn(agent, now)) : agent;
+      const turn = event.agentId === void 0 ? newTurn(agent, now) : agent;
+      const own = isOwnerPrompt(event) ? withoutAutoCount(turn) : turn;
       return put(next, work({ ...settleQuestion(own, now), lastStepAt: now, ...excerpt === "" ? {} : { task: excerpt }, ...event.sessionTitle === void 0 ? {} : { name: event.sessionTitle } }, now, void 0, subagentCount(next, event.sessionId)));
     }
     case "PreToolUse": {
@@ -6828,7 +6833,11 @@ function createGates({ decide, now, schedule, belowCap, paused, changed }) {
     };
     const gate = { waitId: wait.id, kind, end: end2 };
     const answerNow = (answer) => {
-      end2(mayAnswer2(sessionId, () => input.applies?.(answer.rule) ?? true) ? answer : OWNER);
+      const last = (open2) => {
+        end2(open2 && mayAnswer2(sessionId, () => input.applies?.(answer.rule) ?? true) ? answer : OWNER);
+      };
+      if (input.stillOpen === void 0) last(true);
+      else input.stillOpen().then(last, onGone);
     };
     const answerAtEnd = (answer, windowMs, budget = windowMs + GRACE_MS) => {
       const ms = Math.min(wait.endsAt - now(), windowMs, budget);
@@ -6911,7 +6920,7 @@ var import_promises2 = require("node:fs/promises");
 // src/transcript.ts
 var import_promises = require("node:fs/promises");
 var MAX_READ = 4 * 1024 * 1024;
-var NOTIFICATION = /<task-notification>([\s\S]*?)<\/task-notification>/g;
+var NOTIFICATION2 = /<task-notification>([\s\S]*?)<\/task-notification>/g;
 var EXIT_CODE = /(?:\(|failed with )exit code (-?\d+)/;
 var AGENT_SUMMARY = /^(Background )?agent /i;
 function tag(text3, name) {
@@ -6959,7 +6968,7 @@ function parseTranscriptLine(line) {
   if (type !== "queue-operation" || str(value, "operation") !== "enqueue") return [];
   const content = str(value, "content") ?? "";
   const facts = [];
-  for (const match of content.matchAll(NOTIFICATION)) {
+  for (const match of content.matchAll(NOTIFICATION2)) {
     const fact = endOf(match[1] ?? "");
     if (fact !== void 0) facts.push(fact);
   }
@@ -7024,13 +7033,21 @@ function partsOf(line) {
   return Array.isArray(content) ? content.filter(isRecord) : null;
 }
 var isCall = (part, id) => part["type"] === "tool_use" && part["id"] === id;
-function textBeforeCall(lines, toolUseId, whole) {
-  const at2 = lines.findLastIndex((line) => {
+function callAt(lines, toolUseId) {
+  return lines.findLastIndex((line) => {
     const value = line.includes(toolUseId) ? parse(line) : null;
     return value !== null && value["type"] === "assistant" && (partsOf(value) ?? []).some((part) => isCall(part, toolUseId));
   });
+}
+function replyId({ message }) {
+  return isRecord(message) ? str(message, "id") : void 0;
+}
+function textBeforeCall(lines, toolUseId, whole) {
+  const at2 = callAt(lines, toolUseId);
   if (at2 === -1) return { found: false };
   const texts = [];
+  let reply;
+  let pastResult = false;
   const found = () => ({ found: true, ...texts.length === 0 ? {} : { text: texts.join("\n\n") } });
   for (const line of lines.slice(0, at2 + 1).reverse()) {
     const value = parse(line);
@@ -7041,32 +7058,41 @@ function textBeforeCall(lines, toolUseId, whole) {
     if (parts === null) return new Error(UNCLEAR);
     if (type === "user") {
       if (parts.some((part) => part["type"] !== "tool_result")) return found();
-      if (texts.length > 0) return found();
+      pastResult = true;
       continue;
     }
+    const id = replyId(value);
+    if (pastResult && (id === void 0 || id !== reply)) return found();
     const call = parts.findIndex((part) => isCall(part, toolUseId));
+    if (call !== -1) reply = id;
     for (const part of (call === -1 ? parts : parts.slice(0, call)).toReversed()) {
       const text3 = part["type"] === "text" ? str(part, "text") ?? "" : "";
       if (text3.trim() !== "") texts.unshift(text3);
-      else if (part["type"] === "tool_use" && texts.length > 0) return found();
     }
   }
   return whole ? found() : new Error(UNCLEAR);
 }
-async function look({ path: path12, toolUseId }) {
+async function readTail(path12) {
   try {
     const { size } = await (0, import_promises2.stat)(path12);
     const offset = Math.max(0, size - TAIL_BYTES);
     const read = await readNewLines(path12, { offset, rest: "" }, TAIL_BYTES);
     if (read instanceof Error) return new Error(UNREADABLE);
-    return textBeforeCall(offset === 0 ? read.lines : read.lines.slice(1), toolUseId, offset === 0);
+    return { lines: offset === 0 ? read.lines : read.lines.slice(1), whole: offset === 0 };
   } catch {
     return new Error(UNREADABLE);
   }
 }
+async function isUnanswered({ path: path12, toolUseId }) {
+  const tail = await readTail(path12);
+  if (tail instanceof Error) return false;
+  const at2 = callAt(tail.lines, toolUseId);
+  return at2 !== -1 && !tail.lines.slice(at2 + 1).some((line) => line.includes(toolUseId));
+}
 async function readBeforeCall(call, schedule, signal) {
   for (let looks = 0; ; looks += 1) {
-    const seen = await look(call);
+    const tail = await readTail(call.path);
+    const seen = tail instanceof Error ? tail : textBeforeCall(tail.lines, call.toolUseId, tail.whole);
     if (seen instanceof Error) return seen;
     if (seen.found) return seen.text === void 0 ? {} : { text: seen.text };
     if (looks === LOOKS || signal.aborted) return new Error(NOT_THERE);
@@ -7082,11 +7108,12 @@ async function readBeforeCall(call, schedule, signal) {
 
 // src/auto-answers.ts
 var MOVED_ON = /* @__PURE__ */ new Set(["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied", "Stop", "StopFailure", "SessionEnd"]);
-var PAGE_MOVED_ON = /* @__PURE__ */ new Set(["UserPromptSubmit", "SessionEnd"]);
 function endsGate(kind, event) {
-  return event.agentId === void 0 && (kind === "page" ? PAGE_MOVED_ON : MOVED_ON).has(event.event);
+  if (event.agentId !== void 0) return false;
+  return kind === "page" ? event.event === "SessionEnd" || isOwnerPrompt(event) : MOVED_ON.has(event.event);
 }
 var PLAN_FIELDS = /* @__PURE__ */ new Set(["plan", "planFilePath"]);
+var DIALOG_FIELDS = /* @__PURE__ */ new Set(["questions", "answers", "annotations", "metadata"]);
 function planOf(toolInput2) {
   if (!isRecord(toolInput2)) return null;
   const plan = str(toolInput2, "plan");
@@ -7098,24 +7125,26 @@ function questionOf(toolName, toolInput2) {
     const plan = planOf(toolInput2);
     return plan === null ? null : { kind: "plan", plan };
   }
-  const items = toolName === "AskUserQuestion" ? parseDialogItems(toolInput2) : null;
+  const known = toolName === "AskUserQuestion" && isRecord(toolInput2) && Object.keys(toolInput2).every((key) => DIALOG_FIELDS.has(key));
+  const items = known ? parseDialogItems(toolInput2) : null;
   return items === null ? null : { kind: "dialog", items };
 }
 function isSameRule(a, b) {
   return a.enabled && b.enabled && a.id === b.id && a.scope === b.scope && a.action === b.action && a.when === b.when && a.how === b.how && a.waitSeconds === b.waitSeconds;
 }
-function askedBy(toolName, toolInput2) {
+var ASK_CALL = /\bnode\s+(?:"[^"]*|'[^']*|)\bherd\b[^\s"']*[\\/]scripts[\\/]ask\.mjs["']?\s+["']?([^\s"']+)/;
+function askedBy(sessionId, toolName, { command }) {
   if (toolName === "AskUserQuestion") return "dialog";
   if (toolName === "ExitPlanMode") return "plan";
-  const { command } = toolInput2;
-  return toolName === "Bash" && typeof command === "string" && command.includes("ask.mjs") ? "page" : void 0;
+  return toolName === "Bash" && typeof command === "string" && ASK_CALL.exec(command)?.[1] === sessionId ? "page" : void 0;
 }
 var labelsText = (labels = []) => labels.join(", ");
 function dialogAnswers(items, { answers }) {
   return Object.fromEntries(items.map((item, i) => [item.question, labelsText(answers[i])]));
 }
 function chatReason({ decision, rule }) {
-  return `Answered by the owner's Herd rule "${rule.id}" (${rule.scope}), not typed by the owner: ${decision.text ?? "approved"}. Go on with that one step. The owner can undo this later.`;
+  const said = (decision.text ?? "approved").trimEnd().replace(/\.$/, "");
+  return `Answered by the owner's Herd rule "${rule.id}" (${rule.scope}), not typed by the owner: ${said}. Go on with that one step. The owner can undo this later.`;
 }
 function dialogNote({ id, scope }) {
   return `Answered by the owner's Herd rule "${id}" (${scope}), not typed by the owner.`;
@@ -7191,12 +7220,13 @@ function createAutoAnswers(deps) {
     answer,
     why: decision.why
   });
-  const answerChat = async (event, message, rules, at2, gone) => {
+  const answerChat = async (event, message, rules, at2, gone, opened) => {
     const { sessionId } = event;
     if (!deps.applyStop(event, at2)) return null;
     const show = (question) => {
       update(applyTurnQuestion(state(), sessionId, question, at2));
     };
+    opened();
     const end2 = await gates.open({ sessionId, kind: "chat", question: { kind: "chat", lastMessage: message }, rules, openedAt: at2, gone, asked: show, applies: stillApplies(event.cwd) });
     if (stopped || !deps.stillStopped(sessionId, at2)) return null;
     if (end2.kind === "answer") {
@@ -7213,13 +7243,15 @@ function createAutoAnswers(deps) {
     return null;
   };
   return {
-    dialog: async (event, toolInput2, gone) => {
+    dialog: async (event, toolInput2, gone, opened) => {
       const { sessionId, cwd } = event;
       const question = event.agentId === void 0 ? questionOf(event.toolName, toolInput2) : null;
       const call = question === null ? void 0 : takeCall(sessionId, question.kind);
       const rules = question === null ? [] : rulesIn(sessionId, cwd);
       if (question === null || rules.length === 0) return null;
-      const end2 = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, call), applies: stillApplies(cwd) });
+      opened();
+      const stillOpen = () => call === void 0 ? Promise.resolve(false) : isUnanswered(call);
+      const end2 = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, call), stillOpen, applies: stillApplies(cwd) });
       if (end2.kind !== "answer") return null;
       const reply = question.kind === "plan" ? { decision: "approve-plan" } : { decision: "answer", answers: dialogAnswers(question.items, end2.decision) };
       const shown = question.kind === "plan" ? "Approved" : end2.decision.answers.map(labelsText).join("; ");
@@ -7228,7 +7260,7 @@ function createAutoAnswers(deps) {
       notes.set(sessionId, dialogNote(end2.rule));
       return reply;
     },
-    chat: async (event, gone) => {
+    chat: async (event, gone, opened) => {
       const { sessionId } = event;
       const message = event.lastAssistantMessage ?? "";
       const rules = event.agentId === void 0 && message.trim() !== "" ? rulesIn(sessionId, event.cwd) : [];
@@ -7239,7 +7271,7 @@ function createAutoAnswers(deps) {
       const at2 = now();
       claimed.set(sessionId, at2);
       try {
-        return await answerChat(event, message, rules, at2, gone);
+        return await answerChat(event, message, rules, at2, gone, opened);
       } finally {
         release(sessionId, at2);
       }
@@ -7264,13 +7296,13 @@ function createAutoAnswers(deps) {
       const kind = gates.openKind(sessionId);
       if (kind !== void 0 && endsGate(kind, event)) gates.ownerActed(sessionId);
       if (event.event === "PreToolUse" && event.agentId === void 0) {
-        const opens = askedBy(event.toolName, event.toolInput);
+        const opens = askedBy(sessionId, event.toolName, event.toolInput);
         const { transcriptPath: path12, toolUseId } = event;
         if (opens !== void 0 && path12 !== void 0 && toolUseId !== void 0) toolCalls.set(callKey(sessionId, opens), { path: path12, toolUseId });
         else if (opens !== void 0) toolCalls.delete(callKey(sessionId, opens));
       }
-      if (event.event === "SessionEnd") for (const kind2 of ["dialog", "plan", "page"]) toolCalls.delete(callKey(sessionId, kind2));
-      if (event.agentId === void 0 && (event.event === "UserPromptSubmit" || event.event === "SessionEnd")) notes.delete(sessionId);
+      if (event.agentId === void 0 && (event.event === "UserPromptSubmit" || event.event === "SessionEnd")) for (const kind2 of ["dialog", "plan", "page"]) toolCalls.delete(callKey(sessionId, kind2));
+      if (isOwnerPrompt(event) || event.agentId === void 0 && event.event === "SessionEnd") notes.delete(sessionId);
     },
     rulesChanged: () => {
       gates.endAll();
@@ -8516,7 +8548,7 @@ async function startServer(options) {
     }
     if (event.agentId === void 0 && event.transcriptPath !== void 0) watchTranscript(event.sessionId, event.transcriptPath);
     refreshCommits(event.sessionId, stepBefore);
-    if (event.event === "UserPromptSubmit" && event.agentId === void 0 && isKnown(event.sessionId)) promptSeen.add(event.sessionId);
+    if (isOwnerPrompt(event) && isKnown(event.sessionId)) promptSeen.add(event.sessionId);
     if (event.event === "UserPromptSubmit" && event.agentId === void 0 && event.prompt !== void 0 && isKnown(event.sessionId)) {
       promptCount += 1;
       newestPrompt.set(event.sessionId, promptCount);
@@ -8634,11 +8666,18 @@ async function startServer(options) {
       broadcast({ type: "permission", requestId, sessionId: event.sessionId, question, detail });
     });
   };
+  const endHeld = (res, body) => {
+    if (res.writableEnded) return;
+    if (res.headersSent) res.end(JSON.stringify(body));
+    else send(res, 200, body);
+  };
   const holdForRule = async (res, reply) => {
     autoWaits.add(res);
     try {
-      const body = await reply(goneSignal(res));
-      if (!res.headersSent) send(res, 200, body);
+      const opened = () => {
+        res.writeHead(200, { "content-type": "application/json" }).flushHeaders();
+      };
+      endHeld(res, await reply(goneSignal(res), opened));
     } finally {
       autoWaits.delete(res);
     }
@@ -8784,8 +8823,8 @@ async function startServer(options) {
             send(res, 200, {});
             return;
           }
-          await holdForRule(res, async (gone2) => {
-            const reply = await auto.dialog(event, toolInput2, gone2);
+          await holdForRule(res, async (gone2, opened) => {
+            const reply = await auto.dialog(event, toolInput2, gone2, opened);
             if (reply === null) return {};
             return { ...reply, sig: reply.decision === "answer" ? signDialogAnswer(answerKey, nonce, reply.answers) : signPlanApproval(answerKey, nonce) };
           });
@@ -8813,8 +8852,8 @@ async function startServer(options) {
           send(res, 200, {});
           return;
         }
-        await holdForRule(res, async (gone) => {
-          const reply = await auto.chat(event, gone);
+        await holdForRule(res, async (gone, opened) => {
+          const reply = await auto.chat(event, gone, opened);
           return reply === null ? {} : { decision: "continue", ...reply, sig: signContinue(answerKey, nonce, reply.reason) };
         });
         return;
@@ -8871,6 +8910,7 @@ async function startServer(options) {
     })().catch((error) => {
       log(`request failed: ${String(error)}`);
       if (!res.headersSent) send(res, 500);
+      else if (!res.writableEnded) res.destroy();
     });
   });
   const wss = new import_websocket_server.default({ noServer: true, maxPayload: MAX_CLIENT_MESSAGE });
@@ -9052,7 +9092,7 @@ async function startServer(options) {
       summaries.abort();
       for (const { finish } of pending.values()) finish(void 0);
       for (const { finish } of [...asks.values()]) finish({ error: "herd unavailable" });
-      for (const res of autoWaits) if (!res.headersSent) send(res, 200, {});
+      for (const res of autoWaits) endHeld(res, {});
       autoWaits.clear();
       for (const ws of clients.keys()) ws.terminate();
       pages.closeAll();
