@@ -1064,6 +1064,16 @@ describe('the text of the turn', () => {
     expect(`${seen()}${logs.join()}`).not.toContain('QUAGGA');
   });
 
+  test.each(KINDS)('%s: a long turn: the agent hears that older text was left out, and the rule may still answer', async (kind) => {
+    await start();
+    wrote('Next I look at the walls.', 'x'.repeat(4_000), 'I have two brushes.');
+    const held = asks(kind);
+    await opened();
+    expect(calls[0]?.question).toMatchObject({ kind, earlier: ['x'.repeat(4_000), 'I have two brushes.'], earlierCut: true });
+    await advance(30 * S + (kind === 'dialog' || kind === 'plan' ? LAST_LOOK : 0));
+    expect(await held.done).toEqual(replyOf(kind));
+  });
+
   test('chat: the last text comes into the transcript late', async () => {
     await start();
     writesText = false;

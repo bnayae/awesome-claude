@@ -20,6 +20,8 @@ export interface AutoItem {
 /** What Claude wrote in the same turn before `lastMessage`: blocks of text, oldest first. */
 interface EarlierText {
   readonly earlier?: readonly string[];
+  /** Text before `earlier` was left out. */
+  readonly earlierCut?: true;
 }
 
 /** A question that Claude asks the owner. `lastMessage` of the other kinds: what Claude wrote before it. */

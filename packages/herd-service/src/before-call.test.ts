@@ -53,7 +53,7 @@ describe('textBeforeCall', () => {
     const reply = (id: string, value: string): string => JSON.stringify({ type: 'assistant', message: { id, content: [text(value)] } });
     const long = 'x'.repeat(EARLIER_TEXT_MAX);
     const end = [result, said(text('Shall I go on?')), said(call())];
-    expect(textBeforeCall([reply('m1', 'cut'), result, reply('m2', long), ...end], ID, false)).toEqual({ found: true, text: 'Shall I go on?', earlier: [long] });
+    expect(textBeforeCall([reply('m1', 'cut'), result, reply('m2', long), ...end], ID, false)).toEqual({ found: true, text: 'Shall I go on?', earlier: [long], earlierCut: true });
     expect(textBeforeCall([reply('m1', 'cut'), result, reply('m2', long.slice(1)), ...end], ID, false)).toBeInstanceOf(Error);
     // The start of the block may be cut.
     expect(textBeforeCall([reply('m2', long), ...end], ID, false)).toBeInstanceOf(Error);
@@ -71,6 +71,50 @@ describe('textBeforeCall', () => {
     ['a part of the file that may have cut the text', [said(text('end of it.')), said(call())], false],
   ])('%s: an Error without its text', (_name, lines, whole) => {
     expect(textBeforeCall(lines, ID, whole)).toEqual(new Error('the transcript is not clear before the question'));
+  });
+});
+
+describe('earlier text that is left out', () => {
+  const reply = (id: string, ...content: object[]): string => JSON.stringify({ type: 'assistant', message: { id, content } });
+  const long = 'x'.repeat(EARLIER_TEXT_MAX);
+  /** A turn whose text before the last block has the length of the limit. */
+  const turn = (first: readonly string[], ...last: object[]): string[] => [prompt('go'), ...first, reply('m2', text(long)), reply('m2', call('toolu_b', 'Read')), result, reply('m3', text('Shall I go on?')), ...last.map((part) => reply('m3', part))];
+  const older = [reply('m1', text('Next I drop the old table.')), reply('m1', call('toolu_a', 'Read')), result];
+  const silent = [reply('m1', call('toolu_a', 'Read')), result];
+  const readers: [string, (first: readonly string[], whole?: boolean) => unknown][] = [
+    ['a call', (first, whole = true) => textBeforeCall(turn(first, call()), ID, whole)],
+    ['a Stop', (first, whole = true) => textBeforeStop(turn(first), 'Shall I go on?', whole)],
+  ];
+
+  test.each(readers)('%s: older text over the limit sets the flag', (_name, read) => {
+    expect(read(older)).toEqual({ found: true, text: 'Shall I go on?', earlier: [long], earlierCut: true });
+  });
+
+  test.each(readers)('%s: at the limit there is no flag, also with an older tool call that has no text', (_name, read) => {
+    expect(read([])).toEqual({ found: true, text: 'Shall I go on?', earlier: [long] });
+    expect(read(silent)).toEqual({ found: true, text: 'Shall I go on?', earlier: [long] });
+  });
+
+  test.each(readers)('%s: when the older part cannot be read, text may be left out', (_name, read) => {
+    expect(read(['not json', ...silent])).toMatchObject({ found: true, earlier: [long], earlierCut: true });
+    expect(read([prompt('summary', { isCompactSummary: true }), ...silent])).toMatchObject({ found: true, earlierCut: true });
+  });
+
+  test('a part of the file that starts after the start of the turn', () => {
+    const lines = turn(silent).slice(1);
+    expect(textBeforeStop(lines, 'Shall I go on?', false)).toMatchObject({ found: true, earlier: [long], earlierCut: true });
+  });
+
+  test('the file reader passes the flag on', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'herd-before-'));
+    const file = path.join(dir, 's1.jsonl');
+    const never = new AbortController().signal;
+    const schedule = (): (() => void) => () => undefined;
+    writeFileSync(file, `${turn(older, call()).join('\n')}\n`);
+    expect(await readBeforeCall({ path: file, toolUseId: ID }, schedule, never)).toMatchObject({ earlierCut: true });
+    writeFileSync(file, `${turn(older).join('\n')}\n`);
+    expect(await readBeforeStop(file, 'Shall I go on?', schedule, never)).toMatchObject({ earlierCut: true });
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 

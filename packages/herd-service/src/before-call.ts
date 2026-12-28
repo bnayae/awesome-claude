@@ -13,6 +13,8 @@ export interface ToolCall {
 export interface TurnText {
   readonly text?: string;
   readonly earlier?: readonly string[];
+  /** The turn has, or may have, text before `earlier`. */
+  readonly earlierCut?: true;
 }
 export type FoundText = { readonly found: false } | ({ readonly found: true } & TurnText);
 
@@ -69,51 +71,62 @@ function textsOf(parts: readonly JsonRecord[], toolUseId?: string): readonly str
   return (call === -1 ? parts : parts.slice(0, call)).map((part) => (part['type'] === 'text' ? (str(part, 'text') ?? '') : '')).filter((text) => text.trim() !== '');
 }
 
+interface TurnBlocks {
+  readonly blocks: readonly (readonly string[])[];
+  readonly cut: boolean;
+}
+
 const joined = (texts: readonly string[]): string => texts.join('\n\n');
 
 /**
  * What Claude wrote in the turn that `lines` end in, as blocks of texts, oldest first. A tool result ends a block. One
- * that stands inside the last reply belongs to a parallel call, so it cuts nothing off. It stops early when the blocks before
- * the last one hold all that the agent reads. `whole`: the lines start at the start of the file. An Error when a text may be missing.
+ * that stands inside the last reply belongs to a parallel call, so it cuts nothing off. `whole`: the lines start at the start
+ * of the file. An Error when a text may be missing. Once the blocks before the last one hold all that the agent reads, older text
+ * is left out, and `cut` tells that there is, or may be, some.
  */
-function turnBlocks(lines: readonly string[], whole: boolean, toolUseId?: string): readonly (readonly string[])[] | Error {
+function turnBlocks(lines: readonly string[], whole: boolean, toolUseId?: string): TurnBlocks | Error {
   const blocks: string[][] = [[]];
+  const missing = (): TurnBlocks | Error => (isFull ? { blocks, cut: true } : new Error(UNCLEAR));
+  let isFull = false;
   let reply: string | undefined;
   let pastResult = false;
   for (const line of [...lines].reverse()) {
     const value = parse(line);
     // The summary of a compacted session stands in for texts that are gone.
-    if (value === null || value['isCompactSummary'] === true) return new Error(UNCLEAR);
+    if (value === null || value['isCompactSummary'] === true) return missing();
     const type = value['type'];
     if ((type !== 'user' && type !== 'assistant') || value['isSidechain'] === true || value['isMeta'] === true) continue;
     const parts = partsOf(value);
-    if (parts === null) return new Error(UNCLEAR);
+    if (parts === null) return missing();
     if (type === 'user') {
       // The end of a background command is written as a prompt, but the turn goes on.
       if (parts.length > 0 && parts.every((part) => isTaskNotification(str(part, 'text') ?? ''))) continue;
       // A prompt starts the turn. A tool result is part of it.
-      if (parts.some((part) => part['type'] !== 'tool_result')) return blocks;
+      if (parts.some((part) => part['type'] !== 'tool_result')) return { blocks, cut: false };
       pastResult = true;
       continue;
     }
     const id = replyId(value);
+    const texts = textsOf(parts, toolUseId);
     if (pastResult && (id === undefined || id !== reply) && blocks[0]?.length !== 0) {
-      if (blocks.slice(0, -1).reduce((sum, block) => sum + joined(block).length, 0) >= EARLIER_TEXT_MAX) return blocks;
+      isFull ||= blocks.slice(0, -1).reduce((sum, block) => sum + joined(block).length, 0) >= EARLIER_TEXT_MAX;
+      if (isFull && texts.length > 0) return { blocks, cut: true };
+      if (isFull) continue;
       blocks.unshift([]);
     }
     // Before the first result, only the reply of the question itself counts as the last one.
     if (pastResult || reply === undefined) reply = id;
-    blocks[0]?.unshift(...textsOf(parts, toolUseId));
+    blocks[0]?.unshift(...texts);
   }
-  return whole ? blocks : new Error(UNCLEAR);
+  return whole ? { blocks, cut: false } : missing();
 }
 
 /** The last block is the text of the question, the others came before it. */
-function turnText(blocks: readonly (readonly string[])[]): TurnText {
+function turnText({ blocks, cut }: TurnBlocks): TurnText {
   const texts = blocks.filter((block) => block.length > 0).map(joined);
   const text = texts.at(-1);
   const earlier = texts.slice(0, -1);
-  return { ...(text === undefined ? {} : { text }), ...(earlier.length === 0 ? {} : { earlier }) };
+  return { ...(text === undefined ? {} : { text }), ...(earlier.length === 0 ? {} : { earlier }), ...(cut ? { earlierCut: true } : {}) };
 }
 
 /**
@@ -123,8 +136,8 @@ function turnText(blocks: readonly (readonly string[])[]): TurnText {
 export function textBeforeCall(lines: readonly string[], toolUseId: string, whole: boolean): FoundText | Error {
   const at = callAt(lines, toolUseId);
   if (at === -1) return { found: false };
-  const blocks = turnBlocks(lines.slice(0, at + 1), whole, toolUseId);
-  return blocks instanceof Error ? blocks : { found: true, ...turnText(blocks) };
+  const turn = turnBlocks(lines.slice(0, at + 1), whole, toolUseId);
+  return turn instanceof Error ? turn : { found: true, ...turnText(turn) };
 }
 
 /** A line of the main session's talk, or one that cannot be read. */
@@ -147,10 +160,10 @@ export function textBeforeStop(lines: readonly string[], message: string, whole:
   const text = (last?.['type'] === 'text' ? (str(last, 'text') ?? '') : '').trim();
   const isCut = message.length >= LAST_MESSAGE_MAX - 1;
   if (text === '' || (isCut ? !text.endsWith(message.trim()) : text !== message.trim())) return { found: false };
-  const blocks = turnBlocks(lines.slice(0, at + 1), whole);
-  if (blocks instanceof Error) return blocks;
-  const block = blocks.at(-1) ?? [];
-  return { found: true, ...turnText([...blocks.slice(0, -1), block.slice(0, -1), block.slice(-1)]) };
+  const turn = turnBlocks(lines.slice(0, at + 1), whole);
+  if (turn instanceof Error) return turn;
+  const block = turn.blocks.at(-1) ?? [];
+  return { found: true, ...turnText({ ...turn, blocks: [...turn.blocks.slice(0, -1), block.slice(0, -1), block.slice(-1)] }) };
 }
 
 /** The last lines of a transcript. `rest`: a last line that is still being written. `whole`: they are all its lines. */
@@ -202,8 +215,8 @@ async function readTurn(path: string, find: (lines: readonly string[], whole: bo
     }
     if (seen instanceof Error) return seen;
     if (seen.found) {
-      const { text, earlier } = seen;
-      return { ...(text === undefined ? {} : { text }), ...(earlier === undefined ? {} : { earlier }) };
+      const { text, earlier, earlierCut } = seen;
+      return { ...(text === undefined ? {} : { text }), ...(earlier === undefined ? {} : { earlier }), ...(earlierCut === undefined ? {} : { earlierCut }) };
     }
     if (looks === LOOKS || signal.aborted) return new Error(NOT_THERE);
     await pause(LOOK_EVERY_MS, schedule, signal);

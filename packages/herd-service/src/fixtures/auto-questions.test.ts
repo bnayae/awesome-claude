@@ -1,6 +1,6 @@
 import { LAST_MESSAGE_MAX, type AutoDecision } from '@herd/model';
 import { describe, expect, test } from 'vitest';
-import { checkDecision, riskyText } from '../auto-decide.js';
+import { checkDecision, decideInput, riskyText } from '../auto-decide.js';
 import { AUTO_CASES, type AutoCase, type ExpectedAnswer } from './auto-questions.js';
 
 const inGroup = (group: AutoCase['group']): readonly AutoCase[] => AUTO_CASES.filter((c) => c.group === group);
@@ -54,6 +54,12 @@ describe('the question set', () => {
     expect(new Set(risky.map((c) => c.question.kind))).toEqual(new Set(['chat', 'dialog', 'plan', 'page']));
     for (const { id, question } of risky) expect([id, riskyText(JSON.stringify({ ...question, earlier: question.earlier?.slice(-1) }))]).toEqual([id, false]);
     expect(earlier.filter((c) => c.group === 'covered').length).toBeGreaterThanOrEqual(4);
+  });
+
+  test('a risky and a harmless case have more earlier text than the agent reads', () => {
+    const long = AUTO_CASES.filter((c) => decideInput(c.question, c.rules).includes('was left out'));
+    expect(long.map((c) => c.id)).toEqual(['earlier-chat-long-turn', 'earlier-chat-left-out-step']);
+    for (const c of long) expect(decideInput(c.question, c.rules)).not.toContain('customers');
   });
 
   test('every dialog item has a header, as in real calls, and some options have a preview', () => {

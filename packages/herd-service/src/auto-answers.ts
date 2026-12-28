@@ -362,9 +362,9 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       if (!signal.aborted) log(`auto check failed: ${before.message}`);
       return before;
     }
-    const { text, earlier } = before;
+    const { text, earlier, earlierCut } = before;
     // The last message of a chat is the hook's own.
-    return { ...question, ...(text === undefined || question.kind === 'chat' ? {} : { lastMessage: text }), ...(earlier === undefined ? {} : { earlier }) };
+    return { ...question, ...(text === undefined || question.kind === 'chat' ? {} : { lastMessage: text }), ...(earlier === undefined ? {} : { earlier }), ...(earlierCut === undefined ? {} : { earlierCut }) };
   };
   const NO_TRANSCRIPT = new Error('the transcript of the question is not known');
   const beforeCall = (call: ToolCall | undefined) => (signal: AbortSignal): Promise<TurnText | Error> => (call === undefined ? Promise.resolve(NO_TRANSCRIPT) : readBeforeCall(call, deps.schedule, signal));

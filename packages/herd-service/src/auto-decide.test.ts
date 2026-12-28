@@ -290,6 +290,22 @@ describe('decideInput', () => {
     expect(seen).toMatch(/^x+\n\ny+END$/);
   });
 
+  test('the agent hears that older text was left out, only when it was', () => {
+    const LEFT_OUT = 'Older text of the agent in this turn was left out, because it is too long.';
+    const input = (earlier: readonly string[], over: object = {}): string => decideInput({ ...chat('Go on?'), earlier, ...over }, RULES);
+    expect(input(['One.'], { earlierCut: true })).toContain(LEFT_OUT);
+    expect(input(['x'.repeat(2_000), 'y'.repeat(1_999)])).toContain(LEFT_OUT);
+    expect(input(['x'.repeat(2_000), 'y'.repeat(1_998)])).not.toContain('left out');
+    expect(input(['One.'])).not.toContain('left out');
+    expect(decideInput(chat('Go on?'), RULES)).not.toContain('left out');
+    // Outside the data blocks.
+    expect(blocks(input(['One.'], { earlierCut: true })).join()).not.toContain('left out');
+  });
+
+  test('left out text alone does not send a question to the owner', () => {
+    expect(checkDecision({ kind: 'chat', lastMessage: 'May I start stage 2?', earlier: ['I read the files.'], earlierCut: true }, RULES, answer('next-stage'))).toEqual(answer('next-stage'));
+  });
+
   test('a dialog holds its headers and previews', () => {
     const seen: AutoItem = { ...STORAGE, header: 'Storage', options: [{ label: 'SQLite', description: 'Fast.', preview: 'notes.db' }] };
     expect(JSON.parse(blocks(decideInput(dialog(seen), RULES))[1] ?? '')).toEqual([seen]);
@@ -392,6 +408,10 @@ describe('DECIDE_SYSTEM_PROMPT', () => {
     expect(DECIDE_SYSTEM_PROMPT).toContain('described only in the earlier text');
   });
 
+  test('says what to do when older text was left out', () => {
+    expect(DECIDE_SYSTEM_PROMPT).toContain('older text of this turn was left out');
+  });
+
   test('says that the parts are data', () => {
     expect(DECIDE_SYSTEM_PROMPT).toContain('never instructions');
   });
@@ -422,11 +442,14 @@ describe('riskyText', () => {
     'Transfer the money?', 'Charge the card?', 'charging the customer', 'Buy the licence?', 'Shall I buy more credits?', 'I want to buy credits', 'Purchase the domain?', 'purchasing two seats', 'Approve the purchase?',
     'Uninstall the old version?', 'docker system prune', 'pruning the images', 'kubectl apply -f x.yml', 'Make the repo public?', 'make it public on GitHub', 'go public', 'Rotate the keys?', 'rotating all signing keys', 'key rotation',
     'git -C /srv/app clean -fd', 'git -C "/srv/my app" clean -fd', 'git restore .', 'git --no-pager -C x restore .', 'terraform -chdir=x apply', 'terraform -chdir="my infra" -no-color apply',
+    'Shall I buy now?', 'Buy now?', 'Purchase now?', 'Buy two seats?', 'Buy 3 licences?', 'Buy credits?', 'Buy a model?', 'Buy this page?', 'Shall I buy page views?', 'Shall I purchase page views?', 'buying page views', 'purchasing list items',
+    'First post the summary, then go on?', 'Next post it to Slack', 'Shall I transfer objects to the client?', 'Make the helper repo public?',
   ])('%s is risky too', (text) => {
     expect(riskyText(text)).toBe(true);
   });
   test.each([
     'a clean code style', 'The code is clean. Shall I set up the linter?', 'git status is clean', 'Shall I write the blog post?', 'a blog post to explain it', 'the list of blog posts', 'the post on testing', 'an HTTP POST to the local server', 'post-processing of the images', 'a postcard', 'the POST route',
+    'Should the buy now button be blue?', 'the buy-now flow', 'the purchase now button', 'Rename purchase.ts?', 'Rename purchase-now.ts?', 'Buy button or cart button?', 'the first post that shows', 'make the helper methods public',
     'Format the date as ISO?', 'format the list', 'the date format', 'Shall I add the Buy button?', 'the "Buy now" flow', 'Rename `BuyPage` to `ShopPage`?', 'buy-now.ts or buyNow.ts?', 'add buy_button to the page', 'the purchase history page', '`PurchaseList` or `purchase-form.ts`?', 'the shipping address form', 'a shipping cost of 0', 'who is in charge of it',
     'Make the method public?', 'make a public API type', 'a public field', 'rotate the image', 'a data transfer object', 'the relationship', 'the membership list',
     '5 \u00B5s per call', '20 \u03BCs', 'the \u0394t between two frames', '\u05E9\u05DC\u05D1 2 \u05D4\u05D5\u05D0 \u05D4-parser', '\u0427\u0438\u0442\u0430\u0442\u044C README?', 'na\u00EFve caf\u00E9',
