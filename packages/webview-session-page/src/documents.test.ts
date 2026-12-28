@@ -245,19 +245,29 @@ describe('askDoc', () => {
 const MAIN_ROW = { state: 'running', startedAt: new Date(NOW - 60_000).toISOString() };
 
 describe('metaDoc', () => {
-  test('title is the session name; subtitle is repo, place and state', () => {
-    expect(metaDoc(page({ session: agent({ taskGuide: true }) }))).toEqual({ title: 'Fix login', subtitle: 'api · main · Running', session: MAIN_ROW });
+  test('title is the session name; project is repo and place; subtitle is the state', () => {
+    expect(metaDoc(page({ session: agent({ taskGuide: true }) }))).toEqual({ title: 'Fix login', project: 'api · main', subtitle: 'Running', session: MAIN_ROW });
   });
 
   test('the state label follows deriveState', () => {
-    expect(metaDoc(page({ session: agent({ question: 'Allow?' }) })).subtitle).toBe('api · main · Needs you');
-    expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: true })).subtitle).toBe('api · main · Idle · waiting for your prompt');
-    expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: false })).subtitle).toBe('api · main · Shipped');
+    expect(metaDoc(page({ session: agent({ question: 'Allow?' }) })).subtitle).toBe('Needs you');
+    expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: true })).subtitle).toBe('Idle · waiting for your prompt');
+    expect(metaDoc(page({ session: agent({ endedAt: NOW }), live: false })).subtitle).toBe('Shipped');
   });
 
   test('summary is the session task; none when empty', () => {
-    expect(metaDoc(page({ session: agent({ task: 'Fix the login flow.', taskGuide: true }) }))).toEqual({ title: 'Fix login', subtitle: 'api · main · Running', summary: 'Fix the login flow.', session: MAIN_ROW });
+    expect(metaDoc(page({ session: agent({ task: 'Fix the login flow.', taskGuide: true }) }))).toEqual({ title: 'Fix login', project: 'api · main', subtitle: 'Running', summary: 'Fix the login flow.', session: MAIN_ROW });
     expect(metaDoc(page({ session: agent({ task: '' }) }))).not.toHaveProperty('summary');
+  });
+
+  test('a folder outside git: the project is the folder name alone', () => {
+    const outside = agent({ repo: { name: 'notes', root: '/d/notes' }, place: { kind: 'branch', name: '', path: '/d/notes' } });
+    expect(metaDoc(page({ session: outside }))).toMatchObject({ project: 'notes', subtitle: 'Running' });
+  });
+
+  test('a folder with no name: no project', () => {
+    const root = agent({ repo: { name: '', root: '/' }, place: { kind: 'branch', name: '', path: '/' } });
+    expect(metaDoc(page({ session: root }))).not.toHaveProperty('project');
   });
 
   test('no session: no title, a subtitle that says so', () => {

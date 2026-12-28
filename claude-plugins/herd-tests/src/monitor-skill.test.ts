@@ -35,6 +35,17 @@ test('keeps the claude.ai setup under its heading', () => {
   }
 });
 
+test('the claude.ai setup fills every template placeholder, the project included', () => {
+  const template = readFileSync(new URL('../../herd/skills/monitor/assets/monitor.html', import.meta.url), 'utf8');
+  const placeholders = new Set(template.match(/__[A-Z]+__/g));
+  expect([...placeholders].sort()).toEqual(['__PROJECT__', '__SUBTITLE__', '__TITLE__']);
+  for (const placeholder of placeholders) expect(skill).toContain(`s/${placeholder}/`);
+});
+
+test('a branch name is cleaned before it goes into the shell command', () => {
+  expect(skill).toContain('replace every character in it except letters, digits, `.`, `_`, `/` and `-` with `-`');
+});
+
 test('never carries a Herd page URL', () => {
   expect(skill).not.toContain('/m/');
 });

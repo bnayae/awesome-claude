@@ -22,6 +22,7 @@ import {
   GLYPH,
   INK,
   needsYouLine,
+  projectLine,
   NOTE_MARK,
   ON_TONE,
   PAGE_TOKEN_MARKERS,
@@ -159,6 +160,17 @@ test('the words of a row', () => {
   expect(CHIP_GLYPH).toEqual({ worktree: '⎇', branch: '⑂', errors: '⚠', tokens: '◔' });
   expect(pctDoneText(40)).toBe(`40% ${DONE_WORD}`);
 });
+test('projectLine: repo and branch; a worktree says so; empty parts leave no separator', () => {
+  const line = (repo: string, kind: 'branch' | 'worktree', name: string): string => projectLine({ repo: { name: repo }, place: { kind, name } });
+  expect(line('api', 'branch', 'main')).toBe('api · main');
+  expect(line('api', 'worktree', 'feat/login')).toBe('api · feat/login (worktree)');
+  // A worktree on a detached HEAD has no branch name.
+  expect(line('api', 'worktree', '')).toBe('api · worktree');
+  // A folder outside git, as many Claude Desktop sessions have.
+  expect(line('notes', 'branch', '')).toBe('notes');
+  expect(line('', 'branch', '')).toBe('');
+});
+
 test('needsYouLine: name, repo and the question; the waiting words without one', () => {
   expect(needsYouLine({ name: 'fix', repo: { name: 'api' }, question: 'Which scope?' })).toBe('fix · api: Which scope?');
   expect(needsYouLine({ name: 'fix', repo: { name: 'api' } })).toBe(`fix · api: ${ROW_WORDS.waiting}`);
