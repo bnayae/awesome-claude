@@ -138,3 +138,12 @@ describe('untrusted rule files', () => {
     expect(parsePageServerMessage({ ...page, untrusted: 'x' })?.untrusted).toEqual([]);
   });
 });
+
+describe('auto-hold page message', () => {
+  test('takes only the wait: a session id from the page is dropped', () => {
+    expect(parsePageClientMessage({ type: 'auto-hold', waitId: 'w1', sessionId: 's2' })).toEqual({ type: 'auto-hold', waitId: 'w1' });
+  });
+  test.each([[{}], [{ waitId: '' }], [{ waitId: 7 }]])('%j is refused', (body) => {
+    expect(parsePageClientMessage({ type: 'auto-hold', ...body })).toBeNull();
+  });
+});

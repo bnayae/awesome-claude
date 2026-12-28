@@ -1,6 +1,6 @@
 import { ANSWER_MAX, CHART, type Agent, type AskSpec, type MinuteDetail, type SessionTask, type ShellJob, type TaskLink, type UntrustedRuleFile } from '@herd/model';
 import { describe, expect, test } from 'vitest';
-import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, metaDoc, taskDocs } from './documents.js';
+import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, metaDoc, taskDocs, autoWaitDoc } from './documents.js';
 import { agent, NOW, page } from './fixtures.js';
 
 const SINCE = Date.UTC(2026, 11, 16, 9, 30);
@@ -427,5 +427,18 @@ describe('automation docs', () => {
   test('auto/untrusted holds the message\'s files as sent; none (older service) is no files', () => {
     expect(autoUntrustedDoc(page({ untrusted: [file] }))).toEqual({ files: [file] });
     expect(autoUntrustedDoc(page())).toEqual({ files: [] });
+  });
+});
+
+describe('autoWaitDoc', () => {
+  const autoWait = { id: 'w1', openedAt: NOW, endsAt: NOW + 90_000 };
+  test('the wait of the shown question, with the service clock', () => {
+    const session = agent({ question: 'Which color?', dialogQuestion: true, autoWait });
+    expect(autoWaitDoc(page({ session, nowMs: NOW + 5 }))).toEqual({ ...autoWait, nowMs: NOW + 5 });
+  });
+  test('null without a wait, without a session, and before the agent has read a chat question', () => {
+    expect(autoWaitDoc(page({ session: agent({ question: 'Which color?', dialogQuestion: true }) }))).toBeNull();
+    expect(autoWaitDoc(page({ session: null }))).toBeNull();
+    expect(autoWaitDoc(page({ session: agent({ stoppedAt: NOW, autoWait }) }))).toBeNull();
   });
 });

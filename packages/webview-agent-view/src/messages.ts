@@ -95,6 +95,8 @@ export type ViewMessage =
   | { readonly type: 'open-page'; readonly agentId: string; readonly profile?: string; readonly remember?: boolean }
   /** `null` clears the default Chrome profile. */
   | { readonly type: 'set-chrome-profile'; readonly profile: string | null }
+  /** `I'll answer`: this one wait ends and the user answers. */
+  | { readonly type: 'auto-hold'; readonly sessionId: string; readonly waitId: string }
   | { readonly type: 'archive'; readonly sessionId: string }
   | { readonly type: 'restore'; readonly sessionId: string };
 
@@ -314,6 +316,11 @@ export function parseViewMessage(json: unknown): ViewMessage | null {
     case 'copy': {
       const text = str(json, 'text');
       return text === undefined ? null : { type: 'copy', text };
+    }
+    case 'auto-hold': {
+      const sessionId = str(json, 'sessionId');
+      const waitId = str(json, 'waitId');
+      return sessionId === undefined || waitId === undefined ? null : { type: 'auto-hold', sessionId, waitId };
     }
     case 'archive':
     case 'restore': {

@@ -81,6 +81,8 @@ export interface AutoAnswers {
   onEvent(event: HookEvent): void;
   /** A rule or its trust changed: leaves every open question to the owner, so that no wait runs for a dead rule. */
   rulesChanged(): void;
+  /** "I'll answer": leaves the question of this wait to the owner. An old wait, or one of another session, changes nothing. */
+  hold(sessionId: string, waitId: string): void;
   /** The question dialog of the session closed. */
   dialogClosed(sessionId: string): void;
   /** What Claude must hear about the last answered dialog or plan. Given once. */
@@ -355,6 +357,9 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     },
     rulesChanged: () => {
       gates.endAll();
+    },
+    hold: (sessionId, waitId) => {
+      gates.hold(sessionId, waitId);
     },
     dialogClosed: (sessionId) => {
       if (gates.openKind(sessionId) === 'dialog') gates.ownerActed(sessionId);

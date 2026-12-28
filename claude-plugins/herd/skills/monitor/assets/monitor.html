@@ -130,6 +130,25 @@ tr.agent.main td { padding: 9px 12px; font-size: .92rem; }
 .btn[disabled] { opacity: .5; cursor: default; }
 textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); resize: vertical; }
 .ask-status { font-size: .85rem; color: var(--muted); }
+/* The countdown line (only Herd's local page fills it): a rule may answer this question. Calm on purpose: no number, no
+   warning colour. It keeps its height when it fades out, so nothing on the card moves. */
+.ask.counting .pulse { animation: none; }
+.auto-wait { height: 24px; display: flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--muted); transition: opacity .5s; }
+.auto-wait.gone { opacity: 0; visibility: hidden; transition: opacity .5s, visibility 0s .5s; }
+.auto-say { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.auto-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.auto-ring { width: 14px; height: 14px; flex: none; transform: rotate(-90deg); }
+.auto-ring circle { fill: none; stroke: var(--line); stroke-width: 2; }
+/* It starts inside its run (a negative delay), so no script moves it. */
+.auto-ring .arc { stroke: var(--muted); stroke-dasharray: 100; animation: ring-empty var(--ring-ms) linear var(--ring-at) both; }
+@keyframes ring-empty { from { stroke-dashoffset: 0 } to { stroke-dashoffset: 100 } }
+.auto-hold { font: inherit; padding: 2px 0; border: 0; border-radius: 4px; background: none; color: var(--accent); white-space: nowrap; cursor: pointer; }
+.auto-hold:hover { text-decoration: underline; }
+.auto-hold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The keyboard focus comes here when "I'll answer" goes. */
+.ask-q:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 2px; }
+.auto-hold[aria-disabled="true"] { color: var(--muted); text-decoration: none; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .auto-ring .arc { animation-timing-function: steps(4, end); } .auto-wait, .auto-wait.gone { transition: none; } }
 .needs-item { display: grid; gap: 2px; }
 .needs-item + .needs-item { margin-top: 8px; }
 .ask.answered { border-color: var(--ok); }
@@ -196,7 +215,7 @@ td.activity .act { margin-left: 0; }
 
   <div class="ask" id="ask" hidden aria-live="assertive">
     <div class="ask-head"><span class="pulse"></span><span id="askHead">Waiting for you</span></div>
-    <div class="ask-q" id="askQ"></div>
+    <div class="ask-q" id="askQ" tabindex="-1"></div>
     <div class="ask-d" id="askD"></div>
     <div class="ask-link" id="askLink" hidden></div>
     <code class="ask-cmd" id="askCmd" hidden></code>
@@ -207,6 +226,13 @@ td.activity .act { margin-left: 0; }
       <div class="ask-opts"><button class="btn secondary" id="askSend" type="button">Send reply</button></div>
     </div>
     <div class="ask-status" id="askStatus"></div>
+    <div class="auto-wait" id="askAuto" hidden aria-live="polite">
+      <span class="auto-say" id="askAutoSay">
+        <svg class="auto-ring" id="askAutoRing" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6"/><circle class="arc" cx="7" cy="7" r="6" pathLength="100"/></svg>
+        <span class="auto-text" id="askAutoText"></span>
+      </span>
+      <button class="auto-hold" id="askHold" type="button">I'll answer</button>
+    </div>
   </div>
 
   <!-- A task is blocked but no question is open: say so, so a blocked row never waits unseen. Read-only. -->
@@ -272,6 +298,8 @@ td.activity .act { margin-left: 0; }
 //     "Auto-approved by <ruleId> (<scope>), <time>: <question>". No items: no section.
 //   auto/untrusted {files: [{path, scope, hash, rules: [{id, when, how?, waitSeconds?}]}]}: each file with a Trust button. The button calls
 //     the doc ref's trust(path, hash) with the path and hash as shown. No files, or a db without trust(): no box.
+//   auto/wait {id, openedAt, endsAt, nowMs} or null, times in ms, nowMs the service clock: a rule may answer the question on the
+//     card at endsAt. The card then shows a ring and "I'll answer", which calls the doc ref's hold(id). A db without hold(): no line.
 // The summary card (count, bar, legend) shows only while the list has tasks.
 // State order, labels, state icons, the note mark, the wait mark and its label, the agent kind badges, the guessed word,
 // the done word, the finished agents words, the exit word, the no-task heading, the agents heading, the task state of each agent state,
@@ -643,6 +671,78 @@ function setLive(on, text) {
 
   // An ask Claude opened through Herd, or a question waiting in the chat, is answered there; this page only shows it.
   let readOnly = false;
+
+  // The countdown line. `wait`: the wait that shows, with the span its ring empties over.
+  const waitRef = db.doc("auto/wait");
+  const autoLine = document.getElementById("askAuto");
+  const autoSay = document.getElementById("askAutoSay");
+  const holdButton = document.getElementById("askHold");
+  const CLOCK_JUMP_MS = 2000;
+  const HOLD_AGAIN_MS = 5000;
+  let wait = null;
+  // The service clock minus this page's steady one: the page's own time of day can be wrong.
+  let clockAt = 0;
+  const serviceNow = () => clockAt + performance.now();
+  function drawRing() {
+    // A new element: an animation that runs would not start again from a new place.
+    const old = document.querySelector("#askAutoRing .arc");
+    const arc = old.cloneNode(false);
+    arc.style.setProperty("--ring-ms", (wait.endsAt - wait.startsAt) + "ms");
+    arc.style.setProperty("--ring-at", (wait.startsAt - serviceNow()) + "ms");
+    old.replaceWith(arc);
+  }
+  function endWait() {
+    if (!wait) return;
+    wait = null;
+    ask.classList.remove("counting");
+    if (document.activeElement === holdButton) document.getElementById("askQ").focus();
+    autoLine.classList.add("gone");
+  }
+  waitRef.onSnapshot(snap => {
+    const w = snap.exists ? snap.data() : null;
+    if (typeof waitRef.hold !== "function" || !w || typeof w.id !== "string" || ![w.openedAt, w.endsAt, w.nowMs].every(Number.isFinite)) { endWait(); return; }
+    const now = w.nowMs;
+    const at = now - performance.now();
+    const jumped = Math.abs(at - clockAt) > CLOCK_JUMP_MS;
+    clockAt = at;
+    if (wait && wait.id === w.id) {
+      if (wait.endsAt === w.endsAt && !jumped) return;
+      if (wait.endsAt !== w.endsAt) {
+        // The ring goes on from its place and is empty at the new end: it never jumps or fills again.
+        const left = Math.min(1, (wait.endsAt - now) / (wait.endsAt - wait.startsAt));
+        const startsAt = left > 0 && w.endsAt > now ? w.endsAt - (w.endsAt - now) / left : w.openedAt;
+        wait = { id: w.id, startsAt, endsAt: w.endsAt };
+      }
+      drawRing();
+      return;
+    }
+    wait = { id: w.id, startsAt: w.openedAt, endsAt: w.endsAt };
+    drawRing();
+    ask.classList.add("counting");
+    autoLine.hidden = false;
+    autoLine.classList.remove("gone");
+    // Set once for each wait: this is what a screen reader says.
+    document.getElementById("askAutoText").textContent = "Automation may answer";
+    holdButton.disabled = false;
+    holdButton.removeAttribute("aria-disabled");
+  }, () => {});
+  holdButton.addEventListener("click", async () => {
+    // Not `disabled`: that would drop the keyboard focus.
+    if (!wait || holdButton.hasAttribute("aria-disabled")) return;
+    const id = wait.id;
+    const again = () => { if (wait && wait.id === id) holdButton.removeAttribute("aria-disabled"); };
+    holdButton.setAttribute("aria-disabled", "true");
+    try { await waitRef.hold(id); setTimeout(again, HOLD_AGAIN_MS); } catch { again(); }
+  });
+  // The seconds left are only in the tooltip, and count only while the pointer is there.
+  let tooltipTimer;
+  const setTooltip = () => {
+    const seconds = wait ? Math.ceil((wait.endsAt - serviceNow()) / 1000) : 0;
+    if (seconds > 0) autoSay.title = seconds + " s left"; else autoSay.removeAttribute("title");
+  };
+  autoSay.addEventListener("mouseenter", () => { setTooltip(); clearInterval(tooltipTimer); tooltipTimer = setInterval(setTooltip, 1000); });
+  autoSay.addEventListener("mouseleave", () => clearInterval(tooltipTimer));
+
   async function answer(text) {
     const value = String(text || "").trim();
     if (!value || readOnly) return;
@@ -664,6 +764,8 @@ function setLive(on, text) {
     ask.hidden = !open;
     askOpen = open;
     syncNeeds();
+    // Another card: the room of a line that faded out is not needed any more.
+    if (!wait) autoLine.hidden = true;
     if (!open) return;
     const onHerd = a.answerOn === "herd";
     const inChat = a.answerOn === "chat";

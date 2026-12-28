@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, EMPTY_HERD, formatClock, GLYPH, type Agent, type ChromeInfo, type HerdState, type MinuteDetail, type SessionTask, type Timeline } from '@herd/model';
+import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, AUTO_WAIT_WORDS, EMPTY_HERD, formatClock, GLYPH, type Agent, type ChromeInfo, type HerdState, type MinuteDetail, type SessionTask, type Timeline } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { AgentView, motion } from './app.js';
 import type { HostMessage, ViewMessage } from './messages.js';
@@ -103,6 +103,146 @@ describe('needs-you strip', () => {
     await show(stateMsg(herd([], { history: [agent('e', { endedAt: NOW - 5_000, question: 'Allow?' })], pids: { e: 4242 } })));
     expect(qa('.rib[data-id="e"] .ico')).toHaveLength(1);
     expect(qa('.rib[data-id="e"] .ico .wm')).toHaveLength(0);
+  });
+});
+
+describe('the countdown line in the strip', () => {
+  const autoWait = { id: 'w1', openedAt: NOW, endsAt: NOW + 90_000 };
+  const dialog = (over: Partial<Agent> = {}): Agent => agent('w', { question: 'Which color?', dialogQuestion: true, waitingSince: NOW, autoWait, ...over });
+  const { autoWait: _wait, ...withoutWait } = dialog();
+  const at = (nowMs: number, ...agents: Agent[]): HostMessage => stateMsg(herd(agents), { nowMs });
+  const el = (sel: string): HTMLElement => {
+    const found = q(sel);
+    if (!(found instanceof HTMLElement)) throw new Error(`no element ${sel}`);
+    return found;
+  };
+  const HOLD = '.strip [data-act=auto-hold]';
+  const ringOf = (): { ms: number; at: number } => {
+    const { style } = el('.strip .auto-spin');
+    return { ms: parseFloat(style.getPropertyValue('--ring-ms')), at: parseFloat(style.getPropertyValue('--ring-at')) };
+  };
+  const left = (): number => 1 + ringOf().at / ringOf().ms;
+
+  test('shows only while a rule may answer, under the question; the bob stands still meanwhile', async () => {
+    await show(at(NOW, withoutWait));
+    expect(q('.auto-wait')).toBeNull();
+    await show(at(NOW, dialog()));
+    expect(text('.strip .auto-text')).toBe(AUTO_WAIT_WORDS.line);
+    expect(text(HOLD)).toBe(AUTO_WAIT_WORDS.hold);
+    expect(el('.strip .ap').compareDocumentPosition(el('.strip .auto-wait')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(q('.strip .sr.counting .st-needs-you')).not.toBeNull();
+    expect(q('.rib.counting .st-needs-you')).not.toBeNull();
+    expect(STYLES).toContain('.motion .counting .st-needs-you .g { animation:none; }');
+  });
+
+  test('the ring runs once by CSS from the clock of the message; the next seconds do not touch it', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      await show(at(NOW + 30_000, dialog()));
+      expect(ringOf()).toEqual({ ms: 90_000, at: -30_000 });
+      const was = el('.strip .auto-spin');
+      vi.advanceTimersByTime(1_000);
+      await show(at(NOW + 31_000, dialog({ toolCalls: 4 })));
+      expect(el('.strip .auto-spin')).toBe(was);
+      expect(ringOf()).toEqual({ ms: 90_000, at: -30_000 });
+      // The clock jumped, as after a sleep.
+      vi.advanceTimersByTime(1_000);
+      await show(at(NOW + 60_000, dialog()));
+      expect(ringOf()).toEqual({ ms: 90_000, at: -60_000 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test.each([['shorter', 30_000], ['longer', 600_000]])('an end that moves to a %s time: the ring goes on from its place', async (_name, ms) => {
+    await show(at(NOW + 9_000, dialog()), at(NOW + 9_000, dialog({ autoWait: { ...autoWait, endsAt: NOW + ms } })));
+    expect(left()).toBeCloseTo(0.9);
+    expect(ringOf().ms + ringOf().at).toBeCloseTo(ms - 9_000);
+  });
+
+  test('the seconds are only in the tooltip, and gone once the time is over', async () => {
+    await show(at(NOW + 30_500, dialog()));
+    expect(el('.strip .auto-say').title).toBe('60 s left');
+    expect(text('.strip .auto-wait')).not.toMatch(/\d/);
+    await show(at(NOW + 95_000, dialog()));
+    expect(el('.strip .auto-say').hasAttribute('title')).toBe(false);
+    expect(left()).toBeLessThanOrEqual(0);
+  });
+
+  test('a screen reader hears the text once: the seconds do not change it', async () => {
+    await show(at(NOW, dialog()));
+    const status = el('.strip .auto-wait [role=status]');
+    const seen: MutationRecord[] = [];
+    const watch = new MutationObserver((records) => { seen.push(...records); });
+    watch.observe(status, { subtree: true, childList: true, characterData: true });
+    await show(at(NOW + 1_000, dialog()), at(NOW + 2_000, dialog()));
+    seen.push(...watch.takeRecords());
+    watch.disconnect();
+    expect(seen).toEqual([]);
+    expect(q('.strip .auto-ring')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  test('when the wait ends the line fades and keeps its height until the question changes', async () => {
+    await show(at(NOW + 1_000, dialog()));
+    expect(q('.strip .auto-wait.gone')).toBeNull();
+    await show(at(NOW + 2_000, withoutWait));
+    expect(q('.strip .auto-wait.gone')).not.toBeNull();
+    expect(q('.counting')).toBeNull();
+    expect(STYLES).toMatch(/\.auto-wait \{ height:24px;/);
+    expect(STYLES).toMatch(/\.auto-wait\.gone \{ opacity:0; visibility:hidden;/);
+    await show(at(NOW + 3_000, { ...withoutWait, question: 'Which size?' }));
+    expect(q('.auto-wait')).toBeNull();
+  });
+
+  test('without the service nothing will answer: the line goes, and is back with the connection', async () => {
+    await show(at(NOW, dialog()));
+    await show({ ...at(NOW + 1_000, dialog()), connected: false });
+    expect(q('.strip .auto-wait.gone')).not.toBeNull();
+    await show(at(NOW + 2_000, dialog()));
+    expect(q('.strip .auto-wait.gone')).toBeNull();
+    expect(q('.strip .auto-wait')).not.toBeNull();
+  });
+
+  test("I'll answer sends the hold once; the button works again when nothing came of it", async () => {
+    await show(at(NOW, dialog()));
+    click(HOLD);
+    click(HOLD);
+    await view.updateComplete;
+    const holds = (): ViewMessage[] => sent.filter((m) => m.type === 'auto-hold');
+    expect(holds()).toEqual([{ type: 'auto-hold', sessionId: 'w', waitId: 'w1' }]);
+    expect(el(HOLD).getAttribute('aria-disabled')).toBe('true');
+    await show(at(NOW + 6_000, dialog()));
+    expect(el(HOLD).hasAttribute('aria-disabled')).toBe(false);
+    click(HOLD);
+    expect(holds()).toHaveLength(2);
+  });
+
+  test('a real button with a focus ring; the keyboard focus moves to the question when it goes', async () => {
+    await show(at(NOW, dialog()));
+    const button = el(HOLD);
+    expect(button).toBeInstanceOf(HTMLButtonElement);
+    expect(STYLES).toContain('.auto-hold:focus-visible');
+    button.focus();
+    await show(at(NOW + 1_000, dialog()));
+    expect(document.activeElement).toBe(button);
+    await show(at(NOW + 2_000, withoutWait));
+    expect(document.activeElement).toBe(el('.strip .ap'));
+  });
+
+  test('the focus stays with its session when the rows change places', async () => {
+    const other = agent('b', { question: 'Which font?', dialogQuestion: true, waitingSince: NOW - 5_000, autoWait: { ...autoWait, id: 'w2' } });
+    await show(at(NOW, dialog()));
+    el(HOLD).focus();
+    await show(at(NOW + 1_000, dialog(), other));
+    expect(qa(HOLD)).toHaveLength(2);
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLElement)) throw new Error('no focus');
+    focused.click();
+    expect(sent).toContainEqual({ type: 'auto-hold', sessionId: 'w', waitId: 'w1' });
+  });
+
+  test('reduced motion: four still steps and no fade', () => {
+    expect(STYLES).toContain('@media (prefers-reduced-motion: reduce) { .auto-ring .arc { animation-timing-function:steps(4, end); } .auto-wait, .auto-wait.gone { transition:none; } }');
   });
 });
 

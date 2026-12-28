@@ -27,7 +27,7 @@ import { loadUsage, saveUsage } from './usage-store.js';
 import { rebuildFromTranscript } from './rebuild.js';
 import { parseTranscriptLine, readNewLines, type ReadPoint } from './transcript.js';
 import { rawText } from './ws-text.js';
-import { parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, signContinue, signDialogAnswer, signNote, signPlanApproval, verifiedHealth, type Behavior, type ClientRole, type OpenChoice, type Pages, type ServerMessage } from './protocol.js';
+import { parseAutoHold, parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, signContinue, signDialogAnswer, signNote, signPlanApproval, verifiedHealth, type Behavior, type ClientRole, type OpenChoice, type Pages, type ServerMessage } from './protocol.js';
 
 export type { ChromeEnv } from './chrome-opener.js';
 
@@ -446,6 +446,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // Trusted or refused, the page draws again: its Trust button is enabled again and the list is fresh.
       untrustedSeen.delete(cwd);
       pages.push(sessionId);
+    },
+    autoHold: (sessionId, waitId) => {
+      auto.hold(sessionId, waitId);
     },
   });
   const pageShell = (sessionId: string): string => {
@@ -1003,6 +1006,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         });
         return;
       }
+      if (route === '/auto-hold') {
+        const hold = parseAutoHold(parseJson(body));
+        if (hold !== null) auto.hold(hold.sessionId, hold.waitId);
+        send(res, hold === null ? 400 : 204);
+        return;
+      }
       if (route === '/auto-rules/list') {
         serveRules(res, route, parseAutoListRequest(parseJson(body)), (admin, { cwd }) => admin.list(cwd));
         return;
@@ -1112,6 +1121,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           });
         } else if (message?.type === 'set-chrome-profile') {
           setChromeProfile(message.profile);
+        } else if (message?.type === 'auto-hold') {
+          auto.hold(message.sessionId, message.waitId);
         } else if (message?.type === 'answer' && clients.get(ws) === 'view') {
           // Only views answer, and only the first answer counts; later ones find no pending request.
           pending.get(message.requestId)?.finish(message.behavior);

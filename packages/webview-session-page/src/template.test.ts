@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { AGENT_KIND_BADGE, AGENT_STATE_GLYPH, AGENTS_HEADING, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, formatClock, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink, type UntrustedRuleFile } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { AUTO_WAIT_DEFAULT_S } from '@herd/model';
+import { AUTO_WAIT_DEFAULT_S, AUTO_WAIT_WORDS } from '@herd/model';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
 import { agent, NOW, page } from './fixtures.js';
@@ -1154,6 +1154,188 @@ describe('automation', () => {
     herd.receive(page({ untrusted: [file] }));
     herd.receive(page({ untrusted: [] }));
     expect(byId('autoTrust').hidden).toBe(true);
+  });
+});
+
+describe('the countdown line', () => {
+  const autoWait = { id: 'w1', openedAt: NOW, endsAt: NOW + 90_000 };
+  const dialog = (over: Partial<Agent> = {}): Agent => agent({ question: 'Which color?', dialogQuestion: true, waitingSince: NOW, autoWait, ...over });
+  const { autoWait: _wait, ...withoutWait } = dialog();
+  const line = (): HTMLElement => byId('askAuto');
+  const arc = (): SVGElement => {
+    const found = line().querySelector('.arc');
+    if (!(found instanceof SVGElement)) throw new Error('no arc');
+    return found;
+  };
+  const ringOf = (): { ms: number; at: number } => ({ ms: parseFloat(arc().style.getPropertyValue('--ring-ms')), at: parseFloat(arc().style.getPropertyValue('--ring-at')) });
+  /** The part of the ring that is left right after it was drawn. */
+  const left = (): number => 1 + ringOf().at / ringOf().ms;
+  const button = (): HTMLButtonElement => {
+    const found = byId('askHold');
+    if (!(found instanceof HTMLButtonElement)) throw new Error('no button');
+    return found;
+  };
+  const isShown = (): boolean => !line().hidden && !line().classList.contains('gone');
+  const css = (): string => /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+
+  // The page's steady clock stands still, so a slow test run does not move the ring.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['performance', 'setInterval', 'clearInterval'] }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  test('shows only while a rule may answer, below the question; the dot stands still meanwhile', () => {
+    herd.receive(page({ session: withoutWait }));
+    expect(line().hidden).toBe(true);
+    herd.receive(page({ session: dialog() }));
+    expect(isShown()).toBe(true);
+    expect(byId('askAutoText').textContent).toBe(AUTO_WAIT_WORDS.line);
+    expect(button().textContent).toBe(AUTO_WAIT_WORDS.hold);
+    expect(byId('askQ').compareDocumentPosition(line()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(byId('ask').classList.contains('counting')).toBe(true);
+    expect(css()).toContain('.ask.counting .pulse { animation: none; }');
+  });
+
+  test('a dialog question has its card, no choices, and says where to answer', () => {
+    herd.receive(page({ session: dialog() }));
+    expect(byId('ask').hidden).toBe(false);
+    expect(byId('askQ').textContent).toBe('Which color?');
+    expect(byId('askOpts').children).toHaveLength(0);
+    expect(byId('askReply').hidden).toBe(true);
+    expect(byId('askStatus').textContent).toBe('Answer it in the Claude chat.');
+  });
+
+  test('a page question keeps its choices next to the line', () => {
+    herd.receive(page({ session: agent({ question: 'Which DB?', ask: choiceAsk, autoWait }), ask: choiceAsk }));
+    expect(isShown()).toBe(true);
+    expect(byId('askOpts').children).toHaveLength(2);
+  });
+
+  test('a chat question the agent has not read yet shows nothing, and nothing changes when it is gone', () => {
+    herd.receive(page({ session: agent() }));
+    const before = document.body.innerHTML;
+    herd.receive(page({ session: agent({ stoppedAt: NOW, autoWait }) }));
+    expect(document.body.innerHTML).toBe(before);
+    herd.receive(page({ session: agent() }));
+    expect(document.body.innerHTML).toBe(before);
+  });
+
+  test('the ring follows the service clock, not the clock of the page', () => {
+    herd.receive(page({ session: dialog(), nowMs: NOW + 30_000 }));
+    expect(ringOf()).toEqual({ ms: 90_000, at: -30_000 });
+    expect(Math.abs(Date.now() - NOW)).toBeGreaterThan(90_000);
+  });
+
+  test('another message about the same wait draws nothing again', () => {
+    herd.receive(page({ session: dialog() }));
+    const was = arc();
+    const seen: MutationRecord[] = [];
+    const watch = new MutationObserver((records) => { seen.push(...records); });
+    watch.observe(line(), { subtree: true, childList: true, characterData: true, attributes: true });
+    herd.receive(page({ session: dialog({ toolCalls: 4 }), nowMs: NOW + 1 }));
+    seen.push(...watch.takeRecords());
+    watch.disconnect();
+    expect(seen).toEqual([]);
+    expect(arc()).toBe(was);
+  });
+
+  test('a service clock that jumped, as after a sleep, draws the ring at its new place', () => {
+    herd.receive(page({ session: dialog() }));
+    herd.receive(page({ session: dialog(), nowMs: NOW + 45_000 }));
+    expect(left()).toBeCloseTo(0.5);
+  });
+
+  test.each([['shorter', 30_000], ['longer', 600_000]])('an end that moves to a %s time: the ring goes on from its place and is empty at the new end', (_name, ms) => {
+    herd.receive(page({ session: dialog(), nowMs: NOW + 9_000 }));
+    herd.receive(page({ session: dialog({ autoWait: { ...autoWait, endsAt: NOW + ms } }), nowMs: NOW + 9_000 }));
+    expect(left()).toBeCloseTo(0.9);
+    expect(ringOf().ms + ringOf().at).toBeCloseTo(ms - 9_000);
+  });
+
+  test('a time that is over: an empty ring, and a tooltip without seconds', () => {
+    herd.receive(page({ session: dialog(), nowMs: NOW + 95_000 }));
+    expect(isShown()).toBe(true);
+    expect(left()).toBeLessThanOrEqual(0);
+    byId('askAutoSay').dispatchEvent(new Event('mouseenter'));
+    expect(byId('askAutoSay').hasAttribute('title')).toBe(false);
+  });
+
+  test('the tooltip counts whole seconds while the pointer is on it', () => {
+    herd.receive(page({ session: dialog(), nowMs: NOW + 30_500 }));
+    const say = byId('askAutoSay');
+    expect(say.hasAttribute('title')).toBe(false);
+    say.dispatchEvent(new Event('mouseenter'));
+    expect(say.title).toBe('60 s left');
+    vi.advanceTimersByTime(1_000);
+    expect(say.title).toBe('59 s left');
+    say.dispatchEvent(new Event('mouseleave'));
+    vi.advanceTimersByTime(5_000);
+    expect(say.title).toBe('59 s left');
+  });
+
+  test('when the wait ends the line fades and keeps its height until the card changes', () => {
+    herd.receive(page({ session: dialog() }));
+    herd.receive(page({ session: withoutWait }));
+    expect(line().hidden).toBe(false);
+    expect(line().classList.contains('gone')).toBe(true);
+    expect(byId('askAutoText').textContent).toBe(AUTO_WAIT_WORDS.line);
+    expect(byId('ask').classList.contains('counting')).toBe(false);
+    expect(css()).toMatch(/\.auto-wait \{ height: 24px;/);
+    expect(css()).toMatch(/\.auto-wait\.gone \{ opacity: 0; visibility: hidden;/);
+    herd.receive(page({ session: { ...withoutWait, question: 'Which size?' } }));
+    expect(line().hidden).toBe(true);
+  });
+
+  test('a new question in the same message as the end of the wait has no line', () => {
+    herd.receive(page({ session: dialog() }));
+    herd.receive(page({ session: { ...withoutWait, question: 'Which size?' } }));
+    expect(line().hidden).toBe(true);
+  });
+
+  test('a lost service answers nothing: the line goes', () => {
+    herd.receive(page({ session: dialog() }));
+    herd.offline();
+    expect(isShown()).toBe(false);
+  });
+
+  test("I'll answer sends the hold once, and works again when the message could not go out", async () => {
+    herd.receive(page({ session: dialog() }));
+    sendOk = false;
+    button().click();
+    await settle();
+    expect(button().hasAttribute('aria-disabled')).toBe(false);
+    sendOk = true;
+    button().click();
+    button().click();
+    await settle();
+    expect(sent).toEqual([{ type: 'auto-hold', waitId: 'w1' }]);
+    expect(button().getAttribute('aria-disabled')).toBe('true');
+    // The next question gets a fresh button.
+    herd.receive(page({ session: dialog({ question: 'Which size?', autoWait: { ...autoWait, id: 'w2' } }) }));
+    expect(button().hasAttribute('aria-disabled')).toBe(false);
+  });
+
+  test('a real button with a focus ring; the keyboard focus moves to the question when it goes', () => {
+    herd.receive(page({ session: dialog() }));
+    expect(button().type).toBe('button');
+    expect(css()).toContain('.auto-hold:focus-visible');
+    button().focus();
+    herd.receive(page({ session: withoutWait }));
+    expect(document.activeElement).toBe(byId('askQ'));
+  });
+
+  test('reduced motion: four still steps and no fade; the drawing is hidden from screen readers', () => {
+    expect(css()).toMatch(/@media \(prefers-reduced-motion: reduce\) \{ \.auto-ring \.arc \{ animation-timing-function: steps\(4, end\); \} \.auto-wait, \.auto-wait\.gone \{ transition: none; \} \}/);
+    expect(line().querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(line().getAttribute('aria-live')).toBe('polite');
+  });
+
+  test('a db without hold, as on claude.ai, shows no line', async () => {
+    document.body.innerHTML = bodyMarkup();
+    const { db } = herd;
+    const bare = { ...db, doc: (path: string) => (path === 'auto/wait' ? { onSnapshot: (next: (s: object) => void) => { next({ exists: true, data: () => ({ ...autoWait, nowMs: NOW }) }); } } : db.doc(path)) };
+    Object.assign(window, { claude: { use: () => Promise.resolve(bare) } });
+    runScript();
+    await settle();
+    expect(line().hidden).toBe(true);
   });
 });
 

@@ -241,3 +241,24 @@ describe('offline and untracked', () => {
     expect(got.tasks).toHaveLength(2);
   });
 });
+
+describe('auto/wait', () => {
+  const autoWait = { id: 'w1', openedAt: NOW, endsAt: NOW + 90_000 };
+  const waiting = page({ session: agent({ question: 'Which color?', dialogQuestion: true, autoWait }) });
+
+  test('follows the page messages, and goes when the service is lost', () => {
+    const seen: unknown[] = [];
+    herd.db.doc('auto/wait').onSnapshot((snap) => seen.push(snap.data()));
+    herd.receive(page({ session: agent() }));
+    herd.receive(waiting);
+    herd.offline();
+    expect(seen).toEqual([null, { ...autoWait, nowMs: NOW }, null]);
+  });
+
+  test('hold sends only the wait; it rejects when the message cannot go out', async () => {
+    await herd.db.doc('auto/wait').hold('w1');
+    expect(sent).toEqual([{ type: 'auto-hold', waitId: 'w1' }]);
+    sendOk = false;
+    await expect(herd.db.doc('auto/wait').hold('w1')).rejects.toMatchObject({ code: 'herd-offline' });
+  });
+});

@@ -45,7 +45,17 @@ export type ClientMessage =
   /** Open the session's claude.ai page in Chrome. No URL: the service uses the one it stored. The reply is `open-page-result`. */
   | ({ readonly type: 'open-page'; readonly sessionId: string } & OpenChoice)
   /** Store (or with `null`, clear) the default Chrome profile. No reply; the next state carries it. */
-  | { readonly type: 'set-chrome-profile'; readonly profile: string | null };
+  | { readonly type: 'set-chrome-profile'; readonly profile: string | null }
+  /** "I'll answer": no rule answers the question of this wait. No reply; the next state has no wait. An old wait changes nothing. */
+  | { readonly type: 'auto-hold'; readonly sessionId: string; readonly waitId: string };
+
+/** The body of `POST /auto-hold` and of the `auto-hold` message. */
+export function parseAutoHold(json: unknown): { readonly sessionId: string; readonly waitId: string } | null {
+  if (!isRecord(json)) return null;
+  const sessionId = str(json, 'sessionId') ?? '';
+  const waitId = str(json, 'waitId') ?? '';
+  return sessionId === '' || waitId === '' ? null : { sessionId, waitId };
+}
 
 export function parseClientMessage(json: unknown): ClientMessage | null {
   if (!isRecord(json)) return null;
@@ -68,6 +78,10 @@ export function parseClientMessage(json: unknown): ClientMessage | null {
   if (type === 'set-chrome-profile') {
     const profile = parseProfileSetting(json);
     return profile === undefined ? null : { type, profile };
+  }
+  if (type === 'auto-hold') {
+    const hold = parseAutoHold(json);
+    return hold === null ? null : { type, ...hold };
   }
   if (type === 'answer') {
     const requestId = str(json, 'requestId');

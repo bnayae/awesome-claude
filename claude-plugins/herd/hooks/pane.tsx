@@ -11,7 +11,8 @@ import type { ElementTable, EngineInterface, On, PluginOptions } from 'claude-co
 
 import type { HerdModUi } from '../types'
 import { appRibbon, appStrip, type AppPane } from './pane-app'
-import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, headLineNow, INK, kpiLine, modView, needsYouLine, ON_TONE, ORDERS, PALETTE, parseAgent, parseSnapshotAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
+import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, AUTO_RING_GLYPHS, AUTO_WAIT_WORDS, autoLineStep, headLineNow, INK, kpiLine, modView, needsYouLine, ON_TONE, ORDERS, PALETTE, parseAgent, parseSnapshotAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type AutoLine, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
+import { autoLines, holdWait } from './auto-line'
 import { openInBrowser } from './browser'
 import { bandCells, pageUrlOf, taskCells } from './monitor-band'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
@@ -240,6 +241,12 @@ export function registerPane(on: On, options: PluginOptions): void {
     // The snapshot's agents, read once per render: the details and the chart take the session from here.
     const agents = snapshotAgents(snapshot, parseAgent)
 
+    const lines = autoLines(view.needsYou, now)
+    const hold = async (r: ModRibbon, line: AutoLine) => {
+      const text = await holdWait($, r.agent.sessionId, line.waitId)
+      if (text !== null) await update($, snapshotAtom, () => text)
+    }
+
     // App surfaces draw the sidebar's ribbon. An open row there shows the sidebar's card (pane-app.tsx), never
     // these details, whose monitor address carries the page's token: there Monitor opens it, unshown.
     const appTable = usesAppRibbon(e.surface, table) && 'Svg' in table ? table : null
@@ -249,6 +256,7 @@ export function registerPane(on: On, options: PluginOptions): void {
       setUi: async (change) => { await update($, uiAtom, (u) => change(cur(u))) },
       // The pane opens only monitor pages, whose address holds the token: a failed open never repeats it.
       open: (url) => openInBrowser($, url, true),
+      lines, hold,
     }
 
     const details = (r: ModRibbon) => {
@@ -341,6 +349,21 @@ export function registerPane(on: On, options: PluginOptions): void {
       )
     }
 
+    /** The countdown line under a waiting row: a still ring that steps with the pane's own redraws, and no seconds. */
+    const autoLine = (r: ModRibbon) => {
+      const line = lines.get(r.agent.id)
+      if (line === undefined) return null
+      if (line.over) return <Box key={`auto-gone:${r.agent.id}`}><Text> </Text></Box>
+      return (
+        <Box key={`auto:${r.agent.id}`} flexDirection="row" gap={2} marginLeft={2}>
+          <Text dimColor>{`${AUTO_RING_GLYPHS[autoLineStep(line, now)] ?? ''} ${AUTO_WAIT_WORDS.line}`}</Text>
+          <Button key={`auto-hold:${r.agent.id}`} plain onPress={() => hold(r, line)}>
+            <Text>{AUTO_WAIT_WORDS.hold}</Text>
+          </Button>
+        </Box>
+      )
+    }
+
     /** The row of one agent, in the surface's look. */
     const row = (r: ModRibbon) => (app === null ? ribbon(r) : appRibbon(app, r))
 
@@ -370,7 +393,10 @@ export function registerPane(on: On, options: PluginOptions): void {
         {view.needsYou.length > 0 && app === null && (
           <Box flexDirection="column" borderStyle="round" borderColor={REVIEW} paddingX={1} marginTop={1}>
             {view.needsYou.map((r) => (
-              <Text color={REVIEW}>{`${AGENT_STATE_GLYPH['needs-you']} ${needsYouLine(r.agent)}`}</Text>
+              <Box key={`strip:${r.agent.id}`} flexDirection="column">
+                <Text color={REVIEW}>{`${AGENT_STATE_GLYPH['needs-you']} ${needsYouLine(r.agent)}`}</Text>
+                {autoLine(r)}
+              </Box>
             ))}
           </Box>
         )}

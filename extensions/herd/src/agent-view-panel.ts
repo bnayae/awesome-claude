@@ -331,6 +331,9 @@ export class AgentView implements vscode.Disposable {
         // The service stores only a listed profile; the new default comes back in the next state.
         this.deps.core.connection.setChromeProfile(message.profile);
         break;
+      case 'auto-hold':
+        this.deps.core.connection.autoHold(message.sessionId, message.waitId);
+        break;
       case 'copy':
         void vscode.env.clipboard.writeText(message.text);
         break;

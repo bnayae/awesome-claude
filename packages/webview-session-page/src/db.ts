@@ -1,6 +1,6 @@
 // The `db` the claude.ai task page template reads, fed from Herd's page socket instead of claude.ai.
 import type { PageClientMessage, PageServerMessage } from '@herd/model';
-import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, metaDoc, taskDocs, type AgentDoc, type AskDoc, type AutoContinuesDoc, type AutoUntrustedDoc, type MetaDoc, type TaskDoc } from './documents.js';
+import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, autoWaitDoc, metaDoc, taskDocs, type AgentDoc, type AskDoc, type AutoContinuesDoc, type AutoUntrustedDoc, type AutoWaitDoc, type MetaDoc, type TaskDoc } from './documents.js';
 
 export type DbErrorCode = 'herd-offline' | 'herd-untracked' | 'no-ask' | 'bad-answer';
 
@@ -49,6 +49,11 @@ export interface UntrustedRef extends DocRef<AutoUntrustedDoc> {
   trust(path: string, hash: string): Promise<void>;
 }
 
+export interface WaitRef extends DocRef<AutoWaitDoc | null> {
+  /** "I'll answer": no rule answers the question of this wait. */
+  hold(waitId: string): Promise<void>;
+}
+
 export interface Query<T> {
   onSnapshot(next: (snapshot: QuerySnapshot<T>) => void, error?: OnError): Unsubscribe;
 }
@@ -66,6 +71,7 @@ export interface Db {
   doc(path: 'meta/page'): DocRef<MetaDoc>;
   doc(path: 'auto/continues'): DocRef<AutoContinuesDoc>;
   doc(path: 'auto/untrusted'): UntrustedRef;
+  doc(path: 'auto/wait'): WaitRef;
   doc(path: string): DocRef<NoDoc>;
   collection(name: 'tasks'): Collection<TaskDoc>;
   collection(name: 'agents'): Collection<AgentDoc>;
@@ -151,6 +157,7 @@ export function createDb(transport: Transport): HerdDb {
   const agents = new Channel<readonly AgentDoc[], QuerySnapshot<AgentDoc>>(querySnapshot);
   const continues = new Channel<AutoContinuesDoc, DocSnapshot<AutoContinuesDoc>>(docSnapshot);
   const untrusted = new Channel<AutoUntrustedDoc, DocSnapshot<AutoUntrustedDoc>>(docSnapshot);
+  const wait = new Channel<AutoWaitDoc | null, DocSnapshot<AutoWaitDoc | null>>(docSnapshot);
   let message: PageServerMessage | null = null;
   /** Why the tasks listeners got an error; cleared by the next message with a session. */
   let failure: DbError | undefined;
@@ -177,6 +184,10 @@ export function createDb(transport: Transport): HerdDb {
     onSnapshot: (next, error) => untrusted.add({ next, error }, undefined),
     trust: (path, hash) => (transport.send({ type: 'trust-rules', path, hash }) ? Promise.resolve() : Promise.reject(new DbError('herd-offline'))),
   };
+  const waitRef: WaitRef = {
+    onSnapshot: (next, error) => wait.add({ next, error }, undefined),
+    hold: (waitId) => (transport.send({ type: 'auto-hold', waitId }) ? Promise.resolve() : Promise.reject(new DbError('herd-offline'))),
+  };
   const tasksCollection: Collection<TaskDoc> = { orderBy: () => ({ onSnapshot: (next, error) => tasks.add({ next, error }, failure) }) };
   const agentsCollection: Collection<AgentDoc> = { orderBy: () => ({ onSnapshot: (next, error) => agents.add({ next, error }, undefined) }) };
 
@@ -184,12 +195,14 @@ export function createDb(transport: Transport): HerdDb {
   function doc(path: 'meta/page'): DocRef<MetaDoc>;
   function doc(path: 'auto/continues'): DocRef<AutoContinuesDoc>;
   function doc(path: 'auto/untrusted'): UntrustedRef;
+  function doc(path: 'auto/wait'): WaitRef;
   function doc(path: string): DocRef<NoDoc>;
-  function doc(path: string): AskRef | DocRef<MetaDoc> | DocRef<AutoContinuesDoc> | UntrustedRef | DocRef<NoDoc> {
+  function doc(path: string): AskRef | DocRef<MetaDoc> | DocRef<AutoContinuesDoc> | UntrustedRef | WaitRef | DocRef<NoDoc> {
     if (path === 'asks/current') return askRef;
     if (path === 'meta/page') return metaRef;
     if (path === 'auto/continues') return continuesRef;
     if (path === 'auto/untrusted') return untrustedRef;
+    if (path === 'auto/wait') return waitRef;
     return noDoc;
   }
   function collection(name: 'tasks'): Collection<TaskDoc>;
@@ -205,6 +218,8 @@ export function createDb(transport: Transport): HerdDb {
     db: { doc, collection },
     receive(next) {
       message = next;
+      // Before the card: a card that changes keeps no line of a wait that is over.
+      wait.set(autoWaitDoc(next));
       const askNow = askDoc(next);
       ask.set(askNow);
       meta.set(metaDoc(next));
@@ -220,6 +235,7 @@ export function createDb(transport: Transport): HerdDb {
     },
     offline() {
       fail('herd-offline');
+      wait.set(null);
       meta.set({ ...(meta.current ?? { title: '' }), subtitle: OFFLINE_SUBTITLE });
     },
   };

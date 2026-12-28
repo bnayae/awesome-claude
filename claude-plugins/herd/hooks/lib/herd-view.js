@@ -989,6 +989,56 @@ function terminalBars(chart, cells) {
   );
 }
 
+// ../../packages/model/src/auto-line.ts
+var AUTO_WAIT_WORDS = { line: "Automation may answer", hold: "I'll answer" };
+var AUTO_RING_GLYPHS = ["\u25CB", "\u25D4", "\u25D1", "\u25D5", "\u25CF"];
+function parseWait(value) {
+  if (!isRecord(value)) return void 0;
+  const id = str(value, "id");
+  const openedAt = num(value, "openedAt");
+  const endsAt = num(value, "endsAt");
+  return id === void 0 || openedAt === void 0 || endsAt === void 0 ? void 0 : { id, openedAt, endsAt };
+}
+var isAskWait = (wait, ask) => wait.openedAt === ask?.openedAt;
+function questionAutoWait(agent) {
+  const { question, dialogQuestion, turnQuestion, ask } = agent;
+  const wait = parseWait(agent.autoWait);
+  if (wait === void 0 || question === void 0) return void 0;
+  if (isAskWait(wait, ask)) return dialogQuestion !== true && question === ask?.spec.question ? wait : void 0;
+  return dialogQuestion === true || question === turnQuestion?.text ? wait : void 0;
+}
+function autoLineLeft({ startsAt, endsAt }, nowMs) {
+  return endsAt <= nowMs ? 0 : Math.min(1, (endsAt - nowMs) / (endsAt - startsAt));
+}
+function autoLineStep(line, nowMs) {
+  return Math.ceil(autoLineLeft(line, nowMs) * 4);
+}
+function nextAutoLine(before, question, wait, nowMs) {
+  if (question === void 0) return void 0;
+  const same = before?.question === question ? before : void 0;
+  if (wait === void 0) return same === void 0 || same.over ? same : { ...same, over: true };
+  const { id: waitId, openedAt, endsAt } = wait;
+  if (same?.waitId !== waitId || same.over) return { question, waitId, startsAt: openedAt, endsAt, over: false };
+  if (same.endsAt === endsAt) return same;
+  const left = autoLineLeft(same, nowMs);
+  const startsAt = left > 0 && endsAt > nowMs ? endsAt - (endsAt - nowMs) / left : openedAt;
+  return { ...same, startsAt, endsAt };
+}
+var BOX = 14;
+var RADIUS = 6;
+var STROKE = 2;
+function waitRingSvg(step, alt) {
+  const circle = `cx="7" cy="7" r="${String(RADIUS)}" fill="none" stroke="${INK.dim}" stroke-width="${String(STROKE)}"`;
+  const arc = step > 0 ? `<circle ${circle} pathLength="100" stroke-dasharray="${String(step * 25)} 100" transform="rotate(-90 7 7)"/>` : "";
+  const size = String(BOX);
+  return {
+    source: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle ${circle} stroke-opacity="0.3"/>${arc}</svg>`,
+    alt,
+    width: BOX,
+    height: BOX
+  };
+}
+
 // ../../packages/model/src/pane-drawings.ts
 var RING_STATES = ["running", "near", "quiet"];
 var GLYPH_SIZE = 11;
@@ -1374,10 +1424,12 @@ export {
   AGENT_STATE_GLYPH,
   AGENT_STATE_LABEL,
   AGENT_STATE_TONE,
+  AUTO_RING_GLYPHS,
   AUTO_SCOPES,
   AUTO_WAIT_DEFAULT_S,
   AUTO_WAIT_MAX_S,
   AUTO_WAIT_MIN_S,
+  AUTO_WAIT_WORDS,
   BAND_WORDS,
   CHART_TEXT,
   CHIP_GLYPH,
@@ -1399,6 +1451,7 @@ export {
   TASK_STATE_TONE,
   activityChartSvg,
   agentSpan,
+  autoLineStep,
   bandTasks,
   barSizeText,
   cardChips,
@@ -1417,6 +1470,7 @@ export {
   modView,
   moreTasksLine,
   needsYouLine,
+  nextAutoLine,
   noTaskLine,
   parseAgent,
   parseAutoChangeAnswer,
@@ -1425,6 +1479,7 @@ export {
   parseSnapshotAgent,
   parseTaskList,
   pctDoneText,
+  questionAutoWait,
   ruleWaitSeconds,
   sessionActivity,
   sessionMarks,
@@ -1434,5 +1489,6 @@ export {
   stateIconSvg,
   taskListModel,
   taskWaits,
-  terminalBars
+  terminalBars,
+  waitRingSvg
 };

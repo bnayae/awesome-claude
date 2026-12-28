@@ -13,6 +13,12 @@ export interface ModAgent {
   readonly place: { readonly kind: 'worktree' | 'branch'; readonly name: string; readonly path: string }
   readonly cwd?: string
   readonly question?: string
+  /** What tells which question `autoWait` is about (`questionAutoWait`). */
+  readonly dialogQuestion?: boolean
+  readonly turnQuestion?: { readonly text: string }
+  readonly ask?: { readonly openedAt: number; readonly spec: { readonly question: string } }
+  /** Not checked by `modView`. */
+  readonly autoWait?: unknown
   readonly monitorUrl?: string
   /** A session's summary of its current work: at most 2 lines. Sessions only. */
   readonly task?: string
@@ -218,6 +224,28 @@ export declare function barSizeText(barMinutes: number): string
 export declare function formatClock(ms: number, nowMs: number): string
 /** A chart's end: `now` while open, else its clock time. */
 export declare function chartEndText(toMs: number | undefined, nowMs: number): string
+// The countdown line (packages/model/src/auto-line.ts).
+export interface AutoWait {
+  readonly id: string
+  readonly openedAt: number
+  readonly endsAt: number
+}
+export interface AutoLine {
+  readonly question: string
+  readonly waitId: string
+  readonly startsAt: number
+  readonly endsAt: number
+  /** The wait is over: the line shows nothing and keeps its height. */
+  readonly over: boolean
+}
+export declare const AUTO_WAIT_WORDS: { readonly line: 'Automation may answer'; readonly hold: "I'll answer" }
+/** By the quarters that are left. */
+export declare const AUTO_RING_GLYPHS: readonly ['○', '◔', '◑', '◕', '●']
+export declare function questionAutoWait(agent: Pick<ModAgent, 'question' | 'dialogQuestion' | 'turnQuestion' | 'ask' | 'autoWait'>): AutoWait | undefined
+export declare function nextAutoLine(before: AutoLine | undefined, question: string | undefined, wait: AutoWait | undefined, nowMs: number): AutoLine | undefined
+/** The quarters that are left, 4 to 0. */
+export declare function autoLineStep(line: Pick<AutoLine, 'startsAt' | 'endsAt'>, nowMs: number): number
+export declare function waitRingSvg(step: number, alt: string): Drawing
 // The automation rules (packages/model/src/auto-rules.ts, auto-rules-edit.ts and auto-rules-api.ts).
 export type AutoScope = 'user' | 'project' | 'local'
 export declare const AUTO_SCOPES: readonly AutoScope[]

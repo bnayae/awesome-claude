@@ -1,7 +1,7 @@
 // Pure mapping from a Herd page message to the documents the claude.ai task page template reads.
 import {
-  AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, CHART, deriveState, groupActivity, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd, taskPicture, taskWaits,
-  type ActivityLevels, type Agent, type AgentState, type AskAnswer, type AskSpec, type PageServerMessage, type PictureAgent, type SessionTask, type TaskPicture, type TaskState, type AutoScope, type UntrustedRuleFile,
+  AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, cardAutoWait, CHART, deriveState, groupActivity, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd, taskPicture, taskWaits,
+  type ActivityLevels, type Agent, type AgentState, type AskAnswer, type AskSpec, type PageServerMessage, type PictureAgent, type SessionTask, type TaskPicture, type TaskState, type AutoScope, type AutoWait, type UntrustedRuleFile,
 } from '@herd/model';
 
 /** A bar chart of tool calls: one level (0 to 1) per bar, oldest first, over the span `from` to `to` (ISO). No `to`: the span ends now. */
@@ -331,6 +331,14 @@ export function autoContinuesDoc(message: PageServerMessage): AutoContinuesDoc {
 
 export function autoUntrustedDoc(message: PageServerMessage): AutoUntrustedDoc {
   return { files: message.untrusted ?? [] };
+}
+
+/** `auto/wait`: a rule may answer the question on the card. `nowMs` is the service clock. It never tells the rule or the answer. */
+export type AutoWaitDoc = AutoWait & { readonly nowMs: number };
+
+export function autoWaitDoc({ session, ask, nowMs }: PageServerMessage): AutoWaitDoc | null {
+  const wait = cardAutoWait(session, ask);
+  return wait === undefined ? null : { ...wait, nowMs };
 }
 
 /** The answer a text from the page gives to `spec`, or null when it does not answer it. */

@@ -83,6 +83,11 @@ export class HerdConnection implements vscode.Disposable {
     this.client?.setChromeProfile(profile);
   }
 
+  /** `I'll answer`: ends the wait before automation answers. Dropped while not connected; an old wait does nothing. */
+  autoHold(sessionId: string, waitId: string): void {
+    this.client?.autoHold(sessionId, waitId);
+  }
+
   /** Chrome profiles and the default, as the service last sent them. Undefined from an older service. */
   get chrome(): ChromeInfo | undefined {
     return this.chromeNow;

@@ -141,6 +141,8 @@ export interface PageHandlers {
   readonly askAnswer: (sessionId: string, askId: string, answer: unknown) => void;
   /** The page trusts a rule file. The handler checks the path against its own scan for this session. */
   readonly trustRules: (sessionId: string, path: string, hash: string) => void;
+  /** The owner answers this question: no rule may. An old wait changes nothing. */
+  readonly autoHold: (sessionId: string, waitId: string) => void;
 }
 
 /** Page sockets, each bound to one session. Kept apart from the service clients: no idle hold, no full state. */
@@ -160,6 +162,7 @@ export function createPageClients(handlers: PageHandlers) {
         const message = parsePageClientMessage(parseText(rawText(data)));
         if (message?.type === 'ask-answer') handlers.askAnswer(sessionId, message.askId, message.answer);
         else if (message?.type === 'trust-rules') handlers.trustRules(sessionId, message.path, message.hash);
+        else if (message?.type === 'auto-hold') handlers.autoHold(sessionId, message.waitId);
       });
       ws.on('close', () => {
         sockets.delete(ws);

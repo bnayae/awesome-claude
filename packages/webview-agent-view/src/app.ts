@@ -1,5 +1,7 @@
-import { AGENT_STATE_GLYPH, cardChips, cardIsEmpty, type CardChip, needsYouLine, pctDoneText, ROW_WORDS, agentStateTitle, type ActivityLevels, type Agent, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, GLYPH, headLineNow, isMonitorUrl, RING, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { AGENT_STATE_GLYPH, cardChips, cardIsEmpty, type CardChip, needsYouLine, pctDoneText, ROW_WORDS, agentStateTitle, type ActivityLevels, type Agent, type AutoLine, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, GLYPH, headLineNow, isMonitorUrl, nextAutoLine, questionAutoWait, RING, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
+import { repeat } from 'lit/directives/repeat.js';
+import { autoLineRow, HOLD_AGAIN_MS } from './auto-line.js';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
 import { chipLabel, readyCount, setupCard, setupVisible } from './setup-card.js';
@@ -47,6 +49,9 @@ const MENU_ICONS = {
 };
 /** How long the Undo toast stays. */
 const TOAST_MS = 4_000;
+
+/** A state message comes each second. A clock that is further off than this has jumped, as after a sleep. */
+const CLOCK_JUMP_MS = 2_000;
 
 /** Digit height in the rolling badge numbers, in pixels (matches `.roll .col span`). */
 const DIGIT_PX = 18;
@@ -100,6 +105,16 @@ export class AgentView extends LitElement {
   /** Sessions whose open-page was just sent: a second click sends nothing until `OPEN_WAIT_MS` passes. No answer comes back to the view. */
   private readonly opening = new Map<string, ReturnType<typeof setTimeout>>();
 
+  /** The countdown line of each session that has one, by agent id. */
+  private autoLines: ReadonlyMap<string, AutoLine> = new Map();
+  /** The last `I'll answer` of each session. */
+  private readonly holds = new Map<string, { readonly waitId: string; readonly atMs: number }>();
+  /** The clock of the messages minus the steady one of this page. */
+  private clockAt = 0;
+  private clockJumps = 0;
+  /** The agent whose `I'll answer` has the keyboard focus while a redraw runs. */
+  private holdFocus: string | undefined;
+
   protected override createRenderRoot(): HTMLElement {
     return this;
   }
@@ -140,6 +155,7 @@ export class AgentView extends LitElement {
         this.archived = message.archived;
         this.chrome = message.chrome;
         this.dropStalePermissions();
+        this.updateAutoLines();
         break;
       case 'ui':
         this.ui = message.ui;
@@ -197,6 +213,36 @@ export class AgentView extends LitElement {
     for (const [id, p] of this.permissions) {
       if (this.herd?.agents[p.sessionId]?.question === undefined) this.permissions.delete(id);
     }
+  }
+
+  private updateAutoLines(): void {
+    const clockAt = this.nowMs - performance.now();
+    if (Math.abs(clockAt - this.clockAt) > CLOCK_JUMP_MS) this.clockJumps += 1;
+    this.clockAt = clockAt;
+    const next = new Map<string, AutoLine>();
+    for (const agent of Object.values(this.herd?.agents ?? {})) {
+      // Without the service nothing answers.
+      const line = nextAutoLine(this.autoLines.get(agent.id), agent.question, this.connected ? questionAutoWait(agent) : undefined, this.nowMs);
+      if (line !== undefined) next.set(agent.id, line);
+    }
+    this.autoLines = next;
+    for (const id of this.holds.keys()) if (!next.has(id)) this.holds.delete(id);
+  }
+
+  private isCounting(id: string): boolean {
+    return this.autoLines.get(id)?.over === false;
+  }
+
+  private isHoldSent(id: string, waitId: string): boolean {
+    const hold = this.holds.get(id);
+    return hold?.waitId === waitId && this.nowMs - hold.atMs < HOLD_AGAIN_MS;
+  }
+
+  private hold(agent: Agent, line: AutoLine): void {
+    if (line.over || this.isHoldSent(agent.id, line.waitId)) return;
+    this.holds.set(agent.id, { waitId: line.waitId, atMs: this.nowMs });
+    this.post({ type: 'auto-hold', sessionId: agent.sessionId, waitId: line.waitId });
+    this.requestUpdate();
   }
 
   private answer(sessionId: string, behavior: 'allow' | 'deny'): void {
@@ -310,10 +356,19 @@ export class AgentView extends LitElement {
     });
   }
 
+  protected override willUpdate(): void {
+    const focused = document.activeElement;
+    this.holdFocus = focused instanceof HTMLElement && focused.dataset['act'] === 'auto-hold' ? focused.closest<HTMLElement>('.sq')?.dataset['id'] : undefined;
+  }
+
   /** The window list's choice is set after its options exist (Lit binds the select before its options). */
   protected override updated(): void {
     const select = this.querySelector('.vf .win');
     if (select instanceof HTMLSelectElement && select.value !== this.ui.activeWithin) select.value = this.ui.activeWithin;
+    // The button is gone with its wait: the keyboard goes on from the question.
+    if (this.holdFocus === undefined || this.isCounting(this.holdFocus)) return;
+    const question = this.querySelector(`.sq[data-id="${CSS.escape(this.holdFocus)}"] .ap`);
+    if (question instanceof HTMLElement) question.focus();
   }
 
   protected override render(): TemplateResult {
@@ -445,7 +500,7 @@ export class AgentView extends LitElement {
   }
 
   private list(view: ViewModel): TemplateResult {
-    const strip = view.needsYou.length === 0 ? nothing : html`<div class="strip">${view.needsYou.map((r) => this.stripRow(r))}</div>`;
+    const strip = view.needsYou.length === 0 ? nothing : html`<div class="strip">${repeat(view.needsYou, (r) => r.agent.id, (r) => this.stripRow(r))}</div>`;
     const ribbons = view.groups.flatMap((g) => g.ribbons);
     if (ribbons.length === 0) return html`${strip}<div class="empty">No agents running.</div>`;
     return html`${strip}${view.groups.map((g) => {
@@ -462,16 +517,18 @@ export class AgentView extends LitElement {
 
   private stripRow(r: RibbonModel): TemplateResult {
     const permission = this.answerFromView ? this.permissionFor(r.agent.sessionId) : undefined;
-    return html`<div class="sr">
+    const line = this.autoLines.get(r.agent.id);
+    return html`<div class="sq" data-id=${r.agent.id}><div class="sr ${this.isCounting(r.agent.id) ? 'counting' : ''}">
         ${this.icon(r)}<span class="at">${ROW_WORDS.needsYou}</span>
-        <span class="ap" title=${r.agent.question ?? ''}>${needsYouLine(r.agent)}</span>
+        <span class="ap" tabindex="-1" title=${r.agent.question ?? ''}>${needsYouLine(r.agent)}</span>
         <span class="sb">
           ${permission === undefined ? nothing : html`<button class="btn pri" data-act="allow" @click=${() => { this.answer(r.agent.sessionId, 'allow'); }}>Allow</button><button class="btn dng" data-act="deny" @click=${() => { this.answer(r.agent.sessionId, 'deny'); }}>Deny</button>`}
           <button class="btn" data-act="open-monitor" title="Monitor in browser" @click=${() => { this.post({ type: 'open-monitor', agentId: r.agent.id }); }}>${ROW_WORDS.monitor}</button>
           <button class="btn" data-act="open-chat" @click=${() => { this.post({ type: 'open-chat', sessionId: r.agent.sessionId }); }}>Open chat</button>
         </span>
       </div>
-      ${permission === undefined ? nothing : html`<div class="detail">${permission.detail}</div>`}`;
+      ${line === undefined ? nothing : autoLineRow({ line, nowMs: this.nowMs, clockJumps: this.clockJumps, pressed: this.isHoldSent(r.agent.id, line.waitId), onHold: () => { this.hold(r.agent, line); } })}
+      ${permission === undefined ? nothing : html`<div class="detail">${permission.detail}</div>`}</div>`;
   }
 
   private icon(r: RibbonModel): TemplateResult {
@@ -503,7 +560,7 @@ export class AgentView extends LitElement {
     const session: SessionChart | undefined = chart === undefined ? undefined : { chart, marks: sessionMarks(r.agent, chart, this.nowMs) };
     // The head line has one duration, the elapsed time: the quiet age (seconds resolution) gives its place to the chart (owner, 2026-12-16).
     const now = headLineNow(r);
-    return html`<div class="rib s-${r.state} hcard ${this.focusId === id ? 'focus' : ''}" data-id=${id}>
+    return html`<div class="rib s-${r.state} hcard ${this.focusId === id ? 'focus' : ''} ${this.isCounting(id) ? 'counting' : ''}" data-id=${id}>
       <div class="l1" @click=${() => { this.focusId = id; this.setUi({ ...this.ui, expanded: this.toggle(this.ui.expanded, id) }); }}>
         ${this.icon(r)}${this.avatar(this.avatarOf(r), this.avatarTitle(r.agent))}<span class="name" title=${r.agent.name}>${r.agent.name}</span>
         ${r.pinned ? html`<span class="pinm" title="Pinned: stays open">📌</span>` : nothing}

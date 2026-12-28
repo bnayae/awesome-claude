@@ -24,7 +24,9 @@ export type PageServerMessage = {
 export type PageClientMessage =
   | { readonly type: 'ask-answer'; readonly askId: string; readonly answer: unknown }
   /** Trusts a rule file's current bytes. The service acts only on a file its own scan lists as untrusted for the page's session. */
-  | { readonly type: 'trust-rules'; readonly path: string; readonly hash: string };
+  | { readonly type: 'trust-rules'; readonly path: string; readonly hash: string }
+  /** "I'll answer": no rule answers the question of this wait. The page's own session only, so it names none. */
+  | { readonly type: 'auto-hold'; readonly waitId: string };
 
 /** A SHA-256 hex digest. */
 export const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -85,6 +87,10 @@ export function parsePageClientMessage(json: unknown): PageClientMessage | null 
     const hash = str(json, 'hash');
     if (path === undefined || path === '' || hash === undefined || !SHA256_HEX.test(hash)) return null;
     return { type, path, hash };
+  }
+  if (type === 'auto-hold') {
+    const waitId = str(json, 'waitId');
+    return waitId === undefined || waitId === '' ? null : { type, waitId };
   }
   return null;
 }

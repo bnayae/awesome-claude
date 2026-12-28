@@ -1184,3 +1184,98 @@ test('the events that end the wait, by kind', () => {
   expect(ending('page')).toEqual(['UserPromptSubmit', 'SessionEnd']);
   for (const kind of KINDS) expect(events.some((event) => endsGate(kind, { ...event, agentId: 'a1' }))).toBe(false);
 });
+
+describe("I'll answer", () => {
+  const waitId = async (): Promise<string> => (await session()).autoWait?.id ?? 'none';
+  type Way = readonly [name: string, press: (sessionId: string, wait: string) => Promise<void>];
+  const WAYS: readonly Way[] = [
+    ['the route', async (sessionId, wait) => { expect((await post('/auto-hold', { sessionId, waitId: wait })).status).toBe(204); }],
+    ['a view', async (sessionId, wait) => {
+      let ready = false;
+      const view = connect(info, 'status', () => { ready = true; });
+      clients.push(view);
+      await until(() => ready);
+      view.autoHold(sessionId, wait);
+      await new Promise((done) => setTimeout(done, 50));
+    }],
+  ];
+
+  describe.each(WAYS)('%s', (_name, press) => {
+    test.each(KINDS)('%s: a press after the decision leaves the question to the owner', async (kind) => {
+      await start();
+      const held = ask(kind);
+      await opened();
+      await press('s1', await waitId());
+      await leftToOwner(kind, held);
+    });
+
+    test('an old wait and another session change nothing', async () => {
+      await start();
+      const held = ask('dialog');
+      await opened();
+      await press('s1', 'old');
+      await press('s2', await waitId());
+      await snapshot();
+      expect(await waits()).toBe(true);
+      await advance(30 * S);
+      expect(await replyTo(held)).toEqual(replyOf('dialog'));
+    });
+  });
+
+  test.each(KINDS)('%s: a press before the decision stops the agent too', async (kind) => {
+    agent = () => new Promise(() => undefined);
+    await start();
+    const held = ask(kind);
+    await opened();
+    await post('/auto-hold', { sessionId: 's1', waitId: await waitId() });
+    await until(() => calls[0]?.signal?.aborted === true);
+    await leftToOwner(kind, held);
+  });
+
+  test('it holds this question only: the next one gets a rule again', async () => {
+    await start();
+    const first = ask('dialog');
+    await opened();
+    await post('/auto-hold', { sessionId: 's1', waitId: await waitId() });
+    expect(await first.done).toEqual({});
+    const second = ask('dialog');
+    await opened(2);
+    await advance(30 * S);
+    expect(await replyTo(second)).toEqual(replyOf('dialog'));
+  });
+
+  test('a page holds its own session only, whatever session its message names', async () => {
+    await start();
+    await watch();
+    const held = ask('dialog');
+    await opened();
+    pageSocket?.send(JSON.stringify({ type: 'auto-hold', sessionId: 's2', waitId: 'old' }));
+    await snapshot();
+    expect(await waits()).toBe(true);
+    pageSocket?.send(JSON.stringify({ type: 'auto-hold', sessionId: 's2', waitId: await waitId() }));
+    await leftToOwner('dialog', held);
+  });
+
+  test('a page cannot hold another session', async () => {
+    await start();
+    await watch();
+    await hook('SessionStart', { session_id: 's2' });
+    await hook('UserPromptSubmit', { session_id: 's2', prompt: 'paint' });
+    const held = hold('/auto', { ...requestOf('chat')[1], session_id: 's2' });
+    await until(async () => (await session('s2')).autoWait !== undefined);
+    pageSocket?.send(JSON.stringify({ type: 'auto-hold', sessionId: 's2', waitId: (await session('s2')).autoWait?.id }));
+    await new Promise((done) => setTimeout(done, 50));
+    expect((await session('s2')).autoWait).toBeDefined();
+    held.drop();
+  });
+
+  test('the route needs the token and two ids; with no wait it does nothing', async () => {
+    await start();
+    expect((await post('/auto-hold', { sessionId: 's1', waitId: 'w' }, { 'x-herd-token': 'wrong' })).status).toBe(401);
+    for (const body of [{}, { sessionId: 's1' }, { waitId: 'w' }, { sessionId: '', waitId: 'w' }, { sessionId: 's1', waitId: 7 }]) expect((await post('/auto-hold', body)).status).toBe(400);
+    const was = JSON.stringify(await snapshot());
+    expect((await post('/auto-hold', { sessionId: 's1', waitId: 'w' })).status).toBe(204);
+    expect(JSON.stringify(await snapshot())).toBe(was);
+    expect(logs).toEqual([]);
+  });
+});

@@ -54,3 +54,11 @@ describe('parseViewMessage open-monitor', () => {
     expect(parseViewMessage({ type: 'open-monitor' })).toBeNull();
   });
 });
+
+describe('parseViewMessage auto-hold', () => {
+  test('needs a session and a wait', () => {
+    expect(parseViewMessage({ type: 'auto-hold', sessionId: 's1', waitId: 'w1', more: 1 })).toEqual({ type: 'auto-hold', sessionId: 's1', waitId: 'w1' });
+    expect(parseViewMessage({ type: 'auto-hold', sessionId: 's1' })).toBeNull();
+    expect(parseViewMessage({ type: 'auto-hold', waitId: 'w1' })).toBeNull();
+  });
+});

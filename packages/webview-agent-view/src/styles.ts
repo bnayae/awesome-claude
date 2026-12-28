@@ -42,6 +42,22 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .strip .at { color:var(--review); font-weight:600; white-space:nowrap; }
 .strip .ap { color:color-mix(in srgb, var(--review) 55%, var(--txt)); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1 1 80px; }
 .strip .detail { font-family:var(--mono); font-size:10.5px; color:var(--txt); white-space:pre-wrap; word-break:break-all; margin:4px 0 0 26px; max-height:120px; overflow:auto; }
+/* The countdown line: calm on purpose, no number and no warning colour. The dim text alone is under 4.5:1 on the strip's tint. It keeps its height when it fades out, so nothing moves. */
+.auto-wait { height:24px; display:flex; align-items:center; gap:8px; margin-left:26px; font-size:.85em; color:color-mix(in srgb, var(--dim) 75%, var(--txt)); transition:opacity .5s; }
+.auto-wait.gone { opacity:0; visibility:hidden; transition:opacity .5s, visibility 0s .5s; }
+.auto-say { flex:1; min-width:0; display:flex; align-items:center; gap:8px; }
+.auto-text { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.auto-spin { display:inline-flex; flex:none; }
+.auto-ring { width:14px; height:14px; transform:rotate(-90deg); }
+.auto-ring circle { fill:none; stroke:var(--line); stroke-width:2; }
+/* It starts inside its run (a negative delay), so no script moves it. */
+.auto-ring .arc { stroke:var(--dim); stroke-dasharray:100; animation:ring-empty var(--ring-ms) linear var(--ring-at) both; }
+@keyframes ring-empty { from { stroke-dashoffset:0; } to { stroke-dashoffset:100; } }
+.auto-hold { background:none; border:none; border-radius:4px; padding:2px 0; font:inherit; color: var(--vscode-textLink-foreground, #6cb6ff); cursor:pointer; white-space:nowrap; }
+.auto-hold:hover { text-decoration:underline; }
+.auto-hold:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
+.auto-hold[aria-disabled="true"] { color:inherit; text-decoration:none; cursor:default; }
+@media (prefers-reduced-motion: reduce) { .auto-ring .arc { animation-timing-function:steps(4, end); } .auto-wait, .auto-wait.gone { transition:none; } }
 .rib { position:relative; border-left:3px solid var(--run); background:var(--rib); border-radius:4px; padding:4px 8px; margin-bottom:3px; transition:opacity .8s; }
 .rib:hover { background:var(--hover); }
 .rib.focus { outline:1px solid var(--focus); }
@@ -92,6 +108,8 @@ ${AGENT_STATE_STYLES}
 .motion .st-running .g { animation:spin 2.4s linear infinite; }
 .motion .st-near .g { animation:spin 1.6s linear infinite; }
 .motion .st-needs-you .g { animation:bob 1.6s ease-in-out infinite; }
+/* Only the ring moves while automation may answer. */
+.motion .counting .st-needs-you .g { animation:none; }
 .motion .roll .col { transition:transform .7s cubic-bezier(.2,.8,.2,1); }
 @keyframes spin { to { transform:rotate(360deg); } }
 @keyframes bob { 0%,100% { transform:translateY(0);} 50% { transform:translateY(-1.5px);} }

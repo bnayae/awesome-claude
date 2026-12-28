@@ -11,6 +11,8 @@ export interface HerdClient {
   readonly openPage: (sessionId: string, choice: OpenChoice) => void;
   /** Stores the default Chrome profile; `null` clears it. No reply; the next state carries it. */
   readonly setChromeProfile: (profile: string | null) => void;
+  /** "I'll answer": stops the rule that waits for this question. No reply; an old wait changes nothing. */
+  readonly autoHold: (sessionId: string, waitId: string) => void;
   readonly close: () => void;
   /** Resolves when the connection closes, for any reason. */
   readonly closed: Promise<void>;
@@ -55,6 +57,9 @@ export function connect(info: ServiceInfo, role: ClientRole, onMessage: (message
     },
     setChromeProfile: (profile) => {
       sendMessage({ type: 'set-chrome-profile', profile });
+    },
+    autoHold: (sessionId, waitId) => {
+      sendMessage({ type: 'auto-hold', sessionId, waitId });
     },
     close: () => {
       ws.close();
