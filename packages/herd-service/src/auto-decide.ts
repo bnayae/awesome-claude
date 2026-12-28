@@ -124,17 +124,60 @@ export function parseDecision(output: string): AutoDecision | Error {
   return readDecision(parseJson(output)) ?? new Error('no decision in the helper output');
 }
 
-const RISKY = /\b(?:delet|remov|eras|overwrit|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|git\s+clean|terraform\s+apply)|\brm\s+\S/i;
+/** Risky at the start of any word. */
+const RISKY_STARTS =
+  /\b(?:delet|remov|eras|overwrit|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|purg|discard|cleanup|upload|rollout|uninstall|kubectl)|\brm\s+\S/i;
 
-/** The text without the tricks that hide a word: other forms of a letter, invisible characters, and `_`, which is no word break in a pattern. */
+/** What a button, page or file is called, as in "the Buy button": such a name buys nothing. */
+const NAME_PART = String.raw`(?![-\s]+(?:button|page|now|flow|box|form|link|screen|view|component|endpoint|history|list|table|model|order|type|event)s?\b|\.\w)`;
+const DETERMINER = '(?:it|this|that|them|these|those|a|an|the|all|another|more|some|our|your|my)';
+/** What comes before a verb, not before a noun. */
+const BEFORE_VERB = String.raw`(?:\b(?:I|to|will|we|and|then|can|should|shall|may|must|please|now)|'ll)\s+`;
+
+/** Words that are risky only in some uses: a "blog post" and "clean code" are everyday words. */
+const RISKY_USES: readonly RegExp[] = [
+  /\bclean(?:s|ed|ing)?[ -](?:[^\s.?!]+\s+){0,4}up\b/i,
+  /\bformat(?:s|ted|ting)?\s+(?:\S+\s+){0,3}(?:disk|drive|partition|volume|usb|ssd|hdd)s?\b/i,
+  /\broll(?:s|ed|ing)?[ -](?:[^\s.?!]+\s+){0,4}out\b/i,
+  new RegExp(String.raw`(?<!\b(?:blog|http|a|the|this|that|each|every|per|new|first|last|next|one)\s)\bpost(?:s|ed)?\s+${DETERMINER}\b`, 'i'),
+  /(?<!\b(?:blog|http|a|the|this|that|each|every|per|new|first|last|next|one)\s)\bpost\s+(?:to|on|in)\b/i,
+  new RegExp(String.raw`${BEFORE_VERB}post\b(?!-)`, 'i'),
+  /(?<!\bjob\s)\bposting\b(?!-)/i,
+  /\bship(?:s|ped)?\b(?!-)|\bshipping\s+(?:it|this|that|them|the|to|out|now)\b/i,
+  /\btransfer(?!\s+objects?\b)/i,
+  /(?<!\bin\s)\bcharg(?:e|es|ed|ing)\b/i,
+  new RegExp(String.raw`\bbuy(?:s|ing)?\b${NAME_PART}\s+${DETERMINER}\b|${BEFORE_VERB}buy\b${NAME_PART}`, 'i'),
+  new RegExp(String.raw`\bpurchas(?:e|es|ed|ing)\b${NAME_PART}`, 'i'),
+  /\bprun(?:e|es|ed|ing)\b/i,
+  // "Make the method public" changes code only.
+  /\bmak(?:e|es|ing)\s+(?:(?!(?:method|function|field|class|property|member|constructor|getter|setter|helper|type|variable)s?\b)\S+\s+){0,5}public\b(?=\s*(?:[^\s\w]|$)|\s+(?:now|again|on|to|and|so|for|before|after|with|or|then|the)\b)/i,
+  /\b(?:go|goes|going)\s+public\b/i,
+  /\brotat(?:e|es|ed|ing)\s+(?:\S+\s+){0,2}(?:key|cert\w*)s?\b|\b(?:key|certificate)\s+rotation\b/i,
+  // Options may stand before the command, as in `git -C x clean`.
+  /\bgit(?:\s+-\S+(?:\s+(?!(?:clean|restore)\b)(?:"[^"]*"|'[^']*'|[^\s"'-]\S*))?){0,8}\s+(?:clean|restore)\b/i,
+  /\bterraform(?:\s+-(?:"[^"]*"|'[^']*'|[^\s"'])+){0,8}\s+apply\b/i,
+];
+
+const isRisky = (text: string): boolean => RISKY_STARTS.test(text) || RISKY_USES.some((use) => use.test(text));
+
+/** The text without the tricks that hide a word: other forms of a letter, marks on it, invisible characters, and `_`, which is no word break in a pattern. */
 function plainText(text: string): string {
-  return text.normalize('NFKC').replace(/\p{Cf}/gu, '').replaceAll('_', ' ');
+  return text.normalize('NFKD').replace(/[\p{M}\p{Cf}]/gu, '').replaceAll('_', ' ');
 }
 
-/** True when `text` holds a risky-action word at a word start. English only; the prompt covers other languages. */
+/** A unit or a change of a value, such as "μs" and "Δt". None of these letters looks like a Latin one. */
+const GREEK_UNIT = /^[μΔδλ]\p{Script=Latin}{1,2}$/u;
+
+/** True when a word mixes Latin with Cyrillic or Greek letters, which can look the same: no pattern reads such a word. */
+function mixesScripts(text: string): boolean {
+  return (text.match(/\p{L}+/gu) ?? []).some((word) => /\p{Script=Latin}/u.test(word) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(word) && !GREEK_UNIT.test(word));
+}
+
+/** True when `text` holds a risky-action word, or a word that cannot be judged. English only; the prompt covers other languages. */
 export function riskyText(text: string): boolean {
+  const plain = plainText(text);
   // Both, as an invisible character can also be what separates two words.
-  return RISKY.test(text) || RISKY.test(plainText(text));
+  return isRisky(text) || isRisky(plain) || mixesScripts(plain);
 }
 
 /** Every text of the question that Claude wrote, without the earlier text of the turn. */

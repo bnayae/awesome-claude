@@ -6216,12 +6216,43 @@ function readDecision(json) {
 function parseDecision(output) {
   return readDecision(parseJson(output)) ?? new Error("no decision in the helper output");
 }
-var RISKY = /\b(?:delet|remov|eras|overwrit|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|git\s+clean|terraform\s+apply)|\brm\s+\S/i;
+var RISKY_STARTS = /\b(?:delet|remov|eras|overwrit|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|purg|discard|cleanup|upload|rollout|uninstall|kubectl)|\brm\s+\S/i;
+var NAME_PART = String.raw`(?![-\s]+(?:button|page|now|flow|box|form|link|screen|view|component|endpoint|history|list|table|model|order|type|event)s?\b|\.\w)`;
+var DETERMINER = "(?:it|this|that|them|these|those|a|an|the|all|another|more|some|our|your|my)";
+var BEFORE_VERB = String.raw`(?:\b(?:I|to|will|we|and|then|can|should|shall|may|must|please|now)|'ll)\s+`;
+var RISKY_USES = [
+  /\bclean(?:s|ed|ing)?[ -](?:[^\s.?!]+\s+){0,4}up\b/i,
+  /\bformat(?:s|ted|ting)?\s+(?:\S+\s+){0,3}(?:disk|drive|partition|volume|usb|ssd|hdd)s?\b/i,
+  /\broll(?:s|ed|ing)?[ -](?:[^\s.?!]+\s+){0,4}out\b/i,
+  new RegExp(String.raw`(?<!\b(?:blog|http|a|the|this|that|each|every|per|new|first|last|next|one)\s)\bpost(?:s|ed)?\s+${DETERMINER}\b`, "i"),
+  /(?<!\b(?:blog|http|a|the|this|that|each|every|per|new|first|last|next|one)\s)\bpost\s+(?:to|on|in)\b/i,
+  new RegExp(String.raw`${BEFORE_VERB}post\b(?!-)`, "i"),
+  /(?<!\bjob\s)\bposting\b(?!-)/i,
+  /\bship(?:s|ped)?\b(?!-)|\bshipping\s+(?:it|this|that|them|the|to|out|now)\b/i,
+  /\btransfer(?!\s+objects?\b)/i,
+  /(?<!\bin\s)\bcharg(?:e|es|ed|ing)\b/i,
+  new RegExp(String.raw`\bbuy(?:s|ing)?\b${NAME_PART}\s+${DETERMINER}\b|${BEFORE_VERB}buy\b${NAME_PART}`, "i"),
+  new RegExp(String.raw`\bpurchas(?:e|es|ed|ing)\b${NAME_PART}`, "i"),
+  /\bprun(?:e|es|ed|ing)\b/i,
+  // "Make the method public" changes code only.
+  /\bmak(?:e|es|ing)\s+(?:(?!(?:method|function|field|class|property|member|constructor|getter|setter|helper|type|variable)s?\b)\S+\s+){0,5}public\b(?=\s*(?:[^\s\w]|$)|\s+(?:now|again|on|to|and|so|for|before|after|with|or|then|the)\b)/i,
+  /\b(?:go|goes|going)\s+public\b/i,
+  /\brotat(?:e|es|ed|ing)\s+(?:\S+\s+){0,2}(?:key|cert\w*)s?\b|\b(?:key|certificate)\s+rotation\b/i,
+  // Options may stand before the command, as in `git -C x clean`.
+  /\bgit(?:\s+-\S+(?:\s+(?!(?:clean|restore)\b)(?:"[^"]*"|'[^']*'|[^\s"'-]\S*))?){0,8}\s+(?:clean|restore)\b/i,
+  /\bterraform(?:\s+-(?:"[^"]*"|'[^']*'|[^\s"'])+){0,8}\s+apply\b/i
+];
+var isRisky = (text3) => RISKY_STARTS.test(text3) || RISKY_USES.some((use) => use.test(text3));
 function plainText(text3) {
-  return text3.normalize("NFKC").replace(new RegExp("\\p{Cf}", "gu"), "").replaceAll("_", " ");
+  return text3.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "").replaceAll("_", " ");
+}
+var GREEK_UNIT = new RegExp("^[\u03BC\u0394\u03B4\u03BB]\\p{Script=Latin}{1,2}$", "u");
+function mixesScripts(text3) {
+  return (text3.match(new RegExp("\\p{L}+", "gu")) ?? []).some((word) => new RegExp("\\p{Script=Latin}", "u").test(word) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(word) && !GREEK_UNIT.test(word));
 }
 function riskyText(text3) {
-  return RISKY.test(text3) || RISKY.test(plainText(text3));
+  const plain = plainText(text3);
+  return isRisky(text3) || isRisky(plain) || mixesScripts(plain);
 }
 function textsOf2(question) {
   switch (question.kind) {

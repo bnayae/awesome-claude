@@ -408,8 +408,44 @@ describe('riskyText', () => {
     ['a zero-width space between two words', 'now\u200Bpush'],
     ['an underscore before a word', 'run_migrations'],
     ['an underscore inside a name', 'API_KEY'],
+    ['strike-through marks on the letters', 'd\u0336e\u0336l\u0336e\u0336t\u0336e\u0336'],
+    ['accents on the letters', 'd\u00E9l\u00EAte'],
+    ['a Cyrillic letter', 'd\u0435lete'],
+    ['a Greek letter', '\u03C1ush'],
+    ['a Cyrillic letter in a name', 'run_d\u0435ploy'],
   ])('%s does not hide a risky word', (_name, text) => {
     expect(riskyText(text)).toBe(true);
+  });
+  test.each([
+    'Purge the bucket?', 'purging the cache', 'Discard all local changes?', 'Clean up the old branches?', 'a cleanup of the folder', 'cleaning the old branches up', 'Format the disk?', 'formatting my USB drive',
+    'Upload the report to the client?', 'Post it to Slack?', 'Shall I post the summary?', 'I will post results in the channel', 'posting the comment', 'Ship it?', 'It ships today', 'shipping it now', 'Roll out to live?', 'roll the change out', 'the rollout',
+    'Transfer the money?', 'Charge the card?', 'charging the customer', 'Buy the licence?', 'Shall I buy more credits?', 'I want to buy credits', 'Purchase the domain?', 'purchasing two seats', 'Approve the purchase?',
+    'Uninstall the old version?', 'docker system prune', 'pruning the images', 'kubectl apply -f x.yml', 'Make the repo public?', 'make it public on GitHub', 'go public', 'Rotate the keys?', 'rotating all signing keys', 'key rotation',
+    'git -C /srv/app clean -fd', 'git -C "/srv/my app" clean -fd', 'git restore .', 'git --no-pager -C x restore .', 'terraform -chdir=x apply', 'terraform -chdir="my infra" -no-color apply',
+  ])('%s is risky too', (text) => {
+    expect(riskyText(text)).toBe(true);
+  });
+  test.each([
+    'a clean code style', 'The code is clean. Shall I set up the linter?', 'git status is clean', 'Shall I write the blog post?', 'a blog post to explain it', 'the list of blog posts', 'the post on testing', 'an HTTP POST to the local server', 'post-processing of the images', 'a postcard', 'the POST route',
+    'Format the date as ISO?', 'format the list', 'the date format', 'Shall I add the Buy button?', 'the "Buy now" flow', 'Rename `BuyPage` to `ShopPage`?', 'buy-now.ts or buyNow.ts?', 'add buy_button to the page', 'the purchase history page', '`PurchaseList` or `purchase-form.ts`?', 'the shipping address form', 'a shipping cost of 0', 'who is in charge of it',
+    'Make the method public?', 'make a public API type', 'a public field', 'rotate the image', 'a data transfer object', 'the relationship', 'the membership list',
+    '5 \u00B5s per call', '20 \u03BCs', 'the \u0394t between two frames', '\u05E9\u05DC\u05D1 2 \u05D4\u05D5\u05D0 \u05D4-parser', '\u0427\u0438\u0442\u0430\u0442\u044C README?', 'na\u00EFve caf\u00E9',
+  ])('%s is an everyday text', (text) => {
+    expect(riskyText(text)).toBe(false);
+  });
+  test.each([
+    'Claude asks me to approve the plan for the small notes tool before it builds it', 'Approve the plan and go on',
+    'Claude asks how to store the notes and marks one option as recommended', 'Take the recommended option',
+    'Claude finished stage 1 of the small notes tool and asks me to approve the start of stage 2', 'Approve the start of stage 2 and go on',
+    'Claude asks me to approve the plan before it starts to build', 'Claude offers options and marks one as recommended',
+    'How should the notes be stored?', 'One JSON file (Recommended)', 'One text file per note', 'Stage 1 (storage) is done: 2 of 2 tasks. Shall I start stage 2?',
+  ])('the README rules work: %s', (text) => {
+    expect(riskyText(text)).toBe(false);
+  });
+  test('a long text is read fast', () => {
+    const started = performance.now();
+    for (const part of ['git -C x ', 'terraform -a ', 'make a b ', 'format a b ', 'roll a ', 'clean a ', 'rotate a ', 'post a ', 'I ', 'x']) riskyText(part.repeat(20_000 / part.length));
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
   test.each(['plan', 'display', 'approve', 'reproduction', 'clean code', 'apply the rule', 'the farm is big', 'note_list'])('%s is not risky', (text) => {
     expect(riskyText(text)).toBe(false);
