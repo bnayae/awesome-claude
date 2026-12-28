@@ -1,37 +1,46 @@
 # Changelog
 
-## Unreleased
+## Herd 1.10.0 (extension) and Claude plugin 1.10.0
 
-New:
-- Session page: the repository and branch have their own line under the title, for example `api · feat/login (worktree)`. Outside git the line shows the folder name. It stays when Herd restarts or no longer tracks the session. The claude.ai monitor page has the same line.
-- Context: the expanded row shows the User, Project and Local buttons on one line. The settings file path moved into the tooltip of each button.
-- Context: the expanded row has a "Learn more" link to the plugin's page on the web. A skill, subagent or MCP server of a plugin shows the link of its plugin. Your own skills, subagents and MCP servers have no link.
-- Claude plugin: in Claude Desktop and the VS Code chat panel, the `/herd` pane is now drawn like the Herd sidebar. The "needs you" strip at the top shows each waiting agent with its question (two lines at most). A Monitor button opens the session's Herd page in your browser, when the session has one. Each session has a state icon. A session with tasks has a ring around it when its state is Running, Near done or Quiet. The ring fills as its tasks get done. A small activity chart shows once the session has activity. For a session with tasks, under the name you see the progress and a state bar.
-- Claude plugin: in Claude Desktop and the VS Code chat panel, press a session's name to open its card. It has chips, the activity chart, four numbers (waited on you, tokens and cost, commits, last done), the task list with the agents on each task, the links, and the session's subagents. Done tasks fold behind "✓ N done tasks". The pane answers no permission prompts there. It no longer prints the monitor address as text, because the address holds the page's token. The terminal pane did not change.
-- Needs you: a session whose turn ends with a question, or with a request only you can answer, shows as Needs you with that question, on every Herd view. Answer in the chat. At each turn end of a main session, Herd sends the end of the last chat message (up to 4,000 characters) to Anthropic's Haiku model through `claude -p`, to see if Claude waits for you. When your rules may answer, the automation check does this instead. If that check gives no result, or you press "I'll answer" before it decides, the Haiku check runs too. `HERD_SUMMARY=off` stops this call and the prompt summary call.
-- Automation rules: a rule tells Herd which questions it may answer for you. It covers a question at the end of a turn, the question dialog, plan approval, and a choice or approval on the Herd page, in the terminal, Claude Desktop and VS Code. No Herd view has to be open. An `approve` rule approves, and never picks an option. A `decide` rule answers as its `how` text says. Rules live in three files (user, project, local), merge by id, and project and local files need your trust, on the session page or in the `/herd:auto` pane. Hard limits: no risky questions, a plan only by a rule that names plans and only when its plan file can be read and does not change during the wait, and at most 5 automatic answers per prompt. `HERD_AUTO=off` stops it. One `Stop` hook (`auto.mjs`) replaces `report.mjs` on `Stop`.
-- Countdown: Herd waits 90 seconds before an automatic answer, or the rule's `waitSeconds` (5 to 600). The question card on the session page, in the sidebar and in the `/herd` pane shows a quiet ring, "Automation may answer" and an "I'll answer" button (in the pane, only for its own session). The first answer wins: yours or the rule's.
-- Undo: after an automatic answer, a card says "Answered for you" and stays until you close it, on the session page, in the sidebar and in the `/herd` pane. Older answers are under "Recent answers". A restart of the service removes the cards and this list. The service does not stop by itself while Herd runs inside an open session that has an answer you can undo. In the sidebar and the pane, the cards of a session also go when it leaves the list, for example when you close it. A closed session or an undone answer has no "Undo". "Undo" sends Claude a message that you can edit: stop, undo the work that used the answer, and ask again. Then automation is off in that session until you answer a question that Claude asks after the undo. Where Herd does not run inside your session, as in `claude -p`, you copy the message. Then automation turns off only when Claude gets it, pasted unchanged.
-- Limits: a plan in the `/plan` sidebar is not caught. Without an open Herd view, nothing warns you before a rule answers. An undo is Claude's work, so it can miss something or remove too much.
-- Claude plugin: `/herd:auto` opens a pane with your automation rules, in the terminal, Claude Desktop and the VS Code chat panel. You can add, edit, delete, turn on or off, and move rules between the user, project and local files. You can trust a project or local file there, and a save keeps that trust. The pane asks before a change turns on another rule, and refuses when a file changed since it was shown. It also shows the last 10 automatic answers.
-- New data sent: in a session with automation rules, at each turn end of a main session (also when Claude asks nothing), and at each question dialog, plan approval and page question, Herd sends to Anthropic's Sonnet model through `claude -p`: the end of Claude's last message; what Claude wrote before it in the same turn (the last 4,000 characters); for a question, its kind, full text, options and plan; and the `id`, `action`, `when` and `how` of the rules in scope. `HERD_AUTO=off` or `HERD_SUMMARY=off` stops it.
-- Service log: the Herd service writes one line for each of its starts, stops and takeovers to `~/.claude-herd/service.log`, with the time, process ids and a code for the reason. It keeps at most 500 lines.
-- The question dialog and plan approval show their own question in Herd, not "Claude needs your permission".
-- Herd offers no Allow and Deny for the question dialog and plan approval. The session's own dialog handles them.
-
-Changed:
-- `/herd:demo` is now a normal small project: Claude builds a notes tool in a new temporary folder and asks you questions on the way. The README has three rules to try with it.
-
-Fixed:
-- A Herd service that is slow for some seconds is no longer replaced by a second one.
-- Claude plugin: Herd for VS Code is no longer reported as missing when `code --list-extensions` is slow. On a busy machine that command could outlast its 3 second limit. `/herd:context` then printed the install command, and the `/herd` pane offered "get Herd for VS Code" for the whole session. This was seen in Claude Desktop. Now the plugin first looks for Herd in VS Code's own list of installed extensions (`~/.vscode/extensions/extensions.json`), which starts no process. A run of `code` that gives no answer counts as "not known", not as "not installed": `/herd:context` still tries to open the view, and the pane offers nothing and looks again after 30 seconds and after 5 minutes.
+Update the extension and the plugin together, then restart your open Claude sessions.
 
 Breaking:
-- `ask.mjs` may print `rule` (`id` and `scope`) inside the answer. An automation rule gave that answer. A caller must not treat it as typed by the user. The line then also has a `note` that says so.
-- Service protocol 5: the plugin replaces a service older than protocol 5. A client that speaks protocol 4 must move to protocol 5. Update the Herd extension together with the plugin.
-- `/herd:demo` no longer shows scripted states. It does not walk through review, fixing, blocked, failed or skipped. Use a real job to see the Herd views.
+- Service protocol 5. The plugin and the extension replace a service that speaks an older protocol. A client that speaks protocol 4 must move to protocol 5.
+- `ask.mjs` can now print an answer that an automation rule gave. The answer then holds `rule` (`id` and `scope`), and the line has a `note` that explains it. A caller must check `answer.rule` and must not treat such an answer as typed by the user.
 
-The plugin state value `vscode` (`HerdVsCode`) keeps its shape. The pane's stored `ui` value gains an optional `doneOpen`, and a value stored by an older version still loads.
+New, automation rules:
+- A rule tells Herd which of Claude's questions it may answer for you. It works in the terminal, VS Code and Claude Desktop, and no Herd view has to be open. It covers a question at the end of a turn, the question dialog, plan approval, and a choice or approval on the Herd page. An `approve` rule only says yes. A `decide` rule answers as its `how` text says.
+- Rules live in three files: user, project and local. A project or local file needs your trust before its rules apply. `HERD_AUTO=off` in the service's environment turns automatic answers off.
+- Countdown: Herd waits 90 seconds before it answers, or the `waitSeconds` of the rule (5 to 600). The question card on the session page, in the sidebar and in the `/herd` pane shows a ring, "Automation may answer" and an "I'll answer" button. In the pane, only the pane's own session has the button. The first answer wins: yours or the rule's.
+- Undo: after an automatic answer, a card says "Answered for you", with the answer, the reason and the rule. "Undo" opens a message to Claude that you can edit: stop, undo the work that used the answer, and ask again. After an undo, automation is off in that session until you answer a later question. Where Herd does not run inside your session, as in `claude -p`, you copy the message and paste it unchanged.
+- The card stays until you close it. Older answers are under "Recent answers". The service does not stop by itself while Herd runs inside an open session that has an answer you can undo. A restart of the service removes the cards and the list.
+- `/herd:auto` opens a pane with your rules, in the terminal, VS Code and Claude Desktop. There you add, edit, delete, move, trust, and turn rules on or off. It also shows the last 10 automatic answers.
+- Some questions always wait for you, whatever the rules say: steps that are hard to undo or leave your machine (such as delete, push, deploy, pay), a plan when the rule does not name plans, a plan file that Herd cannot read or that changes during the wait, and anything after 5 automatic answers to one prompt.
+- New data sent: in a session with rules, Herd asks Anthropic's Sonnet model through `claude -p`, at each turn end of a main session and at each question. It sends the end of Claude's last message, up to 4,000 characters of what Claude wrote before it in the same turn, the question with its options or plan, and the `id`, `action`, `when` and `how` of the rules. `HERD_AUTO=off` or `HERD_SUMMARY=off` stops it.
+
+New, other:
+- Needs you: a session whose turn ends with a question, or with a request only you can answer, shows as Needs you on every Herd view. Answer in the chat. To find such a question, Herd sends the end of the last chat message (up to 4,000 characters) to Anthropic's Haiku model through `claude -p`, at each turn end of a main session. When your rules may answer, the automation check above does this instead. If it gives no result, or you press "I'll answer" before it decides, the Haiku check runs too. `HERD_SUMMARY=off` stops it.
+- The question dialog and plan approval show their own question in Herd, not "Claude needs your permission". Herd offers no Allow and Deny for them. Answer in Claude's own dialog.
+- In Claude Desktop and the VS Code chat panel, the `/herd` pane now looks like the Herd sidebar, with state icons, progress rings and activity charts. Press a session's name to open its card with numbers, tasks, links and subagents. A Monitor button opens the session's Herd page. The pane no longer prints the page address there, because it holds the page's token.
+- Session page: the repository and branch have their own line under the title, for example `api · feat/login (worktree)`. Outside git it shows the folder name. The claude.ai monitor page has the same line.
+- Context: the expanded row shows the User, Project and Local buttons on one line. The settings file path is in the tooltip of each button. A "Learn more" link opens the plugin's web page. Your own skills, subagents and MCP servers have no link.
+- The service writes its starts, stops and takeovers to `~/.claude-herd/service.log`, at most 500 lines. It holds no session data.
+
+Changed:
+- `/herd:demo` is now a normal small project. Claude builds a notes tool in a new temporary folder and asks you questions on the way. It no longer shows scripted states such as review, blocked or failed. The plugin README has three rules to try with it.
+
+Fixed:
+- A busy computer no longer makes Herd replace a healthy service that is slow for some seconds. A new service now takes over a silent one only after 12 seconds.
+- Claude plugin: Herd for VS Code is no longer reported as missing when `code --list-extensions` is slow. The plugin first reads VS Code's own list of installed extensions. No answer from `code` now counts as "not known", and the pane looks again later.
+
+Known limits:
+- Restart open sessions after the update. A session that still runs plugin 1.9.1 can replace the new service on a busy computer. The open waits, the cards and "Undo" are then gone.
+- Automatic answers in VS Code and Claude Desktop were tested through the protocol that these apps use. The apps themselves can still behave differently.
+- The word check for risky steps knows English only. In other languages, only the model looks for them.
+- In chats, the word check often leaves a harmless question to you, above all after a long message.
+- A plan in the `/plan` sidebar is not caught.
+- Without an open Herd view, nothing warns you before a rule answers.
+- An undo is Claude's work. It can miss something or remove too much.
 
 ## Claude plugin 1.9.1
 
