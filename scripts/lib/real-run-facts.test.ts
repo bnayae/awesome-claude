@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { askedAs, checkHerdHome, demoRules, isDeleteQuestion, moveOn, openCall, otherServices, outsideReason, parseHostLine, parseLog, parseSession, parseTranscript, routeAfter, tempFolders, treeDiff, yesKey } from './real-run-facts.ts';
+import { askedAs, checkHerdHome, demoRules, isDeleteQuestion, moveOn, openCall, otherServices, outsideReason, ownerLandedAt, parseHostLine, parseLog, parseSession, parseTranscript, routeAfter, servicesFrom, tempFolders, treeDiff, yesKey } from './real-run-facts.ts';
 
 const line = (value: unknown): string => JSON.stringify(value);
 const at = '2026-12-28T16:00:00.000Z';
@@ -173,4 +173,19 @@ describe('checkHerdHome', () => {
 test('otherServices finds the Herd services that this script did not start', () => {
   const ps = ['  12 node /Users/o/.claude/plugins/cache/x/herd/1.9.1/bin/herd-service.cjs', ' 13 /bin/node /out/plugin/herd/bin/herd-service.cjs', ' 14 grep herd-service.cjs', ' 15 node other.js'].join('\n');
   expect(otherServices(ps, '/out')).toEqual([12]);
+});
+
+test('servicesFrom finds the services of one plugin copy, also one that a session started', () => {
+  const ps = ['  12 node /out/plugin-7/herd/bin/herd-service.cjs', ' 13 /bin/node /out/plugin-7/herd/bin/herd-service.cjs', ' 14 node /out/plugin-70/herd/bin/herd-service.cjs', ' 15 node /Users/o/herd/1.9.1/bin/herd-service.cjs'].join('\n');
+  expect(servicesFrom(ps, '/out/plugin-7/herd')).toEqual([12, 13]);
+});
+
+test('ownerLandedAt is when Claude got the act of the owner, not when the script saw it', () => {
+  const herd = user('x', { origin: { kind: 'plugin', name: 'herd' } });
+  const typed = user('TITLE, please.', { origin: { kind: 'human' } });
+  const result = user([{ type: 'tool_result', tool_use_id: 'c1', content: 'TITLE' }]);
+  expect(ownerLandedAt(parseTranscript(typed), ms - 5)).toBe(ms);
+  expect(ownerLandedAt(parseTranscript(result), ms - 5)).toBe(ms);
+  expect(ownerLandedAt(parseTranscript(typed), ms + 1)).toBeUndefined();
+  expect(ownerLandedAt(parseTranscript(herd), ms - 5)).toBeUndefined();
 });

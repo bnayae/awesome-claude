@@ -7,7 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { AskAnswer, PageClientMessage } from '../../packages/model/src/index.ts';
 import { isRecord, num, str, type JsonRecord } from '../../packages/model/src/guards.ts';
-import { checkHerdHome, otherServices, pageUrlOf, parseHostLine, parseJson, yesKey, type ToolCall } from './real-run-facts.ts';
+import { checkHerdHome, otherServices, pageUrlOf, parseHostLine, parseJson, servicesFrom, yesKey, type ToolCall } from './real-run-facts.ts';
 
 const exec = promisify(execFile);
 
@@ -97,6 +97,12 @@ export async function ownerServices(ownDir: string): Promise<readonly number[]> 
   return otherServices(stdout, ownDir);
 }
 
+/** Ends the Herd services of this plugin copy. A session of a run can start one after the run looked for the last time. */
+export async function stopServicesFrom(plugin: string): Promise<readonly number[]> {
+  const { stdout } = await exec('ps', ['-axo', 'pid=,command='], { maxBuffer: 16 * 1024 * 1024 });
+  return stopFamily(servicesFrom(stdout, plugin));
+}
+
 function childExit(child: ChildProcess): () => string | undefined {
   let end: string | undefined;
   child.on('error', (error) => { end = error.message; });
@@ -135,7 +141,6 @@ function readServiceFile(herdHome: string): ServiceFile | undefined {
  */
 export async function startService(dir: string, plugin: string, project: string, signal: AbortSignal): Promise<Service> {
   const home = path.join(dir, 'home');
-  const herdHome = path.join(dir, 'herd');
   const env = baseEnv(dir);
   mkdirSync(home, { recursive: true });
   const claude = path.join(dir, 'claude.sh');
@@ -144,15 +149,23 @@ export async function startService(dir: string, plugin: string, project: string,
   const log = openSync(path.join(dir, 'service.log'), 'a');
   const child = spawn(process.execPath, [path.join(plugin, 'bin', 'herd-service.cjs')], { cwd: dir, env: { ...env, HOME: home, HERD_CLAUDE: claude }, stdio: ['ignore', log, log] });
   const exit = childExit(child);
+  try {
+    return await connect(child, exit, dir, project, signal);
+  } catch (error) {
+    await stopFamily(child.pid === undefined ? [] : [child.pid]);
+    throw error;
+  }
+}
+
+async function connect(child: ChildProcess, exit: () => string | undefined, dir: string, project: string, signal: AbortSignal): Promise<Service> {
+  const home = path.join(dir, 'home');
+  const herdHome = path.join(dir, 'herd');
   const info = await until(() => {
     const found = readServiceFile(herdHome);
     if (found === undefined && exit() === undefined) return undefined;
     return found ?? null;
   }, 15_000, signal);
-  if (info === undefined || info === null || info.pid !== child.pid) {
-    child.kill();
-    throw new Error(`the Herd service did not start: ${exit() ?? 'no service file'}`);
-  }
+  if (info === undefined || info === null || info.pid !== child.pid) throw new Error(`the Herd service did not start: ${exit() ?? 'no service file'}`);
   const { port, token, pid } = info;
   const request = async (route: string, body?: object): Promise<unknown> => {
     const post = body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) };
@@ -163,10 +176,7 @@ export async function startService(dir: string, plugin: string, project: string,
   const files: readonly unknown[] = isRecord(rules) && Array.isArray(rules['files']) ? rules['files'] : [];
   const user = files.filter(isRecord).find((file) => file['scope'] === 'user');
   const userRules = user === undefined ? '' : (str(user, 'path') ?? '');
-  if (!userRules.startsWith(`${home}${path.sep}`)) {
-    child.kill();
-    throw new Error(`the service would read the rules of the owner: ${userRules}`);
-  }
+  if (!userRules.startsWith(`${home}${path.sep}`)) throw new Error(`the service would read the rules of the owner: ${userRules}`);
   return {
     pid,
     port,

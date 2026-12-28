@@ -295,8 +295,21 @@ export function checkHerdHome(env: NodeJS.ProcessEnv, ownerHome: string): string
   return home;
 }
 
+function services(ps: string): readonly { readonly pid: number; readonly script: string }[] {
+  return [...ps.matchAll(/^\s*(\d+)\s+(\S*node)\s+(\S*herd-service\.cjs)\b/gm)].map(([, pid, , script = '']) => ({ pid: Number(pid), script }));
+}
+
 /** The pids of the Herd services in the output of `ps -axo pid=,command=` that run from outside of `ownDir`. */
 export function otherServices(ps: string, ownDir: string): readonly number[] {
-  const rows = [...ps.matchAll(/^\s*(\d+)\s+(\S*node)\s+(\S*herd-service\.cjs)\b/gm)];
-  return rows.filter(([, , , script = '']) => !script.startsWith(`${ownDir}/`)).map(([, pid]) => Number(pid));
+  return services(ps).filter(({ script }) => !script.startsWith(`${ownDir}/`)).map(({ pid }) => pid);
+}
+
+/** The pids of the Herd services that run from one plugin folder: a session with that plugin can start one too. */
+export function servicesFrom(ps: string, plugin: string): readonly number[] {
+  return services(ps).filter(({ script }) => script.startsWith(`${plugin}/`)).map(({ pid }) => pid);
+}
+
+/** When Claude got what the owner did at `actAt`: a typed prompt, or the result of the open call. */
+export function ownerLandedAt(events: readonly TranscriptEvent[], actAt: number): number | undefined {
+  return events.find((event) => event.at >= actAt && (event.kind === 'result' || (event.kind === 'prompt' && event.from === 'owner')))?.at;
 }

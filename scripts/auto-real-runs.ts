@@ -12,8 +12,8 @@ import { homedir, loadavg } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { AutoKind } from '../packages/model/src/index.ts';
-import { openPage, ownerServices, pageAnswer, questionsOf, sleep, startHost, startService, startTerminal, stopFamily, until, type Claude, type ClaudeOptions, type Page, type Service, type Transport } from './lib/real-run-drive.ts';
-import { askedAs, demoRules, isDeleteQuestion, moveOn, openCall, outsideReason, parseLog, parseSession, parseTranscript, routeAfter, tempFolders, treeDiff, type LogLine, type SessionView, type ToolCall, type TranscriptEvent, type Tree } from './lib/real-run-facts.ts';
+import { openPage, ownerServices, pageAnswer, questionsOf, sleep, startHost, startService, startTerminal, stopFamily, stopServicesFrom, until, type Claude, type ClaudeOptions, type Page, type Service, type Transport } from './lib/real-run-drive.ts';
+import { askedAs, demoRules, isDeleteQuestion, moveOn, openCall, outsideReason, ownerLandedAt, parseLog, parseSession, parseTranscript, routeAfter, tempFolders, treeDiff, type LogLine, type SessionView, type ToolCall, type TranscriptEvent, type Tree } from './lib/real-run-facts.ts';
 import { judgeDemo, judgeUndo, judgeWay, summarize, type DemoFacts, type Outcome, type Part, type RunRecord, type UndoFacts, type WayFacts } from './lib/real-run-verdict.ts';
 
 // The packages import their own files as `./x.js`, which only a bundler maps to `./x.ts`.
@@ -259,8 +259,8 @@ async function playOutcome(run: Run, way: AutoKind, outcome: Outcome): Promise<W
   const [answersBefore, logBefore, waitsBefore] = [(await run.look())?.answers.length ?? 0, run.log().length, run.waits.length];
   const from = await run.prompt(wayPrompt(way, topic), `ask by ${way}, then: ${outcome}`);
   const newWait = (): (typeof run.waits)[number] | undefined => run.waits[waitsBefore];
-  // The owner is first, so the question itself is the sign to act.
-  const open = await run.see((view) => newWait() !== undefined || (isIdle(view) && view.question !== undefined), 240_000);
+  // The owner is first, so the question itself is the sign to act. Right after the prompt, Herd can still show the question before it.
+  const open = await run.see((view) => newWait() !== undefined || (isIdle(view) && view.question !== undefined && (view.stoppedAt ?? 0) > from), 240_000);
   let more: Partial<WayFacts> = {};
   if (outcome === 'rule') {
     await run.see((view) => view.answers.length > answersBefore, settleMs);
@@ -281,8 +281,9 @@ async function playOutcome(run: Run, way: AutoKind, outcome: Outcome): Promise<W
     const fileBeforeOwner = run.file(topic.file);
     const now = (await run.look()) ?? open;
     more = { ...more, fileBeforeOwner };
+    const actAt = Date.now();
     await run.ownerAnswers(now, topic.other, `${topic.other}, please.`);
-    if (outcome === 'owner') more = { ...more, ownerAfterMs: Date.now() - (newWait()?.openedAt ?? from) };
+    if (outcome === 'owner') more = { ...more, ownerAfterMs: (ownerLandedAt(run.events(), actAt) ?? Date.now()) - (newWait()?.openedAt ?? from) };
     await run.see((view) => view.isRunning || run.file(topic.file) !== undefined, 20_000);
   }
   await settled(run, 240_000);
@@ -513,8 +514,10 @@ async function runJob(job: Job, plugin: string): Promise<RunRecord> {
   }
   const screen = await claude?.screen().catch(() => '') ?? '';
   if (screen !== '') writeFileSync(path.join(dir, 'last-screen.txt'), screen);
+  // Claude first: Herd's mod starts a new service when it sees that its own is gone.
+  const claudeLeft = await stopFamily(claude?.roots ?? []);
   const intruder = service?.intruder();
-  const leftOver = await stopFamily([...(claude?.roots ?? []), ...(service === undefined ? [] : [service.pid]), ...(intruder === undefined ? [] : [intruder])]);
+  const leftOver = [...claudeLeft, ...(await stopFamily([...(service === undefined ? [] : [service.pid]), ...(intruder === undefined ? [] : [intruder])]))];
   const events = run?.events() ?? [];
   const broken = outsideReason(events, undefined) ?? verdict.broken;
   const result = broken !== undefined ? 'broken' : verdict.reasons.length > 0 ? 'fail' : 'pass';
@@ -559,7 +562,12 @@ async function main(): Promise<void> {
   const worker = async (): Promise<void> => {
     for (let job = queue.shift(); job !== undefined && !stopAll.signal.aborted; job = queue.shift()) records.push(await runJob(job, plugin));
   };
-  await Promise.all(Array.from({ length: atOnce }, worker));
+  try {
+    await Promise.all(Array.from({ length: atOnce }, worker));
+  } finally {
+    const left = await stopServicesFrom(plugin);
+    if (left.length > 0) console.log(`Herd services that still run: ${left.join(', ')}`);
+  }
   const servicesAfter = await ownerServices(out);
   const isSame = servicesBefore.join() === servicesAfter.join();
   const summary = summarize(records);
