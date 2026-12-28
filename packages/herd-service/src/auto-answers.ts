@@ -20,9 +20,11 @@ import {
   type HookEvent,
   type HookEventName,
   type ScopedRule,
+  type ToolInput,
 } from '@herd/model';
 import { AUTO_DECIDE_TIMEOUT_MS, type DecideAuto } from './auto-decide.js';
-import { createGates, type GateDeps, type GateEnd } from './auto-gate.js';
+import { createGates, type GateDeps, type GateEnd, type GateInput } from './auto-gate.js';
+import { readBeforeCall, type ToolCall } from './before-call.js';
 
 type StopEvent = Extract<HookEvent, { readonly event: 'Stop' }>;
 type PermissionEvent = Extract<HookEvent, { readonly event: 'PermissionRequest' }>;
@@ -73,6 +75,8 @@ export interface AutoAnswers {
   page(sessionId: string, ask: Ask, gone: AbortSignal): Promise<PageReply | null>;
   /** Call it for each event, before the event is applied: the owner may have answered. */
   onEvent(event: HookEvent): void;
+  /** A rule or its trust changed: leaves every open question to the owner, so that no wait runs for a dead rule. */
+  rulesChanged(): void;
   /** The question dialog of the session closed. */
   dialogClosed(sessionId: string): void;
   /** What Claude must hear about the last answered dialog or plan. Given once. */
@@ -110,8 +114,20 @@ export function questionOf(toolName: string, toolInput: unknown): Extract<AutoQu
     return plan === null ? null : { kind: 'plan', plan };
   }
   const items = toolName === 'AskUserQuestion' ? parseDialogItems(toolInput) : null;
-  // The answers go out by question text: two equal texts would share one answer.
-  return items === null || new Set(items.map(({ question }) => question)).size < items.length ? null : { kind: 'dialog', items };
+  return items === null ? null : { kind: 'dialog', items };
+}
+
+/** The rule as the agent used it and the owner can read it. */
+function isSameRule(a: ScopedRule, b: ScopedRule): boolean {
+  return a.enabled && b.enabled && a.id === b.id && a.scope === b.scope && a.action === b.action && a.when === b.when && a.how === b.how && a.waitSeconds === b.waitSeconds;
+}
+
+/** The kind of question that a tool call opens. A Bash call of `ask.mjs` opens the one on the page. */
+function askedBy(toolName: string, toolInput: ToolInput): Exclude<AutoKind, 'chat'> | undefined {
+  if (toolName === 'AskUserQuestion') return 'dialog';
+  if (toolName === 'ExitPlanMode') return 'plan';
+  const { command } = toolInput;
+  return toolName === 'Bash' && typeof command === 'string' && command.includes('ask.mjs') ? 'page' : undefined;
 }
 
 const labelsText = (labels: readonly string[] = []): string => labels.join(', ');
@@ -134,6 +150,19 @@ function dialogNote({ id, scope }: ScopedRule): string {
 export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
   const { state, update, now, log } = deps;
   const notes = new Map<string, string>();
+  /**
+   * The newest tool call of each session and kind that opens a question. `PermissionRequest` and `ask.mjs` do not name
+   * their call, and an older call of the same tool can be the last one in the transcript.
+   */
+  const toolCalls = new Map<string, ToolCall>();
+  const callKey = (sessionId: string, kind: AutoKind): string => JSON.stringify([sessionId, kind]);
+  /** Given once: the next question must not take the text before an old call. */
+  const takeCall = (sessionId: string, kind: AutoKind): ToolCall | undefined => {
+    const key = callKey(sessionId, kind);
+    const call = toolCalls.get(key);
+    toolCalls.delete(key);
+    return call;
+  };
   /** The `Stop` that each session's gate decides. A newer `Stop` has another time, so an old claim never blocks it. */
   const claimed = new Map<string, number>();
   const release = (sessionId: string, at: number): void => {
@@ -174,6 +203,18 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
   /** The rules that may answer now. None when the engine is off or the session had all its automatic answers. */
   const rulesIn = (sessionId: string, cwd: string): readonly ScopedRule[] => (deps.decide === undefined || !deps.belowCap(sessionId) ? [] : deps.rulesFor(cwd));
 
+  /** True when a new read of the rules still gives this one: up to 10 minutes passed since the agent used it. */
+  const stillApplies = (cwd: string): NonNullable<GateInput['applies']> => (rule) => deps.rulesFor(cwd).some((found) => isSameRule(found, rule));
+  /** Adds what Claude wrote before the question. The word check and the agent must see it. */
+  const withBefore = (question: Exclude<AutoQuestion, { readonly kind: 'chat' }>, call: ToolCall | undefined): NonNullable<GateInput['prepare']> => async (signal) => {
+    const before = call === undefined ? new Error('the transcript of the question is not known') : await readBeforeCall(call, deps.schedule, signal);
+    if (before instanceof Error) {
+      if (!signal.aborted) log(`auto check failed: ${before.message}`);
+      return before;
+    }
+    return before.text === undefined ? question : { ...question, lastMessage: before.text };
+  };
+
   /** Counts and logs an answer that goes out now. False when nobody waits for it or the session moved on: then it must not go out. */
   const count = (sessionId: string, cwd: string, item: AutoContinue, gone: AbortSignal, apply: (from: HerdState) => HerdState): boolean => {
     if (gone.aborted || stopped) return false;
@@ -200,7 +241,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     const show = (question: string): void => {
       update(applyTurnQuestion(state(), sessionId, question, at));
     };
-    const end = await gates.open({ sessionId, kind: 'chat', question: { kind: 'chat', lastMessage: message }, rules, openedAt: at, gone, asked: show });
+    const end = await gates.open({ sessionId, kind: 'chat', question: { kind: 'chat', lastMessage: message }, rules, openedAt: at, gone, asked: show, applies: stillApplies(event.cwd) });
     if (stopped || !deps.stillStopped(sessionId, at)) return null;
     if (end.kind === 'answer') {
       const item = itemOf('chat', end.decision.question, end.decision.text ?? 'Approved', end);
@@ -220,9 +261,10 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     dialog: async (event, toolInput, gone) => {
       const { sessionId, cwd } = event;
       const question = event.agentId === undefined ? questionOf(event.toolName, toolInput) : null;
+      const call = question === null ? undefined : takeCall(sessionId, question.kind);
       const rules = question === null ? [] : rulesIn(sessionId, cwd);
       if (question === null || rules.length === 0) return null;
-      const end = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone });
+      const end = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, call), applies: stillApplies(cwd) });
       if (end.kind !== 'answer') return null;
       const reply: DialogReply = question.kind === 'plan' ? { decision: 'approve-plan' } : { decision: 'answer', answers: dialogAnswers(question.items, end.decision) };
       const shown = question.kind === 'plan' ? 'Approved' : end.decision.answers.map(labelsText).join('; ');
@@ -249,10 +291,12 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     },
     page: async (sessionId, { spec, openedAt }, gone) => {
       const cwd = state().agents[sessionId]?.cwd;
+      const call = takeCall(sessionId, 'page');
       // A question that asks for typed text needs the owner. No gate, so no wait shows.
       const rules = cwd === undefined || spec.kind === 'text' ? [] : rulesIn(sessionId, cwd);
       if (cwd === undefined || rules.length === 0) return null;
-      const end = await gates.open({ sessionId, kind: 'page', question: { kind: 'page', spec }, rules, openedAt, gone });
+      const question = { kind: 'page', spec } as const;
+      const end = await gates.open({ sessionId, kind: 'page', question, rules, openedAt, gone, prepare: withBefore(question, call), applies: stillApplies(cwd) });
       if (end.kind !== 'answer') return null;
       const choice = end.decision.answers[0]?.[0];
       if (spec.kind === 'choice' && choice === undefined) return null;
@@ -265,8 +309,18 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       const { sessionId } = event;
       const kind = gates.openKind(sessionId);
       if (kind !== undefined && endsGate(kind, event)) gates.ownerActed(sessionId);
+      if (event.event === 'PreToolUse' && event.agentId === undefined) {
+        const opens = askedBy(event.toolName, event.toolInput);
+        const { transcriptPath: path, toolUseId } = event;
+        if (opens !== undefined && path !== undefined && toolUseId !== undefined) toolCalls.set(callKey(sessionId, opens), { path, toolUseId });
+        else if (opens !== undefined) toolCalls.delete(callKey(sessionId, opens));
+      }
+      if (event.event === 'SessionEnd') for (const kind of ['dialog', 'plan', 'page'] as const) toolCalls.delete(callKey(sessionId, kind));
       // A note that no hook took is about an older turn.
       if (event.agentId === undefined && (event.event === 'UserPromptSubmit' || event.event === 'SessionEnd')) notes.delete(sessionId);
+    },
+    rulesChanged: () => {
+      gates.endAll();
     },
     dialogClosed: (sessionId) => {
       if (gates.openKind(sessionId) === 'dialog') gates.ownerActed(sessionId);

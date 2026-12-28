@@ -442,7 +442,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         log('automation rules could not be read');
         listed = false;
       }
-      if (listed) trust(file, hash);
+      if (listed && trust(file, hash)) auto.rulesChanged();
       // Trusted or refused, the page draws again: its Trust button is enabled again and the list is fresh.
       untrustedSeen.delete(cwd);
       pages.push(sessionId);
@@ -727,6 +727,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     // After `partial-write` some files may hold their new bytes. The whole map goes: it is keyed by session `cwd`.
     if (answer !== null && (answer.ok || answer.code === 'partial-write')) {
       untrustedSeen.clear();
+      auto.rulesChanged();
       pages.push();
     }
     return answer;

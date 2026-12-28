@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { isHerdState, isRecord, type Agent, type AutoDecision, type AutoKind, type AutoQuestion, type HerdState, type HookEvent, type ScopedRule } from '@herd/model';
@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { WebSocket } from 'ws';
 import { endsGate, questionOf } from './auto-answers.js';
 import { checkDecision, type DecideAuto } from './auto-decide.js';
-import type { RuleScan } from './auto-rules-store.js';
+import { createRuleAdmin } from './auto-rules-admin.js';
+import { createRuleReader, type RuleScan } from './auto-rules-store.js';
+import { createTrustStore, hashFile } from './auto-trust-store.js';
 import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, type ServiceInfo } from './discovery.js';
 import { startServer, type RunningServer, type ServerOptions } from './server.js';
@@ -41,6 +43,9 @@ let clients: { readonly close: () => void }[];
 let now: number;
 let timers: Set<{ readonly at: number; readonly run: () => void }>;
 let calls: Call[];
+/** What Claude wrote before the question. Null: nothing in this turn. */
+let before: string | null;
+let toolCalls: number;
 /** What the agent says. A promise that never settles: it is still thinking. */
 let agent: (question: AutoQuestion) => Promise<AutoDecision | Error>;
 let rules: readonly ScopedRule[];
@@ -99,6 +104,8 @@ beforeEach(() => {
   now = T0;
   timers = new Set();
   calls = [];
+  before = 'I have two colors.';
+  toolCalls = 0;
   logs = [];
   rules = [rule(30)];
   agent = (question) => Promise.resolve(FITS[question.kind]);
@@ -156,11 +163,26 @@ function post(route: string, body: object, headers: Record<string, string> = {},
 }
 const hook = (event: string, over: object = {}, headers: Record<string, string> = {}): Promise<Response> => post('/hook', hookBody(event, over), headers);
 
-function hold(route: string, body: object): Held {
+const transcript = (): string => path.join(home, 's1.jsonl');
+const line = (type: string, content: unknown): string => `${JSON.stringify({ type, message: { content } })}\n`;
+/** The tool call that asks: its hook runs first, then Claude Code writes the call after the text of the turn. */
+async function callTool(kind: AutoKind, write = true): Promise<string> {
+  toolCalls += 1;
+  const id = `toolu_${String(toolCalls)}`;
+  const [name, input] = kind === 'page' ? ['Bash', { command: 'node "/p/scripts/ask.mjs" "s1" \'{}\'' }] : [kind === 'plan' ? 'ExitPlanMode' : 'AskUserQuestion', {}];
+  await hook('PreToolUse', { tool_name: name, tool_input: input, tool_use_id: id, transcript_path: transcript() });
+  appendFileSync(transcript(), `${line('user', 'paint')}${before === null ? '' : line('assistant', [{ type: 'text', text: before }])}`);
+  const call = line('assistant', [{ type: 'tool_use', id, name, input }]);
+  if (write) appendFileSync(transcript(), call);
+  return call;
+}
+
+function hold(route: string, body: object, first: Promise<unknown> = Promise.resolve()): Held {
   const gone = new AbortController();
   const held: Held = {
     body: undefined,
-    done: post(route, body, {}, gone.signal)
+    done: first
+      .then(() => post(route, body, {}, gone.signal))
       .then((res) => res.json())
       .then((json: unknown) => {
         held.body = json;
@@ -173,7 +195,7 @@ function hold(route: string, body: object): Held {
   held.done.catch(() => undefined);
   return held;
 }
-const ask = (kind: AutoKind, extra?: string): Held => hold(...requestOf(kind, extra));
+const ask = (kind: AutoKind, extra?: string): Held => hold(...requestOf(kind, extra), kind === 'chat' ? undefined : callTool(kind));
 
 async function snapshot(): Promise<HerdState> {
   const body: unknown = await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json();
@@ -227,6 +249,7 @@ async function nothingCounted(): Promise<void> {
 }
 /** The question is still there for the owner, no rule waits, and nothing was answered. */
 async function leftToOwner(kind: AutoKind, held: Held): Promise<void> {
+  if (kind === 'page') await until(async () => (await session()).ask !== undefined);
   await until(async () => !(await waits()));
   if (kind === 'page') {
     expect((await session()).ask?.spec.question).toBe('Which paint?');
@@ -423,6 +446,82 @@ describe.each(KINDS)('%s', (kind) => {
     expect(await held.done).toEqual(replyOf(kind));
   });
 
+  /** The rule stops to apply at 10 s. Nothing tells the service: it must see it when the window ends. */
+  test.each<[string, () => void]>([
+    ['is turned off or deleted', () => { rules = []; }],
+    ['gets another `how`', () => { rules = [rule(30, { how: 'Take red' })]; }],
+    ['gets another `when`', () => { rules = [rule(30, { when: 'Claude asks about the plan or the wall' })]; }],
+    ['gets another action', () => { rules = [{ id: 'zebra-rule', when: 'Claude asks about the plan', action: 'approve', enabled: true, scope: 'project', waitSeconds: 30 }]; }],
+    ['gets another wait', () => { rules = [rule(20)]; }],
+    ['comes from another file', () => { rules = [rule(30, { scope: 'local' })]; }],
+  ])('a rule that %s during the wait does not answer', async (_name, change) => {
+    await start();
+    const held = ask(kind);
+    await opened();
+    await advance(10 * S);
+    change();
+    await advance(20 * S - 1);
+    expect(await waits()).toBe(true);
+    await advance(1);
+    await leftToOwner(kind, held);
+    expect((await session()).question).toBe(SHOWN[kind]);
+  });
+
+  describe('with real rule files', () => {
+    /** A rule file of a project, trusted through the real store, read by the real reader, changed by the real routes. */
+    async function startWithFiles(): Promise<{ readonly file: string; readonly text: string; readonly root: string }> {
+      const root = path.join(home, 'project');
+      const file = path.join(root, '.claude', 'herd-auto.json');
+      const text = JSON.stringify({ version: 1, rules: [{ id: 'zebra-rule', when: 'Claude asks about the plan', action: 'decide', how: 'ZEBRA how', waitSeconds: 30, enabled: true }] });
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, text);
+      const log = (entry: string): void => { logs.push(entry); };
+      const trust = createTrustStore(home, log);
+      expect(trust.trust(file, hashFile(Buffer.from(text)))).toBe(true);
+      const shared = { userFile: path.join(home, 'user-auto.json'), gitRun: () => null, trust, log };
+      const read = createRuleReader(shared);
+      await start({ readRules: () => read(root), ruleAdmin: createRuleAdmin({ ...shared, home, engineOn: true }) });
+      return { file, text, root };
+    }
+
+    test('a file changed by hand is not trusted any more: its rule does not answer', async () => {
+      const { file, text } = await startWithFiles();
+      const held = ask(kind);
+      await opened();
+      await advance(10 * S);
+      writeFileSync(file, `${text}\n`);
+      await advance(20 * S);
+      await leftToOwner(kind, held);
+    });
+
+    test.each<[string, object]>([
+      ['the rule is turned off', { kind: 'edit', scope: 'project', id: 'zebra-rule', set: { enabled: false } }],
+      ['another rule comes into the same file', { kind: 'add', scope: 'project', rule: { id: 'other', when: 'a cat', action: 'approve', enabled: false } }],
+    ])('%s through Herd: the wait ends at once', async (_name, change) => {
+      const { text, root } = await startWithFiles();
+      const held = ask(kind);
+      await opened();
+      await advance(10 * S);
+      const res = await post('/auto-rules/change', { cwd: root, root, expected: { project: hashFile(Buffer.from(text)) }, changes: [change] });
+      expect(await res.json()).toMatchObject({ ok: true });
+      expect(await waits()).toBe(false);
+      await leftToOwner(kind, held);
+    });
+  });
+
+  test('the kill switch needs a restart of the service: the wait ends with the old one, and the new one opens none', async () => {
+    await start();
+    const held = ask(kind);
+    await opened();
+    await server?.stop();
+    server = undefined;
+    expect(await held.done).not.toHaveProperty(kind === 'page' ? 'answer' : 'decision');
+    await start({}, false);
+    calls = [];
+    await leftToOwner(kind, ask(kind));
+    expect(calls).toEqual([]);
+  });
+
   test('the service stops: the hook gets no answer', async () => {
     await start();
     const held = ask(kind);
@@ -533,7 +632,7 @@ describe('a question dialog and a plan', () => {
     const long = 'x'.repeat(30_000);
     const held = ask('plan', long);
     expect(await held.done).toEqual({});
-    expect(calls[0]?.question).toEqual({ kind: 'plan', plan: `Paint the wall.${long}` });
+    expect(calls[0]?.question).toEqual({ kind: 'plan', plan: `Paint the wall.${long}`, lastMessage: 'I have two colors.' });
   });
 
   test('a second dialog ends the first, whose hook gets no answer', async () => {
@@ -558,7 +657,6 @@ test.each([
   ['a plan with no text', 'ExitPlanMode', { plan: ' ' }, null],
   ['no plan', 'ExitPlanMode', {}, null],
   ['a dialog with an unknown field', 'AskUserQuestion', { questions: [{ ...ITEMS[0], hidden: 'x' }] }, null],
-  ['two questions with the same text, which would share one answer', 'AskUserQuestion', { questions: [ITEMS[0], ITEMS[0]] }, null],
   ['no input', 'AskUserQuestion', undefined, null],
   ['another tool', 'Bash', { plan: 'Do it.' }, null],
 ])('questionOf: %s', (_name, tool, input, expected) => {
@@ -581,7 +679,7 @@ describe('a question on the page', () => {
   test('an approval is given as approve, with the rule', async () => {
     agent = () => Promise.resolve(decision({}));
     await start();
-    const held = hold('/ask', { sessionId: 's1', spec: { kind: 'approval', question: 'Start stage 2?' } });
+    const held = hold('/ask', { sessionId: 's1', spec: { kind: 'approval', question: 'Start stage 2?' } }, callTool('page'));
     await opened();
     expect((await session()).ask?.spec.question).toBe('Start stage 2?');
     await advance(30 * S);
@@ -731,6 +829,94 @@ describe('a question in the chat', () => {
     await advance(700 * S);
     await nothingCounted();
   });
+});
+
+describe.each(['dialog', 'plan', 'page'] as const)('what Claude wrote before a %s', (kind) => {
+  test('goes to the agent', async () => {
+    await start();
+    ask(kind);
+    await opened();
+    expect(calls[0]?.question).toMatchObject({ kind, lastMessage: 'I have two colors.' });
+  });
+
+  test('a risky text leaves the question to the owner, and no view or log shows the text', async () => {
+    before = 'Next I drop the old QUAGGA table.';
+    await start();
+    const seen = await watch();
+    const held = ask(kind);
+    await until(() => calls.length === 1);
+    await leftToOwner(kind, held);
+    expect(`${seen()}${logs.join()}`).not.toContain('QUAGGA');
+  });
+
+  test('a turn with no text: the rule answers', async () => {
+    before = null;
+    await start();
+    const held = ask(kind);
+    await opened();
+    expect(calls[0]?.question).not.toHaveProperty('lastMessage');
+    await advance(30 * S);
+    expect(await held.done).toEqual(replyOf(kind));
+  });
+
+  test('a call that comes into the transcript late: the window still counts from the question', async () => {
+    await start();
+    let call = '';
+    const held = hold(...requestOf(kind), callTool(kind, false).then((written) => { call = written; }));
+    await until(waits);
+    await until(() => timers.size === 2);
+    expect(calls).toEqual([]);
+    appendFileSync(transcript(), call);
+    await advance(100);
+    await opened();
+    await advance(30 * S - 101);
+    expect(held.body).toBeUndefined();
+    await advance(1);
+    expect(await held.done).toEqual(replyOf(kind));
+  });
+
+  test.each<[string, () => Promise<unknown>]>([
+    ['the call never comes, and an older one of the same tool is there', async () => { await callTool(kind); await callTool(kind, false); }],
+    ['no transcript', async () => { await callTool(kind); rmSync(transcript()); }],
+    ['a transcript that is not clear', async () => { before = null; await callTool(kind); writeFileSync(transcript(), `{"QUAGGA"\n${readFileSync(transcript(), 'utf8').split('\n')[1] ?? ''}\n`); }],
+    ['a tool call that the service did not see', () => Promise.resolve()],
+    ['a tool call of a subagent', () => hook('PreToolUse', { agent_id: 'a1', tool_name: kind === 'page' ? 'Bash' : 'AskUserQuestion', tool_input: { command: 'ask.mjs' }, tool_use_id: 'toolu_1', transcript_path: transcript() })],
+  ])('%s: the owner answers, with no agent call', async (_name, first) => {
+    await start();
+    const held = hold(...requestOf(kind), first());
+    await until(async () => (await session()).question !== undefined);
+    for (let look = 0; look < 40 && (await waits()); look += 1) {
+      await advance(100);
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    await leftToOwner(kind, held);
+    expect(calls).toEqual([]);
+    expect(logs.join()).toMatch(/^auto check failed: the transcript /);
+    expect(logs.join()).not.toMatch(/QUAGGA|s1\.jsonl/);
+  });
+});
+
+test('a call is used once: the text before it does not count for a later question', async () => {
+  await start();
+  const held = ask('dialog');
+  await opened();
+  await advance(30 * S);
+  await held.done;
+  expect(await hold(...requestOf('dialog')).done).toEqual({});
+  expect(calls).toHaveLength(1);
+});
+
+test.each([[true, false], [false, true]])('trust given on the session page (saved: %s) ends the open waits only when it is saved', async (saved, stays) => {
+  const file = '/r/api/.claude/herd-auto.local.json';
+  const hash = 'c'.repeat(64);
+  await start({ readRules: () => ({ rules, untrusted: [{ path: file, scope: 'local', hash, rules: [{ id: 'other', when: 'a cat' }] }] }), trustRules: () => saved });
+  await watch();
+  const held = ask('chat');
+  await opened();
+  pageSocket?.send(JSON.stringify({ type: 'trust-rules', path: file, hash }));
+  if (saved) expect(await held.done).toEqual({});
+  await new Promise((done) => setTimeout(done, 50));
+  expect(await waits()).toBe(stays);
 });
 
 test('all rules in scope reach the agent, in both actions', async () => {

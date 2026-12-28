@@ -1,0 +1,114 @@
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { readBeforeCall, textBeforeCall } from './before-call.js';
+
+const ID = 'toolu_1';
+const said = (...content: object[]): string => JSON.stringify({ type: 'assistant', message: { id: 'm', content } });
+const text = (value: string): object => ({ type: 'text', text: value });
+const call = (id = ID, name = 'AskUserQuestion'): object => ({ type: 'tool_use', id, name, input: {} });
+const prompt = (content: unknown, over: object = {}): string => JSON.stringify({ type: 'user', message: { content }, ...over });
+const result = prompt([{ type: 'tool_result', tool_use_id: 'toolu_0', content: 'SECRET' }]);
+const other = JSON.stringify({ type: 'attachment', attachment: { text: 'x' } });
+
+describe('textBeforeCall', () => {
+  test.each<[string, string[], string | undefined]>([
+    ['one line for each part, as Claude Code writes it', [prompt('go'), other, said({ type: 'thinking', thinking: 'x' }), said(text('Next I paint.')), said(call())], 'Next I paint.'],
+    ['one line with all parts', [prompt('go'), said(text('Next I paint.'), call(), text('later'))], 'Next I paint.'],
+    ['two texts in a row', [prompt('go'), said(text('One.')), said(text('Two.')), said(call())], 'One.\n\nTwo.'],
+    ['a tool call between the text and the question', [prompt('go'), said(text('Old.')), said(call('toolu_a', 'Read')), result, said(text('Next I paint.')), said(call('toolu_0', 'TaskUpdate')), result, said(call())], 'Next I paint.'],
+    ['a turn with no text', [prompt('go'), said(text('Old turn.')), prompt('again'), said(call())], undefined],
+    ['a turn that started with blocks', [said(text('Old turn.')), prompt([text('again')]), said(call())], undefined],
+    ['a note of Claude Code inside the turn', [prompt('go'), said(text('Next I paint.')), prompt('note', { isMeta: true }), said(call())], 'Next I paint.'],
+    ['text of a subagent', [prompt('go'), JSON.stringify({ type: 'assistant', isSidechain: true, message: { content: [text('Sub.')] } }), said(call())], undefined],
+    ['blank text', [prompt('go'), said(text('  \n')), said(call())], undefined],
+    ['lines after the call', [prompt('go'), said(text('Next I paint.')), said(call()), said(text('Later.')), 'not json'], 'Next I paint.'],
+  ])('%s', (_name, lines, expected) => {
+    expect(textBeforeCall(lines, ID, true)).toEqual({ found: true, ...(expected === undefined ? {} : { text: expected }) });
+  });
+
+  test('a call that is not there, also when only a result names it', () => {
+    expect(textBeforeCall([prompt('go'), said(call('toolu_9')), prompt([{ type: 'tool_result', tool_use_id: ID }])], ID, true)).toEqual({ found: false });
+  });
+
+  test.each<[string, string[], boolean]>([
+    ['a broken line in the turn', [prompt('go'), '{"type":"assistant"', said(call())], true],
+    ['a message with no content', [prompt('go'), JSON.stringify({ type: 'assistant', message: {} }), said(call())], true],
+    ['the summary of a compacted session', [prompt('summary', { isCompactSummary: true }), said(call())], true],
+    ['a part of the file that starts inside the turn', [said(call())], false],
+    ['a part of the file that may have cut the text', [said(text('end of it.')), said(call())], false],
+  ])('%s: an Error without its text', (_name, lines, whole) => {
+    expect(textBeforeCall(lines, ID, whole)).toEqual(new Error('the transcript is not clear before the question'));
+  });
+});
+
+describe('readBeforeCall', () => {
+  let dir: string;
+  let file: string;
+  /** The times it waited. Each runs `onWait` in place of a timer. */
+  let waited: number[];
+  let onWait: () => void;
+  const schedule = (ms: number, run: () => void): (() => void) => {
+    waited.push(ms);
+    onWait();
+    setImmediate(run);
+    return () => undefined;
+  };
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'herd-before-'));
+    file = path.join(dir, 's1.jsonl');
+    waited = [];
+    onWait = () => undefined;
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const read = (signal = new AbortController().signal): ReturnType<typeof readBeforeCall> => readBeforeCall({ path: file, toolUseId: ID }, schedule, signal);
+
+  test('a call that is there is found at once', async () => {
+    writeFileSync(file, `${prompt('go')}\n${said(text('Next I paint.'))}\n${said(call())}\n`);
+    expect(await read()).toEqual({ text: 'Next I paint.' });
+    expect(waited).toEqual([]);
+  });
+
+  test('a call that comes late is found, also when its line is written in two parts', async () => {
+    writeFileSync(file, `${prompt('go')}\n${said(text('Next I paint.'))}\n`);
+    const line = said(call());
+    onWait = () => {
+      if (waited.length === 3) appendFileSync(file, line.slice(0, 20));
+      if (waited.length === 4) appendFileSync(file, `${line.slice(20)}\n`);
+    };
+    expect(await read()).toEqual({ text: 'Next I paint.' });
+    expect(waited).toHaveLength(4);
+  });
+
+  test('a call that never comes: an Error after 2 s of looks', async () => {
+    writeFileSync(file, `${prompt('go')}\n`);
+    expect(await read()).toEqual(new Error('the transcript does not show the question'));
+    expect(waited.reduce((sum, ms) => sum + ms, 0)).toBe(2_000);
+  });
+
+  test('only the end of a long transcript is read', async () => {
+    writeFileSync(file, `${prompt('x'.repeat(2_000_000))}\n${prompt('é'.repeat(1_000))}\n${said(text('Next I paint.'))}\n${said(call())}\n`);
+    expect(await read()).toEqual({ text: 'Next I paint.' });
+  });
+
+  test('a file that is missing or not a regular file: an Error at once, without the path', async () => {
+    expect(await read()).toEqual(new Error('the transcript could not be read'));
+    execFileSync('mkfifo', [file]);
+    expect(await read()).toEqual(new Error('the transcript could not be read'));
+    expect(waited).toEqual([]);
+  });
+
+  test('an end of the gate stops the looks', async () => {
+    writeFileSync(file, `${prompt('go')}\n`);
+    const gone = new AbortController();
+    onWait = () => {
+      if (waited.length === 2) gone.abort();
+    };
+    expect(await read(gone.signal)).toBeInstanceOf(Error);
+    expect(waited).toHaveLength(2);
+  });
+});

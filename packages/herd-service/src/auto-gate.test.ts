@@ -616,3 +616,53 @@ test('openKind tells what kind of question is open', async () => {
   await flush();
   expect(gates.openKind('s1')).toBeUndefined();
 });
+
+describe('the checks around the agent and the answer', () => {
+  const input = { sessionId: 's1', kind: 'dialog', question: QUESTION, rules: [HALF], openedAt: T0 } as const;
+
+  test('`prepare` gives the question to the agent; an Error leaves it to the owner with no agent call', async () => {
+    let signal: AbortSignal | undefined;
+    const prepared = gates.open({ ...input, prepare: (given) => { signal = given; return Promise.resolve(new Error('not clear')); } });
+    expect(await prepared).toEqual(OWNER);
+    expect(calls).toEqual([]);
+    expect(signal?.aborted).toBe(true);
+    expect(await gates.open({ ...input, prepare: () => Promise.reject(new Error('broken')) })).toEqual(OWNER);
+    expect(calls).toEqual([]);
+    void gates.open({ ...input, prepare: () => Promise.resolve(QUESTION) });
+    await flush();
+    expect(calls).toHaveLength(1);
+  });
+
+  test('a gate that ended while `prepare` ran calls no agent', async () => {
+    let done: (question: AutoQuestion) => void = () => undefined;
+    const end = gates.open({ ...input, prepare: () => new Promise((resolve) => { done = resolve; }) });
+    gates.ownerActed('s1');
+    done(QUESTION);
+    expect(await end).toEqual(OWNER);
+    await flush();
+    expect(calls).toEqual([]);
+  });
+
+  test.each<[string, () => boolean]>([
+    ['is false', () => false],
+    ['throws', () => { throw new Error('broken'); }],
+  ])('`applies` %s when the window ends: the owner answers', async (_name, applies) => {
+    const asked: number[] = [];
+    const end = gates.open({ ...input, applies: (rule) => { asked.push(now - T0); expect(rule).toBe(HALF); return applies(); } });
+    await decide(0, answer('half'));
+    await at(30 * S);
+    expect(await end).toEqual({ kind: 'owner', question: 'Go on?' });
+    expect(asked).toEqual([30 * S]);
+  });
+
+  test('`endAll` leaves every open question to the owner, and new gates still open', async () => {
+    const [first, second] = [open([HALF]), open([HALF], 's2')];
+    gates.endAll();
+    await flush();
+    expect([first.ends, second.ends]).toEqual([[{ at: 0, end: OWNER }], [{ at: 0, end: OWNER }]]);
+    const next = open([HALF]);
+    await decide(2, answer('half'));
+    await at(30 * S);
+    expect(next.ends).toMatchObject([{ end: { kind: 'answer' } }]);
+  });
+});

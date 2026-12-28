@@ -20,6 +20,10 @@ export interface GateInput {
   readonly gone?: AbortSignal;
   /** The question text, as soon as a rule fits and the window is still open. Never the rule or the answer. */
   readonly asked?: (question: string) => void;
+  /** Completes the question for the agent, while the window already runs. An Error leaves it to the owner. Without it: `question` as it is. */
+  readonly prepare?: (signal: AbortSignal) => Promise<AutoQuestion | Error>;
+  /** Asked when the window ends: false when the rule may not answer any more. */
+  readonly applies?: (rule: ScopedRule) => boolean;
 }
 
 export interface Gates {
@@ -31,11 +35,13 @@ export interface Gates {
   hold(sessionId: string, waitId: string): boolean;
   /** The session went on: the owner answered, or Claude moved past the question. */
   ownerActed(sessionId: string): void;
+  /** Leaves every open question to the owner: what the gates rely on has changed. */
+  endAll(): void;
   /** Ends every gate. No gate opens after it. */
   stop(): void;
 }
 
-/** A `belowCap`, `paused`, `changed` or `asked` that throws leaves the question to the owner. */
+/** A `belowCap`, `paused`, `changed`, `asked`, `prepare` or `applies` that throws leaves the question to the owner. */
 export interface GateDeps {
   /** Its answers must have passed `checkDecision`, as those of `claudeDecideAuto` have. The gate does not check them again. */
   readonly decide: DecideAuto;
@@ -75,16 +81,18 @@ export function createGates({ decide, now, schedule, belowCap, paused, changed }
   let stopped = false;
 
   /** The agent's decision. A throw becomes an Error: a gate that never ends would hold its hook. */
-  const ask: DecideAuto = async (question, rules, signal) => {
+  const ask = async ({ question, rules, prepare }: GateInput, signal: AbortSignal): Promise<Awaited<ReturnType<DecideAuto>>> => {
     try {
-      return await decide(question, rules, signal);
+      const whole = prepare === undefined ? question : await prepare(signal);
+      if (whole instanceof Error || signal.aborted) return whole instanceof Error ? whole : new Error('the wait is over');
+      return await decide(whole, rules, signal);
     } catch {
       return new Error('the auto agent failed');
     }
   };
-  const mayAnswer = (sessionId: string): boolean => {
+  const mayAnswer = (sessionId: string, applies = (): boolean => true): boolean => {
     try {
-      return belowCap(sessionId) && !paused(sessionId);
+      return belowCap(sessionId) && !paused(sessionId) && applies();
     } catch {
       return false;
     }
@@ -92,9 +100,13 @@ export function createGates({ decide, now, schedule, belowCap, paused, changed }
   const endAsOwner = (sessionId: string): void => {
     gates.get(sessionId)?.end(OWNER);
   };
+  const endAll = (): void => {
+    for (const sessionId of [...gates.keys()]) endAsOwner(sessionId);
+  };
 
-  const run = ({ sessionId, kind, question, rules, openedAt, gone, asked }: GateInput): Promise<GateEnd> =>
+  const run = (input: GateInput): Promise<GateEnd> =>
     new Promise((resolve) => {
+      const { sessionId, kind, rules, openedAt, gone, asked } = input;
       const calledAt = now();
       const call = new AbortController();
       let wait: AutoWait = { id: randomUUID(), openedAt, endsAt: openedAt + firstWaitSeconds(rules) * 1000 };
@@ -141,7 +153,7 @@ export function createGates({ decide, now, schedule, belowCap, paused, changed }
       const gate: OpenGate = { waitId: wait.id, kind, end };
 
       const answerNow = (answer: AnswerEnd): void => {
-        end(mayAnswer(sessionId) ? answer : OWNER);
+        end(mayAnswer(sessionId, () => input.applies?.(answer.rule) ?? true) ? answer : OWNER);
       };
       /** Answers when the window is over. `budget`: how long its timers may still run, whatever the clock says. */
       const answerAtEnd = (answer: AnswerEnd, windowMs: number, budget = windowMs + GRACE_MS): void => {
@@ -197,7 +209,7 @@ export function createGates({ decide, now, schedule, belowCap, paused, changed }
       cancelTimer = schedule(AUTO_DECIDE_TIMEOUT_MS, () => {
         end(OWNER);
       });
-      void ask(question, rules, call.signal).then(decided);
+      void ask(input, call.signal).then(decided);
     });
 
   return {
@@ -214,9 +226,10 @@ export function createGates({ decide, now, schedule, belowCap, paused, changed }
       return true;
     },
     ownerActed: endAsOwner,
+    endAll,
     stop: () => {
       stopped = true;
-      for (const sessionId of [...gates.keys()]) endAsOwner(sessionId);
+      endAll();
     },
   };
 }

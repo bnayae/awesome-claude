@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -276,11 +276,20 @@ describe('with the real service', () => {
     });
     const tool = { ...base, hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: {} };
     await run('report.mjs', { ...base, hook_event_name: 'UserPromptSubmit', prompt: 'paint' });
+    /** The hook of the call, then its lines in the transcript, as Claude Code does it. */
+    const callTool = async (name: string, id: string): Promise<void> => {
+      const file = path.join(home, 's1.jsonl');
+      await run('report.mjs', { ...base, transcript_path: file, hook_event_name: 'PreToolUse', tool_name: name, tool_input: {}, tool_use_id: id });
+      const lines = [{ type: 'user', message: { content: 'paint' } }, ...[{ type: 'text', text: 'I have two colors.' }, { type: 'tool_use', id, name }].map((part) => ({ type: 'assistant', message: { content: [part] } }))];
+      appendFileSync(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
+    };
 
+    await callTool('AskUserQuestion', 'toolu_1');
     expect(JSON.parse((await run('permission.mjs', dialog)).stdout)).toEqual(allow({ ...dialog.tool_input, answers: ANSWERS }));
     expect((await run('answered.mjs', { ...base, hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion' })).stdout).toContain('Answered by the owner');
     expect((await run('report.mjs', tool)).stdout).toBe('');
 
+    await callTool('ExitPlanMode', 'toolu_2');
     expect(JSON.parse((await run('permission.mjs', plan)).stdout)).toEqual(allow(plan.tool_input));
     expect((await run('report.mjs', tool)).stdout).toContain('Answered by the owner');
     expect((await run('report.mjs', tool)).stdout).toBe('');

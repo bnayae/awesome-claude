@@ -121,6 +121,7 @@ describe('checkDecision leaves the question to the owner', () => {
     ['a preview', dialog({ ...STORAGE, options: [{ label: 'SQLite', preview: '$ git push origin main' }] }), good],
     ['the plan', plan(`1. Add the list\n${'2. More work\n'.repeat(50)}3. Merge the branch`), answer('plan-gate')],
     ['the message before a plan', { kind: 'plan', plan: '1. Add the list', lastMessage: 'This one also deploys.' }, answer('plan-gate')],
+    ['the message before a page question', { kind: 'page', spec: { kind: 'approval', question: 'Start?' }, lastMessage: 'Next I drop the table.' }, answer('next-stage')],
     ['the detail of a page question', { kind: 'page', spec: { kind: 'approval', question: 'Start?', detail: 'It sends an invite.' } }, answer('next-stage')],
     ['an option of a page question', { kind: 'page', spec: { kind: 'choice', question: 'Which?', options: ['A', 'Force it'] } }, answer('take-recommended', { answers: [['A']] })],
     ['the link of a page question', { kind: 'page', spec: { kind: 'approval', question: 'Start?', link: 'https://example.com/deploy/7' } }, answer('next-stage')],
@@ -138,6 +139,10 @@ describe('checkDecision leaves the question to the owner', () => {
 
   test('a cut message before a dialog', () => {
     expect(checkDecision({ kind: 'dialog', items: [STORAGE], lastMessage: 'x'.repeat(LAST_MESSAGE_MAX) }, RULES, good)).toEqual(OWNER);
+  });
+
+  test('a cut message before a page question', () => {
+    expect(checkDecision({ kind: 'page', spec: { kind: 'approval', question: 'Start?' }, lastMessage: 'x'.repeat(LAST_MESSAGE_MAX) }, RULES, answer('next-stage'))).toEqual({ kind: 'owner', question: answer('next-stage').question });
   });
 
   test('a dialog whose preview makes it too long', () => {
@@ -254,6 +259,8 @@ describe('decideInput', () => {
     expect(blocks(decideInput({ kind: 'plan', plan: '1. List', lastMessage: 'Here is the plan.' }, RULES)).slice(1)).toEqual(['Here is the plan.', '1. List']);
     const [, before, items] = blocks(decideInput({ kind: 'dialog', items: [STORAGE, PARTS], lastMessage: 'One choice.' }, RULES));
     expect(before).toBe('One choice.');
+    const page: AutoQuestion = { kind: 'page', spec: { kind: 'approval', question: 'Start?' }, lastMessage: 'All is ready.' };
+    expect(blocks(decideInput(page, RULES)).slice(1)).toEqual(['All is ready.', '{"kind":"approval","question":"Start?"}']);
     expect(JSON.parse(items ?? '')).toEqual([STORAGE, PARTS]);
   });
 

@@ -17,12 +17,12 @@ export interface AutoItem {
   readonly multiSelect: boolean;
 }
 
-/** A question that Claude asks the owner. `lastMessage` of a dialog and a plan: what Claude wrote before it. */
+/** A question that Claude asks the owner. `lastMessage` of the other kinds: what Claude wrote before it. */
 export type AutoQuestion =
   | { readonly kind: 'chat'; readonly lastMessage: string }
   | { readonly kind: 'dialog'; readonly items: readonly AutoItem[]; readonly lastMessage?: string }
   | { readonly kind: 'plan'; readonly plan: string; readonly lastMessage?: string }
-  | { readonly kind: 'page'; readonly spec: AskSpec };
+  | { readonly kind: 'page'; readonly spec: AskSpec; readonly lastMessage?: string };
 
 export type AutoDecision =
   | {
