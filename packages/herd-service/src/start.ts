@@ -37,7 +37,7 @@ async function start(home: string, serviceScript: string, env: NodeJS.ProcessEnv
       const spawnedHere = spawned && info.pid !== passedOverPid;
       const current = spawnedHere || compareVersions(health.version ?? '0.0.0', ownVersion) >= 0;
       if (health.protocol >= PROTOCOL_VERSION && current) return info;
-      await fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-herd-token': info.token } }).catch(() => undefined);
+      await fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-herd-token': info.token }, signal: AbortSignal.timeout(2_000) }).catch(() => undefined);
       // Wait until it stops answering, so the new service does not find it alive and leave.
       while (Date.now() <= deadline && (await verifiedHealth(info, 500)) !== null) await pause();
       // The service spawned before may have found this one alive and left: spawn again.

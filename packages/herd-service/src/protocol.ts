@@ -227,28 +227,51 @@ export function proveChallenge(answerKey: string, challenge: string): string {
   return createHmac('sha256', answerKey).update(`challenge:${challenge}`).digest('hex');
 }
 
+export interface Health {
+  readonly protocol: number;
+  readonly pid: number;
+  readonly version?: string;
+}
+/** `slow`: no answer in time. `refused`: nobody listens. `stranger`: it cannot prove that it is the service. */
+export type HealthAnswer = { readonly kind: 'ok'; readonly health: Health } | { readonly kind: 'slow' | 'refused' | 'stranger' };
+
 /**
  * Asks the service in `info` for its health with a fresh challenge, and accepts it only when it
  * proves the answer key from the 0600 file. A process that took over a dead service's port cannot.
  */
-export async function verifiedHealth(info: { port: number; token: string; answerKey: string; pid: number }, timeoutMs: number): Promise<{ protocol: number; pid: number; version?: string } | null> {
+export async function askHealth(info: { port: number; token: string; answerKey: string; pid: number }, timeoutMs: number): Promise<HealthAnswer> {
   const challenge = randomBytes(16).toString('hex');
   try {
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, {
       headers: { 'x-herd-token': info.token, 'x-herd-challenge': challenge },
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const body: unknown = res.ok ? await res.json() : null;
-    if (!isRecord(body)) return null;
+    const text = res.ok ? await res.text() : '';
+    const body = parseJson(text);
+    if (!isRecord(body)) return { kind: 'stranger' };
     const protocol = num(body, 'protocol');
     const pid = num(body, 'pid');
     const proof = Buffer.from(str(body, 'proof') ?? '');
     const expected = Buffer.from(proveChallenge(info.answerKey, challenge));
-    if (protocol === undefined || pid !== info.pid || proof.length !== expected.length || !timingSafeEqual(proof, expected)) return null;
+    if (protocol === undefined || pid !== info.pid || proof.length !== expected.length || !timingSafeEqual(proof, expected)) return { kind: 'stranger' };
     // An older service sends no version.
     const version = str(body, 'version');
-    return version === undefined ? { protocol, pid } : { protocol, pid, version };
-  } catch {
-    return null;
+    return { kind: 'ok', health: version === undefined ? { protocol, pid } : { protocol, pid, version } };
+  } catch (error) {
+    return { kind: error instanceof Error && error.name === 'TimeoutError' ? 'slow' : 'refused' };
   }
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** As `askHealth`: the health, or null when the service gave no good answer in time. */
+export async function verifiedHealth(info: Parameters<typeof askHealth>[0], timeoutMs: number): Promise<Health | null> {
+  const answer = await askHealth(info, timeoutMs);
+  return answer.kind === 'ok' ? answer.health : null;
 }

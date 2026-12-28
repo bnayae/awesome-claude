@@ -3731,9 +3731,9 @@ var require_websocket_server = __commonJS({
 });
 
 // src/main.ts
-var import_node_fs14 = require("node:fs");
+var import_node_fs15 = require("node:fs");
 var import_node_os4 = require("node:os");
-var import_node_path11 = __toESM(require("node:path"), 1);
+var import_node_path12 = __toESM(require("node:path"), 1);
 
 // ../model/src/guards.ts
 function isRecord(value) {
@@ -5418,8 +5418,8 @@ function listOf(value, parse2) {
   return parsed;
 }
 function pathOf(json, key) {
-  const path12 = str(json, key);
-  return path12 !== void 0 && ABSOLUTE_PATH.test(path12) ? path12 : null;
+  const path13 = str(json, key);
+  return path13 !== void 0 && ABSOLUTE_PATH.test(path13) ? path13 : null;
 }
 function parseRef(json) {
   if (!isRecord(json)) return null;
@@ -5572,10 +5572,10 @@ function parsePageClientMessage(json) {
     return { type, askId, answer: json["answer"] };
   }
   if (type === "trust-rules") {
-    const path12 = str(json, "path");
+    const path13 = str(json, "path");
     const hash = str(json, "hash");
-    if (path12 === void 0 || path12 === "" || hash === void 0 || !SHA256_HEX.test(hash)) return null;
-    return { type, path: path12, hash };
+    if (path13 === void 0 || path13 === "" || hash === void 0 || !SHA256_HEX.test(hash)) return null;
+    return { type, path: path13, hash };
   }
   if (type === "auto-hold") {
     const waitId = str(json, "waitId");
@@ -6170,7 +6170,7 @@ function createTrustStore(home, log) {
   function save(entries) {
     const { data, files: files2, writable } = loadFiles(home, log);
     if (!writable) return null;
-    const changed = Object.fromEntries(entries.map(({ path: path12, hash }) => [path12, hash]));
+    const changed = Object.fromEntries(entries.map(({ path: path13, hash }) => [path13, hash]));
     try {
       saveVersioned(home, SPEC, { ...data, files: { ...files2, ...changed } });
     } catch (error) {
@@ -6178,25 +6178,25 @@ function createTrustStore(home, log) {
       log(`the save of auto-trust.json failed with ${errorCode(error)}`);
       return null;
     }
-    return entries.map(({ path: path12 }) => ({ path: path12, hash: files2[path12] }));
+    return entries.map(({ path: path13 }) => ({ path: path13, hash: files2[path13] }));
   }
   return {
-    isTrusted: (path12, hash) => loadFiles(home, log).files[path12] === hash,
-    trust: (path12, hash) => {
+    isTrusted: (path13, hash) => loadFiles(home, log).files[path13] === hash,
+    trust: (path13, hash) => {
       let current;
       try {
-        current = hashFile((0, import_node_fs3.readFileSync)(path12));
+        current = hashFile((0, import_node_fs3.readFileSync)(path13));
       } catch {
         return false;
       }
-      return current === hash && save([{ path: path12, hash }]) !== null;
+      return current === hash && save([{ path: path13, hash }]) !== null;
     },
     trustAhead: (files2) => {
       if (files2.length === 0) return () => void 0;
       const replaced = save(files2);
       if (replaced === null) return null;
       return (paths) => {
-        if (save(replaced.filter(({ path: path12 }) => paths.includes(path12))) === null) throw new Error("the old trust could not be put back in auto-trust.json");
+        if (save(replaced.filter(({ path: path13 }) => paths.includes(path13))) === null) throw new Error("the old trust could not be put back in auto-trust.json");
       };
     }
   };
@@ -6807,7 +6807,7 @@ async function prepareHome(options) {
 
 // src/server.ts
 var import_node_crypto8 = require("node:crypto");
-var import_node_fs13 = require("node:fs");
+var import_node_fs14 = require("node:fs");
 var import_node_http = require("node:http");
 
 // ../../node_modules/.pnpm/ws@8.22.1/node_modules/ws/wrapper.mjs
@@ -6819,6 +6819,16 @@ var import_sender = __toESM(require_sender(), 1);
 var import_subprotocol = __toESM(require_subprotocol(), 1);
 var import_websocket = __toESM(require_websocket(), 1);
 var import_websocket_server = __toESM(require_websocket_server(), 1);
+
+// src/alive.ts
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+}
 
 // src/auto-answers.ts
 var import_node_crypto4 = require("node:crypto");
@@ -7279,10 +7289,10 @@ function cutCharBytes(bytes) {
   }
   return 0;
 }
-async function readNewLines(path12, from, maxBytes = MAX_READ) {
+async function readNewLines(path13, from, maxBytes = MAX_READ) {
   try {
-    if (!(await (0, import_promises.stat)(path12)).isFile()) return new Error(`not a regular file: ${path12}`);
-    const file = await (0, import_promises.open)(path12, "r");
+    if (!(await (0, import_promises.stat)(path13)).isFile()) return new Error(`not a regular file: ${path13}`);
+    const file = await (0, import_promises.open)(path13, "r");
     try {
       const { size } = await file.stat();
       const start = size < from.offset ? { offset: 0, rest: "" } : from;
@@ -7371,19 +7381,19 @@ function textBeforeCall(lines, toolUseId, whole) {
   }
   return whole ? found() : new Error(UNCLEAR);
 }
-async function readTail(path12) {
+async function readTail(path13) {
   try {
-    const { size } = await (0, import_promises2.stat)(path12);
+    const { size } = await (0, import_promises2.stat)(path13);
     const offset = Math.max(0, size - TAIL_BYTES);
-    const read2 = await readNewLines(path12, { offset, rest: "" }, TAIL_BYTES);
+    const read2 = await readNewLines(path13, { offset, rest: "" }, TAIL_BYTES);
     if (read2 instanceof Error) return new Error(UNREADABLE);
     return { lines: offset === 0 ? read2.lines : read2.lines.slice(1), rest: read2.rest, whole: offset === 0 };
   } catch {
     return new Error(UNREADABLE);
   }
 }
-async function isUnanswered({ path: path12, toolUseId }) {
-  const tail = await readTail(path12);
+async function isUnanswered({ path: path13, toolUseId }) {
+  const tail = await readTail(path13);
   if (tail instanceof Error) return false;
   const at2 = callAt(tail.lines, toolUseId);
   return at2 !== -1 && ![...tail.lines.slice(at2 + 1), tail.rest].some((line) => line.includes(toolUseId));
@@ -7421,10 +7431,10 @@ function resultOf(lines, toolUseId) {
   }
   return void 0;
 }
-async function wasDone({ path: path12, toolUseId }, schedule) {
+async function wasDone({ path: path13, toolUseId }, schedule) {
   const never = new AbortController().signal;
   for (let looks = 0; ; looks += 1) {
-    const tail = await readTail(path12);
+    const tail = await readTail(path13);
     const result = tail instanceof Error ? void 0 : resultOf(tail.lines, toolUseId);
     if (result !== void 0) return result.error === void 0 || result.error === false;
     if (tail instanceof Error || looks === LOOKS) return false;
@@ -7876,8 +7886,8 @@ function createAutoAnswers(deps) {
       }
       if (event.event === "PreToolUse" && event.agentId === void 0) {
         const opens = askedBy(sessionId, event.toolName, event.toolInput);
-        const { transcriptPath: path12, toolUseId } = event;
-        if (opens !== void 0 && path12 !== void 0 && toolUseId !== void 0) toolCalls.set(callKey(sessionId, opens), { path: path12, toolUseId });
+        const { transcriptPath: path13, toolUseId } = event;
+        if (opens !== void 0 && path13 !== void 0 && toolUseId !== void 0) toolCalls.set(callKey(sessionId, opens), { path: path13, toolUseId });
         else if (opens !== void 0) toolCalls.delete(callKey(sessionId, opens));
         if (opens === void 0 && event.toolName === "Bash") toolCalls.delete(callKey(sessionId, "page"));
       }
@@ -8193,13 +8203,13 @@ function servePage(req, res, route, access) {
     res.writeHead(403).end();
     return;
   }
-  const path12 = pagePath(route);
-  if (path12 === null || path12.part === "socket" || req.method !== "GET") {
+  const path13 = pagePath(route);
+  if (path13 === null || path13.part === "socket" || req.method !== "GET") {
     res.writeHead(404).end();
     return;
   }
-  const { sessionId } = path12;
-  const ticket = path12.part === "shell" ? new URL(req.url ?? "/", "http://x").searchParams.get("t") : null;
+  const { sessionId } = path13;
+  const ticket = path13.part === "shell" ? new URL(req.url ?? "/", "http://x").searchParams.get("t") : null;
   if (ticket !== null) {
     if (!ticketValid(access.pageKey, sessionId, ticket)) {
       res.writeHead(403).end();
@@ -8212,16 +8222,16 @@ function servePage(req, res, route, access) {
     res.writeHead(403).end();
     return;
   }
-  if (path12.part === "shell") {
+  if (path13.part === "shell") {
     res.writeHead(200, { ...PRIVATE, "content-type": "text/html; charset=utf-8", "content-security-policy": access.shellPolicy }).end(access.shell(sessionId));
     return;
   }
-  if (path12.part === "fonts-css") {
+  if (path13.part === "fonts-css") {
     res.writeHead(200, { ...PRIVATE, "content-type": "text/css; charset=utf-8", "x-content-type-options": "nosniff" }).end(access.fonts.css);
     return;
   }
-  if (path12.part === "font") {
-    const bytes = Object.hasOwn(access.fonts.files, path12.font) ? access.fonts.files[path12.font] : void 0;
+  if (path13.part === "font") {
+    const bytes = Object.hasOwn(access.fonts.files, path13.font) ? access.fonts.files[path13.font] : void 0;
     if (bytes === void 0) {
       res.writeHead(404).end();
       return;
@@ -8232,10 +8242,10 @@ function servePage(req, res, route, access) {
   res.writeHead(200, { ...PRIVATE, "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff" }).end(access.pageAsset());
 }
 function pageSocketSession(req, route, access) {
-  const path12 = pagePath(route);
-  if (path12?.part !== "socket") return null;
+  const path13 = pagePath(route);
+  if (path13?.part !== "socket") return null;
   if (!hostAllowed(req.headers.host, access.port) || !originAllowed(req.headers.origin, access.port)) return null;
-  return cookieValid(req, access, path12.sessionId) ? path12.sessionId : null;
+  return cookieValid(req, access, path13.sessionId) ? path13.sessionId : null;
 }
 function untrustedOf(session2, read2) {
   const cwd = session2?.cwd;
@@ -8393,6 +8403,136 @@ function saveMonitorLinks(home, links) {
   saveVersioned(home, SPEC4, { links });
 }
 
+// src/protocol.ts
+var import_node_crypto7 = require("node:crypto");
+var PROTOCOL_VERSION = 5;
+function parseAutoHold(json) {
+  if (!isRecord(json)) return null;
+  const sessionId = str(json, "sessionId") ?? "";
+  const waitId = str(json, "waitId") ?? "";
+  return sessionId === "" || waitId === "" ? null : { sessionId, waitId };
+}
+function parseAutoUndo(json) {
+  const sessionId = isRecord(json) ? str(json, "sessionId") ?? "" : "";
+  const undo = parseUndoRequest(json);
+  return sessionId === "" || undo === null ? null : { sessionId, ...undo };
+}
+function parseAutoClose(json) {
+  const sessionId = isRecord(json) ? str(json, "sessionId") ?? "" : "";
+  const answerId = parseAnswerId(json);
+  return sessionId === "" || answerId === null ? null : { sessionId, answerId };
+}
+function parseClientMessage(json) {
+  if (!isRecord(json)) return null;
+  const type = str(json, "type");
+  if (type === "hello") {
+    const protocol = num(json, "protocol");
+    const role = str(json, "role");
+    if (protocol === void 0 || role !== "view" && role !== "mod" && role !== "status") return null;
+    return { type, protocol, role };
+  }
+  if (type === "stop") {
+    const sessionId = str(json, "sessionId");
+    return sessionId === void 0 ? null : { type, sessionId };
+  }
+  if (type === "open-page") {
+    const sessionId = str(json, "sessionId");
+    const choice = parseOpenChoice(json);
+    return sessionId === void 0 || choice === null ? null : { ...choice, sessionId };
+  }
+  if (type === "set-chrome-profile") {
+    const profile = parseProfileSetting(json);
+    return profile === void 0 ? null : { type, profile };
+  }
+  if (type === "auto-hold") {
+    const hold = parseAutoHold(json);
+    return hold === null ? null : { type, ...hold };
+  }
+  if (type === "auto-undo") {
+    const undo = parseAutoUndo(json);
+    return undo === null ? null : { type, ...undo };
+  }
+  if (type === "auto-close") {
+    const close = parseAutoClose(json);
+    return close === null ? null : { type, ...close };
+  }
+  if (type === "answer") {
+    const requestId = str(json, "requestId");
+    const behavior = str(json, "behavior");
+    if (requestId === void 0 || behavior !== "allow" && behavior !== "deny") return null;
+    return { type, requestId, behavior };
+  }
+  return null;
+}
+function signAnswer(answerKey, nonce, behavior) {
+  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:${behavior}`).digest("hex");
+}
+function signContinue(answerKey, nonce, reason) {
+  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:continue:${reason}`).digest("hex");
+}
+function signDialogAnswer(answerKey, nonce, answers) {
+  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:answer:${JSON.stringify(answers)}`).digest("hex");
+}
+function signPlanApproval(answerKey, nonce) {
+  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:approve-plan`).digest("hex");
+}
+function signNote(answerKey, nonce, note) {
+  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:note:${note}`).digest("hex");
+}
+function signPrompt(answerKey, nonce, sessionId, { kind, answerId, text: text3 }) {
+  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:${kind}:${JSON.stringify([sessionId, answerId, text3])}`).digest("hex");
+}
+function proveChallenge(answerKey, challenge) {
+  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`challenge:${challenge}`).digest("hex");
+}
+async function askHealth(info, timeoutMs) {
+  const challenge = (0, import_node_crypto7.randomBytes)(16).toString("hex");
+  try {
+    const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, {
+      headers: { "x-herd-token": info.token, "x-herd-challenge": challenge },
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    const text3 = res.ok ? await res.text() : "";
+    const body = parseJson2(text3);
+    if (!isRecord(body)) return { kind: "stranger" };
+    const protocol = num(body, "protocol");
+    const pid = num(body, "pid");
+    const proof = Buffer.from(str(body, "proof") ?? "");
+    const expected = Buffer.from(proveChallenge(info.answerKey, challenge));
+    if (protocol === void 0 || pid !== info.pid || proof.length !== expected.length || !(0, import_node_crypto7.timingSafeEqual)(proof, expected)) return { kind: "stranger" };
+    const version = str(body, "version");
+    return { kind: "ok", health: version === void 0 ? { protocol, pid } : { protocol, pid, version } };
+  } catch (error) {
+    return { kind: error instanceof Error && error.name === "TimeoutError" ? "slow" : "refused" };
+  }
+}
+function parseJson2(text3) {
+  try {
+    return JSON.parse(text3);
+  } catch {
+    return void 0;
+  }
+}
+
+// src/takeover.ts
+var TAKEOVER_TIMES = { checkMs: 2e3, waitMs: 12e3 };
+var PAUSE_MS = 200;
+async function findPlace(home, { checkMs, waitMs }) {
+  let silent;
+  for (; ; ) {
+    const info = readServiceInfo(home);
+    if (info === null) return { kind: "free", reason: "first" };
+    if (silent?.port !== info.port) silent = { port: info.port, since: performance.now() };
+    const { kind } = await askHealth(info, checkMs);
+    if (kind === "ok") return { kind: "taken", pid: info.pid };
+    if (readServiceInfo(home)?.port !== info.port) continue;
+    if (!isAlive(info.pid)) return { kind: "free", reason: "dead", from: info.pid };
+    if (kind !== "slow") return { kind: "free", reason: kind, from: info.pid };
+    if (performance.now() - silent.since >= waitMs) return { kind: "free", reason: "no-answer", from: info.pid };
+    await new Promise((done) => setTimeout(done, PAUSE_MS));
+  }
+}
+
 // src/task-guides-store.ts
 var TASK_GUIDES_VERSION = 1;
 var MIGRATIONS4 = [(data) => data];
@@ -8449,6 +8589,26 @@ function saveStats(home, days) {
   saveVersioned(home, SPEC7, { days });
 }
 
+// src/service-log.ts
+var import_node_fs12 = require("node:fs");
+var import_node_path11 = __toESM(require("node:path"), 1);
+var SERVICE_LOG_MAX = 500;
+var FILE3 = "service.log";
+function logService(home, line) {
+  const file = import_node_path11.default.join(home, FILE3);
+  try {
+    (0, import_node_fs12.appendFileSync)(file, `${JSON.stringify(line)}
+`, { mode: 384 });
+    const lines = (0, import_node_fs12.readFileSync)(file, "utf8").split("\n").filter((one) => one !== "");
+    if (lines.length <= SERVICE_LOG_MAX) return;
+    const tmp = `${file}.${String(process.pid)}.tmp`;
+    (0, import_node_fs12.writeFileSync)(tmp, `${lines.slice(-SERVICE_LOG_MAX).join("\n")}
+`, { mode: 384 });
+    (0, import_node_fs12.renameSync)(tmp, file);
+  } catch {
+  }
+}
+
 // src/usage-store.ts
 var USAGE_VERSION = 1;
 var USAGE_MIGRATIONS = [(data) => data];
@@ -8462,7 +8622,7 @@ function saveUsage(home, days) {
 }
 
 // src/rebuild.ts
-var import_node_fs12 = require("node:fs");
+var import_node_fs13 = require("node:fs");
 var import_promises3 = require("node:fs/promises");
 var import_node_readline = require("node:readline");
 var TASKS_CALL = /\bherd\b[^\s"']*[\\/]scripts[\\/]tasks\.mjs["']?\s+(?:"[^"]*"|'[^']*'|\S+)\s+'([^']*)'/;
@@ -8605,15 +8765,15 @@ function createBuilder() {
   const result = () => ({ changes: [...changes], jobs: jobs.map(settled), subagents: subs.map((sub) => ({ ...sub })) });
   return { add, result };
 }
-async function rebuildFromTranscript(path12) {
+async function rebuildFromTranscript(path13) {
   try {
-    if (!(await (0, import_promises3.stat)(path12)).isFile()) return new Error(`not a regular file: ${path12}`);
+    if (!(await (0, import_promises3.stat)(path13)).isFile()) return new Error(`not a regular file: ${path13}`);
   } catch (error) {
     return error instanceof Error ? error : new Error(String(error));
   }
   const builder = createBuilder();
   return new Promise((resolve) => {
-    const stream = (0, import_node_fs12.createReadStream)(path12, { encoding: "utf8" });
+    const stream = (0, import_node_fs13.createReadStream)(path13, { encoding: "utf8" });
     const lines = (0, import_node_readline.createInterface)({ input: stream, crlfDelay: Number.POSITIVE_INFINITY });
     const fail = (error) => {
       resolve(error);
@@ -8628,109 +8788,6 @@ async function rebuildFromTranscript(path12) {
       resolve(builder.result());
     });
   });
-}
-
-// src/protocol.ts
-var import_node_crypto7 = require("node:crypto");
-var PROTOCOL_VERSION = 5;
-function parseAutoHold(json) {
-  if (!isRecord(json)) return null;
-  const sessionId = str(json, "sessionId") ?? "";
-  const waitId = str(json, "waitId") ?? "";
-  return sessionId === "" || waitId === "" ? null : { sessionId, waitId };
-}
-function parseAutoUndo(json) {
-  const sessionId = isRecord(json) ? str(json, "sessionId") ?? "" : "";
-  const undo = parseUndoRequest(json);
-  return sessionId === "" || undo === null ? null : { sessionId, ...undo };
-}
-function parseAutoClose(json) {
-  const sessionId = isRecord(json) ? str(json, "sessionId") ?? "" : "";
-  const answerId = parseAnswerId(json);
-  return sessionId === "" || answerId === null ? null : { sessionId, answerId };
-}
-function parseClientMessage(json) {
-  if (!isRecord(json)) return null;
-  const type = str(json, "type");
-  if (type === "hello") {
-    const protocol = num(json, "protocol");
-    const role = str(json, "role");
-    if (protocol === void 0 || role !== "view" && role !== "mod" && role !== "status") return null;
-    return { type, protocol, role };
-  }
-  if (type === "stop") {
-    const sessionId = str(json, "sessionId");
-    return sessionId === void 0 ? null : { type, sessionId };
-  }
-  if (type === "open-page") {
-    const sessionId = str(json, "sessionId");
-    const choice = parseOpenChoice(json);
-    return sessionId === void 0 || choice === null ? null : { ...choice, sessionId };
-  }
-  if (type === "set-chrome-profile") {
-    const profile = parseProfileSetting(json);
-    return profile === void 0 ? null : { type, profile };
-  }
-  if (type === "auto-hold") {
-    const hold = parseAutoHold(json);
-    return hold === null ? null : { type, ...hold };
-  }
-  if (type === "auto-undo") {
-    const undo = parseAutoUndo(json);
-    return undo === null ? null : { type, ...undo };
-  }
-  if (type === "auto-close") {
-    const close = parseAutoClose(json);
-    return close === null ? null : { type, ...close };
-  }
-  if (type === "answer") {
-    const requestId = str(json, "requestId");
-    const behavior = str(json, "behavior");
-    if (requestId === void 0 || behavior !== "allow" && behavior !== "deny") return null;
-    return { type, requestId, behavior };
-  }
-  return null;
-}
-function signAnswer(answerKey, nonce, behavior) {
-  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:${behavior}`).digest("hex");
-}
-function signContinue(answerKey, nonce, reason) {
-  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:continue:${reason}`).digest("hex");
-}
-function signDialogAnswer(answerKey, nonce, answers) {
-  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:answer:${JSON.stringify(answers)}`).digest("hex");
-}
-function signPlanApproval(answerKey, nonce) {
-  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:approve-plan`).digest("hex");
-}
-function signNote(answerKey, nonce, note) {
-  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:note:${note}`).digest("hex");
-}
-function signPrompt(answerKey, nonce, sessionId, { kind, answerId, text: text3 }) {
-  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`${nonce}:${kind}:${JSON.stringify([sessionId, answerId, text3])}`).digest("hex");
-}
-function proveChallenge(answerKey, challenge) {
-  return (0, import_node_crypto7.createHmac)("sha256", answerKey).update(`challenge:${challenge}`).digest("hex");
-}
-async function verifiedHealth(info, timeoutMs) {
-  const challenge = (0, import_node_crypto7.randomBytes)(16).toString("hex");
-  try {
-    const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, {
-      headers: { "x-herd-token": info.token, "x-herd-challenge": challenge },
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-    const body = res.ok ? await res.json() : null;
-    if (!isRecord(body)) return null;
-    const protocol = num(body, "protocol");
-    const pid = num(body, "pid");
-    const proof = Buffer.from(str(body, "proof") ?? "");
-    const expected = Buffer.from(proveChallenge(info.answerKey, challenge));
-    if (protocol === void 0 || pid !== info.pid || proof.length !== expected.length || !(0, import_node_crypto7.timingSafeEqual)(proof, expected)) return null;
-    const version = str(body, "version");
-    return version === void 0 ? { protocol, pid } : { protocol, pid, version };
-  } catch {
-    return null;
-  }
 }
 
 // src/server.ts
@@ -8764,18 +8821,6 @@ function nonceOf(req) {
   return typeof nonce === "string" && nonce !== "" ? nonce : void 0;
 }
 var SLEPT_MS2 = 6e4;
-async function otherServiceAlive(info, ownPort) {
-  if (info.port === ownPort) return false;
-  return await verifiedHealth(info, 2e3) !== null;
-}
-function isAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error instanceof Error && "code" in error && error.code === "EPERM";
-  }
-}
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let body = "";
@@ -8797,7 +8842,7 @@ function routeOf(url) {
     return null;
   }
 }
-function parseJson2(text3) {
+function parseJson3(text3) {
   try {
     const json = JSON.parse(text3);
     return json;
@@ -8829,9 +8874,9 @@ async function startServer(options) {
   const resolve = (cwd) => {
     const known = places.get(cwd);
     if (known !== void 0) return known;
-    const place = resolvePlace(cwd, options.gitRun);
-    places.set(cwd, place);
-    return place;
+    const place2 = resolvePlace(cwd, options.gitRun);
+    places.set(cwd, place2);
+    return place2;
   };
   let state = EMPTY_HERD;
   const stored = loadStats(options.home, log);
@@ -9164,7 +9209,7 @@ async function startServer(options) {
     if (transcripts.get(sessionId)?.path === transcriptPath || !hasRunningJob2(sessionId)) return;
     let offset = 0;
     try {
-      offset = (0, import_node_fs13.statSync)(transcriptPath).size;
+      offset = (0, import_node_fs14.statSync)(transcriptPath).size;
     } catch {
     }
     transcripts.set(sessionId, { path: transcriptPath, offset, rest: "" });
@@ -9197,7 +9242,7 @@ async function startServer(options) {
   const rebuildPicture = async (sessionId, transcriptPath) => {
     let size = 0;
     try {
-      size = (0, import_node_fs13.statSync)(transcriptPath).size;
+      size = (0, import_node_fs14.statSync)(transcriptPath).size;
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
     }
@@ -9408,7 +9453,7 @@ async function startServer(options) {
       }
       const body = await readBody(req).catch(() => "");
       if (route === "/hook") {
-        const event = parseHookEvent(parseJson2(body));
+        const event = parseHookEvent(parseJson3(body));
         if (event !== null) emit(event);
         const nonce = nonceOf(req);
         const note = event?.event === "PreToolUse" && event.agentId === void 0 && nonce !== void 0 ? auto.takeNote(event.sessionId) : void 0;
@@ -9417,7 +9462,7 @@ async function startServer(options) {
         return;
       }
       if (route === "/auto-note") {
-        const raw = parseJson2(body);
+        const raw = parseJson3(body);
         const sessionId = isRecord(raw) ? raw["sessionId"] : void 0;
         const toolUseId = isRecord(raw) ? raw["toolUseId"] : void 0;
         const nonce = nonceOf(req);
@@ -9431,7 +9476,7 @@ async function startServer(options) {
         return;
       }
       if (route === "/monitor") {
-        const raw = parseJson2(body);
+        const raw = parseJson3(body);
         const sessionId = isRecord(raw) ? raw["sessionId"] : void 0;
         const url = isRecord(raw) ? raw["url"] : void 0;
         if (typeof sessionId !== "string" || sessionId === "" || typeof url !== "string" || !isMonitorUrl(url)) {
@@ -9449,7 +9494,7 @@ async function startServer(options) {
         return;
       }
       if (route === "/task-guide") {
-        const raw = parseJson2(body);
+        const raw = parseJson3(body);
         const sessionId = isRecord(raw) ? raw["sessionId"] : void 0;
         if (typeof sessionId !== "string" || sessionId === "" || sessionId.length > MAX_GUIDE_ID) {
           send(res, 400);
@@ -9461,7 +9506,7 @@ async function startServer(options) {
         return;
       }
       if (route === "/task-state") {
-        const raw = parseJson2(body);
+        const raw = parseJson3(body);
         const sessionId = isRecord(raw) ? raw["sessionId"] : void 0;
         const taskId = isRecord(raw) ? raw["taskId"] : void 0;
         const taskState2 = isRecord(raw) ? parseTaskState(raw["state"]) : null;
@@ -9480,7 +9525,7 @@ async function startServer(options) {
         return;
       }
       if (route === "/tasks") {
-        const raw = parseJson2(body);
+        const raw = parseJson3(body);
         const sessionId = isRecord(raw) ? raw["sessionId"] : void 0;
         const items = isRecord(raw) ? parseTaskItems(raw["tasks"]) : null;
         if (typeof sessionId !== "string" || sessionId === "" || items === null) {
@@ -9501,7 +9546,7 @@ async function startServer(options) {
         return;
       }
       if (route === "/permission") {
-        const raw = parseJson2(body);
+        const raw = parseJson3(body);
         const event = parseHookEvent(raw);
         const nonce = nonceOf(req);
         if (event?.event !== "PermissionRequest" || nonce === void 0) {
@@ -9533,7 +9578,7 @@ async function startServer(options) {
         return;
       }
       if (route === "/auto") {
-        const event = parseHookEvent(parseJson2(body));
+        const event = parseHookEvent(parseJson3(body));
         const nonce = nonceOf(req);
         if (event === null) {
           send(res, 200, {});
@@ -9551,13 +9596,13 @@ async function startServer(options) {
         return;
       }
       if (route === "/auto-hold") {
-        const hold = parseAutoHold(parseJson2(body));
+        const hold = parseAutoHold(parseJson3(body));
         if (hold !== null) auto.hold(hold.sessionId, hold.waitId);
         send(res, hold === null ? 400 : 204);
         return;
       }
       if (route === "/auto-undo") {
-        const undo = parseAutoUndo(parseJson2(body));
+        const undo = parseAutoUndo(parseJson3(body));
         if (undo === null) {
           send(res, 400);
           return;
@@ -9566,13 +9611,13 @@ async function startServer(options) {
         return;
       }
       if (route === "/auto-close") {
-        const close = parseAutoClose(parseJson2(body));
+        const close = parseAutoClose(parseJson3(body));
         if (close === null) send(res, 400);
         else send(res, auto.close(close.sessionId, close.answerId) ? 204 : 404);
         return;
       }
       if (route === "/auto-prompt") {
-        const raw = parseJson2(body);
+        const raw = parseJson3(body);
         const { sessionId, text: text3 } = isRecord(raw) ? raw : {};
         if (typeof sessionId !== "string" || sessionId === "" || typeof text3 !== "string") {
           send(res, 400);
@@ -9583,7 +9628,7 @@ async function startServer(options) {
         return;
       }
       if (route === "/auto-undo/next") {
-        const raw = parseJson2(body);
+        const raw = parseJson3(body);
         const sessionId = isRecord(raw) ? raw["sessionId"] : void 0;
         const { failed, done, pending: pending2, tells } = isRecord(raw) ? raw : {};
         const nonce = nonceOf(req);
@@ -9602,19 +9647,19 @@ async function startServer(options) {
         return;
       }
       if (route === "/auto-rules/list") {
-        serveRules(res, route, parseAutoListRequest(parseJson2(body)), (admin, { cwd }) => admin.list(cwd));
+        serveRules(res, route, parseAutoListRequest(parseJson3(body)), (admin, { cwd }) => admin.list(cwd));
         return;
       }
       if (route === "/auto-rules/change") {
-        serveRules(res, route, parseAutoChangeRequest(parseJson2(body)), (admin, request) => rulesWritten(admin.change(request)));
+        serveRules(res, route, parseAutoChangeRequest(parseJson3(body)), (admin, request) => rulesWritten(admin.change(request)));
         return;
       }
       if (route === "/auto-rules/trust") {
-        serveRules(res, route, parseAutoTrustRequest(parseJson2(body)), (admin, request) => rulesWritten(admin.trust(request)));
+        serveRules(res, route, parseAutoTrustRequest(parseJson3(body)), (admin, request) => rulesWritten(admin.trust(request)));
         return;
       }
       if (route === "/ask") {
-        const raw = parseJson2(body);
+        const raw = parseJson3(body);
         const sessionId = isRecord(raw) ? raw["sessionId"] : void 0;
         const spec = isRecord(raw) ? parseAskSpec(raw["spec"]) : null;
         if (typeof sessionId !== "string" || sessionId === "" || spec === null) {
@@ -9646,7 +9691,7 @@ async function startServer(options) {
       }
       if (route === "/shutdown") {
         send(res, 204);
-        void stop();
+        void stop("asked");
         return;
       }
       send(res, 404);
@@ -9689,7 +9734,7 @@ async function startServer(options) {
       ws.terminate();
     });
     ws.on("message", (data) => {
-      const message = parseClientMessage(parseJson2(rawText(data)));
+      const message = parseClientMessage(parseJson3(rawText(data)));
       if (message?.type === "hello") {
         clients.set(ws, message.role);
         ws.send(JSON.stringify({ type: "snapshot", protocol: PROTOCOL_VERSION, state, setup, days, pages: pagesOf(state), chrome: refreshChrome() }));
@@ -9725,7 +9770,7 @@ async function startServer(options) {
     const owner = readServiceInfo(options.home);
     if (owner?.pid !== process.pid || owner.port !== port) {
       log("service file now names another service, stopping");
-      await stop();
+      await stop("replaced");
       options.onIdleStop?.();
       return;
     }
@@ -9776,23 +9821,28 @@ async function startServer(options) {
     });
     http6.closeAllConnections();
   });
-  const existing = readServiceInfo(options.home);
-  if (existing !== null && await otherServiceAlive(existing, port)) {
+  const logLine = (line) => {
+    logService(options.home, { at: now(), pid: process.pid, ...line });
+  };
+  const place = await findPlace(options.home, options.takeover ?? TAKEOVER_TIMES);
+  if (place.kind === "taken") {
+    logLine({ event: "left", reason: "running", from: place.pid });
     await closeHttp6();
     await new Promise((done) => {
       http.close(() => {
         done();
       });
     });
-    throw new Error(`Herd service already running (pid ${String(existing.pid)})`);
+    throw new Error(`Herd service already running (pid ${String(place.pid)})`);
   }
   writeServiceInfo(options.home, { port, token, answerKey, pid: process.pid, protocol: PROTOCOL_VERSION });
+  logLine(place.reason === "first" ? { event: "start", reason: "first" } : { event: "takeover", reason: place.reason, from: place.from });
   void refreshSetup();
   const raceCheck = setTimeout(() => {
     const owner = readServiceInfo(options.home);
     if (owner?.pid === process.pid && owner.port === port) return;
     log("another service took the service file at start, stopping");
-    void stop().then(() => options.onIdleStop?.());
+    void stop("replaced").then(() => options.onIdleStop?.());
   }, RACE_CHECK_MS);
   let polling = false;
   const pollTimer = setInterval(() => {
@@ -9809,13 +9859,14 @@ async function startServer(options) {
     if (slept || clients.size > 0 || Object.keys(state.agents).length > 0 || auto.isNeeded()) lastBusyAt = now();
     else if (now() - lastBusyAt >= options.idleStopMs) {
       log("idle, stopping");
-      void stop().then(() => options.onIdleStop?.());
+      void stop("idle").then(() => options.onIdleStop?.());
     }
   }, Math.max(10, Math.min(options.idleStopMs / 2, 5e3)));
   const stopSource = options.source?.(emit);
   let stopped;
-  const stop = () => {
+  const stop = (reason = "signal") => {
     stopped ??= (async () => {
+      logLine({ event: "stop", reason });
       clearTimeout(raceCheck);
       auto.stop();
       if (historyTimer !== void 0) {
@@ -9904,12 +9955,12 @@ async function main() {
   await prepareHome({ home, alive: isAlive2, log });
   const claude = process.env["HERD_CLAUDE"] ?? "claude";
   const exec = (_file, args) => execFileRunner(claude, args);
-  const helperCwd = import_node_path11.default.join(home, "helper");
-  (0, import_node_fs14.mkdirSync)(helperCwd, { recursive: true });
-  const helperReal = (0, import_node_fs14.realpathSync)(helperCwd);
+  const helperCwd = import_node_path12.default.join(home, "helper");
+  (0, import_node_fs15.mkdirSync)(helperCwd, { recursive: true });
+  const helperReal = (0, import_node_fs15.realpathSync)(helperCwd);
   const fake = process.argv.includes("--fake");
   const engineOn = autoEnabled(process.env);
-  const userFile = import_node_path11.default.join((0, import_node_os4.homedir)(), ".claude", "herd", "auto.json");
+  const userFile = import_node_path12.default.join((0, import_node_os4.homedir)(), ".claude", "herd", "auto.json");
   const trust = createTrustStore(home, log);
   const ruleAdmin = createRuleAdmin({ userFile, home, engineOn, gitRun: gitRunner, trust, log });
   const auto = engineOn ? {
