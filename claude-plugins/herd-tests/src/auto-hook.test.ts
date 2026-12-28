@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
+import { scriptEnv } from './script-env.js';
 
 /** Each test spawns node: on a loaded machine that alone can take seconds. */
 const SLOW = 30_000;
@@ -71,7 +72,7 @@ const json = (res: ServerResponse, status: number, body: object): void => {
 function runAuto(input: object, env: NodeJS.ProcessEnv = {}): Promise<{ code: number | null; stdout: string; ms: number }> {
   const started = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(scripts, 'auto.mjs')], { env: { ...process.env, HERD_HOME: home, ...env } });
+    const child = spawn(process.execPath, [path.join(scripts, 'auto.mjs')], { env: scriptEnv(home, env) });
     let stdout = '';
     child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
     child.on('close', (code) => { resolve({ code, stdout, ms: Date.now() - started }); });
@@ -146,7 +147,7 @@ test('auto: no service file prints nothing, exit 0', async () => {
 
 test('auto: bad stdin prints nothing, exit 0', async () => {
   await fakeService((_req, res) => { json(res, 200, {}); });
-  const child = spawn(process.execPath, [path.join(scripts, 'auto.mjs')], { env: { ...process.env, HERD_HOME: home } });
+  const child = spawn(process.execPath, [path.join(scripts, 'auto.mjs')], { env: scriptEnv(home) });
   let stdout = '';
   child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
   child.stdin.end('not json');

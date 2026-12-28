@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startServer, type RunningServer } from '@herd/herd-service';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { scriptEnv } from './script-env.js';
 
 // What the hook scripts print for the answer of a rule. The service is a fake on a free port, with its file in a temp home.
 
@@ -65,7 +66,7 @@ async function fakeService(answer: (res: ServerResponse, nonce: string) => void)
 function run(script: string, input: object | string, env: NodeJS.ProcessEnv = {}): Promise<{ code: number | null; stdout: string; ms: number }> {
   const started = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(plugin, 'scripts', script)], { env: { ...process.env, HERD_HOME: home, ...env } });
+    const child = spawn(process.execPath, [path.join(plugin, 'scripts', script)], { env: scriptEnv(home, env) });
     let stdout = '';
     child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
     child.on('close', (code) => { resolve({ code, stdout, ms: Date.now() - started }); });

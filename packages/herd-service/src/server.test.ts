@@ -1658,7 +1658,7 @@ describe('local session page (session monitor)', () => {
     const script = path.join(import.meta.dirname, '../../../claude-plugins/herd/scripts/tasks.mjs');
     /** Runs the plugin's own tasks.mjs against this service, as Claude does. */
     const tasksMjs = (tasks: readonly object[]): Promise<{ code: number | null; stdout: string }> => new Promise((done) => {
-      const child = spawn(process.execPath, [script, 's1', JSON.stringify(tasks)], { env: { ...process.env, HERD_HOME: home } });
+      const child = spawn(process.execPath, [script, 's1', JSON.stringify(tasks)], { env: { ...process.env, HERD_HOME: home, HERD_CLAUDE: 'false', HERD_IDLE_STOP_MS: '5000' } });
       let stdout = '';
       child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
       child.on('close', (code) => { done({ code, stdout }); });
