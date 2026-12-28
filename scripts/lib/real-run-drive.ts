@@ -1,18 +1,21 @@
 // Starts and stops what a real run needs: the built service, Claude in a terminal or behind a host app, and the Herd page's socket.
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { AskAnswer, PageClientMessage } from '../../packages/model/src/index.ts';
 import { isRecord, num, str, type JsonRecord } from '../../packages/model/src/guards.ts';
-import { checkHerdHome, otherServices, pageUrlOf, parseHostLine, parseJson, servicesFrom, yesKey, type ToolCall } from './real-run-facts.ts';
+import { checkHerdHome, otherServices, pageUrlOf, parseHostLine, parseJson, permissionPrompt, servicesFrom, yesKey, type ToolCall } from './real-run-facts.ts';
 
 const exec = promisify(execFile);
 
 /** `print` is a host that shows no interface, as `claude -p` is: Herd's mod does not send prompts there. */
 export type Transport = 'terminal' | 'vscode' | 'desktop' | 'print';
+
+/** An error from outside of Herd that ended a run: the login, Claude itself, a program that is not there. */
+export class Outside extends Error {}
 
 /** Each wait of a run ends with an error when the run is stopped or out of time. */
 export function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -40,12 +43,40 @@ export async function until<T>(read: () => T | undefined | Promise<T | undefined
   }
 }
 
-/** Pid and start time of each process under `roots`, with the roots: a pid alone could be a newer process. */
-async function family(roots: readonly number[]): Promise<ReadonlyMap<number, string>> {
+/**
+ * Watches an open question for `ms`. A session that Herd does not show for `blindMs` is lost: nobody can say that its question
+ * is still open.
+ */
+export async function watchOpen<View>(look: () => Promise<View | undefined>, isOpen: (view: View) => boolean, { ms, blindMs, everyMs, signal }: { readonly ms: number; readonly blindMs: number; readonly everyMs?: number; readonly signal: AbortSignal }): Promise<{ readonly heldMs: number; readonly isOpen: boolean; readonly isLost: boolean }> {
+  const from = Date.now();
+  let seenAt = from;
+  const end = await until(async () => {
+    const view = await look();
+    if (view === undefined) return Date.now() - seenAt > blindMs ? 'lost' : undefined;
+    seenAt = Date.now();
+    return isOpen(view) ? undefined : 'closed';
+  }, ms, signal, everyMs);
+  return { heldMs: Date.now() - from, isOpen: end === undefined, isLost: end === 'lost' };
+}
+
+/** A pid alone could be a newer process of somebody else. */
+export interface Proc {
+  readonly pid: number;
+  readonly start: string;
+}
+
+/** The process that has this pid now. */
+export async function processOf(pid: number): Promise<Proc | undefined> {
+  const { stdout } = await exec('ps', ['-o', 'lstart=', '-p', String(pid)]).catch(() => ({ stdout: '' }));
+  return stdout.trim() === '' ? undefined : { pid, start: stdout.trim() };
+}
+
+/** Pid and start time of each process under `roots`, with the roots that are still the same process. */
+async function family(roots: readonly Proc[]): Promise<ReadonlyMap<number, string>> {
   const { stdout } = await exec('ps', ['-axo', 'pid=,ppid=,lstart='], { maxBuffer: 16 * 1024 * 1024 });
   const rows = [...stdout.matchAll(/^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/gm)].map(([, pid, parent, start = '']) => ({ pid: Number(pid), parent: Number(parent), start }));
   const found = new Map<number, string>();
-  let next = rows.filter(({ pid }) => roots.includes(pid));
+  let next = rows.filter(({ pid, start }) => roots.some((root) => root.pid === pid && root.start === start));
   while (next.length > 0) {
     for (const { pid, start } of next) found.set(pid, start);
     next = rows.filter(({ pid, parent }) => found.has(parent) && !found.has(pid));
@@ -64,14 +95,14 @@ function signalAll(pids: readonly number[], signal: NodeJS.Signals): void {
 }
 
 /** Ends the processes under `roots`, the kind way first. Gives the pids that still run after it. */
-export async function stopFamily(roots: readonly number[]): Promise<readonly number[]> {
+export async function stopFamily(roots: readonly Proc[]): Promise<readonly number[]> {
   if (roots.length === 0) return [];
-  const mine = await family(roots);
+  const mine = [...await family(roots)].map(([pid, start]) => ({ pid, start }));
   const left = async (): Promise<readonly number[]> => {
-    const now = await family([...mine.keys()]);
-    return [...mine].filter(([pid, start]) => now.get(pid) === start).map(([pid]) => pid);
+    const now = await family(mine);
+    return mine.filter(({ pid }) => now.has(pid)).map(({ pid }) => pid);
   };
-  signalAll([...mine.keys()], 'SIGTERM');
+  signalAll(mine.map(({ pid }) => pid), 'SIGTERM');
   for (let i = 0; i < 20 && (await left()).length > 0; i++) await new Promise((resolve) => setTimeout(resolve, 200));
   signalAll(await left(), 'SIGKILL');
   await new Promise((resolve) => setTimeout(resolve, 200));
@@ -91,10 +122,18 @@ function baseEnv(dir: string): NodeJS.ProcessEnv {
   return env;
 }
 
-/** The Herd services that run from outside of `ownDir`: those of the owner. Only looks. */
-export async function ownerServices(ownDir: string): Promise<readonly number[]> {
+async function processesOf(pids: readonly number[]): Promise<readonly Proc[]> {
+  return (await Promise.all(pids.map(processOf))).flatMap((proc) => proc ?? []);
+}
+
+/** The Herd services of the owner: they run from outside of `ownDir`, and no `HERD_HOME` gives them a home of their own, as tests do. Only looks. */
+export async function ownerServices(ownDir: string): Promise<readonly Proc[]> {
   const { stdout } = await exec('ps', ['-axo', 'pid=,command='], { maxBuffer: 16 * 1024 * 1024 });
-  return otherServices(stdout, ownDir);
+  const pids = await Promise.all(otherServices(stdout, ownDir).map(async (pid) => {
+    const withEnv = await exec('ps', ['eww', '-o', 'command=', '-p', String(pid)]).catch(() => ({ stdout: '' }));
+    return /\sHERD_HOME=\S/.test(withEnv.stdout) ? [] : [pid];
+  }));
+  return processesOf(pids.flat());
 }
 
 /** The start time, parent and command of a process. Undefined when it is gone. */
@@ -106,7 +145,7 @@ export async function processLine(pid: number): Promise<string | undefined> {
 /** Ends the Herd services of this plugin copy. A session of a run can start one after the run looked for the last time. */
 export async function stopServicesFrom(plugin: string): Promise<readonly number[]> {
   const { stdout } = await exec('ps', ['-axo', 'pid=,command='], { maxBuffer: 16 * 1024 * 1024 });
-  return stopFamily(servicesFrom(stdout, plugin));
+  return stopFamily(await processesOf(servicesFrom(stdout, plugin)));
 }
 
 function childExit(child: ChildProcess): () => string | undefined {
@@ -117,7 +156,7 @@ function childExit(child: ChildProcess): () => string | undefined {
 }
 
 export interface Service {
-  readonly pid: number;
+  readonly process: Proc;
   readonly port: number;
   /** Where the service reads the user's rules: proof that they are not the owner's. */
   readonly userRules: string;
@@ -125,6 +164,8 @@ export interface Service {
   exit(): string | undefined;
   /** The pid of another service that took over the Herd home. */
   intruder(): number | undefined;
+  /** What the deciding agent was asked, with the time. */
+  decisions(): readonly { readonly at: number; readonly input: string }[];
 }
 
 interface ServiceFile {
@@ -141,6 +182,20 @@ function readServiceFile(herdHome: string): ServiceFile | undefined {
   return pid === undefined || port === undefined || token === undefined ? undefined : { pid, port, token };
 }
 
+/** Keeps what the deciding agent gets, as nothing else shows on which text a rule decided. The agent gets the same input. */
+function claudeWrapper(dir: string): string {
+  const [calls, inputs] = [path.join(dir, 'model-calls.log'), path.join(dir, 'decisions')];
+  return `#!/bin/sh
+export HOME='${process.env['HOME'] ?? ''}'
+[ "$2" = --model ] || exec claude "$@"
+echo "$(date +%s) $3" >> '${calls}'
+[ "$3" = haiku ] && exec claude "$@"
+input='${inputs}'/$$.txt
+cat > "$input"
+exec claude "$@" < "$input"
+`;
+}
+
 /**
  * Starts the built service with a home of its own: `HOME` moves the user's rules, `HERD_HOME` all the rest. Only the
  * `claude` that the service calls to decide gets the real `HOME`, as the login needs it. It reads no settings and no rules.
@@ -150,7 +205,8 @@ export async function startService(dir: string, plugin: string, project: string,
   const env = baseEnv(dir);
   mkdirSync(home, { recursive: true });
   const claude = path.join(dir, 'claude.sh');
-  writeFileSync(claude, `#!/bin/sh\n[ "$2" = --model ] && echo "$(date +%s) $3" >> '${path.join(dir, 'model-calls.log')}'\nexport HOME='${process.env['HOME'] ?? ''}'\nexec claude "$@"\n`);
+  mkdirSync(path.join(dir, 'decisions'), { recursive: true });
+  writeFileSync(claude, claudeWrapper(dir));
   chmodSync(claude, 0o755);
   const log = openSync(path.join(dir, 'service.log'), 'a');
   const child = spawn(process.execPath, [path.join(plugin, 'bin', 'herd-service.cjs')], { cwd: dir, env: { ...env, HOME: home, HERD_CLAUDE: claude }, stdio: ['ignore', log, log] });
@@ -158,7 +214,10 @@ export async function startService(dir: string, plugin: string, project: string,
   try {
     return await connect(child, exit, dir, project, signal);
   } catch (error) {
-    await stopFamily(child.pid === undefined ? [] : [child.pid]);
+    const own = child.pid === undefined || exit() !== undefined ? undefined : await processOf(child.pid);
+    await stopFamily(own === undefined ? [] : [own]);
+    // Without a pid the program itself did not start. Anything later is a failure of the service.
+    if (child.pid === undefined) throw new Outside(`the process of the Herd service did not start: ${exit() ?? ''}`);
     throw error;
   }
 }
@@ -176,15 +235,19 @@ async function connect(child: ChildProcess, exit: () => string | undefined, dir:
   const request = async (route: string, body?: object): Promise<unknown> => {
     const post = body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) };
     const reply = await fetch(`http://127.0.0.1:${String(port)}${route}`, { headers: { 'x-herd-token': token, 'content-type': 'application/json' }, signal: AbortSignal.timeout(10_000), ...post });
+    if (!reply.ok) throw new Error(`the Herd service answered ${String(reply.status)} to ${route}`);
     return parseJson(await reply.text());
   };
+  const own = await processOf(pid);
+  if (own === undefined) throw new Error('the Herd service stopped at its start');
   const rules = await request('/auto-rules/list', { cwd: project });
   const files: readonly unknown[] = isRecord(rules) && Array.isArray(rules['files']) ? rules['files'] : [];
   const user = files.filter(isRecord).find((file) => file['scope'] === 'user');
   const userRules = user === undefined ? '' : (str(user, 'path') ?? '');
   if (!userRules.startsWith(`${home}${path.sep}`)) throw new Error(`the service would read the rules of the owner: ${userRules}`);
+  const decisions = path.join(dir, 'decisions');
   return {
-    pid,
+    process: own,
     port,
     userRules,
     snapshot: () => request('/snapshot'),
@@ -193,6 +256,7 @@ async function connect(child: ChildProcess, exit: () => string | undefined, dir:
       const now = readServiceFile(herdHome);
       return now === undefined || now.pid === pid ? undefined : now.pid;
     },
+    decisions: () => readdirSync(decisions).map((name) => path.join(decisions, name)).map((file) => ({ at: statSync(file).mtimeMs, input: readFileSync(file, 'utf8') })).sort((a, b) => a.at - b.at),
   };
 }
 
@@ -234,14 +298,14 @@ export interface ClaudeOptions {
 }
 
 export interface Claude {
-  readonly roots: readonly number[];
+  readonly roots: readonly Proc[];
   /** Types a prompt and sends it, as the owner. */
   prompt(text: string): Promise<void>;
   /** Answers the open question dialog: one label for each question. */
   dialog(call: ToolCall, labels: readonly string[]): Promise<void>;
   approvePlan(): Promise<void>;
-  /** Lets a permission prompt of the terminal through. The host protocol does it by itself. */
-  permit(): Promise<void>;
+  /** Lets a permission prompt of the terminal through, never the open `question`. The host protocol does it by itself. */
+  permit(question: string | undefined): Promise<void>;
   /** How Claude ended, or undefined while it runs. */
   exit(): Promise<string | undefined>;
   /** What the terminal shows. */
@@ -270,6 +334,9 @@ export function questionsOf(input: JsonRecord): readonly { readonly question: st
   });
 }
 
+/** A permission prompt must stand this long: the call of a question can come into the transcript after its dialog. */
+const PROMPT_STANDS_MS = 4_000;
+
 /** Claude in a terminal of its own tmux server, so no tmux of the owner is touched. */
 export async function startTerminal(options: ClaudeOptions): Promise<Claude> {
   const { dir, project, sessionId, signal, allowed } = options;
@@ -279,6 +346,7 @@ export async function startTerminal(options: ClaudeOptions): Promise<Claude> {
   await tmux('new-session', '-d', '-s', 'run', '-x', '150', '-y', '60', '-c', project, '-e', `HERD_HOME=${checkHerdHome(env, homedir())}`, 'claude', ...claudeArgs(options), ';', 'set-option', '-g', 'remain-on-exit', 'on');
   const [server, pane] = (await tmux('display-message', '-p', '-t', 'run', '#{pid} #{pane_pid}')).trim().split(' ').map(Number);
   if (server === undefined || pane === undefined) throw new Error('tmux gave no pid');
+  const roots = await processesOf([server, pane]);
   const screen = (): Promise<string> => tmux('capture-pane', '-p', '-t', 'run');
   const press = async (...keys: readonly string[]): Promise<void> => {
     for (const key of keys) {
@@ -286,21 +354,25 @@ export async function startTerminal(options: ClaudeOptions): Promise<Claude> {
       await sleep(600, signal);
     }
   };
+  const fails = async (error: Error): Promise<never> => {
+    await stopFamily(roots);
+    throw error;
+  };
   // A new folder: Claude Code asks once whether to trust it.
   const ready = await until(async () => {
     const text = await screen();
     if (/pane is dead/i.test(text)) return false;
     if (/trust this folder/i.test(text)) await press(...(/❯.*\bYes\b/.test(text) ? [] : ['Down']), 'Enter');
     return /^\s*[>❯]\s/m.test(text) && !/trust/i.test(text) ? true : undefined;
-  }, 45_000, signal, 700);
+  }, 45_000, signal, 700).catch(fails);
   if (ready !== true) {
     const text = await screen().catch(() => '');
     writeFileSync(path.join(dir, 'last-screen.txt'), text);
-    await stopFamily([server, pane]);
-    throw new Error(`the terminal of Claude ${ready === false ? 'ended at its start' : 'did not get ready in 45 s'}: ${text.split('\n').map((line) => line.trim()).filter((line) => line !== '').slice(-4).join(' | ').slice(0, 300)}`);
+    return fails(new Outside(`the terminal of Claude ${ready === false ? 'ended at its start' : 'did not get ready in 45 s'}: ${text.split('\n').map((line) => line.trim()).filter((line) => line !== '').slice(-4).join(' | ').slice(0, 300)}`));
   }
+  let standing: { readonly text: string; readonly since: number } | undefined;
   return {
-    roots: [server, pane],
+    roots,
     screen,
     prompt: async (text) => {
       await tmux('send-keys', '-t', 'run', '-l', '--', text);
@@ -313,12 +385,16 @@ export async function startTerminal(options: ClaudeOptions): Promise<Claude> {
       if (key === undefined) throw new Error('the plan dialog shows no yes');
       await press(key);
     },
-    permit: async () => {
-      const text = await screen();
-      const key = /Do you want to|Allow/i.test(text) ? yesKey(text) : undefined;
-      if (key === undefined) return;
-      allowed(text.split('\n').filter((line) => line.trim() !== '').slice(-12).join(' | ').slice(0, 300));
-      await press(key);
+    permit: async (question) => {
+      const found = permissionPrompt(await screen(), question);
+      if (found === undefined || found.text !== standing?.text) {
+        standing = found === undefined ? undefined : { text: found.text, since: Date.now() };
+        return;
+      }
+      if (Date.now() - standing.since < PROMPT_STANDS_MS) return;
+      standing = undefined;
+      allowed(found.text.slice(0, 300));
+      await press(found.key);
     },
     exit: async () => {
       const [dead, status] = (await tmux('display-message', '-p', '-t', 'run', '#{pane_dead} #{pane_dead_status}').catch(() => '1 the terminal is gone')).trim().split(' ');
@@ -363,11 +439,17 @@ export async function startHost(options: ClaudeOptions, transport: Exclude<Trans
   });
   const ask = async (requestId: string, request: object): Promise<void> => {
     send({ type: 'control_request', request_id: requestId, request });
-    if ((await until(() => replies.get(requestId) ?? (exit() === undefined ? undefined : false), 45_000, signal)) !== true) throw new Error(`Claude did not accept ${requestId}: ${exit() ?? 'no answer'}`);
+    if ((await until(() => replies.get(requestId) ?? (exit() === undefined ? undefined : false), 45_000, signal)) !== true) throw new Outside(`Claude did not accept ${requestId}: ${exit() ?? 'no answer'}`);
   };
-  await ask('initialize', { subtype: 'initialize' });
-  // The extension draws the interface of mods, and says so with this message.
-  if (transport !== 'print') await ask('ui_attach', { subtype: 'ui_attach', surface: transport, client_id: 'herd-real-run', viewport: { columns: 100, rows: 40, isFullscreen: false } });
+  const roots = await processesOf(child.pid === undefined ? [] : [child.pid]);
+  try {
+    await ask('initialize', { subtype: 'initialize' });
+    // The extension draws the interface of mods, and says so with this message.
+    if (transport !== 'print') await ask('ui_attach', { subtype: 'ui_attach', surface: transport, client_id: 'herd-real-run', viewport: { columns: 100, rows: 40, isFullscreen: false } });
+  } catch (error) {
+    await stopFamily(roots);
+    throw error;
+  }
   const answer = async (tool: string, change: (input: JsonRecord) => object): Promise<void> => {
     const asked = await until(() => open.get(tool), 10_000, signal);
     if (asked === undefined) throw new Error(`the host has no open ${tool}`);
@@ -375,7 +457,7 @@ export async function startHost(options: ClaudeOptions, transport: Exclude<Trans
     allow(asked.requestId, change(asked.input));
   };
   return {
-    roots: child.pid === undefined ? [] : [child.pid],
+    roots,
     // The stamp that the prompt box of the extension gives.
     prompt: (text) => {
       send({ type: 'user', session_id: '', parent_tool_use_id: null, origin: { kind: 'human' }, message: { role: 'user', content: [{ type: 'text', text }] } });

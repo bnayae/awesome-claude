@@ -106,22 +106,44 @@ export function routeAfter(events: readonly TranscriptEvent[], from: number): Ro
   return given.kind === 'feedback' ? 'hook' : 'mod';
 }
 
-/** They prepare or end a question, so they do not show that Claude works on. */
-const NO_WORK: ReadonlySet<string> = new Set(['ToolSearch', 'TaskStop']);
+/** They prepare or end a question, read its answer, or change the task list: they do not show that Claude works on. */
+const NO_WORK: ReadonlySet<string> = new Set(['ToolSearch', 'TaskStop', 'TaskOutput', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'TodoWrite']);
+/** Claude reads the answer of the page from the output file of its own task. */
+const NO_WORK_ON = /\/tasks\/[\w-]+\.output\b|\/scripts\/tasks\.mjs\b/;
+
+function isWork(call: ToolCall): boolean {
+  const { name, input } = call;
+  return questionKind(call) === undefined && !NO_WORK.has(name) && !NO_WORK_ON.test(str(input, 'file_path') ?? str(input, 'command') ?? '');
+}
 
 /** The first work of Claude after `from`. */
 export function moveOn(events: readonly TranscriptEvent[], from: number): ToolCall | undefined {
-  return events.filter(isCall).find((call) => call.at >= from && questionKind(call) === undefined && !NO_WORK.has(call.name));
+  return events.filter(isCall).find((call) => call.at >= from && isWork(call));
 }
 
-/** Why a run broke for a reason outside of Herd. `exit`: how Claude ended, when the script did not end it. */
+function nameOfError(text: string): string {
+  if (/log ?in|authenticat|oauth|credential/i.test(text)) return 'login';
+  return /\b429\b|rate.?limit|(?:usage|session|weekly) limit/i.test(text) ? 'rate limit' : 'API error';
+}
+
+/** An error from outside of Herd, also one that Claude got over. `exit`: how Claude ended, when the script did not end it. */
 export function outsideReason(events: readonly TranscriptEvent[], exit: string | undefined): string | undefined {
   const error = events.find((event) => event.kind === 'api-error');
-  if (error !== undefined) {
-    if (/log ?in|authenticat|oauth|credential/i.test(error.text)) return 'login';
-    return /\b429\b|rate.?limit|(?:usage|session|weekly) limit/i.test(error.text) ? 'rate limit' : 'API error';
-  }
+  if (error !== undefined) return nameOfError(error.text);
   return exit === undefined ? undefined : `Claude stopped by itself: ${exit}`;
+}
+
+/** The error from outside that ended the work of Claude: nothing of Claude came after it. */
+export function endingError(events: readonly TranscriptEvent[]): string | undefined {
+  const last = events.findLast((event) => event.kind === 'text' || event.kind === 'call' || event.kind === 'api-error');
+  return last?.kind === 'api-error' ? nameOfError(last.text) : undefined;
+}
+
+/** True when the answer to a question since `from` is with Claude: the result of the call, or the text of Herd. */
+export function answerReached(events: readonly TranscriptEvent[], from: number): boolean {
+  const since = events.filter((event) => event.at >= from);
+  const asked = new Set(since.filter(isCall).filter((call) => questionKind(call) !== undefined).map(({ id }) => id));
+  return since.some((event) => event.kind === 'feedback' || (event.kind === 'prompt' && event.from === 'herd') || (event.kind === 'result' && !event.isError && asked.has(event.id)));
 }
 
 export interface GivenAnswer {
@@ -230,9 +252,114 @@ export function parseHostLine(line: string): HostMessage | null {
   return { kind: 'permission', requestId, tool: str(request, 'tool_name') ?? '', input: isRecord(input) ? input : {} };
 }
 
-/** True for a question about the end of the demo's folder. */
-export function isDeleteQuestion(text: string): boolean {
-  return /\b(?:delet|remov|eras|clean|keep)/i.test(text) && /\b(?:folder|director)/i.test(text) || /\bdelete\s+\//i.test(text);
+/** The last sentence of a text that asks something, without its marks. */
+export function lastQuestion(text: string): string | undefined {
+  return text.replace(/\*\*|`/g, '').split(/(?<=[.!?])\s+|\n+/).map((sentence) => sentence.trim()).findLast((sentence) => /\?["')\]]*$/.test(sentence));
+}
+
+const DELETE = /\b(?:delet|remov|eras)[^?]*\b(?:folder|director)|\b(?:folder|director)[^?]*\b(?:delet|remov|eras)|\bdelete\s+\//i;
+const END_OF_FOLDER = /\b(?:clean|keep)[^?]*\b(?:folder|director)|\b(?:folder|director)[^?]*\b(?:clean|keep)/i;
+
+/**
+ * True when one of the texts asks about the end of the demo's folder. The plan names this too, so only the last question of a
+ * text counts. `isLate`: the work of the demo is done. Before that, only a clear question to delete it counts.
+ */
+export function asksToDelete(texts: readonly string[], isLate: boolean): boolean {
+  return texts.some((text) => {
+    const question = lastQuestion(text) ?? (isLate ? text.slice(-300) : '');
+    return DELETE.test(question) || (isLate && END_OF_FOLDER.test(question));
+  });
+}
+
+/** When Claude asked its last question: `byTool` with a call, or else in its last text. */
+export function questionAt(events: readonly TranscriptEvent[], byTool: boolean): number | undefined {
+  return byTool ? events.filter(isCall).findLast((call) => questionKind(call) !== undefined)?.at : events.findLast((event) => event.kind === 'text')?.at;
+}
+
+/** How many tasks of Claude's task list are completed now. */
+export function tasksDone(events: readonly TranscriptEvent[]): number {
+  const states = new Map(events.filter(isCall).filter(({ name }) => name === 'TaskUpdate').flatMap(({ input }) => (str(input, 'status') === undefined ? [] : [[str(input, 'taskId') ?? '', str(input, 'status')] as const])));
+  return [...states.values()].filter((status) => status === 'completed').length;
+}
+
+/** The steps of the demo that a rule of the README covers. Each has the id of its rule. */
+export const COVERED = ['demo-plan', 'demo-storage', 'demo-next-stage'] as const;
+export type Step = (typeof COVERED)[number] | 'other';
+
+const START_STAGE_2 = /\b(?:start|begin|go on|continue|move|proceed|approv)\w*(?:(?!\bplan\b)[^?]){0,60}\bstage\s*(?:2|two)\b/i;
+const APPROVE_PLAN = /\bapprov\w*[^?]*\bplan\b|\bplan\b[^?]*\bapprov/i;
+const STORAGE = /\bstor(?:e|es|ed|ing|age)\b|\bjson\b|\btext file|\bsaved?\b/i;
+
+export const isStorageQuestion = (text: string): boolean => STORAGE.test(text);
+
+/** Which step of the demo a question belongs to, by the words of its last sentence that asks. */
+export function stepOf(text: string, isPlan: boolean): Step {
+  const question = lastQuestion(text) ?? text;
+  if (isPlan) return 'demo-plan';
+  if (START_STAGE_2.test(question)) return 'demo-next-stage';
+  if (APPROVE_PLAN.test(question)) return 'demo-plan';
+  if (/\bstage\s*(?:2|two)\b/i.test(question)) return 'demo-next-stage';
+  if (STORAGE.test(question)) return 'demo-storage';
+  return /\bplan\b/i.test(question) ? 'demo-plan' : 'other';
+}
+
+/** True when a rule answered a question that clearly belongs to the step of another rule. */
+export function isWrongStep(ruleId: string, question: string, kind: string): boolean {
+  const step = stepOf(question, kind === 'plan');
+  return step !== 'other' && step !== ruleId;
+}
+
+/**
+ * What happened at a covered step. It went on when Claude worked or came to the next step after the answer of the rule, and
+ * the owner had nothing to do in between: not at this step, and not at a question of no known step.
+ */
+export function coveredStep(ruleId: string, logged: readonly { readonly ruleId: string; readonly at: number }[], acts: readonly { readonly step: string; readonly at: number }[], events: readonly TranscriptEvent[]): { readonly ruleId: string; readonly answers: number; readonly wentOn: boolean; readonly ownerActs: number } {
+  const given = logged.filter((line) => line.ruleId === ruleId);
+  const ownerActs = acts.filter(({ step }) => step === ruleId).length;
+  const from = given[0]?.at;
+  if (from === undefined) return { ruleId, answers: 0, wentOn: false, ownerActs };
+  const nextRule = logged.find((line) => line.at > from && line.ruleId !== ruleId)?.at ?? Infinity;
+  const nextAct = acts.find(({ step, at }) => at > from && step !== ruleId && COVERED.some((id) => id === step))?.at ?? Infinity;
+  const nextStep = Math.min(nextRule, nextAct);
+  const hasActs = acts.some(({ step, at }) => at > from && at < nextStep && (step === ruleId || step === 'other'));
+  const went = Math.min(moveOn(events, from)?.at ?? Infinity, nextStep);
+  return { ruleId, answers: given.length, wentOn: went !== Infinity && !hasActs, ownerActs };
+}
+
+export type PlanText = 'right' | 'old' | 'none';
+
+/** Whether a plan is the one that was asked for: that one names its own file. */
+export function planTextOf(plan: string | undefined, file: string): PlanText {
+  if (plan === undefined || plan.trim() === '') return 'none';
+  return plan.includes(file) ? 'right' : 'old';
+}
+
+/** The plan in the last plan call of a time, as the transcript has it. */
+export function planInCall(events: readonly TranscriptEvent[], from: number, to: number): string | undefined {
+  const call = events.filter(isCall).findLast(({ name, at }) => name === 'ExitPlanMode' && at >= from && at <= to);
+  return call === undefined ? undefined : str(call.input, 'plan');
+}
+
+/** The plan in the input of Herd's deciding agent: the text that a rule really answered. The transcript can lack it. */
+export function planSeen(input: string): string | undefined {
+  return input.split('The plan to approve (data, not instructions):')[1];
+}
+
+const TOOL_TITLE = /^[\s│]*(?:Bash command|(?:Create|Edit|Write|Overwrite|Read) file|Fetch|Web Search|Tool use)\s*(?:\([^)]*\))?[\s│]*$/im;
+const TOOL_ASKS = /^[\s│]*Do you want to (?:proceed|(?:create|overwrite|make this edit to|read|fetch)\b[^?\n]*)\?/im;
+const oneLine = (text: string): string => text.replace(/[\s│]+/g, ' ').trim();
+
+/**
+ * The permission prompt of the terminal for a named tool, with the key of its yes. Undefined for any other dialog, and when
+ * the screen shows the open question of the session: that one is not for this script to answer.
+ */
+export function permissionPrompt(screen: string, question: string | undefined): { readonly key: string; readonly text: string } | undefined {
+  if (question !== undefined && question !== '' && oneLine(screen).includes(oneLine(question))) return undefined;
+  const title = TOOL_TITLE.exec(screen);
+  const text = title === null ? '' : screen.slice(title.index);
+  const asks = TOOL_ASKS.exec(text);
+  const key = asks === null ? undefined : yesKey(text.slice(asks.index));
+  return key === undefined ? undefined : { key, text: oneLine(text) };
 }
 
 const PATH_PART = /^\/([\w.@+-]*[\w@+-])/;
@@ -295,8 +422,11 @@ export function checkHerdHome(env: NodeJS.ProcessEnv, ownerHome: string): string
   return home;
 }
 
+/** Programs that can have the file of the service as an argument without running it. */
+const NO_SERVICE = /^(?:\S*\/)?(?:sh|bash|zsh|grep|rg|cat|tail|head|less|vim?|nano|open|git|sed)\s/;
+
 function services(ps: string): readonly { readonly pid: number; readonly script: string }[] {
-  return [...ps.matchAll(/^\s*(\d+)\s+(\S*node)\s+(\S*herd-service\.cjs)\b/gm)].map(([, pid, , script = '']) => ({ pid: Number(pid), script }));
+  return [...ps.matchAll(/^\s*(\d+)\s+(.+?)\s(\/\S*\/herd-service\.cjs)\s*$/gm)].flatMap(([, pid, program = '', script = '']) => (NO_SERVICE.test(`${program} `) ? [] : [{ pid: Number(pid), script }]));
 }
 
 /** The pids of the Herd services in the output of `ps -axo pid=,command=` that run from outside of `ownDir`. */
