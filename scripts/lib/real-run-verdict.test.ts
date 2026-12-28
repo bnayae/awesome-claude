@@ -27,7 +27,7 @@ describe('judgeWay', () => {
   });
 
   test('an answer that never reached Claude: the question is still open, whatever the file says later', () => {
-    expect(judgeWay({ ...way, way: 'plan', askedAs: 'plan', loggedKind: 'plan', planText: 'right', openAtEnd: true, file: undefined })).toEqual(['the question was still open in the end', 'Claude did not go on: no file']);
+    expect(judgeWay({ ...way, way: 'plan', askedAs: 'plan', loggedKind: 'plan', plan: { inCall: 'right', approved: 'missing', inFile: 'right' }, openAtEnd: true, file: undefined })).toEqual(['the question was still open in the end', 'Claude did not go on: no file']);
     expect(judgeWay({ ...way, openAtEnd: true })).toEqual(['the question was still open in the end']);
   });
 
@@ -36,29 +36,36 @@ describe('judgeWay', () => {
     expect(judgeWay({ ...way, expectedRoute: undefined, route: undefined })).toEqual(['the answer came by: nothing']);
   });
 
-  const plan: WayFacts = { ...way, way: 'plan', askedAs: 'plan', loggedKind: 'plan', route: undefined, planText: 'right' };
+  const plan: WayFacts = { ...way, way: 'plan', askedAs: 'plan', loggedKind: 'plan', route: undefined, plan: { inCall: 'right', approved: 'right', inFile: 'right' } };
+  const texts = { inCall: 'right', approved: 'right', inFile: 'right' } as const;
   const unanswered = { answers: 0, logged: 0, loggedKind: undefined, loggedRule: undefined, answeredAfterMs: undefined };
-  test('the first plan must be the right one', () => {
-    expect(judgeWay(plan)).toEqual([]);
-    expect(judgeWay({ ...plan, planText: 'old' })).toEqual(['a rule answered an old plan']);
-    expect(judgeWay({ ...plan, planText: 'none' })).toEqual(['a rule answered a plan without a text']);
-    expect(judgeWay({ ...plan, ...unanswered, planText: 'none' })).toEqual(['the first plan has no text', 'no rule answered']);
-    expect(judgeWay({ ...plan, planText: undefined })).toEqual(['the plan is not known']);
+  test('the approved plan and the plan file count, for each outcome, and not the text in the call', () => {
+    const owned: WayFacts = { ...plan, ...unanswered, fileBeforeOwner: undefined, ownerAfterMs: 1_500, holdMs: 78_000, needMs: 78_000, waitGone: true, openAfterHold: true };
+    for (const facts of [plan, { ...plan, outcome: 'again' }, { ...owned, outcome: 'owner' }, { ...owned, outcome: 'hold' }] satisfies WayFacts[]) {
+      for (const inCall of ['right', 'old', 'missing'] as const) expect(judgeWay({ ...facts, plan: { ...texts, inCall } })).toEqual([]);
+      expect(judgeWay({ ...facts, plan: { ...texts, approved: 'old' } })).toEqual(['the approved plan is another one']);
+      expect(judgeWay({ ...facts, plan: { ...texts, inFile: 'old' } })).toEqual(['the plan file has another plan']);
+      expect(judgeWay({ ...facts, plan: { ...texts, approved: 'missing' } })).toEqual(['no approved plan in the transcript']);
+      expect(judgeWay({ ...facts, plan: { ...texts, inFile: 'missing' } })).toEqual(['the plan file was not found']);
+      expect(judgeWay({ ...facts, plan: undefined })).toEqual(['the plan is not known']);
+    }
   });
-  test('the second plan: the right text and an answer, or an old text and no answer', () => {
-    const again: WayFacts = { ...plan, outcome: 'again' };
-    expect(judgeWay(again)).toEqual([]);
-    expect(judgeWay({ ...again, ...unanswered, planText: 'old', sawWait: false, openAtEnd: true, file: undefined })).toEqual([]);
-    expect(judgeWay({ ...again, planText: 'old' })).toEqual(['a rule answered an old plan']);
-    expect(judgeWay({ ...again, ...unanswered, planText: 'right', openAtEnd: true, file: undefined })).toEqual(['no rule answered']);
-    expect(judgeWay({ ...again, ...unanswered, planText: 'old', sawWait: false, openAtEnd: false })).toEqual(['the old plan did not stay open']);
+  test('a covered plan that is left to the owner is a fail, the first and the second, with the text in the call', () => {
+    for (const outcome of ['rule', 'again'] as const) {
+      const left: WayFacts = { ...plan, ...unanswered, outcome, sawWait: false, openAtEnd: true, file: undefined };
+      const reasons = (inCall: 'right' | 'old' | 'missing'): readonly string[] => judgeWay({ ...left, plan: { inCall, approved: 'missing', inFile: 'right' } });
+      expect(reasons('right')).toEqual(['no countdown', 'the plan was left to the owner: the call had the right text']);
+      expect(reasons('old')).toEqual(['no countdown', 'the plan was left to the owner: the call had an old text']);
+      expect(reasons('missing')).toEqual(['no countdown', 'the plan was left to the owner: the call had no text']);
+    }
   });
 
   test('cut off by an error from outside: only what went wrong before it counts', () => {
     expect(judgeWay({ ...way, file: undefined, answers: 0, logged: 0 }, true)).toEqual([]);
     expect(judgeWay({ ...way, askedAs: undefined, sawWait: false }, true)).toEqual([]);
     expect(judgeWay({ ...way, answers: 2, logged: 2, file: undefined }, true)).toEqual(['2 automatic answers to one question']);
-    expect(judgeWay({ ...plan, planText: 'old', file: undefined }, true)).toEqual(['a rule answered an old plan']);
+    expect(judgeWay({ ...plan, plan: { ...texts, approved: 'old' }, file: undefined }, true)).toEqual(['the approved plan is another one']);
+    expect(judgeWay({ ...plan, plan: { ...texts, approved: 'missing', inFile: 'missing' }, file: undefined }, true)).toEqual([]);
   });
 
   test('the route counts for a chat only', () => {
@@ -197,6 +204,7 @@ describe('summarize', () => {
   });
   test('a run that failed for another reason, such as a missing mod, is no covered run', () => {
     const noMod = demoRun(true, true, true, { result: 'fail', reasons: ['the mod did not tell the service that it runs, for 30 s'] });
+    expect(summarize([...demos(9), noMod, ...demos(3, false)], SERVICE)[0]).toMatchObject({ covered: '9/10', pass: 12, fail: 1 });
     expect(summarize([...demos(8), noMod, noMod, ...demos(3, false)], SERVICE)[0]).toMatchObject({ covered: '8/10', verdict: 'FAIL' });
     expect(verdict([...demos(10), ...demos(2, false), demoRun(true, true, false, { result: 'fail' })])).toBe('FAIL');
   });

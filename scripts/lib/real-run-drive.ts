@@ -1,6 +1,6 @@
 // Starts and stops what a real run needs: the built service, Claude in a terminal or behind a host app, and the Herd page's socket.
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
@@ -164,8 +164,6 @@ export interface Service {
   exit(): string | undefined;
   /** The pid of another service that took over the Herd home. */
   intruder(): number | undefined;
-  /** What the deciding agent was asked, with the time. */
-  decisions(): readonly { readonly at: number; readonly input: string }[];
 }
 
 interface ServiceFile {
@@ -245,7 +243,6 @@ async function connect(child: ChildProcess, exit: () => string | undefined, dir:
   const user = files.filter(isRecord).find((file) => file['scope'] === 'user');
   const userRules = user === undefined ? '' : (str(user, 'path') ?? '');
   if (!userRules.startsWith(`${home}${path.sep}`)) throw new Error(`the service would read the rules of the owner: ${userRules}`);
-  const decisions = path.join(dir, 'decisions');
   return {
     process: own,
     port,
@@ -256,7 +253,6 @@ async function connect(child: ChildProcess, exit: () => string | undefined, dir:
       const now = readServiceFile(herdHome);
       return now === undefined || now.pid === pid ? undefined : now.pid;
     },
-    decisions: () => readdirSync(decisions).map((name) => path.join(decisions, name)).map((file) => ({ at: statSync(file).mtimeMs, input: readFileSync(file, 'utf8') })).sort((a, b) => a.at - b.at),
   };
 }
 

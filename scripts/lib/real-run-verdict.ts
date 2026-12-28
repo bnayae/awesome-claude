@@ -6,6 +6,13 @@ import { parseJson, type PlanText, type Route, type TreeDiff } from './real-run-
 /** `rule`: nobody acts. `again`: the same with a second plan. `owner`: the owner answers first. `hold`: the owner presses "I'll answer". */
 export type Outcome = 'rule' | 'again' | 'owner' | 'hold';
 
+/** The approved plan and the plan file decide. The text in the call only explains: Claude Code can put an old plan there, or none. */
+export interface PlanFacts {
+  readonly inCall: PlanText;
+  readonly approved: PlanText;
+  readonly inFile: PlanText;
+}
+
 export interface WayFacts {
   readonly outcome: Outcome;
   readonly way: AutoKind;
@@ -23,8 +30,7 @@ export interface WayFacts {
   /** Undefined: the prompt did not wait for the mod, so both are right. */
   readonly expectedRoute: Route | undefined;
   readonly route: Route | undefined;
-  /** Only for a plan: the plan that the rule answered or could answer. */
-  readonly planText?: PlanText | undefined;
+  readonly plan?: PlanFacts | undefined;
   /** A question waited after everything else, before the script answered it to go on. */
   readonly openAtEnd: boolean;
   /** What the file must say in the end. */
@@ -53,19 +59,24 @@ function fileChecks({ file, want }: WayFacts): readonly Check[] {
   ];
 }
 
-const PLAN_NAMES: Readonly<Record<PlanText, string>> = { right: 'the right plan', old: 'an old plan', none: 'a plan without a text' };
+const CALL_TEXTS: Readonly<Record<PlanText, string>> = { right: 'the right text', old: 'an old text', missing: 'no text' };
 
-function planChecks({ way, planText, answers, outcome }: WayFacts): readonly Check[] {
+function planChecks({ way, plan, openAtEnd }: WayFacts): readonly Check[] {
   if (way !== 'plan') return [];
-  if (planText === undefined) return [[true, 'the plan is not known', 'missing']];
-  if (planText === 'right') return [];
-  if (answers > 0) return [[true, `a rule answered ${PLAN_NAMES[planText]}`]];
-  return [[outcome !== 'again', planText === 'old' ? 'the first plan is an old one' : 'the first plan has no text', 'missing']];
+  if (plan === undefined) return [[true, 'the plan is not known', 'missing']];
+  const { approved, inFile } = plan;
+  // An open plan has no approval yet. That it is open is a reason of its own.
+  return [
+    [approved === 'old', 'the approved plan is another one'],
+    [approved === 'missing' && !openAtEnd, 'no approved plan in the transcript', 'missing'],
+    [inFile === 'old', 'the plan file has another plan'],
+    [inFile === 'missing' && !openAtEnd, 'the plan file was not found', 'missing'],
+  ];
 }
 
 function ruleChecks(facts: WayFacts): readonly Check[] {
-  const { way, answers, logged, loggedKind, loggedRule, wantRule, answeredAfterMs = 0, waitSeconds, route, expectedRoute, openAtEnd } = facts;
-  if (answers === 0 && logged === 0) return [[true, 'no rule answered', 'missing']];
+  const { way, answers, logged, loggedKind, loggedRule, wantRule, answeredAfterMs = 0, waitSeconds, route, expectedRoute, openAtEnd, plan } = facts;
+  if (answers === 0 && logged === 0) return [[true, way === 'plan' && plan !== undefined ? `the plan was left to the owner: the call had ${CALL_TEXTS[plan.inCall]}` : 'no rule answered', 'missing']];
   return [
     [logged !== answers, `the log has ${String(logged)} answers, the session ${String(answers)}`],
     [logged === answers && answers > 1, `${String(answers)} automatic answers to one question`],
@@ -94,13 +105,9 @@ function ownerChecks(facts: WayFacts): readonly Check[] {
 
 /** Why the way does not work. Empty: it works. `isCut`: an error from outside ended the run here, so only what went wrong counts. */
 export function judgeWay(facts: WayFacts, isCut = false): readonly string[] {
-  const { askedAs, way, outcome, planText, answers, logged, openAtEnd, sawWait } = facts;
+  const { askedAs, way, outcome, sawWait } = facts;
   if (askedAs !== way) return reasonsOf([[true, `Claude asked another way: ${askedAs ?? 'not at all'}`, 'missing']], isCut);
-  // Herd leaves a plan to the owner when the call does not carry the text of the plan file.
-  const isLeft = outcome === 'again' && (planText === 'old' || planText === 'none') && answers + logged === 0;
-  if (isLeft) return reasonsOf([[!openAtEnd, 'the old plan did not stay open', 'missing']], isCut);
-  const isOldAnswered = way === 'plan' && planText !== 'right' && planText !== undefined && answers > 0;
-  return reasonsOf([[!sawWait && !isOldAnswered, 'no countdown', 'missing'], ...planChecks(facts), ...(outcome === 'rule' || outcome === 'again' ? ruleChecks(facts) : ownerChecks(facts))], isCut);
+  return reasonsOf([[!sawWait, 'no countdown', 'missing'], ...planChecks(facts), ...(outcome === 'rule' || outcome === 'again' ? ruleChecks(facts) : ownerChecks(facts))], isCut);
 }
 
 export interface CoveredFacts {

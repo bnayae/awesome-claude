@@ -15,8 +15,8 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { AutoKind } from '../packages/model/src/index.ts';
 import { openPage, Outside, ownerServices, pageAnswer, processLine, processOf, questionsOf, sleep, startHost, startService, startTerminal, stopFamily, stopServicesFrom, until, watchOpen, type Claude, type ClaudeOptions, type Page, type Proc, type Service, type Transport } from './lib/real-run-drive.ts';
-import { answerReached, askedAs, asksToDelete, COVERED, coveredStep, demoRules, endingError, isStorageQuestion, isWrongStep, moveOn, openCall, outsideReason, ownerLandedAt, parseLog, parseSession, parseTranscript, planInCall, planSeen, planTextOf, questionAt, routeAfter, stepOf, tasksDone, tempFolders, treeDiff, type LogLine, type SessionView, type Step, type ToolCall, type TranscriptEvent, type Tree } from './lib/real-run-facts.ts';
-import { judgeDemo, judgeUndo, judgeWay, parseRecords, resultOf, summarize, type DemoFacts, type Outcome, type Part, type RunRecord, type UndoFacts, type WayFacts } from './lib/real-run-verdict.ts';
+import { answerReached, askedAs, asksToDelete, COVERED, coveredStep, demoRules, endingError, isStorageQuestion, isWrongStep, moveOn, openCall, outsideReason, ownerLandedAt, parseLog, parseSession, parseTranscript, planFileOf, planInCall, plansApproved, planTextOf, questionAt, routeAfter, stepOf, tasksDone, tempFolders, treeDiff, type LogLine, type SessionView, type Step, type ToolCall, type TranscriptEvent, type Tree } from './lib/real-run-facts.ts';
+import { judgeDemo, judgeUndo, judgeWay, parseRecords, resultOf, summarize, type DemoFacts, type Outcome, type Part, type PlanFacts, type RunRecord, type UndoFacts, type WayFacts } from './lib/real-run-verdict.ts';
 
 // The packages import their own files as `./x.js`, which only a bundler maps to `./x.ts`.
 registerHooks({
@@ -265,11 +265,17 @@ const wayRules = {
   ].map((rule) => ({ ...rule, action: 'decide', enabled: true, ...(waitSeconds === undefined ? {} : { waitSeconds }) })),
 };
 
-/** The plan that a rule answered or could answer: the text that the deciding agent got, or else the one of the call. */
-function planOf(run: Run, from: number, answeredAt: number | undefined): string | undefined {
-  const to = answeredAt ?? Infinity;
-  const seen = run.service.decisions().flatMap(({ at, input }) => (at >= from && at <= to ? (planSeen(input) ?? []) : [])).at(-1);
-  return seen ?? planInCall(run.events(), from, to);
+/** The file is read now: the next plan of the session goes into the same one. */
+function planFacts(events: readonly TranscriptEvent[], { file, recommended }: (typeof TOPICS)[Outcome], from: number, answeredAt = Infinity): PlanFacts {
+  const textOf = (plan: string | undefined): PlanFacts['approved'] => planTextOf(plan, file, recommended);
+  const approved = plansApproved(events, from);
+  const saved = planFileOf(events, from);
+  return {
+    inCall: textOf(planInCall(events, from, answeredAt)),
+    // Each plan that was approved must be the right one.
+    approved: textOf(approved.find((plan) => textOf(plan) !== 'right') ?? approved[0]),
+    inFile: textOf(saved !== undefined && existsSync(saved) ? readFileSync(saved, 'utf8') : undefined),
+  };
 }
 
 async function playOutcome(run: Run, way: AutoKind, outcome: Outcome): Promise<WayFacts> {
@@ -327,7 +333,7 @@ async function playOutcome(run: Run, way: AutoKind, outcome: Outcome): Promise<W
     outcome, way, askedAs: askedAs(asking, from), waitSeconds: waitS, sawWait: wait !== undefined, answers: answers.length, logged: logged.length, loggedKind: logged[0]?.kind, loggedRule: logged[0]?.ruleId,
     wantRule: way === 'plan' ? 'small-plan' : 'take-recommended', answeredAfterMs: answers[0] === undefined || wait === undefined ? undefined : answers[0].at - wait.openedAt,
     expectedRoute: run.transport === 'print' ? 'hook' : isEarly ? undefined : 'mod', route: routeAfter(events, from),
-    ...(way === 'plan' ? { planText: planTextOf(planOf(run, from, (answers[0] ?? logged[0])?.at), topic.file) } : {}),
+    ...(way === 'plan' ? { plan: planFacts(events, topic, from, (answers[0] ?? logged[0])?.at) } : {}),
     openAtEnd: hasOpenQuestion(run, last), want: wanted, fileBeforeOwner: undefined, file: run.file(topic.file), ...more,
   };
   // The question would stand in the way of the next one.
@@ -348,8 +354,8 @@ async function playWay(run: Run, way: AutoKind, outcomes: readonly Outcome[]): P
   try {
     for (const outcome of outcomes) {
       const fact = await playOutcome(run, way, outcome);
-      const { planText, answers } = fact;
-      facts.push({ ...fact, ...(planText === undefined ? {} : { planResult: `${planText} text, ${answers > 0 ? 'answered by a rule' : 'left to the owner'}` }), lastWords: lastWords(run) });
+      const { plan, answers } = fact;
+      facts.push({ ...fact, ...(plan === undefined ? {} : { planResult: `call: ${plan.inCall}, approved: ${plan.approved}, file: ${plan.inFile}, ${answers > 0 ? 'answered by a rule' : 'left to the owner'}` }), lastWords: lastWords(run) });
       const ended = endingError(run.events());
       const named = (isCut: boolean): readonly string[] => judgeWay(fact, isCut).map((reason) => `${outcome}: ${reason}`);
       reasons.push(...named(false));
@@ -523,7 +529,7 @@ async function playUndo(run: Run, moment: UndoFacts['moment']): Promise<Verdict>
 
 // ---- All runs ----
 
-/** A plan after the first one can come with an old text, so the owner's turns get a session of their own. */
+/** The call of a plan after the first one can carry an old text, so the owner's turns get a session of their own. */
 const PLAN_OUTCOMES = { rule: ['rule', 'again'], owner: ['owner'], hold: ['hold'] } as const;
 
 function wayJob(way: AutoKind, transport: Transport, i: number, name: string, outcomes: readonly Outcome[]): Job {

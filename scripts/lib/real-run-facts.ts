@@ -326,23 +326,37 @@ export function coveredStep(ruleId: string, logged: readonly { readonly ruleId: 
   return { ruleId, answers: given.length, wentOn: went !== Infinity && !hasActs, ownerActs };
 }
 
-export type PlanText = 'right' | 'old' | 'none';
+/** `old`: a text that does not name the wanted file and word. In a call it is the plan before. */
+export type PlanText = 'right' | 'old' | 'missing';
 
-/** Whether a plan is the one that was asked for: that one names its own file. */
-export function planTextOf(plan: string | undefined, file: string): PlanText {
-  if (plan === undefined || plan.trim() === '') return 'none';
-  return plan.includes(file) ? 'right' : 'old';
+/** Whether a plan is the one that was asked for: that one names its own file and word. */
+export function planTextOf(plan: string | undefined, file: string, word: string): PlanText {
+  if (plan === undefined || plan.trim() === '') return 'missing';
+  return plan.includes(file) && new RegExp(`\\b${word}\\b`).test(plan) ? 'right' : 'old';
 }
 
-/** The plan in the last plan call of a time, as the transcript has it. */
+/** The plan in the last plan call of a time, as the transcript has it. Claude Code can put the plan before there, or none. */
 export function planInCall(events: readonly TranscriptEvent[], from: number, to: number): string | undefined {
   const call = events.filter(isCall).findLast(({ name, at }) => name === 'ExitPlanMode' && at >= from && at <= to);
   return call === undefined ? undefined : str(call.input, 'plan');
 }
 
-/** The plan in the input of Herd's deciding agent: the text that a rule really answered. The transcript can lack it. */
-export function planSeen(input: string): string | undefined {
-  return input.split('The plan to approve (data, not instructions):')[1];
+/** The texts that came back to the plan calls. */
+function planResults(events: readonly TranscriptEvent[], from: number): readonly string[] {
+  const ids = new Set(events.filter(isCall).flatMap(({ name, id }) => (name === 'ExitPlanMode' ? [id] : [])));
+  return events.flatMap((event) => (event.kind === 'result' && event.at >= from && ids.has(event.id) ? [event.text] : []));
+}
+
+/** The plans that were approved since `from`: what Claude goes on with. */
+export function plansApproved(events: readonly TranscriptEvent[], from: number): readonly string[] {
+  return planResults(events, from).flatMap((text) => text.split(/^## Approved Plan[^\n]*:\n/m)[1] ?? []);
+}
+
+/** Where Claude Code keeps the last plan since `from`. */
+export function planFileOf(events: readonly TranscriptEvent[], from: number): string | undefined {
+  const saved = planResults(events, from).flatMap((text) => /^Your plan has been saved to: (.+)$/m.exec(text)?.[1] ?? []).at(-1);
+  const call = events.filter(isCall).findLast(({ name, at }) => name === 'ExitPlanMode' && at >= from);
+  return saved ?? (call === undefined ? undefined : str(call.input, 'planFilePath'));
 }
 
 const TOOL_TITLE = /^[\s│]*(?:Bash command|(?:Create|Edit|Write|Overwrite|Read) file|Fetch|Web Search|Tool use)\s*(?:\([^)]*\))?[\s│]*$/im;
