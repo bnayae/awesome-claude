@@ -28,6 +28,7 @@ New, other:
 
 Changed:
 - `/herd:demo` is now a normal small project. Claude builds a notes tool in a new temporary folder and asks you questions on the way. It no longer shows scripted states such as review, blocked or failed. The plugin README has three rules to try with it.
+- The `Stop` hook now runs `auto.mjs` in place of `report.mjs`. In `claude -p` with rules in scope, it can hold the end of a turn until the rule answers. Its time limit is 630 seconds.
 
 Fixed:
 - A busy computer no longer makes Herd replace a healthy service that is slow for some seconds. A new service now takes over a silent one only after 12 seconds.

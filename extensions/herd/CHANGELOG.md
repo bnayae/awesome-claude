@@ -3,8 +3,9 @@
 ## 1.10.0
 
 - With the Claude plugin, automation rules can answer Claude's questions for you. The strip and the session page show a countdown, "Automation may answer" and an "I'll answer" button. See the [plugin README](https://github.com/bnayae/awesome-claude/tree/main/claude-plugins/herd#automation-rules-answer-a-question-by-itself).
+- In a session with automation rules, Herd sends Claude's last message, what Claude wrote before it in the same turn, the question and your rules to Anthropic's Sonnet model. Set `HERD_AUTO=off` in the service's environment to stop this.
 - After an automatic answer, an "Answered for you" card has Undo. Older answers are under "Recent answers" in the session's open row.
-- With the Claude plugin, a session whose turn ends with a question shows as Needs you. Herd sends the end of the last chat message to Anthropic's Haiku model to find it. Set `HERD_SUMMARY=off` in the service's environment to stop this.
+- With the Claude plugin, a session whose turn ends with a question shows as Needs you. Herd sends the end of the last chat message to Anthropic's Haiku model to find it. Set `HERD_SUMMARY=off` in the service's environment to stop this and all other model calls.
 - The question dialog and plan approval show their own question, with no Allow and Deny. Answer in Claude's own dialog.
 - Session page: the repository and branch show under the title. A session with no task list shows its agents. A choice card has a box for your own answer.
 - Context: the scope buttons are on one line, and a "Learn more" link opens the plugin's web page.
