@@ -29,7 +29,7 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .vf input { flex:1; min-width:0; width:auto; background: var(--vscode-input-background, #2a2a2a); border:1px solid var(--focus); color: var(--vscode-input-foreground, #eee); border-radius:4px; padding:4px 6px; font:inherit; font-size:12px; }
 .vl { flex:1; overflow:auto; overflow-x:hidden; padding:8px 10px; min-height:0; }
 .offline { color:var(--dim); font-size:12px; padding:6px 0 8px; }
-.stale .rib, .stale .strip { opacity:.5; }
+.stale .rib, .stale .strip, .stale .answers { opacity:.5; }
 .note { display:flex; gap:8px; align-items:center; font-size:12px; color:var(--dim); border:1px dashed var(--line); border-radius:6px; padding:6px 8px; margin-bottom:8px; }
 .note .sp { flex:1; }
 .rh { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--dim); margin:8px 0 4px; user-select:none; cursor:pointer; }
@@ -57,6 +57,31 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .auto-hold:hover { text-decoration:underline; }
 .auto-hold:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
 .auto-hold[aria-disabled="true"] { color:inherit; text-decoration:none; cursor:default; }
+/* An answer that Herd gave. Gray and still: it asks for nothing. */
+.answers { display:grid; gap:8px; margin-bottom:8px; }
+.answer { border:1px solid var(--line); border-radius:6px; padding:6px 8px; display:grid; gap:4px; min-width:0; overflow-wrap:anywhere; }
+.answer-h { display:flex; align-items:center; gap:8px; min-width:0; color:var(--dim); }
+.answer-dot { width:8px; height:8px; border-radius:50%; background:var(--dim); flex:none; }
+.answer-title { font-weight:600; white-space:nowrap; }
+.answer-name { flex:1; min-width:0; font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.answer-q { color:var(--hi); }
+.answer > .answer-q { font-weight:600; }
+.answer-a { color:var(--txt); font-weight:600; white-space:pre-wrap; }
+.answer-why, .answer-status, .undo-form label, .undo-note { color:var(--dim); font-size:.92em; }
+.answer-acts { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; min-height:22px; }
+.answer-status { flex:1; min-width:0; display:flex; align-items:center; gap:8px; }
+.undo-form { display:grid; gap:6px; border-top:1px solid var(--line); padding-top:6px; }
+.undo-form textarea { font:inherit; width:100%; resize:vertical; padding:4px 6px; border-radius:4px; border:1px solid var(--vscode-input-border, var(--line)); background:var(--vscode-input-background, #2a2a2a); color:var(--vscode-input-foreground, #eee); }
+.undo-form textarea:focus-visible, .answer-q:focus-visible, .answer .ib:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
+.undo-form .btn[aria-disabled="true"] { opacity:.5; cursor:default; }
+.undo-note:empty { display:none; }
+.undo-spin { width:14px; height:14px; flex:none; animation:undo-spin 2.4s linear infinite; }
+.undo-spin circle { fill:none; stroke:var(--line); stroke-width:2; }
+.undo-spin .arc { stroke:var(--dim); stroke-dasharray:30 70; }
+@keyframes undo-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .undo-spin { animation:none; } }
+.recent { display:grid; gap:6px; margin-top:8px; border-top:1px solid var(--line); padding-top:6px; overflow-wrap:anywhere; }
+.recent-h { font-size:11px; color:var(--dim); font-weight:600; }
 /* For screen readers only. */
 .said { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 @media (prefers-reduced-motion: reduce) { .auto-ring .arc { animation-timing-function:steps(4, end); } .auto-wait, .auto-wait.gone { transition:none; } }

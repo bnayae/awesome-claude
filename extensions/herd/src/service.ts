@@ -88,6 +88,16 @@ export class HerdConnection implements vscode.Disposable {
     this.client?.autoHold(sessionId, waitId);
   }
 
+  /** Undoes an automatic answer. Dropped while not connected: the view then still offers it. */
+  autoUndo(sessionId: string, answerId: string, text: string): void {
+    this.client?.autoUndo(sessionId, answerId, text);
+  }
+
+  /** Closes the card of an automatic answer in every view. */
+  autoClose(sessionId: string, answerId: string): void {
+    this.client?.autoClose(sessionId, answerId);
+  }
+
   /** Chrome profiles and the default, as the service last sent them. Undefined from an older service. */
   get chrome(): ChromeInfo | undefined {
     return this.chromeNow;

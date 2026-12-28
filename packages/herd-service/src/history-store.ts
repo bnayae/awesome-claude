@@ -15,17 +15,18 @@ export function loadHistory(home: string, log: (line: string) => void): { histor
 }
 
 /** A history row as saved: shell jobs keep their link, times, state and exit code, not their label. */
-type DiskAgent = Omit<Agent, 'shellJobs' | 'agentCalls' | 'description' | 'pastGroups' | 'stoppedAt' | 'turnQuestion' | 'dialogQuestion' | 'autoContinues' | 'autoSincePrompt' | 'autoWait'> & { readonly shellJobs?: readonly Omit<ShellJob, 'label'>[] };
+type DiskAgent = Omit<Agent, 'shellJobs' | 'agentCalls' | 'description' | 'pastGroups' | 'stoppedAt' | 'turnQuestion' | 'dialogQuestion' | 'autoContinues' | 'autoSincePrompt' | 'autoWait' | 'undoReady'> & { readonly shellJobs?: readonly Omit<ShellJob, 'label'>[] };
 
 /**
  * The history row needs state, name, repository, reason, and run time (spec 6.5), plus the folder and
  * session id to open it again. What a person typed or was asked (questions, steps with command text)
  * stays in memory only. Task rows keep their state, not their subject, note or blocked reason. Agent descriptions,
  * `Agent` calls, shell job labels (commands) and past task group names stay in memory too. So do the `Stop` stamp,
- * the chat question, the dialog mark, the auto-continues, their count and an open wait.
+ * the chat question, the dialog mark, the auto-continues, their count, an open wait and the
+ * mark of the mod.
  */
 function forDisk(agent: Agent): DiskAgent {
-  const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, task: _t, agentCalls: _calls, description: _d, pastGroups: _p, stoppedAt: _st, turnQuestion: _tq, dialogQuestion: _dq, autoContinues: _ac, autoSincePrompt: _as, autoWait: _aw, shellJobs: jobs, ...kept } = agent;
+  const { question: _q, waitingSince: _w, currentStep: _c, ask: _a, task: _t, agentCalls: _calls, description: _d, pastGroups: _p, stoppedAt: _st, turnQuestion: _tq, dialogQuestion: _dq, autoContinues: _ac, autoSincePrompt: _as, autoWait: _aw, undoReady: _ur, shellJobs: jobs, ...kept } = agent;
   const taskList = kept.taskList?.map(({ subject: _s, note: _n, blockedReason: _b, ...row }) => row);
   const shellJobs = jobs?.map(({ label: _l, ...job }) => job);
   return { ...kept, ...(taskList === undefined ? {} : { taskList }), ...(shellJobs === undefined ? {} : { shellJobs }), recentSteps: [], activity: [] };

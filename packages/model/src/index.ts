@@ -1,8 +1,8 @@
-export type { Agent, AgentCall, AutoContinue, AutoKind, AutoWait, ShellJob, TurnQuestion } from './agent.js';
+export type { Agent, AgentCall, AutoContinue, AutoKind, AutoWait, OldAutoContinue, ShellJob, TurnQuestion } from './agent.js';
 export { DEFAULT_STATE_SETTINGS, deriveState, sessionEnd, sessionWaits, type AgentState, type StateSettings } from './state.js';
 export { isDialogTool, isOwnerPrompt, isTaskNotification, LAST_MESSAGE_MAX, parseHookEvent, summarizeTool, taskChange, type HookEvent, type HookEventName, type ToolInput } from './hook-event.js';
 export { bool, isRecord, num, str, type JsonRecord } from './guards.js';
-export { applyAgentsPoll, applyAskClose, applyAskOpen, applyAutoAnswer, applyAutoContinue, applyAutoWait, applyAutoWaitEnd, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, capJobLabel, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type Place, type PlaceResolver, type PolledAgent, type Rebuilt, type RebuiltSubagent } from './herd.js';
+export { applyAgentsPoll, applyAnswerMark, applyAskClose, applyAskOpen, applyAutoAnswer, applyAutoContinue, applyAutoWait, applyAutoWaitEnd, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, applyUndoReady, capJobLabel, EMPTY_HERD, findAnswer, hasRunningWork, isHerdState, pictureMissing, pruneStale, type AnswerMark, type HerdState, type Place, type PlaceResolver, type PolledAgent, type Rebuilt, type RebuiltSubagent } from './herd.js';
 export { activityAt, ageTone, avatarFor, buildView, formatElapsed, headLineNow, nowText, ORDERS, WINDOWS, type Avatar, type ArchivedEntry, type Counts, type GroupModel, type Grouping, type Order, type RibbonModel, type ViewModel, type ViewOptions } from './view.js';
 export { badgeMarkdown, badgeStats, dayKey, parseDays, parseDayStats, streak, type BadgeStats, type DayKey, type DayStats, type StreakMode } from './stats.js';
 export { PROMPT_MAX, promptExcerpt, SUMMARY_MAX } from './prompt-excerpt.js';
@@ -11,7 +11,7 @@ export { modView, type ModUi, type ModViewModel } from './mod-view.js';
 export { addUsage, parseUsageDays, USAGE_KEEP_DAYS, usageKeyOf, type UsageDays } from './usage.js';
 export { isMonitorUrl } from './monitor-url.js';
 export { ANSWER_MAX, parseAskAnswer, parseAskSpec, type Ask, type AskAnswer, type AskSpec } from './ask.js';
-export { parseOpenChoice, parsePageClientMessage, parsePageServerMessage, parseProfileSetting, type PageClientMessage, type PageServerMessage } from './page-protocol.js';
+export { parseAnswerId, parseOpenChoice, parsePageClientMessage, parsePageServerMessage, parseProfileSetting, parseUndoRequest, type PageClientMessage, type PageServerMessage, type UndoRequest } from './page-protocol.js';
 export { applyTaskChange, GROUP_SEPARATOR, isFinished, keepPastGroups, markTaskWork, parseTaskItems, TASK_STATES, taskCounts, taskWaits, WAITING_TASK_STATES, type PastGroup, type SessionTask, type StateChange, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 export { isHerdJob, linkAgent, type TaskLink } from './agent-link.js';
 export { bandTasks, taskPicture, type BandTasks,type PictureAgent, type PictureMilestone, type PictureTask, type TaskPicture } from './task-picture.js';
@@ -21,6 +21,7 @@ export { groupActivity, sessionActivity, sessionMarks, taskActivity, taskEnd, te
 export { estimateCost } from './price.js';
 export { isUpkeep, TOOL_KINDS, toolKind, type ToolKind } from './activity.js';
 export { CHROME_NOT_FOUND, chromeInfo, parseChromeInfo, parseOpenPageResult, type ChromeInfo, type ChromeProfile, type OpenPageResult } from './chrome-profile.js';
+export { answerBoard, answerViews, ANSWER_WORDS, isUndoText, parseAnswerSession, UNDO_TEXT_MAX, undoText, type AnswerBoard, type AnswerSession, type AnswerView, type BoardAnswer } from './auto-card.js';
 export { AUTO_RING_GLYPHS, AUTO_WAIT_WORDS, autoLineLeft, autoLineStep, cardAutoWait, nextAutoLine, questionAutoWait, waitRingSvg, waitTooltip, type AutoLine } from './auto-line.js';
 export { activityChartSvg, stateIconSvg, type Drawing } from './pane-drawings.js';
 export { agentSpan, cardChips, cardIsEmpty, DASH, doneFoldLine, kpiCells, milestoneCount, moreTasksLine, noTaskLine, OPEN_ROWS, stateBarParts, stateWord, taskListModel, type CardChip, type ChipAgent, type StateBarPart, type TaskListModel, type TaskRowModel } from './card-rules.js';

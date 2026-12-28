@@ -378,7 +378,7 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       // A new prompt means running again: no question (but an open ask still waits), and a pending end of turn is void.
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
       // Only the user's own prompt sets the task: a subagent's prompt does not, and an empty one keeps the old text.
-      const excerpt = event.agentId === undefined && event.prompt !== undefined ? promptExcerpt(event.prompt).text : '';
+      const excerpt = event.agentId === undefined && event.byHerd !== true && event.prompt !== undefined ? promptExcerpt(event.prompt).text : '';
       const turn = event.agentId === undefined ? newTurn(agent, now) : agent;
       // The user's own prompt also starts the auto-continue count again.
       const own = isOwnerPrompt(event) ? withoutAutoCount(turn) : turn;
@@ -783,6 +783,47 @@ export function applyAutoWaitEnd(state: HerdState, sessionId: string, waitId: st
 function withoutAutoWait(agent: Agent): Agent {
   const { autoWait: _wait, ...rest } = agent;
   return rest;
+}
+
+/** What the owner did with an automatic answer. `kept`: an undo that did not reach Claude. */
+export type AnswerMark = 'closed' | 'undoing' | 'undone' | 'kept';
+
+function marked(item: AutoContinue, mark: AnswerMark): AutoContinue {
+  if (mark === 'closed') return { ...item, closed: true };
+  const { undoing: _undoing, ...rest } = item;
+  return mark === 'kept' ? rest : { ...rest, [mark]: true };
+}
+
+/** Marks an automatic answer of a session, running or in history. An unknown one gives the same state. */
+export function applyAnswerMark(state: HerdState, sessionId: string, answerId: string, mark: AnswerMark): HerdState {
+  const session = findSession(state, sessionId);
+  if (session?.autoContinues?.some(({ id }) => id === answerId) !== true) return state;
+  return replaceSession(state, { ...session, autoContinues: session.autoContinues.map((item) => (item.id === answerId ? marked(item, mark) : item)) });
+}
+
+/** An automatic answer that can still be undone or closed: none in a session that is closed. */
+export function findAnswer(state: HerdState, sessionId: string, answerId: string): AutoContinue | undefined {
+  const session = findSession(state, sessionId);
+  return session?.closedAt === undefined ? session?.autoContinues?.filter((item) => item.id !== undefined).find(({ id }) => id === answerId) : undefined;
+}
+
+/** Says whether the mod of a session, running or in history, can send an undo. The same state when nothing changed. */
+export function applyUndoReady(state: HerdState, sessionId: string, ready: boolean): HerdState {
+  const session = findSession(state, sessionId);
+  if (session === undefined || (session.undoReady === true) === ready) return state;
+  const { undoReady: _ready, ...rest } = session;
+  return replaceSession(state, ready ? { ...rest, undoReady: true } : rest);
+}
+
+function findSession(state: HerdState, sessionId: string): Agent | undefined {
+  const found = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
+  return found?.kind === 'session' ? found : undefined;
+}
+
+/** Puts a changed session back where it is: running, or in history. */
+function replaceSession(state: HerdState, session: Agent): HerdState {
+  if (state.agents[session.id] !== undefined) return put(state, session);
+  return { ...state, history: state.history.map((h) => (h.id === session.id ? session : h)) };
 }
 
 /** Sets the commit count of a running session. Any other session leaves the state as it was. */

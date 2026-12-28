@@ -28,6 +28,14 @@ function bool(record, key) {
   return typeof value === "boolean" ? value : void 0;
 }
 
+// ../../packages/model/src/prompt-excerpt.ts
+var PROMPT_MAX = 4e3;
+
+// ../../packages/model/src/hook-event.ts
+function isTaskNotification(prompt) {
+  return prompt.trimStart().startsWith("<task-notification>");
+}
+
 // ../../packages/model/src/auto-rules.ts
 var AUTO_SCOPES = ["user", "project", "local"];
 var AUTO_WAIT_DEFAULT_S = 90;
@@ -738,6 +746,122 @@ function isMonitorUrl(url) {
   return parsed.protocol === "https:" && parsed.hostname === "claude.ai" && parsed.username === "" && parsed.password === "" && parsed.port === "" && PATH.test(parsed.pathname);
 }
 
+// ../../packages/model/src/auto-card.ts
+var UNDO_TEXT_MAX = PROMPT_MAX;
+var ANSWER_CARDS_MAX = 3;
+var ANSWER_MAX = 2e3;
+var ANSWER_WORDS = {
+  title: "Answered for you",
+  close: "Close",
+  closeHint: "Close. The answer stays.",
+  undo: "Undo",
+  send: "Undo and ask me again",
+  copy: "Copy the message",
+  keep: "Keep the answer",
+  label: "This goes to Claude. Change it if you like.",
+  copyLabel: "Copy this into Claude's chat. Change it if you like.",
+  copied: "Copied. Paste it into Claude's chat.",
+  noCommand: "It must not start with /.",
+  notSent: "Could not send. Try again.",
+  notCopied: "Could not copy it.",
+  undoing: "Undoing",
+  undone: "Undone",
+  recent: "Recent answers"
+};
+function undoText(question, answer) {
+  const said = answer.length > ANSWER_MAX ? `${answer.slice(0, ANSWER_MAX)}\u2026` : answer;
+  return `Stop. I do not agree with this answer: "${said}" (question: "${question}").
+Undo the work that used it. Tell me if something cannot be undone.
+Then ask me the question again.`;
+}
+function isUndoText(text2) {
+  const start = text2.trimStart();
+  return start !== "" && !start.startsWith("/") && !isTaskNotification(start) && text2.length <= UNDO_TEXT_MAX;
+}
+function answeredItems({ autoContinues = [] }) {
+  const newest = autoContinues.toReversed();
+  const cards = newest.filter((item) => item.id !== void 0).filter((item) => item.closed !== true && item.undone !== true).slice(0, ANSWER_CARDS_MAX);
+  return { cards, recent: newest.filter((item) => !cards.some(({ id }) => id === item.id)) };
+}
+function answerReason({ why, ruleId }) {
+  const said = why.trim();
+  const end = said === "" || /[.!?]$/.test(said) ? "" : ".";
+  return `${said}${end} Your rule: ${ruleId}.`.trimStart();
+}
+function answerProgress(session, item) {
+  if (session.failReason !== void 0) return void 0;
+  const { autoContinues = [], autoSincePrompt = 0 } = session;
+  const older = autoContinues.length - autoContinues.findIndex(({ id }) => id === item.id) > autoSincePrompt;
+  const finished = older || session.stoppedAt !== void 0 || session.endedAt !== void 0 || (session.turnStartedAt ?? 0) > item.at;
+  return finished ? "Claude finished the work" : "Claude goes on with it";
+}
+function undoWay({ undoReady, closedAt }, item) {
+  if (closedAt !== void 0 || item.id === void 0 || item.undoing === true || item.undone === true) return void 0;
+  return undoReady === true ? "send" : "copy";
+}
+function undoingText({ answer }) {
+  return `Claude is undoing the work that used "${answer}"`;
+}
+function answerView(session, item) {
+  const { at: at2, question } = item;
+  if (item.id === void 0) return { at: at2, question, answer: "", reason: answerReason({ why: "", ruleId: item.ruleId }), state: "given", status: "" };
+  const view = { id: item.id, at: at2, question, answer: item.answer, reason: answerReason(item) };
+  if (item.undone === true) return { ...view, state: "undone", status: ANSWER_WORDS.undone };
+  if (item.undoing === true) return { ...view, state: "undoing", status: undoingText(item) };
+  const undo = undoWay(session, item);
+  return { ...view, state: "given", status: answerProgress(session, item) ?? "", ...undo === void 0 ? {} : { undo, undoText: undoText(question, item.answer) } };
+}
+function answerViews(session) {
+  const { cards, recent } = answeredItems(session);
+  const view = (item) => answerView(session, item);
+  return { cards: cards.map(view), recent: recent.map(view) };
+}
+function answerBoard(sessions) {
+  const newest = (a, b) => b.view.at - a.view.at;
+  const all = sessions.map((session) => {
+    const { cards: cards2, recent } = answerViews(session);
+    const { id, sessionId, name } = session;
+    const place = (view) => ({ key: `${id} ${view.id ?? `at ${String(view.at)}`}`, sessionId, name, view });
+    return { id, cards: cards2.map(place), recent: recent.map(place) };
+  });
+  const cards = all.flatMap((of) => of.cards).sort(newest).slice(0, ANSWER_CARDS_MAX);
+  return {
+    cards,
+    recentOf: (id) => all.filter((of) => of.id === id).flatMap((of) => [...of.cards.filter((answer) => !cards.includes(answer)), ...of.recent]).sort(newest)
+  };
+}
+function parseItem(value) {
+  if (!isRecord(value)) return null;
+  const at2 = num(value, "at");
+  const ruleId = str(value, "ruleId");
+  const question = str(value, "question");
+  if (at2 === void 0 || ruleId === void 0 || question === void 0) return null;
+  const id = str(value, "id");
+  const answer = str(value, "answer");
+  const why = str(value, "why");
+  if (id === void 0 || id === "" || answer === void 0 || why === void 0) return { at: at2, ruleId, question };
+  return { at: at2, ruleId, question, id, answer, why, ...value["closed"] === true ? { closed: true } : {}, ...value["undoing"] === true ? { undoing: true } : {}, ...value["undone"] === true ? { undone: true } : {} };
+}
+function parseAnswerSession(value) {
+  if (!isRecord(value) || str(value, "kind") !== "session") return null;
+  const id = str(value, "id");
+  const sessionId = str(value, "sessionId");
+  const name = str(value, "name");
+  if (id === void 0 || sessionId === void 0 || name === void 0) return null;
+  const items = Array.isArray(value["autoContinues"]) ? value["autoContinues"] : [];
+  const numbers = { stoppedAt: num(value, "stoppedAt"), endedAt: num(value, "endedAt"), closedAt: num(value, "closedAt"), turnStartedAt: num(value, "turnStartedAt"), autoSincePrompt: num(value, "autoSincePrompt") };
+  const failReason = str(value, "failReason");
+  return {
+    id,
+    sessionId,
+    name,
+    autoContinues: items.flatMap((item) => parseItem(item) ?? []),
+    ...Object.fromEntries(Object.entries(numbers).filter(([, n]) => n !== void 0)),
+    ...failReason === void 0 ? {} : { failReason },
+    ...value["undoReady"] === true ? { undoReady: true } : {}
+  };
+}
+
 // ../../packages/model/src/task-picture.ts
 var NO_GROUP = "Tasks";
 var WORKING = ["running", "review", "fixing"];
@@ -1425,6 +1549,7 @@ export {
   AGENT_STATE_GLYPH,
   AGENT_STATE_LABEL,
   AGENT_STATE_TONE,
+  ANSWER_WORDS,
   AUTO_RING_GLYPHS,
   AUTO_SCOPES,
   AUTO_WAIT_DEFAULT_S,
@@ -1452,6 +1577,7 @@ export {
   TASK_STATE_TONE,
   activityChartSvg,
   agentSpan,
+  answerBoard,
   autoLineStep,
   bandTasks,
   barSizeText,
@@ -1464,6 +1590,7 @@ export {
   headLineNow,
   isFinished,
   isMonitorUrl,
+  isUndoText,
   isWaitSeconds,
   kpiCells,
   kpiLine,
@@ -1474,6 +1601,7 @@ export {
   nextAutoLine,
   noTaskLine,
   parseAgent,
+  parseAnswerSession,
   parseAutoChangeAnswer,
   parseAutoRuleChange,
   parseAutoRulesView,

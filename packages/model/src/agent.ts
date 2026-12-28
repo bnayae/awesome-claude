@@ -62,6 +62,10 @@ export interface AutoContinue {
   readonly answer: string;
   /** Why the rule fits, in the agent's words. Empty when it gave no reason. */
   readonly why: string;
+  /** The owner closed the card. The answer counts, and it can still be undone. */
+  readonly closed?: true;
+  /** An undo is on its way to Claude, or Claude works on it. */
+  readonly undoing?: true;
   readonly undone?: true;
 }
 
@@ -146,4 +150,6 @@ export interface Agent {
   readonly autoSincePrompt?: number;
   /** Set while automation may answer the open question. Sessions only; in memory, never saved. */
   readonly autoWait?: AutoWait;
+  /** Herd's mod runs in the session, so an undo can be sent. Without it a view offers to copy the message. Sessions only; in memory, never saved. */
+  readonly undoReady?: true;
 }

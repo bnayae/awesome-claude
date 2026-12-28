@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { PartState, SetupState } from '@herd/claude-cli';
-import { isHerdState, isRecord, num, parseChromeInfo, parseDays, parseOpenChoice, parseOpenPageResult, parseProfileSetting, str, type ChromeInfo, type DayKey, type DayStats, type HerdState, type OpenPageResult } from '@herd/model';
+import { isHerdState, isRecord, num, parseAnswerId, parseChromeInfo, parseDays, parseOpenChoice, parseOpenPageResult, parseProfileSetting, parseUndoRequest, str, type ChromeInfo, type DayKey, type DayStats, type HerdState, type OpenPageResult, type UndoRequest } from '@herd/model';
+import type { Outgoing } from './auto-undo.js';
 
 /** Raised on any breaking change to the messages or HTTP routes below. */
 export const PROTOCOL_VERSION = 5;
@@ -47,7 +48,10 @@ export type ClientMessage =
   /** Store (or with `null`, clear) the default Chrome profile. No reply; the next state carries it. */
   | { readonly type: 'set-chrome-profile'; readonly profile: string | null }
   /** "I'll answer": no rule answers the question of this wait. No reply; the next state has no wait. An old wait changes nothing. */
-  | { readonly type: 'auto-hold'; readonly sessionId: string; readonly waitId: string };
+  | { readonly type: 'auto-hold'; readonly sessionId: string; readonly waitId: string }
+  /** Undoes an automatic answer. No reply; the next state shows it. */
+  | ({ readonly type: 'auto-undo'; readonly sessionId: string } & UndoRequest)
+  | { readonly type: 'auto-close'; readonly sessionId: string; readonly answerId: string };
 
 /** The body of `POST /auto-hold` and of the `auto-hold` message. */
 export function parseAutoHold(json: unknown): { readonly sessionId: string; readonly waitId: string } | null {
@@ -55,6 +59,20 @@ export function parseAutoHold(json: unknown): { readonly sessionId: string; read
   const sessionId = str(json, 'sessionId') ?? '';
   const waitId = str(json, 'waitId') ?? '';
   return sessionId === '' || waitId === '' ? null : { sessionId, waitId };
+}
+
+/** The body of `POST /auto-undo` and of the `auto-undo` message. */
+export function parseAutoUndo(json: unknown): ({ readonly sessionId: string } & UndoRequest) | null {
+  const sessionId = isRecord(json) ? (str(json, 'sessionId') ?? '') : '';
+  const undo = parseUndoRequest(json);
+  return sessionId === '' || undo === null ? null : { sessionId, ...undo };
+}
+
+/** The body of `POST /auto-close` and of the `auto-close` message. */
+export function parseAutoClose(json: unknown): { readonly sessionId: string; readonly answerId: string } | null {
+  const sessionId = isRecord(json) ? (str(json, 'sessionId') ?? '') : '';
+  const answerId = parseAnswerId(json);
+  return sessionId === '' || answerId === null ? null : { sessionId, answerId };
 }
 
 export function parseClientMessage(json: unknown): ClientMessage | null {
@@ -82,6 +100,14 @@ export function parseClientMessage(json: unknown): ClientMessage | null {
   if (type === 'auto-hold') {
     const hold = parseAutoHold(json);
     return hold === null ? null : { type, ...hold };
+  }
+  if (type === 'auto-undo') {
+    const undo = parseAutoUndo(json);
+    return undo === null ? null : { type, ...undo };
+  }
+  if (type === 'auto-close') {
+    const close = parseAutoClose(json);
+    return close === null ? null : { type, ...close };
   }
   if (type === 'answer') {
     const requestId = str(json, 'requestId');
@@ -186,6 +212,14 @@ export function signPlanApproval(answerKey: string, nonce: string): string {
 /** Signs the note that a hook gives to Claude: HMAC over `<nonce>:note:<note>`, hex. */
 export function signNote(answerKey: string, nonce: string, note: string): string {
   return createHmac('sha256', answerKey).update(`${nonce}:note:${note}`).digest('hex');
+}
+
+/**
+ * Signs a prompt that the mod submits: HMAC over `<nonce>:<kind>:<[sessionId, answerId, text] as JSON>`, hex. The mod
+ * stops a turn and speaks to Claude only for a text of the real service.
+ */
+export function signPrompt(answerKey: string, nonce: string, sessionId: string, { kind, answerId, text }: Outgoing): string {
+  return createHmac('sha256', answerKey).update(`${nonce}:${kind}:${JSON.stringify([sessionId, answerId, text])}`).digest('hex');
 }
 
 /** Proof that a service knows the answer key: HMAC over `challenge:<challenge>`. */

@@ -1,5 +1,6 @@
 import type { Agent } from './agent.js';
 import type { Ask } from './ask.js';
+import { isUndoText } from './auto-card.js';
 import { isWaitSeconds, type UntrustedRuleFile } from './auto-rules.js';
 import { isRecord, num, str, type JsonRecord } from './guards.js';
 
@@ -26,7 +27,28 @@ export type PageClientMessage =
   /** Trusts a rule file's current bytes. The service acts only on a file its own scan lists as untrusted for the page's session. */
   | { readonly type: 'trust-rules'; readonly path: string; readonly hash: string }
   /** "I'll answer": no rule answers the question of this wait. The page's own session only, so it names none. */
-  | { readonly type: 'auto-hold'; readonly waitId: string };
+  | { readonly type: 'auto-hold'; readonly waitId: string }
+  | ({ readonly type: 'auto-undo' } & UndoRequest)
+  /** Closes the card of an automatic answer, in every view. The answer stays. */
+  | { readonly type: 'auto-close'; readonly answerId: string };
+
+/** Undoes an automatic answer: `text` goes to Claude as a prompt. */
+export interface UndoRequest {
+  readonly answerId: string;
+  readonly text: string;
+}
+
+export function parseAnswerId(json: unknown): string | null {
+  const id = isRecord(json) ? str(json, 'answerId') : undefined;
+  return id === undefined || id === '' ? null : id;
+}
+
+/** Null also for a text that cannot go to Claude (`isUndoText`). */
+export function parseUndoRequest(json: unknown): UndoRequest | null {
+  const answerId = parseAnswerId(json);
+  const text = isRecord(json) ? str(json, 'text') : undefined;
+  return answerId === null || text === undefined || !isUndoText(text) ? null : { answerId, text };
+}
 
 /** A SHA-256 hex digest. */
 export const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -91,6 +113,14 @@ export function parsePageClientMessage(json: unknown): PageClientMessage | null 
   if (type === 'auto-hold') {
     const waitId = str(json, 'waitId');
     return waitId === undefined || waitId === '' ? null : { type, waitId };
+  }
+  if (type === 'auto-undo') {
+    const undo = parseUndoRequest(json);
+    return undo === null ? null : { type, ...undo };
+  }
+  if (type === 'auto-close') {
+    const answerId = parseAnswerId(json);
+    return answerId === null ? null : { type, answerId };
   }
   return null;
 }

@@ -356,3 +356,56 @@ export declare function parseAutoRulesView(json: unknown): AutoRulesView | null
 export declare function parseAutoChangeAnswer(json: unknown): AutoChangeAnswer | null
 /** Text that is safe to draw: each hidden character becomes U+FFFD. For paths, which no rule check covers. */
 export declare function drawableText(text: string): string
+// The answers that Herd gave (packages/model/src/auto-card.ts).
+export declare const ANSWER_WORDS: {
+  readonly title: 'Answered for you'
+  readonly close: 'Close'
+  readonly closeHint: 'Close. The answer stays.'
+  readonly undo: 'Undo'
+  readonly send: 'Undo and ask me again'
+  readonly copy: 'Copy the message'
+  readonly keep: 'Keep the answer'
+  readonly label: 'This goes to Claude. Change it if you like.'
+  readonly copyLabel: "Copy this into Claude's chat. Change it if you like."
+  readonly copied: "Copied. Paste it into Claude's chat."
+  readonly noCommand: 'It must not start with /.'
+  readonly notSent: 'Could not send. Try again.'
+  readonly notCopied: 'Could not copy it.'
+  readonly undoing: 'Undoing'
+  readonly undone: 'Undone'
+  readonly recent: 'Recent answers'
+}
+/** One automatic answer as every view shows it. */
+export interface AnswerView {
+  readonly id?: string
+  readonly at: number
+  readonly question: string
+  readonly answer: string
+  readonly reason: string
+  readonly state: 'given' | 'undoing' | 'undone'
+  readonly status: string
+  /** None: it cannot be undone, or not again. */
+  readonly undo?: 'send' | 'copy'
+  readonly undoText?: string
+}
+export interface AnswerSession {
+  readonly id: string
+  readonly sessionId: string
+  readonly name: string
+}
+export interface BoardAnswer {
+  /** Its own over all sessions. */
+  readonly key: string
+  readonly sessionId: string
+  readonly name: string
+  readonly view: AnswerView
+}
+export interface AnswerBoard {
+  readonly cards: readonly BoardAnswer[]
+  /** The answers of a session that have no card. */
+  readonly recentOf: (id: string) => readonly BoardAnswer[]
+}
+export declare function answerBoard(sessions: readonly AnswerSession[]): AnswerBoard
+/** The answers of a session in a snapshot, checked. Null when it is no session. */
+export declare function parseAnswerSession(value: unknown): AnswerSession | null
+export declare function isUndoText(text: string): boolean

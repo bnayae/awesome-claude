@@ -173,7 +173,9 @@ describe('automation docs', () => {
     herd.db.doc('auto/untrusted').onSnapshot((s) => { untrusted.push(s.data()); });
     herd.receive(page());
     herd.receive(page({ untrusted: [file], session: agent({ autoContinues: [{ at: NOW, ruleId: 'plan-gate', scope: 'project', question: 'Go on?', id: 'c1', kind: 'chat', answer: 'Approved', why: 'It fits.' }] }) }));
-    expect(continues).toEqual([{ items: [] }, { items: [{ at: new Date(NOW).toISOString(), ruleId: 'plan-gate', scope: 'project', question: 'Go on?' }] }]);
+    expect(continues).toHaveLength(2);
+    expect(continues[0]).toEqual({ cards: [], recent: [] });
+    expect(continues[1]?.cards).toMatchObject([{ id: 'c1', question: 'Go on?', answer: 'Approved' }]);
     expect(untrusted).toEqual([{ files: [] }, { files: [file] }]);
   });
 
@@ -181,6 +183,25 @@ describe('automation docs', () => {
     herd.receive(page({ untrusted: [file] }));
     await expect(herd.db.doc('auto/untrusted').trust(file.path, file.hash)).resolves.toBeUndefined();
     expect(sent).toEqual([{ type: 'trust-rules', path: file.path, hash: file.hash }]);
+  });
+
+  test('undo and close send the answer they are for', async () => {
+    const ref = herd.db.doc('auto/continues');
+    await expect(ref.undo('c1', 'Stop.')).resolves.toBeUndefined();
+    await expect(ref.close('c1')).resolves.toBeUndefined();
+    expect(sent).toEqual([{ type: 'auto-undo', answerId: 'c1', text: 'Stop.' }, { type: 'auto-close', answerId: 'c1' }]);
+  });
+
+  test('a text that cannot go to Claude is refused on the page', async () => {
+    await expect(herd.db.doc('auto/continues').undo('c1', '  ')).rejects.toMatchObject({ code: 'bad-answer' });
+    await expect(herd.db.doc('auto/continues').undo('c1', '/clear')).rejects.toMatchObject({ code: 'bad-answer' });
+    expect(sent).toEqual([]);
+  });
+
+  test('undo and close reject with herd-offline when the message cannot be sent', async () => {
+    sendOk = false;
+    await expect(herd.db.doc('auto/continues').undo('c1', 'Stop.')).rejects.toMatchObject({ code: 'herd-offline' });
+    await expect(herd.db.doc('auto/continues').close('c1')).rejects.toMatchObject({ code: 'herd-offline' });
   });
 
   test('trust rejects with herd-offline when the message cannot be sent', async () => {

@@ -1,5 +1,5 @@
 // The `db` the claude.ai task page template reads, fed from Herd's page socket instead of claude.ai.
-import type { PageClientMessage, PageServerMessage } from '@herd/model';
+import { isUndoText, type PageClientMessage, type PageServerMessage } from '@herd/model';
 import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, autoWaitDoc, metaDoc, taskDocs, type AgentDoc, type AskDoc, type AutoContinuesDoc, type AutoUntrustedDoc, type AutoWaitDoc, type MetaDoc, type TaskDoc } from './documents.js';
 
 export type DbErrorCode = 'herd-offline' | 'herd-untracked' | 'no-ask' | 'bad-answer';
@@ -44,6 +44,13 @@ export interface AskRef extends DocRef<AskDoc> {
   update(data: AskUpdate): Promise<void>;
 }
 
+export interface ContinuesRef extends DocRef<AutoContinuesDoc> {
+  /** Sends `text` to Claude, which undoes the answer and asks again. */
+  undo(answerId: string, text: string): Promise<void>;
+  /** Closes the card in every view. The answer stays. */
+  close(answerId: string): Promise<void>;
+}
+
 export interface UntrustedRef extends DocRef<AutoUntrustedDoc> {
   /** Trusts a rule file: sends the path and hash exactly as given, which are the ones the page showed. */
   trust(path: string, hash: string): Promise<void>;
@@ -69,7 +76,7 @@ export type NoDoc = Readonly<Record<string, never>>;
 export interface Db {
   doc(path: 'asks/current'): AskRef;
   doc(path: 'meta/page'): DocRef<MetaDoc>;
-  doc(path: 'auto/continues'): DocRef<AutoContinuesDoc>;
+  doc(path: 'auto/continues'): ContinuesRef;
   doc(path: 'auto/untrusted'): UntrustedRef;
   doc(path: 'auto/wait'): WaitRef;
   doc(path: string): DocRef<NoDoc>;
@@ -177,27 +184,32 @@ export function createDb(transport: Transport): HerdDb {
     return Promise.resolve();
   }
 
+  const deliver = (out: PageClientMessage): Promise<void> => (transport.send(out) ? Promise.resolve() : Promise.reject(new DbError('herd-offline')));
   const askRef: AskRef = { onSnapshot: (next, error) => ask.add({ next, error }, undefined), update };
   const metaRef: DocRef<MetaDoc> = { onSnapshot: (next, error) => meta.add({ next, error }, undefined) };
-  const continuesRef: DocRef<AutoContinuesDoc> = { onSnapshot: (next, error) => continues.add({ next, error }, undefined) };
+  const continuesRef: ContinuesRef = {
+    onSnapshot: (next, error) => continues.add({ next, error }, undefined),
+    undo: (answerId, text) => (isUndoText(text) ? deliver({ type: 'auto-undo', answerId, text }) : Promise.reject(new DbError('bad-answer'))),
+    close: (answerId) => deliver({ type: 'auto-close', answerId }),
+  };
   const untrustedRef: UntrustedRef = {
     onSnapshot: (next, error) => untrusted.add({ next, error }, undefined),
-    trust: (path, hash) => (transport.send({ type: 'trust-rules', path, hash }) ? Promise.resolve() : Promise.reject(new DbError('herd-offline'))),
+    trust: (path, hash) => deliver({ type: 'trust-rules', path, hash }),
   };
   const waitRef: WaitRef = {
     onSnapshot: (next, error) => wait.add({ next, error }, undefined),
-    hold: (waitId) => (transport.send({ type: 'auto-hold', waitId }) ? Promise.resolve() : Promise.reject(new DbError('herd-offline'))),
+    hold: (waitId) => deliver({ type: 'auto-hold', waitId }),
   };
   const tasksCollection: Collection<TaskDoc> = { orderBy: () => ({ onSnapshot: (next, error) => tasks.add({ next, error }, failure) }) };
   const agentsCollection: Collection<AgentDoc> = { orderBy: () => ({ onSnapshot: (next, error) => agents.add({ next, error }, undefined) }) };
 
   function doc(path: 'asks/current'): AskRef;
   function doc(path: 'meta/page'): DocRef<MetaDoc>;
-  function doc(path: 'auto/continues'): DocRef<AutoContinuesDoc>;
+  function doc(path: 'auto/continues'): ContinuesRef;
   function doc(path: 'auto/untrusted'): UntrustedRef;
   function doc(path: 'auto/wait'): WaitRef;
   function doc(path: string): DocRef<NoDoc>;
-  function doc(path: string): AskRef | DocRef<MetaDoc> | DocRef<AutoContinuesDoc> | UntrustedRef | WaitRef | DocRef<NoDoc> {
+  function doc(path: string): AskRef | DocRef<MetaDoc> | ContinuesRef | UntrustedRef | WaitRef | DocRef<NoDoc> {
     if (path === 'asks/current') return askRef;
     if (path === 'meta/page') return metaRef;
     if (path === 'auto/continues') return continuesRef;

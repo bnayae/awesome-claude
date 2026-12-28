@@ -25,7 +25,7 @@ interface ToolBase extends Base {
 /** Claude Code hook input, typed. Field names follow https://code.claude.com/docs/en/hooks.md. */
 export type HookEvent =
   | (Base & { readonly event: 'SessionStart'; readonly source?: string; readonly sessionTitle?: string })
-  | (Base & { readonly event: 'UserPromptSubmit'; readonly sessionTitle?: string; readonly prompt?: string })
+  | (Base & { readonly event: 'UserPromptSubmit'; readonly sessionTitle?: string; readonly prompt?: string; /** Set by the service only: Herd sent this prompt. */ readonly byHerd?: true })
   | (ToolBase & { readonly event: 'PreToolUse' })
   | (ToolBase & { readonly event: 'PostToolUse'; readonly taskChange?: TaskChange })
   | (ToolBase & { readonly event: 'PostToolUseFailure'; readonly error?: string })
@@ -135,9 +135,9 @@ export function isTaskNotification(prompt: string): boolean {
   return prompt.trimStart().startsWith('<task-notification>');
 }
 
-/** True when the owner sent this prompt: not a subagent's, and not a notice that Claude Code wrote. */
+/** True when the owner sent this prompt: not a subagent's, not a notice that Claude Code wrote, and not one that Herd sent. */
 export function isOwnerPrompt(event: HookEvent): boolean {
-  return event.event === 'UserPromptSubmit' && event.agentId === undefined && !isTaskNotification(event.prompt ?? '');
+  return event.event === 'UserPromptSubmit' && event.agentId === undefined && event.byHerd !== true && !isTaskNotification(event.prompt ?? '');
 }
 
 /** Parses one hook's stdin JSON. Returns null for anything Herd does not use. */

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { AGENT_KIND_BADGE, AGENT_STATE_GLYPH, AGENTS_HEADING, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, formatClock, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink, type UntrustedRuleFile } from '@herd/model';
+import { AGENT_KIND_BADGE, AGENT_STATE_GLYPH, AGENTS_HEADING, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink, type UntrustedRuleFile } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { AUTO_WAIT_DEFAULT_S, AUTO_WAIT_WORDS } from '@herd/model';
+import { ANSWER_WORDS, AUTO_WAIT_DEFAULT_S, AUTO_WAIT_WORDS, undoText, UNDO_TEXT_MAX, type AutoContinue, type OldAutoContinue } from '@herd/model';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
 import { agent, NOW, page } from './fixtures.js';
@@ -1088,29 +1088,6 @@ describe('automation', () => {
     path: '/r/api/.claude/herd-auto.json', scope: 'project', hash: 'f'.repeat(64),
     rules: [{ id: 'plan-gate', when: 'the plan is approved' }, { id: 'evil', when: '<img src=x onerror="window.pwned=1">' }],
   };
-  const lines = (): string[] => [...document.querySelectorAll('#autoLog li')].map((li) => li.textContent);
-
-  test('each auto-continue is one line, newest first: Auto-approved by <id> (<scope>), <time>: <question>', () => {
-    const at1 = Date.UTC(2026, 11, 23, 9, 5);
-    const at2 = Date.UTC(2026, 11, 23, 9, 40);
-    herd.receive(page({ session: agent({ autoContinues: [
-      { at: at1, ruleId: 'plan-gate', scope: 'project', question: 'Approve the plan?', id: 'c1', kind: 'chat', answer: 'Approved', why: 'It fits.' },
-      { at: at2, ruleId: 'spec-gate', scope: 'local', question: '<b>Approve</b> the spec?', id: 'c2', kind: 'chat', answer: 'Approved', why: 'It fits.' },
-    ] }) }));
-    expect(byId('autoLog').hidden).toBe(false);
-    expect(lines()).toEqual([
-      `Auto-approved by spec-gate (local), ${formatClock(at2, Date.now())}: <b>Approve</b> the spec?`,
-      `Auto-approved by plan-gate (project), ${formatClock(at1, Date.now())}: Approve the plan?`,
-    ]);
-    expect(byId('autoLog').querySelector('b')).toBeNull();
-  });
-
-  test('with no auto-continues the section is not shown', () => {
-    expect(byId('autoLog').hidden).toBe(true);
-    herd.receive(page());
-    expect(byId('autoLog').hidden).toBe(true);
-    expect(lines()).toEqual([]);
-  });
 
   test('an untrusted file shows its path, scope, each rule as <id>: <when>, and a Trust button; rule text stays text', () => {
     herd.receive(page({ untrusted: [file] }));
@@ -1386,5 +1363,246 @@ describe('offline', () => {
     herd.offline();
     expect(byId('liveText').textContent).toBe('Live updates stopped (herd-offline). Reload to reconnect.');
     expect(byId('sub').textContent).toBe('Herd restarted or stopped. Open the monitor again from Herd.');
+  });
+});
+
+describe('answers that Herd gave', () => {
+  const given = (id: string, over: Partial<AutoContinue> = {}): AutoContinue => ({ at: NOW, ruleId: 'take-recommended', scope: 'local', question: `Question ${id}?`, id, kind: 'dialog', answer: `Answer ${id}`, why: 'It is recommended.', ...over });
+  const show = (autoContinues: readonly (AutoContinue | OldAutoContinue)[], over: Partial<Agent> = {}): void => {
+    herd.receive(page({ session: agent({ autoContinues, autoSincePrompt: autoContinues.length, undoReady: true, ...over }) }));
+  };
+  const showWithoutMod = (): void => { herd.receive(page({ session: agent({ autoContinues: [given('a')] }) })); };
+  const cards = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#answered > .ask')];
+  const recent = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#answeredList > *')];
+  const only = (list: readonly HTMLElement[]): HTMLElement => {
+    const [first, ...more] = list;
+    if (first === undefined || more.length > 0) throw new Error(`${String(list.length)} elements`);
+    return first;
+  };
+  const isHidden = (e: Element): boolean => e.closest('[hidden]') !== null;
+  const buttons = (box: Element): string[] => [...box.querySelectorAll('button')].filter((b) => !isHidden(b)).map((b) => b.getAttribute('aria-label') ?? b.textContent);
+  const button = (box: Element, name: string): HTMLButtonElement => {
+    const found = [...box.querySelectorAll('button')].find((b) => !isHidden(b) && (b.getAttribute('aria-label') ?? b.textContent) === name);
+    if (found === undefined) throw new Error(`no ${name}`);
+    return found;
+  };
+  const boxText = (box: Element): HTMLTextAreaElement => {
+    const found = box.querySelector('textarea');
+    if (found === null || isHidden(found)) throw new Error('no text box');
+    return found;
+  };
+  const type = (box: Element, value: string): void => {
+    boxText(box).value = value;
+    boxText(box).dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const copies: string[] = [];
+  const clipboard = (writeText: (text: string) => Promise<void>): void => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } }); };
+  beforeEach(() => {
+    copies.length = 0;
+    clipboard((text) => { copies.push(text); return Promise.resolve(); });
+  });
+
+  test('a card says what was asked, the answer, why, and what Claude does, with Undo and a close button', () => {
+    show([given('a', { question: '<b>Which</b> storage?', answer: '<i>JSON</i>' })]);
+    const card = only(cards());
+    for (const text of [ANSWER_WORDS.title, '<b>Which</b> storage?', '<i>JSON</i>', 'It is recommended. Your rule: take-recommended.', 'Claude goes on with it']) expect(card.textContent).toContain(text);
+    expect(card.querySelector('b, i')).toBeNull();
+    expect(buttons(card)).toEqual([ANSWER_WORDS.close, ANSWER_WORDS.undo]);
+    expect(button(card, ANSWER_WORDS.close).title).toBe(ANSWER_WORDS.closeHint);
+    expect(button(card, ANSWER_WORDS.close).textContent).toBe('✕');
+    show([given('a')], { stoppedAt: NOW });
+    expect(only(cards()).textContent).toContain('Claude finished the work');
+  });
+
+  test('it is gray and still, below the open question, which keeps its orange border', () => {
+    show([given('a')], { question: 'Which size?', dialogQuestion: true, waitingSince: NOW });
+    const card = only(cards());
+    expect(byId('ask').hidden).toBe(false);
+    expect(byId('ask').contains(card)).toBe(false);
+    expect(byId('ask').compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(byId('summaryCard').compareDocumentPosition(card) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(card.classList.contains('soft')).toBe(true);
+    expect(byId('ask').classList.contains('soft')).toBe(false);
+    expect(template).toContain('.ask.soft { border: 1px solid var(--line); }');
+    expect(template).toContain('.soft .pulse { background: var(--muted); animation: none; }');
+  });
+
+  test('newest first, at most 3 cards; the others are in the list, each with its own Undo', () => {
+    show(['a', 'b', 'c', 'd', 'e'].map((id) => given(id)));
+    expect(cards().map((c) => c.querySelector('.ask-q')?.textContent)).toEqual(['Question e?', 'Question d?', 'Question c?']);
+    expect(byId('answeredLog').querySelector('h2')?.textContent).toBe(ANSWER_WORDS.recent);
+    expect(recent().map((r) => r.querySelector('.recent-q')?.textContent)).toEqual(['Question b? → Answer b', 'Question a? → Answer a']);
+    expect(recent().map(buttons)).toEqual([[ANSWER_WORDS.undo], [ANSWER_WORDS.undo]]);
+  });
+
+  test('with no answers there is no card and no list', () => {
+    herd.receive(page());
+    expect([byId('answered').hidden, byId('answeredLog').hidden]).toEqual([true, true]);
+  });
+
+  test('the close button sends auto-close; the closed answer is in the list with its Undo', async () => {
+    show([given('a')]);
+    button(only(cards()), ANSWER_WORDS.close).focus();
+    button(only(cards()), ANSWER_WORDS.close).click();
+    await settle();
+    expect(sent).toEqual([{ type: 'auto-close', answerId: 'a' }]);
+    show([given('a', { closed: true })]);
+    expect(cards()).toEqual([]);
+    expect(document.activeElement).toBe(button(only(recent()), ANSWER_WORDS.undo));
+  });
+
+  test('Undo opens the message, which can be changed and sent', async () => {
+    show([given('a')]);
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    const box = boxText(card);
+    expect(document.activeElement).toBe(box);
+    expect(box.value).toBe(undoText('Question a?', 'Answer a'));
+    expect(box.maxLength).toBe(UNDO_TEXT_MAX);
+    expect(card.querySelector(`label[for="${box.id}"]`)?.textContent).toBe(ANSWER_WORDS.label);
+    expect(buttons(card)).toEqual([ANSWER_WORDS.close, ANSWER_WORDS.send, ANSWER_WORDS.keep]);
+    type(card, 'Stop. Use SQLite.');
+    button(card, ANSWER_WORDS.send).click();
+    button(card, ANSWER_WORDS.send).click();
+    await settle();
+    expect(sent).toEqual([{ type: 'auto-undo', answerId: 'a', text: 'Stop. Use SQLite.' }]);
+  });
+
+  test('an empty message cannot be sent', () => {
+    show([given('a')]);
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    type(card, '  ');
+    expect(button(card, ANSWER_WORDS.send).disabled).toBe(true);
+    type(card, 'Stop.');
+    expect(button(card, ANSWER_WORDS.send).disabled).toBe(false);
+  });
+
+  test('a new push keeps the open box, its text and the focus, also when the card moves to the list', () => {
+    show([given('a')]);
+    button(only(cards()), ANSWER_WORDS.undo).click();
+    type(only(cards()), 'My words');
+    const box = boxText(only(cards()));
+    show([given('a'), given('b')], { toolCalls: 9, stoppedAt: NOW });
+    expect(boxText(cards()[1] ?? document.body)).toBe(box);
+    expect(document.activeElement).toBe(box);
+    expect(box.value).toBe('My words');
+    show([given('a', { closed: true }), given('b')]);
+    expect(boxText(only(recent())).value).toBe('My words');
+  });
+
+  test('Keep the answer and Escape close the box and send nothing; the text is still there', () => {
+    show([given('a')]);
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    type(card, 'My words');
+    button(card, ANSWER_WORDS.keep).click();
+    expect(document.activeElement).toBe(button(card, ANSWER_WORDS.undo));
+    button(card, ANSWER_WORDS.undo).click();
+    expect(boxText(card).value).toBe('My words');
+    boxText(card).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(buttons(card)).toEqual([ANSWER_WORDS.close, ANSWER_WORDS.undo]);
+    expect(sent).toEqual([]);
+  });
+
+  test('after it is sent the card says Undoing, with no buttons, then the item says Undone', () => {
+    show([given('a')]);
+    button(only(cards()), ANSWER_WORDS.undo).click();
+    show([given('a', { undoing: true })]);
+    const card = only(cards());
+    expect(card.querySelector('.ask-head span:not(.pulse)')?.textContent).toBe(ANSWER_WORDS.undoing);
+    expect(card.textContent).toContain('Claude is undoing the work that used "Answer a"');
+    expect(buttons(card)).toEqual([]);
+    expect(card.contains(document.activeElement)).toBe(true);
+    show([given('a', { undone: true })]);
+    expect(cards()).toEqual([]);
+    expect(only(recent()).textContent).toContain(ANSWER_WORDS.undone);
+    expect(buttons(only(recent()))).toEqual([]);
+  });
+
+  test('a message that cannot be sent says so and can be sent again', async () => {
+    show([given('a')]);
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    sendOk = false;
+    button(card, ANSWER_WORDS.send).click();
+    await settle();
+    expect(card.textContent).toContain('Could not send (herd-offline).');
+    sendOk = true;
+    button(card, ANSWER_WORDS.send).click();
+    await settle();
+    expect(sent).toHaveLength(1);
+  });
+
+  test('a command is not sent, and the box says why', async () => {
+    show([given('a')]);
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    type(card, '/clear');
+    button(card, ANSWER_WORDS.send).click();
+    await settle();
+    expect(sent).toEqual([]);
+    expect(card.textContent).toContain(ANSWER_WORDS.noCommand);
+  });
+
+  test('an undo that did not reach Claude is back with its text', () => {
+    show([given('a')]);
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    type(card, 'My words');
+    show([given('a', { undoing: true })]);
+    expect(buttons(card)).toEqual([]);
+    show([given('a')]);
+    expect(boxText(card).value).toBe('My words');
+  });
+
+  test('with no mod the message is copied, and Herd is told which text to expect', async () => {
+    showWithoutMod();
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    expect(card.querySelector('label')?.textContent).toBe(ANSWER_WORDS.copyLabel);
+    expect(buttons(card)).toEqual([ANSWER_WORDS.close, ANSWER_WORDS.copy, ANSWER_WORDS.keep]);
+    button(card, ANSWER_WORDS.copy).click();
+    await settle();
+    expect(copies).toEqual([undoText('Question a?', 'Answer a')]);
+    expect(sent).toEqual([{ type: 'auto-undo', answerId: 'a', text: undoText('Question a?', 'Answer a') }]);
+    expect(card.textContent).toContain(ANSWER_WORDS.copied);
+  });
+
+  test('a browser that refuses the clipboard gets the text selected', async () => {
+    clipboard(() => Promise.reject(new Error('refused')));
+    showWithoutMod();
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    button(card, ANSWER_WORDS.copy).click();
+    await settle();
+    expect(card.textContent).toContain('Press Ctrl+C or ⌘C to copy it.');
+    const box = boxText(card);
+    expect(document.activeElement).toBe(box);
+    expect([box.selectionStart, box.selectionEnd]).toEqual([0, box.value.length]);
+  });
+
+  test('a new answer and an undo are read out once; the answers that were there at the start are not', () => {
+    show([given('a')]);
+    const said = (): string | null => byId('answeredSay').textContent;
+    expect(byId('answeredSay').getAttribute('aria-live')).toBe('polite');
+    expect(said()).toBe('');
+    show([given('a'), given('b')]);
+    expect(said()).toBe('Answered for you: Question b? Answer b');
+    show([given('a', { undoing: true }), given('b')]);
+    expect(said()).toBe('Claude is undoing the work that used "Answer a"');
+  });
+
+  test('a db without undo and close (claude.ai) shows nothing', async () => {
+    const data = { cards: [{ id: 'a', at: new Date(NOW).toISOString(), question: 'Q', answer: 'A', reason: 'R', state: 'given', status: '' }], recent: [] };
+    const fake = {
+      doc: (path: string) => ({ onSnapshot: (next: (s: { exists: boolean; data: () => object }) => void) => { next({ exists: true, data: () => (path === 'auto/continues' ? data : {}) }); return () => undefined; }, update: () => Promise.resolve() }),
+      collection: () => ({ orderBy: () => ({ onSnapshot: (next: (s: { docs: never[] }) => void) => { next({ docs: [] }); return () => undefined; } }) }),
+    };
+    Object.defineProperty(window, 'claude', { configurable: true, writable: true, value: { use: () => Promise.resolve(fake) } });
+    document.body.innerHTML = bodyMarkup();
+    runScript();
+    await settle();
+    expect([byId('answered').hidden, byId('answeredLog').hidden]).toEqual([true, true]);
   });
 });

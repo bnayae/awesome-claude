@@ -5,6 +5,7 @@
 import type { BoxProps, ButtonProps, ElementConstructor, InputProps, RenderElement, SelectProps, TextProps } from 'claude-code'
 
 import type { HerdAutoDraft, HerdAutoUi } from '../types'
+import { fieldText } from './answers'
 import { AUTO_SCOPES, AUTO_WAIT_DEFAULT_S, drawableText, formatClock, PALETTE, parseAutoRuleChange, ruleWaitSeconds, type AutoAction, type AutoFileView, type AutoLogView, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RuleRef } from './lib/herd-view.js'
 
 /** The elements the pane draws with, as `$.ui.resolve(e)` hands them out. */
@@ -254,9 +255,6 @@ function problemLines({ Box, Text, Button }: AutoPaneElements, problem: NonNulla
   )
 }
 
-/** Control characters (but tab, newline and return) and lone surrogates: the engine refuses to draw a field that holds the first, and rewrites the second. */
-const NO_FIELD_CHAR = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\p{Cs}]/u
-
 /**
  * A field gets the text as typed, never through `drawableText`: its whole text comes back on the next keystroke, so a
  * drawn U+FFFD would be saved. One bad character would blank the whole pane, so such a text is drawn only in the line
@@ -266,7 +264,7 @@ function textField({ Box, Text, Input }: AutoPaneElements, key: string, label: s
   const shown = drawableText(text)
   return (
     <Box flexDirection="column">
-      <Input key={key} label={label} submitLabel="keep" {...(NO_FIELD_CHAR.test(text) ? {} : { value: text })} onInput={keep} onSubmit={keep} />
+      <Input key={key} label={label} submitLabel="keep" {...(fieldText(text) === text ? { value: text } : {})} onInput={keep} onSubmit={keep} />
       {shown === text ? null : <Text color={WARN}>{`⚠ Herd does not save a hidden character. Each one is shown here as \uFFFD: ${shown}`}</Text>}
     </Box>
   )

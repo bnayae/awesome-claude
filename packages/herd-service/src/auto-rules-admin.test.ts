@@ -259,6 +259,11 @@ test('recent has at most 10 entries, newest first, without sessionId', () => {
   expect(recent[0]).toEqual({ at: 11, root: '/other', ruleId: 'plan-gate', scope: 'user' });
 });
 
+test('an undo is not one more answer in recent, and takes no place in it', () => {
+  for (let i = 0; i < 12; i += 1) for (const event of ['answer', 'undo'] as const) appendAutoLog(home, { at: i, sessionId: 's', root, ruleId: 'plan-gate', scope: 'user', kind: 'chat', event });
+  expect(viewOf(root).recent.map((item) => item.at)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
+});
+
 test('trust from a subfolder of the git root trusts the file at the root', () => {
   const text = body(rule('a'));
   write(projectFile, text);

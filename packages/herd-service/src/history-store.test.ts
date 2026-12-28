@@ -137,11 +137,12 @@ test('the stamp, the chat question and the dialog mark are not saved', () => {
 
 test('auto-continues, the auto count and an open wait are not saved', () => {
   const item: AutoContinue = { id: 'c1', at: 1, kind: 'chat', ruleId: 'plan-gate', scope: 'project', question: 'Approve the secret plan?', answer: 'The secret one', why: 'A secret reason.' };
-  saveHistory(home, [{ ...ended('a'), autoContinues: [item], autoSincePrompt: 2, autoWait: { id: 'w1', openedAt: 1, endsAt: 2 } }]);
+  saveHistory(home, [{ ...ended('a'), autoContinues: [item], autoSincePrompt: 2, autoWait: { id: 'w1', openedAt: 1, endsAt: 2 }, undoReady: true }]);
   const text = readFileSync(file(), 'utf8');
   expect(text).not.toContain('secret');
   expect(text).not.toContain('autoContinues');
   expect(text).not.toContain('autoSincePrompt');
   expect(text).not.toContain('autoWait');
+  expect(text).not.toContain('undoReady');
   expect(loadHistory(home, log).history[0]?.autoContinues).toBeUndefined();
 });

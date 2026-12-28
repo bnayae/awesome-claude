@@ -24,7 +24,7 @@ import {
   type RuleRef,
   type ScopedRuleFile,
 } from '@herd/model';
-import { readAutoLog } from './auto-log.js';
+import { AUTO_LOG_MAX, readAutoLog } from './auto-log.js';
 import { parseRuleBytes, rulePaths, ruleRoot } from './auto-rules-store.js';
 import type { TrustStore } from './auto-trust-store.js';
 import { readRuleFile } from './rule-file-read.js';
@@ -178,7 +178,7 @@ export function createRuleAdmin(options: {
         unreadable: current.state === 'ok' ? unreadableCount(current.json) : 0,
       };
     });
-    const recent = readAutoLog(options.home, RECENT_MAX).map(({ at, ruleId, scope, root: from }) => ({ at, ruleId, scope, root: from }));
+    const recent = readAutoLog(options.home, AUTO_LOG_MAX).filter(({ event }) => event === 'answer').slice(0, RECENT_MAX).map(({ at, ruleId, scope, root: from }) => ({ at, ruleId, scope, root: from }));
     return { root, engineOn: options.engineOn, files, recent };
   }
 

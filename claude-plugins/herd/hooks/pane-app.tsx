@@ -41,6 +41,8 @@ export interface AppPane {
   readonly ownSession: string | null
   /** `I'll answer`: ends the wait of the pane's own session. */
   readonly hold: (r: ModRibbon, line: AutoLine) => Promise<void>
+  /** The recent answers of an open row (`recentAnswers`). */
+  readonly recent: (id: string) => RenderElement | null
 }
 
 /**
@@ -157,6 +159,7 @@ function appCard(p: AppPane, r: ModRibbon, session: Agent | undefined, levels: A
       <Box flexDirection="column">
         <Text dimColor>{ROW_WORDS.nothing}</Text>
         {links}
+        {p.recent(a.id)}
       </Box>
     )
   }
@@ -182,6 +185,7 @@ function appCard(p: AppPane, r: ModRibbon, session: Agent | undefined, levels: A
           ))}
         </Box>
       )}
+      {p.recent(a.id)}
     </Box>
   )
 }

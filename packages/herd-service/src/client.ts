@@ -13,6 +13,10 @@ export interface HerdClient {
   readonly setChromeProfile: (profile: string | null) => void;
   /** "I'll answer": stops the rule that waits for this question. No reply; an old wait changes nothing. */
   readonly autoHold: (sessionId: string, waitId: string) => void;
+  /** Undoes an automatic answer: `text` goes to Claude as a prompt. No reply; the next state shows it. */
+  readonly autoUndo: (sessionId: string, answerId: string, text: string) => void;
+  /** Closes the card of an automatic answer, in every view. No reply. */
+  readonly autoClose: (sessionId: string, answerId: string) => void;
   readonly close: () => void;
   /** Resolves when the connection closes, for any reason. */
   readonly closed: Promise<void>;
@@ -60,6 +64,12 @@ export function connect(info: ServiceInfo, role: ClientRole, onMessage: (message
     },
     autoHold: (sessionId, waitId) => {
       sendMessage({ type: 'auto-hold', sessionId, waitId });
+    },
+    autoUndo: (sessionId, answerId, text) => {
+      sendMessage({ type: 'auto-undo', sessionId, answerId, text });
+    },
+    autoClose: (sessionId, answerId) => {
+      sendMessage({ type: 'auto-close', sessionId, answerId });
     },
     close: () => {
       ws.close();

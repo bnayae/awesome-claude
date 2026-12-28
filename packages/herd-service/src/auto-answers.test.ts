@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { isHerdState, isRecord, type Agent, type AutoDecision, type AutoKind, type AutoQuestion, type HerdState, type HookEvent, type ScopedRule } from '@herd/model';
+import { answerViews, isHerdState, isRecord, type Agent, type AutoContinue, type AutoDecision, type AutoKind, type AutoQuestion, type HerdState, type HookEvent, type ScopedRule } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { WebSocket } from 'ws';
 import { endsGate, questionOf } from './auto-answers.js';
@@ -1289,5 +1289,391 @@ describe("I'll answer", () => {
     expect((await post('/auto-hold', { sessionId: 's1', waitId: 'w' })).status).toBe(204);
     expect(JSON.stringify(await snapshot())).toBe(was);
     expect(logs).toEqual([]);
+  });
+});
+
+/** What the mod of the session gets when it asks for a prompt to submit. */
+async function next(over: object = {}): Promise<unknown> {
+  return (await post('/auto-undo/next', { sessionId: 's1', ...over })).json();
+}
+const UNDO = 'Stop. I do not agree. Ask me again.';
+const signed = (kind: 'undo' | 'answer', answerId: string, text: string): object => ({ [kind]: { answerId, text }, sig: sign(`${kind}:${JSON.stringify(['s1', answerId, text])}`) });
+const lastAnswer = async (id = 's1'): Promise<AutoContinue> => {
+  const item = (await session(id)).autoContinues?.at(-1);
+  if (item?.id === undefined) throw new Error('no automatic answer');
+  return item;
+};
+/** A rule answered a dialog, and Claude goes on. */
+async function answered(): Promise<AutoContinue> {
+  const held = ask('dialog');
+  await opened(calls.length + 1);
+  await advance(30 * S);
+  await replyTo(held);
+  return lastAnswer();
+}
+const undo = (answerId: string, text = UNDO, sessionId = 's1'): Promise<Response> => post('/auto-undo', { sessionId, answerId, text });
+/** The page's own socket, or a view, sends the message. */
+type Send = (message: { readonly type: 'auto-undo' | 'auto-close'; readonly answerId: string; readonly text?: string }) => Promise<void>;
+const SENDERS: readonly (readonly [string, Send])[] = [
+  ['the route', async ({ type, ...body }) => { await post(`/${type}`, { sessionId: 's1', ...body }); }],
+  ['the session page', async (message) => {
+    await watch();
+    pageSocket?.send(JSON.stringify(message));
+  }],
+  ['a view', async ({ type, answerId, text = '' }) => {
+    let ready = false;
+    const view = connect(info, 'view', () => { ready = true; });
+    clients.push(view);
+    await until(() => ready);
+    if (type === 'auto-undo') view.autoUndo('s1', answerId, text);
+    else view.autoClose('s1', answerId);
+  }],
+];
+
+describe('undo', () => {
+  test.each(SENDERS)('%s asks for it: it goes to the mod once, and the question comes back for the owner only', async (_name, send) => {
+    await start();
+    const { id } = await answered();
+    expect(await next()).toEqual({ undoable: true });
+    expect((await session()).undoReady).toBe(true);
+    await send({ type: 'auto-undo', answerId: id, text: UNDO });
+    await until(async () => (await lastAnswer()).undoing === true);
+    expect(await next()).toEqual({ undoable: true, ...signed('undo', id, UNDO) });
+    expect(await next()).toEqual({ undoable: true });
+    expect(logLines()).toHaveLength(1);
+
+    await hook('UserPromptSubmit', { prompt: UNDO });
+    expect(await session()).toMatchObject({ autoSincePrompt: 1, task: 'paint the wall' });
+    expect(await lastAnswer()).toMatchObject({ undoing: true });
+    expect(logLines()[1]).toMatchObject({ sessionId: 's1', ruleId: 'zebra-rule', scope: 'project', kind: 'dialog', event: 'undo' });
+    expect(`${logs.join('\n')}${JSON.stringify(logLines())}`).not.toContain('Stop.');
+
+    // The same question in other words: no rule, no countdown, and the owner sees it.
+    const again = ask('dialog', 'Paint');
+    expect(await again.done).toEqual({});
+    expect(await session()).toMatchObject({ question: SHOWN.dialog });
+    expect(await waits()).toBe(false);
+    expect(calls).toHaveLength(1);
+    const item = await lastAnswer();
+    expect(item).toMatchObject({ undone: true });
+    expect(item).not.toHaveProperty('undoing');
+
+    // The owner answers it in Claude's dialog: the next question gets a rule again.
+    await post('/auto-note', { sessionId: 's1' });
+    ask('dialog');
+    await opened(2);
+  });
+
+  test('a prompt of the owner ends the pause and starts the count again', async () => {
+    await start();
+    const { id } = await answered();
+    await next();
+    await undo(id);
+    await next();
+    await hook('UserPromptSubmit', { prompt: UNDO });
+    expect(await ask('dialog').done).toEqual({});
+    // The same words a second time are typed by a person.
+    await hook('UserPromptSubmit', { prompt: UNDO });
+    expect(await session()).not.toHaveProperty('autoSincePrompt');
+    ask('dialog');
+    await opened(2);
+  });
+
+  test("the answer of a dialog that closed late does not end the pause of an undo that is on its way", async () => {
+    await start();
+    const { id } = await answered();
+    await next();
+    await undo(id);
+    await post('/auto-note', { sessionId: 's1' });
+    await next();
+    await hook('UserPromptSubmit', { prompt: UNDO });
+    expect(await ask('dialog').done).toEqual({});
+    expect(calls).toHaveLength(1);
+  });
+
+  test('an answer on the session page ends the pause', async () => {
+    await start();
+    const { id } = await answered();
+    await next();
+    await undo(id);
+    await next();
+    await hook('UserPromptSubmit', { prompt: UNDO });
+    await watch();
+    const held = ask('page');
+    await until(async () => (await session()).ask !== undefined);
+    expect(await lastAnswer()).toMatchObject({ undone: true });
+    pageSocket?.send(JSON.stringify({ type: 'ask-answer', askId: (await session()).ask?.id, answer: { kind: 'choice', choice: 'Red' } }));
+    expect(await held.done).toEqual({ answer: { kind: 'choice', choice: 'Red' } });
+    ask('dialog');
+    await opened(2);
+  });
+
+  test.each(KINDS)('it ends the wait of an open question: %s', async (kind) => {
+    await start();
+    const { id } = await answered();
+    const held = ask(kind);
+    await until(() => calls.length === 2);
+    await until(waits);
+    await next();
+    expect((await undo(id)).status).toBe(204);
+    await until(async () => !(await waits()));
+    if (kind !== 'page') expect(await held.done).toEqual({});
+    await advance(700 * S);
+    expect((await session()).autoSincePrompt).toBe(1);
+    held.drop();
+  });
+
+  test('after the turn, a new turn undoes it', async () => {
+    await start();
+    const { id } = await answered();
+    rules = [];
+    await post('/auto', hookBody('Stop', { last_assistant_message: 'Done.' }));
+    expect((await snapshot()).agents['s1']).toBeUndefined();
+    await next();
+    expect((await undo(id)).status).toBe(204);
+    expect(await next()).toMatchObject({ undo: { answerId: id } });
+    await hook('UserPromptSubmit', { prompt: UNDO });
+    expect((await snapshot()).agents['s1']).toMatchObject({ autoSincePrompt: 1 });
+    await hook('Stop', { last_assistant_message: 'Undone.' });
+    expect(await lastAnswer()).toMatchObject({ undone: true });
+  });
+
+  test('a mod that is not there: the copied message counts only when it arrives', async () => {
+    await start();
+    const { id } = await answered();
+    expect(await session()).not.toHaveProperty('undoReady');
+    expect((await undo(id)).status).toBe(204);
+    expect(await lastAnswer()).not.toHaveProperty('undoing');
+    const held = ask('page');
+    await opened(2);
+    await hook('UserPromptSubmit', { prompt: UNDO });
+    expect(await waits()).toBe(false);
+    expect(await lastAnswer()).toMatchObject({ undoing: true });
+    expect((await session()).autoSincePrompt).toBe(1);
+    held.drop();
+    expect(await ask('dialog').done).toEqual({});
+    expect(calls).toHaveLength(2);
+  });
+
+  test('what cannot be undone: unknown, of another session, sent twice, a closed session', async () => {
+    await start();
+    const { id } = await answered();
+    await hook('SessionStart', { session_id: 's2' });
+    await next();
+    expect((await undo('zz')).status).toBe(404);
+    expect((await undo(id, UNDO, 's2')).status).toBe(404);
+    expect((await undo(id, UNDO, 's9')).status).toBe(404);
+    expect((await undo(id)).status).toBe(204);
+    expect((await undo(id)).status).toBe(409);
+    await hook('SessionEnd');
+    expect(await next()).toEqual({ undoable: false });
+    expect((await undo(id)).status).toBe(404);
+  });
+
+  test('the routes need the token, the ids and a text that can be sent', async () => {
+    await start();
+    const { id } = await answered();
+    await next();
+    for (const route of ['/auto-undo', '/auto-close', '/auto-undo/next']) expect((await post(route, { sessionId: 's1', answerId: id, text: UNDO }, { 'x-herd-token': 'wrong' })).status).toBe(401);
+    for (const text of ['', ' \n', '/clear', 'x'.repeat(4001), 7, undefined]) expect((await post('/auto-undo', { sessionId: 's1', answerId: id, text })).status).toBe(400);
+    for (const route of ['/auto-undo', '/auto-close']) for (const body of [{}, { sessionId: 's1', text: UNDO }, { answerId: id, text: UNDO }]) expect((await post(route, body)).status).toBe(400);
+    expect((await post('/auto-undo/next', {})).status).toBe(400);
+    expect((await post('/auto-undo/next', { sessionId: 's1' }, { 'x-herd-nonce': '' })).status).toBe(400);
+    expect((await undo(id, 'x'.repeat(4000))).status).toBe(204);
+  });
+
+  test('a page asks for its own session only, whatever session its message names', async () => {
+    await start();
+    const { id } = await answered();
+    await hook('SessionStart', { session_id: 's2' });
+    await next();
+    await watch();
+    pageSocket?.send(JSON.stringify({ type: 'auto-undo', sessionId: 's2', answerId: 'zz', text: UNDO }));
+    pageSocket?.send(JSON.stringify({ type: 'auto-undo', sessionId: 's2', answerId: id, text: UNDO }));
+    await until(async () => (await lastAnswer()).undoing === true);
+    expect(await (await post('/auto-undo/next', { sessionId: 's2' })).json()).toEqual({ undoable: false });
+  });
+
+  test('the mod goes away: the undo can be copied', async () => {
+    await start();
+    const { id } = await answered();
+    await next();
+    await undo(id);
+    await advance(10 * S);
+    expect(await session()).not.toHaveProperty('undoReady');
+    expect(await lastAnswer()).not.toHaveProperty('undoing');
+  });
+
+  test('the note about a dialog answer that is being undone does not go to Claude', async () => {
+    await start();
+    const { id } = await answered();
+    await next();
+    await undo(id);
+    expect(await (await post('/auto-note', { sessionId: 's1' })).json()).toEqual({});
+  });
+});
+
+test.each(SENDERS)('%s closes the card: only that changes, and it can still be undone', async (_name, send) => {
+  await start();
+  const item = await answered();
+  const was = await session();
+  await send({ type: 'auto-close', answerId: item.id });
+  await until(async () => (await lastAnswer()).closed === true);
+  expect(await session()).toEqual({ ...was, autoContinues: [{ ...item, closed: true }] });
+  await next();
+  expect((await undo(item.id)).status).toBe(204);
+  expect((await post('/auto-close', { sessionId: 's1', answerId: 'zz' })).status).toBe(404);
+});
+
+describe('a chat question while the mod is there', () => {
+  const [route, body] = requestOf('chat');
+  const stop = async (): Promise<unknown> => (await post(route, body)).json();
+  /** The turn ended, and a rule may answer. */
+  async function asked(): Promise<void> {
+    await start();
+    await next();
+    expect(await stop()).toEqual({});
+    await opened();
+  }
+  /** Moves the clock while the mod asks once a second, and gives all that it got. */
+  async function polled(seconds: number): Promise<unknown[]> {
+    const got: unknown[] = [];
+    for (let i = 0; i < seconds; i += 1) {
+      await advance(S);
+      got.push(await next());
+    }
+    return got;
+  }
+  const quiet = { undoable: true };
+  const left = async (): Promise<void> => {
+    expect(await session()).toMatchObject({ question: SHOWN.chat });
+    expect(await session()).not.toHaveProperty('autoContinues');
+    expect(await session()).not.toHaveProperty('autoWait');
+    expect(logLines()).toEqual([]);
+  };
+  const handedOut = async (): Promise<unknown> => (await polled(30)).at(-1);
+
+  test('the turn ends at once; the answer goes to the mod when the window ends, and nothing tells it earlier', async () => {
+    await asked();
+    const seen = await watch();
+    expect(await session()).toMatchObject({ question: SHOWN.chat, autoWait: { openedAt: T0, endsAt: T0 + 30 * S } });
+    expect(await polled(29)).toEqual(Array.from({ length: 29 }, () => quiet));
+    const shown = `${seen()}\n${logs.join('\n')}\n${JSON.stringify(await snapshot())}`;
+    for (const secret of ZEBRAS) expect(shown).not.toContain(secret);
+
+    await advance(S);
+    const given = await next();
+    if (!isRecord(given) || !isRecord(given['answer'])) throw new Error('no answer');
+    expect(given).toEqual({ undoable: true, ...signed('answer', String(given['answer']['answerId']), REASON) });
+    expect(await next()).toEqual(quiet);
+    // Not answered before Claude has it.
+    await left();
+    expect(seen()).not.toContain('ZEBRA');
+
+    now += 200;
+    await hook('UserPromptSubmit', { prompt: REASON });
+    const after = await session();
+    expect(after).toMatchObject({ autoSincePrompt: 1, task: 'paint the wall', autoContinues: [{ id: given['answer']['answerId'], at: now, kind: 'chat', ruleId: 'zebra-rule', question: SHOWN.chat, answer: 'ZEBRA text.', why: 'ZEBRA why' }] });
+    for (const field of ['question', 'turnQuestion', 'autoWait', 'stoppedAt']) expect(after).not.toHaveProperty(field);
+    expect(answerViews(after).cards[0]?.status).toBe('Claude goes on with it');
+    expect(logLines()).toHaveLength(1);
+    expect((await snapshot()).agents['s1']).toBeDefined();
+  });
+
+  test("the owner's prompt before the end is the answer", async () => {
+    rules = [rule()];
+    await asked();
+    await polled(40);
+    await hook('UserPromptSubmit', { prompt: 'Blue.' });
+    expect(await waits()).toBe(false);
+    expect(await polled(60)).toEqual(Array.from({ length: 60 }, () => ({ undoable: false })));
+    expect(await session()).not.toHaveProperty('autoContinues');
+  });
+
+  test("the owner's prompt between the end and the next look of the mod is the answer", async () => {
+    await asked();
+    await polled(29);
+    await advance(S);
+    await hook('UserPromptSubmit', { prompt: 'Blue.' });
+    expect(await next()).toEqual({ undoable: false });
+  });
+
+  test.each([['in the window', 10], ['after it, before it took the answer', 29]])('the mod goes away %s: nobody else answers', async (_name, seconds) => {
+    await asked();
+    await polled(seconds);
+    await advance(11 * S);
+    expect(await waits()).toBe(false);
+    await advance(700 * S);
+    await left();
+    expect(await next()).toEqual({ undoable: false });
+    await left();
+  });
+
+  test.each<[string, () => unknown]>([
+    ['the rule is gone', () => { rules = []; }],
+    ['the rule has other words', () => { rules = [rule(30, { how: 'Other' })]; }],
+    ['the owner took an undo', async () => undo((await lastAnswer('s1')).id)],
+    ['the session closed', () => hook('SessionEnd')],
+    ['Claude went on', () => hook('PreToolUse', { tool_name: 'Read', tool_input: {} })],
+  ])('checked again right before it goes out: %s', async (name, change) => {
+    await start();
+    if (name.includes('undo')) await answered();
+    await next();
+    await stop();
+    await opened(name.includes('undo') ? 2 : 1);
+    await polled(29);
+    await advance(S);
+    await change();
+    expect(await next()).not.toHaveProperty('answer');
+  });
+
+  test('a submit that failed is tried once more, then the question stays with the owner', async () => {
+    await asked();
+    const given = await handedOut();
+    const answerId = isRecord(given) && isRecord(given['answer']) ? given['answer']['answerId'] : undefined;
+    expect(await next({ failed: answerId })).toEqual(given);
+    expect(await next({ failed: answerId })).toEqual({ undoable: false });
+    await left();
+  });
+
+  test('after a failed submit the owner may have acted: then it does not go out again', async () => {
+    await asked();
+    const given = await handedOut();
+    const answerId = isRecord(given) && isRecord(given['answer']) ? given['answer']['answerId'] : undefined;
+    await hook('UserPromptSubmit', { prompt: 'Blue.' });
+    expect(await next({ failed: answerId })).toEqual({ undoable: false });
+  });
+
+  test("I'll answer ends the wait", async () => {
+    await asked();
+    await post('/auto-hold', { sessionId: 's1', waitId: (await session()).autoWait?.id });
+    await polled(60);
+    await left();
+  });
+
+  test('the agent finds no question: the turn just ended', async () => {
+    agent = () => Promise.resolve({ kind: 'done' });
+    await start();
+    await next();
+    expect(await stop()).toEqual({});
+    await until(() => calls.length === 1);
+    await until(async () => !(await waits()));
+    expect((await snapshot()).agents['s1']).toBeUndefined();
+    expect(await next()).toEqual({ undoable: false });
+  });
+
+  test('a fifth answer is the last one also through the mod', async () => {
+    await start();
+    for (let i = 1; i <= 5; i += 1) {
+      await next();
+      await stop();
+      await opened(i);
+      await handedOut();
+      await hook('UserPromptSubmit', { prompt: REASON });
+      expect((await session()).autoSincePrompt).toBe(i);
+    }
+    await stop();
+    expect(await waits()).toBe(false);
+    expect(calls).toHaveLength(5);
   });
 });

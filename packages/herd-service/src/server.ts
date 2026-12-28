@@ -27,7 +27,7 @@ import { loadUsage, saveUsage } from './usage-store.js';
 import { rebuildFromTranscript } from './rebuild.js';
 import { parseTranscriptLine, readNewLines, type ReadPoint } from './transcript.js';
 import { rawText } from './ws-text.js';
-import { parseAutoHold, parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, signContinue, signDialogAnswer, signNote, signPlanApproval, verifiedHealth, type Behavior, type ClientRole, type OpenChoice, type Pages, type ServerMessage } from './protocol.js';
+import { parseAutoClose, parseAutoHold, parseAutoUndo, parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, signContinue, signDialogAnswer, signNote, signPlanApproval, signPrompt, verifiedHealth, type Behavior, type ClientRole, type OpenChoice, type Pages, type ServerMessage } from './protocol.js';
 
 export type { ChromeEnv } from './chrome-opener.js';
 
@@ -111,6 +111,8 @@ const UNTRUSTED_REFRESH_MS = 5_000;
 
 /** What a `permission.mjs` that can answer a dialog sends. An older one could not print the answer, so it must not be counted. */
 const DIALOG_ANSWER = 'dialog-answer';
+
+const UNDO_STATUS = { waiting: 204, unknown: 404, already: 409 } as const;
 
 const realSchedule: GateDeps['schedule'] = (ms, run) => {
   const timer = setTimeout(run, ms);
@@ -426,7 +428,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (held?.id !== askId || ask?.id !== askId) return;
       // Checked against the spec the service stored, never one the page sends.
       const answer = parseAskAnswer(raw, ask.spec);
-      if (answer !== null) held.finish({ answer });
+      if (answer === null) return;
+      auto.ownerAnswered(sessionId);
+      held.finish({ answer });
     },
     trustRules: (sessionId, file, hash) => {
       const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
@@ -449,6 +453,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     },
     autoHold: (sessionId, waitId) => {
       auto.hold(sessionId, waitId);
+    },
+    autoUndo: (sessionId, { answerId, text }) => {
+      auto.undo(sessionId, answerId, text);
+    },
+    autoClose: (sessionId, answerId) => {
+      auto.close(sessionId, answerId);
     },
   });
   const pageShell = (sessionId: string): string => {
@@ -642,8 +652,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
    * Applies a hook event at `at` (default: now). Gives that time, or undefined when the event was dropped (the
    * helper's own).
    */
-  const emit = (event: HookEvent, at: number = now()): number | undefined => {
-    if (options.helperCwd !== undefined && event.cwd === options.helperCwd) return undefined;
+  const emit = (given: HookEvent, at: number = now()): number | undefined => {
+    if (options.helperCwd !== undefined && given.cwd === options.helperCwd) return undefined;
+    const event = auto.received(given);
     auto.onEvent(event);
     countUsage(event);
     // The turn's last commits: count them before the session moves to history, past the throttle.
@@ -665,7 +676,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (event.agentId === undefined && event.transcriptPath !== undefined) watchTranscript(event.sessionId, event.transcriptPath);
     refreshCommits(event.sessionId, stepBefore);
     if (isOwnerPrompt(event) && isKnown(event.sessionId)) promptSeen.add(event.sessionId);
-    if (event.event === 'UserPromptSubmit' && event.agentId === undefined && event.prompt !== undefined && isKnown(event.sessionId)) {
+    if (event.event === 'UserPromptSubmit' && event.agentId === undefined && event.byHerd !== true && event.prompt !== undefined && isKnown(event.sessionId)) {
       promptCount += 1;
       newestPrompt.set(event.sessionId, promptCount);
       if (promptExcerpt(event.prompt).cut) void summarizePrompt(event.sessionId, promptCount, event.prompt);
@@ -700,9 +711,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     schedule: options.schedule ?? realSchedule,
     state: () => state,
     update,
-    record: (sessionId, cwd, { at, ruleId, scope, kind }) => {
+    record: (sessionId, cwd, { at, ruleId, scope, kind }, event) => {
       try {
-        appendAutoLog(options.home, { at, sessionId, root: options.rootOf?.(cwd) ?? resolve(cwd).place.path, ruleId, scope, kind, event: 'answer' });
+        appendAutoLog(options.home, { at, sessionId, root: options.rootOf?.(cwd) ?? resolve(cwd).place.path, ruleId, scope, kind, event });
       } catch (error) {
         log(`could not write the automatic answer log: ${String(error)}`);
       }
@@ -1012,6 +1023,36 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         send(res, hold === null ? 400 : 204);
         return;
       }
+      if (route === '/auto-undo') {
+        const undo = parseAutoUndo(parseJson(body));
+        if (undo === null) {
+          send(res, 400);
+          return;
+        }
+        send(res, UNDO_STATUS[auto.undo(undo.sessionId, undo.answerId, undo.text)]);
+        return;
+      }
+      if (route === '/auto-close') {
+        const close = parseAutoClose(parseJson(body));
+        if (close === null) send(res, 400);
+        else send(res, auto.close(close.sessionId, close.answerId) ? 204 : 404);
+        return;
+      }
+      if (route === '/auto-undo/next') {
+        // The mod of the session asks for a prompt to submit. Without a nonce it could not check the text.
+        const raw = parseJson(body);
+        const sessionId = isRecord(raw) ? raw['sessionId'] : undefined;
+        const failed = isRecord(raw) ? raw['failed'] : undefined;
+        const nonce = nonceOf(req);
+        if (typeof sessionId !== 'string' || sessionId === '' || nonce === undefined) {
+          send(res, 400);
+          return;
+        }
+        const { undoable, prompt } = auto.nextPrompt(sessionId, typeof failed === 'string' ? failed : undefined);
+        if (prompt === null) send(res, 200, { undoable });
+        else send(res, 200, { undoable, [prompt.kind]: { answerId: prompt.answerId, text: prompt.text }, sig: signPrompt(answerKey, nonce, sessionId, prompt) });
+        return;
+      }
       if (route === '/auto-rules/list') {
         serveRules(res, route, parseAutoListRequest(parseJson(body)), (admin, { cwd }) => admin.list(cwd));
         return;
@@ -1123,6 +1164,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           setChromeProfile(message.profile);
         } else if (message?.type === 'auto-hold') {
           auto.hold(message.sessionId, message.waitId);
+        } else if (message?.type === 'auto-undo') {
+          auto.undo(message.sessionId, message.answerId, message.text);
+        } else if (message?.type === 'auto-close') {
+          auto.close(message.sessionId, message.answerId);
         } else if (message?.type === 'answer' && clients.get(ws) === 'view') {
           // Only views answer, and only the first answer counts; later ones find no pending request.
           pending.get(message.requestId)?.finish(message.behavior);

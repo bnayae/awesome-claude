@@ -1,4 +1,4 @@
-import { isHerdState, isRecord, num, parseChromeInfo, parseOpenChoice, parseProfileSetting, str, WINDOWS, type BadgeStats, type ArchivedEntry, type ChromeInfo, type HerdState, type Grouping, type Order } from '@herd/model';
+import { isHerdState, isRecord, num, parseAnswerId, parseChromeInfo, parseOpenChoice, parseProfileSetting, parseUndoRequest, str, WINDOWS, type BadgeStats, type ArchivedEntry, type ChromeInfo, type HerdState, type Grouping, type Order, type UndoRequest } from '@herd/model';
 
 export type PartState = 'missing' | 'disabled' | 'outdated' | 'ready' | 'unknown';
 /** Same shape as `SetupState` in `@herd/claude-cli` (kept here so the webview has no Node imports). */
@@ -97,6 +97,10 @@ export type ViewMessage =
   | { readonly type: 'set-chrome-profile'; readonly profile: string | null }
   /** `I'll answer`: this one wait ends and the user answers. */
   | { readonly type: 'auto-hold'; readonly sessionId: string; readonly waitId: string }
+  /** Undoes an automatic answer: `text` goes to Claude as a prompt. */
+  | ({ readonly type: 'auto-undo'; readonly sessionId: string } & UndoRequest)
+  /** Closes the card of an automatic answer, in every view. The answer stays. */
+  | { readonly type: 'auto-close'; readonly sessionId: string; readonly answerId: string }
   | { readonly type: 'archive'; readonly sessionId: string }
   | { readonly type: 'restore'; readonly sessionId: string };
 
@@ -321,6 +325,16 @@ export function parseViewMessage(json: unknown): ViewMessage | null {
       const sessionId = str(json, 'sessionId');
       const waitId = str(json, 'waitId');
       return sessionId === undefined || waitId === undefined ? null : { type: 'auto-hold', sessionId, waitId };
+    }
+    case 'auto-undo': {
+      const sessionId = str(json, 'sessionId');
+      const undo = parseUndoRequest(json);
+      return sessionId === undefined || undo === null ? null : { type: 'auto-undo', sessionId, ...undo };
+    }
+    case 'auto-close': {
+      const sessionId = str(json, 'sessionId');
+      const answerId = parseAnswerId(json);
+      return sessionId === undefined || answerId === null ? null : { type: 'auto-close', sessionId, answerId };
     }
     case 'archive':
     case 'restore': {

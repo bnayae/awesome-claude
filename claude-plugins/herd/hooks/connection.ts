@@ -75,6 +75,33 @@ export async function fetchSnapshot($: EngineInterface, info: ServiceInfo): Prom
   }
 }
 
+const sending = new Set<string>()
+
+/**
+ * Sends one act of the owner. Returns the snapshot after it, or null when the service did not take it: then nothing
+ * changes and the button still works. The same act is not sent twice at a time. Never throws.
+ */
+export async function sendAct($: EngineInterface, path: string, body: Readonly<Record<string, string>>): Promise<string | null> {
+  const act = `${path} ${JSON.stringify(body)}`
+  if (sending.has(act)) return null
+  sending.add(act)
+  try {
+    const info = await readServiceInfo($)
+    if (info === null || !(await verify($, info)).ok) return null
+    const res = await $.http.fetch(`http://127.0.0.1:${String(info.port)}${path}`, {
+      method: 'POST',
+      headers: { 'x-herd-token': info.token, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      timeoutMs: 5_000,
+    })
+    return res.ok ? await fetchSnapshot($, info) : null
+  } catch {
+    return null
+  } finally {
+    sending.delete(act)
+  }
+}
+
 // Checks first, so the reason reaches the pane: `nohup … &` itself always exits 0.
 // The path is passed as $0, never spliced into the script, so no path can inject shell code.
 const START_SCRIPT = 'command -v node >/dev/null 2>&1 || exit 127; [ -f "$0" ] || exit 2; nohup node "$0" >/dev/null 2>&1 &'

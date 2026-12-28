@@ -334,6 +334,12 @@ export class AgentView implements vscode.Disposable {
       case 'auto-hold':
         this.deps.core.connection.autoHold(message.sessionId, message.waitId);
         break;
+      case 'auto-undo':
+        this.deps.core.connection.autoUndo(message.sessionId, message.answerId, message.text);
+        break;
+      case 'auto-close':
+        this.deps.core.connection.autoClose(message.sessionId, message.answerId);
+        break;
       case 'copy':
         void vscode.env.clipboard.writeText(message.text);
         break;

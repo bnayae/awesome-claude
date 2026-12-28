@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
 import { deriveState } from './state.js';
-import { applyAgentsPoll, applyAskClose, applyAskOpen, applyAutoAnswer, applyAutoContinue, applyAutoWait, applyAutoWaitEnd, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt } from './herd.js';
+import { applyAgentsPoll, applyAnswerMark, applyAskClose, applyAskOpen, applyAutoAnswer, applyAutoContinue, applyAutoWait, applyAutoWaitEnd, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, applyUndoReady, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt, findAnswer } from './herd.js';
 import type { Agent, AutoContinue, AutoWait, ShellJob } from './agent.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
@@ -1412,5 +1412,56 @@ describe('automatic answers', () => {
     // The type makes a reader check the id before it reads the newer fields.
     const answers = [old, item].map((seen) => (seen.id === undefined ? null : seen.answer));
     expect(answers).toEqual([null, 'JSON file']);
+  });
+});
+
+describe('undo of an automatic answer', () => {
+  const item: AutoContinue = { id: 'a1', at: T0, kind: 'dialog', ruleId: 'r', scope: 'local', question: 'Which storage?', answer: 'One JSON file', why: '' };
+  const running = applyAutoAnswer(run([{ event: 'UserPromptSubmit', ...b, prompt: 'go' }]), 's1', item);
+  const idle = run([{ event: 'Stop', ...b }], running);
+  const itemIn = (state: HerdState): unknown => (state.agents['s1'] ?? state.history[0])?.autoContinues?.[0];
+
+  test('marks one answer, in a session that runs or is idle', () => {
+    expect(idle.agents['s1']).toBeUndefined();
+    for (const state of [running, idle]) {
+      expect(itemIn(applyAnswerMark(state, 's1', 'a1', 'closed'))).toEqual({ ...item, closed: true });
+      const undoing = applyAnswerMark(state, 's1', 'a1', 'undoing');
+      expect(itemIn(undoing)).toEqual({ ...item, undoing: true });
+      expect(itemIn(applyAnswerMark(undoing, 's1', 'a1', 'kept'))).toEqual(item);
+      expect(itemIn(applyAnswerMark(undoing, 's1', 'a1', 'closed'))).toEqual({ ...item, undoing: true, closed: true });
+      expect(itemIn(applyAnswerMark(undoing, 's1', 'a1', 'undone'))).toEqual({ ...item, undone: true });
+    }
+  });
+
+  test('an unknown answer or session changes nothing', () => {
+    expect(applyAnswerMark(running, 's1', 'a2', 'closed')).toBe(running);
+    expect(applyAnswerMark(running, 's2', 'a1', 'closed')).toBe(running);
+    expect(findAnswer(running, 's1', 'a2')).toBeUndefined();
+    expect(findAnswer(running, 's2', 'a1')).toBeUndefined();
+    expect(findAnswer(running, 's1', 'a1')).toEqual(item);
+    expect(findAnswer(idle, 's1', 'a1')).toEqual(item);
+  });
+
+  test('nothing can be undone in a session that is closed', () => {
+    const closed = run([{ event: 'SessionEnd', ...b }], idle);
+    expect(itemIn(closed)).toEqual(item);
+    expect(findAnswer(closed, 's1', 'a1')).toBeUndefined();
+  });
+
+  test('the mark of the mod is set once and goes away', () => {
+    for (const state of [running, idle]) {
+      const ready = applyUndoReady(state, 's1', true);
+      expect((ready.agents['s1'] ?? ready.history[0])?.undoReady).toBe(true);
+      expect(applyUndoReady(ready, 's1', true)).toBe(ready);
+      expect(applyUndoReady(ready, 's1', false)).toEqual(state);
+      expect(applyUndoReady(state, 's1', false)).toBe(state);
+    }
+    expect(applyUndoReady(running, 's2', true)).toBe(running);
+  });
+
+  test("a prompt that Herd sent starts a turn, but is not the owner's", () => {
+    const state = run([{ event: 'UserPromptSubmit', ...b, prompt: 'Stop. Undo it.', byHerd: true }], idle);
+    expect(state.agents['s1']).toMatchObject({ autoSincePrompt: 1, task: 'go' });
+    expect(state.agents['s1']?.stoppedAt).toBeUndefined();
   });
 });

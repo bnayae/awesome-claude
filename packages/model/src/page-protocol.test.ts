@@ -147,3 +147,16 @@ describe('auto-hold page message', () => {
     expect(parsePageClientMessage({ type: 'auto-hold', ...body })).toBeNull();
   });
 });
+
+describe('undo and close page messages', () => {
+  test('take only the answer and the text: a session id from the page is dropped', () => {
+    expect(parsePageClientMessage({ type: 'auto-undo', answerId: 'a1', text: ' Stop. ', sessionId: 's2' })).toEqual({ type: 'auto-undo', answerId: 'a1', text: ' Stop. ' });
+    expect(parsePageClientMessage({ type: 'auto-close', answerId: 'a1', sessionId: 's2' })).toEqual({ type: 'auto-close', answerId: 'a1' });
+  });
+  test.each([[{ text: 'x' }], [{ answerId: '', text: 'x' }], [{ answerId: 'a1' }], [{ answerId: 'a1', text: ' ' }], [{ answerId: 'a1', text: '/clear' }], [{ answerId: 'a1', text: 7 }]])('the undo %j is refused', (body) => {
+    expect(parsePageClientMessage({ type: 'auto-undo', ...body })).toBeNull();
+  });
+  test('a close with no answer is refused', () => {
+    expect(parsePageClientMessage({ type: 'auto-close' })).toBeNull();
+  });
+});

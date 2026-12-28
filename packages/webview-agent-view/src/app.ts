@@ -1,6 +1,7 @@
 import { AGENT_STATE_GLYPH, cardChips, cardIsEmpty, type CardChip, needsYouLine, pctDoneText, ROW_WORDS, agentStateTitle, type ActivityLevels, type Agent, type AutoLine, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, GLYPH, headLineNow, isMonitorUrl, nextAutoLine, questionAutoWait, RING, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
+import { Answers } from './answers.js';
 import { autoLineRow, autoLineStatus, HOLD_AGAIN_MS } from './auto-line.js';
 import { activityChart, cssom, kpiGrid, stateBar, taskList } from './card.js';
 import { defaultProfile, editButton, focusPicker, OPEN_WAIT_MS, pickerChoice, profileChoice, profilePicker, startPicker, type PickerState } from './profile-picker.js';
@@ -114,6 +115,7 @@ export class AgentView extends LitElement {
   /** The clock of the messages minus the steady one of this page. */
   private clockAt = 0;
   private clockJumps = 0;
+  private readonly answers = new Answers({ post: (message) => { this.post(message); }, redraw: () => { this.requestUpdate(); } });
   /** The agent whose `I'll answer` has the keyboard focus while a redraw runs. */
   private holdFocus: string | undefined;
 
@@ -158,6 +160,7 @@ export class AgentView extends LitElement {
         this.chrome = message.chrome;
         this.dropStalePermissions();
         this.updateAutoLines();
+        this.answers.update([...Object.values(this.herd.agents), ...this.herd.history].filter((a) => a.kind === 'session'), this.nowMs, this.connected);
         break;
       case 'ui':
         this.ui = message.ui;
@@ -298,7 +301,7 @@ export class AgentView extends LitElement {
       this.requestUpdate();
       return;
     }
-    if (event.target instanceof HTMLSelectElement || (event.target instanceof Element && event.target.closest('.menu') !== null)) return;
+    if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement || (event.target instanceof Element && event.target.closest('.menu') !== null)) return;
     if (event.target instanceof HTMLInputElement) {
       if (event.key === 'Escape') this.key('escape');
       return;
@@ -368,6 +371,7 @@ export class AgentView extends LitElement {
   }
 
   protected override willUpdate(): void {
+    this.answers.beforeDraw();
     const focused = document.activeElement;
     this.holdFocus = focused instanceof HTMLElement && focused.dataset['act'] === 'auto-hold' ? this.stripRowId(focused) : undefined;
   }
@@ -379,6 +383,7 @@ export class AgentView extends LitElement {
 
   /** The window list's choice is set after its options exist (Lit binds the select before its options). */
   protected override updated(): void {
+    this.answers.afterDraw(this);
     const select = this.querySelector('.vf .win');
     if (select instanceof HTMLSelectElement && select.value !== this.ui.activeWithin) select.value = this.ui.activeWithin;
     // The button is gone with its wait: the keyboard goes on from the question.
@@ -408,7 +413,7 @@ export class AgentView extends LitElement {
         ${this.note()}
         ${view === undefined ? html`<div class="empty">Waiting for the Herd service…</div>` : html`${this.hiddenNote(view)}${this.list(view)}${this.archivedGroup(view)}`}
       </div>
-      ${this.toastBar()} ${autoLineStatus(view === undefined ? [] : this.waitsToSay(view))}
+      ${this.toastBar()} ${autoLineStatus(view === undefined ? [] : this.waitsToSay(view))} ${this.answers.status()}
       ${this.historyOpen ? this.history() : nothing} ${this.badgeCard()} ${view === undefined ? nothing : this.footer(view)}
     </div>`;
   }
@@ -518,8 +523,9 @@ export class AgentView extends LitElement {
   private list(view: ViewModel): TemplateResult {
     const strip = view.needsYou.length === 0 ? nothing : html`<div class="strip">${repeat(view.needsYou, (r) => r.agent.id, (r) => this.stripRow(r))}</div>`;
     const ribbons = view.groups.flatMap((g) => g.ribbons);
+    const answers = this.answers.cards(ribbons.map((r) => r.agent).filter((a) => a.kind === 'session'));
     if (ribbons.length === 0) return html`${strip}<div class="empty">No agents running.</div>`;
-    return html`${strip}${view.groups.map((g) => {
+    return html`${strip}${answers}${view.groups.map((g) => {
       if (g.repo === '') return g.ribbons.map((r) => this.ribbon(r));
       const collapsed = this.ui.collapsedRepos.includes(g.repo);
       const first = g.ribbons[0];
@@ -660,12 +666,13 @@ export class AgentView extends LitElement {
     const shown = cardChips(a, this.ui.grouping, summary);
     const chips = shown.map((c) => this.cardChip(c));
     const subagents = r.subagents;
-    if (cardIsEmpty(shown, subagents.length, summary)) return html`<div class="det"><span class="dim">${ROW_WORDS.nothing}</span>${this.claudePage(a)}</div>`;
+    if (cardIsEmpty(shown, subagents.length, summary)) return html`<div class="det"><span class="dim">${ROW_WORDS.nothing}</span>${this.claudePage(a)}${this.answers.recent(a)}</div>`;
     return html`<div class="det">
       ${chips.length === 0 ? nothing : html`<div class="chips">${chips}</div>`}
       ${summary === null ? nothing : this.cardBody(a, summary, session)}
       ${this.claudePage(a)}
       ${subagents.length === 0 ? nothing : html`<div class="subs">${subagents.map((sub) => html`<div class="subr">${this.icon(sub)}${this.avatar(sub.avatar, this.avatarTitle(sub.agent))}<span class="sn">${sub.agent.name}</span><span class="ss">${sub.now}</span><span class="el">${sub.elapsed}</span></div>`)}</div>`}
+      ${this.answers.recent(a)}
     </div>`;
   }
 

@@ -1,6 +1,6 @@
 // The Herd mod (spec 5.3): Herd inside Claude itself, without VS Code. One plugin with the reporter
 // hooks (spike S10). This file: the poll loop. The pane is in pane.tsx, the automation rules
-// pane in auto-pane.tsx; the status line, this session's own tasks, in session-tasks.ts.
+// pane in auto-pane.tsx, undos and chat answers in undo.ts; the status line, this session's own tasks, in session-tasks.ts.
 import { atom, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
@@ -10,6 +10,7 @@ import { askToStop, fetchSnapshot, readServiceInfo, startService, verify, type V
 import { registerMonitorBand } from './monitor-band'
 import { paneEnabled, registerPane, startPane } from './pane'
 import { registerSessionTasks, restoreStatus } from './session-tasks'
+import { registerUndo, startUndo } from './undo'
 import { detectVsCode } from './vscode'
 import { STARTING, UNCHECKED } from './defaults'
 
@@ -116,6 +117,8 @@ export const register: Register = (on, options) => {
     // Not awaited: Claude's own start must never wait for Herd. An unload (reload, session end) ends
     // the loop by rejecting its sleep; that is not an error.
     void loop($, id).catch(() => undefined)
+    // Not a part of the pane: an undo must work with the pane switched off.
+    await startUndo($).catch(() => undefined)
     // VS Code is looked for until it answers, three times a session at most (a reload keeps the
     // answer), never while drawing.
     const known = await $.state.get({ plugin: 'herd', key: 'vscode' } as const)
@@ -133,4 +136,5 @@ export const register: Register = (on, options) => {
   registerMonitorBand(on)
   // The status line under the prompt: this session's tasks (done, in progress, pending, share done).
   registerSessionTasks(on)
+  registerUndo(on)
 }
