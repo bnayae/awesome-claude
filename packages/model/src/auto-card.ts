@@ -8,8 +8,8 @@ import { PROMPT_MAX } from './prompt-excerpt.js';
 export const UNDO_TEXT_MAX = PROMPT_MAX;
 /** More cards would push the rest of the view away. */
 export const ANSWER_CARDS_MAX = 3;
-/** The longest answer that the undo message repeats. */
-const ANSWER_MAX = 2_000;
+/** The longest question, and the longest answer, that the undo message repeats: both fit into `UNDO_TEXT_MAX`. */
+const QUOTE_MAX = 1_800;
 
 export const ANSWER_WORDS = {
   title: 'Answered for you',
@@ -39,8 +39,8 @@ interface Answers {
 
 /** The message that an undo sends to Claude. The owner may change it first. */
 export function undoText(question: string, answer: string): string {
-  const said = answer.length > ANSWER_MAX ? `${answer.slice(0, ANSWER_MAX)}…` : answer;
-  return `Stop. I do not agree with this answer: "${said}" (question: "${question}").\nUndo the work that used it. Tell me if something cannot be undone.\nThen ask me the question again.`;
+  const quote = (text: string): string => `"${text.length > QUOTE_MAX ? `${text.slice(0, QUOTE_MAX)}…` : text}"`;
+  return `Stop. I do not agree with this answer: ${quote(answer)} (question: ${quote(question)}).\nUndo the work that used it. Tell me if something cannot be undone.\nThen ask me the question again.`;
 }
 
 /** True when the text can go to Claude as an undo. Claude Code takes one that starts with `/` for a command. */

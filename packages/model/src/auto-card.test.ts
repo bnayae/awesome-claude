@@ -14,6 +14,10 @@ describe('undoText', () => {
   test('a very long answer still gives a text that can be sent', () => {
     expect(isUndoText(undoText('q'.repeat(140), 'a'.repeat(9_000)))).toBe(true);
   });
+
+  test('a very long question of a dialog too', () => {
+    expect(isUndoText(undoText('q'.repeat(9_000), 'a'.repeat(9_000)))).toBe(true);
+  });
 });
 
 test('an undo text is not empty, not a command, and fits into the prompt that a hook reports', () => {

@@ -749,7 +749,7 @@ function isMonitorUrl(url) {
 // ../../packages/model/src/auto-card.ts
 var UNDO_TEXT_MAX = PROMPT_MAX;
 var ANSWER_CARDS_MAX = 3;
-var ANSWER_MAX = 2e3;
+var QUOTE_MAX = 1800;
 var ANSWER_WORDS = {
   title: "Answered for you",
   close: "Close",
@@ -769,8 +769,8 @@ var ANSWER_WORDS = {
   recent: "Recent answers"
 };
 function undoText(question, answer) {
-  const said = answer.length > ANSWER_MAX ? `${answer.slice(0, ANSWER_MAX)}\u2026` : answer;
-  return `Stop. I do not agree with this answer: "${said}" (question: "${question}").
+  const quote = (text2) => `"${text2.length > QUOTE_MAX ? `${text2.slice(0, QUOTE_MAX)}\u2026` : text2}"`;
+  return `Stop. I do not agree with this answer: ${quote(answer)} (question: ${quote(question)}).
 Undo the work that used it. Tell me if something cannot be undone.
 Then ask me the question again.`;
 }
