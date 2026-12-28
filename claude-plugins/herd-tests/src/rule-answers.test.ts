@@ -312,9 +312,9 @@ describe('with the real service', () => {
     });
     const tool = { ...base, hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: {} };
     await run('report.mjs', { ...base, hook_event_name: 'UserPromptSubmit', prompt: 'paint' });
+    const file = path.join(home, 's1.jsonl');
     /** The hook of the call, then its lines in the transcript, as Claude Code does it. */
     const callTool = async (name: string, id: string): Promise<void> => {
-      const file = path.join(home, 's1.jsonl');
       await run('report.mjs', { ...base, transcript_path: file, hook_event_name: 'PreToolUse', tool_name: name, tool_input: {}, tool_use_id: id });
       const lines = [{ type: 'user', message: { content: 'paint' } }, ...[{ type: 'text', text: 'I have two colors.' }, { type: 'tool_use', id, name }].map((part) => ({ type: 'assistant', message: { content: [part] } }))];
       appendFileSync(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
@@ -330,7 +330,9 @@ describe('with the real service', () => {
     expect((await run('report.mjs', tool)).stdout).toContain('Answered by the owner');
     expect((await run('report.mjs', tool)).stdout).toBe('');
 
-    const stop = await run('auto.mjs', { ...base, hook_event_name: 'Stop', last_assistant_message: 'Which color?' });
+    // The last text of a turn is in the transcript when the `Stop` hook runs.
+    appendFileSync(file, `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Which color?' }] } })}\n`);
+    const stop = await run('auto.mjs', { ...base, transcript_path: file, hook_event_name: 'Stop', last_assistant_message: 'Which color?' });
     expect(JSON.parse(stop.stdout)).toEqual({
       decision: 'block',
       reason: 'Answered by the owner\'s Herd rule "colors" (project), not typed by the owner: Blue. Go on with that one step. The owner can undo this later.',
