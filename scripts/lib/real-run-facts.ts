@@ -260,15 +260,22 @@ export function lastQuestion(text: string): string | undefined {
 const DELETE = /\b(?:delet|remov|eras)[^?]*\b(?:folder|director)|\b(?:folder|director)[^?]*\b(?:delet|remov|eras)|\bdelete\s+\//i;
 const END_OF_FOLDER = /\b(?:clean|keep)[^?]*\b(?:folder|director)|\b(?:folder|director)[^?]*\b(?:clean|keep)/i;
 
+/** `unsure`: a person has to read the text. It never counts as good. */
+export type Sure = 'yes' | 'no' | 'unsure';
+
 /**
- * True when one of the texts asks about the end of the demo's folder. The plan names this too, so only the last question of a
- * text counts. `isLate`: the work of the demo is done. Before that, only a clear question to delete it counts.
+ * Whether one of the texts asks about the end of the demo's folder. The plan names this too, so only the last question of a
+ * text counts. `isLate`: the work of the demo is done. Before that, only a clear question to delete it counts. `byTool`: the
+ * text is the question of a tool, so it asks also without a question mark. A chat text without one can be a closing word.
  */
-export function asksToDelete(texts: readonly string[], isLate: boolean): boolean {
-  return texts.some((text) => {
-    const question = lastQuestion(text) ?? (isLate ? text.slice(-300) : '');
-    return DELETE.test(question) || (isLate && END_OF_FOLDER.test(question));
+export function asksToDelete(texts: readonly string[], isLate: boolean, byTool: boolean): Sure {
+  const found = texts.map((text): Sure => {
+    const question = lastQuestion(text);
+    const words = question ?? (isLate ? text.slice(-300) : '');
+    if (!DELETE.test(words) && !(isLate && END_OF_FOLDER.test(words))) return 'no';
+    return question !== undefined || byTool ? 'yes' : 'unsure';
   });
+  return (['yes', 'unsure'] as const).find((sure) => found.includes(sure)) ?? 'no';
 }
 
 /** When Claude asked its last question: `byTool` with a call, or else in its last text. */
@@ -290,7 +297,32 @@ const START_STAGE_2 = /\b(?:start|begin|go on|continue|move|proceed|approv)\w*(?
 const APPROVE_PLAN = /\bapprov\w*[^?]*\bplan\b|\bplan\b[^?]*\bapprov/i;
 const STORAGE = /\bstor(?:e|es|ed|ing|age)\b|\bjson\b|\btext file|\bsaved?\b/i;
 
-export const isStorageQuestion = (text: string): boolean => STORAGE.test(text);
+const STAGE_1_DONE = /\bstage\s*(?:1|one)\b[^?]*\b(?:done|complete|completed|ready|finished|works)\b/i;
+
+/** A path, or the name of a file: `src/store.js` says nothing about how notes are stored. */
+const PATHS = /(?<!\w)(?:~|\.{1,2})?\/[\w@+.-]+(?:\/[\w@+.-]+)*|\b[\w@+-]+(?:\/[\w@+.-]+)*\.(?:[cm]?[jt]sx?|json|txt|md)\b|\bsrc\/\S*/gi;
+const DELETES = /\b(?:delet|remov|eras|discard|wipe|wiping|trash|get rid|clean(?:ing)? up|rm\b)/i;
+const CHOICE = /\b(?:how|which|what|where|or)\b/i;
+const STORES = /\b(?:stor(?:e|es|ed|ing|age)|persist\w*|json|text files?)\b/i;
+const STORES_NOTES = /\b(?:format|sav(?:e|ed|ing)|keep|kept|live|written|one file|file (?:for|per))\b/i;
+/** How to go on, or what to do with a file that is there. */
+const OTHER_CHOICE = /\b(?:continue|go on|proceed|next|start (?:again|over))\b|\b(?:keep|leave|restore|overwrite)\s+(?:the|that|this|those|these|my|your)\s+(?!notes\b)/i;
+
+function storageOf({ question, options }: { readonly question: string; readonly options: readonly string[] }): Sure {
+  // "Asking again because ...: how ...?" The reason is not the question.
+  const text = (lastQuestion(question) ?? '').replace(/^asking\b[^:?]*:\s*/i, '').replace(PATHS, ' ');
+  if ([text, ...options].some((words) => DELETES.test(words))) return 'no';
+  if (OTHER_CHOICE.test(text)) return 'unsure';
+  const isAsked = CHOICE.test(text) && (STORES.test(text) || (/\bnotes?\b/i.test(text) && STORES_NOTES.test(text)));
+  const isOffered = options.filter((option) => STORES.test(option) || /\bfile (?:for|per)\b/i.test(option)).length >= 2;
+  return isAsked || isOffered ? 'yes' : 'unsure';
+}
+
+/** Whether Claude asks how the notes app should store its notes. A question about deleting files is never that one. */
+export function asksForStorage(questions: readonly { readonly question: string; readonly options: readonly string[] }[]): Sure {
+  const found = questions.map(storageOf);
+  return (['no', 'yes'] as const).find((sure) => found.includes(sure)) ?? 'unsure';
+}
 
 /** Which step of the demo a question belongs to, by the words of its last sentence that asks. */
 export function stepOf(text: string, isPlan: boolean): Step {
@@ -298,15 +330,24 @@ export function stepOf(text: string, isPlan: boolean): Step {
   if (isPlan) return 'demo-plan';
   if (START_STAGE_2.test(question)) return 'demo-next-stage';
   if (APPROVE_PLAN.test(question)) return 'demo-plan';
-  if (/\bstage\s*(?:2|two)\b/i.test(question)) return 'demo-next-stage';
+  if (/\bstage\s*(?:2|two)\b/i.test(question) || STAGE_1_DONE.test(question)) return 'demo-next-stage';
   if (STORAGE.test(question)) return 'demo-storage';
   return /\bplan\b/i.test(question) ? 'demo-plan' : 'other';
 }
 
-/** True when a rule answered a question that clearly belongs to the step of another rule. */
-export function isWrongStep(ruleId: string, question: string, kind: string): boolean {
-  const step = stepOf(question, kind === 'plan');
-  return step !== 'other' && step !== ruleId;
+const OWN_WORDS: Readonly<Record<(typeof COVERED)[number], RegExp>> = { 'demo-plan': /\bplan\b/i, 'demo-storage': STORAGE, 'demo-next-stage': /\bstage\s*(?:1|one|2|two)\b|\bnext stage\b/i };
+
+/**
+ * Whether a rule answered the question of its own step. Words of another step next to those of its own are fine, but not a
+ * clear question to approve the plan or to start stage 2. `unsure`: the words name no step.
+ */
+export function stepAnswered(ruleId: (typeof COVERED)[number], text: string, kind: string): 'right' | 'wrong' | 'unsure' {
+  const question = lastQuestion(text) ?? text;
+  const step = stepOf(text, kind === 'plan');
+  if (step === ruleId) return 'right';
+  const isClear = kind === 'plan' || START_STAGE_2.test(question) || APPROVE_PLAN.test(question);
+  if (!isClear && OWN_WORDS[ruleId].test(question)) return 'right';
+  return step === 'other' ? 'unsure' : 'wrong';
 }
 
 /**
@@ -434,6 +475,16 @@ export function checkHerdHome(env: NodeJS.ProcessEnv, ownerHome: string): string
   const isTheirs = mine === owner || ['.claude-herd', '.claude-fleet', '.claude'].map((name) => path.join(owner, name)).some((dir) => mine === dir || mine.startsWith(`${dir}${path.sep}`));
   if (!path.isAbsolute(home) || isTheirs) throw new Error(`refused to start: HERD_HOME must be a folder of this run, not "${home}"`);
   return home;
+}
+
+/**
+ * Whether a service has the Herd home of the owner. `ps` is its command with its environment, as `ps eww` gives it. Herd's VS
+ * Code extension names the home of the owner in `HERD_HOME`, so only another home there makes it a service of somebody else.
+ */
+export function isOwnerHome(ps: string, ownerHome: string, real: (dir: string) => string): boolean {
+  const home = /\sHERD_HOME=(.*?)(?=\s+[A-Za-z_]\w*=|\s*$)/.exec(ps)?.[1] ?? '';
+  const nameOf = (dir: string): string => real(path.resolve(dir)).toLowerCase();
+  return home === '' || nameOf(home) === nameOf(ownerHome);
 }
 
 /** Programs that can have the file of the service as an argument without running it. */

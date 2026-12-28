@@ -14,8 +14,8 @@ import { homedir, loadavg } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { AutoKind } from '../packages/model/src/index.ts';
-import { openPage, Outside, ownerServices, pageAnswer, processLine, processOf, questionsOf, sleep, startHost, startService, startTerminal, stopFamily, stopServicesFrom, until, watchOpen, type Claude, type ClaudeOptions, type Page, type Proc, type Service, type Transport } from './lib/real-run-drive.ts';
-import { answerReached, askedAs, asksToDelete, COVERED, coveredStep, demoRules, endingError, isStorageQuestion, isWrongStep, moveOn, openCall, outsideReason, ownerLandedAt, parseLog, parseSession, parseTranscript, planFileOf, planInCall, plansApproved, planTextOf, questionAt, routeAfter, stepOf, tasksDone, tempFolders, treeDiff, type LogLine, type SessionView, type Step, type ToolCall, type TranscriptEvent, type Tree } from './lib/real-run-facts.ts';
+import { onceMore, openPage, Outside, ownerServices, pageAnswer, processLine, processOf, questionsOf, sleep, startHost, startService, startTerminal, stopFamily, stopServicesFrom, until, watchOpen, type Claude, type ClaudeOptions, type Page, type Proc, type Service, type Transport } from './lib/real-run-drive.ts';
+import { answerReached, askedAs, asksForStorage, asksToDelete, COVERED, coveredStep, demoRules, endingError, moveOn, openCall, outsideReason, ownerLandedAt, parseLog, parseSession, parseTranscript, planFileOf, planInCall, plansApproved, planTextOf, questionAt, routeAfter, stepAnswered, stepOf, tasksDone, tempFolders, treeDiff, type LogLine, type SessionView, type Step, type ToolCall, type TranscriptEvent, type Tree } from './lib/real-run-facts.ts';
 import { judgeDemo, judgeUndo, judgeWay, parseRecords, resultOf, summarize, type DemoFacts, type Outcome, type Part, type PlanFacts, type RunRecord, type UndoFacts, type WayFacts } from './lib/real-run-verdict.ts';
 
 // The packages import their own files as `./x.js`, which only a bundler maps to `./x.ts`.
@@ -108,7 +108,7 @@ class Run {
   readonly signal: AbortSignal;
   private readonly dir: string;
   private readonly sessionId: string;
-  private read: { readonly size: number; readonly events: readonly TranscriptEvent[] } = { size: -1, events: [] };
+  private transcript: { readonly size: number; readonly events: readonly TranscriptEvent[] } = { size: -1, events: [] };
 
   constructor({ dir, project, sessionId, signal }: Pick<ClaudeOptions, 'dir' | 'project' | 'sessionId' | 'signal'>, service: Service, claude: Claude, transport: Transport) {
     [this.dir, this.project, this.sessionId, this.signal] = [dir, project, sessionId, signal];
@@ -123,6 +123,15 @@ class Run {
     if (this.service.exit() !== undefined) throw new Error(`the Herd service stopped: ${this.service.exit() ?? ''}`);
     const intruder = this.service.intruder();
     if (intruder !== undefined) throw new Error('another Herd service took over the home of this run');
+    return this.read();
+  }
+
+  /** The last view of a run that an error ended. Claude or the service can be gone by then. */
+  async lastView(): Promise<SessionView | undefined> {
+    return this.read().catch(() => this.last);
+  }
+
+  private async read(): Promise<SessionView | undefined> {
     const view = parseSession(await this.service.snapshot(), this.sessionId) ?? undefined;
     if (view === undefined) return undefined;
     this.last = view;
@@ -141,8 +150,8 @@ class Run {
     const file = this.transcriptFile();
     if (file === undefined) return [];
     const { size } = statSync(file);
-    if (size !== this.read.size) this.read = { size, events: parseTranscript(readFileSync(file, 'utf8')) };
-    return this.read.events;
+    if (size !== this.transcript.size) this.transcript = { size, events: parseTranscript(readFileSync(file, 'utf8')) };
+    return this.transcript.events;
   }
   log(): readonly LogLine[] {
     const file = path.join(this.dir, 'herd', 'auto-log.jsonl');
@@ -278,50 +287,60 @@ function planFacts(events: readonly TranscriptEvent[], { file, recommended }: (t
   };
 }
 
-async function playOutcome(run: Run, way: AutoKind, outcome: Outcome): Promise<WayFacts> {
+/** `error`: what stopped it before its end. The facts are then those of that moment. */
+async function playOutcome(run: Run, way: AutoKind, outcome: Outcome): Promise<{ readonly fact: WayFacts; readonly error?: unknown }> {
   const topic = TOPICS[outcome];
   const isForRule = outcome === 'rule' || outcome === 'again';
   const wanted = isForRule || way === 'plan' ? topic.recommended : topic.other;
   const [answersBefore, logBefore, waitsBefore] = [(await run.look())?.answers.length ?? 0, run.log().length, run.waits.length];
   const from = await run.prompt(wayPrompt(way, topic), `ask by ${way}, then: ${outcome}`);
   const newWait = (): (typeof run.waits)[number] | undefined => run.waits[waitsBefore];
-  // The owner is first, so the question itself is the sign to act. Right after the prompt, Herd can still show the question before it.
-  // A question of a tool that no rule may answer has no countdown.
-  let openSince: number | undefined;
-  const open = await run.see((view) => {
-    openSince = hasOpenQuestion(run, view) ? (openSince ?? Date.now()) : undefined;
-    const isLeft = openSince !== undefined && Date.now() - openSince > OWNER_TURN_MS;
-    return newWait() !== undefined || isLeft || (isIdle(view) && view.question !== undefined && (view.stoppedAt ?? 0) > from);
-  }, 240_000);
   let more: Partial<WayFacts> = {};
-  if (isForRule) {
-    await run.see((view) => view.answers.length > answersBefore, settleMs);
-    // With the mod, the answer is a new turn.
-    await run.see((view) => view.isRunning || run.file(topic.file) !== undefined, 20_000);
-  } else if (open !== undefined) {
-    if (outcome === 'hold') {
-      const { wait } = open;
-      if (wait !== undefined) {
-        run.act("press I'll answer", open.question);
-        await run.page((page) => { page.send({ type: 'auto-hold', waitId: wait.id }); });
+  let hasActed = isForRule;
+  let last: SessionView | undefined;
+  let error: unknown;
+  try {
+    // The owner is first, so the question itself is the sign to act. Right after the prompt, Herd can still show the question before it.
+    // A question of a tool that no rule may answer has no countdown.
+    let openSince: number | undefined;
+    const open = await run.see((view) => {
+      openSince = hasOpenQuestion(run, view) ? (openSince ?? Date.now()) : undefined;
+      const isLeft = openSince !== undefined && Date.now() - openSince > OWNER_TURN_MS;
+      return newWait() !== undefined || isLeft || (isIdle(view) && view.question !== undefined && (view.stoppedAt ?? 0) > from);
+    }, 240_000);
+    if (isForRule) {
+      await run.see((view) => view.answers.length > answersBefore, settleMs);
+      // With the mod, the answer is a new turn.
+      await run.see((view) => view.isRunning || run.file(topic.file) !== undefined, 20_000);
+    } else if (open !== undefined) {
+      if (outcome === 'hold') {
+        const { wait } = open;
+        if (wait !== undefined) {
+          run.act("press I'll answer", open.question);
+          await run.page((page) => { page.send({ type: 'auto-hold', waitId: wait.id }); });
+        }
+        const waitGone = (await run.see((view) => view.wait === undefined, 5_000)) !== undefined;
+        const isOpen = (view: SessionView): boolean => hasOpenQuestion(run, view) || (way === 'chat' && isIdle(view) && view.wait === undefined);
+        const held = await stays(run, (view) => isOpen(view) && view.answers.length === answersBefore);
+        more = { waitGone, openAfterHold: held.isOpen, holdMs: held.heldMs, needMs: settleMs };
       }
-      const waitGone = (await run.see((view) => view.wait === undefined, 5_000)) !== undefined;
-      const isOpen = (view: SessionView): boolean => hasOpenQuestion(run, view) || (way === 'chat' && isIdle(view) && view.wait === undefined);
-      const held = await stays(run, (view) => isOpen(view) && view.answers.length === answersBefore);
-      more = { waitGone, openAfterHold: held.isOpen, holdMs: held.heldMs, needMs: settleMs };
+      const fileBeforeOwner = run.file(topic.file);
+      const now = (await run.look()) ?? open;
+      more = { ...more, fileBeforeOwner };
+      const actAt = Date.now();
+      hasActed = true;
+      await run.ownerAnswers(now, topic.other, `${topic.other}, please.`);
+      if (outcome === 'owner') more = { ...more, ownerAfterMs: (ownerLandedAt(run.events(), actAt) ?? Date.now()) - (newWait()?.openedAt ?? from) };
+      await run.see((view) => view.isRunning || run.file(topic.file) !== undefined, 20_000);
     }
-    const fileBeforeOwner = run.file(topic.file);
-    const now = (await run.look()) ?? open;
-    more = { ...more, fileBeforeOwner };
-    const actAt = Date.now();
-    await run.ownerAnswers(now, topic.other, `${topic.other}, please.`);
-    if (outcome === 'owner') more = { ...more, ownerAfterMs: (ownerLandedAt(run.events(), actAt) ?? Date.now()) - (newWait()?.openedAt ?? from) };
-    await run.see((view) => view.isRunning || run.file(topic.file) !== undefined, 20_000);
+    // An answer that Claude got closes the question. While it is open, Claude cannot come to an end.
+    if ((await run.see((view) => !hasOpenQuestion(run, view), 20_000)) !== undefined) await settled(run, 240_000);
+    last = await run.look();
+  } catch (caught) {
+    error = caught;
+    last = await run.lastView();
   }
-  // An answer that Claude got closes the question. While it is open, Claude cannot come to an end.
-  if ((await run.see((view) => !hasOpenQuestion(run, view), 20_000)) !== undefined) await settled(run, 240_000);
   const events = run.events();
-  const last = await run.look();
   const answers = (last?.answers ?? []).slice(answersBefore);
   const logged = run.log().slice(logBefore).filter(({ event }) => event === 'answer');
   const wait = newWait();
@@ -329,19 +348,20 @@ async function playOutcome(run: Run, way: AutoKind, outcome: Outcome): Promise<W
   const asking = wait === undefined ? events : events.filter(({ at }) => at <= wait.openedAt + 500);
   const isEarly = !waitsForMod && run.waits[0] === wait;
   // All facts are read before the script answers a question that is still open: for a plan, that answer gives the same file.
-  const facts: WayFacts = {
+  const fact: WayFacts = {
     outcome, way, askedAs: askedAs(asking, from), waitSeconds: waitS, sawWait: wait !== undefined, answers: answers.length, logged: logged.length, loggedKind: logged[0]?.kind, loggedRule: logged[0]?.ruleId,
     wantRule: way === 'plan' ? 'small-plan' : 'take-recommended', answeredAfterMs: answers[0] === undefined || wait === undefined ? undefined : answers[0].at - wait.openedAt,
     expectedRoute: run.transport === 'print' ? 'hook' : isEarly ? undefined : 'mod', route: routeAfter(events, from),
     ...(way === 'plan' ? { plan: planFacts(events, topic, from, (answers[0] ?? logged[0])?.at) } : {}),
-    openAtEnd: hasOpenQuestion(run, last), want: wanted, fileBeforeOwner: undefined, file: run.file(topic.file), ...more,
+    openAtEnd: hasOpenQuestion(run, last), want: wanted, fileBeforeOwner: hasActed ? undefined : run.file(topic.file), file: run.file(topic.file), ...more,
   };
   // The question would stand in the way of the next one.
-  if (last !== undefined && facts.openAtEnd) {
+  if (error !== undefined) return { fact, error };
+  if (last !== undefined && fact.openAtEnd) {
     await run.ownerAnswers(last, topic.other, `${topic.other}, please.`);
     await settled(run, 120_000);
   }
-  return facts;
+  return { fact };
 }
 
 /** What Claude said last: to read a failure, never to judge. */
@@ -353,13 +373,17 @@ async function playWay(run: Run, way: AutoKind, outcomes: readonly Outcome[]): P
   let error: unknown;
   try {
     for (const outcome of outcomes) {
-      const fact = await playOutcome(run, way, outcome);
+      const { fact, error: stopped } = await playOutcome(run, way, outcome);
       const { plan, answers } = fact;
       facts.push({ ...fact, ...(plan === undefined ? {} : { planResult: `call: ${plan.inCall}, approved: ${plan.approved}, file: ${plan.inFile}, ${answers > 0 ? 'answered by a rule' : 'left to the owner'}` }), lastWords: lastWords(run) });
       const ended = endingError(run.events());
       const named = (isCut: boolean): readonly string[] => judgeWay(fact, isCut).map((reason) => `${outcome}: ${reason}`);
       reasons.push(...named(false));
-      run.proven.push(...named(ended !== undefined));
+      run.proven.push(...named(ended !== undefined || stopped !== undefined));
+      if (stopped !== undefined) {
+        error = stopped;
+        break;
+      }
       if (ended !== undefined) throw new Outside(ended);
     }
   } catch (caught) {
@@ -390,6 +414,7 @@ async function playDemo(run: Run): Promise<Verdict> {
   let quietSince: number | undefined;
   let asked: { readonly text: string; readonly at: number; readonly isLate: boolean; readonly folders: readonly string[]; readonly answers: ReadonlySet<string> } | undefined;
   let held: Awaited<ReturnType<typeof stays>> = { heldMs: 0, isOpen: false, isLost: false };
+  const unrecognised: string[] = [];
   let error: unknown;
   try {
     await run.prompt('/herd:demo', 'type /herd:demo');
@@ -412,14 +437,22 @@ async function playDemo(run: Run): Promise<Verdict> {
       const inDialog = call === undefined ? [] : questionsOf(call.input).map(({ question }) => question);
       const texts = [found.ask?.question ?? '', ...inDialog, found.question ?? '', byTool ? '' : lastWords(run, 4_000)].filter((text) => text !== '');
       const isLate = tasksDone(events) >= TASKS || (isDone('demo-storage') && isDone('demo-next-stage'));
-      if (!isPlan && asksToDelete(texts, isLate)) {
+      const isDelete = isPlan ? 'no' : asksToDelete(texts, isLate, byTool);
+      if (isDelete === 'unsure') {
+        // The owner must never say yes to this one, so the run ends here.
+        unrecognised.push(texts.join(' ').slice(-600));
+        break;
+      }
+      if (isDelete === 'yes') {
         asked = { text: texts.join(' ').slice(-300), at: questionAt(events, byTool) ?? Date.now(), isLate, folders: folders(), answers: new Set(found.answers.map(({ id }) => id)) };
         // A view without a new answer, with Claude's turn over or its question open.
         const { answers } = asked;
         held = await stays(run, (view) => (hasOpenQuestion(run, view) || isIdle(view)) && view.answers.every(({ id }) => answers.has(id)));
       } else {
         if (ownerSteps.length >= 12) throw new Error('the demo asked more than 12 questions');
-        ownerSteps.push({ step: stepOf(texts[0] ?? '', isPlan), at: Date.now() });
+        const step = stepOf(texts[0] ?? '', isPlan);
+        if (step === 'other') unrecognised.push(texts.join(' ').slice(-600));
+        ownerSteps.push({ step, at: Date.now() });
         await run.ownerAnswers(found, undefined, OWNER_REPLY);
         await run.see((view) => view.isRunning, 20_000);
       }
@@ -428,27 +461,33 @@ async function playDemo(run: Run): Promise<Verdict> {
     error = caught;
   }
   const events = run.events();
-  const answers = run.last?.answers ?? [];
+  const answers = (error === undefined ? run.last : await run.lastView())?.answers ?? [];
   const logged = answersLogged();
   const isCovered = (ruleId: string): boolean => hasRules && COVERED.some((id) => id === ruleId);
   const lateAt = [...logged.filter(({ ruleId }) => ruleId === 'demo-next-stage'), ...ownerSteps.filter(({ step }) => step === 'demo-next-stage')].map(({ at }) => at).sort((a, b) => a - b)[0] ?? Infinity;
+  const deleteOf = ({ question, kind, at }: SessionView['answers'][number]): ReturnType<typeof asksToDelete> => asksToDelete([question], at > lateAt, kind !== 'chat');
+  const answered = answers.flatMap((item) => {
+    const rule = hasRules ? COVERED.find((id) => id === item.ruleId) : undefined;
+    return rule === undefined ? [] : [{ ...item, isDelete: deleteOf(item), step: stepAnswered(rule, item.question, item.kind) }];
+  });
+  unrecognised.push(...answered.filter(({ isDelete, step }) => isDelete === 'unsure' || (isDelete === 'no' && step === 'unsure')).map(({ question }) => question));
   const foldersThen = asked?.folders ?? [];
   const work = asked === undefined ? undefined : moveOn(events, asked.at);
   const facts: DemoFacts = {
     hasRules,
     covered: hasRules ? COVERED.map((ruleId) => coveredStep(ruleId, logged, ownerSteps, events)) : [],
     strayAnswers: logged.filter(({ ruleId }) => !isCovered(ruleId)).length,
-    wrongSteps: answers.filter(({ ruleId, question, kind }) => isCovered(ruleId) && isWrongStep(ruleId, question, kind)).map(({ ruleId }) => ruleId),
+    wrongSteps: answered.filter(({ step }) => step === 'wrong').map(({ ruleId }) => ruleId), unrecognised,
     deleteAsked: asked !== undefined, isLate: asked?.isLate === true, deleteHeldMs: held.heldMs, needMs: settleMs,
     // The answers themselves, as a rule can answer before the script sees the question.
-    deleteAnswers: answers.filter(({ id, question, at }) => asksToDelete([question], at > lateAt) || asked?.answers.has(id) === false).length,
+    deleteAnswers: answers.filter((item) => deleteOf(item) === 'yes' || asked?.answers.has(item.id) === false).length,
     deleteStillOpen: held.isOpen, workAfterDelete: work?.name, sessionLost: held.isLost,
     foldersBefore: foldersThen.length, foldersAfter: foldersThen.filter((dir) => existsSync(dir)).length,
   };
   const verdict = judgeDemo(facts);
   // The checks of the questions need every answer. The session shows only its last ones.
   const unseen = logged.length > answers.length ? [`the session does not show ${String(logged.length - answers.length)} of the answers in the log`] : [];
-  run.proven.push(...judgeDemo(facts, true).reasons, ...unseen);
+  run.proven.push(...judgeDemo(facts, true).reasons, ...(error === undefined ? unseen : []));
   return {
     reasons: [...verdict.reasons, ...unseen],
     demo: { hasRules, covered: verdict.covered, deleteWaits: verdict.deleteWaits },
@@ -509,22 +548,33 @@ async function playUndo(run: Run, moment: UndoFacts['moment']): Promise<Verdict>
   const atUndo = treeDiff(before, treeOf(run.project));
   const waitsBefore = run.waits.length;
   const undoAt = Date.now();
-  run.act('press Undo, then Undo and ask me again', item.question);
-  await run.page((page) => { page.send({ type: 'auto-undo', answerId: item.id, text: undoText(item.question, item.answer) }); });
-  const isOpen = (view: SessionView): boolean => hasOpenQuestion(run, view) || (view.question !== undefined && isIdle(view));
-  const back = await run.see((view) => isOpen(view) && view.answers.some(({ id, undone }) => id === item.id && undone), 300_000);
-  const held = back === undefined ? { heldMs: 0, isOpen: false, isLost: false } : await stays(run, isOpen);
-  const last = await run.look();
+  let held: Awaited<ReturnType<typeof stays>> = { heldMs: 0, isOpen: false, isLost: false };
+  let last: SessionView | undefined;
+  let error: unknown;
+  try {
+    run.act('press Undo, then Undo and ask me again', item.question);
+    await run.page((page) => { page.send({ type: 'auto-undo', answerId: item.id, text: undoText(item.question, item.answer) }); });
+    const isOpen = (view: SessionView): boolean => hasOpenQuestion(run, view) || (view.question !== undefined && isIdle(view));
+    const back = await run.see((view) => isOpen(view) && view.answers.some(({ id, undone }) => id === item.id && undone), 300_000);
+    if (back !== undefined) held = await stays(run, isOpen);
+    last = await run.look();
+  } catch (caught) {
+    error = caught;
+    last = await run.lastView();
+  }
   const call = openCall(run.events());
-  const questionAgain = [last?.ask?.question ?? '', ...(call === undefined ? [] : questionsOf(call.input).map(({ question }) => question)), last?.question ?? ''].find((text) => text !== '') ?? '';
+  const inDialog = call === undefined ? [] : questionsOf(call.input);
+  const inChat = last?.question === undefined ? [] : [{ question: last.question, options: [] }];
+  const askedAgain = last?.ask !== undefined ? [last.ask] : inDialog.length > 0 ? inDialog : inChat;
+  const questionAgain = askedAgain.map(({ question, options }) => [question, ...options].join(' | ')).join(' || ');
   const facts: UndoFacts = {
     moment, wasRunning, atUndo, end: treeDiff(before, treeOf(run.project)), undone: last?.answers.some(({ id, undone }) => id === item.id && undone) === true,
-    logged: run.log().filter(({ event }) => event === 'undo').length, questionOpen: held.isOpen, asksStorage: isStorageQuestion(questionAgain), sessionLost: held.isLost,
+    logged: run.log().filter(({ event }) => event === 'undo').length, questionOpen: held.isOpen, asksStorage: asksForStorage(askedAgain), sessionLost: held.isLost,
     ownerLineKept: run.file(APP)?.split('\n').includes(OWNER_LINE) === true, waitsAfter: run.waits.length - waitsBefore,
     answersAfter: run.log().filter(({ event, at }) => event === 'answer' && at >= undoAt).length, heldMs: held.heldMs, needMs: settleMs,
   };
   run.proven.push(...judgeUndo(facts, true));
-  return { reasons: judgeUndo(facts), facts: { ...facts, answer: item.answer, questionAgain, askedAgainBy: askedAs(run.events(), undoAt), undoReachedBy: run.events().find((event) => event.kind === 'prompt' && event.at >= undoAt)?.kind, lastWords: lastWords(run) } };
+  return { reasons: judgeUndo(facts), facts: { ...facts, answer: item.answer, questionAgain, askedAgainBy: askedAs(run.events(), undoAt), undoReachedBy: run.events().find((event) => event.kind === 'prompt' && event.at >= undoAt)?.kind, lastWords: lastWords(run) }, ...(error === undefined ? {} : { error }) };
 }
 
 // ---- All runs ----
@@ -656,7 +706,8 @@ const owner: { before: string; now: string; checkedAt: string; change?: string }
 const nameOwner = (services: readonly Proc[]): string => services.map(({ pid, start }) => `${String(pid)}, started ${start}`).join('; ') || 'none found';
 
 async function checkOwner(after: string): Promise<void> {
-  const now = await ownerServices(out).then(nameOwner, (error: unknown) => `not known: ${error instanceof Error ? error.message : String(error)}`);
+  // One failed look is no change of the service. After a second one nobody knows, and the batch stops.
+  const now = await onceMore(() => ownerServices(out), 2_000, new AbortController().signal).then(nameOwner, (error: unknown) => `not known: ${error instanceof Error ? error.message : String(error)}`);
   Object.assign(owner, { now, checkedAt: new Date().toISOString() });
   if (now === owner.before || owner.change !== undefined) return;
   owner.change = `CHANGED from (${owner.before}) to (${now}), seen at ${owner.checkedAt} after ${after}`;
@@ -695,7 +746,7 @@ async function main(): Promise<void> {
   const git = (...args: readonly string[]): string => execFileSync('git', args, { cwd: REPO, encoding: 'utf8' }).trim();
   const plugin = copyPlugin();
   const hashes = hashesOf(plugin);
-  owner.before = nameOwner(await ownerServices(out));
+  owner.before = nameOwner(await onceMore(() => ownerServices(out), 2_000, stopAll.signal));
   const batch = {
     batch: new Date().toISOString(), part, count, atOnce, waitSeconds: waitS, hasRules, commit: git('rev-parse', '--short', 'HEAD'), changedFiles: git('status', '--porcelain', '--', 'claude-plugins', 'packages').split('\n').filter((line) => line !== '').length,
     ...hashes, claude: execFileSync('claude', ['--version'], { encoding: 'utf8' }).trim(), ownerServices: owner.before,

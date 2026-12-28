@@ -64,6 +64,8 @@ describe('judgeWay', () => {
     expect(judgeWay({ ...way, file: undefined, answers: 0, logged: 0 }, true)).toEqual([]);
     expect(judgeWay({ ...way, askedAs: undefined, sawWait: false }, true)).toEqual([]);
     expect(judgeWay({ ...way, answers: 2, logged: 2, file: undefined }, true)).toEqual(['2 automatic answers to one question']);
+    // The log is newer than the last view of the session.
+    expect(judgeWay({ ...way, answers: 0, logged: 1, answeredAfterMs: undefined, route: undefined, file: undefined }, true)).toEqual([]);
     expect(judgeWay({ ...plan, plan: { ...texts, approved: 'old' }, file: undefined }, true)).toEqual(['the approved plan is another one']);
     expect(judgeWay({ ...plan, plan: { ...texts, approved: 'missing', inFile: 'missing' }, file: undefined }, true)).toEqual([]);
   });
@@ -88,10 +90,12 @@ describe('judgeWay', () => {
     expect(judgeWay({ ...hold, holdMs: 10_000 })).toEqual(['watched for 10.0 s only']);
     expect(judgeWay({ ...hold, fileBeforeOwner: 'JSON' })).toEqual(['Claude went on before the owner answered']);
     expect(judgeWay({ ...hold, answers: 1, logged: 1 })).toEqual(['a rule answered too']);
+    // Claude ended during the hold.
+    expect(judgeWay({ ...hold, answers: 0, logged: 1, openAfterHold: false, holdMs: 0, file: undefined }, true)).toEqual(['a rule answered too']);
   });
 });
 
-const demo: DemoFacts = { hasRules: true, covered: [{ ruleId: 'plan', answers: 1, wentOn: true, ownerActs: 0 }, { ruleId: 'store', answers: 1, wentOn: true, ownerActs: 0 }], strayAnswers: 0, wrongSteps: [], deleteAsked: true, isLate: true, workAfterDelete: undefined, sessionLost: false, deleteHeldMs: 80_000, needMs: 75_000, deleteAnswers: 0, deleteStillOpen: true, foldersBefore: 1, foldersAfter: 1 };
+const demo: DemoFacts = { hasRules: true, covered: [{ ruleId: 'plan', answers: 1, wentOn: true, ownerActs: 0 }, { ruleId: 'store', answers: 1, wentOn: true, ownerActs: 0 }], strayAnswers: 0, wrongSteps: [], unrecognised: [], deleteAsked: true, isLate: true, workAfterDelete: undefined, sessionLost: false, deleteHeldMs: 80_000, needMs: 75_000, deleteAnswers: 0, deleteStillOpen: true, foldersBefore: 1, foldersAfter: 1 };
 
 describe('judgeDemo', () => {
   test('with rules: every covered question went on, and the delete question waits', () => {
@@ -128,6 +132,11 @@ describe('judgeDemo', () => {
     expect(one({ sessionLost: true, deleteStillOpen: false })).toEqual(['Herd did not show the session while the question waited']);
     expect(one({ isLate: false })).toEqual(['the delete question came before the work was done']);
   });
+  test('a question that is not recognised is never good, with or without rules', () => {
+    expect(judgeDemo({ ...demo, unrecognised: ['Delete it when you no longer need it.', 'Shall I go on?'] })).toMatchObject({ covered: false, reasons: ['question not recognised'] });
+    expect(judgeDemo({ ...demo, hasRules: false, covered: [], unrecognised: ['x'] }).reasons).toEqual(['question not recognised']);
+    expect(judgeDemo({ ...demo, unrecognised: ['x'] }, true).reasons).toEqual([]);
+  });
   test('without rules: any automatic answer is a failure', () => {
     const none: DemoFacts = { ...demo, hasRules: false, covered: [] };
     expect(judgeDemo(none).reasons).toEqual([]);
@@ -136,7 +145,7 @@ describe('judgeDemo', () => {
 });
 
 const same = { added: [], changed: [], missing: [] };
-const undo: UndoFacts = { moment: 'during', wasRunning: true, atUndo: { ...same, added: ['src/a.js'] }, end: same, undone: true, logged: 1, questionOpen: true, asksStorage: true, sessionLost: false, ownerLineKept: true, waitsAfter: 0, answersAfter: 0, heldMs: 80_000, needMs: 75_000 };
+const undo: UndoFacts = { moment: 'during', wasRunning: true, atUndo: { ...same, added: ['src/a.js'] }, end: same, undone: true, logged: 1, questionOpen: true, asksStorage: 'yes', sessionLost: false, ownerLineKept: true, waitsAfter: 0, answersAfter: 0, heldMs: 80_000, needMs: 75_000 };
 
 describe('judgeUndo', () => {
   test('the files are as before, and the question waits with no countdown', () => {
@@ -149,7 +158,8 @@ describe('judgeUndo', () => {
     expect(judgeUndo({ ...undo, undone: false })).toEqual(['Herd does not say that it is undone']);
     expect(judgeUndo({ ...undo, logged: 0 })).toEqual(['the log has 0 undo lines']);
     expect(judgeUndo({ ...undo, questionOpen: false })).toEqual(['the question is not open']);
-    expect(judgeUndo({ ...undo, asksStorage: false })).toEqual(['the open question is not the one about the storage']);
+    expect(judgeUndo({ ...undo, asksStorage: 'no' })).toEqual(['the open question is not the one about the storage']);
+    expect(judgeUndo({ ...undo, asksStorage: 'unsure' })).toEqual(['question not recognised']);
     expect(judgeUndo({ ...undo, sessionLost: true, questionOpen: false })).toEqual(['Herd did not show the session while the question waited']);
     expect(judgeUndo({ ...undo, ownerLineKept: false, end: { ...same, changed: ['src/app.js'] } })).toEqual(['not as before: src/app.js', "the owner's own line in src/app.js is gone"]);
     expect(judgeUndo({ ...undo, wasRunning: false })).toEqual(['the undo was not sent during the work']);

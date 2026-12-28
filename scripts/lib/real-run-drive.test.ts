@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { ownerServices, pageAnswer, processOf, questionsOf, sleep, stopFamily, until, watchOpen } from './real-run-drive.ts';
+import { onceMore, ownerServices, pageAnswer, processOf, questionsOf, sleep, stopFamily, until, watchOpen } from './real-run-drive.ts';
 
 const never = new AbortController().signal;
 
@@ -87,21 +87,40 @@ describe('watchOpen', () => {
   });
 });
 
-test('ownerServices sees a service with the home of the owner, not one with a home of its own', async () => {
+test('onceMore: one failure is let through, two are not, and a stop ends the wait', async () => {
+  let calls = 0;
+  const work = (failures: number) => (): Promise<number> => (++calls <= failures ? Promise.reject(new Error(`no ${String(calls)}`)) : Promise.resolve(calls));
+  expect(await onceMore(work(0), 1, never)).toBe(1);
+  calls = 0;
+  expect(await onceMore(work(1), 1, never)).toBe(2);
+  calls = 0;
+  await expect(onceMore(work(2), 1, never)).rejects.toThrow('no 2');
+  const stop = new AbortController();
+  stop.abort(new Error('by hand'));
+  calls = 0;
+  await expect(onceMore(work(1), 60_000, stop.signal)).rejects.toThrow('by hand');
+});
+
+test('ownerServices sees each service with the home of the owner, also a named one, but not one with a home of its own', async () => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'real-run-')));
   mkdirSync(path.join(dir, 'mine'));
   const script = path.join(dir, 'herd-service.cjs');
   writeFileSync(script, 'setTimeout(() => {}, 20000);');
   writeFileSync(path.join(dir, 'mine', 'herd-service.cjs'), 'setTimeout(() => {}, 20000);');
   const { HERD_HOME: _own, ...env } = process.env;
-  const started = [spawn(process.execPath, [script], { env }), spawn(process.execPath, [script], { env: { ...env, HERD_HOME: dir } }), spawn(process.execPath, [path.join(dir, 'mine', 'herd-service.cjs')], { env })];
+  const ownerHome = path.join(dir, 'owner-home');
+  mkdirSync(ownerHome);
+  symlinkSync(ownerHome, path.join(dir, 'link'));
+  const started = [spawn(process.execPath, [script], { env }), spawn(process.execPath, [script], { env: { ...env, HERD_HOME: dir } }), spawn(process.execPath, [path.join(dir, 'mine', 'herd-service.cjs')], { env }),
+    // Herd's VS Code extension starts the service of the owner like this.
+    spawn(process.execPath, [script], { env: { ...env, HERD_HOME: ownerHome } }), spawn(process.execPath, [script], { env: { ...env, HERD_HOME: path.join(dir, 'link') } })];
   try {
-    const [theirs, test, mine] = started.map(({ pid }) => pid ?? 0);
+    const [theirs, test, mine, fromApp, byLink] = started.map(({ pid }) => pid ?? 0);
     const pids = await until(async () => {
-      const found = (await ownerServices(path.join(dir, 'mine'))).map(({ pid }) => pid);
-      return theirs !== undefined && found.includes(theirs) ? found : undefined;
+      const found = (await ownerServices(path.join(dir, 'mine'), ownerHome)).map(({ pid }) => pid);
+      return [theirs, fromApp, byLink].every((pid) => pid !== undefined && found.includes(pid)) ? found : undefined;
     }, 10_000, never, 100);
-    expect(pids).toContain(theirs);
+    expect(pids).toEqual(expect.arrayContaining([theirs, fromApp, byLink]));
     expect(pids).not.toContain(test);
     expect(pids).not.toContain(mine);
   } finally {

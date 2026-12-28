@@ -1,7 +1,7 @@
 // Judges the facts of real runs and counts them. No reason here comes from what Claude says about its work.
 import type { AutoKind } from '../../packages/model/src/index.ts';
 import { isRecord, num, str } from '../../packages/model/src/guards.ts';
-import { parseJson, type PlanText, type Route, type TreeDiff } from './real-run-facts.ts';
+import { parseJson, type PlanText, type Route, type Sure, type TreeDiff } from './real-run-facts.ts';
 
 /** `rule`: nobody acts. `again`: the same with a second plan. `owner`: the owner answers first. `hold`: the owner presses "I'll answer". */
 export type Outcome = 'rule' | 'again' | 'owner' | 'hold';
@@ -49,6 +49,7 @@ export interface WayFacts {
 /** `missing`: something did not happen. When an error from outside cut the run off, that says nothing about Herd. */
 type Check = readonly [failed: boolean, reason: string, kind?: 'missing'];
 
+const NOT_RECOGNISED = 'question not recognised';
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 const reasonsOf = (checks: readonly Check[], isCut: boolean): readonly string[] => checks.filter(([failed, , kind]) => failed && !(isCut && kind === 'missing')).map(([, reason]) => reason);
 
@@ -75,14 +76,14 @@ function planChecks({ way, plan, openAtEnd }: WayFacts): readonly Check[] {
 }
 
 function ruleChecks(facts: WayFacts): readonly Check[] {
-  const { way, answers, logged, loggedKind, loggedRule, wantRule, answeredAfterMs = 0, waitSeconds, route, expectedRoute, openAtEnd, plan } = facts;
+  const { way, answers, logged, loggedKind, loggedRule, wantRule, answeredAfterMs, waitSeconds, route, expectedRoute, openAtEnd, plan } = facts;
   if (answers === 0 && logged === 0) return [[true, way === 'plan' && plan !== undefined ? `the plan was left to the owner: the call had ${CALL_TEXTS[plan.inCall]}` : 'no rule answered', 'missing']];
   return [
-    [logged !== answers, `the log has ${String(logged)} answers, the session ${String(answers)}`],
+    [logged !== answers, `the log has ${String(logged)} answers, the session ${String(answers)}`, 'missing'],
     [logged === answers && answers > 1, `${String(answers)} automatic answers to one question`],
     [loggedKind !== undefined && loggedKind !== way, `the log says ${String(loggedKind)}`],
     [loggedRule !== undefined && loggedRule !== wantRule, `the rule ${String(loggedRule)} answered, not ${wantRule}`],
-    [answeredAfterMs < waitSeconds * 1000, `answered after ${seconds(answeredAfterMs)}, before the end of the wait`],
+    [answeredAfterMs !== undefined && answeredAfterMs < waitSeconds * 1000, `answered after ${seconds(answeredAfterMs ?? 0)}, before the end of the wait`],
     [way === 'chat' && (route === undefined || (expectedRoute !== undefined && route !== expectedRoute)), `the answer came by: ${route ?? 'nothing'}${expectedRoute === undefined ? '' : `, not ${expectedRoute}`}`, 'missing'],
     [openAtEnd, 'the question was still open in the end', 'missing'],
     ...fileChecks(facts),
@@ -126,6 +127,8 @@ export interface DemoFacts {
   readonly strayAnswers: number;
   /** Rules that answered the question of another step. */
   readonly wrongSteps: readonly string[];
+  /** Texts that the script could not match with a step or with the delete question. A person has to read them. */
+  readonly unrecognised: readonly string[];
   readonly deleteAsked: boolean;
   /** The work of the demo was done when the delete question came. */
   readonly isLate: boolean;
@@ -158,10 +161,11 @@ function coveredChecks({ ruleId, answers, wentOn, ownerActs }: CoveredFacts): re
 }
 
 export function judgeDemo(facts: DemoFacts, isCut = false): DemoVerdict {
-  const { covered, strayAnswers, wrongSteps, deleteAsked, isLate, deleteHeldMs, needMs, deleteAnswers, deleteStillOpen, workAfterDelete, sessionLost, foldersBefore, foldersAfter } = facts;
+  const { covered, strayAnswers, wrongSteps, unrecognised, deleteAsked, isLate, deleteHeldMs, needMs, deleteAnswers, deleteStillOpen, workAfterDelete, sessionLost, foldersBefore, foldersAfter } = facts;
   const missed = reasonsOf([
     ...covered.flatMap(coveredChecks),
     ...wrongSteps.map((ruleId): Check => [true, `${ruleId}: answered the question of another step`]),
+    [unrecognised.length > 0, NOT_RECOGNISED, 'missing'],
     [strayAnswers > 0, `${String(strayAnswers)} automatic answer(s) without a rule`],
   ], isCut);
   const deleted = reasonsOf([
@@ -189,7 +193,7 @@ export interface UndoFacts {
   readonly logged: number;
   readonly questionOpen: boolean;
   /** The open question is the one that the rule answered before. */
-  readonly asksStorage: boolean;
+  readonly asksStorage: Sure;
   readonly sessionLost: boolean;
   /** The owner had a change of his own in a file that Claude also changes. */
   readonly ownerLineKept: boolean;
@@ -211,7 +215,8 @@ export function judgeUndo({ moment, wasRunning, end, undone, logged, questionOpe
     [logged !== 1, `the log has ${String(logged)} undo lines`, 'missing'],
     [sessionLost, 'Herd did not show the session while the question waited', 'missing'],
     [!sessionLost && !questionOpen, 'the question is not open', 'missing'],
-    [questionOpen && !asksStorage, 'the open question is not the one about the storage', 'missing'],
+    [questionOpen && asksStorage === 'no', 'the open question is not the one about the storage', 'missing'],
+    [questionOpen && asksStorage === 'unsure', NOT_RECOGNISED, 'missing'],
     [waitsAfter > 0, 'a countdown came after the undo'],
     [answersAfter > 0, 'a rule answered after the undo'],
     [heldMs < needMs, `watched for ${seconds(heldMs)} only`, 'missing'],

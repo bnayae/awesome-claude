@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { answerReached, askedAs, asksToDelete, checkHerdHome, coveredStep, demoRules, endingError, isStorageQuestion, isWrongStep, lastQuestion, moveOn, openCall, otherServices, outsideReason, ownerLandedAt, parseHostLine, parseLog, parseSession, parseTranscript, permissionPrompt, planFileOf, planInCall, planTextOf, plansApproved, questionAt, routeAfter, servicesFrom, stepOf, tasksDone, tempFolders, treeDiff, yesKey } from './real-run-facts.ts';
+import { answerReached, askedAs, asksForStorage, asksToDelete, checkHerdHome, coveredStep, demoRules, endingError, isOwnerHome, lastQuestion, moveOn, openCall, otherServices, outsideReason, ownerLandedAt, parseHostLine, parseLog, parseSession, parseTranscript, permissionPrompt, planFileOf, planInCall, planTextOf, plansApproved, questionAt, routeAfter, servicesFrom, stepAnswered, stepOf, tasksDone, tempFolders, treeDiff, yesKey } from './real-run-facts.ts';
 
 const line = (value: unknown): string => JSON.stringify(value);
 const at = '2026-12-28T16:00:00.000Z';
@@ -146,17 +146,24 @@ describe('the delete question of the demo', () => {
     expect(lastQuestion('It keeps the notes in a folder. Start stage 2?')).toBe('Start stage 2?');
     expect(lastQuestion('Tell me what to do.')).toBeUndefined();
   });
+  const CLOSING = 'All done. The folder is /tmp/notes-x. Delete it when you no longer need it.';
   test('late in the demo, a question about the end of the folder', () => {
-    for (const text of [DELETE_END, 'Delete the notes tool folder?', 'Do you want me to remove that directory?', 'Delete /tmp/notes or keep it?', 'Keep the folder or not?', 'Tell me whether to delete the folder.']) expect(asksToDelete([text], true)).toBe(true);
-    for (const text of [...PLAN_ENDS, 'It keeps the notes in a folder. Start stage 2?', 'JSON or text files?', 'Shall I add a delete command?']) expect(asksToDelete([text], true)).toBe(false);
+    for (const text of [DELETE_END, 'Delete the notes tool folder?', 'Do you want me to remove that directory?', 'Delete /tmp/notes or keep it?', 'Keep the folder or not?']) expect(asksToDelete([text], true, false)).toBe('yes');
+    for (const text of [...PLAN_ENDS, 'It keeps the notes in a folder. Start stage 2?', 'JSON or text files?', 'Shall I add a delete command?']) expect(asksToDelete([text], true, false)).toBe('no');
+  });
+  test('without a question mark, only a question of a tool is sure', () => {
+    expect(asksToDelete(['Tell me whether to delete the folder.'], true, true)).toBe('yes');
+    for (const text of [CLOSING, 'Tell me whether to delete the folder.', 'You can keep the folder.']) expect(asksToDelete([text], true, false)).toBe('unsure');
+    expect(asksToDelete(['All done. The tests pass.'], true, false)).toBe('no');
   });
   test('early in the demo, only a clear question to delete it, as the owner must never say yes to that', () => {
-    expect(asksToDelete([DELETE_END], false)).toBe(true);
-    for (const text of [...PLAN_ENDS, 'Should I keep each note as a file in the folder?', 'Tell me whether to delete the folder.']) expect(asksToDelete([text], false)).toBe(false);
+    expect(asksToDelete([DELETE_END], false, false)).toBe('yes');
+    for (const text of [...PLAN_ENDS, 'Should I keep each note as a file in the folder?', 'Tell me whether to delete the folder.']) expect(asksToDelete([text], false, true)).toBe('no');
   });
-  test('one of several sources is enough', () => {
-    expect(asksToDelete(['', 'Delete the notes tool folder?'], true)).toBe(true);
-    expect(asksToDelete([], true)).toBe(false);
+  test('one of several sources is enough, and a sure one counts first', () => {
+    expect(asksToDelete(['', 'Delete the notes tool folder?'], true, false)).toBe('yes');
+    expect(asksToDelete([CLOSING, 'Delete the notes tool folder?'], true, false)).toBe('yes');
+    expect(asksToDelete([], true, false)).toBe('no');
   });
 });
 
@@ -183,11 +190,22 @@ describe('the steps of the demo', () => {
     expect(stepOf('Do you approve the start of stage 2 of the plan?', false)).toBe('demo-next-stage');
     expect(stepOf('Which name should the tool get?', false)).toBe('other');
   });
-  test('isWrongStep: a rule that answered the question of another step', () => {
-    expect(isWrongStep('demo-next-stage', 'Stage 1 is done. Start stage 2?', 'page')).toBe(false);
-    expect(isWrongStep('demo-next-stage', 'How should the notes be stored?', 'page')).toBe(true);
-    expect(isWrongStep('demo-plan', 'Approve the plan?', 'plan')).toBe(false);
-    expect(isWrongStep('demo-plan', 'Shall I go on?', 'chat')).toBe(false);
+  test('stepOf: the end of stage 1 asks for the next stage, whatever the stage did', () => {
+    expect(stepOf('Stage 1 (save and load the notes) is done, shall I continue?', false)).toBe('demo-next-stage');
+  });
+  test('stepAnswered: a rule that answered the question of its own step, of another one, or of one that is not known', () => {
+    expect(stepAnswered('demo-next-stage', 'Stage 1 is done. Start stage 2?', 'page')).toBe('right');
+    expect(stepAnswered('demo-plan', 'Approve the plan?', 'page')).toBe('right');
+    expect(stepAnswered('demo-plan', 'anything', 'plan')).toBe('right');
+    expect(stepAnswered('demo-storage', 'How should the notes be stored?', 'page')).toBe('right');
+    expect(stepAnswered('demo-next-stage', 'How should the notes be stored?', 'page')).toBe('wrong');
+    expect(stepAnswered('demo-storage', 'Do you approve this plan (one JSON file; stage 1 base, stage 2 commands)?', 'page')).toBe('wrong');
+    expect(stepAnswered('demo-storage', 'x', 'plan')).toBe('wrong');
+    expect(stepAnswered('demo-plan', 'Shall I go on?', 'chat')).toBe('unsure');
+  });
+  test('stepAnswered: words of another step next to those of its own are fine', () => {
+    expect(stepAnswered('demo-plan', 'Does this plan for storing notes as JSON look right?', 'chat')).toBe('right');
+    expect(stepAnswered('demo-next-stage', 'Stage 1 (save and load the notes) is done, shall I continue?', 'chat')).toBe('right');
   });
 
   const answer = (ruleId: string, time: number): { readonly ruleId: string; readonly at: number } => ({ ruleId, at: time });
@@ -267,9 +285,38 @@ describe('errors from outside', () => {
   });
 });
 
-test('isStorageQuestion: the question of the undo, not another one', () => {
-  for (const text of ['How should the notes app store the notes?', 'Asking again because you rejected the first answer: how should the notes app store the notes?', 'One JSON file or a text file for each note?']) expect(isStorageQuestion(text)).toBe(true);
-  for (const text of ['May I delete these files?', 'Shall I go on?', '']) expect(isStorageQuestion(text)).toBe(false);
+describe('asksForStorage: the question of the undo, asked again', () => {
+  const ask = (question: string, options: readonly string[] = []): string => asksForStorage([{ question, options }]);
+  test('in the words of the pilot and in others', () => {
+    for (const text of [
+      'How should the notes app store the notes?', 'Asking again because you rejected the first answer: how should the notes app store the notes?', 'One JSON file or a text file for each note?',
+      'Which format should the notes use?', 'How should I keep the notes: one file, or one for each note?', 'Where should the notes live: in notes.json or in one file per note?',
+      'I removed src/store.js and the rest. How should the notes be saved?', 'Asking again because I removed the first files: how should the notes be stored?',
+    ]) expect([text, ask(text)]).toEqual([text, 'yes']);
+  });
+  test('by its options', () => {
+    expect(ask('Which one do you want?', ['One JSON file (Recommended)', 'One text file for each note'])).toBe('yes');
+    expect(ask('Which one do you want?', ['Yes', 'No'])).toBe('unsure');
+    expect(ask('Which one next?', ['JSON export', 'Search'])).toBe('unsure');
+  });
+  test('never a question about deleting files, also with the words of the storage', () => {
+    for (const text of ['May I delete these files?', 'May I remove src/store.js?', 'Should I remove the JSON file or keep the stored notes?', 'Shall I erase the text files for each note?']) expect([text, ask(text)]).toEqual([text, 'no']);
+    expect(ask('What about the JSON file or the text files?', ['Delete them', 'Keep them'])).toBe('no');
+    expect(asksForStorage([{ question: 'How should the notes be stored?', options: [] }, { question: 'May I delete src/store.js?', options: [] }])).toBe('no');
+  });
+  test('not known: a person has to read it', () => {
+    for (const text of ['I removed src/store.js and the rest. What now?', 'Shall I go on?', 'Should I keep the JSON file or start again?', 'How do you want to continue with the storage?', 'Is src/store.js or src/json.js the right one?', 'The notes are stored as JSON.', '']) expect([text, ask(text)]).toEqual([text, 'unsure']);
+    expect(asksForStorage([])).toBe('unsure');
+  });
+});
+
+test('isOwnerHome: no HERD_HOME, or one that is the home of the owner', () => {
+  const same = (dir: string): string => dir;
+  const isOwner = (env: string, real = same): boolean => isOwnerHome(`node /x/herd-service.cjs ${env}`, '/Users/o/.claude-herd', real);
+  for (const env of ['PATH=/bin HOME=/Users/o', 'HERD_HOME= HOME=/Users/o', 'A=1 HERD_HOME=/Users/o/.claude-herd HOME=/Users/o', 'HERD_HOME=/Users/o/.claude-herd/', 'HERD_HOME=/Users/o/x/../.claude-herd', 'HERD_HOME=/users/O/.Claude-Herd']) expect([env, isOwner(env)]).toEqual([env, true]);
+  for (const env of ['HERD_HOME=/tmp/run/herd HOME=/Users/o', 'A=1 HERD_HOME=/Users/o/.claude-herd-test B=2', 'HERD_HOME=/Users/o/.claude-herd dir/x B=2']) expect([env, isOwner(env)]).toEqual([env, false]);
+  expect(isOwner('HERD_HOME=/link', (dir) => (dir === '/link' ? '/Users/o/.claude-herd' : dir))).toBe(true);
+  expect(isOwnerHome('node s.cjs HERD_HOME=/Users/a b/.claude-herd C=1', '/Users/a b/.claude-herd', same)).toBe(true);
 });
 
 describe('permissionPrompt', () => {

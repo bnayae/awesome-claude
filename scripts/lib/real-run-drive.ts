@@ -7,7 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { AskAnswer, PageClientMessage } from '../../packages/model/src/index.ts';
 import { isRecord, num, str, type JsonRecord } from '../../packages/model/src/guards.ts';
-import { checkHerdHome, otherServices, pageUrlOf, parseHostLine, parseJson, permissionPrompt, servicesFrom, yesKey, type ToolCall } from './real-run-facts.ts';
+import { checkHerdHome, isOwnerHome, otherServices, pageUrlOf, parseHostLine, parseJson, permissionPrompt, servicesFrom, yesKey, type ToolCall } from './real-run-facts.ts';
 
 const exec = promisify(execFile);
 
@@ -40,6 +40,16 @@ export async function until<T>(read: () => T | undefined | Promise<T | undefined
     const value = await read();
     if (value !== undefined || Date.now() >= end) return value;
     await sleep(everyMs, signal);
+  }
+}
+
+/** One failure can come from a busy computer: `work` gets a second try after `waitMs`. */
+export async function onceMore<T>(work: () => Promise<T>, waitMs: number, signal: AbortSignal): Promise<T> {
+  try {
+    return await work();
+  } catch {
+    await sleep(waitMs, signal);
+    return work();
   }
 }
 
@@ -126,12 +136,20 @@ async function processesOf(pids: readonly number[]): Promise<readonly Proc[]> {
   return (await Promise.all(pids.map(processOf))).flatMap((proc) => proc ?? []);
 }
 
-/** The Herd services of the owner: they run from outside of `ownDir`, and no `HERD_HOME` gives them a home of their own, as tests do. Only looks. */
-export async function ownerServices(ownDir: string): Promise<readonly Proc[]> {
+function realOf(dir: string): string {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return dir;
+  }
+}
+
+/** The Herd services of the owner: they run from outside of `ownDir` with the Herd home of the owner. Tests have another home. Only looks. */
+export async function ownerServices(ownDir: string, ownerHome = path.join(homedir(), '.claude-herd')): Promise<readonly Proc[]> {
   const { stdout } = await exec('ps', ['-axo', 'pid=,command='], { maxBuffer: 16 * 1024 * 1024 });
   const pids = await Promise.all(otherServices(stdout, ownDir).map(async (pid) => {
     const withEnv = await exec('ps', ['eww', '-o', 'command=', '-p', String(pid)]).catch(() => ({ stdout: '' }));
-    return /\sHERD_HOME=\S/.test(withEnv.stdout) ? [] : [pid];
+    return isOwnerHome(withEnv.stdout, ownerHome, realOf) ? [pid] : [];
   }));
   return processesOf(pids.flat());
 }
@@ -247,7 +265,7 @@ async function connect(child: ChildProcess, exit: () => string | undefined, dir:
     process: own,
     port,
     userRules,
-    snapshot: () => request('/snapshot'),
+    snapshot: () => onceMore(() => request('/snapshot'), 1_000, signal),
     exit,
     intruder: () => {
       const now = readServiceFile(herdHome);
