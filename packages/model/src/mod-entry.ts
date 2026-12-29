@@ -18,6 +18,7 @@ export {
   AUTO_WAIT_WORDS,
   autoLineStep,
   isUndoText,
+  levelLine,
   isSensitivity,
   isWaitSeconds,
   ruleSensitivity,

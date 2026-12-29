@@ -170,6 +170,18 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 .x:hover { color: var(--fg); background: var(--bg); }
 .x:focus-visible, .recent-q:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .answer { font-weight: 600; white-space: pre-wrap; }
+/* The reason of a decision is a button: it opens the rule and its level. */
+.why-box { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: .92rem; }
+.recent-item .why-box { gap: 4px; font-size: .85rem; }
+.why-head { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.why-head > span { flex: none; }
+.why-btn { min-width: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+.why-btn:hover { color: var(--fg); text-decoration: underline; }
+.decision { display: grid; gap: 6px; border-left: 2px solid var(--line); padding-left: 12px; min-width: 0; }
+.level { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.level select { font: inherit; max-width: 100%; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+.why-btn:focus-visible, .level select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.level-note:empty { display: none; }
 .answer-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 24px; font-size: .85rem; color: var(--muted); }
 .answer-status { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .undo-form { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
@@ -322,8 +334,10 @@ td.activity .act { margin-left: 0; }
 //     main session's own row. With it and no tasks, an "Agents" section takes the placeholder's place: the main row (state
 //     icon, "main", the state label and `text`, the session chart, the run time), then every agent.
 //   Automation, all optional (only Herd's local page fills it):
-//   auto/continues {cards, recent}, both newest first, of {id?, at, question, answer, reason, state: "given"|"undoing"|"undone", status,
-//     undo?: "send"|"copy", undoText?}: the answers that a rule gave. `cards` stay below the open question until "✕", which calls the
+//   auto/continues {cards, recent}, both newest first, of {id?, at, question, answer, reason, state: "given"|"undoing"|"undone"|"stopped",
+//     status, undo?: "send"|"copy", undoText?, ruleId?, scope?, sensitivity?, levelNote?}: the answers that a rule gave, and with "stopped" the
+//     questions left for the user, which have no answer. With ruleId, scope and sensitivity the reason is a button that opens the rule and a
+//     list of levels, which calls the doc ref's setSensitivity(id, level); levelNote says why a level did not change. `cards` stay below the open question until "✕", which calls the
 //     doc ref's close(id). `recent` is the list at the end. With `undo` an answer has "Undo", which opens a box with undoText. Its button
 //     calls undo(id, text); with "copy" it also copies the text for the chat. A db without undo() and close(): nothing shows.
 //   auto/untrusted {files: [{path, scope, hash, rules: [{id, when, how?, waitSeconds?, sensitivity?}]}]}: each file with a Trust button. The button calls
@@ -880,11 +894,64 @@ function setLive(on, text) {
   const SEND_AGAIN_MS = 5000;
   // What the owner did with each answer, by its id: it stays when a push draws again and when a card moves to the list.
   const undoForms = new Map();
+  // SENSITIVITY_WORDS of the model. A rule with no level is strict.
+  const levelNames = new Map([["strict", "Strict"], ["balanced", "Balanced"], ["relaxed", "Relaxed"]]);
   // The drawn answers, by place and id. An element stays for as long as its answer is in that place.
   let answerBoxes = new Map();
   let answerStates = null;
-  const formOf = id => { if (!undoForms.has(id)) undoForms.set(id, { open: false, text: null, note: "", busy: false }); return undoForms.get(id); };
+  const formOf = id => { if (!undoForms.has(id)) undoForms.set(id, { open: false, text: null, note: "", busy: false, why: false, pick: null, levelNote: "" }); return undoForms.get(id); };
   const button = (cls, text, onClick) => { const b = el("button", cls, text); b.type = "button"; b.addEventListener("click", onClick); return b; };
+
+  // The reason as a button that opens the rule and its level. `item` gives the item as it is now.
+  function decisionBox(id, time, item, form, draw) {
+    const root = el("div", "why-box"), note = el("div", "level-note");
+    note.setAttribute("role", "status");
+    const why = button("why-btn", "", () => { form.why = !form.why; draw(); });
+    const mark = el("span"); mark.setAttribute("aria-hidden", "true");
+    why.dataset.act = "why";
+    why.append(el("span", "", item().reason), " ", mark);
+    const details = el("div", "decision"), line = el("div");
+    const row = el("div", "level"), label = el("label", "", "Sensitivity"), select = el("select");
+    select.id = id; label.htmlFor = id; select.dataset.act = "level";
+    for (const [level, name] of levelNames) { const option = el("option", "", name); option.value = level; select.append(option); }
+    row.append(label, select);
+    details.append(el("div", "", "Your rule: " + item().ruleId), row);
+    if (item().scope === "project") {
+      const file = el("div", "", "This file is shared through git.");
+      file.id = id + "-file"; select.setAttribute("aria-describedby", file.id);
+      details.append(file);
+    }
+    select.addEventListener("change", async () => {
+      const pick = { level: select.value, note: item().levelNote };
+      const end = () => { if (form.pick === pick) { form.pick = null; draw(); } };
+      form.pick = pick; form.levelNote = "";
+      draw();
+      // The same refusal as before makes no push, so a pick also ends by time.
+      try { await continuesRef.setSensitivity(item().id, pick.level); setTimeout(end, SEND_AGAIN_MS); }
+      catch (e) { form.levelNote = "Could not change the level (" + (e && e.code || "error") + ")."; end(); }
+    });
+    root.addEventListener("keydown", e => { if (e.key === "Escape" && form.why) { form.why = false; draw(); why.focus(); } });
+    const head = el("div", "why-head");
+    if (time) head.append(el("span", "", time + " ·"));
+    head.append(why);
+    root.append(head, line, details, note);
+    return {
+      root, why,
+      draw() {
+        const { state, ruleId, sensitivity, levelNote } = item();
+        const pick = form.pick;
+        if (pick && (pick.level === sensitivity || (levelNote && levelNote !== pick.note))) form.pick = null;
+        why.setAttribute("aria-expanded", String(form.why));
+        mark.textContent = form.why ? "▾" : "▸";
+        details.hidden = !form.why;
+        line.hidden = form.why || state !== "stopped";
+        line.textContent = `Your rule: ${ruleId} · Sensitivity: ${levelNames.get(sensitivity) ?? "Strict"}`;
+        const level = form.pick ? form.pick.level : levelNames.has(sensitivity) ? sensitivity : "strict";
+        if (select.value !== level) select.value = level;
+        note.textContent = form.pick ? "" : form.levelNote || levelNote || "";
+      }
+    };
+  }
 
   function answerBox(place, first) {
     const card = place === "card";
@@ -892,7 +959,9 @@ function setLive(on, text) {
     const form = formOf(first.id);
     const root = el("div", card ? "ask soft" : "recent-item");
     root.setAttribute("role", "group");
-    root.setAttribute("aria-label", "Answered for you: " + item.question);
+    const stopped = item.state === "stopped";
+    const name = stopped ? "Left for you" : "Answered for you";
+    root.setAttribute("aria-label", name + ": " + item.question);
     const title = el("span");
     const close = button("x", "✕", async () => {
       if (close.hasAttribute("aria-disabled")) return;
@@ -900,17 +969,25 @@ function setLive(on, text) {
       try { await continuesRef.close(item.id); setTimeout(() => close.removeAttribute("aria-disabled"), SEND_AGAIN_MS); }
       catch (e) { close.removeAttribute("aria-disabled"); form.note = "Could not close (" + (e && e.code || "error") + ")."; draw(); }
     });
-    close.setAttribute("aria-label", "Close"); close.title = "Close. The answer stays.";
-    const question = el("div", card ? "ask-q" : "recent-q", card ? item.question : item.answer ? item.question + " → " + item.answer : item.question);
+    close.setAttribute("aria-label", "Close"); close.title = stopped ? "Close" : "Close. The answer stays.";
+    const question = el("div", card ? "ask-q" : "recent-q", card ? item.question : stopped ? name + ": " + item.question : item.answer ? item.question + " → " + item.answer : item.question);
     question.tabIndex = -1;
+    const at = toDate(item.at), time = at ? clock(at, !isToday(at)) : "";
+    const hasLevel = typeof continuesRef.setSensitivity === "function" && item.ruleId && item.scope && item.sensitivity;
+    const decision = hasLevel ? decisionBox("level-" + place + "-" + item.id, card ? "" : time, () => item, form, () => draw()) : null;
     if (card) {
       const head = el("div", "ask-head");
       head.append(el("span", "pulse"), title, close);
-      root.append(head, question, el("div", "answer", item.answer), el("div", "ask-d", item.reason));
+      root.append(head, question);
+      if (!stopped) root.append(el("div", "answer", item.answer));
+      if (!decision) root.append(el("div", "ask-d", item.reason));
     } else {
-      const at = toDate(item.at);
-      root.append(question, el("div", "ask-status", (at ? clock(at, !isToday(at)) + " · " : "") + item.reason));
+      root.append(question);
+      if (!decision) root.append(el("div", "ask-status", (time ? time + " · " : "") + item.reason));
     }
+    if (decision) root.append(decision.root);
+    // With no level there is nothing to change: a stop by the agent says so.
+    else if (item.levelNote) root.append(el("div", "ask-status", item.levelNote));
 
     const acts = el("div", "answer-acts");
     const status = el("span", "answer-status");
@@ -958,7 +1035,8 @@ function setLive(on, text) {
       const undoing = item.state === "undoing";
       // An undo that did not reach Claude can be sent again: its box is back then, with the text.
       const open = form.open && !!item.undo;
-      title.textContent = undoing ? "Undoing" : "Answered for you";
+      title.textContent = undoing ? "Undoing" : name;
+      if (decision) decision.draw();
       close.hidden = undoing;
       ring.toggleAttribute("hidden", !undoing);
       statusText.textContent = item.status;
@@ -974,7 +1052,7 @@ function setLive(on, text) {
       note.textContent = form.note; note.hidden = !form.note || undoing;
     }
     return {
-      root, question, undo,
+      root, question, undo, why: decision && decision.why,
       update(next) {
         // The part with the keyboard focus can go: the focus then stays in this answer.
         const focused = root.contains(document.activeElement);
@@ -989,6 +1067,7 @@ function setLive(on, text) {
     const canUndo = typeof continuesRef.undo === "function" && typeof continuesRef.close === "function";
     const listOf = v => (canUndo && Array.isArray(v) ? v : []).filter(i => i && typeof i.question === "string");
     const cards = listOf(c.cards), recent = listOf(c.recent);
+    const focusAct = document.activeElement?.dataset?.act;
     const focusId = [...answerBoxes].find(([, b]) => b.root.contains(document.activeElement))?.[1].id;
     const boxes = new Map();
     const fill = (place, root, items) => {
@@ -1011,7 +1090,11 @@ function setLive(on, text) {
     if (focusId !== undefined && ![...boxes.values()].some(b => b.root.contains(document.activeElement))) {
       // The answer with the focus went to the list. The page must not jump there.
       const box = [...boxes.values()].find(b => b.id === focusId);
-      if (box) { const at = box.root.querySelector(".undo-form:not([hidden]) textarea") ?? (box.undo.hidden ? box.question : box.undo); at.focus({ preventScroll: true }); }
+      if (box) {
+        const same = focusAct && box.root.querySelector(`[data-act="${focusAct}"]`);
+        const at = same || (box.root.querySelector(".undo-form:not([hidden]) textarea") ?? (box.undo.hidden ? box.why || box.question : box.undo));
+        at.focus({ preventScroll: true });
+      }
     }
 
     // Read out what is new. What was there when the page opened is not.
@@ -1020,14 +1103,13 @@ function setLive(on, text) {
       for (const i of [...recent, ...cards]) {
         const was = answerStates.get(i.id);
         if (!i.id || was === i.state || (was && i.state === "given")) continue;
-        document.getElementById("answeredSay").textContent = i.state === "given" ? `Answered for you: ${i.question} ${i.answer}` : i.status;
+        document.getElementById("answeredSay").textContent = i.state === "stopped" ? `Left for you: ${i.question} ${i.reason}`
+          : i.state === "given" ? `Answered for you: ${i.question} ${i.answer}` : i.status;
       }
     }
     answerStates = states;
   }, () => {});
 
-  // SENSITIVITY_WORDS of the model. A rule with no level is strict.
-  const levelNames = new Map([[undefined, "Strict"], ["strict", "Strict"], ["balanced", "Balanced"], ["relaxed", "Relaxed"]]);
   const untrustedRef = db.doc("auto/untrusted");
   untrustedRef.onSnapshot(snap => {
     const u = snap.exists ? (snap.data() || {}) : {};
@@ -1046,7 +1128,7 @@ function setLive(on, text) {
         if (r && typeof r.how === "string") item.appendChild(el("div", "trust-how", `How to answer: ${r.how}`));
         // 90: AUTO_WAIT_DEFAULT_S of the model.
         item.appendChild(el("div", "trust-wait", `waits ${r && typeof r.waitSeconds === "number" ? r.waitSeconds : 90} s`));
-        const level = r ? r.sensitivity : undefined;
+        const level = r && r.sensitivity !== undefined ? r.sensitivity : "strict";
         item.appendChild(el("div", "trust-level", `Sensitivity: ${levelNames.get(level) ?? "unknown"}`));
         rules.appendChild(item);
       });

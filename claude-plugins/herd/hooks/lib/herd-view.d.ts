@@ -368,6 +368,7 @@ export declare function drawableText(text: string): string
 // The answers that Herd gave (packages/model/src/auto-card.ts).
 export declare const ANSWER_WORDS: {
   readonly title: 'Answered for you'
+  readonly left: 'Left for you'
   readonly close: 'Close'
   readonly closeHint: 'Close. The answer stays.'
   readonly undo: 'Undo'
@@ -383,6 +384,9 @@ export declare const ANSWER_WORDS: {
   readonly undoing: 'Undoing'
   readonly undone: 'Undone'
   readonly recent: 'Recent answers'
+  readonly rule: 'Your rule'
+  readonly level: 'Sensitivity'
+  readonly shared: 'This file is shared through git.'
 }
 /** One automatic answer as every view shows it. */
 export interface AnswerView {
@@ -421,6 +425,8 @@ export interface AnswerBoard {
   /** The answers of a session that have no card. */
   readonly recentOf: (id: string) => readonly BoardAnswer[]
 }
+/** The rule and its level in one line. Undefined with no level. */
+export declare function levelLine(view: AnswerView): string | undefined
 export declare function answerBoard(sessions: readonly AnswerSession[]): AnswerBoard
 /** The answers of a session in a snapshot, checked. Null when it is no session. */
 export declare function parseAnswerSession(value: unknown): AnswerSession | null

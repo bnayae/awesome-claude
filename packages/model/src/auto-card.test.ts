@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Agent, AutoContinue, AutoStop, OldAutoContinue } from './agent.js';
-import { answerBoard, answeredItems, answerProgress, answerReason, answerViews, isUndoText, parseAnswerSession, undoText, undoWay, UNDO_TEXT_MAX } from './auto-card.js';
+import { answerBoard, answeredItems, answerProgress, answerReason, answerViews, isUndoText, levelLine, parseAnswerSession, undoText, undoWay, UNDO_TEXT_MAX } from './auto-card.js';
 import { PROMPT_MAX } from './prompt-excerpt.js';
 
 const item = (id: string, over: Partial<AutoContinue> = {}): AutoContinue => ({ id, at: 1_000, kind: 'dialog', ruleId: 'take-recommended', scope: 'local', question: 'Which storage?', answer: 'One JSON file', why: 'It is the recommended option.', ...over });
@@ -199,6 +199,13 @@ describe('a question that was left for the owner', () => {
     const parsed = parseAnswerSession({ ...raw, autoContinues: [item('a')] });
     expect(parsed === null ? undefined : answerViews(parsed)).toEqual(answerViews({ autoContinues: [item('a')] }));
   });
+  test('the line of the rule and its level: an answer names the rule in its reason, and with no level there is no line', () => {
+    const { cards } = answerViews({ autoContinues: [item('a', { at: 1, sensitivity: 'relaxed' })], autoStops: [stop('x', { at: 2 })] });
+    expect(cards.map(levelLine)).toEqual(['Your rule: take-recommended · Sensitivity: Balanced', 'Sensitivity: Relaxed']);
+    const old = answerViews({ autoContinues: [item('a')], autoStops: [byAgent('g')] });
+    expect([...old.cards, ...old.recent].map(levelLine)).toEqual([undefined, undefined]);
+  });
+
   test('a bad stop is dropped; an unknown level counts as strict; with no known scope there is no level', () => {
     const parsed = parseAnswerSession({ ...raw, autoStops: [null, 7, { id: 'n' }, { ...stop('n'), id: '' }, { ...stop('n'), stop: { by: 'word' } }, { ...stop('n'), stop: { by: 'x', word: 'w', ruleId: 'r' } }, { ...stop('u'), sensitivity: 'loose', levelRefused: 'x', answer: 'SECRET' }, { ...stop('v'), scope: 'x' }] });
     if (parsed === null) throw new Error('no session');

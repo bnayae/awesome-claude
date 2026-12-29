@@ -1,5 +1,5 @@
 // The `db` the claude.ai task page template reads, fed from Herd's page socket instead of claude.ai.
-import { isUndoText, type PageClientMessage, type PageServerMessage } from '@herd/model';
+import { isUndoText, type AutoSensitivity, type PageClientMessage, type PageServerMessage } from '@herd/model';
 import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, autoWaitDoc, metaDoc, taskDocs, type AgentDoc, type AskDoc, type AutoContinuesDoc, type AutoUntrustedDoc, type AutoWaitDoc, type MetaDoc, type TaskDoc } from './documents.js';
 
 export type DbErrorCode = 'herd-offline' | 'herd-untracked' | 'no-ask' | 'bad-answer';
@@ -49,6 +49,8 @@ export interface ContinuesRef extends DocRef<AutoContinuesDoc> {
   undo(answerId: string, text: string): Promise<void>;
   /** Closes the card in every view. The answer stays. */
   close(answerId: string): Promise<void>;
+  /** Changes the level of the rule behind an answer or a stop. The service finds the rule. */
+  setSensitivity(itemId: string, sensitivity: AutoSensitivity): Promise<void>;
 }
 
 export interface UntrustedRef extends DocRef<AutoUntrustedDoc> {
@@ -191,6 +193,7 @@ export function createDb(transport: Transport): HerdDb {
     onSnapshot: (next, error) => continues.add({ next, error }, undefined),
     undo: (answerId, text) => (isUndoText(text) ? deliver({ type: 'auto-undo', answerId, text }) : Promise.reject(new DbError('bad-answer'))),
     close: (answerId) => deliver({ type: 'auto-close', answerId }),
+    setSensitivity: (itemId, sensitivity) => deliver({ type: 'auto-sensitivity', itemId, sensitivity }),
   };
   const untrustedRef: UntrustedRef = {
     onSnapshot: (next, error) => untrusted.add({ next, error }, undefined),

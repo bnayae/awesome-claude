@@ -21,7 +21,7 @@ export { groupActivity, sessionActivity, sessionMarks, taskActivity, taskEnd, te
 export { estimateCost } from './price.js';
 export { isUpkeep, TOOL_KINDS, toolKind, type ToolKind } from './activity.js';
 export { CHROME_NOT_FOUND, chromeInfo, parseChromeInfo, parseOpenPageResult, type ChromeInfo, type ChromeProfile, type OpenPageResult } from './chrome-profile.js';
-export { answerBoard, answerViews, ANSWER_WORDS, isUndoText, parseAnswerSession, UNDO_TEXT_MAX, undoText, type AnswerBoard, type AnswerSession, type AnswerView, type BoardAnswer } from './auto-card.js';
+export { answerBoard, answerViews, ANSWER_WORDS, isUndoText, levelLine, parseAnswerSession, UNDO_TEXT_MAX, undoText, type AnswerBoard, type AnswerSession, type AnswerView, type BoardAnswer } from './auto-card.js';
 export { AUTO_RING_GLYPHS, AUTO_WAIT_WORDS, autoLineLeft, autoLineStep, cardAutoWait, nextAutoLine, questionAutoWait, waitRingSvg, waitTooltip, type AutoLine } from './auto-line.js';
 export { activityChartSvg, stateIconSvg, type Drawing } from './pane-drawings.js';
 export { agentSpan, cardChips, cardIsEmpty, DASH, doneFoldLine, kpiCells, milestoneCount, moreTasksLine, noTaskLine, OPEN_ROWS, stateBarParts, stateWord, taskListModel, type CardChip, type ChipAgent, type StateBarPart, type TaskListModel, type TaskRowModel } from './card-rules.js';

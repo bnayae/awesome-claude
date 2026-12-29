@@ -1,7 +1,7 @@
 /** The card and the list of the automatic answers of a session, shared by the page, the sidebar and the Herd pane. Pure functions. */
 import type { Agent, AutoContinue, AutoStop, LevelRefusal, OldAutoContinue } from './agent.js';
 import type { AutoStopReason } from './auto-question.js';
-import { AUTO_SCOPES, isSensitivity, type AutoScope, type AutoSensitivity } from './auto-rules.js';
+import { AUTO_SCOPES, isSensitivity, SENSITIVITY_WORDS, type AutoScope, type AutoSensitivity } from './auto-rules.js';
 import { drawableText } from './auto-rules-api.js';
 import { isRecord, num, str, type JsonRecord } from './guards.js';
 import { isTaskNotification } from './hook-event.js';
@@ -16,6 +16,7 @@ const QUOTE_MAX = 1_800;
 
 export const ANSWER_WORDS = {
   title: 'Answered for you',
+  left: 'Left for you',
   close: 'Close',
   closeHint: 'Close. The answer stays.',
   undo: 'Undo',
@@ -31,6 +32,9 @@ export const ANSWER_WORDS = {
   undoing: 'Undoing',
   undone: 'Undone',
   recent: 'Recent answers',
+  rule: 'Your rule',
+  level: 'Sensitivity',
+  shared: 'This file is shared through git.',
 } as const;
 
 /** Shown next to the level: why it did not change. */
@@ -137,6 +141,13 @@ function levelView(ruleId: string, { scope, sensitivity, levelRefused }: Pick<St
     ...(scope === undefined || sensitivity === undefined ? {} : { ruleId, scope, sensitivity }),
     ...(levelRefused === undefined ? {} : { levelNote: REFUSED_NOTES[levelRefused] }),
   };
+}
+
+/** The rule and its level in one line. The reason of an answer already names the rule. Undefined with no level. */
+export function levelLine({ state, ruleId, sensitivity }: AnswerView): string | undefined {
+  if (ruleId === undefined || sensitivity === undefined) return undefined;
+  const level = `${ANSWER_WORDS.level}: ${SENSITIVITY_WORDS[sensitivity].name}`;
+  return state === 'stopped' ? `${ANSWER_WORDS.rule}: ${ruleId} · ${level}` : level;
 }
 
 function stopView(item: Stopped): AnswerView {

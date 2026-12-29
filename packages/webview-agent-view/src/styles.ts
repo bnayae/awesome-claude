@@ -67,14 +67,23 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .answer-q { color:var(--hi); }
 .answer > .answer-q { font-weight:600; }
 .answer-a { color:var(--txt); font-weight:600; white-space:pre-wrap; }
-.answer-why, .answer-status, .undo-form label, .undo-note { color:var(--dim); font-size:.92em; }
+.answer-why, .answer-status, .undo-form label, .undo-note, .answer-level, .decision, .level-note { color:var(--dim); font-size:.92em; }
 .answer-acts { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; min-height:22px; }
 .answer-status { flex:1; min-width:0; display:flex; align-items:center; gap:8px; }
 .undo-form { display:grid; gap:6px; border-top:1px solid var(--line); padding-top:6px; }
 .undo-form textarea { font:inherit; width:100%; resize:vertical; padding:4px 6px; border-radius:4px; border:1px solid var(--vscode-input-border, var(--line)); background:var(--vscode-input-background, #2a2a2a); color:var(--vscode-input-foreground, #eee); }
 .undo-form textarea:focus-visible, .answer-q:focus-visible, .answer .ib:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
 .undo-form .btn[aria-disabled="true"] { opacity:.5; cursor:default; }
-.undo-note:empty { display:none; }
+.undo-note:empty, .level-note:empty { display:none; }
+/* The reason of a decision is a button: it opens the rule and its level. */
+.why-box { display:grid; gap:4px; min-width:0; }
+.why-btn { justify-self:start; max-width:100%; background:none; border:none; border-radius:4px; padding:0; font-family:inherit; line-height:inherit; text-align:left; overflow-wrap:anywhere; cursor:pointer; }
+.why-btn:hover { color:var(--hi); text-decoration:underline; }
+.decision { display:grid; gap:4px; border-left:2px solid var(--line); padding-left:8px; min-width:0; }
+.level { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }
+.level select { background: var(--vscode-dropdown-background, #2a2a2a); color: var(--vscode-dropdown-foreground, #ddd); border:1px solid var(--vscode-dropdown-border, var(--line)); border-radius:4px; font:inherit; padding:2px 4px; max-width:100%; }
+.level select[aria-disabled="true"] { opacity:.5; }
+.why-btn:focus-visible, .level select:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
 .undo-spin { width:14px; height:14px; flex:none; animation:undo-spin 2.4s linear infinite; }
 .undo-spin circle { fill:none; stroke:var(--line); stroke-width:2; }
 .undo-spin .arc { stroke:var(--dim); stroke-dasharray:30 70; }

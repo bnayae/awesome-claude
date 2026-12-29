@@ -991,6 +991,7 @@ var ANSWER_CARDS_MAX = 3;
 var QUOTE_MAX = 1800;
 var ANSWER_WORDS = {
   title: "Answered for you",
+  left: "Left for you",
   close: "Close",
   closeHint: "Close. The answer stays.",
   undo: "Undo",
@@ -1005,7 +1006,10 @@ var ANSWER_WORDS = {
   notCopied: "Could not copy it.",
   undoing: "Undoing",
   undone: "Undone",
-  recent: "Recent answers"
+  recent: "Recent answers",
+  rule: "Your rule",
+  level: "Sensitivity",
+  shared: "This file is shared through git."
 };
 var REFUSED_NOTES = {
   untrusted: "The level did not change: the rule file is not trusted.",
@@ -1055,6 +1059,11 @@ function levelView(ruleId, { scope, sensitivity, levelRefused }) {
     ...scope === void 0 || sensitivity === void 0 ? {} : { ruleId, scope, sensitivity },
     ...levelRefused === void 0 ? {} : { levelNote: REFUSED_NOTES[levelRefused] }
   };
+}
+function levelLine({ state, ruleId, sensitivity }) {
+  if (ruleId === void 0 || sensitivity === void 0) return void 0;
+  const level = `${ANSWER_WORDS.level}: ${SENSITIVITY_WORDS[sensitivity].name}`;
+  return state === "stopped" ? `${ANSWER_WORDS.rule}: ${ruleId} \xB7 ${level}` : level;
 }
 function stopView(item) {
   const { id, at: at2, question, stop } = item;
@@ -1671,6 +1680,7 @@ export {
   isWaitSeconds,
   kpiCells,
   kpiLine,
+  levelLine,
   milestoneCount,
   modView,
   moreTasksLine,

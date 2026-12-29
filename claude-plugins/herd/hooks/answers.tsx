@@ -1,9 +1,10 @@
-// The answers that Herd gave, in the Herd pane: gray cards below the needs-you strip, and the recent list of an open row.
+// The answers that Herd gave and the questions it left for the owner, in the Herd pane: gray cards below the needs-you strip,
+// and the recent list of an open row.
 // The same on every surface. Only the pane's own session has `Undo` and the close button.
 import type { ElementTable, RenderElement, UiPressArgument } from 'claude-code'
 
 import type { HerdAnswerForm } from '../types'
-import { ANSWER_WORDS, drawableText, INK, isUndoText, type AnswerBoard, type AnswerView, type BoardAnswer } from './lib/herd-view.js'
+import { ANSWER_WORDS, drawableText, INK, isUndoText, levelLine, type AnswerBoard, type AnswerView, type BoardAnswer } from './lib/herd-view.js'
 
 type Surface = UiPressArgument['surface']
 
@@ -83,6 +84,20 @@ function undoPart(p: AnswersPane, answer: BoardAnswer): RenderElement | null {
   )
 }
 
+const titleOf = ({ state }: AnswerView): string => {
+  if (state === 'stopped') return ANSWER_WORDS.left
+  return state === 'undoing' ? ANSWER_WORDS.undoing : ANSWER_WORDS.title
+}
+const rowText = ({ state, question, answer }: AnswerView): string => {
+  if (state === 'stopped') return `${ANSWER_WORDS.left}: ${question}`
+  return answer === '' ? question : `${question} → ${answer}`
+}
+
+/** Why Herd decided so, and the level of the rule. The level is changed in the rules pane. */
+function reasonLines({ Text }: AnswersPane['table'], view: AnswerView): readonly RenderElement[] {
+  return [view.reason, levelLine(view), view.levelNote].flatMap((line, i) => (line === undefined ? [] : [<Text key={`reason:${String(i)}`} dimColor>{drawn(line)}</Text>]))
+}
+
 export function answerCards(p: AnswersPane): readonly RenderElement[] {
   const { Box, Text, Button } = p.table
   return p.board.cards.map((answer) => {
@@ -93,7 +108,7 @@ export function answerCards(p: AnswersPane): readonly RenderElement[] {
         <Box flexDirection="row" gap={1}>
           <Text dimColor>●</Text>
           <Box flexGrow={1} flexShrink={1} minWidth={0}>
-            <Text dimColor bold wrap="truncate-end">{`${isUndoing ? ANSWER_WORDS.undoing : ANSWER_WORDS.title} · ${drawn(name)}`}</Text>
+            <Text dimColor bold wrap="truncate-end">{`${titleOf(view)} · ${drawn(name)}`}</Text>
           </Box>
           {!isUndoing && sessionId === p.ownSession && (
             <Button key={`answer-close:${key}`} plain dimColor onPress={() => p.close(answer)}>
@@ -102,8 +117,8 @@ export function answerCards(p: AnswersPane): readonly RenderElement[] {
           )}
         </Box>
         <Text bold>{drawn(view.question)}</Text>
-        <Text>{drawn(view.answer)}</Text>
-        <Text dimColor>{drawn(view.reason)}</Text>
+        {view.state === 'stopped' ? null : <Text>{drawn(view.answer)}</Text>}
+        {reasonLines(p.table, view)}
         {undoPart(p, answer)}
       </Box>
     )
@@ -120,7 +135,8 @@ export function recentAnswers(p: AnswersPane, id: string): RenderElement | null 
       <Text dimColor bold>{ANSWER_WORDS.recent}</Text>
       {items.map((answer) => (
         <Box key={`recent:${answer.key}`} flexDirection="column">
-          <Text>{drawn(answer.view.answer === '' ? answer.view.question : `${answer.view.question} → ${answer.view.answer}`)}</Text>
+          <Text>{drawn(rowText(answer.view))}</Text>
+          {answer.view.state === 'stopped' ? reasonLines(p.table, answer.view) : null}
           {undoPart(p, answer)}
         </Box>
       ))}

@@ -1,5 +1,5 @@
-/** The answers that Herd gave: gray cards below the open questions, and the recent list of each session, both with `Undo`. */
-import { answerBoard, ANSWER_WORDS, isUndoText, UNDO_TEXT_MAX, type Agent, type AnswerBoard, type AnswerView, type BoardAnswer } from '@herd/model';
+/** The answers that Herd gave and the questions it left for the owner: gray cards below the open questions, and the recent list of each session. */
+import { answerBoard, ANSWER_WORDS, AUTO_SENSITIVITIES, isSensitivity, isUndoText, levelLine, SENSITIVITY_WORDS, UNDO_TEXT_MAX, type Agent, type AnswerBoard, type AnswerView, type AutoSensitivity, type BoardAnswer } from '@herd/model';
 import { html, nothing, svg, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { repeat } from 'lit/directives/repeat.js';
@@ -21,7 +21,28 @@ interface Form {
   readonly copied?: boolean;
   readonly sentAt?: number;
   readonly closedAt?: number;
+  /** The reason is open: the rule and its level. */
+  readonly why?: boolean;
+  readonly pick?: LevelPick | undefined;
 }
+
+/** A level that was sent. The list shows it until the service answers. */
+interface LevelPick {
+  readonly level: AutoSensitivity;
+  readonly at: number;
+  /** The note at the pick: another one is the refusal. */
+  readonly note: string | undefined;
+}
+
+const titleOf = ({ state }: AnswerView): string => (state === 'stopped' ? ANSWER_WORDS.left : ANSWER_WORDS.title);
+const newsOf = (view: AnswerView): string => {
+  if (view.state === 'stopped') return `${ANSWER_WORDS.left}: ${view.question} ${view.reason}`;
+  return view.state === 'given' ? `${ANSWER_WORDS.title}: ${view.question} ${view.answer}` : view.status;
+};
+const rowText = ({ state, question, answer }: AnswerView): string => {
+  if (state === 'stopped') return `${ANSWER_WORDS.left}: ${question}`;
+  return answer === '' ? question : `${question} → ${answer}`;
+};
 
 const spinner = svg`<svg class="undo-spin" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6"/><circle class="arc" cx="7" cy="7" r="6" pathLength="100"/></svg>`;
 
@@ -32,8 +53,8 @@ export class Answers {
   private board: AnswerBoard = answerBoard([]);
   private states: ReadonlyMap<string, AnswerView['state']> | undefined;
   private news: { readonly key: string; readonly text: string } | undefined;
-  /** The answer with the keyboard focus while a redraw runs. */
-  private focused: string | undefined;
+  /** The answer with the keyboard focus while a redraw runs, and the control in it. */
+  private focused: { readonly key: string; readonly act: string | undefined } | undefined;
 
   constructor(private readonly host: AnswersHost) {}
 
@@ -43,13 +64,18 @@ export class Answers {
     this.connected = connected;
     const { cards, recentOf } = answerBoard(agents);
     const items = [...agents.flatMap(({ id }) => recentOf(id)), ...cards.toReversed()].filter(({ view }) => view.id !== undefined);
+    for (const item of items) {
+      const form = this.forms.get(item.key);
+      // Once over, a pick must not come back when the level changes again.
+      if (form?.pick !== undefined && this.pickOf(item) === undefined) this.forms.set(item.key, { ...form, pick: undefined });
+    }
     const before = this.states;
     if (before !== undefined) {
       for (const { key, view } of items) {
         const was = before.get(key);
         // One that is `given` again did not reach Claude: its box is back.
         if (was === view.state || (was !== undefined && view.state === 'given')) continue;
-        this.news = { key: `${key} ${view.state}`, text: view.state === 'given' ? `${ANSWER_WORDS.title}: ${view.question} ${view.answer}` : view.status };
+        this.news = { key: `${key} ${view.state}`, text: newsOf(view) };
       }
     }
     this.states = new Map(items.map(({ key, view }) => [key, view.state]));
@@ -76,37 +102,76 @@ export class Answers {
 
   beforeDraw(): void {
     const box = document.activeElement?.closest('[data-answer]');
-    this.focused = box instanceof HTMLElement ? box.dataset['answer'] : undefined;
+    const key = box instanceof HTMLElement ? box.dataset['answer'] : undefined;
+    this.focused = key === undefined ? undefined : { key, act: document.activeElement instanceof HTMLElement ? document.activeElement.dataset['act'] : undefined };
   }
 
   /** The part with the keyboard focus can go in a redraw: the focus then stays with its answer. */
   afterDraw(root: HTMLElement): void {
     if (this.focused === undefined || document.activeElement?.closest('[data-answer]') != null) return;
-    const box = root.querySelector(`[data-answer="${CSS.escape(this.focused)}"]`);
-    const next = box?.querySelector('textarea') ?? box?.querySelector('[data-act=undo-open]') ?? box?.querySelector('.answer-q') ?? root.querySelector('.view');
+    const { key, act } = this.focused;
+    const box = root.querySelector(`[data-answer="${CSS.escape(key)}"]`);
+    const same = act === undefined ? null : box?.querySelector(`[data-act="${CSS.escape(act)}"]`);
+    const next = same ?? box?.querySelector('textarea') ?? box?.querySelector('[data-act=undo-open]') ?? box?.querySelector('[data-act=why]') ?? box?.querySelector('.answer-q') ?? root.querySelector('.view');
     if (next instanceof HTMLElement) next.focus({ preventScroll: true });
   }
 
   private card(item: BoardAnswer): TemplateResult {
     const { key, name, view } = item;
     const undoing = view.state === 'undoing';
-    return html`<div class="answer" role="group" aria-label="${ANSWER_WORDS.title}: ${view.question}" data-answer=${key}>
+    const stopped = view.state === 'stopped';
+    return html`<div class="answer" role="group" aria-label="${titleOf(view)}: ${view.question}" data-answer=${key}>
       <div class="answer-h">
-        <i class="answer-dot"></i><span class="answer-title">${undoing ? ANSWER_WORDS.undoing : ANSWER_WORDS.title}</span><span class="answer-name" title=${name}>${name}</span>
-        ${undoing ? nothing : html`<button class="ib" type="button" data-act="auto-close" aria-label=${ANSWER_WORDS.close} title=${ANSWER_WORDS.closeHint} aria-disabled=${this.isBusy(this.formOf(key).closedAt) ? 'true' : nothing} @click=${() => { this.close(item); }}>✕</button>`}
+        <i class="answer-dot"></i><span class="answer-title">${undoing ? ANSWER_WORDS.undoing : titleOf(view)}</span><span class="answer-name" title=${name}>${name}</span>
+        ${undoing ? nothing : html`<button class="ib" type="button" data-act="auto-close" aria-label=${ANSWER_WORDS.close} title=${stopped ? ANSWER_WORDS.close : ANSWER_WORDS.closeHint} aria-disabled=${this.isBusy(this.formOf(key).closedAt) ? 'true' : nothing} @click=${() => { this.close(item); }}>✕</button>`}
       </div>
       <div class="answer-q" tabindex="-1">${view.question}</div>
-      <div class="answer-a">${view.answer}</div>
-      <div class="answer-why">${view.reason}</div>
+      ${stopped ? nothing : html`<div class="answer-a">${view.answer}</div>`}
+      ${this.decision(item) ?? this.reason(view)}
       ${this.undo(item)}
     </div>`;
   }
 
   private row(item: BoardAnswer): TemplateResult {
     const { key, view } = item;
-    return html`<div class="recent-i" role="group" aria-label="${ANSWER_WORDS.title}: ${view.question}" data-answer=${key}>
-      <div class="answer-q" tabindex="-1" title=${view.reason}>${view.answer === '' ? view.question : `${view.question} → ${view.answer}`}</div>
+    return html`<div class="recent-i" role="group" aria-label="${titleOf(view)}: ${view.question}" data-answer=${key}>
+      <div class="answer-q" tabindex="-1" title=${view.reason}>${rowText(view)}</div>
+      ${this.decision(item) ?? (view.state === 'stopped' ? this.reason(view) : nothing)}
       ${this.undo(item)}
+    </div>`;
+  }
+
+  private reason({ reason, levelNote }: AnswerView): TemplateResult {
+    return html`<div class="answer-why">${reason}</div>${levelNote === undefined ? nothing : html`<div class="level-note">${levelNote}</div>`}`;
+  }
+
+  /** The reason as a button that opens the rule and its level. Undefined when no level can be changed here. */
+  private decision(item: BoardAnswer): TemplateResult | undefined {
+    const { key, view } = item;
+    const { ruleId, scope, sensitivity } = view;
+    if (ruleId === undefined || scope === undefined || sensitivity === undefined) return undefined;
+    const open = this.formOf(key).why === true;
+    const pick = this.pickOf(item);
+    const id = `level-${key.replaceAll(' ', '-')}`;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || !open) return;
+      // Else it is also a key of the view, which clears the filter.
+      e.stopPropagation();
+      if (e.currentTarget instanceof HTMLElement) e.currentTarget.querySelector<HTMLElement>('[data-act=why]')?.focus();
+      this.change(key, { why: false });
+    };
+    return html`<div class="why-box" @keydown=${onKey}>
+      <button class="answer-why why-btn" type="button" data-act="why" aria-expanded=${open ? 'true' : 'false'} @click=${() => { this.change(key, { why: !open }); }}>${view.reason} <span aria-hidden="true">${open ? '▾' : '▸'}</span></button>
+      ${open
+        ? html`<div class="decision">
+          <div>${ANSWER_WORDS.rule}: ${ruleId}</div>
+          <div class="level"><label for=${id}>${ANSWER_WORDS.level}</label><select id=${id} data-act="level" aria-disabled=${this.connected ? nothing : 'true'} aria-describedby=${scope === 'project' ? `${id}-file` : nothing} @change=${(e: Event) => { if (e.target instanceof HTMLSelectElement) this.sendLevel(item, e.target.value); }}>
+            ${AUTO_SENSITIVITIES.map((level) => html`<option value=${level} .selected=${live(level === (pick?.level ?? sensitivity))}>${SENSITIVITY_WORDS[level].name}</option>`)}
+          </select></div>
+          ${scope === 'project' ? html`<div id="${id}-file">${ANSWER_WORDS.shared}</div>` : nothing}
+        </div>`
+        : view.state === 'stopped' ? html`<div class="answer-level">${levelLine(view)}</div>` : nothing}
+      <div class="level-note" role="status">${pick === undefined ? (view.levelNote ?? nothing) : nothing}</div>
     </div>`;
   }
 
@@ -162,6 +227,22 @@ export class Answers {
     // With a copy the service then knows the message when it arrives.
     this.host.post({ type: 'auto-undo', sessionId, answerId: view.id, text });
     this.change(key, copy ? { copied: true } : { sentAt: this.nowMs });
+  }
+
+  /** The picked level while the service works on it. A refusal that is the same as before comes with no news, so a pick also ends by time. */
+  private pickOf({ key, view }: BoardAnswer): LevelPick | undefined {
+    const { pick } = this.formOf(key);
+    if (pick === undefined || !this.isBusy(pick.at) || pick.level === view.sensitivity) return undefined;
+    return view.levelNote !== undefined && view.levelNote !== pick.note ? undefined : pick;
+  }
+
+  private sendLevel({ key, sessionId, view }: BoardAnswer, level: string): void {
+    if (view.id === undefined || !this.connected || !isSensitivity(level)) {
+      this.host.redraw();
+      return;
+    }
+    this.host.post({ type: 'auto-sensitivity', sessionId, itemId: view.id, sensitivity: level });
+    this.change(key, { pick: { level, at: this.nowMs, note: view.levelNote } });
   }
 
   private close({ key, sessionId, view }: BoardAnswer): void {
