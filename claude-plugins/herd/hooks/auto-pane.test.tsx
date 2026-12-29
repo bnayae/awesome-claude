@@ -2206,3 +2206,48 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 }
+
+// An off entry with no text can still be read, and then its level is known.
+
+for (const surface of SURFACES) {
+  test(`auto ${surface}: an off entry with no text shows the level that Herd can read, and what Relaxed means before the trust`, async ($, on) => {
+    fake(on, () => ok(view({
+      user: { rules: [rule('mine', { ...halfRead, sensitivity: 'relaxed' })] },
+      project: { trusted: false, rules: [rule('theirs', { ...halfRead, sensitivity: 'relaxed' }), rule('calm', { ...halfRead, sensitivity: 'balanced' })] },
+    })))
+    const ui = await openPane($, surface)
+    expect(ownTexts(await ui.find({ key: 'rule:user:mine' }))).toContain('Sensitivity: Relaxed')
+    const theirs = ownTexts(await ui.find({ key: 'rule:project:theirs' }))
+    expect(theirs).toContain('Sensitivity: Relaxed')
+    expect(theirs).toContain(SENSITIVITY_WORDS.relaxed.hint)
+    expect(ownTexts(await ui.find({ key: 'rule:project:calm' }))).toContain('Sensitivity: Balanced')
+    await ui.unmount()
+  })
+}
+
+for (const [level, name] of [['relaxed', 'Relaxed'], ['balanced', 'Balanced']] as const) {
+  test(`auto: Turn on for an off entry with no text shows its level ${name} in the form and in the question`, async ($, on) => {
+    const list = planView({ ...halfRead, sensitivity: level })
+    const world = fake(on, routes(list, activates([USER_REF], list)))
+    const ui = await openPane($, 'terminal')
+    await ui.press({ key: 'toggle:user:plan-gate' })
+    expect([await levelValue(ui), await levelHint(ui)]).toEqual([level, [SENSITIVITY_WORDS[level].hint]])
+    // The level is shown, so the line about what Herd cannot read does not name it.
+    expect(await formText(ui)).toContain('If the file holds a text or a note that Herd cannot read, it is not shown here.')
+    await type(ui, 'when', 'Any question')
+    await ui.press({ key: 'form:save' })
+    expect(changesOf(world)).toMatchObject([{ changes: [{ set: { when: 'Any question', enabled: true } }] }])
+    expect(ownTexts(await ui.find({ key: 'confirm:user:plan-gate' }))).toContain(`Sensitivity: ${name}`)
+    await ui.unmount()
+  })
+}
+
+test('auto: the changed lines show the level of an entry with no text when Herd can read it', async ($, on) => {
+  const world = fake(on, () => ok(planView()))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  world.answer = () => ok(planView({ ...halfRead, sensitivity: 'relaxed' }, NEW_HASH))
+  await ui.press({ key: 'refresh' })
+  expect(ownTexts(await ui.find({ key: 'form' }))).toContain('Sensitivity: Relaxed')
+  await ui.unmount()
+})

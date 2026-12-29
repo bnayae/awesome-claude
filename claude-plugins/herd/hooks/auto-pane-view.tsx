@@ -53,6 +53,8 @@ const ACTIONS: readonly AutoAction[] = ['approve', 'decide']
 const howText = (how: string): string => `How to answer: ${drawableText(how)}`
 const waitText = (rule: { readonly waitSeconds?: number }): string => `waits ${String(ruleWaitSeconds(rule))} s`
 const levelText = (rule: { readonly sensitivity?: AutoSensitivity }): string => `Sensitivity: ${SENSITIVITY_WORDS[ruleSensitivity(rule)].name}`
+/** Undefined when Herd cannot tell: an entry it cannot read whole, with no level in the list. An off entry with no text can have one. */
+const knownLevel = ({ sensitivity, complete }: AutoRuleView): AutoSensitivity | undefined => sensitivity ?? (complete ? 'strict' : undefined)
 /** With its own name, so a note cannot pass for another part of the rule. */
 const noteText = (note: string): string => `Note: ${drawableText(note)}`
 
@@ -168,6 +170,7 @@ function ruleRow(el: AutoPaneElements, view: AutoRulesView, file: AutoFileView, 
   const { Box, Text, Button } = el
   const { scope } = file
   const on = rule.status === 'on'
+  const level = knownLevel(rule)
   const isAsked = deleting?.scope === scope && deleting.id === rule.id
   return (
     <Box key={`rule:${scope}:${rule.id}`} flexDirection="column" marginLeft={INDENT}>
@@ -181,10 +184,9 @@ function ruleRow(el: AutoPaneElements, view: AutoRulesView, file: AutoFileView, 
         {rule.how === undefined ? null : <Text>{howText(rule.how)}</Text>}
         {/* An untrusted file is read before it is trusted, so there the default wait shows too. */}
         {rule.waitSeconds !== undefined || !file.trusted ? <Text dimColor>{waitText(rule)}</Text> : null}
-        {/* The file can hold a level that Herd could not read for this entry. */}
-        {rule.complete ? <Text dimColor>{levelText(rule)}</Text> : null}
+        {level === undefined ? null : <Text dimColor>{levelText({ sensitivity: level })}</Text>}
         {/* The one level with no second check: the owner reads what it means before they trust the file. */}
-        {!file.trusted && rule.complete && rule.sensitivity === 'relaxed' ? <Text>{SENSITIVITY_WORDS.relaxed.hint}</Text> : null}
+        {!file.trusted && level === 'relaxed' ? <Text>{SENSITIVITY_WORDS.relaxed.hint}</Text> : null}
         {rule.note !== undefined && rule.note !== '' ? <Text dimColor>{noteText(rule.note)}</Text> : null}
         {takesChanges(file) && isAsked ? deleteQuestion(el, view, { scope, id: rule.id }, act) : null}
         {takesChanges(file) && deleting === undefined ? (
@@ -289,7 +291,7 @@ export function editedRule(view: AutoRulesView, from: NonNullable<HerdAutoDraft[
 function shownLevel(view: AutoRulesView, { from, sensitivity }: HerdAutoDraft): AutoSensitivity | undefined {
   if (sensitivity !== '') return sensitivity
   const now = from === undefined ? undefined : editedRule(view, from)
-  return now?.complete === true ? ruleSensitivity(now) : undefined
+  return now === undefined ? undefined : knownLevel(now)
 }
 
 /** What the file has now, when it is not what the form opened with, and whether Herd can read all of it. The form keeps the owner's text, so without this they would save over a text they never saw. */
@@ -297,6 +299,7 @@ function changedLines({ Box, Text }: AutoPaneElements, view: AutoRulesView, from
   const now = editedRule(view, from)
   if (now === undefined) return <Text color={WARN}>⚠ This rule is no longer in the file.</Text>
   const note = now.note ?? ''
+  const level = knownLevel(now)
   const wait = now.waitSeconds === undefined ? '' : String(now.waitSeconds)
   const isChanged = now.when !== from.when || now.action !== from.action || (now.how ?? '') !== (from.action === 'decide' ? from.how : '') || wait !== from.wait || ruleSensitivity(now) !== (from.sensitivity || 'strict') || note !== from.note || now.enabled !== from.enabled
   return (
@@ -310,13 +313,13 @@ function changedLines({ Box, Text }: AutoPaneElements, view: AutoRulesView, from
             <Text>{ACTION_NAME[now.action]}</Text>
             {now.how === undefined ? null : <Text>{howText(now.how)}</Text>}
             <Text>{waitText(now)}</Text>
-            {now.complete ? <Text>{levelText(now)}</Text> : null}
+            {level === undefined ? null : <Text>{levelText({ sensitivity: level })}</Text>}
             {note === '' ? null : <Text dimColor>{noteText(note)}</Text>}
           </Box>
         </Box>
       ) : null}
       {/* The list cannot tell an entry with no text from one whose text Herd does not show. */}
-      {now.complete ? null : <Text dimColor>Herd shows no text for this entry. If the file holds a text, a sensitivity or a note that Herd cannot read, it is not shown here. A field that you do not change stays as it is in the file.</Text>}
+      {now.complete ? null : <Text dimColor>{`Herd shows no text for this entry. If the file holds ${level === undefined ? 'a text, a sensitivity or a note' : 'a text or a note'} that Herd cannot read, it is not shown here. A field that you do not change stays as it is in the file.`}</Text>}
     </Box>
   )
 }
