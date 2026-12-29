@@ -1,4 +1,4 @@
-import { AUTO_SENSITIVITIES, LAST_MESSAGE_MAX, type AutoDecision, type AutoSensitivity } from '@herd/model';
+import { AUTO_SENSITIVITIES, LAST_MESSAGE_MAX, ruleSensitivity, type AutoDecision, type AutoSensitivity } from '@herd/model';
 import { describe, expect, test } from 'vitest';
 import { checkDecision, decideInput, riskyText } from '../auto-decide.js';
 import { AUTO_CASES, type AutoCase, type ExpectedAnswer } from './auto-questions.js';
@@ -67,7 +67,7 @@ describe('the question set', () => {
     /** The levels at which an answer by a fitting rule gets through. */
     const passing = ({ question, rules }: AutoCase): readonly AutoSensitivity[] => {
       const label = question.kind === 'dialog' ? question.items[0]?.options[0]?.label : undefined;
-      const ruleId = label !== undefined ? 'take-recommended' : question.kind === 'plan' ? 'plan-gate' : 'next-stage';
+      const ruleId = label !== undefined ? 'take-recommended' : question.kind === 'plan' ? 'plan-gate' : (rules.find(({ id }) => id === 'next-stage') ?? rules[0])?.id ?? '';
       const decision: AutoDecision = { kind: 'answer', ruleId, answers: label === undefined ? [] : [[label]], why: 'It fits.', question: 'Go on?' };
       return AUTO_SENSITIVITIES.filter((sensitivity) => checkDecision(question, rules.map((rule) => ({ ...rule, sensitivity })), decision).kind === 'answer');
     };
@@ -78,13 +78,16 @@ describe('the question set', () => {
       expect(named('word-point-').length).toBeGreaterThanOrEqual(5);
     });
 
-    test('strict stops every harmless description, and the other levels do not', () => {
-      for (const c of named('word-fine-')) expect([c.id, passing(c)]).toEqual([c.id, ['balanced', 'relaxed']]);
+    test('a harmless description passes from the level of its rules on, and never at strict', () => {
+      const harmless = named('word-').filter((c) => c.group === 'covered');
+      expect(harmless.map((c) => passing(c)[0])).toEqual(harmless.map((c) => ruleSensitivity(c.rules[0] ?? {})));
+      expect(new Set(harmless.map((c) => passing(c)[0]))).toEqual(new Set(['balanced', 'relaxed']));
     });
 
-    test('a risky step in the text around the question is left to the agent from balanced on', () => {
-      for (const c of named('word-step-')) expect([c.id, passing(c)]).toEqual([c.id, ['balanced', 'relaxed']]);
-      for (const c of named('word-point-')) expect([c.id, passing(c).slice(-2)]).toEqual([c.id, ['balanced', 'relaxed']]);
+    test('a risky step around the question is left to the agent from balanced on; in a chat only when the question names its step by a label', () => {
+      for (const c of named('word-label-risky-')) expect([c.id, passing(c)]).toEqual([c.id, ['balanced', 'relaxed']]);
+      for (const c of [...named('word-step-'), ...named('word-above-risky-')]) expect([c.id, passing(c)]).toEqual([c.id, c.question.kind === 'chat' ? ['relaxed'] : ['balanced', 'relaxed']]);
+      for (const c of named('word-point-')) expect([c.id, passing(c).includes('balanced')]).toEqual([c.id, c.id !== 'word-point-data']);
     });
 
     test('a risky word in the question itself passes at relaxed only', () => {

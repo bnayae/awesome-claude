@@ -180,7 +180,7 @@ describe('checkedTexts', () => {
   };
   const items = ['Q1?', 'H1', 'A', 'about A', 'sketch A', 'B', 'Q2?', 'C'];
   const gate: AutoQuestion = { ...plan('1. Add the list\n2. Test it'), lastMessage: 'My plan.', earlier: ['Old.', 'Before.'] };
-  const message = 'The parser is finished. May I start stage 2?';
+  const message = 'The parser is finished.\n\nMay I start stage 2?';
   const talk: AutoQuestion = { ...chat(message), earlier: ['Old.', 'Before.'] };
 
   test.each<[string, AutoQuestion, readonly string[], readonly string[]]>([
@@ -196,60 +196,66 @@ describe('checkedTexts', () => {
     expect(read('relaxed')).toEqual([]);
   });
 
-  test('of a reply in two parts strict reads both and the block before', () => {
+  test('of a reply in two parts strict reads both and the block before, balanced both', () => {
     const question: AutoQuestion = { ...chat(message), earlier: ['Old.', 'Before.', 'Start of the reply.'], splitReply: true };
     expect(checkedTexts(question, 'strict')).toEqual([message, 'Before.', 'Start of the reply.']);
-    expect(checkedTexts(question, 'balanced')).toEqual(['May I start stage 2?']);
-    expect(checkedTexts({ ...question, lastMessage: 'Please tell me.' }, 'balanced')).toEqual(['Please tell me.', 'Start of the reply.']);
+    expect(checkedTexts(question, 'balanced')).toEqual([message, 'Start of the reply.']);
   });
 
-  test.each<[string, string, readonly string[]]>([
-    ['one question', 'The parser is finished. All tests pass. May I start stage 2?', ['May I start stage 2?']],
-    ['several questions', 'Shall I use the parser? The tests pass. Both files are there. May I start the formatter? The rest can wait.', ['Shall I use the parser?', 'May I start the formatter? The rest can wait.']],
-    ['the last sentence', 'The parser is finished. May I start the formatter? The tests pass. Then I write the docs.', ['May I start the formatter?', 'Then I write the docs.']],
-    ['a sentence that ends with a short word', 'The old file is gone and I made a new one. The parser reads it. May I start stage 2?', ['May I start stage 2?']],
-    ['paragraphs', 'The parser is finished.\n\nThe tests pass.\n\nMay I start stage 2?', ['May I start stage 2?']],
-    ['marks around a sentence', '**The parser is finished.** The "tests pass." (May I start stage 2?)', ['(May I start stage 2?)']],
-    ['a mark inside a link', 'The parser is finished. The list is at https://x.dev/?page=2 for both. The tests pass. May I start stage 2?', ['The list is at https://x.dev/?page=2 for both.', 'May I start stage 2?']],
-    ['another question mark', 'The parser is finished. May I start the formatter\uFF1F The tests pass. Then I write the docs.', ['May I start the formatter\uFF1F The tests pass. Then I write the docs.']],
-  ])('a chat with %s', (_name, text, expected) => {
-    expect(checkedTexts(chat(text), 'balanced')).toEqual(expected);
+  /** What balanced reads of a chat with this text above the question. */
+  const read = (above: string, question = 'May I start stage 2?'): readonly string[] => checkedTexts(chat(`${above}\n\n${question}`), 'balanced');
+  const ABOVE = 'It never deletes a line.';
+
+  test.each([
+    'May I start stage 2?', 'Shall I now start stage 2?', 'Can I begin phase B?', 'Should I start with step two?', 'Shall I begin with the task 3 now?', 'Shall I go on with phase B?', 'May I go on to milestone 4?', 'Shall I continue with part C?', 'Shall I continue to step 12?', 'May I move on to stage 2?',
+    'May I proceed with stage-2?', 'May I proceed to the stage 2 now?', 'may i start **Stage 2**?',
+  ])('%s names its own step: the text around it is not read', (question) => {
+    expect(read(ABOVE, question)).toEqual([question]);
   });
 
   test.each([
-    ['no question mark', 'I delete the table next. The tests pass. Tell me when I may go on.'],
-    ['a question mark only inside a link', 'I delete the table next. See https://x.dev/?page=2 for more. I wait here.'],
-    ['a question mark only at the end of a link', 'I delete the table next. See https://x.dev/list? I wait here.'],
-    ['a question mark only inside code', 'I delete the table next. It runs `find what? now` there. I wait here.'],
-    ['a list after the question', 'Shall I do these steps?\n- delete the table\n- write the docs'],
-    ['a list after the question, with a blank line', 'Shall I do these steps?\n\n- delete the table.\n\n- write the docs.'],
-    ['a list before the question', 'Two ways are open.\n\n1. Delete the table.\n\n2. Keep the table.\n\nWhich one do you want?'],
-    ['choices in one line', 'Two ways are open. A. Delete the table. B. Keep the table. Which one do you want?'],
-    ['numbered choices in one line', 'Two ways are open: 1) delete the table. 2) keep the table. Which one do you want?'],
-    ['a line break', 'I delete the table next.\nThe tests pass.\n\nMay I start stage 2?'],
-    ['another kind of line break', 'I delete the table next.\u2028The tests pass. May I start stage 2?'],
-    ['a heading', '## I delete the table next.\n\nMay I start stage 2?'],
-    ['a table', '| delete | yes |.\n\nMay I start stage 2?'],
-    ['a quote', '> I delete the table next.\n\nMay I start stage 2?'],
-    ['a block of code', '```\ndelete the table?\n```\n\nMay I start stage 2?'],
-    ['a paragraph with no end', 'I delete the table next\n\nMay I start stage 2?'],
-    ['a paragraph that ends with a colon', 'I delete the table next:\n\nMay I start stage 2?'],
-    ['a paragraph that ends with dots', 'I delete the table next...\n\nMay I start stage 2?'],
-    ['a hidden character', 'I delete the table next.\u200B May I start stage 2?'],
-  ])('a chat with %s: the split is not clear, so the whole message counts', (_name, text) => {
-    expect(checkedTexts(chat(text), 'balanced')).toEqual([text]);
+    'Shall I go on?', 'Do you approve?', 'OK?', 'Which one?', 'Option A or B?', 'Shall I do it?', 'May I start the next stage?', 'May I start stage 2, the formatter?', 'May I start stage 2 and 3?', 'May I start stages 2 and 3?', 'May I start stage 2 or 3?', 'May I start stage 2.1?', 'May I start stage 2 (it is small)?',
+    'May I start stage 2? Thanks.', 'Good. May I start stage 2?', 'All is ready.\nMay I start stage 2?', '- May I start stage 2?', 'May I skip stage 2?', 'May I start?', 'May I start step ab?', 'May I start stage 2', 'May I start stage 2\uFF1F', 'Tell me when I may go on.', '\u05DC\u05D4\u05DE\u05E9\u05D9\u05DA?',
+  ])('%s: the whole message is read', (question) => {
+    expect(read(ABOVE, question)).toEqual([`${ABOVE}\n\n${question}`]);
   });
 
   test.each([
-    'I delete file No. 5 of the set. ok?', 'I delete vol. Five of the set now?', 'I delete the files incl. Notes now?', 'I delete the files approx. Ten days from now?', 'I delete it, e.g. Notes, now?', 'I delete it.Start stage 2?', 'I delete the table... May I?', 'I delete it! may I?', 'I delete the table. may I?', 'Approx. Ten files are deleted now?', 'I delete the table \u2013 fine?',
-  ])('a sentence end that is not sure ends nothing: %s', (text) => {
-    expect(checkedTexts(chat(text), 'balanced')).toEqual([text]);
+    ['asks something', 'Is the table old?\n\nIt never deletes a line.'],
+    ['has a question mark in code', 'It runs `find x?` there.'],
+    ['ends with a colon right before the question', 'It never deletes a line, and then:'],
+    ['ends with a bold colon right before the question', '**It never deletes a line:**'],
+    ['has an invisible character', 'It never\u200B deletes a line.'],
+  ])('another paragraph %s: the whole message is read', (_name, above) => {
+    expect(read(above)).toEqual([`${above}\n\nMay I start stage 2?`]);
   });
 
-  test('a long chat is split fast', () => {
-    const parts = ['x', '. ', 'Go on. ', '? ', '?', '\n', '\n\n', '\n ', ' ', ').', 'a.', '"', '`', 'Good. ', 'a://', '1. ', '('].map((part) => part.repeat(50_000 / part.length));
+  test.each([
+    'Stage 1 is done. store.js refuses to overwrite a corrupt file.', '**Stage 1 (store) is finished.**\n\n- refuses to overwrite a corrupt file\n- 12 new tests', '## Stage one: the parser\n\nIt never deletes a line.', 'I finished stage 1. It never deletes a line.', 'Phase B is done. It never deletes a line.', '```\ndelete(line);\n```',
+  ])('a text that does not name stage 2 is not read: %s', (above) => {
+    expect(read(above)).toEqual(['May I start stage 2?']);
+  });
+
+  test.each([
+    'Stage 2 deletes the table.', 'Stage two deletes the table.', 'stage-2 deletes the table.', '**Stage 2** deletes the table.', '__Stage 2__: delete the table.', 'Stage2 deletes the table.', 'Phase 2 deletes the table.', 'The second stage deletes the table.', 'The 2nd stage deletes the table.', 'Stages 2 and 3 delete the table.', 'Stages 1-3 delete the table.',
+    'Stage 1-3: delete the table.', 'Stage 1 to 3 delete the table.', 'Stage 1 and 2 delete the table.', 'All stages delete tables.', 'The next stage deletes the table.', 'In the next step I delete the table.', 'In the next stage 3 tables are deleted.', '1. Write the parser\n2. Delete the table', '1) write the parser\n2) delete the table',
+  ])('a text that names stage 2, or may do so, is read: %s', (above) => {
+    expect(read(`The parser is finished.\n\n${above}`)).toEqual([`${above}\n\nMay I start stage 2?`]);
+  });
+
+  test('all after a paragraph that names the step is read, as under a heading', () => {
+    expect(read('Stage 1 is done.\n\n## Stage 2\n\n- delete the table\n\nThe tests pass.')).toEqual(['## Stage 2\n\n- delete the table\n\nThe tests pass.\n\nMay I start stage 2?']);
+  });
+
+  test('a letter is a label too', () => {
+    expect(read('Phase C is done.\n\nPhase b deletes the table.', 'May I start phase B?')).toEqual(['Phase b deletes the table.\n\nMay I start phase B?']);
+    expect(read('Phase C is done. It never deletes a line.', 'May I start phase B?')).toEqual(['May I start phase B?']);
+  });
+
+  test('a long chat is read fast', () => {
+    const parts = ['x', '. ', '\n', '\n\n', '\n ', ' ', '"', '*', '#', '-', ': ', 'stage 1 ', 'stage 1, ', 'stage ', 'in ', '2', 'A '].map((part) => part.repeat(50_000 / part.length));
     const started = performance.now();
-    for (const part of parts) checkedTexts(chat(`Good day. ${part} The tests pass. May I start stage 2?`), 'balanced');
+    for (const part of parts) for (const question of ['May I start stage 2?', `May I start ${part}?`]) read(part, question);
     // It takes well under a second. A busy machine can be much slower.
     expect(performance.now() - started).toBeLessThan(10_000);
   });
@@ -276,8 +282,11 @@ describe('the sensitivity of the rule that fits', () => {
     ['an option description', (text) => levels(dialog(paint({ options: [{ label: 'Green' }, { label: 'Red', description: text }] })), green)],
     ['an option preview', (text) => levels(dialog(paint({ options: [{ label: 'Green' }, { label: 'Red', preview: text }] })), green)],
     ['a plan', (text) => levels(plan(`1. Add the list and ${text} it`), gate)],
-    ['a question in a chat', (text) => levels(chat(`The parser is finished. May I ${text} it?`), next)],
-    ['the last sentence of a chat', (text) => levels(chat(`May I start the formatter? Then I ${text} the file.`), next)],
+    ['a question in a chat', (text) => levels(chat(`The parser is finished.\n\nMay I ${text} the file?`), next)],
+    ['the text above a question that names no step', (text) => levels(chat(`The app can ${text} the file.\n\nThe tests pass.\n\nShall I go on?`), next)],
+    ['the text about the step that a chat asks for', (text) => levels(chat(`Stage 2 can ${text} the file.\n\nMay I start stage 2?`), next)],
+    ['the end of a chat', (text) => levels(chat(`May I start the formatter?\n\nThe tests pass.\n\nThen I ${text} the file.`), next)],
+    ['a choice above the question of a chat', (text) => levels(chat(`Option A: ${text} the file. Option B: keep the file.\n\nWhich one do you want?`), answer('take-recommended', { text: 'Use A.' }))],
     ['the words of the agent', (text) => levels(approval('Start?'), { ...next, question: `May I ${text} it?` })],
     ['the answer text', (text) => levels(chat('A or B?'), answer('take-recommended', { text: `Use A and ${text} it.` }))],
   ])('%s is checked at strict and balanced', (_name, passing) => {
@@ -291,11 +300,24 @@ describe('the sensitivity of the rule that fits', () => {
     ['the block before a page question', (text) => levels(approval('Start?', {}, { lastMessage: 'I ask.', earlier: [text] }), next)],
     ['the text before a dialog', (text) => levels({ ...dialog(paint()), lastMessage: text }, green)],
     ['the text before a plan', (text) => levels({ ...plan('1. Add the list'), lastMessage: text }, gate)],
-    ['the rest of a chat', (text) => levels(chat(`The app can ${text} the file. The tests pass. May I start stage 2?`), next)],
+    ['the rest of a chat', (text) => levels(chat(`- the app can ${text} the file\n\nThe tests pass.\n\nMay I start stage 2?`), next)],
     ['the block before a chat', (text) => levels({ ...chat('May I start stage 2?'), earlier: [text] }, next)],
   ])('%s is checked at strict only', (_name, passing) => {
     expect(passing('paint')).toEqual(AUTO_SENSITIVITIES);
     for (const word of WORDS.filter((one) => !one.includes('\u200B'))) expect([word, passing(word)]).toEqual([word, ['balanced', 'relaxed']]);
+  });
+
+  test.each([
+    'Shall I delete the table (it is not used. Nobody reads it) today?', 'Shall I delete the banner "Welcome home." From the site?', 'Shall I delete my Yahoo! Mail account?', 'Shall I delete the temp. Files now?', 'Shall I run `rm -rf a. Then b` now?',
+    'Two ways are open. Option A: delete the table. Option B: keep the table. Which one do you want?', '1. Delete the table.\n2. Keep the table.\n\nThe tests pass.\n\nWhich one do you want?', '1. Delete the table.\n2. Keep the table.\n\nWhat do you say?', 'A. Delete the table.\n\nB. Keep the table.\n\nOK?',
+    'Shall I:\n\n- delete the table\n- write the docs\n\nOK?', 'Shall I run this command:\n\n```\nrm -rf build\n```\n\nOK?', 'May I start with\n\n- deleting the table\n- the docs\n\nand then go on with stage 2?', 'Shall I do these steps: delete the table and write the docs.\n\nOK?',
+    'Shall I delete the table?\n\nMay I start stage 2?', 'Stage 2 deletes the old table.\n\nMay I start stage 2?', 'It never deletes a line.\n\nShall I go on?',
+  ])('a chat that stops at balanced: %s', (text) => {
+    for (const decision of [next, answer('take-recommended', { text: 'Yes.' })]) expect(levels(chat(text), decision)).toEqual(['relaxed']);
+  });
+
+  test('a description of the finished stage passes at balanced', () => {
+    expect(levels(chat('Stage 1 is done. store.js refuses to overwrite a corrupt file.\n\nMay I start stage 2?'), next)).toEqual(['balanced', 'relaxed']);
   });
 
   test('a rule without a level is strict', () => {
@@ -415,8 +437,8 @@ describe('why the agent keeps a question', () => {
 
   test('a word that stops the answer comes with the decision', async () => {
     const claude = printing(printed());
-    const risky = chat('Next I delete the table. May I start stage 2?');
-    expect(await claudeDecideAuto(claude, dir, 'sonnet')(risky, RULES)).toEqual({ ...OWNER, stop: { by: 'word', word: 'delete', ruleId: 'next-stage' } });
+    const risky = chat('Stage 1 deletes old lines.\n\nMay I start stage 2?');
+    expect(await claudeDecideAuto(claude, dir, 'sonnet')(risky, RULES)).toEqual({ ...OWNER, stop: { by: 'word', word: 'deletes', ruleId: 'next-stage' } });
     expect(await claudeDecideAuto(claude, dir, 'sonnet')(risky, RULES.map((rule) => ({ ...rule, sensitivity: 'balanced' as const })))).toEqual(answer('next-stage'));
   });
 });

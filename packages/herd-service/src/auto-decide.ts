@@ -319,39 +319,55 @@ export function riskyWord(text: string): string | undefined {
 export const riskyText = (text: string): boolean => riskyWord(text) !== undefined;
 
 const QUESTION_MARK = /[?\u037E\u061F\u203D\u2047-\u2049\u2753\u2754\uFE56\uFF1F]/;
-/** A question mark that ends something, not one inside a word. */
-const ASKS = new RegExp(String.raw`${QUESTION_MARK.source}[^\p{L}\p{N}\s]{0,9}(?:\s|$)`, 'u');
-const CODE_OR_LINK = /`[^`]*`|\b\w+:\/\/\S+/g;
-const LINE_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/;
-/** Not a list item, a heading, a table, a quote or a block of code. */
-const PROSE_START = /^["'“‘(*`]{0,3}\p{L}/u;
-const PROSE_END = /[^\s.\u2026][.!?][)"'”’*`]{0,3}$/;
-/** Choices in a line, as in "A. Delete it. B. Keep it." */
-const NUMBERED = /(?:^|[\s(])(?:[a-z]|\d{1,2})\)|(?:^|[.:;,?!]\s+)(?:[a-z]|\d{1,2})[.:]\s/i;
-/** The end of a sentence that is surely one: after a word that is no short form, and before a capital. */
-const SENTENCE_END = /(?<=(?:\p{Ll}{4}|\b(?:it|one|yet|now|too))[)"'”’*`]{0,3}[.!?][)"'”’*`]{0,3})(?<!\b(?:incl|excl|[Aa]pprox|resp|dept|prof|corp|spec|misc|orig)\.)\s+(?=["'“‘(*`]{0,3}\p{Lu})/u;
+const KIND = '(?:stage|phase|step|task|part|milestone)';
+const NUMBERS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+const NUMBER = String.raw`(?:\d{1,3}|${NUMBERS.join('|')})`;
+/** Nothing but a question to start one step with a label, such as "May I start stage 2?". */
+const LABELED_QUESTION = new RegExp(
+  String.raw`^(?:shall|may|can|should) I (?:now )?(?:(?:start|begin)(?: with)?|(?:go on|continue|proceed) (?:with|to)|move on to) (?:the )?\*{0,2}${KIND}[ -](${NUMBER}|[a-z])\*{0,2}(?: now)?\?$`,
+  'i',
+);
+const NAMES_KIND = new RegExp(String.raw`\b${KIND}(?![a-rt-z])`, 'gi');
+/** One step with its label, at the start of a sentence or after a few words. Not "the next stage 3 tables are deleted", and not "stage 1 to 3". */
+const NAMES_ONE_STEP = new RegExp(
+  String.raw`(?:^|[\n.!;:(#>*-]\s?|\b(?:finished|completed|with|of|in) )${KIND}[ -](?:${NUMBER}|[b-hj-z])(?![\p{L}\p{N}])(?!\*{0,2} ?(?:[-–—/,&+]|to|and|or|through|until|till) ?#?(?:${NUMBER}|[a-z])(?!\p{L}))`,
+  'giu',
+);
+const ENDS_WITH_COLON = /[:\uFF1A]["'”’)*_`]{0,3}$/;
 
-/** The sentences of a message, or undefined when the split is not clear: anything but plain paragraphs of one line that ask something. */
-function sentencesOf(message: string): readonly string[] | undefined {
-  const paragraphs = message.trim().split(/\n[^\S\n]*\n\s*/);
-  const isPlain =
-    ASKS.test(message.replace(CODE_OR_LINK, ' ')) &&
-    !/\p{Cf}/u.test(message) &&
-    paragraphs.every((text, i) => PROSE_START.test(text) && !LINE_BREAK.test(text) && !NUMBERED.test(text) && (i === paragraphs.length - 1 ? !text.endsWith(':') : PROSE_END.test(text)));
-  return isPlain ? paragraphs.flatMap((text) => text.split(SENTENCE_END)) : undefined;
+/** The forms of a label: "2", "02", "2nd", "two" and "second" are one. */
+function labelPattern(label: string): RegExp {
+  const word = NUMBERS.indexOf(label.toLowerCase());
+  const value = word === -1 ? Number(label) : word + 1;
+  if (Number.isNaN(value)) return new RegExp(String.raw`(?<![\p{L}\p{N}])${label}(?![\p{L}\p{N}])`, 'iu');
+  const words = [NUMBERS[value - 1], ORDINALS[value - 1]].filter((one) => one !== undefined);
+  return new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${[`0*${String(value)}(?:st|nd|rd|th)?`, ...words].join('|')})(?![\p{L}\p{N}])|${KIND}0*${String(value)}(?!\d)`, 'iu');
 }
 
-/** What a chat message asks: each sentence with a question mark, and the last one. In doubt the whole message. */
+/** False only when the paragraph surely says nothing about the step: it does not hold the label, and each step that it names has another one. */
+function mayName(paragraph: string, label: RegExp): boolean {
+  const text = plainText(paragraph);
+  return label.test(text) || (text.match(NAMES_KIND)?.length ?? 0) > (text.match(NAMES_ONE_STEP)?.length ?? 0);
+}
+
+/** The question and what the message says about its step, when the question only names the step by a label. Else undefined. */
+function labeledQuestion(message: string): string | undefined {
+  const paragraphs = message.trim().split(/\n[^\S\n]*\n\s*/);
+  const question = paragraphs.at(-1) ?? '';
+  const others = paragraphs.slice(0, -1);
+  const label = LABELED_QUESTION.exec(question)?.[1];
+  if (label === undefined || /\p{Cf}/u.test(message) || others.some((text) => QUESTION_MARK.test(text)) || ENDS_WITH_COLON.test((others.at(-1) ?? '').trimEnd())) return undefined;
+  const pattern = labelPattern(label);
+  const first = others.findIndex((text) => mayName(text, pattern));
+  // All after it too: the text under the heading "Stage 2" does not name the stage again.
+  return first === -1 ? question : paragraphs.slice(first).join('\n\n');
+}
+
+/** What `balanced` reads of a chat: all of the reply, or only the labeled question and its step. */
 function chatQuestion({ lastMessage, earlier, splitReply }: Extract<AutoQuestion, { kind: 'chat' }>): readonly string[] {
-  const sentences = sentencesOf(lastMessage);
-  if (sentences === undefined) return [lastMessage, ...(splitReply === true ? (earlier?.slice(-1) ?? []) : [])];
-  const runs: string[][] = [[]];
-  for (const [i, sentence] of sentences.entries()) {
-    // Neighbours stay together, as some patterns read more than one word.
-    if (i === sentences.length - 1 || QUESTION_MARK.test(sentence)) runs.at(-1)?.push(sentence);
-    else runs.push([]);
-  }
-  return runs.filter((run) => run.length > 0).map((run) => run.join(' '));
+  if (splitReply === true) return [lastMessage, ...(earlier?.slice(-1) ?? [])];
+  return [labeledQuestion(lastMessage) ?? lastMessage];
 }
 
 /** The question itself with all that the owner can choose, without the texts around it. */

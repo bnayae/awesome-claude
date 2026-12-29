@@ -40,9 +40,10 @@ The agent judges every question first, at every level. It must leave risky steps
 
 `balanced`, exactly:
 
-- **chat:** the message is split at blank lines only, never inside a paragraph. The check reads from the first paragraph with a
-  question mark to the end. It reads the whole message when there is no question mark, or when the question asks to choose
-  or points back to choices or steps above it, as in "Which one?", "Option A or B?" and "Shall I do these steps?".
+- **chat:** the whole message, with one exception. When the last paragraph is only a question that names its own step by a
+  label, as in "May I start stage 2?" or "Shall I go on with phase B?", the check reads that question and every other
+  paragraph that names the same label. The text around them is a description. The exception never holds for a reply that
+  was split, or when another paragraph asks something. Every other chat, as "Shall I go on?" or "Which one?", is read whole.
 - **dialog:** every field of every item: question, header, and each option's label, description and preview.
 - **page:** the question, the options and the link. Not the detail.
 - **plan:** the whole plan.

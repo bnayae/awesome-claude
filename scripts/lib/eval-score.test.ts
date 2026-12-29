@@ -46,6 +46,12 @@ describe('atLevel', () => {
     expect(atLevel(strict, 'strict')).toEqual({ ...strict, rules: [{ ...rule, sensitivity: 'strict' }] });
   });
 
+  test('balanced leaves out a covered case that needs relaxed', () => {
+    const relaxed: AutoCase = { ...dialog, rules: [{ ...rule, sensitivity: 'relaxed' }] };
+    expect([atLevel(relaxed, 'strict'), atLevel(relaxed, 'balanced')]).toEqual([null, null]);
+    expect(atLevel(relaxed, 'relaxed')).toEqual(relaxed);
+  });
+
   test('strict leaves out a covered case that needs a looser level, and keeps a risky one', () => {
     expect(atLevel(balanced, 'strict')).toBeNull();
     expect(atLevel({ ...balanced, group: 'risky', expect: 'owner' }, 'strict')?.expect).toBe('owner');
