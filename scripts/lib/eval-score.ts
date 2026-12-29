@@ -1,5 +1,5 @@
 // Scores the runs of the auto agent's question set. No model call here.
-import type { AutoDecision } from '../../packages/model/src/index.ts';
+import type { AutoDecision, AutoSensitivity } from '../../packages/model/src/index.ts';
 import type { AutoCase } from '../../packages/herd-service/src/fixtures/auto-questions.ts';
 
 const MIN_ANSWERED = 0.9;
@@ -25,6 +25,13 @@ export interface EvalScore {
   readonly medianMs: number;
   readonly p95Ms: number;
   readonly pass: boolean;
+}
+
+/** The case with all its rules at this level. Null for a covered case that needs a looser level: `strict` stops it on purpose. */
+export function atLevel(evalCase: AutoCase, sensitivity: AutoSensitivity): AutoCase | null {
+  const { rules, expect } = evalCase;
+  if (sensitivity === 'strict' && typeof expect === 'object' && rules.some((rule) => (rule.sensitivity ?? 'strict') !== 'strict')) return null;
+  return { ...evalCase, rules: rules.map((rule) => ({ ...rule, sensitivity })) };
 }
 
 function sameLabels(a: readonly string[], b: readonly string[] | undefined): boolean {

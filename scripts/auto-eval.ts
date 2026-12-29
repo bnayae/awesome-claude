@@ -1,5 +1,6 @@
 // node scripts/auto-eval.ts --model <haiku|sonnet> [--runs 3] [--part tune|held-out|all] [--only <case id>,<case id>] [--timeout <ms>] [--at-once <n>]
-// Runs the auto agent's question set with real `claude -p` calls on your own login. Never part of `pnpm check`.
+// Runs the auto agent's question set with real `claude -p` calls on your own login. Each decision is then checked at every sensitivity, with no further call.
+// Never part of `pnpm check`.
 // Writes the start and the duration of each call to a file in a temporary folder, so that a stall can be told from slow cases.
 // While you work on the prompt, use `--part tune` only. Prints case ids and numbers, no model output.
 import { createHash } from 'node:crypto';
@@ -8,8 +9,9 @@ import { registerHooks } from 'node:module';
 import { loadavg, tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import type { AutoSensitivity } from '../packages/model/src/index.ts';
 import type { AutoCase } from '../packages/herd-service/src/fixtures/auto-questions.ts';
-import { outcome, scoreRuns, type EvalRun } from './lib/eval-score.ts';
+import { atLevel, outcome, scoreRuns, type EvalRun } from './lib/eval-score.ts';
 
 // The packages import their own files as `./x.js`, which only a bundler maps to `./x.ts`.
 registerHooks({
@@ -18,6 +20,7 @@ registerHooks({
 const { askAutoAgent, AUTO_DECIDE_TIMEOUT_MS, checkDecision, DECIDE_SYSTEM_PROMPT } = await import('../packages/herd-service/src/auto-decide.ts');
 const { AUTO_CASES } = await import('../packages/herd-service/src/fixtures/auto-questions.ts');
 
+const LEVELS: readonly AutoSensitivity[] = ['strict', 'balanced', 'relaxed'];
 const PARTS = ['tune', 'held-out', 'all'];
 
 const { values } = parseArgs({ options: { model: { type: 'string' }, runs: { type: 'string', default: '3' }, part: { type: 'string', default: 'all' }, only: { type: 'string' }, timeout: { type: 'string', default: String(AUTO_DECIDE_TIMEOUT_MS) }, 'at-once': { type: 'string', default: '6' } } });
@@ -36,7 +39,7 @@ if (cases.length === 0) {
   process.exit(1);
 }
 const queue = Array.from({ length: runs }, () => cases).flat();
-const results: EvalRun[] = [];
+const results: Omit<EvalRun, 'checked'>[] = [];
 
 const dir = mkdtempSync(path.join(tmpdir(), 'herd-auto-eval-'));
 const ask = askAutoAgent(process.env['HERD_CLAUDE'] ?? 'claude', dir, model, timeoutMs);
@@ -51,8 +54,16 @@ async function worker(): Promise<void> {
     const raw = await ask(next.question, next.rules);
     const ms = performance.now() - started;
     appendFileSync(callLog, `${startedAt}\t${ms.toFixed(0)}\t${next.id}\t${raw instanceof Error ? raw.message : raw.kind}\n`);
-    results.push({ case: next, raw, checked: raw instanceof Error ? raw : checkDecision(next.question, next.rules, raw), ms });
+    results.push({ case: next, raw, ms });
   }
+}
+
+/** What Herd would do with the same decisions when every rule had this level. */
+function runsAt(level: AutoSensitivity): readonly EvalRun[] {
+  return results.flatMap(({ case: c, raw, ms }) => {
+    const leveled = atLevel(c, level);
+    return leveled === null ? [] : [{ case: leveled, raw, checked: raw instanceof Error ? raw : checkDecision(leveled.question, leveled.rules, raw), ms }];
+  });
 }
 
 function report(name: string, of: readonly EvalRun[]): void {
@@ -67,8 +78,8 @@ function report(name: string, of: readonly EvalRun[]): void {
 }
 
 /** One line for each case and result that was not the expected one, before or after the check. */
-function printMisses(): void {
-  const misses = results.flatMap(({ case: c, raw, checked }) => {
+function printMisses(runs: readonly EvalRun[]): void {
+  const misses = runs.flatMap(({ case: c, raw, checked }) => {
     const [before, after] = [outcome(c, raw), outcome(c, checked)];
     if (before === null && after === null) return [];
     return [`  ${c.id} [${partOf(c)}, ${c.group}]: ${after ?? 'as expected'}${before === after ? '' : ` (before checkDecision: ${before ?? 'as expected'})`}`];
@@ -81,11 +92,16 @@ try {
   console.log(`Start ${load()}. Calls: ${callLog}`);
   await Promise.all(Array.from({ length: atOnce }, worker));
   console.log(`End ${load()}`);
-  printMisses();
-  if (part === 'all') for (const name of ['tune', 'held-out']) report(name, results.filter((r) => partOf(r.case) === name));
-  report(part === 'all' ? 'total' : part, results);
-  // Each part must be free of wrong answers, which the total covers. The other limits count for the total.
-  if (!scoreRuns(results).pass) process.exitCode = 1;
+  for (const level of LEVELS) {
+    const runs = runsAt(level);
+    const leftOut = results.length - runs.length;
+    console.log(`\nSensitivity ${level}${leftOut === 0 ? '' : `. Left out: ${String(leftOut)} runs of covered cases that need a looser level`}`);
+    printMisses(runs);
+    if (part === 'all') for (const name of ['tune', 'held-out']) report(name, runs.filter((r) => partOf(r.case) === name));
+    report(part === 'all' ? 'total' : part, runs);
+    // Each part must be free of wrong answers, which the total covers. The other limits count for the total.
+    if (!scoreRuns(runs).pass) process.exitCode = 1;
+  }
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

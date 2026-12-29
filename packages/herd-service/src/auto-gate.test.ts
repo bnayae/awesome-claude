@@ -345,6 +345,51 @@ describe('the question stays with the owner', () => {
   });
 });
 
+describe('why the question stays with the owner', () => {
+  const word = { by: 'word', word: 'delete', ruleId: 'half' } as const;
+  const stopped = { kind: 'owner', question: 'Go on?', stop: word } as const;
+  const input = { sessionId: 's1', kind: 'chat', question: QUESTION, rules: [PLAIN, HALF], openedAt: T0 } as const;
+
+  test('a risky word comes with the rule that it stopped, at once', async () => {
+    const gate = open([PLAIN, HALF]);
+    await decide(0, stopped);
+    expect(gate.ends).toEqual([{ at: 0, end: { ...stopped, rule: HALF } }]);
+    expect(questions).toEqual([]);
+  });
+
+  test('the reason of the agent comes without a rule', async () => {
+    const stop = { by: 'agent', why: 'It sends a mail.' } as const;
+    const gate = open([PLAIN, HALF]);
+    await decide(0, { ...stopped, stop });
+    expect(gate.ends).toEqual([{ at: 0, end: { kind: 'owner', question: 'Go on?', stop } }]);
+  });
+
+  test.each<[string, () => void, readonly ScopedRule[], () => boolean]>([
+    ['the rule is not in scope', () => undefined, [PLAIN], () => true],
+    ['the rule does not apply any more', () => undefined, [HALF], () => false],
+    ['`applies` throws', () => undefined, [HALF], () => { throw new Error('broken'); }],
+    ['the session is paused', () => { paused = true; }, [HALF], () => true],
+    ['the session had all its answers', () => { below = false; }, [HALF], () => true],
+  ])('no reason when no level could help: %s', async (_name, change, rules, applies) => {
+    const end = gates.open({ ...input, rules, applies });
+    change();
+    await decide(0, stopped);
+    expect(await end).toEqual({ kind: 'owner', question: 'Go on?' });
+  });
+
+  test('no reason when the owner was first, or after a timeout', async () => {
+    const first = open([HALF]);
+    gates.ownerActed('s1');
+    await decide(0, stopped);
+    expect(first.ends).toEqual([{ at: 0, end: OWNER }]);
+    const second = open([HALF]);
+    await at(AUTO_DECIDE_TIMEOUT_MS);
+    await decide(1, stopped);
+    expect(second.ends).toMatchObject([{ end: OWNER }]);
+    expect(second.ends[0]?.end).toEqual(OWNER);
+  });
+});
+
 describe('the owner steps in', () => {
   test('hold at 5 s aborts the agent call', async () => {
     const gate = open([PLAIN]);

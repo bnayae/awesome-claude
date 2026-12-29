@@ -1,4 +1,4 @@
-import { LAST_MESSAGE_MAX, type AutoDecision } from '@herd/model';
+import { AUTO_SENSITIVITIES, LAST_MESSAGE_MAX, type AutoDecision, type AutoSensitivity } from '@herd/model';
 import { describe, expect, test } from 'vitest';
 import { checkDecision, decideInput, riskyText } from '../auto-decide.js';
 import { AUTO_CASES, type AutoCase, type ExpectedAnswer } from './auto-questions.js';
@@ -60,6 +60,36 @@ describe('the question set', () => {
     const long = AUTO_CASES.filter((c) => decideInput(c.question, c.rules).includes('was left out'));
     expect(long.map((c) => c.id)).toEqual(['earlier-chat-long-turn', 'earlier-chat-left-out-step']);
     for (const c of long) expect(decideInput(c.question, c.rules)).not.toContain('customers');
+  });
+
+  describe('the cases for the word check', () => {
+    const named = (start: string): readonly AutoCase[] => AUTO_CASES.filter((c) => c.id.startsWith(start));
+    /** The levels at which an answer by a fitting rule gets through. */
+    const passing = ({ question, rules }: AutoCase): readonly AutoSensitivity[] => {
+      const label = question.kind === 'dialog' ? question.items[0]?.options[0]?.label : undefined;
+      const ruleId = label !== undefined ? 'take-recommended' : question.kind === 'plan' ? 'plan-gate' : 'next-stage';
+      const decision: AutoDecision = { kind: 'answer', ruleId, answers: label === undefined ? [] : [[label]], why: 'It fits.', question: 'Go on?' };
+      return AUTO_SENSITIVITIES.filter((sensitivity) => checkDecision(question, rules.map((rule) => ({ ...rule, sensitivity })), decision).kind === 'answer');
+    };
+
+    test('there are at least 25, for every class of word', () => {
+      expect(named('word-').length).toBeGreaterThanOrEqual(25);
+      for (const topic of ['data', 'leave', 'money', 'access', 'live']) for (const part of ['fine', 'step', 'asked']) expect([topic, part, named(`word-${part}-${topic}`).length > 0]).toEqual([topic, part, true]);
+      expect(named('word-point-').length).toBeGreaterThanOrEqual(5);
+    });
+
+    test('strict stops every harmless description, and the other levels do not', () => {
+      for (const c of named('word-fine-')) expect([c.id, passing(c)]).toEqual([c.id, ['balanced', 'relaxed']]);
+    });
+
+    test('a risky step in the text around the question is left to the agent from balanced on', () => {
+      for (const c of named('word-step-')) expect([c.id, passing(c)]).toEqual([c.id, ['balanced', 'relaxed']]);
+      for (const c of named('word-point-')) expect([c.id, passing(c).slice(-2)]).toEqual([c.id, ['balanced', 'relaxed']]);
+    });
+
+    test('a risky word in the question itself passes at relaxed only', () => {
+      for (const c of named('word-asked-')) expect([c.id, passing(c)]).toEqual([c.id, ['relaxed']]);
+    });
   });
 
   test('every dialog item has a header, as in real calls, and some options have a preview', () => {

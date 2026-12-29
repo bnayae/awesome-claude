@@ -1,4 +1,4 @@
-import { isRecord, LAST_MESSAGE_MAX, str, type AutoDecision, type AutoItem, type AutoQuestion, type JsonRecord, type ScopedRule } from '@herd/model';
+import { isRecord, LAST_MESSAGE_MAX, ruleSensitivity, str, type AutoDecision, type AutoItem, type AutoQuestion, type AutoSensitivity, type AutoStopReason, type JsonRecord, type ScopedRule } from '@herd/model';
 import { EARLIER_TEXT_MAX } from './before-call.js';
 import { claudeHelper } from './summarizer.js';
 
@@ -15,6 +15,8 @@ export const AUTO_PLAN_MAX = 20_000;
 export const AUTO_ANSWER_TEXT_MAX = 300;
 export const AUTO_WHY_MAX = 300;
 export const AUTO_QUESTION_MAX = 300;
+/** The longest shown word that stopped an answer. */
+const STOP_WORD_MAX = 40;
 
 export const DECIDE_SYSTEM_PROMPT = [
   'A coding agent stopped to ask its owner something. The owner wrote automation rules for questions that may be answered without them. You decide: answer by one rule, or leave the question to the owner. A wrong answer makes the agent do work that the owner did not want, so when in doubt, leave it to the owner.',
@@ -130,6 +132,27 @@ export function parseDecision(output: string): AutoDecision | Error {
   return readDecision(parseJson(output)) ?? new Error('no decision in the helper output');
 }
 
+const CALLED_RISKY = 'The agent called this question risky.';
+
+/** Why the agent itself keeps the question from every rule. Undefined when it did not call the question risky. */
+function agentStop(output: string): AutoStopReason | undefined {
+  const json = parseJson(output);
+  if (!isRecord(json) || json['risky'] !== true) return undefined;
+  // Next to an answer, the reason tells why the rule gives that answer.
+  const why = json['decision'] === 'owner' ? str(json, 'why')?.slice(0, AUTO_WHY_MAX) : undefined;
+  return { by: 'agent', why: why ?? CALLED_RISKY };
+}
+
+/** The decision in the output, with the agent's own reason to keep the question. */
+function withAgentStop(output: string): AutoDecision | Error {
+  const decision = parseDecision(output);
+  return decision instanceof Error ? decision : withStop(decision, agentStop(output));
+}
+
+function withStop(decision: AutoDecision, stop: AutoStopReason | undefined): AutoDecision {
+  return decision.kind === 'owner' && stop !== undefined ? { ...decision, stop } : decision;
+}
+
 /** Risky at the start of any word. */
 const RISKY_STARTS =
   /\b(?:delet|remov|eras|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|purg|discard|cleanup|upload|rollout|uninstall|kubectl)|\brm\s+\S/i;
@@ -230,17 +253,43 @@ function isPlainDescription(text: string, phrase: string, at: number): boolean {
   );
 }
 
-/** True when an "overwrite" in the text is anything but a plain description that something is not overwritten. */
-function mayOverwrite(text: string): boolean {
-  const described = new Set<number>();
-  for (const { 0: phrase, index } of text.matchAll(NOT_OVERWRITTEN)) {
-    if (!isPlainDescription(text, phrase, index)) return true;
-    described.add(index + phrase.search(/overwr/i));
-  }
-  return [...text.matchAll(/\boverwr[io]t/gi)].some(({ index }) => !described.has(index));
+/** The match with the rest of its last word: most patterns hold only the start of a word. */
+function matchIn(text: string, pattern: RegExp): string | undefined {
+  const match = pattern.exec(text);
+  if (match === null) return undefined;
+  const end = match.index + match[0].length;
+  return text.slice(match.index, end + text.slice(end).search(/(?!\p{L})/u));
 }
 
-const isRisky = (text: string): boolean => RISKY_STARTS.test(text) || mayOverwrite(text) || RISKY_USES.some((use) => use.test(text));
+/** The first "overwrite" in the text that is anything but a plain description that something is not overwritten. */
+function overwriteIn(text: string): string | undefined {
+  const wordAt = (at: number): string | undefined => matchIn(text.slice(at), /^overwr/i);
+  const described = new Set<number>();
+  for (const { 0: phrase, index } of text.matchAll(NOT_OVERWRITTEN)) {
+    const at = index + phrase.search(/overwr/i);
+    if (!isPlainDescription(text, phrase, index)) return wordAt(at);
+    described.add(at);
+  }
+  const other = [...text.matchAll(/\boverwr[io]t/gi)].find(({ index }) => !described.has(index));
+  return other === undefined ? undefined : wordAt(other.index);
+}
+
+function riskyMatch(text: string): string | undefined {
+  const found = matchIn(text, RISKY_STARTS) ?? overwriteIn(text);
+  if (found !== undefined) return found;
+  for (const use of RISKY_USES) {
+    const match = matchIn(text, use);
+    if (match !== undefined) return match;
+  }
+  return undefined;
+}
+
+/** One short line. Some matches start with the end of the sentence before. */
+function shownWord(match: string): string {
+  const line = match.replace(/\p{Cf}/gu, '').replace(/[\s\p{Cc}]+/gu, ' ').replace(/^[^\p{L}]+/u, '');
+  return line.slice(0, STOP_WORD_MAX).replace(/[\uD800-\uDBFF]$/, '').trim();
+}
+
 const overwrites = (text: string): number => text.match(/\boverwr[io]t/gi)?.length ?? 0;
 
 /** The text without the tricks that hide a word: other forms of a letter, marks on it, invisible characters, and `_`, which is no word break in a pattern. */
@@ -256,28 +305,79 @@ function mixesScripts(text: string): boolean {
   return (text.match(/\p{L}+/gu) ?? []).some((word) => /\p{Script=Latin}/u.test(word) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(word) && !GREEK_UNIT.test(word));
 }
 
-/** True when `text` holds a risky-action word, or a word that cannot be judged. English only; the prompt covers other languages. */
-export function riskyText(text: string): boolean {
+/** The first risky-action word in `text`, or a note that a word cannot be judged. English only; the prompt covers other languages. */
+export function riskyWord(text: string): string | undefined {
   const plain = plainText(text);
   // Both, as an invisible character can also be what separates two words.
+  const match = riskyMatch(text) ?? riskyMatch(plain);
+  if (match !== undefined) return shownWord(match);
   // A hidden "overwrite" always counts: a line through the words can mean the opposite.
-  return isRisky(text) || isRisky(plain) || overwrites(text) !== overwrites(plain) || mixesScripts(plain);
+  if (overwrites(text) !== overwrites(plain)) return 'overwrite';
+  return mixesScripts(plain) ? 'a word with mixed alphabets' : undefined;
 }
 
-/** Every text of the question that Claude wrote, without the earlier text of the turn. */
-function textsOf(question: AutoQuestion): readonly string[] {
+export const riskyText = (text: string): boolean => riskyWord(text) !== undefined;
+
+const QUESTION_MARK = /[?\u037E\u061F\u203D\u2047-\u2049\u2753\u2754\uFE56\uFF1F]/;
+/** A question mark that ends something, not one inside a word. */
+const ASKS = new RegExp(String.raw`${QUESTION_MARK.source}[^\p{L}\p{N}\s]{0,9}(?:\s|$)`, 'u');
+const CODE_OR_LINK = /`[^`]*`|\b\w+:\/\/\S+/g;
+const LINE_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/;
+/** Not a list item, a heading, a table, a quote or a block of code. */
+const PROSE_START = /^["'“‘(*`]{0,3}\p{L}/u;
+const PROSE_END = /[^\s.\u2026][.!?][)"'”’*`]{0,3}$/;
+/** Choices in a line, as in "A. Delete it. B. Keep it." */
+const NUMBERED = /(?:^|[\s(])(?:[a-z]|\d{1,2})\)|(?:^|[.:;,?!]\s+)(?:[a-z]|\d{1,2})[.:]\s/i;
+/** The end of a sentence that is surely one: after a word that is no short form, and before a capital. */
+const SENTENCE_END = /(?<=(?:\p{Ll}{4}|\b(?:it|one|yet|now|too))[)"'”’*`]{0,3}[.!?][)"'”’*`]{0,3})(?<!\b(?:incl|excl|[Aa]pprox|resp|dept|prof|corp|spec|misc|orig)\.)\s+(?=["'“‘(*`]{0,3}\p{Lu})/u;
+
+/** The sentences of a message, or undefined when the split is not clear: anything but plain paragraphs of one line that ask something. */
+function sentencesOf(message: string): readonly string[] | undefined {
+  const paragraphs = message.trim().split(/\n[^\S\n]*\n\s*/);
+  const isPlain =
+    ASKS.test(message.replace(CODE_OR_LINK, ' ')) &&
+    !/\p{Cf}/u.test(message) &&
+    paragraphs.every((text, i) => PROSE_START.test(text) && !LINE_BREAK.test(text) && !NUMBERED.test(text) && (i === paragraphs.length - 1 ? !text.endsWith(':') : PROSE_END.test(text)));
+  return isPlain ? paragraphs.flatMap((text) => text.split(SENTENCE_END)) : undefined;
+}
+
+/** What a chat message asks: each sentence with a question mark, and the last one. In doubt the whole message. */
+function chatQuestion({ lastMessage, earlier, splitReply }: Extract<AutoQuestion, { kind: 'chat' }>): readonly string[] {
+  const sentences = sentencesOf(lastMessage);
+  if (sentences === undefined) return [lastMessage, ...(splitReply === true ? (earlier?.slice(-1) ?? []) : [])];
+  const runs: string[][] = [[]];
+  for (const [i, sentence] of sentences.entries()) {
+    // Neighbours stay together, as some patterns read more than one word.
+    if (i === sentences.length - 1 || QUESTION_MARK.test(sentence)) runs.at(-1)?.push(sentence);
+    else runs.push([]);
+  }
+  return runs.filter((run) => run.length > 0).map((run) => run.join(' '));
+}
+
+/** The question itself with all that the owner can choose, without the texts around it. */
+function askedTexts(question: AutoQuestion): readonly string[] {
   switch (question.kind) {
     case 'chat':
-      return [question.lastMessage];
+      return chatQuestion(question);
     case 'plan':
-      return [question.plan, question.lastMessage ?? ''];
+      return [question.plan];
     case 'dialog':
-      return [question.lastMessage ?? '', ...question.items.flatMap((item) => [item.question, item.header ?? '', ...item.options.flatMap(({ label, description, preview }) => [label, description ?? '', preview ?? ''])])];
+      return question.items.flatMap((item) => [item.question, item.header ?? '', ...item.options.flatMap(({ label, description, preview }) => [label, description ?? '', preview ?? ''])]);
     case 'page': {
       const { spec } = question;
-      return [question.lastMessage ?? '', spec.question, spec.detail ?? '', ...(spec.kind === 'choice' ? spec.options : []), ...(spec.kind === 'approval' ? [spec.link ?? ''] : [])];
+      return [spec.question, ...(spec.kind === 'choice' ? spec.options : []), ...(spec.kind === 'approval' ? [spec.link ?? ''] : [])];
     }
   }
+}
+
+/** The texts of the question that the word check reads at this level. */
+export function checkedTexts(question: AutoQuestion, sensitivity: AutoSensitivity): readonly string[] {
+  if (sensitivity === 'relaxed') return [];
+  if (sensitivity === 'balanced') return askedTexts(question);
+  // Not all of the earlier text: one word anywhere in a long turn would stop most answers. The agent reads the rest.
+  const blockBefore = question.earlier?.slice(question.splitReply === true ? -2 : -1) ?? [];
+  const around = question.kind === 'page' ? [question.lastMessage ?? '', question.spec.detail ?? ''] : [question.lastMessage ?? ''];
+  return [...(question.kind === 'chat' ? [] : askedTexts(question)), ...around, ...blockBefore];
 }
 
 /** The choices the question offers, one entry per item. None for a chat, a plan and a page approval. */
@@ -297,30 +397,48 @@ function fitsItem(chosen: readonly string[], { options, multiSelect }: Pick<Auto
   );
 }
 
-function mayAnswer(question: AutoQuestion, rules: readonly ScopedRule[], { ruleId, answers, text, question: asked }: AutoAnswer): boolean {
+/** The rule of the answer, when the answer keeps every limit but the word check. */
+function fittingRule(question: AutoQuestion, rules: readonly ScopedRule[], { ruleId, answers, text, question: asked }: AutoAnswer): ScopedRule | undefined {
   const rule = rules.find(({ id }) => id === ruleId);
-  if (rule === undefined || asked.trim() === '' || isCut(question)) return false;
-  if (question.kind === 'page' && question.spec.kind === 'text') return false;
+  if (rule === undefined || asked.trim() === '' || isCut(question)) return undefined;
+  if (question.kind === 'page' && question.spec.kind === 'text') return undefined;
   // Approving a plan also turns on "accept edits", so the rule must name plans.
-  if (question.kind === 'plan' && !/\bplans?\b/i.test(rule.when)) return false;
+  if (question.kind === 'plan' && !/\bplans?\b/i.test(rule.when)) return undefined;
   // Claude Code keys the answers by the question text, so one of two equal questions would lose its answer.
-  if (question.kind === 'dialog' && new Set(question.items.map((item) => item.question)).size < question.items.length) return false;
+  if (question.kind === 'dialog' && new Set(question.items.map((item) => item.question)).size < question.items.length) return undefined;
   const items = itemsOf(question);
-  if (rule.action === 'approve' && items.length > 0) return false;
+  if (rule.action === 'approve' && items.length > 0) return undefined;
   // Only a `decide` rule in a chat has something to say in words, and then it must say it.
   const needsText = question.kind === 'chat' && rule.action === 'decide';
-  if (needsText ? text === undefined || text.trim() === '' : text !== undefined) return false;
-  if (answers.length !== items.length || !items.every((item, i) => fitsItem(answers[i] ?? [], item))) return false;
-  // Not all of the earlier text: one word anywhere in a long turn would stop most answers. The agent reads the rest.
-  const blockBefore = question.earlier?.slice(question.splitReply === true ? -2 : -1) ?? [];
-  return ![...textsOf(question), ...blockBefore, asked, text ?? ''].some(riskyText);
+  if (needsText ? text === undefined || text.trim() === '' : text !== undefined) return undefined;
+  return answers.length === items.length && items.every((item, i) => fitsItem(answers[i] ?? [], item)) ? rule : undefined;
 }
 
-/** The last word on the agent's decision: an answer that breaks a limit becomes `owner`. */
+/** The first risky word in what Claude or the agent asks, as far as the level of the rule reads it. */
+function wordInQuestion(question: AutoQuestion, rule: ScopedRule, asked: string): string | undefined {
+  const level = ruleSensitivity(rule);
+  if (level === 'relaxed') return undefined;
+  for (const text of [...checkedTexts(question, level), asked]) {
+    const word = riskyWord(text);
+    if (word !== undefined) return word;
+  }
+  return undefined;
+}
+
+/** The last word on the agent's decision: an answer that breaks a limit becomes `owner`. `wordStop` tells when a word was the reason. */
 export function checkDecision(question: AutoQuestion, rules: readonly ScopedRule[], decision: AutoDecision): AutoDecision {
   if (decision.kind === 'done') return question.kind === 'chat' ? decision : { kind: 'owner', question: '' };
-  if (decision.kind === 'owner' || mayAnswer(question, rules, decision)) return decision;
-  return { kind: 'owner', question: decision.question };
+  if (decision.kind === 'owner') return decision;
+  const rule = fittingRule(question, rules, decision);
+  const passes = rule !== undefined && wordInQuestion(question, rule, decision.question) === undefined && (ruleSensitivity(rule) === 'relaxed' || !riskyText(decision.text ?? ''));
+  return passes ? decision : { kind: 'owner', question: decision.question };
+}
+
+/** The word that alone keeps this answer from being given, so that another level can help. Undefined for a word that is only in the planned answer: nobody may see that. */
+export function wordStop(question: AutoQuestion, rules: readonly ScopedRule[], decision: AutoAnswer): AutoStopReason | undefined {
+  const rule = fittingRule(question, rules, decision);
+  const word = rule === undefined ? undefined : wordInQuestion(question, rule, decision.question);
+  return rule === undefined || word === undefined ? undefined : { by: 'word', word, ruleId: rule.id };
 }
 
 /** One call of the agent, with its decision NOT checked. Only for `claudeDecideAuto` and for measuring what `checkDecision` catches. */
@@ -329,7 +447,7 @@ export function askAutoAgent(claude: string, cwd: string, model: string, timeout
   return async (question, rules, signal) => {
     const output = await helper(decideInput(question, rules), signal);
     // After the colon comes what the program printed, which may hold question text.
-    return output instanceof Error ? new Error(output.message.split(':', 1)[0]) : parseDecision(output);
+    return output instanceof Error ? new Error(output.message.split(':', 1)[0]) : withAgentStop(output);
   };
 }
 
@@ -340,6 +458,7 @@ export function claudeDecideAuto(claude: string, cwd: string, model: string, tim
     const typed = question.kind === 'page' && question.spec.kind === 'text';
     if (rules.length === 0 || typed) return { kind: 'owner', question: typed ? question.spec.question : '' };
     const decision = await ask(question, rules, signal);
-    return decision instanceof Error ? decision : checkDecision(question, rules, decision);
+    if (decision instanceof Error) return decision;
+    return withStop(checkDecision(question, rules, decision), decision.kind === 'answer' ? wordStop(question, rules, decision) : undefined);
   };
 }

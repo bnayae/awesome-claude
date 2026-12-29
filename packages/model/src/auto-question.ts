@@ -34,6 +34,11 @@ export type AutoQuestion = EarlierText & (
   | { readonly kind: 'page'; readonly spec: AskSpec; readonly lastMessage?: string }
 );
 
+/** Why a question stayed with the owner. It never holds the answer that the agent planned. `word`: the risky word that stopped the answer of this rule. */
+export type AutoStopReason =
+  | { readonly by: 'word'; readonly word: string; readonly ruleId: string }
+  | { readonly by: 'agent'; readonly why: string };
+
 export type AutoDecision =
   | {
       readonly kind: 'answer';
@@ -45,7 +50,7 @@ export type AutoDecision =
       readonly why: string;
       readonly question: string;
     }
-  | { readonly kind: 'owner'; readonly question: string }
+  | { readonly kind: 'owner'; readonly question: string; readonly stop?: AutoStopReason }
   /** Chat only: the message asks nothing. */
   | { readonly kind: 'done' };
 
