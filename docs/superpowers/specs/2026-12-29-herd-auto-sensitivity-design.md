@@ -16,6 +16,8 @@ when they see what was answered and what was stopped.
 - The `/herd:auto` form asks for it.
 - The Herd page and the VS Code sidebar show why a rule answered or stopped, and let the owner change the level there.
 - `/herd:auto:rules` shows the current rules.
+- Every Herd panel has a link to its guide. The owner, on 29 December 2026: "Another addition that I want in all panels is a
+  link to the official documentation. So if someone wants to learn about anything, let him have it ease to find."
 
 ## Non-goals
 
@@ -89,6 +91,12 @@ the file could not be written. A project rule says `This file is shared through 
 The Herd pane inside Claude shows both cards and the level. There, the level is changed with **Edit** in the rules pane.
 
 **`/herd:auto:rules`** opens the rules pane on the list, each rule with its level. An open form with typed text stays, as with `/herd:auto`.
+
+## Documentation links
+
+One quiet link, **Docs**, in the header of the Agents tab, the Context tab, the Herd page, the `/herd` pane and the
+`/herd:auto` pane. It opens the matching section of Herd's README files on GitHub, in the outside browser. All addresses are
+fixed in one place in the model. A message from a webview names a section, never an address.
 
 ## Safety
 
