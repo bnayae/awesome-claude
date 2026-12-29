@@ -47,11 +47,11 @@ function stopped(sessionId: string, id: string, { scope = 'project', project = '
 }
 const itemOf = (sessionId: string, id: string): AutoStop | undefined => state.agents[sessionId]?.autoStops?.find((stop) => stop.id === id);
 const createWith = (over: Partial<Parameters<typeof createLevels>[0]> = {}): Levels =>
-  createLevels({ admin, rootOf: (cwd) => ruleRoot(cwd, noGit), state: () => state, update: (next) => { state = next; }, log: (line) => { logs.push(line); }, ...over });
+  createLevels({ admin, home: path.join(dir, 'home'), rootOf: (cwd) => ruleRoot(cwd, noGit), state: () => state, update: (next) => { state = next; }, log: (line) => { logs.push(line); }, ...over });
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), 'herd-levels-'));
-  for (const project of ['a', 'b']) mkdirSync(path.join(dir, project));
+  for (const folder of ['a', 'b', 'home']) mkdirSync(path.join(dir, folder));
   logs = [];
   requests = [];
   trust = createTrustStore(path.join(dir, 'home'), (line) => { logs.push(line); });
@@ -107,6 +107,38 @@ describe('a change that is written', () => {
     stopped('s2', 'y', { scope: 'user', project: 'b' });
     levels.set('s1', 'x', 'relaxed');
     expect(itemOf('s2', 'y')?.sensitivity).toBe('relaxed');
+  });
+
+  test('a rule of the user file whose project folder is gone, as after a removed worktree', () => {
+    write(fileOf('user'), textOf(rule()));
+    stopped('s1', 'x', { scope: 'user' });
+    stopped('s2', 'y', { scope: 'user', project: 'b' });
+    rmSync(path.join(dir, 'a'), { recursive: true });
+    levels.set('s1', 'x', 'relaxed');
+    expect(rulesIn(fileOf('user'))).toEqual([expect.objectContaining({ sensitivity: 'relaxed' })]);
+    expect(itemOf('s1', 'x')).toEqual({ ...stopOf('x', 'user'), sensitivity: 'relaxed' });
+    expect(itemOf('s2', 'y')?.sensitivity).toBe('relaxed');
+    write(fileOf('user'), textOf(rule({ when: 'SECRET other' })));
+    levels.set('s1', 'x', 'strict');
+    expect(itemOf('s1', 'x')?.levelRefused).toBe('gone');
+  });
+
+  test.each<[string, object, AutoSensitivity]>([
+    ['relaxed', { sensitivity: 'relaxed' }, 'relaxed'],
+    ['strict, as the file names no level', {}, 'strict'],
+  ])('the level that the rule already has (%s): nothing is written, the items show it, and an old refusal goes', (_name, over, level) => {
+    const text = textOf(rule(over));
+    write(fileOf('project'), `${text}\n`, false);
+    stopped('s1', 'x');
+    stopped('s2', 'y');
+    levels.set('s1', 'x', level);
+    expect(itemOf('s1', 'x')?.levelRefused).toBe('untrusted');
+    write(fileOf('project'), text);
+    levels.set('s1', 'x', level);
+    expect(requests).toEqual([]);
+    expect(readFileSync(fileOf('project'), 'utf8')).toBe(text);
+    expect(itemOf('s1', 'x')).toEqual({ ...stopOf('x', 'project'), sensitivity: level });
+    expect(itemOf('s2', 'y')?.sensitivity).toBe(level);
   });
 
   test('two quick changes, from two sessions: the last one counts everywhere', () => {
@@ -279,5 +311,42 @@ describe('a change that is refused', () => {
     levels.set('s1', 'x', 'relaxed');
     expect(itemOf('s1', 'x')).toEqual({ ...stopOf('x', 'project'), sensitivity: 'relaxed' });
     expect(existsSync(fileOf('local'))).toBe(false);
+  });
+});
+
+describe('rule files that changed in another way', () => {
+  const refresh = (project = 'a'): void => {
+    const view = admin.list(path.join(dir, project));
+    if (view === null) throw new Error('no view');
+    levels.refresh(view);
+  };
+
+  test('the items show the level of the file now: only those of the same rule and root', () => {
+    for (const project of ['a', 'b']) write(fileOf('project', project), textOf(rule({ sensitivity: 'relaxed' }), rule({ id: 'second' })));
+    write(fileOf('local'), textOf(rule({ sensitivity: 'relaxed' })));
+    stopped('s1', 'x');
+    stopped('s2', 'y');
+    stopped('s2', 'local', { scope: 'local' });
+    stopped('s2', 'second', { over: { id: 'second' } });
+    stopped('s3', 'elsewhere', { project: 'b' });
+    stopped('s3', 'older', { over: { when: 'other words' } });
+    stopped('s3', 'deleted', { over: { id: 'third' } });
+    refresh();
+    const shown = ['s1', 's2', 's3'].flatMap((id) => state.agents[id]?.autoStops ?? []).map(({ id, sensitivity }) => [id, sensitivity]);
+    expect(Object.fromEntries(shown)).toEqual({ x: 'relaxed', y: 'relaxed', local: 'relaxed', second: 'strict', elsewhere: 'balanced', older: 'balanced', deleted: 'balanced' });
+  });
+
+  test('a rule of the user file, from any project', () => {
+    write(fileOf('user'), textOf(rule({ sensitivity: 'relaxed' })));
+    stopped('s1', 'x', { scope: 'user' });
+    refresh('b');
+    expect(itemOf('s1', 'x')?.sensitivity).toBe('relaxed');
+  });
+
+  test('a file that is not trusted counts as nothing', () => {
+    write(fileOf('project'), textOf(rule({ sensitivity: 'relaxed' })), false);
+    stopped('s1', 'x');
+    refresh();
+    expect(itemOf('s1', 'x')).toEqual(stopOf('x', 'project'));
   });
 });

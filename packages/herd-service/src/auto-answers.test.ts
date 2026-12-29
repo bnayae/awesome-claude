@@ -2615,7 +2615,12 @@ describe('a question that a rule leaves to the owner', () => {
       // No message tells the wait and the stop together.
       expect(seen().split('\n').filter((text) => text.includes('autoStops') && text.includes('"autoWait"'))).toEqual([]);
       expect(answerViews(await session()).cards[0]).toMatchObject({ state: 'stopped', answer: '' });
-      for (const text of [seen(), JSON.stringify(await snapshot())]) expect(text.replaceAll('"ruleId":"zebra-rule"', '')).not.toMatch(/zebra (?:how|why|text)|claude asks about the plan/i);
+      expect(Object.keys(item ?? {}).sort()).toEqual(['at', 'id', 'kind', 'question', 'scope', 'sensitivity', 'stop']);
+      for (const text of [seen(), JSON.stringify(await snapshot())]) {
+        expect(text.replaceAll('"ruleId":"zebra-rule"', '')).not.toMatch(/zebra|claude asks about the plan/i);
+        // The answer that was planned on the page is one of the options that it shows.
+        expect(text.replaceAll('"options":["Green","Red"]', '')).not.toContain('Green');
+      }
       await leftToOwner(kind, held);
       expect(await stops()).toEqual([item]);
       await server?.stop();
@@ -2711,7 +2716,7 @@ describe('a question that a rule leaves to the owner', () => {
       expect(trust.trust(file(), hashFile(Buffer.from(text)))).toBe(true);
       const shared = { userFile: path.join(home, 'user-auto.json'), gitRun: () => null, trust, log };
       const read = createRuleReader(shared);
-      await start({ decideAuto: deciding, readRules: read, ruleAdmin: createRuleAdmin({ ...shared, home, engineOn: true }) });
+      await start({ decideAuto: deciding, readRules: read, trustRules: (at, hash) => trust.trust(at, hash), ruleAdmin: createRuleAdmin({ ...shared, home, engineOn: true }) });
       await hook('SessionStart', { cwd: root() });
     }
     /** The hooks of the session name the project, so the rules of its file count. */
@@ -2782,14 +2787,7 @@ describe('a question that a rule leaves to the owner', () => {
       const item = await stoppedInProject();
       await hook('SessionStart', { session_id: 's2', cwd: root() });
       const text = readFileSync(file(), 'utf8');
-      const body: unknown = await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json();
-      const pages = isRecord(body) && isRecord(body['pages']) ? body['pages'] : {};
-      const ticket = new URL(String(pages['s2'])).searchParams.get('t') ?? '';
-      const other = new WebSocket(`ws://127.0.0.1:${String(info.port)}/m/s2/ws`, { headers: { origin: `http://127.0.0.1:${String(info.port)}`, cookie: `herd_page=${ticket}` } });
-      clients.push({ close: () => { other.terminate(); } });
-      let got = 0;
-      other.on('message', () => { got += 1; });
-      await until(() => got > 0);
+      const other = await pageOfOther();
       const message = { type: 'auto-sensitivity', itemId: item.id, sensitivity: 'relaxed' };
       other.send(JSON.stringify(message));
       other.send(JSON.stringify({ ...message, sessionId: 's1' }));
@@ -2802,6 +2800,95 @@ describe('a question that a rule leaves to the owner', () => {
       await new Promise((done) => setTimeout(done, 50));
       expect(await stops()).toEqual([{ ...item, closed: true }]);
       expect(readFileSync(file(), 'utf8')).toBe(text);
+    });
+
+    /** The page of the second session, once it got its first message. */
+    async function pageOfOther(): Promise<WebSocket> {
+      const body: unknown = await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json();
+      const pages = isRecord(body) && isRecord(body['pages']) ? body['pages'] : {};
+      const ticket = new URL(String(pages['s2'])).searchParams.get('t') ?? '';
+      const other = new WebSocket(`ws://127.0.0.1:${String(info.port)}/m/s2/ws`, { headers: { origin: `http://127.0.0.1:${String(info.port)}`, cookie: `herd_page=${ticket}` } });
+      clients.push({ close: () => { other.terminate(); } });
+      let got = 0;
+      other.on('message', () => { got += 1; });
+      await until(() => got > 0);
+      return other;
+    }
+
+    /** A chat question of another session of the project, with a wait. */
+    async function otherWaits(count: number): Promise<Held> {
+      const message = 'I have two colors. Which color do you want?';
+      await hook('SessionStart', { session_id: 's2', cwd: root() });
+      await hook('UserPromptSubmit', { session_id: 's2', cwd: root(), prompt: 'paint' });
+      const held = hold('/auto', hookBody('Stop', { session_id: 's2', cwd: root(), last_assistant_message: message }));
+      await until(async () => calls.length === count && (await session('s2')).autoWait !== undefined);
+      return held;
+    }
+    const pick = (itemId: string, sensitivity: AutoSensitivity): void => { pageSocket?.send(JSON.stringify({ type: 'auto-sensitivity', itemId, sensitivity })); };
+    const change = async (set: object): Promise<void> => {
+      const res = await post('/auto-rules/change', { cwd: root(), root: root(), expected: { project: hashFile(readFileSync(file())) }, changes: [{ kind: 'edit', scope: 'project', id: 'zebra-rule', set }] });
+      expect(await res.json()).toMatchObject({ ok: true });
+    };
+
+    test('the level that the rule has already ends no wait and writes nothing; another one ends the waits', async () => {
+      await startWithFile();
+      const item = await stoppedInProject();
+      const text = readFileSync(file(), 'utf8');
+      const held = await otherWaits(2);
+      await watch();
+      pick(item.id, 'strict');
+      // Read after the pick, on the same socket.
+      pageSocket?.send(JSON.stringify({ type: 'auto-close', answerId: item.id }));
+      await until(async () => (await stops())[0]?.closed === true);
+      expect((await session('s2')).autoWait).toBeDefined();
+      expect(held.body).toBeUndefined();
+      expect(readFileSync(file(), 'utf8')).toBe(text);
+      pick(item.id, 'relaxed');
+      expect(await held.done).toEqual({});
+      expect(readFileSync(file(), 'utf8')).not.toBe(text);
+    });
+
+    test('a level changed in the rules pane shows on the items', async () => {
+      await startWithFile();
+      const item = await stoppedInProject();
+      await change({ sensitivity: 'relaxed' });
+      expect(await stops()).toEqual([{ ...item, sensitivity: 'relaxed' }]);
+      await change({ sensitivity: null });
+      expect(await stops()).toEqual([item]);
+      await change({ when: 'Claude asks about a color', sensitivity: 'relaxed' });
+      expect(await stops()).toEqual([item]);
+    });
+
+    test('a file with another level that the owner trusts on the page shows on the items', async () => {
+      await startWithFile();
+      const item = await stoppedInProject();
+      const text = readFileSync(file(), 'utf8').replace('"enabled":true', '"enabled":true,"sensitivity":"relaxed"');
+      writeFileSync(file(), text);
+      // That session started in the project.
+      await hook('SessionStart', { session_id: 's2', cwd: root() });
+      (await pageOfOther()).send(JSON.stringify({ type: 'trust-rules', path: file(), hash: hashFile(Buffer.from(text)) }));
+      await until(async () => (await stops())[0]?.sensitivity !== 'strict');
+      expect(await stops()).toEqual([{ ...item, sensitivity: 'relaxed' }]);
+    });
+
+    test('an answer on its way to the mod shows the level of the rule when it arrives', async () => {
+      await startWithFile();
+      const item = await stoppedInProject();
+      await next();
+      const [route, body] = requestOf('chat');
+      expect(await (await post(route, { ...body, cwd: root() })).json()).toEqual({});
+      await opened(2);
+      let given: unknown;
+      for (let i = 0; i < 30; i += 1) {
+        await advance(S);
+        given = await next();
+      }
+      expect(given).toHaveProperty('answer');
+      await watch();
+      pick(item.id, 'relaxed');
+      await until(async () => (await stops())[0]?.sensitivity === 'relaxed');
+      await land(REASON);
+      expect(await lastAnswer()).toMatchObject({ kind: 'chat', sensitivity: 'relaxed' });
     });
 
     test('a file changed by hand: the card says why, the file stays, and the log holds no text', async () => {

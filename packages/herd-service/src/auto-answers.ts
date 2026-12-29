@@ -27,6 +27,7 @@ import {
   type AutoItem,
   type AutoKind,
   type AutoQuestion,
+  type AutoRulesView,
   type AutoScope,
   type AutoSensitivity,
   type HerdState,
@@ -37,7 +38,7 @@ import {
 } from '@herd/model';
 import { AUTO_DECIDE_TIMEOUT_MS, type DecideAuto } from './auto-decide.js';
 import { createGates, type GateDeps, type GateEnd, type GateInput } from './auto-gate.js';
-import { createLevels, type LevelsDeps } from './auto-levels.js';
+import { createLevels, isSameText, type LevelsDeps } from './auto-levels.js';
 import { createUndos, type Outgoing, type Undos } from './auto-undo.js';
 import { isAskCommand } from './ask-command.js';
 import { isUnanswered, pause, readBeforeAsk, readBeforeCall, readBeforeStop, wasDone, type ToolCall, type TurnText } from './before-call.js';
@@ -92,6 +93,8 @@ export interface AutoAnswersDeps {
   /** Reads and changes the rule files. A change must also do what a change from the rules pane does. Absent: no level can be changed. */
   readonly ruleAdmin: LevelsDeps['admin'];
   readonly ruleRootOf: LevelsDeps['rootOf'];
+  /** A folder that always exists. */
+  readonly home: string;
 }
 
 /** What the mod of a session tells when it asks for a prompt. */
@@ -127,8 +130,8 @@ export interface AutoAnswers {
   page(sessionId: string, ask: Ask, gone: AbortSignal): Promise<PageReply | null>;
   /** Call it for each event, before the event is applied at this time: the owner may have answered. */
   onEvent(event: HookEvent, at: number): void;
-  /** A rule or its trust changed: leaves every open question to the owner, so that no wait runs for a dead rule. */
-  rulesChanged(): void;
+  /** A rule or its trust changed: leaves every open question to the owner, so that no wait runs for a dead rule. `view`: the files now, for the levels on the items. */
+  rulesChanged(view?: AutoRulesView): void;
   /** "I'll answer": leaves the question of this wait to the owner. An old wait, or one of another session, changes nothing. */
   hold(sessionId: string, waitId: string): void;
   /** `text` goes to Claude, and from then on no rule answers until the owner has answered one question. */
@@ -357,7 +360,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
   });
   const sessionOf = (sessionId: string): Agent | undefined => state().agents[sessionId] ?? state().history.find((h) => h.id === sessionId);
 
-  const levels = createLevels({ admin: deps.ruleAdmin, rootOf: deps.ruleRootOf, state, update, log });
+  const levels = createLevels({ admin: deps.ruleAdmin, home: deps.home, rootOf: deps.ruleRootOf, state, update, log });
   const belowCap = (sessionId: string): boolean => deps.belowCap(sessionId, undos.answersOut(sessionId));
   const gates = createGates({
     decide,
@@ -479,7 +482,9 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     const planned = chatItem(end);
     let isCounted = false;
     const given = (at: number): void => {
-      const item = { ...planned, at };
+      // The level may have changed while the answer was on its way.
+      const current = deps.rulesFor(cwd).find((found) => found.scope === end.rule.scope && isSameText(found, end.rule));
+      const item = { ...planned, at, sensitivity: ruleSensitivity(current ?? end.rule) };
       const next = isCounted ? state() : applyAutoContinue(state(), sessionId, item, turn.at);
       // A prompt, or the end of the turn, may have come before the mod reported. Claude has it, so it counts all the same.
       update(next === state() ? applyAutoCount(state(), sessionId, isCounted ? 0 : 1, item) : next);
@@ -620,8 +625,9 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       // A note that no hook took is about an older turn.
       if (mayBeOwner(event) || (event.agentId === undefined && event.event === 'SessionEnd')) notes.delete(sessionId);
     },
-    rulesChanged: () => {
+    rulesChanged: (view) => {
       gates.endAll();
+      if (view !== undefined) levels.refresh(view);
     },
     hold: (sessionId, waitId) => {
       gates.hold(sessionId, waitId);
