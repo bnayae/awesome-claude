@@ -1050,8 +1050,11 @@ describe.each(['dialog', 'plan', 'page'] as const)('what Claude wrote before a %
     }
     await leftToOwner(kind, held);
     expect(calls).toEqual([]);
-    expect(logs.join()).toMatch(/^auto check failed: the transcript /);
-    expect(logs.join()).not.toMatch(/QUAGGA|s1\.jsonl/);
+    // The rebuild of the task picture may log first: this test can remove the transcript while it is read.
+    const checks = logs.filter((one) => one.startsWith('auto check failed: ')).join();
+    expect(checks).toMatch(/^auto check failed: the transcript /);
+    expect(checks).not.toContain('s1.jsonl');
+    expect(logs.join()).not.toContain('QUAGGA');
   });
 });
 
