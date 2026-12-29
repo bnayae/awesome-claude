@@ -6453,33 +6453,10 @@ function riskyWord(text3) {
   return mixesScripts(plain) ? "a word with mixed alphabets" : void 0;
 }
 var riskyText = (text3) => riskyWord(text3) !== void 0;
-var QUESTION_MARK = /[?\u037E\u061F\u203D\u2047-\u2049\u2753\u2754\uFE56\uFF1F]/;
-var ASKS = new RegExp(String.raw`${QUESTION_MARK.source}[^\p{L}\p{N}\s]{0,9}(?:\s|$)`, "u");
-var CODE_OR_LINK = /`[^`]*`|\b\w+:\/\/\S+/g;
-var LINE_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/;
-var PROSE_START = new RegExp("^[\"'\u201C\u2018(*`]{0,3}\\p{L}", "u");
-var PROSE_END = /[^\s.\u2026][.!?][)"'”’*`]{0,3}$/;
-var NUMBERED = /(?:^|[\s(])(?:[a-z]|\d{1,2})\)|(?:^|[.:;,?!]\s+)(?:[a-z]|\d{1,2})[.:]\s/i;
-var SENTENCE_END = new RegExp("(?<=(?:\\p{Ll}{4}|\\b(?:it|one|yet|now|too))[)\"'\u201D\u2019*`]{0,3}[.!?][)\"'\u201D\u2019*`]{0,3})(?<!\\b(?:incl|excl|[Aa]pprox|resp|dept|prof|corp|spec|misc|orig)\\.)\\s+(?=[\"'\u201C\u2018(*`]{0,3}\\p{Lu})", "u");
-function sentencesOf(message) {
-  const paragraphs = message.trim().split(/\n[^\S\n]*\n\s*/);
-  const isPlain = ASKS.test(message.replace(CODE_OR_LINK, " ")) && !new RegExp("\\p{Cf}", "u").test(message) && paragraphs.every((text3, i) => PROSE_START.test(text3) && !LINE_BREAK.test(text3) && !NUMBERED.test(text3) && (i === paragraphs.length - 1 ? !text3.endsWith(":") : PROSE_END.test(text3)));
-  return isPlain ? paragraphs.flatMap((text3) => text3.split(SENTENCE_END)) : void 0;
-}
-function chatQuestion({ lastMessage, earlier, splitReply }) {
-  const sentences = sentencesOf(lastMessage);
-  if (sentences === void 0) return [lastMessage, ...splitReply === true ? earlier?.slice(-1) ?? [] : []];
-  const runs = [[]];
-  for (const [i, sentence] of sentences.entries()) {
-    if (i === sentences.length - 1 || QUESTION_MARK.test(sentence)) runs.at(-1)?.push(sentence);
-    else runs.push([]);
-  }
-  return runs.filter((run) => run.length > 0).map((run) => run.join(" "));
-}
 function askedTexts(question) {
   switch (question.kind) {
     case "chat":
-      return chatQuestion(question);
+      return [question.lastMessage, ...question.splitReply === true ? question.earlier?.slice(-1) ?? [] : []];
     case "plan":
       return [question.plan];
     case "dialog":
@@ -7461,12 +7438,16 @@ function createGates({ decide, now, schedule, belowCap, paused, changed }) {
       });
     };
     const gate = { waitId: wait.id, kind, end: end2 };
+    const lastLook = (last) => {
+      const { stillOpen } = input;
+      if (stillOpen === void 0) last(true);
+      else void (async () => stillOpen(call.signal))().then(last, onGone);
+    };
     const answerNow = (answer) => {
       const last = (open2) => {
         end2(open2 && mayAnswer(sessionId, () => input.applies?.(answer.rule) ?? true) ? answer : OWNER);
       };
-      if (input.stillOpen === void 0) last(true);
-      else input.stillOpen(call.signal).then(last, onGone);
+      lastLook(last);
     };
     const answerAtEnd = (answer, windowMs, budget = windowMs + GRACE_MS) => {
       const ms = Math.min(wait.endsAt - now(), windowMs, budget);
@@ -7486,14 +7467,15 @@ function createGates({ decide, now, schedule, belowCap, paused, changed }) {
         answerAtEnd(answer, windowMs, budget - ms);
       });
     };
-    const stopOf = (stop) => {
-      if (stop.by === "agent") return { stop };
-      const rule = rules.find(({ id }) => id === stop.ruleId);
-      return rule !== void 0 && mayAnswer(sessionId, () => input.applies?.(rule) ?? true) ? { stop, rule } : {};
-    };
-    const leftBy = (decision) => {
-      if (decision.kind === "done") return { kind: "owner", done: true };
-      return { kind: "owner", question: decision.question, ...decision.kind === "owner" && decision.stop !== void 0 ? stopOf(decision.stop) : {} };
+    const endWith = (stop) => {
+      const rule = stop.by === "word" ? rules.find(({ id }) => id === stop.ruleId) : void 0;
+      const last = (open2) => {
+        if (ended) return;
+        if (open2 && stop.by === "agent") left = { ...left, stop };
+        if (open2 && rule !== void 0 && mayAnswer(sessionId, () => input.applies?.(rule) ?? true)) left = { ...left, stop, rule };
+        end2(OWNER);
+      };
+      lastLook(last);
     };
     const decided = (decision) => {
       if (ended) return;
@@ -7503,7 +7485,11 @@ function createGates({ decide, now, schedule, belowCap, paused, changed }) {
         end2(OWNER);
         return;
       }
-      left = leftBy(decision);
+      left = decision.kind === "done" ? { kind: "owner", done: true } : { kind: "owner", question: decision.question };
+      if (decision.kind === "owner" && decision.stop !== void 0) {
+        endWith(decision.stop);
+        return;
+      }
       const rule = decision.kind === "answer" ? rules.find(({ id }) => id === decision.ruleId) : void 0;
       if (decision.kind !== "answer" || rule === void 0) {
         end2(OWNER);
