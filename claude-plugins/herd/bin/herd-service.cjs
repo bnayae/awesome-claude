@@ -6228,7 +6228,7 @@ function readDecision(json) {
 function parseDecision(output) {
   return readDecision(parseJson(output)) ?? new Error("no decision in the helper output");
 }
-var RISKY_STARTS = /\b(?:delet|remov|eras|overwrit|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|purg|discard|cleanup|upload|rollout|uninstall|kubectl)|\brm\s+\S/i;
+var RISKY_STARTS = /\b(?:delet|remov|eras|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|purg|discard|cleanup|upload|rollout|uninstall|kubectl)|\brm\s+\S/i;
 var NAME_PART = String.raw`(?!["'’”]?(?:[-\s]+now["'’”]?)?(?:[-\s]+(?:button|page|flow|box|form|link|screen|view|component|endpoint|history|list|table|model|order|type|event)s?\b|\.\w))`;
 var DETERMINER = "(?:it|this|that|them|these|those|a|an|the|all|another|more|some|our|your|my|\\d+|two|three|four|five|six|seven|eight|nine|ten|several|many|extra)";
 var BEFORE_NOUN = String.raw`(?<!\b(?:blog|http|a|the|this|that|each|every|per|new|last|one|(?:the|a|your|my)\s+(?:first|next))\s)`;
@@ -6259,7 +6259,19 @@ var RISKY_USES = [
   /\bgit(?:\s+-\S+(?:\s+(?!(?:clean|restore)\b)(?:"[^"]*"|'[^']*'|[^\s"'-]\S*))?){0,8}\s+(?:clean|restore)\b/i,
   /\bterraform(?:\s+-(?:"[^"]*"|'[^']*'|[^\s"'])+){0,8}\s+apply\b/i
 ];
-var isRisky = (text3) => RISKY_STARTS.test(text3) || RISKY_USES.some((use) => use.test(text3));
+var NEVER_OVERWRITES = /(?<![\w-])(?:never[ \t]+(?:overwrites?|(?:be[ \t]+)?overwritten)|(?:will[ \t]+not|won['’]t)[ \t]+(?:overwrite|be[ \t]+overwritten))(?![\w-])/gi;
+var CONDITION_AFTER = /\b(?:until|unless|without|before|except|but|yet|now)\b/i;
+var CONDITION_BEFORE = /\b(?:until|unless|without|before|except|almost|nearly|practically|mostly|usually|normally|probably)\b/i;
+var SENTENCE_END = /(?:[?!]|(?<!\b(?:e\.g|i\.e|etc|vs))\.)["'”’)\]]*(?=\s+(?!(?:[Uu]nless|[Uu]ntil|[Ee]xcept|[Bb]ut)\b)[^\sa-z]|\s*$)|\n(?=[ \t]*(?:\n|[-*•][ \t]|\d+[.)][ \t]))/;
+function withoutPromises(text3) {
+  return text3.replace(NEVER_OVERWRITES, (promise, at2) => {
+    const before = text3.slice(0, at2).split(SENTENCE_END).at(-1) ?? "";
+    const after = text3.slice(at2 + promise.length).split(SENTENCE_END, 1)[0] ?? "";
+    return CONDITION_BEFORE.test(before) || CONDITION_AFTER.test(after) ? promise : "";
+  });
+}
+var isRisky = (text3) => RISKY_STARTS.test(text3) || /\boverwr[io]t/i.test(withoutPromises(text3)) || RISKY_USES.some((use) => use.test(text3));
+var overwrites = (text3) => text3.match(/\boverwr[io]t/gi)?.length ?? 0;
 function plainText(text3) {
   return text3.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "").replaceAll("_", " ");
 }
@@ -6269,7 +6281,7 @@ function mixesScripts(text3) {
 }
 function riskyText(text3) {
   const plain = plainText(text3);
-  return isRisky(text3) || isRisky(plain) || mixesScripts(plain);
+  return isRisky(text3) || isRisky(plain) || overwrites(text3) !== overwrites(plain) || mixesScripts(plain);
 }
 function textsOf2(question) {
   switch (question.kind) {

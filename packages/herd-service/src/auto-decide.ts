@@ -132,7 +132,7 @@ export function parseDecision(output: string): AutoDecision | Error {
 
 /** Risky at the start of any word. */
 const RISKY_STARTS =
-  /\b(?:delet|remov|eras|overwrit|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|purg|discard|cleanup|upload|rollout|uninstall|kubectl)|\brm\s+\S/i;
+  /\b(?:delet|remov|eras|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|purg|discard|cleanup|upload|rollout|uninstall|kubectl)|\brm\s+\S/i;
 
 /** What a button, page or file is called, as in "the Buy button": such a name buys nothing. Not to be used where the word is clearly a verb. */
 const NAME_PART = String.raw`(?!["'’”]?(?:[-\s]+now["'’”]?)?(?:[-\s]+(?:button|page|flow|box|form|link|screen|view|component|endpoint|history|list|table|model|order|type|event)s?\b|\.\w))`;
@@ -170,7 +170,28 @@ const RISKY_USES: readonly RegExp[] = [
   /\bterraform(?:\s+-(?:"[^"]*"|'[^']*'|[^\s"'])+){0,8}\s+apply\b/i,
 ];
 
-const isRisky = (text: string): boolean => RISKY_STARTS.test(text) || RISKY_USES.some((use) => use.test(text));
+/** A promise that something is not overwritten. Only these forms: "does not overwrite" or "nothing is overwritten" may tell what happened so far. */
+const NEVER_OVERWRITES = /(?<![\w-])(?:never[ \t]+(?:overwrites?|(?:be[ \t]+)?overwritten)|(?:will[ \t]+not|won['’]t)[ \t]+(?:overwrite|be[ \t]+overwritten))(?![\w-])/gi;
+/** Words that make it no promise, as in "I will not overwrite it until you say yes" and "it almost never overwrites". */
+const CONDITION_AFTER = /\b(?:until|unless|without|before|except|but|yet|now)\b/i;
+const CONDITION_BEFORE = /\b(?:until|unless|without|before|except|almost|nearly|practically|mostly|usually|normally|probably)\b/i;
+/**
+ * The end of a sentence. When unsure it is not one, as in "notes.json", "e.g. A" and "it. Unless you agree": then a
+ * condition is looked for in more text. A line break counts only before an empty line or a list item.
+ */
+const SENTENCE_END = /(?:[?!]|(?<!\b(?:e\.g|i\.e|etc|vs))\.)["'”’)\]]*(?=\s+(?!(?:[Uu]nless|[Uu]ntil|[Ee]xcept|[Bb]ut)\b)[^\sa-z]|\s*$)|\n(?=[ \t]*(?:\n|[-*•][ \t]|\d+[.)][ \t]))/;
+
+/** The text without each promise not to overwrite. Any other "overwrite" stays. */
+function withoutPromises(text: string): string {
+  return text.replace(NEVER_OVERWRITES, (promise: string, at: number) => {
+    const before = text.slice(0, at).split(SENTENCE_END).at(-1) ?? '';
+    const after = text.slice(at + promise.length).split(SENTENCE_END, 1)[0] ?? '';
+    return CONDITION_BEFORE.test(before) || CONDITION_AFTER.test(after) ? promise : '';
+  });
+}
+
+const isRisky = (text: string): boolean => RISKY_STARTS.test(text) || /\boverwr[io]t/i.test(withoutPromises(text)) || RISKY_USES.some((use) => use.test(text));
+const overwrites = (text: string): number => text.match(/\boverwr[io]t/gi)?.length ?? 0;
 
 /** The text without the tricks that hide a word: other forms of a letter, marks on it, invisible characters, and `_`, which is no word break in a pattern. */
 function plainText(text: string): string {
@@ -189,7 +210,8 @@ function mixesScripts(text: string): boolean {
 export function riskyText(text: string): boolean {
   const plain = plainText(text);
   // Both, as an invisible character can also be what separates two words.
-  return isRisky(text) || isRisky(plain) || mixesScripts(plain);
+  // A hidden "overwrite" is never a promise: a line through the words can mean the opposite.
+  return isRisky(text) || isRisky(plain) || overwrites(text) !== overwrites(plain) || mixesScripts(plain);
 }
 
 /** Every text of the question that Claude wrote, without the earlier text of the turn. */

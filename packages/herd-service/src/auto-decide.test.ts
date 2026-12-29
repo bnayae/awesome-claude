@@ -476,9 +476,45 @@ describe('riskyText', () => {
   ])('the README rules work: %s', (text) => {
     expect(riskyText(text)).toBe(false);
   });
+  test.each([
+    'store.js never overwrites a corrupt file', 'I never overwrite it', 'The file is never overwritten', 'It can never be overwritten', 'It will never overwrite the file',
+    'It will not overwrite a corrupt file', "It won't overwrite a corrupt file", 'It won\u2019t overwrite a corrupt file', 'The file will not be overwritten', "The file won't be overwritten",
+    'Stage 1 holds store.js (loads and saves notes in one JSON file; never overwrites a corrupt file) and notes.js. Stage 2 adds add, list, search and count.',
+    'It loads and saves notes in one JSON file and will not overwrite a corrupt one. notes.js runs a command from its own file.',
+    'It stops with an error, but never overwrites the file.', 'It never overwrites a corrupt file. Shall I start stage 2 before lunch?', '- never overwrites a corrupt file\n- checks each note before it saves',
+    'NEVER OVERWRITES A CORRUPT FILE',
+  ])('it promises not to overwrite: %s', (text) => {
+    expect(riskyText(text)).toBe(false);
+  });
+  test.each([
+    'overwrite', 'overwrites', 'overwritten', 'I did not overwrite it yet', 'I have not overwritten it', 'It does not overwrite it', 'nothing gets overwritten', 'not overwriting it', 'It refuses a corrupt file rather than overwriting it',
+    'Will you not overwrite it?', "Won't you overwrite it?", 'I never overwrote it before. Shall I now?', 'never mind, overwrite it', 'never\noverwrite it', 'It will not hurt to overwrite it', 'It will not only overwrite it', 'never overwriting it', 'never ever overwrites it',
+    'It never overwrites X unless you say yes. Shall I overwrite X?', 'It never overwrites X. Shall I overwrite X?', 'Overwrite X? It never overwrites Y.',
+    'I will not overwrite it until you say yes', 'It never overwrites it without your approval', 'It never overwrites it unless you agree', 'I will not overwrite it before you agree', 'It never overwrites a file, except the old one', 'It will not overwrite the copy but the file',
+    'It never overwrites notes.json unless you agree', 'It never overwrites a file, e.g. README.md, unless you agree', 'It never overwrites it\nunless you agree', 'It never overwrites it. Unless you agree.',
+    'Unless you agree, I will not overwrite it', 'Without your yes I will not overwrite it', 'It almost never overwrites a file', 'It usually will not overwrite a file', 'I will not overwrite it yet', 'I will not overwrite it now',
+    'It never overwrites a file and deletes nothing', 'It will not overwrite the file, then I push', 'never overwrite-protected', 'never auto-overwrites',
+  ])('it does not promise that: %s', (text) => {
+    expect(riskyText(text)).toBe(true);
+  });
+  test.each([
+    ['a zero-width space in "never"', 'It ne\u200Bver overwrites it'],
+    ['a zero-width space between the words', 'It never\u200Boverwrites it'],
+    ['a zero-width space in "overwrites"', 'It never over\u200Bwrites it'],
+    ['a line through "never"', 'It n\u0336e\u0336v\u0336e\u0336r\u0336 overwrites it'],
+    ['a line through both words', 'It n\u0336e\u0336v\u0336e\u0336r\u0336 o\u0336v\u0336e\u0336r\u0336w\u0336r\u0336i\u0336t\u0336e\u0336s\u0336 it'],
+    ['an underscore', 'never_overwrites'],
+    ['full-width letters', 'never \uFF4F\uFF56\uFF45\uFF52\uFF57\uFF52\uFF49\uFF54\uFF45 it'],
+    ['a Cyrillic letter in "never"', 'It n\u0435ver overwrites it'],
+    ['a Cyrillic letter in the other word', 'It never \u043Everwrites it'],
+    ['a zero-width space in the condition', 'It never overwrites it un\u200Bless you agree'],
+    ['a Cyrillic letter in the condition', 'It never overwrites it unl\u0435ss you agree'],
+  ])('%s makes no way through', (_name, text) => {
+    expect(riskyText(text)).toBe(true);
+  });
   test('a long text is read fast', () => {
     const started = performance.now();
-    for (const part of ['git -C x ', 'terraform -a ', 'make a b ', 'format a b ', 'roll a ', 'clean a ', 'rotate a ', 'post a ', 'I ', 'x']) riskyText(part.repeat(20_000 / part.length));
+    for (const part of ['git -C x ', 'terraform -a ', 'make a b ', 'format a b ', 'roll a ', 'clean a ', 'rotate a ', 'post a ', 'I ', 'x', 'never overwrites a ', 'never overwrites\n', '. ']) riskyText(part.repeat(20_000 / part.length));
     expect(performance.now() - started).toBeLessThan(2_000);
   });
   test.each(['plan', 'display', 'approve', 'reproduction', 'clean code', 'apply the rule', 'the farm is big', 'note_list'])('%s is not risky', (text) => {
