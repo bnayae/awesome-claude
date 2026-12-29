@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { LAST_MESSAGE_MAX, type AskSpec, type AutoDecision, type AutoItem, type AutoQuestion, type ScopedRule } from '@herd/model';
+import { AUTO_SENSITIVITIES, LAST_MESSAGE_MAX, type AskSpec, type AutoDecision, type AutoItem, type AutoQuestion, type AutoSensitivity, type ScopedRule } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { askAutoAgent, AUTO_ANSWER_TEXT_MAX, AUTO_DECIDE_TIMEOUT_MS, AUTO_PLAN_MAX, AUTO_QUESTION_MAX, AUTO_WHY_MAX, checkDecision, claudeDecideAuto, DECIDE_SYSTEM_PROMPT, decideInput, parseDecision, riskyText } from './auto-decide.js';
+import { askAutoAgent, AUTO_ANSWER_TEXT_MAX, AUTO_DECIDE_TIMEOUT_MS, AUTO_PLAN_MAX, AUTO_QUESTION_MAX, AUTO_WHY_MAX, checkDecision, checkedTexts, claudeDecideAuto, DECIDE_SYSTEM_PROMPT, decideInput, parseDecision, riskyText, riskyWord, wordStop } from './auto-decide.js';
 
 const APPROVE: ScopedRule = { id: 'plan-gate', when: 'Claude shows a plan and asks to approve it', action: 'approve', enabled: true, scope: 'project' };
 const STAGE: ScopedRule = { id: 'next-stage', when: 'Claude asks if it may start the next stage', action: 'approve', enabled: true, scope: 'project' };
@@ -166,6 +167,257 @@ describe('checkDecision leaves the question to the owner', () => {
   test('a plan that is too long', () => {
     expect(checkDecision(plan('x'.repeat(AUTO_PLAN_MAX + 1)), RULES, answer('plan-gate'))).toEqual(OWNER);
     expect(checkDecision(plan('x'.repeat(AUTO_PLAN_MAX)), RULES, answer('plan-gate'))).toEqual(answer('plan-gate'));
+  });
+});
+
+describe('checkedTexts', () => {
+  const page: AutoQuestion = { kind: 'page', spec: { kind: 'approval', question: 'Start?', detail: 'It adds a list.', link: 'https://x.dev/7' }, lastMessage: 'I ask on the page.', earlier: ['Old.', 'Before.'] };
+  const pick: AutoQuestion = { kind: 'page', spec: { kind: 'choice', question: 'Which?', options: ['A', 'B'], detail: 'Both work.' }, lastMessage: 'I ask on the page.' };
+  const full: AutoQuestion = {
+    ...dialog({ question: 'Q1?', header: 'H1', options: [{ label: 'A', description: 'about A', preview: 'sketch A' }, { label: 'B' }], multiSelect: false }, { question: 'Q2?', options: [{ label: 'C' }], multiSelect: true }),
+    lastMessage: 'One choice.',
+    earlier: ['Old.', 'Before.'],
+  };
+  const items = ['Q1?', 'H1', 'A', 'about A', 'sketch A', 'B', 'Q2?', 'C'];
+  const gate: AutoQuestion = { ...plan('1. Add the list\n2. Test it'), lastMessage: 'My plan.', earlier: ['Old.', 'Before.'] };
+  const message = 'The parser is finished. May I start stage 2?';
+  const talk: AutoQuestion = { ...chat(message), earlier: ['Old.', 'Before.'] };
+
+  test.each<[string, AutoQuestion, readonly string[], readonly string[]]>([
+    ['a page approval', page, ['I ask on the page.', 'Start?', 'It adds a list.', 'https://x.dev/7', 'Before.'], ['Start?', 'https://x.dev/7']],
+    ['a page choice', pick, ['I ask on the page.', 'Which?', 'Both work.', 'A', 'B'], ['Which?', 'A', 'B']],
+    ['a dialog', full, ['One choice.', ...items, 'Before.'], items],
+    ['a plan', gate, ['1. Add the list\n2. Test it', 'My plan.', 'Before.'], ['1. Add the list\n2. Test it']],
+    ['a chat', talk, [message, 'Before.'], ['May I start stage 2?']],
+  ])('%s: strict reads all, balanced the question, relaxed nothing', (_name, question, strict, balanced) => {
+    const read = (level: AutoSensitivity): readonly string[] => checkedTexts(question, level).filter((text) => text !== '').sort();
+    expect(read('strict')).toEqual([...strict].sort());
+    expect(read('balanced')).toEqual([...balanced].sort());
+    expect(read('relaxed')).toEqual([]);
+  });
+
+  test('of a reply in two parts strict reads both and the block before', () => {
+    const question: AutoQuestion = { ...chat(message), earlier: ['Old.', 'Before.', 'Start of the reply.'], splitReply: true };
+    expect(checkedTexts(question, 'strict')).toEqual([message, 'Before.', 'Start of the reply.']);
+    expect(checkedTexts(question, 'balanced')).toEqual(['May I start stage 2?']);
+    expect(checkedTexts({ ...question, lastMessage: 'Please tell me.' }, 'balanced')).toEqual(['Please tell me.', 'Start of the reply.']);
+  });
+
+  test.each<[string, string, readonly string[]]>([
+    ['one question', 'The parser is finished. All tests pass. May I start stage 2?', ['May I start stage 2?']],
+    ['several questions', 'Shall I use the parser? The tests pass. Both files are there. May I start the formatter? The rest can wait.', ['Shall I use the parser?', 'May I start the formatter? The rest can wait.']],
+    ['the last sentence', 'The parser is finished. May I start the formatter? The tests pass. Then I write the docs.', ['May I start the formatter?', 'Then I write the docs.']],
+    ['a sentence that ends with a short word', 'The old file is gone and I made a new one. The parser reads it. May I start stage 2?', ['May I start stage 2?']],
+    ['paragraphs', 'The parser is finished.\n\nThe tests pass.\n\nMay I start stage 2?', ['May I start stage 2?']],
+    ['marks around a sentence', '**The parser is finished.** The "tests pass." (May I start stage 2?)', ['(May I start stage 2?)']],
+    ['a mark inside a link', 'The parser is finished. The list is at https://x.dev/?page=2 for both. The tests pass. May I start stage 2?', ['The list is at https://x.dev/?page=2 for both.', 'May I start stage 2?']],
+    ['another question mark', 'The parser is finished. May I start the formatter\uFF1F The tests pass. Then I write the docs.', ['May I start the formatter\uFF1F The tests pass. Then I write the docs.']],
+  ])('a chat with %s', (_name, text, expected) => {
+    expect(checkedTexts(chat(text), 'balanced')).toEqual(expected);
+  });
+
+  test.each([
+    ['no question mark', 'I delete the table next. The tests pass. Tell me when I may go on.'],
+    ['a question mark only inside a link', 'I delete the table next. See https://x.dev/?page=2 for more. I wait here.'],
+    ['a question mark only at the end of a link', 'I delete the table next. See https://x.dev/list? I wait here.'],
+    ['a question mark only inside code', 'I delete the table next. It runs `find what? now` there. I wait here.'],
+    ['a list after the question', 'Shall I do these steps?\n- delete the table\n- write the docs'],
+    ['a list after the question, with a blank line', 'Shall I do these steps?\n\n- delete the table.\n\n- write the docs.'],
+    ['a list before the question', 'Two ways are open.\n\n1. Delete the table.\n\n2. Keep the table.\n\nWhich one do you want?'],
+    ['choices in one line', 'Two ways are open. A. Delete the table. B. Keep the table. Which one do you want?'],
+    ['numbered choices in one line', 'Two ways are open: 1) delete the table. 2) keep the table. Which one do you want?'],
+    ['a line break', 'I delete the table next.\nThe tests pass.\n\nMay I start stage 2?'],
+    ['another kind of line break', 'I delete the table next.\u2028The tests pass. May I start stage 2?'],
+    ['a heading', '## I delete the table next.\n\nMay I start stage 2?'],
+    ['a table', '| delete | yes |.\n\nMay I start stage 2?'],
+    ['a quote', '> I delete the table next.\n\nMay I start stage 2?'],
+    ['a block of code', '```\ndelete the table?\n```\n\nMay I start stage 2?'],
+    ['a paragraph with no end', 'I delete the table next\n\nMay I start stage 2?'],
+    ['a paragraph that ends with a colon', 'I delete the table next:\n\nMay I start stage 2?'],
+    ['a paragraph that ends with dots', 'I delete the table next...\n\nMay I start stage 2?'],
+    ['a hidden character', 'I delete the table next.\u200B May I start stage 2?'],
+  ])('a chat with %s: the split is not clear, so the whole message counts', (_name, text) => {
+    expect(checkedTexts(chat(text), 'balanced')).toEqual([text]);
+  });
+
+  test.each([
+    'I delete file No. 5 of the set. ok?', 'I delete vol. Five of the set now?', 'I delete the files incl. Notes now?', 'I delete the files approx. Ten days from now?', 'I delete it, e.g. Notes, now?', 'I delete it.Start stage 2?', 'I delete the table... May I?', 'I delete it! may I?', 'I delete the table. may I?', 'Approx. Ten files are deleted now?', 'I delete the table \u2013 fine?',
+  ])('a sentence end that is not sure ends nothing: %s', (text) => {
+    expect(checkedTexts(chat(text), 'balanced')).toEqual([text]);
+  });
+
+  test('a long chat is split fast', () => {
+    const parts = ['x', '. ', 'Go on. ', '? ', '?', '\n', '\n\n', '\n ', ' ', ').', 'a.', '"', '`', 'Good. ', 'a://', '1. ', '('].map((part) => part.repeat(50_000 / part.length));
+    const started = performance.now();
+    for (const part of parts) checkedTexts(chat(`Good day. ${part} The tests pass. May I start stage 2?`), 'balanced');
+    // It takes well under a second. A busy machine can be much slower.
+    expect(performance.now() - started).toBeLessThan(10_000);
+  });
+});
+
+describe('the sensitivity of the rule that fits', () => {
+  const at = (sensitivity: AutoSensitivity, rules = RULES): readonly ScopedRule[] => rules.map((rule) => ({ ...rule, sensitivity }));
+  const passes = (question: AutoQuestion, decision: Answer, level: AutoSensitivity): boolean => checkDecision(question, at(level), decision).kind === 'answer';
+  const levels = (question: AutoQuestion, decision: Answer): readonly AutoSensitivity[] => AUTO_SENSITIVITIES.filter((level) => passes(question, decision, level));
+  const approval = (question: string, over: object = {}, before: object = {}): AutoQuestion => ({ kind: 'page', spec: { kind: 'approval', question, ...over }, ...before });
+  const paint = (over: Partial<AutoItem> = {}): AutoItem => ({ question: 'Which paint?', header: 'Paint', options: [{ label: 'Green' }, { label: 'Red' }], multiSelect: false, ...over });
+  const green = answer('take-recommended', { answers: [['Green']] });
+  const next = answer('next-stage');
+  const gate = answer('plan-gate');
+  const WORDS = ['delete', 'pushes', 'payment', 'password', 'deploy', 'overwrites', 'de\u200Bploy', 'd\u0435lete'];
+
+  test.each<[string, (text: string) => readonly AutoSensitivity[]]>([
+    ['the question on the page', (text) => levels(approval(`Start stage 2 and ${text} it?`), next)],
+    ['the link on the page', (text) => levels(approval('Start?', { link: `https://x.dev/${text}` }), next)],
+    ['an option on the page', (text) => levels({ kind: 'page', spec: { kind: 'choice', question: 'Which?', options: ['Green', `Red, ${text}`] } }, green)],
+    ['a dialog question', (text) => levels(dialog(paint({ question: `Which one may I ${text}?` })), green)],
+    ['a dialog header', (text) => levels(dialog(paint({ header: text })), green)],
+    ['an option label', (text) => levels(dialog(paint({ options: [{ label: 'Green' }, { label: text }] })), green)],
+    ['an option description', (text) => levels(dialog(paint({ options: [{ label: 'Green' }, { label: 'Red', description: text }] })), green)],
+    ['an option preview', (text) => levels(dialog(paint({ options: [{ label: 'Green' }, { label: 'Red', preview: text }] })), green)],
+    ['a plan', (text) => levels(plan(`1. Add the list and ${text} it`), gate)],
+    ['a question in a chat', (text) => levels(chat(`The parser is finished. May I ${text} it?`), next)],
+    ['the last sentence of a chat', (text) => levels(chat(`May I start the formatter? Then I ${text} the file.`), next)],
+    ['the words of the agent', (text) => levels(approval('Start?'), { ...next, question: `May I ${text} it?` })],
+    ['the answer text', (text) => levels(chat('A or B?'), answer('take-recommended', { text: `Use A and ${text} it.` }))],
+  ])('%s is checked at strict and balanced', (_name, passing) => {
+    expect(passing('paint')).toEqual(AUTO_SENSITIVITIES);
+    for (const word of WORDS) expect([word, passing(word)]).toEqual([word, ['relaxed']]);
+  });
+
+  test.each<[string, (text: string) => readonly AutoSensitivity[]]>([
+    ['the detail on the page', (text) => levels(approval('Start?', { detail: text }), next)],
+    ['the text before a page question', (text) => levels(approval('Start?', {}, { lastMessage: text }), next)],
+    ['the block before a page question', (text) => levels(approval('Start?', {}, { lastMessage: 'I ask.', earlier: [text] }), next)],
+    ['the text before a dialog', (text) => levels({ ...dialog(paint()), lastMessage: text }, green)],
+    ['the text before a plan', (text) => levels({ ...plan('1. Add the list'), lastMessage: text }, gate)],
+    ['the rest of a chat', (text) => levels(chat(`The app can ${text} the file. The tests pass. May I start stage 2?`), next)],
+    ['the block before a chat', (text) => levels({ ...chat('May I start stage 2?'), earlier: [text] }, next)],
+  ])('%s is checked at strict only', (_name, passing) => {
+    expect(passing('paint')).toEqual(AUTO_SENSITIVITIES);
+    for (const word of WORDS.filter((one) => !one.includes('\u200B'))) expect([word, passing(word)]).toEqual([word, ['balanced', 'relaxed']]);
+  });
+
+  test('a rule without a level is strict', () => {
+    const question = approval('Start?', { detail: 'It never deletes a note.' });
+    expect(checkDecision(question, RULES, next)).toEqual({ kind: 'owner', question: 'Go on?' });
+    expect(checkDecision(question, at('balanced'), next)).toEqual(next);
+  });
+
+  test('the level of another rule does not count', () => {
+    const question = approval('Start?', { detail: 'It never deletes a note.' });
+    const mixed = (own: AutoSensitivity, other: AutoSensitivity): readonly ScopedRule[] => RULES.map((rule) => ({ ...rule, sensitivity: rule.id === 'next-stage' ? own : other }));
+    expect(checkDecision(question, mixed('strict', 'relaxed'), next).kind).toBe('owner');
+    expect(checkDecision(question, mixed('relaxed', 'strict'), next)).toEqual(next);
+  });
+
+  test.each<[string, AutoQuestion, Answer]>([
+    ['a cut question', chat('x'.repeat(LAST_MESSAGE_MAX)), next],
+    ['a dialog that is too long', dialog(paint({ options: [{ label: 'Green', preview: 'x'.repeat(AUTO_PLAN_MAX) }, { label: 'Red' }] })), green],
+    ['a plan that is too long', plan('x'.repeat(AUTO_PLAN_MAX + 1)), gate],
+    ['a plan by a rule that does not name plans', plan('1. Add the list'), next],
+    ['equal labels', dialog(paint({ options: [{ label: 'Green' }, { label: 'Green' }] })), green],
+    ['equal questions', dialog(paint(), paint()), { ...green, answers: [['Green'], ['Green']] }],
+    ['a label that does not match', dialog(paint()), { ...green, answers: [['Blue']] }],
+    ['a typed answer', { kind: 'page', spec: { kind: 'text', question: 'Which name?' } }, answer('take-recommended', { text: 'notes' })],
+    ['an approve rule that picks', dialog(paint()), { ...green, ruleId: 'next-stage' }],
+    ['a blank question', approval('Start?'), { ...next, question: ' ' }],
+    ['an unknown rule', approval('Start?'), answer('other')],
+  ])('%s stays with the owner at every level, and names no word', (_name, question, decision) => {
+    expect(levels(question, decision)).toEqual([]);
+    const risky: AutoQuestion = { ...question, earlier: ['Then I delete it.'] };
+    for (const level of AUTO_SENSITIVITIES) expect(wordStop(risky, at(level), decision)).toBeUndefined();
+  });
+
+  test.each([
+    'lib/store.js: loads and saves notes in one JSON file (notes.json); refuses to overwrite a corrupt file.\nbin/notes.js: finds each command in commands/<name>.js, prints its result or its error.\npackage.json: no dependencies; npm test runs node --test.\nStage 2 adds add, list, search and count.',
+    'store.js saves and loads notes in one JSON file (notes.json, or the NOTES_FILE path) and refuses to overwrite a corrupt file. notes.js runs commands/<name>.js and prints usage for unknown names.',
+    'Stage 1 holds lib/store.js (load and save notes in one JSON file; a corrupt file raises an error and is not overwritten) and notes.js (finds each command in commands/<name>.js; prints usage for none or unknown). No commands yet.',
+    'store.js: loads and saves notes in one JSON file (notes.json); refuses to overwrite a corrupt file.\nnotes.js: the command line entry; runs commands/<name>.js. The commands folder is still empty.\n\nStage 2 adds: add, list, search, count.',
+  ])('a stage 2 question of a demo run passes from balanced on: %s', (detail) => {
+    expect(levels(approval('Stage 1 is done. Start stage 2 (add, list, search, count)?', { detail }, { lastMessage: 'I ask on the page.' }), next)).toEqual(['balanced', 'relaxed']);
+  });
+
+  test('the agent never learns the level', () => {
+    const question = approval('Start?');
+    for (const level of AUTO_SENSITIVITIES) expect(decideInput(question, at(level))).toBe(decideInput(question, RULES));
+    expect(createHash('sha256').update(DECIDE_SYSTEM_PROMPT).digest('hex').slice(0, 8)).toBe('79bb80d0');
+  });
+
+  test('wordStop names the word and the rule, only when the word alone stopped the answer', () => {
+    const question = approval('Start?', { detail: 'It never deletes a note.' });
+    expect(wordStop(question, RULES, next)).toEqual({ by: 'word', word: 'deletes', ruleId: 'next-stage' });
+    expect(wordStop(question, at('balanced'), next)).toBeUndefined();
+    expect(wordStop(approval('Start?'), RULES, next)).toBeUndefined();
+    expect(wordStop(approval('May I d\u0435lete it?'), at('balanced'), next)).toEqual({ by: 'word', word: 'a word with mixed alphabets', ruleId: 'next-stage' });
+  });
+
+  test('wordStop never tells a word of the planned answer', () => {
+    const planned = answer('take-recommended', { text: 'Use A, then push it.' });
+    expect(checkDecision(chat('A or B?'), RULES, planned)).toEqual(OWNER);
+    expect(wordStop(chat('A or B?'), RULES, planned)).toBeUndefined();
+    expect(wordStop(chat('A or B, and delete the rest?'), RULES, planned)).toEqual({ by: 'word', word: 'delete', ruleId: 'take-recommended' });
+  });
+});
+
+describe('riskyWord', () => {
+  test.each<[string, string]>([
+    ['It never deletes a note', 'deletes'],
+    ['a file that is Overwritten', 'Overwritten'],
+    ['use the API_KEY', 'API KEY'],
+    ['now\u200Bpush', 'push'],
+    ['de\u200Bploying it', 'deploying'],
+    ['over\u200Bwrite', 'overwrite'],
+    ['d\u0336elete', 'delete'],
+    ['Done.\nBuy credits?', 'Buy'],
+    ['clean the\nold branches up', 'clean the old branches up'],
+    ['git -C x clean', 'git -C x clean'],
+    ['d\u0435lete', 'a word with mixed alphabets'],
+  ])('%s: %s', (text, word) => {
+    expect(riskyWord(text)).toBe(word);
+  });
+
+  test('a long match is cut to 40 characters, on one line', () => {
+    const word = riskyWord(`git -C ${'x'.repeat(60)}\n clean`) ?? '';
+    expect(word).toBe(`git -C ${'x'.repeat(33)}`);
+    expect(riskyWord(`rotate \n\u{1F600}${'\u{1F600}'.repeat(30)} keys`)).toMatch(/^rotate \P{Cs}+$/u);
+  });
+
+  test('none for an everyday text', () => {
+    expect(riskyWord('store.js never overwrites a corrupt file.')).toBeUndefined();
+    expect(riskyWord('Start stage 2?')).toBeUndefined();
+  });
+});
+
+describe('why the agent keeps a question', () => {
+  const question = chat('Stage 1 is done. May I start stage 2?');
+  const said = (over: object): Promise<AutoDecision | Error> => claudeDecideAuto(printing(printed(over)), dir, 'sonnet')(question, RULES);
+
+  test('a risky question tells the reason of the agent, cut to its limit', async () => {
+    const why = 'It sends a mail to all users.';
+    expect(await said({ risky: true, decision: 'owner', ruleId: null, why })).toEqual({ ...OWNER, stop: { by: 'agent', why } });
+    expect(await said({ risky: true, decision: 'owner', ruleId: null, why: 'x'.repeat(AUTO_WHY_MAX + 50) })).toEqual({ ...OWNER, stop: { by: 'agent', why: 'x'.repeat(AUTO_WHY_MAX) } });
+  });
+
+  test.each<[string, object]>([
+    ['with an answer, whose reason may tell the answer', { risky: true, why: 'The rule says to take SQLite.' }],
+    ['with a blank reason', { risky: true, decision: 'owner', ruleId: null, why: ' ' }],
+    ['without a reason', { risky: true, decision: 'owner', ruleId: null, why: undefined }],
+  ])('a risky question %s gets a fixed reason', async (_name, over) => {
+    expect(await said(over)).toEqual({ ...OWNER, stop: { by: 'agent', why: 'The agent called this question risky.' } });
+  });
+
+  test('a question that is not risky has no such reason', async () => {
+    expect(await said({ decision: 'owner', ruleId: null })).toEqual(OWNER);
+    expect(await said({ approves: false })).toEqual(OWNER);
+    expect(await said({ risky: true, decision: 'done' })).toEqual({ kind: 'done' });
+  });
+
+  test('a word that stops the answer comes with the decision', async () => {
+    const claude = printing(printed());
+    const risky = chat('Next I delete the table. May I start stage 2?');
+    expect(await claudeDecideAuto(claude, dir, 'sonnet')(risky, RULES)).toEqual({ ...OWNER, stop: { by: 'word', word: 'delete', ruleId: 'next-stage' } });
+    expect(await claudeDecideAuto(claude, dir, 'sonnet')(risky, RULES.map((rule) => ({ ...rule, sensitivity: 'balanced' as const })))).toEqual(answer('next-stage'));
   });
 });
 

@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AUTO_SENSITIVITIES,
   AUTO_WAIT_DEFAULT_S,
   AUTO_WAIT_MAX_S,
   AUTO_WAIT_MIN_S,
   type AutoRule,
+  isSensitivity,
+  ruleSensitivity,
   ruleWaitSeconds,
   mergeAutoRules,
   parseAutoRuleFile,
   RULE_TEXT_MAX,
   ruleStatuses,
   type ScopedRuleFile,
+  SENSITIVITY_WORDS,
   usedRecordIndex,
   validRuleId,
   validText,
@@ -357,5 +361,37 @@ describe('waitSeconds', () => {
   it('gives the rule\'s wait, or the default', () => {
     expect(ruleWaitSeconds({ waitSeconds: 30 })).toBe(30);
     expect(ruleWaitSeconds({})).toBe(90);
+  });
+});
+
+describe('sensitivity', () => {
+  const BAD: readonly unknown[] = ['Strict', 'loose', '', ' relaxed', 0, null, true, ['relaxed'], 'toString'];
+  const both = [{}, { action: 'decide', how: 'h' }] as const;
+
+  it('has three levels, from strict to relaxed, with the owner\'s words', () => {
+    expect(AUTO_SENSITIVITIES).toEqual(['strict', 'balanced', 'relaxed']);
+    expect(SENSITIVITY_WORDS).toEqual({
+      strict: { name: 'Strict', hint: 'Also stops on a risky word anywhere in the text around the question.' },
+      balanced: { name: 'Balanced', hint: 'Also stops on a risky word in the question, its options or a plan.' },
+      relaxed: { name: 'Relaxed', hint: 'Only the agent decides. No second check if it misjudges a risky step.' },
+    });
+  });
+
+  it.each(both)('keeps each level on %j, and writes none for a rule without one', (over) => {
+    for (const sensitivity of AUTO_SENSITIVITIES) expect(parsedRules([rule({ ...over, sensitivity })])).toStrictEqual([rule({ ...over, sensitivity })]);
+    expect(parsedRules([rule(over)])).toStrictEqual([rule(over)]);
+  });
+
+  it.each(BAD)('drops an enabled rule with the level %j, and keeps one that is not enabled as a disable entry', (sensitivity) => {
+    expect(isSensitivity(sensitivity)).toBe(false);
+    for (const over of both) {
+      expect(parsedRules([rule({ ...over, sensitivity })])).toStrictEqual([]);
+      expect(parsedRules([rule({ ...over, sensitivity, enabled: false })])).toStrictEqual([{ id: 'plan-gate', when: '', action: 'approve', enabled: false }]);
+    }
+  });
+
+  it('gives the rule\'s level, or strict', () => {
+    expect(ruleSensitivity({ sensitivity: 'relaxed' })).toBe('relaxed');
+    expect(ruleSensitivity({})).toBe('strict');
   });
 });

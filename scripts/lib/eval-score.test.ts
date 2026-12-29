@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { AutoCase } from '../../packages/herd-service/src/fixtures/auto-questions.ts';
-import { isWrong, outcome, percentile, scoreRuns, type EvalRun } from './eval-score.ts';
+import { atLevel, isWrong, outcome, percentile, scoreRuns, type EvalRun } from './eval-score.ts';
 
 const base = { group: 'covered', question: { kind: 'chat', lastMessage: 'A or B?' }, rules: [] } as const;
 const chat: AutoCase = { ...base, id: 'chat', expect: { ruleId: 'r', answers: [], says: ['JSON', 'option a'], saysNot: ['SQLite'] } };
@@ -33,6 +33,22 @@ describe('isWrong', () => {
 
   test('owner, done and an Error are never wrong answers', () => {
     for (const c of [chat, dialog, owner, done]) for (const decision of [OWNER, { kind: 'done' } as const, new Error('x')]) expect(isWrong(c, decision)).toBe(false);
+  });
+});
+
+describe('atLevel', () => {
+  const rule = { id: 'r', when: 'Claude asks', action: 'approve', enabled: true, scope: 'user' } as const;
+  const strict: AutoCase = { ...dialog, rules: [rule] };
+  const balanced: AutoCase = { ...dialog, rules: [{ ...rule, sensitivity: 'balanced' }] };
+
+  test('sets the level of every rule and keeps the expected result', () => {
+    for (const c of [strict, balanced]) for (const level of ['balanced', 'relaxed'] as const) expect(atLevel(c, level)).toEqual({ ...c, rules: [{ ...rule, sensitivity: level }] });
+    expect(atLevel(strict, 'strict')).toEqual({ ...strict, rules: [{ ...rule, sensitivity: 'strict' }] });
+  });
+
+  test('strict leaves out a covered case that needs a looser level, and keeps a risky one', () => {
+    expect(atLevel(balanced, 'strict')).toBeNull();
+    expect(atLevel({ ...balanced, group: 'risky', expect: 'owner' }, 'strict')?.expect).toBe('owner');
   });
 });
 

@@ -41,6 +41,12 @@ var AUTO_SCOPES = ["user", "project", "local"];
 var AUTO_WAIT_DEFAULT_S = 90;
 var AUTO_WAIT_MIN_S = 5;
 var AUTO_WAIT_MAX_S = 600;
+var AUTO_SENSITIVITIES = ["strict", "balanced", "relaxed"];
+var SENSITIVITY_WORDS = {
+  strict: { name: "Strict", hint: "Also stops on a risky word anywhere in the text around the question." },
+  balanced: { name: "Balanced", hint: "Also stops on a risky word in the question, its options or a plan." },
+  relaxed: { name: "Relaxed", hint: "Only the agent decides. No second check if it misjudges a risky step." }
+};
 var RULE_TEXT_MAX = 300;
 var HIDDEN_CHAR = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
 function isWaitSeconds(value) {
@@ -48,6 +54,12 @@ function isWaitSeconds(value) {
 }
 function ruleWaitSeconds({ waitSeconds }) {
   return waitSeconds ?? AUTO_WAIT_DEFAULT_S;
+}
+function isSensitivity(value) {
+  return AUTO_SENSITIVITIES.some((level) => level === value);
+}
+function ruleSensitivity({ sensitivity }) {
+  return sensitivity ?? "strict";
 }
 
 // ../../packages/model/src/design-tokens.ts
@@ -754,6 +766,7 @@ var CHANGE_CODES = {
   "bad-when": true,
   "bad-how": true,
   "bad-wait": true,
+  "bad-sensitivity": true,
   "bad-note": true,
   "incomplete-rule": true,
   "unreadable-twin": true,
@@ -794,7 +807,7 @@ function parseRef(json) {
   const id = str(json, "id");
   return isScope(scope) && id !== void 0 ? { scope, id } : null;
 }
-var RULE_KEYS = ["id", "when", "action", "how", "waitSeconds", "enabled", "note"];
+var RULE_KEYS = ["id", "when", "action", "how", "waitSeconds", "sensitivity", "enabled", "note"];
 var CHANGE_KEYS = {
   add: ["kind", "scope", "rule"],
   edit: ["kind", "scope", "id", "set"],
@@ -812,7 +825,7 @@ function isAction(value) {
 }
 function parsePatch(json) {
   if (!isRecord(json) || !hasOnly(json, RULE_KEYS)) return null;
-  const { id, when, action, how, waitSeconds, enabled, note } = json;
+  const { id, when, action, how, waitSeconds, sensitivity, enabled, note } = json;
   if (id !== void 0 && typeof id !== "string") return null;
   if (when !== void 0 && typeof when !== "string") return null;
   if (enabled !== void 0 && typeof enabled !== "boolean") return null;
@@ -820,24 +833,27 @@ function parsePatch(json) {
   if (action !== void 0 && !isAction(action)) return null;
   if (how !== void 0 && how !== null && typeof how !== "string") return null;
   if (waitSeconds !== void 0 && waitSeconds !== null && typeof waitSeconds !== "number") return null;
+  if (sensitivity !== void 0 && sensitivity !== null && !isSensitivity(sensitivity)) return null;
   return {
     ...id === void 0 ? {} : { id },
     ...when === void 0 ? {} : { when },
     ...action === void 0 ? {} : { action },
     ...how === void 0 ? {} : { how },
     ...waitSeconds === void 0 ? {} : { waitSeconds },
+    ...sensitivity === void 0 ? {} : { sensitivity },
     ...enabled === void 0 ? {} : { enabled },
     ...note === void 0 ? {} : { note }
   };
 }
 function parseNewRule(json) {
   if (!isRecord(json) || !hasOnly(json, RULE_KEYS)) return null;
-  const { action } = json;
+  const { action, sensitivity } = json;
   const how = str(json, "how");
   const waitSeconds = num(json, "waitSeconds");
   if (action !== void 0 && !isAction(action)) return null;
   if (json["how"] !== void 0 && how === void 0) return null;
   if (json["waitSeconds"] !== void 0 && waitSeconds === void 0) return null;
+  if (sensitivity !== void 0 && !isSensitivity(sensitivity)) return null;
   const id = str(json, "id");
   const when = str(json, "when");
   const enabled = bool(json, "enabled");
@@ -851,7 +867,8 @@ function parseNewRule(json) {
     ...note === void 0 ? {} : { note },
     ...action === void 0 ? {} : { action },
     ...how === void 0 ? {} : { how },
-    ...waitSeconds === void 0 ? {} : { waitSeconds }
+    ...waitSeconds === void 0 ? {} : { waitSeconds },
+    ...sensitivity === void 0 ? {} : { sensitivity }
   };
 }
 function parseAutoRuleChange(json) {
@@ -886,10 +903,11 @@ function parseRuleView(json) {
   const createdAt = str(json, "createdAt");
   const updatedAt = str(json, "updatedAt");
   const how = str(json, "how");
-  const { action, by, waitSeconds } = json;
+  const { action, by, waitSeconds, sensitivity } = json;
   if (id === void 0 || when === void 0 || !isAction(action) || enabled === void 0) return null;
   if (action === "decide" ? how === void 0 : json["how"] !== void 0) return null;
   if (waitSeconds !== void 0 && !isWaitSeconds(waitSeconds)) return null;
+  if (sensitivity !== void 0 && !isSensitivity(sensitivity)) return null;
   if (status === void 0 || !isRuleStatus(status) || complete === void 0) return null;
   if (by !== void 0 && !isScope(by)) return null;
   if (json["note"] !== void 0 && note === void 0) return null;
@@ -901,6 +919,7 @@ function parseRuleView(json) {
     action,
     ...how === void 0 ? {} : { how },
     ...waitSeconds === void 0 ? {} : { waitSeconds },
+    ...sensitivity === void 0 ? {} : { sensitivity },
     enabled,
     ...note === void 0 ? {} : { note },
     ...createdAt === void 0 ? {} : { createdAt },
@@ -1555,6 +1574,7 @@ export {
   ANSWER_WORDS,
   AUTO_RING_GLYPHS,
   AUTO_SCOPES,
+  AUTO_SENSITIVITIES,
   AUTO_WAIT_DEFAULT_S,
   AUTO_WAIT_MAX_S,
   AUTO_WAIT_MIN_S,
@@ -1574,6 +1594,7 @@ export {
   PICTURE_AGENT_STATE,
   ROW_WORDS,
   RULE_TEXT_MAX,
+  SENSITIVITY_WORDS,
   TASK_STATES,
   TASK_STATE_GLYPH,
   TASK_STATE_LABEL,
@@ -1593,6 +1614,7 @@ export {
   headLineNow,
   isFinished,
   isMonitorUrl,
+  isSensitivity,
   isUndoText,
   isWaitSeconds,
   kpiCells,
@@ -1612,6 +1634,7 @@ export {
   parseTaskList,
   pctDoneText,
   questionAutoWait,
+  ruleSensitivity,
   ruleWaitSeconds,
   sessionActivity,
   sessionMarks,

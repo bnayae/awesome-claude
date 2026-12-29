@@ -15,6 +15,7 @@ import {
   isRecord,
   isTaskNotification,
   parseDialogItems,
+  ruleSensitivity,
   str,
   type Agent,
   type AnswerDecision,
@@ -217,7 +218,8 @@ export function questionOf(toolName: string, toolInput: unknown): Extract<AutoQu
 
 /** The rule as the agent used it and the owner can read it. */
 function isSameRule(a: ScopedRule, b: ScopedRule): boolean {
-  return a.enabled && b.enabled && a.id === b.id && a.scope === b.scope && a.action === b.action && a.when === b.when && a.how === b.how && a.waitSeconds === b.waitSeconds;
+  return a.enabled && b.enabled && a.id === b.id && a.scope === b.scope && a.action === b.action && a.when === b.when && a.how === b.how && a.waitSeconds === b.waitSeconds
+    && ruleSensitivity(a) === ruleSensitivity(b);
 }
 
 /** The kind of question that a tool call opens. A Bash call of the plugin's `ask.mjs` opens the one on the page. */

@@ -4,6 +4,8 @@ import {
   type AutoAction,
   type AutoRule,
   type AutoScope,
+  type AutoSensitivity,
+  isSensitivity,
   isWaitSeconds,
   parseAutoRuleFile,
   type RuleWithStatus,
@@ -14,13 +16,14 @@ import {
 } from './auto-rules.js';
 import { isRecord, type JsonRecord, str } from './guards.js';
 
-/** `null` removes the note, the how or the wait. */
+/** `null` removes the note, the how, the wait or the sensitivity. */
 export interface RulePatch {
   readonly id?: string;
   readonly when?: string;
   readonly action?: AutoAction;
   readonly how?: string | null;
   readonly waitSeconds?: number | null;
+  readonly sensitivity?: AutoSensitivity | null;
   readonly enabled?: boolean;
   readonly note?: string | null;
 }
@@ -34,6 +37,7 @@ export interface NewRule {
   readonly action?: AutoAction;
   readonly how?: string;
   readonly waitSeconds?: number;
+  readonly sensitivity?: AutoSensitivity;
 }
 
 export type AutoRuleChange =
@@ -47,7 +51,7 @@ export interface RuleRef {
   readonly id: string;
 }
 
-export type EditCode = 'duplicate-id' | 'not-found' | 'bad-id' | 'bad-when' | 'bad-how' | 'bad-wait' | 'bad-note' | 'incomplete-rule' | 'unreadable-twin';
+export type EditCode = 'duplicate-id' | 'not-found' | 'bad-id' | 'bad-when' | 'bad-how' | 'bad-wait' | 'bad-sensitivity' | 'bad-note' | 'incomplete-rule' | 'unreadable-twin';
 
 /** One raw rule file per scope; null when the file is missing. */
 export type RawRuleFiles = Readonly<Record<AutoScope, JsonRecord | null>>;
@@ -96,13 +100,15 @@ function patched(record: JsonRecord, set: RulePatch, nowIso: string): JsonRecord
   if (when !== undefined && !validText(when)) return 'bad-when';
   const how = typeof set.how === 'string' ? set.how.trim() : set.how;
   if (typeof how === 'string' && !validText(how)) return 'bad-how';
-  const { waitSeconds } = set;
+  const { waitSeconds, sensitivity } = set;
   if (typeof waitSeconds === 'number' && !isWaitSeconds(waitSeconds)) return 'bad-wait';
+  if (sensitivity !== undefined && sensitivity !== null && !isSensitivity(sensitivity)) return 'bad-sensitivity';
   if (typeof set.note === 'string' && !validText(set.note)) return 'bad-note';
   const removed: readonly string[] = [
     ...(set.note === null ? ['note'] : []),
     ...(how === null ? ['how'] : []),
     ...(waitSeconds === null ? ['waitSeconds'] : []),
+    ...(sensitivity === null ? ['sensitivity'] : []),
   ];
   const next: JsonRecord = {
     ...Object.fromEntries(Object.entries(record).filter(([key]) => !removed.includes(key))),
@@ -111,6 +117,7 @@ function patched(record: JsonRecord, set: RulePatch, nowIso: string): JsonRecord
     ...(set.action === undefined ? {} : { action: set.action }),
     ...(typeof how === 'string' ? { how } : {}),
     ...(typeof waitSeconds === 'number' ? { waitSeconds } : {}),
+    ...(sensitivity === undefined || sensitivity === null ? {} : { sensitivity }),
     ...(set.enabled === undefined ? {} : { enabled: set.enabled }),
     ...(typeof set.note === 'string' ? { note: set.note } : {}),
     updatedAt: nowIso,
@@ -128,7 +135,7 @@ function placed(record: JsonRecord, id: string, set: RulePatch, others: readonly
 }
 
 /** What no caller was shown of a record, and must not turn on unread. */
-const HIDDEN_PARTS = ['when', 'how', 'waitSeconds'] as const;
+const HIDDEN_PARTS = ['when', 'how', 'waitSeconds', 'sensitivity'] as const;
 type HiddenPart = (typeof HIDDEN_PARTS)[number];
 
 /** True when `set` brings no `part` of its own, and the record holds one that no list showed. */
@@ -152,13 +159,14 @@ function applyChange(files: RawRuleFiles, change: AutoRuleChange, nowIso: string
   const records = recordsOf(file);
 
   if (change.kind === 'add') {
-    const { id, when, enabled, note, action = 'approve', how, waitSeconds } = change.rule;
+    const { id, when, enabled, note, action = 'approve', how, waitSeconds, sensitivity } = change.rule;
     const base = { id: id.toLowerCase(), when, action, enabled, createdAt: nowIso };
     const set: RulePatch = {
       when,
       action,
       ...(how === undefined ? {} : { how }),
       ...(waitSeconds === undefined ? {} : { waitSeconds }),
+      ...(sensitivity === undefined ? {} : { sensitivity }),
       ...(note === undefined ? {} : { note }),
     };
     const next = placed(base, id, set, records, nowIso);

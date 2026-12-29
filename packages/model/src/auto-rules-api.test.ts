@@ -292,3 +292,39 @@ describe('waitSeconds on the wire', () => {
     for (const waitSeconds of [4, 601, '30', null]) expect(parseAutoRulesView(viewWith({ ...listed, waitSeconds }))).toBeNull();
   });
 });
+
+describe('sensitivity on the wire', () => {
+  const add = { kind: 'add', scope: 'user', rule: { id: 'a', when: 'w', enabled: true, sensitivity: 'balanced' } };
+  const edit = { kind: 'edit', scope: 'user', id: 'a', set: { sensitivity: 'relaxed' } };
+  const move = { ...edit, kind: 'move', to: 'local' };
+  const drop = { ...edit, set: { sensitivity: null } };
+
+  it.each([add, edit, move, drop])('reads the level of %j', (change) => {
+    expect(parseAutoRuleChange(change)).toStrictEqual(change);
+  });
+
+  it.each([
+    { ...add, rule: { ...add.rule, sensitivity: 'loose' } },
+    { ...add, rule: { ...add.rule, sensitivity: null } },
+    { ...edit, set: { sensitivity: 'Relaxed' } },
+    { ...move, set: { sensitivity: 1 } },
+  ])('refuses %j', (json) => {
+    expect(parseAutoRuleChange(json)).toBeNull();
+  });
+
+  const listed = { id: 'a', when: 'w', action: 'approve', enabled: true, sensitivity: 'relaxed', status: 'on', complete: true };
+  const viewWith = (item: object): unknown => ({
+    root: '/r', engineOn: true, recent: [],
+    files: [{ scope: 'user', path: '/u.json', state: 'ok', hash: HASH, trusted: true, rules: [item], unreadable: 0 }],
+  });
+
+  it('reads a listed level, and refuses a bad one', () => {
+    expect(parseAutoRulesView(viewWith(listed))?.files[0]?.rules).toStrictEqual([listed]);
+    for (const sensitivity of ['loose', 'Strict', 1, null]) expect(parseAutoRulesView(viewWith({ ...listed, sensitivity }))).toBeNull();
+  });
+
+  it('reads the code of a refused level', () => {
+    const answer = { ok: false, code: 'bad-sensitivity', message: 'm', view: viewWith(listed) };
+    expect(parseAutoChangeAnswer(answer)).toStrictEqual(answer);
+  });
+});

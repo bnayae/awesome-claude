@@ -355,3 +355,16 @@ test('the wait of an untrusted rule is listed, and a new wait needs trust again'
   expect(read(root).rules).toEqual([]);
   expect(read(root).untrusted[0]?.rules[0]?.waitSeconds).toBe(5);
 });
+
+test('the level of an untrusted rule is listed, and a new level alone needs trust again', () => {
+  const file = path.join(root, '.claude/herd-auto.json');
+  const level = (sensitivity: string): string => body({ id: 'p', when: 'a plan', action: 'approve', enabled: true, sensitivity });
+  write(file, level('strict'), 1000);
+  const read = reader(noGit);
+  expect(read(root).untrusted[0]?.rules).toStrictEqual([{ id: 'p', when: 'a plan', sensitivity: 'strict' }]);
+  expect(trust.trust(file, hashOf(level('strict')))).toBe(true);
+  expect(read(root).rules[0]?.sensitivity).toBe('strict');
+  write(file, level('relaxed'), 2000);
+  expect(read(root).rules).toEqual([]);
+  expect(read(root).untrusted[0]?.rules[0]?.sensitivity).toBe('relaxed');
+});

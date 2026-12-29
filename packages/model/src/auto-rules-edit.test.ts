@@ -5,6 +5,7 @@ import {
   type AutoRuleChange,
   type EditCode,
   isComplete,
+  type NewRule,
   newlyActive,
   type RawRuleFiles,
   type RulePatch,
@@ -532,5 +533,54 @@ describe('waitSeconds', () => {
     expect(run(record, edit(fix), edit({ enabled: true }))).toEqual(refused('incomplete-rule', 1));
     expect(run(record, edit({ ...fix, waitSeconds: 60, enabled: true })).ok).toBe(true);
     expect(run(record, edit({ ...fix, waitSeconds: null, enabled: true })).ok).toBe(true);
+  });
+});
+
+describe('sensitivity', () => {
+  const edit = (set: RulePatch): AutoRuleChange => ({ kind: 'edit', scope: 'user', id: 'x', set });
+  const run = (record: JsonRecord, ...changes: readonly AutoRuleChange[]) => applyRuleChanges(only('user', file(record)), changes, NOW);
+  const add = (over: Pick<NewRule, 'sensitivity'> = {}): AutoRuleChange => ({ kind: 'add', scope: 'user', rule: { id: 'x', when: 'w', enabled: true, ...over } });
+  const stored = (result: ReturnType<typeof run>): unknown => (result.ok ? result.files.user : result);
+
+  it('adds a level, and no key for none', () => {
+    expect(applied(NONE, add({ sensitivity: 'balanced' })).files.user).toStrictEqual(file({ id: 'x', when: 'w', action: 'approve', enabled: true, sensitivity: 'balanced', createdAt: NOW, updatedAt: NOW }));
+    expect(JSON.stringify(applied(NONE, add()).files.user)).not.toContain('sensitivity');
+  });
+
+  it('gives bad-sensitivity for an unknown level in an add and in an edit', () => {
+    const bad: Pick<NewRule, 'sensitivity'> = {};
+    Object.assign(bad, { sensitivity: 'loose' });
+    expect(applyRuleChanges(NONE, [add(bad)], NOW)).toEqual(refused('bad-sensitivity'));
+    expect(run(rule({ enabled: false }), edit(bad))).toEqual(refused('bad-sensitivity'));
+  });
+
+  it('sets and removes a level, and another edit, a move and turn off and on keep it and the unknown keys', () => {
+    const relaxed = rule({ sensitivity: 'relaxed', extra: { a: 1 } });
+    expect(stored(run(rule({ extra: 1 }), edit({ sensitivity: 'relaxed' })))).toStrictEqual(file({ ...rule({ extra: 1 }), sensitivity: 'relaxed', updatedAt: NOW }));
+    expect(stored(run(relaxed, edit({ sensitivity: null })))).toStrictEqual(file({ ...rule({ extra: { a: 1 } }), updatedAt: NOW }));
+    expect(stored(run(relaxed, edit({ when: 'new' })))).toStrictEqual(file({ ...relaxed, when: 'new', updatedAt: NOW }));
+    expect(stored(run(relaxed, edit({ enabled: false }), edit({ enabled: true })))).toStrictEqual(file({ ...relaxed, updatedAt: NOW }));
+    const moved = run(relaxed, { kind: 'move', scope: 'user', id: 'x', to: 'local' });
+    expect(moved.ok && moved.files.local).toStrictEqual(file({ ...relaxed, updatedAt: NOW }));
+  });
+
+  it('writes no level when an old rule gets another text', () => {
+    expect(JSON.stringify(stored(run(rule(), edit({ when: 'new' }))))).not.toContain('sensitivity');
+  });
+
+  it('does not turn on a record with a level that no caller was shown', () => {
+    const record = rule({ sensitivity: 'relaxed', note: 5, enabled: false });
+    const fix: RulePatch = { when: 'new', note: null };
+    expect(run(record, edit({ ...fix, enabled: true }))).toEqual(refused('incomplete-rule'));
+    expect(run(record, edit(fix), edit({ enabled: true }))).toEqual(refused('incomplete-rule', 1));
+    expect(run(record, edit({ ...fix, sensitivity: 'strict', enabled: true })).ok).toBe(true);
+    expect(run(record, edit({ ...fix, sensitivity: null, enabled: true })).ok).toBe(true);
+  });
+
+  it('does not turn on a record with a broken level until the owner sets one', () => {
+    const record = rule({ sensitivity: 'loose', enabled: false });
+    expect(isComplete(file(record), 'x')).toBe(false);
+    expect(run(record, edit({ when: 'new', enabled: true }))).toEqual(refused('incomplete-rule'));
+    expect(run(record, edit({ when: 'new', sensitivity: 'balanced', enabled: true })).ok).toBe(true);
   });
 });

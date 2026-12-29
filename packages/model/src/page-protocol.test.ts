@@ -124,6 +124,12 @@ describe('untrusted rule files', () => {
     expect(parsePageServerMessage({ ...page, untrusted: [...bad, waits] })?.untrusted).toEqual([waits]);
   });
 
+  test('the level of a rule is kept, and a bad one drops the entry', () => {
+    const level = { ...file, rules: [{ id: 'a', when: 'w', sensitivity: 'relaxed' }] };
+    const bad = ['loose', 'Strict', 1, null].map((sensitivity) => ({ ...file, rules: [{ id: 'a', when: 'w', sensitivity }] }));
+    expect(parsePageServerMessage({ ...page, untrusted: [...bad, level] })?.untrusted).toEqual([level]);
+  });
+
   test('a bad entry is dropped, the good ones stay; a field that is not a list reads as none', () => {
     const bad = [
       { ...file, scope: 'user' },

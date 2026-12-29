@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { AUTO_WAIT_DEFAULT_S, ruleWaitSeconds, type AnswerDecision, type AutoKind, type AutoQuestion, type AutoWait, type ScopedRule } from '@herd/model';
+import { AUTO_WAIT_DEFAULT_S, ruleWaitSeconds, type AnswerDecision, type AutoDecision, type AutoKind, type AutoQuestion, type AutoStopReason, type AutoWait, type ScopedRule } from '@herd/model';
 import { AUTO_DECIDE_TIMEOUT_MS, type DecideAuto } from './auto-decide.js';
 
 /**
  * How a gate ends: a rule answers, or the question stays with the owner. `done`: the agent found no question in the chat.
  * `question`: what Claude asks, in the agent's words, once the agent has said it.
+ * `stop`: why no rule answers. `rule`: the rule that a risky word stopped, only next to such a `stop`.
  */
 export type GateEnd =
   | { readonly kind: 'answer'; readonly decision: AnswerDecision; readonly rule: ScopedRule }
-  | { readonly kind: 'owner'; readonly done?: true; readonly question?: string };
+  | { readonly kind: 'owner'; readonly done?: true; readonly question?: string; readonly stop?: AutoStopReason; readonly rule?: ScopedRule };
 
 export interface GateInput {
   readonly sessionId: string;
@@ -24,7 +25,7 @@ export interface GateInput {
   readonly prepare?: (signal: AbortSignal) => Promise<AutoQuestion | Error>;
   /** Asked once when the window ends, while the gate is still open. `signal`: the gate is over. False: the person has answered, and no event told it. */
   readonly stillOpen?: (signal: AbortSignal) => Promise<boolean>;
-  /** Asked last, right before the answer: false when the rule may not answer any more. */
+  /** Asked last, right before the answer or a `stop` by a word: false when the rule may not answer any more. */
   readonly applies?: (rule: ScopedRule) => boolean;
 }
 
@@ -180,6 +181,16 @@ export function createGates({ decide, now, schedule, belowCap, paused, changed }
           answerAtEnd(answer, windowMs, budget - ms);
         });
       };
+      /** A word is the reason only when the rule could answer without it. */
+      const stopOf = (stop: AutoStopReason): Pick<OwnerEnd, 'stop' | 'rule'> => {
+        if (stop.by === 'agent') return { stop };
+        const rule = rules.find(({ id }) => id === stop.ruleId);
+        return rule !== undefined && mayAnswer(sessionId, () => input.applies?.(rule) ?? true) ? { stop, rule } : {};
+      };
+      const leftBy = (decision: AutoDecision): OwnerEnd => {
+        if (decision.kind === 'done') return { kind: 'owner', done: true };
+        return { kind: 'owner', question: decision.question, ...(decision.kind === 'owner' && decision.stop !== undefined ? stopOf(decision.stop) : {}) };
+      };
       const decided = (decision: Awaited<ReturnType<DecideAuto>>): void => {
         if (ended) return;
         cancelTimer();
@@ -189,7 +200,7 @@ export function createGates({ decide, now, schedule, belowCap, paused, changed }
           end(OWNER);
           return;
         }
-        left = decision.kind === 'done' ? { kind: 'owner', done: true } : { kind: 'owner', question: decision.question };
+        left = leftBy(decision);
         const rule = decision.kind === 'answer' ? rules.find(({ id }) => id === decision.ruleId) : undefined;
         if (decision.kind !== 'answer' || rule === undefined) {
           end(OWNER);
