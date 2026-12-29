@@ -391,11 +391,18 @@ export interface AnswerView {
   readonly question: string
   readonly answer: string
   readonly reason: string
-  readonly state: 'given' | 'undoing' | 'undone'
+  /** `stopped`: it was left for the owner, so there is no `answer`. */
+  readonly state: 'given' | 'undoing' | 'undone' | 'stopped'
   readonly status: string
   /** None: it cannot be undone, or not again. */
   readonly undo?: 'send' | 'copy'
   readonly undoText?: string
+  /** The rule and its level. All three are set, or none. */
+  readonly ruleId?: string
+  readonly scope?: AutoScope
+  readonly sensitivity?: AutoSensitivity
+  /** One sentence about the level: why it did not change, or that it does not matter here. */
+  readonly levelNote?: string
 }
 export interface AnswerSession {
   readonly id: string

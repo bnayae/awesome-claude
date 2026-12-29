@@ -29,7 +29,7 @@ export const RULE_TEXT_MAX = 300;
 /** Most auto-continues per session since the user's last prompt. */
 export const AUTO_LOOP_CAP = 5;
 
-/** Most auto-continues a session keeps. */
+/** Most auto-continues a session keeps, and most questions that a rule left for the owner. */
 export const AUTO_CONTINUES_MAX = 20;
 
 export interface AutoRule {

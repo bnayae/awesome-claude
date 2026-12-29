@@ -1,0 +1,283 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { gitRunner } from '@herd/git';
+import { applyAutoAnswer, applyAutoStop, applyHookEvent, EMPTY_HERD, isRecord, type AutoChangeRequest, type AutoContinue, type AutoScope, type AutoSensitivity, type AutoStop, type HerdState, type ScopedRule } from '@herd/model';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { createLevels, type Levels } from './auto-levels.js';
+import { createRuleAdmin, type RuleAdmin } from './auto-rules-admin.js';
+import { createRuleReader, ruleRoot } from './auto-rules-store.js';
+import { createTrustStore, hashFile, type TrustStore } from './auto-trust-store.js';
+
+const NOW = Date.UTC(2026, 11, 29);
+const noGit = (): null => null;
+
+let dir: string;
+let trust: TrustStore;
+let logs: string[];
+let requests: AutoChangeRequest[];
+let state: HerdState;
+let levels: Levels;
+let admin: RuleAdmin;
+
+/** The file of a scope, in the project of that name. */
+const fileOf = (scope: AutoScope, project = 'a'): string => (scope === 'user' ? path.join(dir, 'user', 'auto.json') : path.join(dir, project, '.claude', scope === 'project' ? 'herd-auto.json' : 'herd-auto.local.json'));
+const rule = (over: object = {}): object => ({ id: 'gate', when: 'SECRET when', action: 'decide', how: 'SECRET how', enabled: true, ...over });
+const textOf = (...rules: object[]): string => JSON.stringify({ version: 1, more: { kept: 1 }, rules });
+function write(file: string, text: string, trusted = true): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  if (trusted) expect(trust.trust(file, hashFile(Buffer.from(text)))).toBe(true);
+}
+const rulesIn = (file: string): readonly unknown[] => {
+  const json: unknown = JSON.parse(readFileSync(file, 'utf8'));
+  return isRecord(json) && Array.isArray(json['rules']) ? json['rules'] : [];
+};
+/** The level that the judge reads for the rule. */
+const levelNow = (project = 'a', id = 'gate'): AutoSensitivity | undefined =>
+  createRuleReader({ userFile: fileOf('user'), gitRun: noGit, trust, log: () => undefined })(path.join(dir, project)).rules.find((found) => found.id === id)?.sensitivity;
+
+const scoped = (scope: AutoScope, over: Partial<ScopedRule> = {}): ScopedRule => ({ id: 'gate', when: 'SECRET when', action: 'decide', how: 'SECRET how', enabled: true, scope, ...over });
+const stopOf = (id: string, scope: AutoScope): AutoStop => ({ id, at: 1, kind: 'dialog', question: 'May I overwrite it?', stop: { by: 'word', word: 'overwrite', ruleId: 'gate' }, scope, sensitivity: 'balanced' });
+/** A rule of the scope left a question of the session to the owner. */
+function stopped(sessionId: string, id: string, { scope = 'project', project = 'a', over = {} }: { scope?: AutoScope; project?: string; over?: Partial<ScopedRule> } = {}): void {
+  state = applyAutoStop(state, sessionId, stopOf(id, scope));
+  levels.remember(sessionId, id, path.join(dir, project), scoped(scope, over));
+}
+const itemOf = (sessionId: string, id: string): AutoStop | undefined => state.agents[sessionId]?.autoStops?.find((stop) => stop.id === id);
+const createWith = (over: Partial<Parameters<typeof createLevels>[0]> = {}): Levels =>
+  createLevels({ admin, rootOf: (cwd) => ruleRoot(cwd, noGit), state: () => state, update: (next) => { state = next; }, log: (line) => { logs.push(line); }, ...over });
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), 'herd-levels-'));
+  for (const project of ['a', 'b']) mkdirSync(path.join(dir, project));
+  logs = [];
+  requests = [];
+  trust = createTrustStore(path.join(dir, 'home'), (line) => { logs.push(line); });
+  const real = createRuleAdmin({ userFile: fileOf('user'), home: path.join(dir, 'home'), engineOn: true, gitRun: noGit, trust, now: () => NOW, log: (line) => { logs.push(line); } });
+  admin = { ...real, change: (request) => { requests.push(request); return real.change(request); } };
+  state = ['s1', 's2', 's3'].reduce<HerdState>((from, sessionId) => applyHookEvent(from, { event: 'UserPromptSubmit', sessionId, cwd: path.join(dir, 'a'), prompt: 'go' }, 1, (cwd) => ({ repo: { name: 'r', root: cwd }, place: { kind: 'branch', name: 'main', path: cwd } })), EMPTY_HERD);
+  levels = createWith();
+});
+afterEach(() => {
+  // Whatever a test did: no word, reason or text of a rule in the log.
+  expect(logs.join('\n')).not.toMatch(/overwrite|SECRET/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe('a change that is written', () => {
+  test.each<AutoScope>(['user', 'project', 'local'])('in the %s file: only the level and the time of that rule, with the hash of now, and still trusted', (scope) => {
+    const file = fileOf(scope);
+    const rules = [rule({ other: [1], waitSeconds: 30, note: 'n' }), rule({ id: 'second' })];
+    write(file, textOf(...rules));
+    stopped('s1', 'x', { scope });
+    const hash = hashFile(readFileSync(file));
+    levels.set('s1', 'x', 'relaxed');
+    expect(rulesIn(file)).toEqual([{ ...rules[0], sensitivity: 'relaxed', updatedAt: new Date(NOW).toISOString() }, rules[1]]);
+    expect(readFileSync(file, 'utf8')).toContain('"kept": 1');
+    const root = path.join(dir, 'a');
+    expect(requests).toEqual([{ cwd: root, root, expected: { [scope]: hash }, changes: [{ kind: 'edit', scope, id: 'gate', set: { sensitivity: 'relaxed' } }] }]);
+    expect(levelNow()).toBe('relaxed');
+    expect(itemOf('s1', 'x')).toEqual({ ...stopOf('x', scope), sensitivity: 'relaxed' });
+  });
+
+  test('every item of that rule shows it, in all sessions of the root, and no other item', () => {
+    for (const project of ['a', 'b']) write(fileOf('project', project), textOf(rule(), rule({ id: 'second' })));
+    write(fileOf('local'), textOf(rule()));
+    stopped('s1', 'x');
+    stopped('s1', 'x2');
+    stopped('s2', 'y');
+    stopped('s2', 'local', { scope: 'local' });
+    stopped('s3', 'elsewhere', { project: 'b' });
+    stopped('s3', 'second', { over: { id: 'second' } });
+    stopped('s3', 'older', { over: { when: 'other words' } });
+    const answer: AutoContinue = { id: 'answer', at: 2, kind: 'dialog', ruleId: 'gate', scope: 'project', question: 'Which?', answer: 'Blue', why: '', sensitivity: 'balanced' };
+    state = applyAutoAnswer(state, 's2', answer);
+    levels.remember('s2', 'answer', path.join(dir, 'a'), scoped('project'));
+    levels.set('s1', 'x', 'strict');
+    const shown = ['s1', 's2', 's3'].flatMap((id) => [...(state.agents[id]?.autoStops ?? []), ...(state.agents[id]?.autoContinues ?? []).filter((item) => item.id !== undefined)]).map((item) => [item.id, item.sensitivity]);
+    expect(Object.fromEntries(shown)).toEqual({ x: 'strict', x2: 'strict', y: 'strict', answer: 'strict', local: 'balanced', elsewhere: 'balanced', second: 'balanced', older: 'balanced' });
+    expect(levelNow('b')).toBeUndefined();
+  });
+
+  test('a rule of the user file is one rule in every project', () => {
+    write(fileOf('user'), textOf(rule()));
+    stopped('s1', 'x', { scope: 'user' });
+    stopped('s2', 'y', { scope: 'user', project: 'b' });
+    levels.set('s1', 'x', 'relaxed');
+    expect(itemOf('s2', 'y')?.sensitivity).toBe('relaxed');
+  });
+
+  test('two quick changes, from two sessions: the last one counts everywhere', () => {
+    write(fileOf('project'), textOf(rule()));
+    stopped('s1', 'x');
+    stopped('s2', 'y');
+    levels.set('s1', 'x', 'relaxed');
+    levels.set('s2', 'y', 'strict');
+    expect(levelNow()).toBe('strict');
+    expect([itemOf('s1', 'x')?.sensitivity, itemOf('s2', 'y')?.sensitivity]).toEqual(['strict', 'strict']);
+  });
+
+  test('the project is the one of the decision, wherever the session is now', () => {
+    for (const project of ['a', 'b']) write(fileOf('project', project), textOf(rule()));
+    stopped('s1', 'x', { project: 'b' });
+    levels.set('s1', 'x', 'relaxed');
+    expect([levelNow('a'), levelNow('b')]).toEqual([undefined, 'relaxed']);
+  });
+
+  test('with git: a session in a folder of the repository changes the file at its top', () => {
+    execFileSync('git', ['init', '-q', path.join(dir, 'a')]);
+    mkdirSync(path.join(dir, 'a', 'src'));
+    const rootOf = (cwd: string): string => ruleRoot(cwd, gitRunner);
+    // The path as git names it: the trust is kept by it.
+    const file = path.join(rootOf(path.join(dir, 'a', 'src')), '.claude', 'herd-auto.json');
+    write(file, textOf(rule()));
+    admin = createRuleAdmin({ userFile: fileOf('user'), home: path.join(dir, 'home'), engineOn: true, gitRun: gitRunner, trust, now: () => NOW, log: (line) => { logs.push(line); } });
+    levels = createWith({ rootOf });
+    state = applyAutoStop(state, 's1', stopOf('x', 'project'));
+    levels.remember('s1', 'x', path.join(dir, 'a', 'src'), scoped('project'));
+    levels.set('s1', 'x', 'relaxed');
+    expect(itemOf('s1', 'x')).toEqual({ ...stopOf('x', 'project'), sensitivity: 'relaxed' });
+    expect(rulesIn(file)).toEqual([expect.objectContaining({ sensitivity: 'relaxed' })]);
+    expect(trust.isTrusted(file, hashFile(readFileSync(file)))).toBe(true);
+  });
+
+  test('a folder below the root that is gone since does not matter', () => {
+    write(fileOf('project'), textOf(rule()));
+    state = applyAutoStop(state, 's1', stopOf('x', 'project'));
+    levels = createWith({ rootOf: () => path.join(dir, 'a') });
+    levels.remember('s1', 'x', path.join(dir, 'a', 'gone'), scoped('project'));
+    levels.set('s1', 'x', 'relaxed');
+    expect(levelNow()).toBe('relaxed');
+  });
+});
+
+describe('a change that is refused', () => {
+  /** Nothing was asked of the writer, and the item keeps its level. */
+  function refused(why: AutoStop['levelRefused']): void {
+    expect(itemOf('s1', 'x')).toEqual({ ...stopOf('x', 'project'), levelRefused: why });
+    expect(requests).toEqual([]);
+  }
+
+  test('a file that is not trusted', () => {
+    write(fileOf('project'), textOf(rule()));
+    stopped('s1', 'x');
+    const text = `${textOf(rule())}\n`;
+    write(fileOf('project'), text, false);
+    levels.set('s1', 'x', 'relaxed');
+    refused('untrusted');
+    expect(readFileSync(fileOf('project'), 'utf8')).toBe(text);
+  });
+
+  test.each<[string, string | null]>([
+    ['deleted', textOf(rule({ id: 'second' }))],
+    ['renamed', textOf(rule({ id: 'gate-2' }))],
+    ['given another when', textOf(rule({ when: 'SECRET other' }))],
+    ['given another how', textOf(rule({ how: 'SECRET other' }))],
+    ['given another action', textOf({ id: 'gate', when: 'SECRET when', action: 'approve', enabled: true })],
+    ['in a file that is gone', null],
+  ])('a rule that was %s is gone, trusted or not', (_name, text) => {
+    for (const trusted of [true, false]) {
+      requests = [];
+      write(fileOf('project'), textOf(rule()));
+      // The same id in another file must not take its place.
+      write(fileOf('local'), textOf(rule()));
+      stopped('s1', 'x');
+      if (text === null) rmSync(fileOf('project'));
+      else write(fileOf('project'), text, trusted);
+      levels.set('s1', 'x', 'relaxed');
+      expect(itemOf('s1', 'x')?.levelRefused).toBe('gone');
+      expect(requests).toEqual([]);
+      if (text !== null) expect(readFileSync(fileOf('project'), 'utf8')).toBe(text);
+      expect(readFileSync(fileOf('local'), 'utf8')).toBe(textOf(rule()));
+      state = { ...state, agents: Object.fromEntries(Object.entries(state.agents).map(([id, { autoStops: _stops, ...agent }]) => [id, agent])) };
+    }
+  });
+
+  test('a project folder that is gone, or that now belongs to another root', () => {
+    write(fileOf('project'), textOf(rule()));
+    stopped('s1', 'x');
+    renameSync(path.join(dir, 'a'), path.join(dir, 'c'));
+    levels.set('s1', 'x', 'relaxed');
+    refused('gone');
+    renameSync(path.join(dir, 'c'), path.join(dir, 'a'));
+    const real = admin;
+    admin = { ...real, list: (cwd) => { const view = real.list(cwd); return view === null ? null : { ...view, root: dir }; } };
+    levels = createWith();
+    levels.remember('s1', 'x', path.join(dir, 'a'), scoped('project'));
+    levels.set('s1', 'x', 'relaxed');
+    refused('gone');
+  });
+
+  test('an item with no record, as after a restart of the service, is gone', () => {
+    write(fileOf('project'), textOf(rule()));
+    state = applyAutoStop(state, 's1', stopOf('x', 'project'));
+    levels.set('s1', 'x', 'relaxed');
+    refused('gone');
+  });
+
+  test('an unknown item, an item of another session and a stop by the agent change nothing', () => {
+    write(fileOf('project'), textOf(rule()));
+    stopped('s1', 'x');
+    state = applyAutoStop(state, 's1', { id: 'g', at: 1, kind: 'chat', question: 'Delete it?', stop: { by: 'agent', why: 'SECRET why' } });
+    const was = state;
+    for (const [sessionId, id] of [['s1', 'y'], ['s2', 'x'], ['s9', 'x'], ['s1', 'g'], ['__proto__', 'x']] as const) levels.set(sessionId, id, 'relaxed');
+    expect(state).toBe(was);
+    expect(requests).toEqual([]);
+  });
+
+  test('a file that Herd cannot read', () => {
+    write(fileOf('project'), textOf(rule()));
+    stopped('s1', 'x');
+    write(fileOf('project'), '{ SECRET');
+    levels.set('s1', 'x', 'relaxed');
+    refused('failed');
+  });
+
+  test('a link in the place of the file: the writer refuses it', () => {
+    const other = path.join(dir, 'other.json');
+    write(other, textOf(rule()), false);
+    mkdirSync(path.dirname(fileOf('project')), { recursive: true });
+    symlinkSync(other, fileOf('project'));
+    trust.trust(fileOf('project'), hashFile(readFileSync(other)));
+    stopped('s1', 'x');
+    levels.set('s1', 'x', 'relaxed');
+    expect(itemOf('s1', 'x')?.levelRefused).toBe('failed');
+    expect(readFileSync(other, 'utf8')).toBe(textOf(rule()));
+  });
+
+  test.each(['list', 'change'] as const)('a %s that throws is logged by its code only', (method) => {
+    write(fileOf('project'), textOf(rule()));
+    const fail = (): never => { throw Object.assign(new Error('SECRET overwrite'), { code: 'EACCES' }); };
+    admin = { ...admin, [method]: fail };
+    levels = createWith();
+    stopped('s1', 'x');
+    levels.set('s1', 'x', 'relaxed');
+    expect(itemOf('s1', 'x')?.levelRefused).toBe('failed');
+    expect(logs.join('\n')).toContain('EACCES');
+  });
+
+  test('a service that cannot write rule files, and a root that cannot be read', () => {
+    levels = createWith({ admin: undefined });
+    stopped('s1', 'x');
+    levels.set('s1', 'x', 'relaxed');
+    refused('failed');
+    levels = createWith({ rootOf: () => { throw new Error('SECRET'); } });
+    stopped('s2', 'y');
+    levels.set('s2', 'y', 'relaxed');
+    expect(itemOf('s2', 'y')?.levelRefused).toBe('gone');
+  });
+
+  test('a later change that is written ends the refusal', () => {
+    write(fileOf('project'), textOf(rule()));
+    stopped('s1', 'x');
+    write(fileOf('project'), `${textOf(rule())}\n`, false);
+    levels.set('s1', 'x', 'relaxed');
+    refused('untrusted');
+    trust.trust(fileOf('project'), hashFile(readFileSync(fileOf('project'))));
+    levels.set('s1', 'x', 'relaxed');
+    expect(itemOf('s1', 'x')).toEqual({ ...stopOf('x', 'project'), sensitivity: 'relaxed' });
+    expect(existsSync(fileOf('local'))).toBe(false);
+  });
+});

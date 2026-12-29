@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { Agent, AutoContinue, OldAutoContinue } from './agent.js';
+import type { Agent, AutoContinue, AutoStop, OldAutoContinue } from './agent.js';
 import { answerBoard, answeredItems, answerProgress, answerReason, answerViews, isUndoText, parseAnswerSession, undoText, undoWay, UNDO_TEXT_MAX } from './auto-card.js';
 import { PROMPT_MAX } from './prompt-excerpt.js';
 
@@ -148,5 +148,63 @@ describe('parseAnswerSession', () => {
   test('no session gives null', () => {
     for (const bad of [null, 1, {}, { ...raw, kind: 'subagent' }, { ...raw, name: 1 }]) expect(parseAnswerSession(bad)).toBeNull();
     expect(parseAnswerSession({ ...raw, autoContinues: 'x' })?.autoContinues).toEqual([]);
+  });
+});
+
+describe('a question that was left for the owner', () => {
+  const stop = (id: string, over: Partial<AutoStop> = {}): AutoStop => ({ id, at: 1_000, kind: 'dialog', question: 'May I overwrite it?', stop: { by: 'word', word: 'overwrite', ruleId: 'take-recommended' }, scope: 'project', sensitivity: 'balanced', ...over });
+  const byAgent = (id: string, over: Partial<AutoStop> = {}): AutoStop => ({ id, at: 1_000, kind: 'chat', question: 'Delete it?', stop: { by: 'agent', why: 'It deletes a table.' }, ...over });
+  const raw = { id: 's', sessionId: 's', kind: 'session', name: 'Session s' };
+
+  test('a stop by a word is a card with its rule and level, and no answer or undo', () => {
+    expect(answerViews({ autoStops: [stop('x')], undoReady: true })).toEqual({
+      cards: [{ id: 'x', at: 1_000, question: 'May I overwrite it?', answer: '', reason: 'Stopped by the word "overwrite".', state: 'stopped', status: '', ruleId: 'take-recommended', scope: 'project', sensitivity: 'balanced' }],
+      recent: [],
+    });
+  });
+  test('a stop by the agent is only in the list, with its reason and no rule', () => {
+    expect(answerViews({ autoStops: [byAgent('x')] })).toEqual({
+      cards: [],
+      recent: [{ id: 'x', at: 1_000, question: 'Delete it?', answer: '', reason: 'It deletes a table.', state: 'stopped', status: '', levelNote: 'Sensitivity does not change this.' }],
+    });
+  });
+  test('answers and stops share the 3 cards, newest first; a closed stop is in the list', () => {
+    const session = { autoContinues: [item('a', { at: 1 }), item('b', { at: 4 })], autoStops: [stop('x', { at: 2 }), stop('y', { at: 3 }), byAgent('g', { at: 5 }), stop('z', { at: 6, closed: true })] };
+    const { cards, recent } = answerViews(session);
+    expect(ids(cards)).toEqual(['b', 'y', 'x']);
+    expect(ids(recent)).toEqual(['z', 'g', 'a']);
+    const board = answerBoard([{ id: 's', sessionId: 's', name: 'S', ...session }, { id: 't', sessionId: 't', name: 'T', autoStops: [stop('n', { at: 9 })] }]);
+    expect(ids(board.cards.map(({ view }) => view))).toEqual(['n', 'b', 'y']);
+    expect(ids(board.recentOf('s').map(({ view }) => view))).toEqual(['z', 'g', 'x', 'a']);
+  });
+  test('an answer with a level names its rule and scope for the picker; one without has none of them', () => {
+    expect(answerViews({ autoContinues: [item('a', { sensitivity: 'strict' })] }).cards[0]).toMatchObject({ ruleId: 'take-recommended', scope: 'local', sensitivity: 'strict' });
+    for (const field of ['ruleId', 'scope', 'sensitivity', 'levelNote']) expect(answerViews({ autoContinues: [item('a')] }).cards[0]).not.toHaveProperty(field);
+  });
+  test.each([['untrusted', /not trusted/], ['gone', /gone/], ['failed', /could not be written/]] as const)('a level that was refused (%s) has one fixed sentence', (levelRefused, words) => {
+    const { cards } = answerViews({ autoContinues: [item('a', { sensitivity: 'strict', levelRefused })], autoStops: [stop('x', { levelRefused })] });
+    expect(cards).toHaveLength(2);
+    for (const { levelNote } of cards) expect(levelNote).toMatch(words);
+  });
+  test('a hidden character in the word can be seen', () => {
+    expect(answerViews({ autoStops: [stop('x', { stop: { by: 'word', word: 'del\u200Bete', ruleId: 'r' } })] }).cards[0]?.reason).toBe('Stopped by the word "del\uFFFDete".');
+  });
+
+  test('a snapshot gives the same views', () => {
+    const lists = { autoContinues: [item('a', { sensitivity: 'relaxed', levelRefused: 'gone' })], autoStops: [stop('x', { levelRefused: 'failed' }), byAgent('y'), stop('z', { closed: true })] };
+    const parsed = parseAnswerSession({ ...raw, ...lists });
+    expect(parsed === null ? undefined : answerViews(parsed)).toEqual(answerViews(lists));
+  });
+  test('a snapshot of an older service has no stops', () => {
+    const parsed = parseAnswerSession({ ...raw, autoContinues: [item('a')] });
+    expect(parsed === null ? undefined : answerViews(parsed)).toEqual(answerViews({ autoContinues: [item('a')] }));
+  });
+  test('a bad stop is dropped; an unknown level counts as strict; with no known scope there is no level', () => {
+    const parsed = parseAnswerSession({ ...raw, autoStops: [null, 7, { id: 'n' }, { ...stop('n'), id: '' }, { ...stop('n'), stop: { by: 'word' } }, { ...stop('n'), stop: { by: 'x', word: 'w', ruleId: 'r' } }, { ...stop('u'), sensitivity: 'loose', levelRefused: 'x', answer: 'SECRET' }, { ...stop('v'), scope: 'x' }] });
+    if (parsed === null) throw new Error('no session');
+    const { cards } = answerViews(parsed);
+    expect(cards.map(({ id, scope, sensitivity }) => [id, scope, sensitivity])).toEqual([['v', undefined, undefined], ['u', 'project', 'strict']]);
+    expect(JSON.stringify(parsed)).not.toContain('SECRET');
+    expect(parseAnswerSession({ ...raw, autoStops: 'x' })?.autoStops ?? []).toEqual([]);
   });
 });

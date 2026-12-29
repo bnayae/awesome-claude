@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { PartState, SetupState } from '@herd/claude-cli';
-import { isHerdState, isRecord, num, parseAnswerId, parseChromeInfo, parseDays, parseOpenChoice, parseOpenPageResult, parseProfileSetting, parseUndoRequest, str, type ChromeInfo, type DayKey, type DayStats, type HerdState, type OpenPageResult, type UndoRequest } from '@herd/model';
+import { isHerdState, isRecord, num, parseAnswerId, parseChromeInfo, parseDays, parseOpenChoice, parseOpenPageResult, parseProfileSetting, parseSessionSensitivity, parseUndoRequest, str, type ChromeInfo, type DayKey, type DayStats, type HerdState, type OpenPageResult, type SensitivityRequest, type UndoRequest } from '@herd/model';
 import type { Outgoing } from './auto-undo.js';
 
 /** Raised on any breaking change to the messages or HTTP routes below. */
@@ -51,7 +51,9 @@ export type ClientMessage =
   | { readonly type: 'auto-hold'; readonly sessionId: string; readonly waitId: string }
   /** Undoes an automatic answer. No reply; the next state shows it. */
   | ({ readonly type: 'auto-undo'; readonly sessionId: string } & UndoRequest)
-  | { readonly type: 'auto-close'; readonly sessionId: string; readonly answerId: string };
+  | { readonly type: 'auto-close'; readonly sessionId: string; readonly answerId: string }
+  /** Changes the level of the rule behind an answer or a stop. No reply; the next state shows the level, or why it did not change. */
+  | ({ readonly type: 'auto-sensitivity'; readonly sessionId: string } & SensitivityRequest);
 
 /** The body of `POST /auto-hold` and of the `auto-hold` message. */
 export function parseAutoHold(json: unknown): { readonly sessionId: string; readonly waitId: string } | null {
@@ -108,6 +110,10 @@ export function parseClientMessage(json: unknown): ClientMessage | null {
   if (type === 'auto-close') {
     const close = parseAutoClose(json);
     return close === null ? null : { type, ...close };
+  }
+  if (type === 'auto-sensitivity') {
+    const change = parseSessionSensitivity(json);
+    return change === null ? null : { type, ...change };
   }
   if (type === 'answer') {
     const requestId = str(json, 'requestId');

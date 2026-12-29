@@ -1,7 +1,9 @@
 /** The card and the list of the automatic answers of a session, shared by the page, the sidebar and the Herd pane. Pure functions. */
-import type { Agent, AutoContinue, OldAutoContinue } from './agent.js';
+import type { Agent, AutoContinue, AutoStop, LevelRefusal, OldAutoContinue } from './agent.js';
+import type { AutoStopReason } from './auto-question.js';
+import { AUTO_SCOPES, isSensitivity, type AutoScope, type AutoSensitivity } from './auto-rules.js';
 import { drawableText } from './auto-rules-api.js';
-import { isRecord, num, str } from './guards.js';
+import { isRecord, num, str, type JsonRecord } from './guards.js';
 import { isTaskNotification } from './hook-event.js';
 import { PROMPT_MAX } from './prompt-excerpt.js';
 
@@ -31,9 +33,18 @@ export const ANSWER_WORDS = {
   recent: 'Recent answers',
 } as const;
 
+/** Shown next to the level: why it did not change. */
+const REFUSED_NOTES: Readonly<Record<LevelRefusal, string>> = {
+  untrusted: 'The level did not change: the rule file is not trusted.',
+  gone: 'The level did not change: the rule is gone.',
+  failed: 'The level did not change: the rule file could not be written.',
+};
+const AGENT_STOP_NOTE = 'Sensitivity does not change this.';
+
 /** What the views read of an answer. */
-type Given = Omit<AutoContinue, 'scope' | 'kind'>;
+type Given = Omit<AutoContinue, 'scope' | 'kind'> & Partial<Pick<AutoContinue, 'scope'>>;
 type Old = Omit<OldAutoContinue, 'scope'>;
+type Stopped = Omit<AutoStop, 'kind'>;
 interface Answers {
   readonly autoContinues?: readonly (Given | Old)[];
 }
@@ -103,30 +114,60 @@ export interface AnswerView {
   readonly question: string;
   readonly answer: string;
   readonly reason: string;
-  readonly state: 'given' | 'undoing' | 'undone';
+  /** `stopped`: it was left for the owner, so there is no `answer`. */
+  readonly state: 'given' | 'undoing' | 'undone' | 'stopped';
   /** What Claude does with it. May be empty. */
   readonly status: string;
   readonly undo?: UndoWay;
   /** The message to start from. Set with `undo`. */
   readonly undoText?: string;
+  /** The rule whose level can be changed here. All three are set, or none. */
+  readonly ruleId?: string;
+  readonly scope?: AutoScope;
+  readonly sensitivity?: AutoSensitivity;
+  /** One sentence about the level: why it did not change, or that it does not matter here. */
+  readonly levelNote?: string;
 }
 
-type AnswerSource = Parameters<typeof answerProgress>[0] & Parameters<typeof undoWay>[0];
+type AnswerSource = Parameters<typeof answerProgress>[0] & Parameters<typeof undoWay>[0] & { readonly autoStops?: readonly Stopped[] };
+type LevelView = Pick<AnswerView, 'ruleId' | 'scope' | 'sensitivity' | 'levelNote'>;
+
+function levelView(ruleId: string, { scope, sensitivity, levelRefused }: Pick<Stopped, 'scope' | 'sensitivity' | 'levelRefused'>): LevelView {
+  return {
+    ...(scope === undefined || sensitivity === undefined ? {} : { ruleId, scope, sensitivity }),
+    ...(levelRefused === undefined ? {} : { levelNote: REFUSED_NOTES[levelRefused] }),
+  };
+}
+
+function stopView(item: Stopped): AnswerView {
+  const { id, at, question, stop } = item;
+  const view = { id, at, question, answer: '', state: 'stopped', status: '' } as const;
+  if (stop.by === 'agent') return { ...view, reason: stop.why, levelNote: AGENT_STOP_NOTE };
+  return { ...view, reason: `Stopped by the word "${drawableText(stop.word)}".`, ...levelView(stop.ruleId, item) };
+}
 
 function answerView(session: AnswerSource, item: Given | Old): AnswerView {
   const { at, question } = item;
   if (item.id === undefined) return { at, question, answer: '', reason: answerReason({ why: '', ruleId: item.ruleId }), state: 'given', status: '' };
-  const view = { id: item.id, at, question, answer: item.answer, reason: answerReason(item) };
+  const view = { id: item.id, at, question, answer: item.answer, reason: answerReason(item), ...levelView(item.ruleId, item) };
   if (item.undone === true) return { ...view, state: 'undone', status: ANSWER_WORDS.undone };
   if (item.undoing === true) return { ...view, state: 'undoing', status: undoingText(item) };
   const undo = undoWay(session, item);
   return { ...view, state: 'given', status: answerProgress(session, item) ?? '', ...(undo === undefined ? {} : { undo, undoText: undoText(question, item.answer) }) };
 }
 
+const newestFirst = (a: AnswerView, b: AnswerView): number => b.at - a.at;
+
+/** The answers and the questions left for the owner. Both share the `ANSWER_CARDS_MAX` cards. */
 export function answerViews(session: AnswerSource): { readonly cards: readonly AnswerView[]; readonly recent: readonly AnswerView[] } {
   const { cards, recent } = answeredItems(session);
   const view = (item: Given | Old): AnswerView => answerView(session, item);
-  return { cards: cards.map(view), recent: recent.map(view) };
+  const stops = (session.autoStops ?? []).toReversed();
+  // The level cannot change a stop by the agent, so it asks nothing of the owner.
+  const hasCard = ({ stop, closed }: Stopped): boolean => stop.by === 'word' && closed !== true;
+  const open = [...cards.map(view), ...stops.filter(hasCard).map(stopView)].sort(newestFirst);
+  const others = [...open.slice(ANSWER_CARDS_MAX), ...recent.map(view), ...stops.filter((stop) => !hasCard(stop)).map(stopView)];
+  return { cards: open.slice(0, ANSWER_CARDS_MAX), recent: others.sort(newestFirst) };
 }
 
 export type AnswerSession = AnswerSource & Pick<Agent, 'id' | 'sessionId' | 'name'>;
@@ -160,6 +201,41 @@ export function answerBoard(sessions: readonly AnswerSession[]): AnswerBoard {
   };
 }
 
+const REFUSALS: readonly LevelRefusal[] = ['untrusted', 'gone', 'failed'];
+
+/** The scope, the level and the refusal of an item. A level that is not known counts as `strict`, as in a rule file. */
+function parseLevel(value: JsonRecord): Pick<Stopped, 'scope' | 'sensitivity' | 'levelRefused'> {
+  const scope = AUTO_SCOPES.find((known) => known === value['scope']);
+  const { sensitivity } = value;
+  const levelRefused = REFUSALS.find((known) => known === value['levelRefused']);
+  return {
+    ...(scope === undefined ? {} : { scope }),
+    ...(sensitivity === undefined ? {} : { sensitivity: isSensitivity(sensitivity) ? sensitivity : 'strict' }),
+    ...(levelRefused === undefined ? {} : { levelRefused }),
+  };
+}
+
+function parseReason(value: unknown): AutoStopReason | null {
+  if (!isRecord(value)) return null;
+  const word = str(value, 'word');
+  const ruleId = str(value, 'ruleId');
+  const why = str(value, 'why');
+  if (value['by'] === 'word') return word === undefined || ruleId === undefined ? null : { by: 'word', word, ruleId };
+  return value['by'] === 'agent' && why !== undefined ? { by: 'agent', why } : null;
+}
+
+function parseStop(value: unknown): Stopped | null {
+  if (!isRecord(value)) return null;
+  const id = str(value, 'id') ?? '';
+  const at = num(value, 'at');
+  const question = str(value, 'question');
+  const stop = parseReason(value['stop']);
+  if (id === '' || at === undefined || question === undefined || stop === null) return null;
+  return { id, at, question, stop, ...parseLevel(value), ...(value['closed'] === true ? { closed: true } : {}) };
+}
+
+const listOf = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
 function parseItem(value: unknown): Given | Old | null {
   if (!isRecord(value)) return null;
   const at = num(value, 'at');
@@ -170,7 +246,7 @@ function parseItem(value: unknown): Given | Old | null {
   const answer = str(value, 'answer');
   const why = str(value, 'why');
   if (id === undefined || id === '' || answer === undefined || why === undefined) return { at, ruleId, question };
-  return { at, ruleId, question, id, answer, why, ...(value['closed'] === true ? { closed: true } : {}), ...(value['undoing'] === true ? { undoing: true } : {}), ...(value['undone'] === true ? { undone: true } : {}) };
+  return { at, ruleId, question, id, answer, why, ...parseLevel(value), ...(value['closed'] === true ? { closed: true } : {}), ...(value['undoing'] === true ? { undoing: true } : {}), ...(value['undone'] === true ? { undone: true } : {}) };
 }
 
 /** The answers of a session in a snapshot that nobody checked. Null when it is no session. */
@@ -180,12 +256,12 @@ export function parseAnswerSession(value: unknown): AnswerSession | null {
   const sessionId = str(value, 'sessionId');
   const name = str(value, 'name');
   if (id === undefined || sessionId === undefined || name === undefined) return null;
-  const items: readonly unknown[] = Array.isArray(value['autoContinues']) ? value['autoContinues'] : [];
   const numbers = { stoppedAt: num(value, 'stoppedAt'), endedAt: num(value, 'endedAt'), closedAt: num(value, 'closedAt'), turnStartedAt: num(value, 'turnStartedAt'), autoSincePrompt: num(value, 'autoSincePrompt') };
   const failReason = str(value, 'failReason');
   return {
     id, sessionId, name,
-    autoContinues: items.flatMap((item) => parseItem(item) ?? []),
+    autoContinues: listOf(value['autoContinues']).flatMap((item) => parseItem(item) ?? []),
+    autoStops: listOf(value['autoStops']).flatMap((item) => parseStop(item) ?? []),
     ...Object.fromEntries(Object.entries(numbers).filter(([, n]) => n !== undefined)),
     ...(failReason === undefined ? {} : { failReason }),
     ...(value['undoReady'] === true ? { undoReady: true } : {}),

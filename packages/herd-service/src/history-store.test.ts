@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { applyHookEvent, applyRebuild, EMPTY_HERD, type Agent, type AutoContinue, type HerdState, type HookEvent, type Rebuilt } from '@herd/model';
+import { applyHookEvent, applyRebuild, EMPTY_HERD, type Agent, type AutoContinue, type AutoStop, type HerdState, type HookEvent, type Rebuilt } from '@herd/model';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { HISTORY_VERSION, loadHistory, saveHistory } from './history-store.js';
 
@@ -137,10 +137,12 @@ test('the stamp, the chat question and the dialog mark are not saved', () => {
 
 test('auto-continues, the auto count and an open wait are not saved', () => {
   const item: AutoContinue = { id: 'c1', at: 1, kind: 'chat', ruleId: 'plan-gate', scope: 'project', question: 'Approve the secret plan?', answer: 'The secret one', why: 'A secret reason.' };
-  saveHistory(home, [{ ...ended('a'), autoContinues: [item], autoSincePrompt: 2, autoWait: { id: 'w1', openedAt: 1, endsAt: 2 }, undoReady: true }]);
+  const stop: AutoStop = { id: 'x1', at: 1, kind: 'chat', question: 'Overwrite the secret file?', stop: { by: 'word', word: 'secret', ruleId: 'plan-gate' }, scope: 'project', sensitivity: 'strict' };
+  saveHistory(home, [{ ...ended('a'), autoContinues: [item], autoStops: [stop], autoSincePrompt: 2, autoWait: { id: 'w1', openedAt: 1, endsAt: 2 }, undoReady: true }]);
   const text = readFileSync(file(), 'utf8');
   expect(text).not.toContain('secret');
   expect(text).not.toContain('autoContinues');
+  expect(text).not.toContain('autoStops');
   expect(text).not.toContain('autoSincePrompt');
   expect(text).not.toContain('autoWait');
   expect(text).not.toContain('undoReady');

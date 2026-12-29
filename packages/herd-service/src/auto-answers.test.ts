@@ -2,11 +2,11 @@ import { createHash, createHmac } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { answerViews, isHerdState, isRecord, type Agent, type AutoContinue, type AutoDecision, type AutoKind, type AutoQuestion, type HerdState, type HookEvent, type ScopedRule } from '@herd/model';
+import { answerViews, isHerdState, isRecord, type Agent, type AutoContinue, type AutoDecision, type AutoKind, type AutoQuestion, type AutoSensitivity, type AutoStop, type HerdState, type HookEvent, type ScopedRule } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { WebSocket } from 'ws';
 import { endsGate, questionOf } from './auto-answers.js';
-import { checkDecision, type DecideAuto } from './auto-decide.js';
+import { AUTO_DECIDE_TIMEOUT_MS, checkDecision, wordStop, type DecideAuto } from './auto-decide.js';
 import { createRuleAdmin } from './auto-rules-admin.js';
 import { createRuleReader, type RuleScan } from './auto-rules-store.js';
 import { createTrustStore, hashFile } from './auto-trust-store.js';
@@ -2569,5 +2569,252 @@ describe('a chat question while the mod is there', () => {
     await stop();
     expect(await waits()).toBe(false);
     expect(calls).toHaveLength(5);
+  });
+});
+
+describe('a question that a rule leaves to the owner', () => {
+  const RISKY = ' We delete it.';
+  /** The checks of `claudeDecideAuto`, with the agent of the test. */
+  const deciding: DecideAuto = async (question, given, signal) => {
+    const checked = await decideAuto(question, given, signal);
+    const said = await agent(question);
+    if (checked instanceof Error || said instanceof Error || checked.kind !== 'owner') return checked;
+    const stop = said.kind === 'answer' ? wordStop(question, given, said) : said.kind === 'owner' ? said.stop : undefined;
+    return stop === undefined ? checked : { ...checked, stop };
+  };
+  let says: (() => void) | undefined;
+  /** The agent says it only when `says` runs. */
+  const later = (said: (kind: AutoKind) => AutoDecision): void => {
+    const given = new Promise<void>((done) => { says = done; });
+    agent = (question) => given.then(() => said(question.kind));
+  };
+  const stops = async (id = 's1'): Promise<readonly AutoStop[]> => (await session(id)).autoStops ?? [];
+  const over = async (kind: AutoKind): Promise<void> => {
+    says?.();
+    if (lateOf(kind) > 0) await until(() => [...timers].some(({ at }) => at === now + LAST_LOOK));
+    await advance(lateOf(kind));
+    await until(async () => !(await waits()));
+  };
+  const byAgent = (): AutoDecision => ({ kind: 'owner', question: SHOWN.chat, stop: { by: 'agent', why: 'It paints over the old wall.' } });
+
+  describe.each(KINDS)('%s', (kind) => {
+    test('a word stops the rule: one item when the wait is over, never before, and nothing of the planned answer', async () => {
+      later((of) => FITS[of]);
+      await start({ decideAuto: deciding });
+      const seen = await watch();
+      const held = ask(kind, RISKY);
+      await opened();
+      await advance(5 * S);
+      expect(await stops()).toEqual([]);
+      expect(seen()).not.toContain('autoStops');
+      await over(kind);
+      const [item, ...others] = await stops();
+      expect(others).toEqual([]);
+      expect(item).toEqual({ id: item?.id, at: now, kind, question: SHOWN[kind], stop: { by: 'word', word: 'delete', ruleId: 'zebra-rule' }, scope: 'project', sensitivity: 'strict' });
+      expect(item?.id).toMatch(/^[0-9a-f-]{36}$/);
+      // No message tells the wait and the stop together.
+      expect(seen().split('\n').filter((text) => text.includes('autoStops') && text.includes('"autoWait"'))).toEqual([]);
+      expect(answerViews(await session()).cards[0]).toMatchObject({ state: 'stopped', answer: '' });
+      for (const text of [seen(), JSON.stringify(await snapshot())]) expect(text.replaceAll('"ruleId":"zebra-rule"', '')).not.toMatch(/zebra (?:how|why|text)|claude asks about the plan/i);
+      await leftToOwner(kind, held);
+      expect(await stops()).toEqual([item]);
+      await server?.stop();
+      server = undefined;
+      expect(logs.join('\n')).not.toMatch(/delete|zebra/i);
+      const history = path.join(home, 'history.json');
+      if (existsSync(history)) expect(readFileSync(history, 'utf8')).not.toMatch(/delete|zebra|autoStops/i);
+    });
+
+    test('the agent calls it risky: one item with its reason, and no rule', async () => {
+      later(byAgent);
+      await start({ decideAuto: deciding });
+      ask(kind);
+      await opened();
+      await over(kind);
+      const items = await stops();
+      expect(items).toEqual([{ id: items[0]?.id, at: now, kind, question: SHOWN[kind], stop: { by: 'agent', why: 'It paints over the old wall.' } }]);
+      await nothingCounted();
+    });
+
+    test.each<[string, (kind: AutoKind) => Promise<unknown>]>([
+      ['the owner answers first', async (of) => (of === 'page' ? hook('UserPromptSubmit', { prompt: 'Red.' }) : of === 'chat' ? hook('UserPromptSubmit', { prompt: 'Red.' }) : hook('PreToolUse', { tool_name: 'Read', tool_input: {} }))],
+      ["the owner takes it with I'll answer", async () => post('/auto-hold', { sessionId: 's1', waitId: (await session()).autoWait?.id })],
+      ['the agent takes too long', () => advance(AUTO_DECIDE_TIMEOUT_MS)],
+      ['the rule is gone when the agent has decided', () => { rules = []; return Promise.resolve(); }],
+    ])('%s: no item', async (_name, act) => {
+      later((of) => FITS[of]);
+      await start({ decideAuto: deciding });
+      ask(kind, RISKY);
+      await opened();
+      await act(kind);
+      says?.();
+      await until(async () => {
+        await advance(LAST_LOOK);
+        return !(await waits());
+      });
+      await advance(S);
+      expect(await stops()).toEqual([]);
+    });
+
+    test('no rule fits: no item', async () => {
+      agent = () => Promise.resolve({ kind: 'owner', question: SHOWN.chat });
+      await start({ decideAuto: deciding });
+      ask(kind, RISKY);
+      await until(() => calls.length === 1);
+      await until(async () => !(await waits()));
+      expect(await stops()).toEqual([]);
+    });
+  });
+
+  /** A question in the dialog was stopped by a word. */
+  async function stoppedOnce(): Promise<AutoStop> {
+    const before = calls.length;
+    const held = ask('dialog', RISKY);
+    await until(() => calls.length > before && [...timers].some(({ at }) => at === now + LAST_LOOK));
+    await advance(LAST_LOOK);
+    expect(await held.done).toEqual({});
+    const item = (await stops()).at(-1);
+    if (item === undefined) throw new Error('no stop');
+    return item;
+  }
+
+  test('an item leaves the count and the undo of an answer as they were', async () => {
+    await start({ decideAuto: deciding });
+    const { id } = await answered();
+    await next();
+    const was = await session();
+    await stoppedOnce();
+    expect(await session()).toMatchObject({ autoSincePrompt: 1, autoContinues: was.autoContinues, undoReady: true });
+    expect(logLines()).toHaveLength(1);
+    expect((await undo(id)).status).toBe(204);
+  });
+
+  test.each(SENDERS)('%s closes the card of a stop, and only that', async (_name, send) => {
+    await start({ decideAuto: deciding });
+    const item = await stoppedOnce();
+    const was = await session();
+    await send({ type: 'auto-close', answerId: item.id });
+    await until(async () => (await stops())[0]?.closed === true);
+    expect(await session()).toEqual({ ...was, autoStops: [{ ...item, closed: true }] });
+    expect((await post('/auto-close', { sessionId: 's2', answerId: item.id })).status).toBe(404);
+  });
+
+  describe('the level of its rule', () => {
+    const root = (): string => path.join(home, 'project');
+    const file = (): string => path.join(root(), '.claude', 'herd-auto.json');
+    async function startWithFile(): Promise<void> {
+      const text = JSON.stringify({ version: 1, rules: [{ id: 'zebra-rule', when: 'Claude asks about the plan', action: 'decide', how: 'ZEBRA how', waitSeconds: 30, enabled: true }] });
+      mkdirSync(path.dirname(file()), { recursive: true });
+      writeFileSync(file(), text);
+      const log = (entry: string): void => { logs.push(entry); };
+      const trust = createTrustStore(home, log);
+      expect(trust.trust(file(), hashFile(Buffer.from(text)))).toBe(true);
+      const shared = { userFile: path.join(home, 'user-auto.json'), gitRun: () => null, trust, log };
+      const read = createRuleReader(shared);
+      await start({ decideAuto: deciding, readRules: read, ruleAdmin: createRuleAdmin({ ...shared, home, engineOn: true }) });
+      await hook('SessionStart', { cwd: root() });
+    }
+    /** The hooks of the session name the project, so the rules of its file count. */
+    const inProject = (kind: AutoKind, extra?: string): Held => {
+      const [route, body] = requestOf(kind, extra);
+      return hold(route, { ...body, ...(kind === 'page' ? {} : { cwd: root() }) }, kind === 'chat' ? undefined : callTool(kind, true, extra));
+    };
+    async function stoppedInProject(): Promise<AutoStop> {
+      const held = inProject('dialog', RISKY);
+      await until(() => [...timers].some(({ at }) => at === now + LAST_LOOK));
+      await advance(LAST_LOOK);
+      expect(await held.done).toEqual({});
+      const item = (await stops()).at(-1);
+      if (item === undefined) throw new Error('no stop');
+      return item;
+    }
+    const PICKERS: readonly (readonly [string, (itemId: string, sensitivity: AutoSensitivity) => Promise<void>])[] = [
+      ['the session page', async (itemId, sensitivity) => {
+        await watch();
+        pageSocket?.send(JSON.stringify({ type: 'auto-sensitivity', itemId, sensitivity }));
+      }],
+      ['a view', async (itemId, sensitivity) => {
+        let ready = false;
+        const view = connect(info, 'status', () => { ready = true; });
+        clients.push(view);
+        await until(() => ready);
+        view.autoSensitivity('s1', itemId, sensitivity);
+      }],
+    ];
+
+    test.each(PICKERS)('%s changes it: the item shows it, and the next question uses it', async (_name, pick) => {
+      await startWithFile();
+      const item = await stoppedInProject();
+      expect(item).toMatchObject({ scope: 'project', sensitivity: 'strict' });
+      await pick(item.id, 'relaxed');
+      await until(async () => (await stops())[0]?.sensitivity === 'relaxed');
+      expect(await stops()).toEqual([{ ...item, sensitivity: 'relaxed' }]);
+      expect(readFileSync(file(), 'utf8')).toContain('"sensitivity": "relaxed"');
+      const held = inProject('dialog', RISKY);
+      await opened(2);
+      expect(calls[1]?.rules[0]?.sensitivity).toBe('relaxed');
+      await advance(30 * S);
+      expect(await replyTo(held)).toMatchObject({ decision: 'answer' });
+      expect(await lastAnswer()).toMatchObject({ sensitivity: 'relaxed', scope: 'project' });
+      expect(await stops()).toHaveLength(1);
+    });
+
+    test('an answered card changes it too, and an open wait ends then: the new level counts from the next question', async () => {
+      await startWithFile();
+      const first = inProject('dialog');
+      await opened();
+      await advance(30 * S);
+      expect(await replyTo(first)).toMatchObject({ decision: 'answer' });
+      const { id, sensitivity } = await lastAnswer();
+      expect(sensitivity).toBe('strict');
+      const held = inProject('dialog');
+      await opened(2);
+      await watch();
+      pageSocket?.send(JSON.stringify({ type: 'auto-sensitivity', itemId: id, sensitivity: 'balanced' }));
+      expect(await held.done).toEqual({});
+      expect(await waits()).toBe(false);
+      expect(await lastAnswer()).toMatchObject({ id, sensitivity: 'balanced' });
+      expect((await session()).autoContinues).toHaveLength(1);
+    });
+
+    test('a page reaches only the items of its own session, and a message with more than the item and the level does nothing', async () => {
+      await startWithFile();
+      const item = await stoppedInProject();
+      await hook('SessionStart', { session_id: 's2', cwd: root() });
+      const text = readFileSync(file(), 'utf8');
+      const body: unknown = await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json();
+      const pages = isRecord(body) && isRecord(body['pages']) ? body['pages'] : {};
+      const ticket = new URL(String(pages['s2'])).searchParams.get('t') ?? '';
+      const other = new WebSocket(`ws://127.0.0.1:${String(info.port)}/m/s2/ws`, { headers: { origin: `http://127.0.0.1:${String(info.port)}`, cookie: `herd_page=${ticket}` } });
+      clients.push({ close: () => { other.terminate(); } });
+      let got = 0;
+      other.on('message', () => { got += 1; });
+      await until(() => got > 0);
+      const message = { type: 'auto-sensitivity', itemId: item.id, sensitivity: 'relaxed' };
+      other.send(JSON.stringify(message));
+      other.send(JSON.stringify({ ...message, sessionId: 's1' }));
+      await watch();
+      for (const bad of [{ sessionId: 's1' }, { sensitivity: 'loose' }, { scope: 'user' }, { path: file() }]) pageSocket?.send(JSON.stringify({ ...message, ...bad }));
+      // A close that both sockets get after these messages shows that they were read.
+      other.send(JSON.stringify({ type: 'auto-close', answerId: 'zz' }));
+      pageSocket?.send(JSON.stringify({ type: 'auto-close', answerId: item.id }));
+      await until(async () => (await stops())[0]?.closed === true);
+      await new Promise((done) => setTimeout(done, 50));
+      expect(await stops()).toEqual([{ ...item, closed: true }]);
+      expect(readFileSync(file(), 'utf8')).toBe(text);
+    });
+
+    test('a file changed by hand: the card says why, the file stays, and the log holds no text', async () => {
+      await startWithFile();
+      const item = await stoppedInProject();
+      const text = `${readFileSync(file(), 'utf8')}\n`;
+      writeFileSync(file(), text);
+      await watch();
+      pageSocket?.send(JSON.stringify({ type: 'auto-sensitivity', itemId: item.id, sensitivity: 'relaxed' }));
+      await until(async () => (await stops())[0]?.levelRefused !== undefined);
+      expect(await stops()).toEqual([{ ...item, levelRefused: 'untrusted' }]);
+      expect(readFileSync(file(), 'utf8')).toBe(text);
+      expect(logs.join('\n')).not.toMatch(/delete|zebra/i);
+    });
   });
 });

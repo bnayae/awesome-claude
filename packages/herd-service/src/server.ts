@@ -11,7 +11,7 @@ import type { DecideAuto } from './auto-decide.js';
 import type { GateDeps } from './auto-gate.js';
 import { appendAutoLog } from './auto-log.js';
 import type { RuleAdmin } from './auto-rules-admin.js';
-import type { RuleScan, UntrustedFile } from './auto-rules-store.js';
+import { ruleRoot, type RuleScan, type UntrustedFile } from './auto-rules-store.js';
 import { errorCode } from './error-code.js';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo } from './discovery.js';
@@ -453,6 +453,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     autoClose: (sessionId, answerId) => {
       auto.close(sessionId, answerId);
     },
+    autoSensitivity: (sessionId, { itemId, sensitivity }) => {
+      auto.setSensitivity(sessionId, itemId, sensitivity);
+    },
   });
   const pageShell = (sessionId: string): string => {
     if (pageTemplate === undefined) return fallbackShell(sessionId);
@@ -699,6 +702,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
     return (session?.autoSincePrompt ?? 0) + onTheWay < AUTO_LOOP_CAP;
   };
+  const { ruleAdmin } = options;
   const auto = createAutoAnswers({
     decide: options.decideAuto,
     rulesFor,
@@ -729,6 +733,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         log(`could not write the undo pauses file: ${String(error)}`);
       }
     },
+    ruleAdmin: ruleAdmin === undefined ? undefined : { list: (cwd) => ruleAdmin.list(cwd), change: (request) => rulesWritten(ruleAdmin.change(request)) },
+    ruleRootOf: (cwd) => ruleRoot(cwd, options.gitRun),
   });
 
   const authorized = (req: IncomingMessage): boolean => {
@@ -1195,6 +1201,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           auto.undo(message.sessionId, message.answerId, message.text);
         } else if (message?.type === 'auto-close') {
           auto.close(message.sessionId, message.answerId);
+        } else if (message?.type === 'auto-sensitivity') {
+          auto.setSensitivity(message.sessionId, message.itemId, message.sensitivity);
         } else if (message?.type === 'answer' && clients.get(ws) === 'view') {
           // Only views answer, and only the first answer counts; later ones find no pending request.
           pending.get(message.requestId)?.finish(message.behavior);

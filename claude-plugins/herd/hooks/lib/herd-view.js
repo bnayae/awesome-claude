@@ -1007,6 +1007,12 @@ var ANSWER_WORDS = {
   undone: "Undone",
   recent: "Recent answers"
 };
+var REFUSED_NOTES = {
+  untrusted: "The level did not change: the rule file is not trusted.",
+  gone: "The level did not change: the rule is gone.",
+  failed: "The level did not change: the rule file could not be written."
+};
+var AGENT_STOP_NOTE = "Sensitivity does not change this.";
 function quote(text2) {
   const safe = text2.trim().split(/\r?\n/).map(drawableText).join("\n").replace(/["\u201C-\u201F]/g, "'").replace(/@(?=\S)/g, "@ ");
   return `"${safe.length > QUOTE_MAX ? `${safe.slice(0, QUOTE_MAX).replace(/[\uD800-\uDBFF]$/, "")}\u2026` : safe}"`;
@@ -1044,19 +1050,36 @@ function undoWay({ undoReady, closedAt }, item) {
 function undoingText({ answer }) {
   return `Claude is undoing the work that used "${answer}"`;
 }
+function levelView(ruleId, { scope, sensitivity, levelRefused }) {
+  return {
+    ...scope === void 0 || sensitivity === void 0 ? {} : { ruleId, scope, sensitivity },
+    ...levelRefused === void 0 ? {} : { levelNote: REFUSED_NOTES[levelRefused] }
+  };
+}
+function stopView(item) {
+  const { id, at: at2, question, stop } = item;
+  const view = { id, at: at2, question, answer: "", state: "stopped", status: "" };
+  if (stop.by === "agent") return { ...view, reason: stop.why, levelNote: AGENT_STOP_NOTE };
+  return { ...view, reason: `Stopped by the word "${drawableText(stop.word)}".`, ...levelView(stop.ruleId, item) };
+}
 function answerView(session, item) {
   const { at: at2, question } = item;
   if (item.id === void 0) return { at: at2, question, answer: "", reason: answerReason({ why: "", ruleId: item.ruleId }), state: "given", status: "" };
-  const view = { id: item.id, at: at2, question, answer: item.answer, reason: answerReason(item) };
+  const view = { id: item.id, at: at2, question, answer: item.answer, reason: answerReason(item), ...levelView(item.ruleId, item) };
   if (item.undone === true) return { ...view, state: "undone", status: ANSWER_WORDS.undone };
   if (item.undoing === true) return { ...view, state: "undoing", status: undoingText(item) };
   const undo = undoWay(session, item);
   return { ...view, state: "given", status: answerProgress(session, item) ?? "", ...undo === void 0 ? {} : { undo, undoText: undoText(question, item.answer) } };
 }
+var newestFirst = (a, b) => b.at - a.at;
 function answerViews(session) {
   const { cards, recent } = answeredItems(session);
   const view = (item) => answerView(session, item);
-  return { cards: cards.map(view), recent: recent.map(view) };
+  const stops = (session.autoStops ?? []).toReversed();
+  const hasCard = ({ stop, closed }) => stop.by === "word" && closed !== true;
+  const open = [...cards.map(view), ...stops.filter(hasCard).map(stopView)].sort(newestFirst);
+  const others = [...open.slice(ANSWER_CARDS_MAX), ...recent.map(view), ...stops.filter((stop) => !hasCard(stop)).map(stopView)];
+  return { cards: open.slice(0, ANSWER_CARDS_MAX), recent: others.sort(newestFirst) };
 }
 function answerBoard(sessions) {
   const newest = (a, b) => b.view.at - a.view.at;
@@ -1072,6 +1095,35 @@ function answerBoard(sessions) {
     recentOf: (id) => all.filter((of) => of.id === id).flatMap((of) => [...of.cards.filter((answer) => !cards.includes(answer)), ...of.recent]).sort(newest)
   };
 }
+var REFUSALS = ["untrusted", "gone", "failed"];
+function parseLevel(value) {
+  const scope = AUTO_SCOPES.find((known) => known === value["scope"]);
+  const { sensitivity } = value;
+  const levelRefused = REFUSALS.find((known) => known === value["levelRefused"]);
+  return {
+    ...scope === void 0 ? {} : { scope },
+    ...sensitivity === void 0 ? {} : { sensitivity: isSensitivity(sensitivity) ? sensitivity : "strict" },
+    ...levelRefused === void 0 ? {} : { levelRefused }
+  };
+}
+function parseReason(value) {
+  if (!isRecord(value)) return null;
+  const word = str(value, "word");
+  const ruleId = str(value, "ruleId");
+  const why = str(value, "why");
+  if (value["by"] === "word") return word === void 0 || ruleId === void 0 ? null : { by: "word", word, ruleId };
+  return value["by"] === "agent" && why !== void 0 ? { by: "agent", why } : null;
+}
+function parseStop(value) {
+  if (!isRecord(value)) return null;
+  const id = str(value, "id") ?? "";
+  const at2 = num(value, "at");
+  const question = str(value, "question");
+  const stop = parseReason(value["stop"]);
+  if (id === "" || at2 === void 0 || question === void 0 || stop === null) return null;
+  return { id, at: at2, question, stop, ...parseLevel(value), ...value["closed"] === true ? { closed: true } : {} };
+}
+var listOf2 = (value) => Array.isArray(value) ? value : [];
 function parseItem(value) {
   if (!isRecord(value)) return null;
   const at2 = num(value, "at");
@@ -1082,7 +1134,7 @@ function parseItem(value) {
   const answer = str(value, "answer");
   const why = str(value, "why");
   if (id === void 0 || id === "" || answer === void 0 || why === void 0) return { at: at2, ruleId, question };
-  return { at: at2, ruleId, question, id, answer, why, ...value["closed"] === true ? { closed: true } : {}, ...value["undoing"] === true ? { undoing: true } : {}, ...value["undone"] === true ? { undone: true } : {} };
+  return { at: at2, ruleId, question, id, answer, why, ...parseLevel(value), ...value["closed"] === true ? { closed: true } : {}, ...value["undoing"] === true ? { undoing: true } : {}, ...value["undone"] === true ? { undone: true } : {} };
 }
 function parseAnswerSession(value) {
   if (!isRecord(value) || str(value, "kind") !== "session") return null;
@@ -1090,14 +1142,14 @@ function parseAnswerSession(value) {
   const sessionId = str(value, "sessionId");
   const name = str(value, "name");
   if (id === void 0 || sessionId === void 0 || name === void 0) return null;
-  const items = Array.isArray(value["autoContinues"]) ? value["autoContinues"] : [];
   const numbers = { stoppedAt: num(value, "stoppedAt"), endedAt: num(value, "endedAt"), closedAt: num(value, "closedAt"), turnStartedAt: num(value, "turnStartedAt"), autoSincePrompt: num(value, "autoSincePrompt") };
   const failReason = str(value, "failReason");
   return {
     id,
     sessionId,
     name,
-    autoContinues: items.flatMap((item) => parseItem(item) ?? []),
+    autoContinues: listOf2(value["autoContinues"]).flatMap((item) => parseItem(item) ?? []),
+    autoStops: listOf2(value["autoStops"]).flatMap((item) => parseStop(item) ?? []),
     ...Object.fromEntries(Object.entries(numbers).filter(([, n]) => n !== void 0)),
     ...failReason === void 0 ? {} : { failReason },
     ...value["undoReady"] === true ? { undoReady: true } : {}

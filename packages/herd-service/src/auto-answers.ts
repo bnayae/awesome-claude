@@ -5,8 +5,10 @@ import {
   applyAutoAnswer,
   applyAutoContinue,
   applyAutoCount,
+  applyAutoStop,
   applyAutoWait,
   applyAutoWaitEnd,
+  applyStopClose,
   applyTurnQuestion,
   applyUndoReady,
   findAnswer,
@@ -26,6 +28,7 @@ import {
   type AutoKind,
   type AutoQuestion,
   type AutoScope,
+  type AutoSensitivity,
   type HerdState,
   type HookEvent,
   type HookEventName,
@@ -34,6 +37,7 @@ import {
 } from '@herd/model';
 import { AUTO_DECIDE_TIMEOUT_MS, type DecideAuto } from './auto-decide.js';
 import { createGates, type GateDeps, type GateEnd, type GateInput } from './auto-gate.js';
+import { createLevels, type LevelsDeps } from './auto-levels.js';
 import { createUndos, type Outgoing, type Undos } from './auto-undo.js';
 import { isAskCommand } from './ask-command.js';
 import { isUnanswered, pause, readBeforeAsk, readBeforeCall, readBeforeStop, wasDone, type ToolCall, type TurnText } from './before-call.js';
@@ -85,6 +89,9 @@ export interface AutoAnswersDeps {
   /** The sessions that were paused by an undo in the last run of the service, and what stores a change. Must not throw. */
   readonly pausedSessions: readonly string[];
   readonly savePaused: (sessionId: string, isOn: boolean) => void;
+  /** Reads and changes the rule files. A change must also do what a change from the rules pane does. Absent: no level can be changed. */
+  readonly ruleAdmin: LevelsDeps['admin'];
+  readonly ruleRootOf: LevelsDeps['rootOf'];
 }
 
 /** What the mod of a session tells when it asks for a prompt. */
@@ -126,8 +133,10 @@ export interface AutoAnswers {
   hold(sessionId: string, waitId: string): void;
   /** `text` goes to Claude, and from then on no rule answers until the owner has answered one question. */
   undo: Undos['request'];
-  /** Closes the card of an answer. False when there is none. */
-  close(sessionId: string, answerId: string): boolean;
+  /** Closes the card of an answer, or of a question that a rule left to the owner. False when there is none. */
+  close(sessionId: string, itemId: string): boolean;
+  /** Changes the level of the rule behind an answer or a stop of this session. The item then shows the level, or why it did not change. */
+  setSensitivity(sessionId: string, itemId: string, sensitivity: AutoSensitivity): void;
   /** What the mod of the session must submit now. `undoable`: it should ask often. */
   nextPrompt(sessionId: string, report: ModReport): { readonly undoable: boolean; readonly prompt: Outgoing | null };
   /** The mod saw the owner send this prompt. */
@@ -348,6 +357,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
   });
   const sessionOf = (sessionId: string): Agent | undefined => state().agents[sessionId] ?? state().history.find((h) => h.id === sessionId);
 
+  const levels = createLevels({ admin: deps.ruleAdmin, rootOf: deps.ruleRootOf, state, update, log });
   const belowCap = (sessionId: string): boolean => deps.belowCap(sessionId, undos.answersOut(sessionId));
   const gates = createGates({
     decide,
@@ -394,12 +404,23 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
   const beforeStop = ({ event: { transcriptPath }, message }: ChatTurn) => (signal: AbortSignal): Promise<TurnText | Error> =>
     transcriptPath === undefined ? Promise.resolve(NO_TRANSCRIPT) : readBeforeStop(transcriptPath, message, deps.schedule, signal);
 
+  /** Shows why no rule answered, once the wait is over. Nothing when no rule was stopped. */
+  const showStop = (sessionId: string, cwd: string, kind: AutoKind, question: string, end: GateEnd): void => {
+    if (stopped || end.kind === 'answer' || end.stop === undefined) return;
+    const { stop, rule } = end;
+    const id = randomUUID();
+    const level = rule === undefined ? {} : { scope: rule.scope, sensitivity: ruleSensitivity(rule) };
+    update(applyAutoStop(state(), sessionId, { id, at: now(), kind, question, stop, ...level }));
+    if (rule !== undefined) levels.remember(sessionId, id, cwd, rule);
+  };
+
   /** Counts and logs an answer that goes out now. False when nobody waits for it or the session moved on: then it must not go out. */
-  const count = (sessionId: string, cwd: string, item: AutoContinue, gone: AbortSignal, apply: (from: HerdState) => HerdState): boolean => {
+  const count = (sessionId: string, cwd: string, item: AutoContinue, rule: ScopedRule, gone: AbortSignal, apply: (from: HerdState) => HerdState): boolean => {
     if (gone.aborted || stopped) return false;
     const next = apply(state());
     if (next === state()) return false;
     update(next);
+    levels.remember(sessionId, item.id, cwd, rule);
     deps.record(sessionId, cwd, item, 'answer');
     return true;
   };
@@ -412,6 +433,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     question,
     answer,
     why: decision.why,
+    sensitivity: ruleSensitivity(rule),
   });
 
   /** The question at the end of an applied `Stop`. Null when it stays with the owner: then it shows. */
@@ -426,6 +448,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       release(sessionId, at);
       deps.checkTurnEnd(sessionId, at, message);
     }
+    showStop(sessionId, cwd, 'chat', end.question ?? '', end);
     return null;
   };
   const chatItem = (end: AnswerEnd): AutoContinue => itemOf('chat', end.decision.question, end.decision.text ?? 'Approved', end);
@@ -439,7 +462,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     const end = await gateChat(turn, show, gone);
     if (end === null) return null;
     const item = chatItem(end);
-    if (count(sessionId, cwd, item, gone, (from) => applyAutoContinue(from, sessionId, item, turn.at))) return { ruleId: end.rule.id, reason: chatReason(end) };
+    if (count(sessionId, cwd, item, end.rule, gone, (from) => applyAutoContinue(from, sessionId, item, turn.at))) return { ruleId: end.rule.id, reason: chatReason(end) };
     show(end.decision.question);
     return null;
   };
@@ -460,6 +483,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       const next = isCounted ? state() : applyAutoContinue(state(), sessionId, item, turn.at);
       // A prompt, or the end of the turn, may have come before the mod reported. Claude has it, so it counts all the same.
       update(next === state() ? applyAutoCount(state(), sessionId, isCounted ? 0 : 1, item) : next);
+      levels.remember(sessionId, item.id, cwd, end.rule);
       deps.record(sessionId, cwd, item, 'answer');
     };
     undos.sendAnswer(sessionId, {
@@ -507,11 +531,14 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
         return call !== undefined && (await isUnanswered(call));
       };
       const end = await gates.open({ sessionId, kind: question.kind, question, rules, openedAt: now(), gone, prepare: withBefore(question, beforeCall(call)), stillOpen, applies: (rule) => applies(rule) && isSamePlan() });
-      if (end.kind !== 'answer') return null;
+      if (end.kind !== 'answer') {
+        if (!gone.aborted) showStop(sessionId, cwd, question.kind, event.dialogQuestion ?? '', end);
+        return null;
+      }
       const reply: DialogReply = question.kind === 'plan' ? { decision: 'approve-plan', plan: question.plan } : { decision: 'answer', answers: dialogAnswers(question.items, end.decision) };
       const shown = question.kind === 'plan' ? 'Approved' : end.decision.answers.map(labelsText).join('; ');
       const item = itemOf(question.kind, event.dialogQuestion ?? '', shown, end);
-      if (!count(sessionId, cwd, item, gone, (from) => applyAutoAnswer(from, sessionId, item))) return null;
+      if (!count(sessionId, cwd, item, end.rule, gone, (from) => applyAutoAnswer(from, sessionId, item))) return null;
       notes.set(sessionId, dialogNote(end.rule));
       return reply;
     },
@@ -550,12 +577,15 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       if (cwd === undefined || rules.length === 0) return null;
       const question = { kind: 'page', spec } as const;
       const end = await gates.open({ sessionId, kind: 'page', question, rules, openedAt, gone, prepare: withBefore(question, beforeAsk(sessionId, spec, reported)), applies: stillApplies(cwd) });
-      if (end.kind !== 'answer') return null;
+      if (end.kind !== 'answer') {
+        if (!gone.aborted) showStop(sessionId, cwd, 'page', spec.question, end);
+        return null;
+      }
       const choice = end.decision.answers[0]?.[0];
       if (spec.kind === 'choice' && choice === undefined) return null;
       const answer: AskAnswer = choice === undefined ? { kind: 'approval', decision: 'approve' } : { kind: 'choice', choice };
       const item = itemOf('page', spec.question, choice ?? 'Approved', end);
-      if (!count(sessionId, cwd, item, gone, (from) => applyAutoAnswer(from, sessionId, item))) return null;
+      if (!count(sessionId, cwd, item, end.rule, gone, (from) => applyAutoAnswer(from, sessionId, item))) return null;
       return { answer, rule: { id: end.rule.id, scope: end.rule.scope } };
     },
     onEvent: (event, at) => {
@@ -605,10 +635,15 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       }
       return result;
     },
-    close: (sessionId, answerId) => {
-      if (findAnswer(state(), sessionId, answerId) === undefined) return false;
-      update(applyAnswerMark(state(), sessionId, answerId, 'closed'));
+    close: (sessionId, itemId) => {
+      const isAnswer = findAnswer(state(), sessionId, itemId) !== undefined;
+      const next = isAnswer ? applyAnswerMark(state(), sessionId, itemId, 'closed') : applyStopClose(state(), sessionId, itemId);
+      if (next === state()) return false;
+      update(next);
       return true;
+    },
+    setSensitivity: (sessionId, itemId, sensitivity) => {
+      levels.set(sessionId, itemId, sensitivity);
     },
     nextPrompt: (sessionId, { failed, done, pending, tells = false }) => {
       if (tells) origins.heard(sessionId);

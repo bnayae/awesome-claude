@@ -1,3 +1,4 @@
+import type { AutoSensitivity } from '@herd/model';
 import { WebSocket } from 'ws';
 import type { ServiceInfo } from './discovery.js';
 import { rawText } from './ws-text.js';
@@ -15,8 +16,10 @@ export interface HerdClient {
   readonly autoHold: (sessionId: string, waitId: string) => void;
   /** Undoes an automatic answer: `text` goes to Claude as a prompt. No reply; the next state shows it. */
   readonly autoUndo: (sessionId: string, answerId: string, text: string) => void;
-  /** Closes the card of an automatic answer, in every view. No reply. */
+  /** Closes the card of an automatic answer, or of a question left for the owner, in every view. No reply. */
   readonly autoClose: (sessionId: string, answerId: string) => void;
+  /** Changes the level of the rule behind an answer or a stop. No reply; the next state shows the level, or why it did not change. */
+  readonly autoSensitivity: (sessionId: string, itemId: string, sensitivity: AutoSensitivity) => void;
   readonly close: () => void;
   /** Resolves when the connection closes, for any reason. */
   readonly closed: Promise<void>;
@@ -70,6 +73,9 @@ export function connect(info: ServiceInfo, role: ClientRole, onMessage: (message
     },
     autoClose: (sessionId, answerId) => {
       sendMessage({ type: 'auto-close', sessionId, answerId });
+    },
+    autoSensitivity: (sessionId, itemId, sensitivity) => {
+      sendMessage({ type: 'auto-sensitivity', sessionId, itemId, sensitivity });
     },
     close: () => {
       ws.close();

@@ -1,7 +1,7 @@
 import type { Agent } from './agent.js';
 import type { Ask } from './ask.js';
 import { isUndoText } from './auto-card.js';
-import { isSensitivity, isWaitSeconds, type UntrustedRuleFile } from './auto-rules.js';
+import { isSensitivity, isWaitSeconds, type AutoSensitivity, type UntrustedRuleFile } from './auto-rules.js';
 import { isRecord, num, str, type JsonRecord } from './guards.js';
 
 /** What the service pushes to a monitor page. */
@@ -29,8 +29,17 @@ export type PageClientMessage =
   /** "I'll answer": no rule answers the question of this wait. The page's own session only, so it names none. */
   | { readonly type: 'auto-hold'; readonly waitId: string }
   | ({ readonly type: 'auto-undo' } & UndoRequest)
-  /** Closes the card of an automatic answer, in every view. The answer stays. */
-  | { readonly type: 'auto-close'; readonly answerId: string };
+  /** Closes the card of an automatic answer, or of a question left for the owner, in every view. The answer stays. */
+  | { readonly type: 'auto-close'; readonly answerId: string }
+  /** Changes the level of the rule behind an answer or a stop. The service finds the rule: the page cannot name one. */
+  | ({ readonly type: 'auto-sensitivity' } & SensitivityRequest);
+
+/** The new level for the rule of one item. */
+export interface SensitivityRequest {
+  /** The id of an automatic answer, or of a question left for the owner. */
+  readonly itemId: string;
+  readonly sensitivity: AutoSensitivity;
+}
 
 /** Undoes an automatic answer: `text` goes to Claude as a prompt. */
 export interface UndoRequest {
@@ -48,6 +57,21 @@ export function parseUndoRequest(json: unknown): UndoRequest | null {
   const answerId = parseAnswerId(json);
   const text = isRecord(json) ? str(json, 'text') : undefined;
   return answerId === null || text === undefined || !isUndoText(text) ? null : { answerId, text };
+}
+
+/** Null also for an unknown level and for any key but `known`: this message can make a safety check looser. */
+function parseSensitivity(json: unknown, known: readonly string[]): SensitivityRequest | null {
+  if (!isRecord(json) || !Object.keys(json).every((key) => known.includes(key))) return null;
+  const itemId = str(json, 'itemId') ?? '';
+  const { sensitivity } = json;
+  return itemId === '' || !isSensitivity(sensitivity) ? null : { itemId, sensitivity };
+}
+
+/** The `auto-sensitivity` message of a view that shows many sessions. */
+export function parseSessionSensitivity(json: unknown): ({ readonly sessionId: string } & SensitivityRequest) | null {
+  const sessionId = isRecord(json) ? (str(json, 'sessionId') ?? '') : '';
+  const request = parseSensitivity(json, ['type', 'sessionId', 'itemId', 'sensitivity']);
+  return sessionId === '' || request === null ? null : { sessionId, ...request };
 }
 
 /** A SHA-256 hex digest. */
@@ -122,6 +146,10 @@ export function parsePageClientMessage(json: unknown): PageClientMessage | null 
   if (type === 'auto-close') {
     const answerId = parseAnswerId(json);
     return answerId === null ? null : { type, answerId };
+  }
+  if (type === 'auto-sensitivity') {
+    const request = parseSensitivity(json, ['type', 'itemId', 'sensitivity']);
+    return request === null ? null : { type, ...request };
   }
   return null;
 }
