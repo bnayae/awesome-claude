@@ -2067,3 +2067,16 @@ test('auto: an older service that took over while the form was open: Save sends 
   expect([await valueOf(ui, 'id'), await levelValue(ui)]).toEqual(['mine', 'relaxed'])
   await ui.unmount()
 })
+
+test('auto: a service that refuses the level of a new rule (400): the form says so and keeps the text and the level', async ($, on) => {
+  const world = fake(on, routes(planView(), failing(400)))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'add' })
+  await type(ui, 'id', 'mine')
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world)).toHaveLength(1)
+  expect(await formText(ui)).toContain('Herd refused this request (400)')
+  expect([await valueOf(ui, 'id'), await levelValue(ui)]).toEqual(['mine', 'balanced'])
+  expect(await isBusy(ui)).toBe(false)
+  await ui.unmount()
+})
