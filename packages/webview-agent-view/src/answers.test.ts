@@ -353,6 +353,49 @@ describe('the decision behind an answer or a stop', () => {
     expect(picker().value).toBe('strict');
   });
 
+  test.each([
+    ['a new level', { sensitivity: 'relaxed' }, ''],
+    ['a refusal', { levelRefused: 'gone' }, 'The level did not change: the rule is gone or was changed.'],
+  ] as const)('a pick without the service says so; %s takes the place of that note', async (_name, change, after) => {
+    const note = (): string => said(one(`${CARD} .level-note`));
+    await show([session('s', [levelled('a')])], { connected: false });
+    await open(one(CARD));
+    await pick('relaxed');
+    expect(note()).toBe('Could not change the level (herd-offline).');
+    await show([session('s', [levelled('a')])]);
+    expect(note()).toBe('Could not change the level (herd-offline).');
+    await show([session('s', [levelled('a', change)])]);
+    expect(note()).toBe(after);
+    await show([session('s', [levelled('a')])]);
+    expect(note()).toBe('');
+  });
+
+  test('a new pick clears the note that nothing was sent', async () => {
+    await show([session('s', [levelled('a')])], { connected: false });
+    await open(one(CARD));
+    await pick('relaxed');
+    await show([session('s', [levelled('a')])]);
+    await pick('balanced');
+    expect(said(one(`${CARD} .level-note`))).toBe('');
+    await show([session('s', [levelled('a')])], { nowMs: NOW + 7_000 });
+    expect(said(one(`${CARD} .level-note`))).toBe('');
+  });
+
+  test('a screen reader knows the places of the notes before a note comes', async () => {
+    const style = document.createElement('style');
+    style.textContent = STYLES;
+    document.head.append(style);
+    try {
+      await show([session('s', [levelled('a')])]);
+      await press(one(CARD), ANSWER_WORDS.undo);
+      const places = all(`${CARD} [role=status]`);
+      // Only `display` takes a place out of the page. An empty one is out of the flow, so it leaves no gap.
+      expect(places.map((e) => [said(e), getComputedStyle(e).display, getComputedStyle(e).position])).toEqual([['', 'block', 'absolute'], ['', 'block', 'absolute']]);
+    } finally {
+      style.remove();
+    }
+  });
+
   test('a stopped card: Left for you, the question, the word, the rule and its level, the list and a close button', async () => {
     await show([session('s', [], { autoStops: [stop('x')] })]);
     const card = one(CARD);

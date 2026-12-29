@@ -24,6 +24,13 @@ interface Form {
   /** The reason is open: the rule and its level. */
   readonly why?: boolean;
   readonly pick?: LevelPick | undefined;
+  readonly unsent?: Unsent | undefined;
+}
+
+/** The level and its note at a pick that could not be sent. A change of one of them ends the note about it. */
+interface Unsent {
+  readonly sensitivity: AutoSensitivity | undefined;
+  readonly note: string | undefined;
 }
 
 /** A level that was sent. The list shows it until the service answers. */
@@ -33,6 +40,8 @@ interface LevelPick {
   /** The note at the pick: another one is the refusal. */
   readonly note: string | undefined;
 }
+
+const NOT_SENT = 'Could not change the level (herd-offline).';
 
 const titleOf = ({ state }: AnswerView): string => (state === 'stopped' ? ANSWER_WORDS.left : ANSWER_WORDS.title);
 const newsOf = (view: AnswerView): string => {
@@ -67,7 +76,9 @@ export class Answers {
     for (const item of items) {
       const form = this.forms.get(item.key);
       // Once over, a pick must not come back when the level changes again.
-      if (form?.pick !== undefined && this.pickOf(item) === undefined) this.forms.set(item.key, { ...form, pick: undefined });
+      if (form === undefined) continue;
+      const isSame = form.unsent?.sensitivity === item.view.sensitivity && form.unsent?.note === item.view.levelNote;
+      this.forms.set(item.key, { ...form, pick: this.pickOf(item), unsent: isSame ? form.unsent : undefined });
     }
     const before = this.states;
     if (before !== undefined) {
@@ -150,7 +161,8 @@ export class Answers {
     const { key, view } = item;
     const { ruleId, scope, sensitivity } = view;
     if (ruleId === undefined || scope === undefined || sensitivity === undefined) return undefined;
-    const open = this.formOf(key).why === true;
+    const { why, unsent } = this.formOf(key);
+    const open = why === true;
     const pick = this.pickOf(item);
     const shown = pick?.level ?? sensitivity;
     const id = `level-${key.replaceAll(' ', '-')}`;
@@ -173,7 +185,7 @@ export class Answers {
           ${scope === 'project' ? html`<div id="${id}-file">${ANSWER_WORDS.shared}</div>` : nothing}
         </div>`
         : view.state === 'stopped' ? html`<div class="answer-level">${levelLine(view)}</div>` : nothing}
-      <div class="level-note" role="status">${pick === undefined ? (view.levelNote ?? nothing) : nothing}</div>
+      <div class="level-note" role="status">${pick !== undefined ? nothing : unsent === undefined ? (view.levelNote ?? nothing) : NOT_SENT}</div>
     </div>`;
   }
 
@@ -239,12 +251,16 @@ export class Answers {
   }
 
   private sendLevel({ key, sessionId, view }: BoardAnswer, level: string): void {
-    if (view.id === undefined || !this.connected || !isSensitivity(level)) {
+    if (view.id === undefined || !isSensitivity(level)) {
       this.host.redraw();
       return;
     }
+    if (!this.connected) {
+      this.change(key, { unsent: { sensitivity: view.sensitivity, note: view.levelNote } });
+      return;
+    }
     this.host.post({ type: 'auto-sensitivity', sessionId, itemId: view.id, sensitivity: level });
-    this.change(key, { pick: { level, at: this.nowMs, note: view.levelNote } });
+    this.change(key, { pick: { level, at: this.nowMs, note: view.levelNote }, unsent: undefined });
   }
 
   private close({ key, sessionId, view }: BoardAnswer): void {

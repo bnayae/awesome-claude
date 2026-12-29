@@ -1768,6 +1768,67 @@ describe('answers that Herd gave', () => {
       expect([picker(card).value, note(card)]).toEqual(['strict', 'Could not change the level (herd-offline).']);
     });
 
+    test('a refused pick goes back also when the card went to the list in the meantime', async () => {
+      const refused = levelled('a', { levelRefused: 'gone' });
+      show([refused]);
+      open(only(cards()));
+      vi.useFakeTimers();
+      try {
+        pick(only(cards()), 'relaxed');
+        await vi.advanceTimersByTimeAsync(1_000);
+        show([levelled('a', { levelRefused: 'gone', closed: true })]);
+        expect(picker(only(recent())).value).toBe('relaxed');
+        await vi.advanceTimersByTimeAsync(6_000);
+        const row = only(recent());
+        expect([picker(row).value, note(row)]).toEqual(['strict', 'The level did not change: the rule is gone or was changed.']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test.each([
+      ['a new level', { sensitivity: 'relaxed' }, ['relaxed', '']],
+      ['a refusal', { levelRefused: 'gone' }, ['strict', 'The level did not change: the rule is gone or was changed.']],
+    ] as const)('%s takes the place of the note that nothing was sent', async (_name, change, after) => {
+      show([levelled('a')]);
+      const card = only(cards());
+      open(card);
+      sendOk = false;
+      pick(card, 'relaxed');
+      await settle();
+      sendOk = true;
+      show([levelled('a'), levelled('b')]);
+      expect(note(card)).toBe('Could not change the level (herd-offline).');
+      show([levelled('a', change)]);
+      expect([picker(card).value, note(card)]).toEqual(after);
+      show([levelled('a')]);
+      expect([picker(card).value, note(card)]).toEqual(['strict', '']);
+    });
+
+    test('the undo box and the decision stay open through a push', () => {
+      show([levelled('a')]);
+      const card = only(cards());
+      open(card);
+      button(card, ANSWER_WORDS.undo).click();
+      const box = boxText(card);
+      box.value = 'mine';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      box.focus();
+      show([levelled('a', { sensitivity: 'balanced' }), levelled('b')]);
+      expect([box.value, isHidden(box), picker(card).value]).toEqual(['mine', false, 'balanced']);
+      expect(document.activeElement).toBe(box);
+    });
+
+    test('a screen reader knows the places of the notes before a note comes', () => {
+      show([levelled('a')]);
+      const card = only(cards());
+      const places = [...card.querySelectorAll('[role=status]')];
+      expect(places.map((e) => [e.textContent, isHidden(e)])).toEqual([['', false], ['', false]]);
+      // Only `display` takes a place out of the page. An empty one is out of the flow, so it leaves no gap.
+      expect(places.map((e) => e.className)).toEqual(['level-note', 'ask-status undo-note']);
+      expect(template.match(/^.*(?:level|undo)-note:empty.*$/gm)).toEqual(['.level-note:empty, .undo-note:empty { position: absolute; }']);
+    });
+
     test('Escape closes the decision and gives the focus back to the reason', () => {
       show([levelled('a')]);
       const card = only(cards());

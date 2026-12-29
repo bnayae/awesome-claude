@@ -85,7 +85,8 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .undo-form textarea { font:inherit; width:100%; resize:vertical; padding:4px 6px; border-radius:4px; border:1px solid var(--vscode-input-border, var(--line)); background:var(--vscode-input-background, #2a2a2a); color:var(--vscode-input-foreground, #eee); }
 .undo-form textarea:focus-visible, .answer-q:focus-visible, .answer .ib:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
 .undo-form .btn[aria-disabled="true"] { opacity:.5; cursor:default; }
-.undo-note:empty, .level-note:empty { display:none; }
+/* An empty note keeps its place for a screen reader, and takes no room. */
+.undo-note:empty, .level-note:empty { position:absolute; }
 /* The reason of a decision is a button: it opens the rule and its level. */
 .why-box { display:grid; gap:4px; min-width:0; }
 .why-btn { justify-self:start; max-width:100%; background:none; border:none; border-radius:4px; padding:0; font-family:inherit; line-height:inherit; text-align:left; overflow-wrap:anywhere; cursor:pointer; }

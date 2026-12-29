@@ -185,7 +185,8 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 .level { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .level select { font: inherit; max-width: 100%; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
 .why-btn:focus-visible, .level select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.level-note:empty { display: none; }
+/* An empty note keeps its place for a screen reader, and takes no room. */
+.level-note:empty, .undo-note:empty { position: absolute; }
 .answer-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 24px; font-size: .85rem; color: var(--muted); }
 .answer-status { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .undo-form { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
@@ -912,7 +913,7 @@ function setLive(on, text) {
   // The drawn answers, by place and id. An element stays for as long as its answer is in that place.
   let answerBoxes = new Map();
   let answerStates = null;
-  const formOf = id => { if (!undoForms.has(id)) undoForms.set(id, { open: false, text: null, note: "", busy: false, why: false, pick: null, levelNote: "" }); return undoForms.get(id); };
+  const formOf = id => { if (!undoForms.has(id)) undoForms.set(id, { open: false, text: null, note: "", busy: false, why: false, pick: null, unsent: null }); return undoForms.get(id); };
   const button = (cls, text, onClick) => { const b = el("button", cls, text); b.type = "button"; b.addEventListener("click", onClick); return b; };
 
   // The reason as a button that opens the rule and its level. `item` gives the item as it is now.
@@ -938,12 +939,13 @@ function setLive(on, text) {
     }
     select.addEventListener("change", async () => {
       const pick = { level: select.value, note: item().levelNote };
-      const end = () => { if (form.pick === pick) { form.pick = null; draw(); } };
-      form.pick = pick; form.levelNote = "";
+      // The answer can be in another place by then, in another box.
+      const end = () => { if (form.pick === pick) { form.pick = null; for (const box of answerBoxes.values()) if (box.id === item().id) box.draw(); } };
+      form.pick = pick; form.unsent = null;
       draw();
       // The same refusal as before makes no push, so a pick also ends by time.
       try { await continuesRef.setSensitivity(item().id, pick.level); setTimeout(end, SEND_AGAIN_MS); }
-      catch (e) { form.levelNote = "Could not change the level (" + (e && e.code || "error") + ")."; end(); }
+      catch (e) { form.unsent = { text: "Could not change the level (" + (e && e.code || "error") + ").", sensitivity: item().sensitivity, levelNote: item().levelNote }; end(); }
     });
     root.addEventListener("keydown", e => { if (e.key === "Escape" && form.why) { form.why = false; draw(); why.focus(); } });
     const head = el("div", "why-head");
@@ -956,6 +958,7 @@ function setLive(on, text) {
         const { state, ruleId, sensitivity, levelNote } = item();
         const pick = form.pick;
         if (pick && (pick.level === sensitivity || (levelNote && levelNote !== pick.note))) form.pick = null;
+        if (form.unsent && (form.unsent.sensitivity !== sensitivity || form.unsent.levelNote !== levelNote)) form.unsent = null;
         why.setAttribute("aria-expanded", String(form.why));
         mark.textContent = form.why ? "▾" : "▸";
         details.hidden = !form.why;
@@ -964,7 +967,7 @@ function setLive(on, text) {
         const level = form.pick ? form.pick.level : levelNames.has(sensitivity) ? sensitivity : "strict";
         if (select.value !== level) select.value = level;
         hint.textContent = levelHints.get(level);
-        note.textContent = form.pick ? "" : form.levelNote || levelNote || "";
+        note.textContent = form.pick ? "" : form.unsent ? form.unsent.text : levelNote || "";
       }
     };
   }
@@ -1044,7 +1047,7 @@ function setLive(on, text) {
     const formActs = el("div", "answer-acts");
     formActs.append(send, button("auto-hold", "Keep the answer", shut));
     box.append(label, text, formActs);
-    const note = el("div", "ask-status"); note.setAttribute("role", "status");
+    const note = el("div", "ask-status undo-note"); note.setAttribute("role", "status");
     root.append(acts, box, note);
 
     function draw() {
@@ -1065,10 +1068,10 @@ function setLive(on, text) {
       if (text.value !== value) text.value = value;
       send.disabled = value.trim() === "";
       if (form.busy) send.setAttribute("aria-disabled", "true"); else send.removeAttribute("aria-disabled");
-      note.textContent = form.note; note.hidden = !form.note || undoing;
+      note.textContent = undoing ? "" : form.note;
     }
     return {
-      root, question, undo, why: decision && decision.why,
+      root, question, undo, draw, why: decision && decision.why,
       update(next) {
         // The part with the keyboard focus can go: the focus then stays in this answer.
         const focused = root.contains(document.activeElement);
