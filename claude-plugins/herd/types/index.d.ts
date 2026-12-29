@@ -34,7 +34,7 @@ export type HerdAutoDraft = {
     readonly how: string;
     /** Empty: the default wait. */
     readonly wait: string;
-    /** Empty: the rule has no level, so it counts as strict. */
+    /** Empty: the rule showed none. */
     readonly sensitivity: 'strict' | 'balanced' | 'relaxed' | '';
     /** Empty: no note. */
     readonly note: string;
@@ -91,7 +91,7 @@ declare module 'claude-code' {
       answerForm: HerdAnswerForm;
       autoUi: Shaped<HerdAutoUi>;
       /** The last automation rules list the service sent, as text (parsed while drawing); empty before the first one. */
-      autoView: string;
+      autoView: Shaped<string>;
     };
   }
 }

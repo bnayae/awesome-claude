@@ -53,6 +53,8 @@ const ACTIONS: readonly AutoAction[] = ['approve', 'decide']
 const howText = (how: string): string => `How to answer: ${drawableText(how)}`
 const waitText = (rule: { readonly waitSeconds?: number }): string => `waits ${String(ruleWaitSeconds(rule))} s`
 const levelText = (rule: { readonly sensitivity?: AutoSensitivity }): string => `Sensitivity: ${SENSITIVITY_WORDS[ruleSensitivity(rule)].name}`
+/** With its own name, so a note cannot pass for another part of the rule. */
+const noteText = (note: string): string => `Note: ${drawableText(note)}`
 
 const WARN = PALETTE.dark.review
 const INDENT = 2
@@ -179,10 +181,11 @@ function ruleRow(el: AutoPaneElements, view: AutoRulesView, file: AutoFileView, 
         {rule.how === undefined ? null : <Text>{howText(rule.how)}</Text>}
         {/* An untrusted file is read before it is trusted, so there the default wait shows too. */}
         {rule.waitSeconds !== undefined || !file.trusted ? <Text dimColor>{waitText(rule)}</Text> : null}
-        <Text dimColor>{levelText(rule)}</Text>
+        {/* The file can hold a level that Herd could not read for this entry. */}
+        {rule.complete ? <Text dimColor>{levelText(rule)}</Text> : null}
         {/* The one level with no second check: the owner reads what it means before they trust the file. */}
-        {!file.trusted && rule.sensitivity === 'relaxed' ? <Text>{SENSITIVITY_WORDS.relaxed.hint}</Text> : null}
-        {rule.note !== undefined && rule.note !== '' ? <Text dimColor>{drawableText(rule.note)}</Text> : null}
+        {!file.trusted && rule.complete && rule.sensitivity === 'relaxed' ? <Text>{SENSITIVITY_WORDS.relaxed.hint}</Text> : null}
+        {rule.note !== undefined && rule.note !== '' ? <Text dimColor>{noteText(rule.note)}</Text> : null}
         {takesChanges(file) && isAsked ? deleteQuestion(el, view, { scope, id: rule.id }, act) : null}
         {takesChanges(file) && deleting === undefined ? (
           <Box flexDirection="row" gap={1} flexWrap="wrap">
@@ -277,16 +280,25 @@ function textField({ Box, Text, Input }: AutoPaneElements, key: string, label: s
   )
 }
 
-/** The level that counts: a rule without one is strict. */
-const draftLevel = ({ sensitivity }: Pick<HerdAutoDraft, 'sensitivity'>): AutoSensitivity => ruleSensitivity(sensitivity === '' ? {} : { sensitivity })
+/** The rule that the form edits, as the list has it now. */
+export function editedRule(view: AutoRulesView, from: NonNullable<HerdAutoDraft['from']>): AutoRuleView | undefined {
+  return view.files.find((file) => file.scope === from.scope)?.rules.find((rule) => rule.id === from.id)
+}
+
+/** The picked level, or else the one the rule has now. Undefined when Herd cannot tell. */
+function shownLevel(view: AutoRulesView, { from, sensitivity }: HerdAutoDraft): AutoSensitivity | undefined {
+  if (sensitivity !== '') return sensitivity
+  const now = from === undefined ? undefined : editedRule(view, from)
+  return now?.complete === true ? ruleSensitivity(now) : undefined
+}
 
 /** What the file has now, when it is not what the form opened with, and whether Herd can read all of it. The form keeps the owner's text, so without this they would save over a text they never saw. */
 function changedLines({ Box, Text }: AutoPaneElements, view: AutoRulesView, from: NonNullable<HerdAutoDraft['from']>): RenderElement | null {
-  const now = view.files.find((file) => file.scope === from.scope)?.rules.find((rule) => rule.id === from.id)
+  const now = editedRule(view, from)
   if (now === undefined) return <Text color={WARN}>⚠ This rule is no longer in the file.</Text>
   const note = now.note ?? ''
   const wait = now.waitSeconds === undefined ? '' : String(now.waitSeconds)
-  const isChanged = now.when !== from.when || now.action !== from.action || (now.how ?? '') !== (from.action === 'decide' ? from.how : '') || wait !== from.wait || ruleSensitivity(now) !== draftLevel(from) || note !== from.note || now.enabled !== from.enabled
+  const isChanged = now.when !== from.when || now.action !== from.action || (now.how ?? '') !== (from.action === 'decide' ? from.how : '') || wait !== from.wait || ruleSensitivity(now) !== (from.sensitivity || 'strict') || note !== from.note || now.enabled !== from.enabled
   return (
     <Box flexDirection="column">
       {isChanged ? (
@@ -298,13 +310,13 @@ function changedLines({ Box, Text }: AutoPaneElements, view: AutoRulesView, from
             <Text>{ACTION_NAME[now.action]}</Text>
             {now.how === undefined ? null : <Text>{howText(now.how)}</Text>}
             <Text>{waitText(now)}</Text>
-            <Text>{levelText(now)}</Text>
-            {note === '' ? null : <Text dimColor>{drawableText(note)}</Text>}
+            {now.complete ? <Text>{levelText(now)}</Text> : null}
+            {note === '' ? null : <Text dimColor>{noteText(note)}</Text>}
           </Box>
         </Box>
       ) : null}
       {/* The list cannot tell an entry with no text from one whose text Herd does not show. */}
-      {now.complete ? null : <Text dimColor>Herd shows no text for this entry. If the file holds a text or a note that Herd cannot read, it is not shown here. A field that you do not change stays as it is in the file.</Text>}
+      {now.complete ? null : <Text dimColor>Herd shows no text for this entry. If the file holds a text, a sensitivity or a note that Herd cannot read, it is not shown here. A field that you do not change stays as it is in the file.</Text>}
     </Box>
   )
 }
@@ -323,7 +335,7 @@ function scopeLines({ Box, Text }: AutoPaneElements, scope: AutoScope, file: Aut
 function ruleForm(el: AutoPaneElements, view: AutoRulesView, draft: HerdAutoDraft, problem: HerdAutoUi['problem'], act: AutoPaneActions): RenderElement {
   const { Box, Text, Button, Select } = el
   const { from, scope, enabled, action } = draft
-  const level = draftLevel(draft)
+  const level = shownLevel(view, draft)
   const open = view.files.filter(takesChanges).map((file) => file.scope)
   const pick = async (value: string): Promise<void> => {
     const picked = AUTO_SCOPES.find((one) => one === value)
@@ -350,8 +362,8 @@ function ruleForm(el: AutoPaneElements, view: AutoRulesView, draft: HerdAutoDraf
       {textField(el, 'form:when', 'When', draft.when, (when) => act.type({ when }))}
       <Select key="form:action" label="What Herd may do" value={action} options={ACTIONS.map((value) => ({ value, label: ACTION_NAME[value] }))} onSelect={pickAction} />
       {action === 'decide' ? textField(el, 'form:how', 'How to answer', draft.how, (how) => act.type({ how })) : null}
-      <Select key="form:sensitivity" label="Sensitivity" value={level} options={AUTO_SENSITIVITIES.map((value) => ({ value, label: SENSITIVITY_WORDS[value].name }))} onSelect={pickLevel} />
-      <Text dimColor>{SENSITIVITY_WORDS[level].hint}</Text>
+      <Select key="form:sensitivity" label="Sensitivity" {...(level === undefined ? {} : { value: level })} options={AUTO_SENSITIVITIES.map((value) => ({ value, label: SENSITIVITY_WORDS[value].name }))} onSelect={pickLevel} />
+      {level === undefined ? null : <Text dimColor>{SENSITIVITY_WORDS[level].hint}</Text>}
       {textField(el, 'form:wait', 'Wait before answering, in seconds', draft.wait, (wait) => act.type({ wait }))}
       <Text dimColor>{`Empty: ${String(AUTO_WAIT_DEFAULT_S)} seconds.`}</Text>
       {textField(el, 'form:note', 'Note', draft.note, (note) => act.type({ note }))}

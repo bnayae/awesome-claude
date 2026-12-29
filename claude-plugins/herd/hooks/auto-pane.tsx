@@ -8,14 +8,15 @@ import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
 import type { HerdAutoDraft, HerdAutoUi } from '../types'
 import { changeRules, listRules, replaceService, stopService, trustRules, type AutoCall, type Restarted } from './auto-client'
-import { activatedRules, autoPane, storedChange, takesChanges } from './auto-pane-view'
+import { activatedRules, autoPane, editedRule, storedChange, takesChanges } from './auto-pane-view'
 import { AUTO_SCOPES, AUTO_WAIT_DEFAULT_S, AUTO_WAIT_MAX_S, AUTO_WAIT_MIN_S, isWaitSeconds, parseAutoRulesView, type AutoAction, type AutoChangeAnswer, type AutoChangeCode, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RulePatch, type RuleRef } from './lib/herd-view.js'
 import { paneEnabled } from './pane'
 
 const IDLE: HerdAutoUi = { busy: false }
 
 const autoUiAtom = atom({ plugin: 'herd', key: 'autoUi' } as const, IDLE, { shape: 'auto-ui-4' })
-const autoViewAtom = atom({ plugin: 'herd', key: 'autoView' } as const, '')
+// The shape changes with the parts of a rule: a list from an older pane would show a rule without its new part.
+const autoViewAtom = atom({ plugin: 'herd', key: 'autoView' } as const, '', { shape: 'auto-view-2' })
 
 const PANE = 'herd-auto'
 type Problem = NonNullable<HerdAutoUi['problem']>
@@ -114,7 +115,7 @@ function problemOf(got: Exclude<AutoCall<unknown>, { kind: 'ok' }>): Problem {
 /** What the owner can do about a refused save, after the service's own message. */
 const SAVE_HINTS: Partial<Record<AutoChangeCode, string>> = {
   stale: ' The pane now has the new content: check it, then try again.',
-  'incomplete-rule': ' To turn a rule on, type its text in When. A rule that answers also needs How to answer. If Herd still refuses it, fix the entry in the file by hand.',
+  'incomplete-rule': ' To turn a rule on, type its text in When. A rule that answers also needs How to answer. If the file holds a sensitivity that Herd does not show, pick one too. If Herd still refuses it, fix the entry in the file by hand.',
   'bad-id': ' An id has 1 to 64 characters: English letters, digits, - and _. The first one is a letter or a digit.',
   // Only when no question can be asked (`questionOf`).
   activates: ' Herd does not offer to turn them on: the project or a file changed meanwhile, or the text of one of them cannot be shown. Check the list, then try again.',
@@ -224,29 +225,32 @@ const howOf = ({ action, how }: { readonly action: AutoAction; readonly how: str
 /** The wait as typed, in seconds: null for the default. `saveForm` has checked the text. */
 const waitOf = (wait: string): number | null => (wait.trim() === '' ? null : Number(wait.trim()))
 
-/** What the owner changed in the form, against the values it opened with. Text goes as typed. */
-function patchOf(draft: HerdAutoDraft, from: NonNullable<HerdAutoDraft['from']>): RulePatch {
+/**
+ * What the owner changed in the form, against the values it opened with. Text goes as typed. A picked level is compared
+ * with `view`, the list that is drawn: the picker shows that one, so a pick must never be dropped for an older value.
+ */
+function patchOf(draft: HerdAutoDraft, from: NonNullable<HerdAutoDraft['from']>, view: AutoRulesView): RulePatch {
   return {
     ...(draft.id === from.id ? {} : { id: draft.id }),
     ...(draft.when === from.when ? {} : { when: draft.when }),
     ...(draft.action === from.action ? {} : { action: draft.action }),
     ...(howOf(draft) === howOf(from) ? {} : { how: howOf(draft) === '' ? null : howOf(draft) }),
     ...(draft.wait.trim() === from.wait ? {} : { waitSeconds: waitOf(draft.wait) }),
-    ...(draft.sensitivity === from.sensitivity || draft.sensitivity === '' ? {} : { sensitivity: draft.sensitivity }),
+    ...(draft.sensitivity === '' || draft.sensitivity === editedRule(view, from)?.sensitivity ? {} : { sensitivity: draft.sensitivity }),
     ...(draft.enabled === from.enabled ? {} : { enabled: draft.enabled }),
     ...(draft.note === from.note ? {} : { note: draft.note === '' ? null : draft.note }),
   }
 }
 
 /** The change that saves the form, or null when the owner changed nothing. */
-function changeOf(draft: HerdAutoDraft): AutoRuleChange | null {
+function changeOf(draft: HerdAutoDraft, view: AutoRulesView): AutoRuleChange | null {
   const { from, scope, id, when, sensitivity, note, enabled } = draft
   if (from === undefined) {
     const answers = draft.action === 'decide' ? { action: draft.action, how: draft.how } : {}
     const waitSeconds = waitOf(draft.wait)
     return { kind: 'add', scope, rule: { id, when, enabled, ...answers, ...(waitSeconds === null ? {} : { waitSeconds }), ...(sensitivity === '' ? {} : { sensitivity }), ...(note === '' ? {} : { note }) } }
   }
-  const set = patchOf(draft, from)
+  const set = patchOf(draft, from, view)
   const isPatched = Object.keys(set).length > 0
   if (scope !== from.scope) return { kind: 'move', scope: from.scope, id: from.id, to: scope, ...(isPatched ? { set } : {}) }
   return isPatched ? { kind: 'edit', scope, id: from.id, set } : null
@@ -273,8 +277,8 @@ async function openNew($: EngineInterface, view: AutoRulesView): Promise<void> {
 }
 
 async function openEdit($: EngineInterface, scope: AutoScope, { id, when, action, how = '', waitSeconds, sensitivity, note = '', enabled }: AutoRuleView, isOn = enabled): Promise<void> {
-  const text = { id, when, action, how, wait: waitSeconds === undefined ? '' : String(waitSeconds), sensitivity: sensitivity ?? '', note } as const
-  await openForm($, { from: { scope, ...text, enabled }, scope, ...text, enabled: isOn })
+  const text = { id, when, action, how, wait: waitSeconds === undefined ? '' : String(waitSeconds), note }
+  await openForm($, { from: { scope, ...text, sensitivity: sensitivity ?? '', enabled }, scope, ...text, sensitivity: '', enabled: isOn })
 }
 
 /** A rule that cannot be turned on as it is needs its text first, so the form opens, set to on. */
@@ -303,7 +307,7 @@ async function saveForm($: EngineInterface, view: AutoRulesView): Promise<void> 
     await update($, autoUiAtom, (ui): HerdAutoUi => (ui.busy || isAsking(ui) || ui.draft === undefined ? ui : { ...ui, problem: BAD_WAIT }))
     return
   }
-  const change = changeOf(draft)
+  const change = changeOf(draft, view)
   await (change === null ? closeUnchanged($) : save($, view, change))
 }
 

@@ -1594,7 +1594,7 @@ test('auto: an off entry with no text: the form says what is true with and witho
   const ui = await openPane($, 'terminal')
   await ui.press({ key: 'edit:user:plan-gate' })
   const text = await formText(ui)
-  expect(text).toContain('Herd shows no text for this entry. If the file holds a text or a note that Herd cannot read, it is not shown here.')
+  expect(text).toContain('Herd shows no text for this entry. If the file holds a text, a sensitivity or a note that Herd cannot read, it is not shown here.')
   expect(text).toContain('A field that you do not change stays as it is in the file.')
   await ui.unmount()
 })
@@ -2080,3 +2080,129 @@ test('auto: a service that refuses the level of a new rule (400): the form says 
   expect(await isBusy(ui)).toBe(false)
   await ui.unmount()
 })
+
+/** The hint under the picker. */
+const levelHint = async (ui: Ui) => ownTexts(await ui.find({ key: 'form' })).filter((text) => hints.includes(text))
+
+for (const [what, before] of [['Strict', { sensitivity: 'strict' }], ['no level', {}]] as const) {
+  for (const picks of [['strict'], ['relaxed', 'strict']] as const) {
+    test(`auto: a rule with ${what} that became relaxed in the file: the picker says so, and picking ${picks.join(', then ')} writes strict`, async ($, on) => {
+      const world = fake(on, () => ok(planView(before)))
+      const ui = await openPane($, 'terminal')
+      await ui.press({ key: 'edit:user:plan-gate' })
+      expect([await levelValue(ui), await levelHint(ui)]).toEqual(['strict', [SENSITIVITY_WORDS.strict.hint]])
+      const fresh = planView({ sensitivity: 'relaxed' }, NEW_HASH)
+      world.answer = routes(fresh, ok({ ok: true, view: fresh }))
+      await ui.press({ key: 'refresh' })
+      expect([await levelValue(ui), await levelHint(ui)]).toEqual(['relaxed', [SENSITIVITY_WORDS.relaxed.hint]])
+      for (const level of picks) await pickLevel(ui, level)
+      expect([await levelValue(ui), await levelHint(ui)]).toEqual(['strict', [SENSITIVITY_WORDS.strict.hint]])
+      await ui.press({ key: 'form:save' })
+      expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: NEW_HASH }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { sensitivity: 'strict' } }] }])
+      await ui.unmount()
+    })
+  }
+}
+
+test('auto: after a stale refusal the picker shows the level of the file, and an earlier pick stays and is sent', async ($, on) => {
+  const fresh = planView({ sensitivity: 'relaxed' }, NEW_HASH)
+  const world = fake(on, routes(planView({ sensitivity: 'strict' }), refusal('stale', 'not what was shown', fresh)))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await type(ui, 'note', 'n')
+  await ui.press({ key: 'form:save' })
+  expect([await levelValue(ui), await levelHint(ui)]).toEqual(['relaxed', [SENSITIVITY_WORDS.relaxed.hint]])
+  await ui.press({ key: 'form:cancel' })
+  // Picked while the file already had it, so the first save has nothing to write.
+  world.answer = () => ok(planView({ sensitivity: 'strict' }))
+  await ui.press({ key: 'refresh' })
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await pickLevel(ui, 'strict')
+  await type(ui, 'note', 'n')
+  world.answer = () => refusal('stale', 'not what was shown', fresh)
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world).at(-1)).toMatchObject({ changes: [{ set: { note: 'n' } }] })
+  expect(JSON.stringify(changesOf(world))).not.toContain('sensitivity')
+  expect(await levelValue(ui)).toBe('strict')
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world).at(-1)).toMatchObject({ expected: { user: NEW_HASH }, changes: [{ set: { note: 'n', sensitivity: 'strict' } }] })
+  await ui.unmount()
+})
+
+test('auto: a list that a pane from before the level stored is not drawn, so its file cannot be trusted unread', async ($, on) => {
+  const world = fake(on, () => ok(view({ project: { trusted: false, rules: [rule('theirs', { status: 'untrusted', sensitivity: 'relaxed' })] } })))
+  const stored = JSON.stringify(view({ project: { trusted: false, rules: [rule('theirs', { status: 'untrusted' })] } }))
+  let isOld = true
+  on('state.get', async (_, e, next) => (isOld && e.key === 'autoView' ? { value: { value: stored, version: 1 } } : next(e)))
+  on('state.set', async (_, e, next) => {
+    if (e.key === 'autoView') isOld = false
+    return next(e)
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'Press Refresh to load the rules.' })).toBeTruthy()
+  expect(await ui.find({ key: 'trust:project' })).toBeFalsy()
+  expect(world.requests).toEqual([])
+  await ui.unmount()
+})
+
+const halfRead = { when: '', enabled: false, status: 'off', complete: false } as const
+
+for (const trusted of [true, false]) {
+  test(`auto: an entry that Herd cannot read whole claims no level in ${trusted ? 'a trusted' : 'an untrusted'} file`, async ($, on) => {
+    fake(on, () => ok(view({ project: { trusted, rules: [rule('half', halfRead)] } })))
+    const ui = await openPane($, 'terminal')
+    expect((await ui.find({ key: 'rule:project:half' }))?.text).toContain('no text')
+    expect((await ui.find({ key: 'rule:project:half' }))?.text).not.toContain('Sensitivity')
+    await ui.unmount()
+  })
+}
+
+test('auto: the form of an entry that Herd cannot read whole shows no level until one is picked, and a refusal names it', async ($, on) => {
+  const half = planView(halfRead)
+  const world = fake(on, routes(half, refusal('incomplete-rule', 'the rule is not complete, so it cannot be saved like this', half)))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'toggle:user:plan-gate' })
+  expect(await ui.find({ key: 'form:sensitivity' })).toBeTruthy()
+  expect([await levelValue(ui), await levelHint(ui)]).toEqual([undefined, []])
+  await type(ui, 'when', 'A text')
+  await ui.press({ key: 'form:save' })
+  expect(JSON.stringify(changesOf(world))).not.toContain('sensitivity')
+  expect(await formText(ui)).toContain('If the file holds a sensitivity that Herd does not show, pick one too.')
+  await pickLevel(ui, 'strict')
+  expect([await levelValue(ui), await levelHint(ui)]).toEqual(['strict', [SENSITIVITY_WORDS.strict.hint]])
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world).at(-1)).toMatchObject({ changes: [{ set: { when: 'A text', enabled: true, sensitivity: 'strict' } }] })
+  await ui.unmount()
+})
+
+test('auto: a rule that changed into an entry Herd cannot read whole claims no level in the changed lines', async ($, on) => {
+  const world = fake(on, () => ok(planView({ sensitivity: 'relaxed' })))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  world.answer = () => ok(planView(halfRead, NEW_HASH))
+  await ui.press({ key: 'refresh' })
+  expect(await formText(ui)).toContain('This rule changed in the file')
+  expect(await formText(ui)).not.toContain('Sensitivity: ')
+  await ui.unmount()
+})
+
+for (const surface of SURFACES) {
+  test(`auto ${surface}: a note has its own label, so it cannot pass for the level`, async ($, on) => {
+    const noted = { note: 'Sensitivity: Strict', sensitivity: 'relaxed' } as const
+    const world = fake(on, () => ok(view({ user: { rules: [{ ...planGate, ...noted }] }, project: { trusted: false, rules: [rule('theirs', { status: 'untrusted', ...noted })] } })))
+    const ui = await openPane($, surface)
+    for (const key of ['rule:user:plan-gate', 'rule:project:theirs']) {
+      const drawn = ownTexts(await ui.find({ key }))
+      expect(drawn).toContain('Note: Sensitivity: Strict')
+      expect(drawn).not.toContain('Sensitivity: Strict')
+      expect(drawn).toContain('Sensitivity: Relaxed')
+    }
+    await ui.press({ key: 'edit:user:plan-gate' })
+    world.answer = () => ok(planView({ ...noted, when: 'A new text' }, NEW_HASH))
+    await ui.press({ key: 'refresh' })
+    const changed = ownTexts(await ui.find({ key: 'form' }))
+    expect(changed).toContain('Note: Sensitivity: Strict')
+    expect(changed).not.toContain('Sensitivity: Strict')
+    await ui.unmount()
+  })
+}
