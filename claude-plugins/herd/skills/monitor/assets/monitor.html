@@ -159,7 +159,7 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 .trust-path { font-family: var(--font-mono); font-size: .85rem; overflow-wrap: anywhere; }
 .trust-scope { color: var(--muted); font-size: .82rem; }
 .trust-rules { margin: 0; padding-left: 18px; font-size: .9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.trust-how, .trust-wait { color: var(--muted); }
+.trust-how, .trust-wait, .trust-level { color: var(--muted); }
 .trust-file .btn { justify-self: start; }
 /* An answer that Herd gave. Gray and still: it asks for nothing. */
 .answers { display: grid; gap: 14px; overflow-wrap: anywhere; }
@@ -326,7 +326,7 @@ td.activity .act { margin-left: 0; }
 //     undo?: "send"|"copy", undoText?}: the answers that a rule gave. `cards` stay below the open question until "✕", which calls the
 //     doc ref's close(id). `recent` is the list at the end. With `undo` an answer has "Undo", which opens a box with undoText. Its button
 //     calls undo(id, text); with "copy" it also copies the text for the chat. A db without undo() and close(): nothing shows.
-//   auto/untrusted {files: [{path, scope, hash, rules: [{id, when, how?, waitSeconds?}]}]}: each file with a Trust button. The button calls
+//   auto/untrusted {files: [{path, scope, hash, rules: [{id, when, how?, waitSeconds?, sensitivity?}]}]}: each file with a Trust button. The button calls
 //     the doc ref's trust(path, hash) with the path and hash as shown. No files, or a db without trust(): no box.
 //   auto/wait {id, openedAt, endsAt, nowMs} or null, times in ms, nowMs the service clock: a rule may answer the question on the
 //     card at endsAt. The card then shows a ring and "I'll answer", which calls the doc ref's hold(id). A db without hold(): no line.
@@ -1026,6 +1026,8 @@ function setLive(on, text) {
     answerStates = states;
   }, () => {});
 
+  // SENSITIVITY_WORDS of the model. A rule with no level is strict.
+  const levelNames = new Map([[undefined, "Strict"], ["strict", "Strict"], ["balanced", "Balanced"], ["relaxed", "Relaxed"]]);
   const untrustedRef = db.doc("auto/untrusted");
   untrustedRef.onSnapshot(snap => {
     const u = snap.exists ? (snap.data() || {}) : {};
@@ -1044,6 +1046,9 @@ function setLive(on, text) {
         if (r && typeof r.how === "string") item.appendChild(el("div", "trust-how", `How to answer: ${r.how}`));
         // 90: AUTO_WAIT_DEFAULT_S of the model.
         item.appendChild(el("div", "trust-wait", `waits ${r && typeof r.waitSeconds === "number" ? r.waitSeconds : 90} s`));
+        const level = r ? r.sensitivity : undefined;
+        // An unknown level shows as it is, never as a level that Herd has.
+        item.appendChild(el("div", "trust-level", `Sensitivity: ${levelNames.get(level) ?? String(level)}`));
         rules.appendChild(item);
       });
       box.appendChild(rules);

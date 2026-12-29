@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gitRunner, type GitRun } from '@herd/git';
-import { touchedScopes, type AutoChangeAnswer, type AutoChangeRequest, type AutoFileView, type AutoRuleChange, type AutoRulesView, type AutoScope } from '@herd/model';
+import { touchedScopes, type AutoChangeAnswer, type AutoChangeRequest, type AutoFileView, type AutoRuleChange, type AutoSensitivity, type AutoRulesView, type AutoScope } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { appendAutoLog } from './auto-log.js';
 import { createRuleAdmin, type RuleAdmin } from './auto-rules-admin.js';
@@ -838,4 +838,18 @@ test('a bad wait is refused and nothing is written', () => {
   const answer = admin().change({ cwd: root, root, expected: { user: null }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'a', when: 'w', enabled: true, waitSeconds: 4 } }] });
   expect(answer).toMatchObject({ ok: false, code: 'bad-wait', message: 'the wait must be a whole number of seconds from 5 to 600' });
   expect(fileOf(answer?.view, 'user').state).toBe('missing');
+});
+
+test('a bad level is refused with its own text and nothing is written', () => {
+  const rule: { readonly id: string; readonly when: string; readonly enabled: boolean; readonly sensitivity?: AutoSensitivity } = { id: 'a', when: 'w', enabled: true };
+  Object.assign(rule, { sensitivity: 'loose' });
+  const answer = admin().change({ cwd: root, root, expected: { user: null }, changes: [{ kind: 'add', scope: 'user', rule }] });
+  expect(answer).toMatchObject({ ok: false, code: 'bad-sensitivity', message: 'the sensitivity must be strict, balanced or relaxed' });
+  expect(fileOf(answer?.view, 'user').state).toBe('missing');
+});
+
+test('a level is saved and listed', () => {
+  const answer = admin().change({ cwd: root, root, expected: { user: null }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'a', when: 'w', enabled: true, sensitivity: 'balanced' } }] });
+  expect(answer?.ok).toBe(true);
+  expect(fileOf(answer?.view, 'user').rules[0]?.sensitivity).toBe('balanced');
 });

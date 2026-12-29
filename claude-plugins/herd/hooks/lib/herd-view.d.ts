@@ -256,24 +256,32 @@ export declare const AUTO_WAIT_MAX_S: 600
 export declare function isWaitSeconds(value: unknown): value is number
 export declare function ruleWaitSeconds(rule: { readonly waitSeconds?: number }): number
 export type AutoAction = 'approve' | 'decide'
+export type AutoSensitivity = 'strict' | 'balanced' | 'relaxed'
+export declare const AUTO_SENSITIVITIES: readonly AutoSensitivity[]
+export declare const SENSITIVITY_WORDS: Readonly<Record<AutoSensitivity, { readonly name: string; readonly hint: string }>>
+export declare function isSensitivity(value: unknown): value is AutoSensitivity
+/** `strict` for a rule that sets none. */
+export declare function ruleSensitivity(rule: { readonly sensitivity?: AutoSensitivity }): AutoSensitivity
 export interface AutoRule {
   readonly id: string
   readonly when: string
   readonly action: AutoAction
   readonly how?: string // a `decide` rule only
   readonly waitSeconds?: number
+  readonly sensitivity?: AutoSensitivity
   readonly enabled: boolean
   readonly note?: string
   readonly createdAt?: string
   readonly updatedAt?: string
 }
-/** `null` removes the note, the how or the wait. */
+/** `null` removes the note, the how, the wait or the sensitivity. */
 export interface RulePatch {
   readonly id?: string
   readonly when?: string
   readonly action?: AutoAction
   readonly how?: string | null
   readonly waitSeconds?: number | null
+  readonly sensitivity?: AutoSensitivity | null
   readonly enabled?: boolean
   readonly note?: string | null
 }
@@ -285,6 +293,7 @@ export interface NewRule {
   readonly action?: AutoAction
   readonly how?: string
   readonly waitSeconds?: number
+  readonly sensitivity?: AutoSensitivity
 }
 export type AutoRuleChange =
   | { readonly kind: 'add'; readonly scope: AutoScope; readonly rule: NewRule }
@@ -295,7 +304,7 @@ export interface RuleRef {
   readonly scope: AutoScope
   readonly id: string
 }
-export type EditCode = 'duplicate-id' | 'not-found' | 'bad-id' | 'bad-when' | 'bad-how' | 'bad-wait' | 'bad-note' | 'incomplete-rule' | 'unreadable-twin'
+export type EditCode = 'duplicate-id' | 'not-found' | 'bad-id' | 'bad-when' | 'bad-how' | 'bad-wait' | 'bad-sensitivity' | 'bad-note' | 'incomplete-rule' | 'unreadable-twin'
 export type AutoChangeCode = EditCode | 'stale' | 'untrusted' | 'bad-file' | 'activates' | 'trust-not-saved' | 'write-failed' | 'partial-write' | 'unsafe-path'
 export interface AutoRulesView {
   readonly root: string

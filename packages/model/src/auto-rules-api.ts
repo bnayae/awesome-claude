@@ -1,5 +1,5 @@
 /** The contract of the automation rule routes: the service reads the requests, the mod's pane reads the answers. */
-import { type AutoAction, isWaitSeconds, type AutoRule, type AutoScope, AUTO_SCOPES, type AutoRuleStatus, HIDDEN_CHAR } from './auto-rules.js';
+import { type AutoAction, isSensitivity, isWaitSeconds, type AutoRule, type AutoScope, AUTO_SCOPES, type AutoRuleStatus, HIDDEN_CHAR } from './auto-rules.js';
 import { type AutoRuleChange, type EditCode, type NewRule, type RulePatch, type RuleRef, touchedScopes } from './auto-rules-edit.js';
 import { bool, isRecord, type JsonRecord, num, str } from './guards.js';
 import { SHA256_HEX } from './page-protocol.js';
@@ -94,6 +94,7 @@ const CHANGE_CODES: Readonly<Record<AutoChangeCode, true>> = {
   'bad-when': true,
   'bad-how': true,
   'bad-wait': true,
+  'bad-sensitivity': true,
   'bad-note': true,
   'incomplete-rule': true,
   'unreadable-twin': true,
@@ -149,7 +150,7 @@ function parseRef(json: unknown): RuleRef | null {
 }
 
 /** The keys a new rule and a patch may have. */
-const RULE_KEYS: readonly string[] = ['id', 'when', 'action', 'how', 'waitSeconds', 'enabled', 'note'];
+const RULE_KEYS: readonly string[] = ['id', 'when', 'action', 'how', 'waitSeconds', 'sensitivity', 'enabled', 'note'];
 
 /** The keys a change of each kind may have. */
 const CHANGE_KEYS: Readonly<Record<AutoRuleChange['kind'], readonly string[]>> = {
@@ -174,7 +175,7 @@ function isAction(value: unknown): value is AutoAction {
 
 function parsePatch(json: unknown): RulePatch | null {
   if (!isRecord(json) || !hasOnly(json, RULE_KEYS)) return null;
-  const { id, when, action, how, waitSeconds, enabled, note } = json;
+  const { id, when, action, how, waitSeconds, sensitivity, enabled, note } = json;
   if (id !== undefined && typeof id !== 'string') return null;
   if (when !== undefined && typeof when !== 'string') return null;
   if (enabled !== undefined && typeof enabled !== 'boolean') return null;
@@ -182,12 +183,14 @@ function parsePatch(json: unknown): RulePatch | null {
   if (action !== undefined && !isAction(action)) return null;
   if (how !== undefined && how !== null && typeof how !== 'string') return null;
   if (waitSeconds !== undefined && waitSeconds !== null && typeof waitSeconds !== 'number') return null;
+  if (sensitivity !== undefined && sensitivity !== null && !isSensitivity(sensitivity)) return null;
   return {
     ...(id === undefined ? {} : { id }),
     ...(when === undefined ? {} : { when }),
     ...(action === undefined ? {} : { action }),
     ...(how === undefined ? {} : { how }),
     ...(waitSeconds === undefined ? {} : { waitSeconds }),
+    ...(sensitivity === undefined ? {} : { sensitivity }),
     ...(enabled === undefined ? {} : { enabled }),
     ...(note === undefined ? {} : { note }),
   };
@@ -195,12 +198,13 @@ function parsePatch(json: unknown): RulePatch | null {
 
 function parseNewRule(json: unknown): NewRule | null {
   if (!isRecord(json) || !hasOnly(json, RULE_KEYS)) return null;
-  const { action } = json;
+  const { action, sensitivity } = json;
   const how = str(json, 'how');
   const waitSeconds = num(json, 'waitSeconds');
   if (action !== undefined && !isAction(action)) return null;
   if (json['how'] !== undefined && how === undefined) return null;
   if (json['waitSeconds'] !== undefined && waitSeconds === undefined) return null;
+  if (sensitivity !== undefined && !isSensitivity(sensitivity)) return null;
   const id = str(json, 'id');
   const when = str(json, 'when');
   const enabled = bool(json, 'enabled');
@@ -215,6 +219,7 @@ function parseNewRule(json: unknown): NewRule | null {
     ...(action === undefined ? {} : { action }),
     ...(how === undefined ? {} : { how }),
     ...(waitSeconds === undefined ? {} : { waitSeconds }),
+    ...(sensitivity === undefined ? {} : { sensitivity }),
   };
 }
 
@@ -295,11 +300,12 @@ function parseRuleView(json: unknown): AutoRuleView | null {
   const createdAt = str(json, 'createdAt');
   const updatedAt = str(json, 'updatedAt');
   const how = str(json, 'how');
-  const { action, by, waitSeconds } = json;
+  const { action, by, waitSeconds, sensitivity } = json;
   if (id === undefined || when === undefined || !isAction(action) || enabled === undefined) return null;
   // A rule that answers never comes without its how, so no list draws it as if it had none.
   if (action === 'decide' ? how === undefined : json['how'] !== undefined) return null;
   if (waitSeconds !== undefined && !isWaitSeconds(waitSeconds)) return null;
+  if (sensitivity !== undefined && !isSensitivity(sensitivity)) return null;
   if (status === undefined || !isRuleStatus(status) || complete === undefined) return null;
   if (by !== undefined && !isScope(by)) return null;
   if (json['note'] !== undefined && note === undefined) return null;
@@ -311,6 +317,7 @@ function parseRuleView(json: unknown): AutoRuleView | null {
     action,
     ...(how === undefined ? {} : { how }),
     ...(waitSeconds === undefined ? {} : { waitSeconds }),
+    ...(sensitivity === undefined ? {} : { sensitivity }),
     enabled,
     ...(note === undefined ? {} : { note }),
     ...(createdAt === undefined ? {} : { createdAt }),

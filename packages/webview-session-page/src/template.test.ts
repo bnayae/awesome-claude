@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { AGENT_KIND_BADGE, AGENT_STATE_GLYPH, AGENTS_HEADING, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink, type UntrustedRuleFile } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { ANSWER_WORDS, AUTO_WAIT_DEFAULT_S, AUTO_WAIT_WORDS, undoText, UNDO_TEXT_MAX, type AutoContinue, type OldAutoContinue } from '@herd/model';
+import { ANSWER_WORDS, AUTO_SENSITIVITIES, AUTO_WAIT_DEFAULT_S, AUTO_WAIT_WORDS, SENSITIVITY_WORDS, undoText, UNDO_TEXT_MAX, type AutoContinue, type OldAutoContinue } from '@herd/model';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
 import { agent, NOW, page } from './fixtures.js';
@@ -1131,6 +1131,12 @@ describe('automation', () => {
   test('each rule shows how long Herd waits, the default for one with no value', () => {
     herd.receive(page({ untrusted: [{ ...file, rules: [{ id: 'a', when: 'w', waitSeconds: 30 }, { id: 'b', when: 'w' }] }] }));
     expect([...byId('autoTrust').querySelectorAll('.trust-wait')].map((e) => e.textContent)).toEqual(['waits 30 s', `waits ${String(AUTO_WAIT_DEFAULT_S)} s`]);
+  });
+
+  test('each rule shows its sensitivity, Strict for one with no value', () => {
+    const levels = AUTO_SENSITIVITIES.map((sensitivity) => ({ id: sensitivity, when: 'w', sensitivity }));
+    herd.receive(page({ untrusted: [{ ...file, rules: [{ id: 'old', when: 'w' }, ...levels] }] }));
+    expect([...byId('autoTrust').querySelectorAll('.trust-level')].map((e) => e.textContent)).toEqual(['Sensitivity: Strict', ...AUTO_SENSITIVITIES.map((level) => `Sensitivity: ${SENSITIVITY_WORDS[level].name}`)]);
   });
 
   test('Trust sends exactly the trust-rules message with the shown path and hash', async () => {

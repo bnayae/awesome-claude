@@ -12,6 +12,17 @@ export const AUTO_WAIT_DEFAULT_S = 90;
 export const AUTO_WAIT_MIN_S = 5;
 export const AUTO_WAIT_MAX_S = 600;
 
+/** Which texts the check for risky words reads after the agent decided. `strict` reads the most, `relaxed` none. */
+export type AutoSensitivity = 'strict' | 'balanced' | 'relaxed';
+export const AUTO_SENSITIVITIES: readonly AutoSensitivity[] = ['strict', 'balanced', 'relaxed'];
+
+/** What the owner reads for each level. */
+export const SENSITIVITY_WORDS: Readonly<Record<AutoSensitivity, { readonly name: string; readonly hint: string }>> = {
+  strict: { name: 'Strict', hint: 'Also stops on a risky word anywhere in the text around the question.' },
+  balanced: { name: 'Balanced', hint: 'Also stops on a risky word in the question, its options or a plan.' },
+  relaxed: { name: 'Relaxed', hint: 'Only the agent decides. No second check if it misjudges a risky step.' },
+};
+
 /** Longest `when`, `how` or `note` text. */
 export const RULE_TEXT_MAX = 300;
 
@@ -29,6 +40,8 @@ export interface AutoRule {
   readonly how?: string;
   /** How long Herd waits before it answers. None: `AUTO_WAIT_DEFAULT_S`, and the file holds none. */
   readonly waitSeconds?: number;
+  /** None: `strict`, and the file holds none. */
+  readonly sensitivity?: AutoSensitivity;
   readonly enabled: boolean;
   readonly note?: string;
   readonly createdAt?: string;
@@ -50,7 +63,7 @@ export interface UntrustedRuleFile {
   readonly scope: AutoScope;
   readonly hash: string;
   /** The file's enabled rules only. */
-  readonly rules: readonly { readonly id: string; readonly when: string; readonly how?: string; readonly waitSeconds?: number }[];
+  readonly rules: readonly { readonly id: string; readonly when: string; readonly how?: string; readonly waitSeconds?: number; readonly sensitivity?: AutoSensitivity }[];
 }
 
 /** `on`: the judge may use it. `overridden` and `turned-off`: a rule in another scope takes its place. */
@@ -88,6 +101,14 @@ export function isWaitSeconds(value: unknown): value is number {
 
 export function ruleWaitSeconds({ waitSeconds }: { readonly waitSeconds?: number }): number {
   return waitSeconds ?? AUTO_WAIT_DEFAULT_S;
+}
+
+export function isSensitivity(value: unknown): value is AutoSensitivity {
+  return AUTO_SENSITIVITIES.some((level) => level === value);
+}
+
+export function ruleSensitivity({ sensitivity }: { readonly sensitivity?: AutoSensitivity }): AutoSensitivity {
+  return sensitivity ?? 'strict';
 }
 
 export function validRuleId(id: string): boolean {
@@ -129,9 +150,11 @@ function parseFullRule(value: Readonly<Record<string, unknown>>, id: string): Au
   if (when === undefined || enabled === undefined) return undefined;
   const acts = parseAction(value);
   if (acts === null) return undefined;
-  const { waitSeconds } = value;
+  const { waitSeconds, sensitivity } = value;
   // A broken wait must not turn into the default, which can be shorter than the owner meant.
   if (waitSeconds !== undefined && !isWaitSeconds(waitSeconds)) return undefined;
+  // The owner meant some level, and Herd cannot tell which.
+  if (sensitivity !== undefined && !isSensitivity(sensitivity)) return undefined;
   if (!validText(when)) return undefined;
   if (value['note'] !== undefined && (note === undefined || !validText(note))) return undefined;
   return {
@@ -139,6 +162,7 @@ function parseFullRule(value: Readonly<Record<string, unknown>>, id: string): Au
     when,
     ...acts,
     ...(waitSeconds === undefined ? {} : { waitSeconds }),
+    ...(sensitivity === undefined ? {} : { sensitivity }),
     enabled,
     ...(note === undefined ? {} : { note }),
     ...(createdAt === undefined ? {} : { createdAt }),

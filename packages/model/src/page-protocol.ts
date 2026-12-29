@@ -1,7 +1,7 @@
 import type { Agent } from './agent.js';
 import type { Ask } from './ask.js';
 import { isUndoText } from './auto-card.js';
-import { isWaitSeconds, type UntrustedRuleFile } from './auto-rules.js';
+import { isSensitivity, isWaitSeconds, type UntrustedRuleFile } from './auto-rules.js';
 import { isRecord, num, str, type JsonRecord } from './guards.js';
 
 /** What the service pushes to a monitor page. */
@@ -58,11 +58,12 @@ function isAgent(value: unknown): value is Agent {
   return isRecord(value) && str(value, 'id') !== undefined && str(value, 'sessionId') !== undefined && (value['kind'] === 'session' || value['kind'] === 'subagent');
 }
 
-/** A how or a wait that cannot be drawn drops the file: the owner would trust it unread. */
+/** A how, a wait or a sensitivity that cannot be drawn drops the file: the owner would trust it unread. */
 function isUntrustedRule(rule: unknown): boolean {
   if (!isRecord(rule) || str(rule, 'id') === undefined || str(rule, 'when') === undefined) return false;
-  const { how, waitSeconds } = rule;
-  return (how === undefined || typeof how === 'string') && (waitSeconds === undefined || isWaitSeconds(waitSeconds));
+  const { how, waitSeconds, sensitivity } = rule;
+  return (how === undefined || typeof how === 'string') && (waitSeconds === undefined || isWaitSeconds(waitSeconds))
+    && (sensitivity === undefined || isSensitivity(sensitivity));
 }
 
 function isUntrustedRuleFile(value: unknown): value is UntrustedRuleFile {

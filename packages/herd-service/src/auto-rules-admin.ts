@@ -52,6 +52,7 @@ const EDIT_MESSAGES: Readonly<Record<EditCode, string>> = {
   'bad-when': 'the text is too long or has hidden characters',
   'bad-how': 'the how to answer text is too long or has hidden characters',
   'bad-wait': `the wait must be a whole number of seconds from ${String(AUTO_WAIT_MIN_S)} to ${String(AUTO_WAIT_MAX_S)}`,
+  'bad-sensitivity': 'the sensitivity must be strict, balanced or relaxed',
   'bad-note': 'the note is too long or has hidden characters',
   'incomplete-rule': 'the rule is not complete, so it cannot be saved like this',
   'unreadable-twin': 'the file has a record with this id that Herd cannot read; fix the file by hand',

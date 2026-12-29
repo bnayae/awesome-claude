@@ -495,6 +495,7 @@ describe.each(KINDS)('%s', (kind) => {
     ['gets another `when`', () => { rules = [rule(30, { when: 'Claude asks about the plan or the wall' })]; }],
     ['gets another action', () => { rules = [{ id: 'zebra-rule', when: 'Claude asks about the plan', action: 'approve', enabled: true, scope: 'project', waitSeconds: 30 }]; }],
     ['gets another wait', () => { rules = [rule(20)]; }],
+    ['gets another level', () => { rules = [rule(30, { sensitivity: 'relaxed' })]; }],
     ['comes from another file', () => { rules = [rule(30, { scope: 'local' })]; }],
   ])('a rule that %s during the wait does not answer', async (_name, change) => {
     await start();
