@@ -370,6 +370,49 @@ describe('a rule that is not in use', () => {
     }
   });
 
+  test('many items of a rule of the user file: the files of each project are read once', () => {
+    write(fileOf('user'), textOf(rule()));
+    stopped('s1', 'x', { scope: 'user' });
+    const items = Array.from({ length: 20 }, (_, at) => `y${String(at)}`);
+    const real = admin;
+    const listed: string[] = [];
+    admin = { ...real, list: (cwd) => { listed.push(path.basename(cwd)); return real.list(cwd); } };
+    levels = createWith();
+    levels.remember('s1', 'x', path.join(dir, 'a'), scoped('user'));
+    for (const id of items) stopped('s2', id, { scope: 'user', project: 'b' });
+    levels.set('s1', 'x', 'relaxed');
+    expect(listed).toEqual(['a', 'b']);
+    expect(items.map((id) => itemOf('s2', id)?.sensitivity)).toEqual(items.map(() => 'relaxed'));
+    listed.length = 0;
+    refresh();
+    // The first one is the view that `refresh` gets.
+    expect(listed).toEqual(['a', 'b']);
+  });
+
+  test.each<[string, string | null, AutoStop['levelRefused']]>([
+    ['deleted', textOf(), undefined],
+    ['given another text', textOf(rule({ when: 'SECRET other' })), undefined],
+    ['in a file that is gone', null, undefined],
+    ['in a file that cannot be read', '{ SECRET', 'inactive'],
+  ])('an item of a rule that was off and is now %s', (_name, text, why) => {
+    write(fileOf('project'), textOf(rule({ enabled: false })));
+    stopped('s1', 'x');
+    refresh();
+    expect(itemOf('s1', 'x')?.levelRefused).toBe('inactive');
+    if (text === null) rmSync(fileOf('project'));
+    else write(fileOf('project'), text);
+    refresh();
+    expect(itemOf('s1', 'x')).toEqual({ ...stopOf('x', 'project'), ...(why === undefined ? {} : { levelRefused: why }) });
+  });
+
+  test('any other refusal stays when the rule is gone', () => {
+    write(fileOf('project'), textOf());
+    stopped('s1', 'x');
+    levels.set('s1', 'x', 'relaxed');
+    refresh();
+    expect(itemOf('s1', 'x')?.levelRefused).toBe('gone');
+  });
+
   test('a file with no trust keeps its own refusal', () => {
     write(fileOf('project'), textOf(rule()));
     stopped('s1', 'x');

@@ -7637,10 +7637,22 @@ function createLevels({ admin, home, rootOf, state, update, log }) {
       return null;
     }
   };
+  const viewsOnce = (known) => {
+    const views = new Map(known === void 0 ? [] : [[known.root, known]]);
+    return (rule) => {
+      const seen = views.get(rule.root);
+      if (seen !== void 0) return seen;
+      const view = tryView(rule);
+      views.set(rule.root, view);
+      return view;
+    };
+  };
   const levelIn = (view, rule) => {
     const file = view?.files.find(({ scope }) => scope === rule.scope);
-    const current = file?.trusted === true ? file.rules.find((found) => isSameText(found, rule)) : void 0;
-    if (current === void 0) return void 0;
+    if (file === void 0 || file.state === "bad") return void 0;
+    const current = file.rules.find((found) => isSameText(found, rule));
+    if (current === void 0) return "gone";
+    if (!file.trusted) return void 0;
     return current.status === "on" ? { sensitivity: ruleSensitivity(current) } : { refused: "inactive" };
   };
   const write = (decidedRule, sensitivity) => {
@@ -7690,25 +7702,29 @@ function createLevels({ admin, home, rootOf, state, update, log }) {
         return;
       }
       let next = state();
+      const viewOf = viewsOnce();
       for (const [id, items] of decided) {
         for (const [other, itsRule] of items) {
           if (!isSameRule(itsRule, rule)) continue;
-          const change = itsRule.root === rule.root ? void 0 : levelIn(tryView(itsRule), itsRule);
-          next = applyAutoLevel(next, id, other, change ?? { sensitivity });
+          const change = itsRule.root === rule.root ? void 0 : levelIn(viewOf(itsRule), itsRule);
+          next = applyAutoLevel(next, id, other, change === void 0 || change === "gone" ? { sensitivity } : change);
         }
       }
       update(next);
     },
     refresh: (view) => {
       let next = state();
-      const views = /* @__PURE__ */ new Map([[view.root, view]]);
+      const viewOf = viewsOnce(view);
       for (const [sessionId, items] of decided) {
         for (const [itemId, rule] of items) {
           if (rule.scope !== "user" && rule.root !== view.root) continue;
-          if (!views.has(rule.root)) views.set(rule.root, tryView(rule));
-          const change = levelIn(views.get(rule.root) ?? null, rule);
+          const change = levelIn(viewOf(rule), rule);
           if (change === void 0) continue;
           const item = itemIn(next, sessionId, itemId);
+          if (change === "gone") {
+            if (item?.id !== void 0 && item.levelRefused === "inactive" && item.sensitivity !== void 0) next = applyAutoLevel(next, sessionId, itemId, { sensitivity: item.sensitivity });
+            continue;
+          }
           if (item?.id !== void 0 && item.levelRefused === "failed" && "sensitivity" in change && item.sensitivity === change.sensitivity) continue;
           next = applyAutoLevel(next, sessionId, itemId, change);
         }
@@ -7718,7 +7734,7 @@ function createLevels({ admin, home, rootOf, state, update, log }) {
     check: (sessionId, itemId) => {
       const rule = decided.get(sessionId)?.get(itemId);
       const change = rule === void 0 ? void 0 : levelIn(tryView(rule), rule);
-      if (change !== void 0) update(applyAutoLevel(state(), sessionId, itemId, change));
+      if (change !== void 0 && change !== "gone") update(applyAutoLevel(state(), sessionId, itemId, change));
     }
   };
 }

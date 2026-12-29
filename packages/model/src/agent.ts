@@ -50,7 +50,7 @@ export interface AutoWait {
 /** How Claude asked: at the end of a turn, in a question dialog, with a plan, or on the Herd page. */
 export type AutoKind = 'chat' | 'dialog' | 'plan' | 'page';
 
-/** Why a new level of a rule was not written: its file is not trusted, the rule is not the one of the decision any more, or the write did not work. */
+/** Why a new level of a rule was not written: its file is not trusted, the rule is not the one of the decision any more, it is off or another rule with its id is in use, or the write did not work. */
 export type LevelRefusal = 'untrusted' | 'gone' | 'inactive' | 'failed';
 
 /** One automatic answer: a rule fit Claude's question and Herd answered it. */

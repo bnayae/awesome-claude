@@ -93,11 +93,24 @@ export function createLevels({ admin, home, rootOf, state, update, log }: Levels
       return null;
     }
   };
-  /** What an item of the rule may show. Undefined when these files say nothing about it. */
-  const levelIn = (view: AutoRulesView | null, rule: DecidedRule): LevelChange | undefined => {
+  /** The rule files by project, each read once: a read runs git several times and blocks the service. For one change only. */
+  const viewsOnce = (known?: AutoRulesView): ((rule: DecidedRule) => AutoRulesView | null) => {
+    const views = new Map<string, AutoRulesView | null>(known === undefined ? [] : [[known.root, known]]);
+    return (rule) => {
+      const seen = views.get(rule.root);
+      if (seen !== undefined) return seen;
+      const view = tryView(rule);
+      views.set(rule.root, view);
+      return view;
+    };
+  };
+  /** What an item of the rule may show. `gone` when no rule has its text any more, undefined when these files do not tell. */
+  const levelIn = (view: AutoRulesView | null, rule: DecidedRule): LevelChange | 'gone' | undefined => {
     const file = view?.files.find(({ scope }) => scope === rule.scope);
-    const current = file?.trusted === true ? file.rules.find((found) => isSameText(found, rule)) : undefined;
-    if (current === undefined) return undefined;
+    if (file === undefined || file.state === 'bad') return undefined;
+    const current = file.rules.find((found) => isSameText(found, rule));
+    if (current === undefined) return 'gone';
+    if (!file.trusted) return undefined;
     return current.status === 'on' ? { sensitivity: ruleSensitivity(current) } : { refused: 'inactive' };
   };
 
@@ -155,27 +168,32 @@ export function createLevels({ admin, home, rootOf, state, update, log }: Levels
         return;
       }
       let next = state();
+      const viewOf = viewsOnce();
       for (const [id, items] of decided) {
         for (const [other, itsRule] of items) {
           if (!isSameRule(itsRule, rule)) continue;
           // In another project, a rule of the user file can be out of use.
-          const change = itsRule.root === rule.root ? undefined : levelIn(tryView(itsRule), itsRule);
-          next = applyAutoLevel(next, id, other, change ?? { sensitivity });
+          const change = itsRule.root === rule.root ? undefined : levelIn(viewOf(itsRule), itsRule);
+          next = applyAutoLevel(next, id, other, change === undefined || change === 'gone' ? { sensitivity } : change);
         }
       }
       update(next);
     },
     refresh: (view) => {
       let next = state();
-      const views = new Map<string, AutoRulesView | null>([[view.root, view]]);
+      const viewOf = viewsOnce(view);
       for (const [sessionId, items] of decided) {
         for (const [itemId, rule] of items) {
           if (rule.scope !== 'user' && rule.root !== view.root) continue;
           // Whether a rule of the user file is in use depends on the files of the item's own project.
-          if (!views.has(rule.root)) views.set(rule.root, tryView(rule));
-          const change = levelIn(views.get(rule.root) ?? null, rule);
+          const change = levelIn(viewOf(rule), rule);
           if (change === undefined) continue;
           const item = itemIn(next, sessionId, itemId);
+          if (change === 'gone') {
+            // A rule that is not there any more is not off.
+            if (item?.id !== undefined && item.levelRefused === 'inactive' && item.sensitivity !== undefined) next = applyAutoLevel(next, sessionId, itemId, { sensitivity: item.sensitivity });
+            continue;
+          }
           // To read the file does not prove that Herd can write it now.
           if (item?.id !== undefined && item.levelRefused === 'failed' && 'sensitivity' in change && item.sensitivity === change.sensitivity) continue;
           next = applyAutoLevel(next, sessionId, itemId, change);
@@ -186,7 +204,7 @@ export function createLevels({ admin, home, rootOf, state, update, log }: Levels
     check: (sessionId, itemId) => {
       const rule = decided.get(sessionId)?.get(itemId);
       const change = rule === undefined ? undefined : levelIn(tryView(rule), rule);
-      if (change !== undefined) update(applyAutoLevel(state(), sessionId, itemId, change));
+      if (change !== undefined && change !== 'gone') update(applyAutoLevel(state(), sessionId, itemId, change));
     },
   };
 }
