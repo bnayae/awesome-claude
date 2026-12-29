@@ -106,6 +106,7 @@ All three are `decide` rules: an `approve` rule only says yes, and it does not p
       "when": "Claude asks me to approve the plan for the small notes tool before it builds it",
       "action": "decide",
       "how": "Approve the plan and go on",
+      "sensitivity": "balanced",
       "enabled": true
     },
     {
@@ -114,6 +115,7 @@ All three are `decide` rules: an `approve` rule only says yes, and it does not p
       "action": "decide",
       "how": "Take the recommended option",
       "waitSeconds": 30,
+      "sensitivity": "balanced",
       "enabled": true
     },
     {
@@ -122,6 +124,7 @@ All three are `decide` rules: an `approve` rule only says yes, and it does not p
       "action": "decide",
       "how": "Approve the start of stage 2 and go on",
       "waitSeconds": 30,
+      "sensitivity": "balanced",
       "enabled": true
     }
   ]
