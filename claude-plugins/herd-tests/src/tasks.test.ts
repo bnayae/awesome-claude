@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { scriptEnv } from './script-env.js';
 
 const script = path.join(import.meta.dirname, '..', '..', 'herd', 'scripts', 'tasks.mjs');
 const LOST = 'Herd lost the task list (it restarted). Send every task again with id, title, group and status.\n';
@@ -40,13 +41,13 @@ async function fakeService(status: number, hang = false): Promise<Seen[]> {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('no port');
-  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: TOKEN, answerKey: 'b'.repeat(64), pid: process.pid, protocol: 4 }));
+  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: TOKEN, answerKey: 'b'.repeat(64), pid: process.pid, protocol: 5 }));
   return seen;
 }
 
 function run(...args: string[]): Promise<{ code: number | null; stdout: string }> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [script, ...args], { env: { ...process.env, HERD_HOME: home } });
+    const child = spawn(process.execPath, [script, ...args], { env: scriptEnv(home) });
     let stdout = '';
     child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
     child.on('close', (code) => { resolve({ code, stdout }); });

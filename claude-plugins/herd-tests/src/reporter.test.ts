@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { connect, readServiceInfo, startServer, type HerdClient, type RunningServer } from '@herd/herd-service';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { scriptEnv } from './script-env.js';
 
 const scripts = path.join(import.meta.dirname, '..', '..', 'herd', 'scripts');
 let home: string;
@@ -26,7 +27,7 @@ afterEach(async () => {
 function runScript(name: string, input: object, env: NodeJS.ProcessEnv = {}): Promise<{ code: number | null; stdout: string; ms: number }> {
   const started = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(scripts, name)], { env: { ...process.env, HERD_HOME: home, ...env } });
+    const child = spawn(process.execPath, [path.join(scripts, name)], { env: scriptEnv(home, env) });
     let stdout = '';
     child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
     child.on('close', (code) => { resolve({ code, stdout, ms: Date.now() - started }); });
@@ -51,7 +52,8 @@ test('report: a live service receives the event', async () => {
   server = await startTestServer();
   const info = readServiceInfo(home);
   if (info === null) throw new Error('no info');
-  const r = await runScript('report.mjs', sessionStart);
+  // Not SessionStart: on a loaded machine the post may time out, and then the script starts the real bundled service.
+  const r = await runScript('report.mjs', { ...sessionStart, hook_event_name: 'UserPromptSubmit' });
   expect(r).toMatchObject({ code: 0, stdout: '' });
   const seen = await new Promise<boolean>((resolve) => {
     client = connect(info, 'mod', (m) => { if (m.type === 'snapshot') resolve(m.state.agents['s1'] !== undefined); });
@@ -68,7 +70,7 @@ test('report: prints nothing for a prompt or a tool call, also when the service 
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
   const address = fake.address();
   if (address === null || typeof address === 'string') throw new Error('no port');
-  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: 'a'.repeat(64), answerKey: 'b'.repeat(64), pid: process.pid, protocol: 4 }));
+  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: 'a'.repeat(64), answerKey: 'b'.repeat(64), pid: process.pid, protocol: 5 }));
   const prompt = { session_id: 's1', cwd: '/r/api', hook_event_name: 'UserPromptSubmit', prompt: 'go on' };
   const tool = { session_id: 's1', cwd: '/r/api', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } };
   try {
@@ -82,7 +84,7 @@ test('report: prints nothing for a prompt or a tool call, also when the service 
 
 test('report: bad stdin still exits 0 silently', async () => {
   server = await startTestServer();
-  const child = spawn(process.execPath, [path.join(scripts, 'report.mjs')], { env: { ...process.env, HERD_HOME: home } });
+  const child = spawn(process.execPath, [path.join(scripts, 'report.mjs')], { env: scriptEnv(home) });
   child.stdin.end('not json');
   const code = await new Promise<number | null>((resolve) => { child.on('close', resolve); });
   expect(code).toBe(0);
@@ -145,7 +147,7 @@ describe('auto-start on SessionStart', () => {
   });
 
   async function runCopy(input: object): Promise<void> {
-    const child = spawn(process.execPath, [path.join(plugin, 'scripts', 'report.mjs')], { env: { ...process.env, HERD_HOME: home } });
+    const child = spawn(process.execPath, [path.join(plugin, 'scripts', 'report.mjs')], { env: scriptEnv(home) });
     child.stdin.end(JSON.stringify(input));
     await new Promise((r) => { child.on('close', r); });
     await new Promise((r) => setTimeout(r, 300));

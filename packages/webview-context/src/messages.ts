@@ -1,5 +1,5 @@
 import type { Kind, ScopeName, Seg, SortId, Target, Unit, Usage } from '@herd/context-model';
-import { bool, isRecord, num, str } from '@herd/model';
+import { bool, isDocsSection, isRecord, num, str, type DocsSection } from '@herd/model';
 
 /** The host stores these choices (per machine) and sends them back on open. */
 export interface CatalogUi {
@@ -57,6 +57,8 @@ export type FromWebview =
   | { readonly type: 'undo'; readonly unitId: string; readonly repo: string | null }
   /** Open the web page of this unit. The host looks the URL up; the webview never sends one. */
   | { readonly type: 'open-link'; readonly unitId: string }
+  /** Opens a part of the guide. The host has its address; the webview never sends one. */
+  | { readonly type: 'open-docs'; readonly section: DocsSection }
   /** The webview could not parse a message of this type. The host logs it. */
   | { readonly type: 'dropped'; readonly messageType: string };
 
@@ -313,6 +315,10 @@ export function parseFromWebview(json: unknown): FromWebview | null {
       return unitId === undefined ? null : { type: 'favorite', unitId };
     case 'open-link':
       return unitId === undefined ? null : { type: 'open-link', unitId };
+    case 'open-docs': {
+      const section = str(json, 'section');
+      return section === undefined || !isDocsSection(section) ? null : { type: 'open-docs', section };
+    }
     case 'repo': {
       const repo = repoOf(json);
       return repo === undefined ? null : { type: 'repo', repo };

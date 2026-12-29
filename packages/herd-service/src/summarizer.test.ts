@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { claudeSummarizer, SUMMARY_SYSTEM_PROMPT } from './summarizer.js';
+import { claudeHelper, claudeSummarizer, SUMMARY_SYSTEM_PROMPT } from './summarizer.js';
 
 let dir: string;
 beforeEach(() => {
@@ -40,6 +40,13 @@ describe('claudeSummarizer', () => {
       stdin: prompt,
       cwd: expect.stringContaining(path.basename(dir)) as string,
     });
+  });
+
+  test('claudeHelper takes another model', async () => {
+    const result = await claudeHelper(fake(echo), dir, 'Judge.', 10_000, 'judge', 'sonnet')('hello');
+    if (result instanceof Error) throw result;
+    expect(result).toContain('"--model","sonnet"');
+    expect(result).not.toContain('haiku');
   });
 
   test('the system prompt is the agreed text', () => {

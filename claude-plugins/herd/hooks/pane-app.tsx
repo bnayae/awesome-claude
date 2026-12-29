@@ -10,10 +10,10 @@ import type { ElementTable, RenderElement } from 'claude-code'
 
 import type { HerdModUi } from '../types'
 import {
-  activityChartSvg, AGENT_STATE_GLYPH, AGENT_STATE_TONE, BAND_WORDS, barSizeText, cardChips, cardIsEmpty, chartEndText, formatClock, GLYPH,
+  activityChartSvg, AGENT_STATE_GLYPH, AGENT_STATE_TONE, AUTO_WAIT_WORDS, autoLineStep, BAND_WORDS, barSizeText, cardChips, cardIsEmpty, chartEndText, formatClock, GLYPH,
   headLineNow, INK, isMonitorUrl, kpiCells, needsYouLine, PALETTE, pctDoneText, ROW_WORDS, sessionActivity, sessionMarks, sessionSummary, stateBarParts,
-  stateIconSvg, TASK_STATE_TONE,
-  type ActivityLevels, type Agent, type CardChip, type ModRibbon, type SessionSummary,
+  stateIconSvg, TASK_STATE_TONE, waitRingSvg,
+  type ActivityLevels, type Agent, type AutoLine, type CardChip, type ModRibbon, type SessionSummary,
 } from './lib/herd-view.js'
 import { pageUrlOf } from './monitor-band'
 import { appTaskList } from './pane-app-tasks'
@@ -35,6 +35,14 @@ export interface AppPane {
   readonly setUi: (change: (u: HerdModUi) => HerdModUi) => Promise<void>
   /** Opens an address in the system browser (`openInBrowser`). */
   readonly open: (url: string) => Promise<void>
+  /** The countdown lines of the waiting rows, by agent id (`autoLines`). */
+  readonly lines: ReadonlyMap<string, AutoLine>
+  /** The session this pane runs in: only its row has `I'll answer`. Null when no wait runs. */
+  readonly ownSession: string | null
+  /** `I'll answer`: ends the wait of the pane's own session. */
+  readonly hold: (r: ModRibbon, line: AutoLine) => Promise<void>
+  /** The recent answers of an open row (`recentAnswers`). */
+  readonly recent: (id: string) => RenderElement | null
 }
 
 /**
@@ -151,6 +159,7 @@ function appCard(p: AppPane, r: ModRibbon, session: Agent | undefined, levels: A
       <Box flexDirection="column">
         <Text dimColor>{ROW_WORDS.nothing}</Text>
         {links}
+        {p.recent(a.id)}
       </Box>
     )
   }
@@ -176,6 +185,28 @@ function appCard(p: AppPane, r: ModRibbon, session: Agent | undefined, levels: A
           ))}
         </Box>
       )}
+      {p.recent(a.id)}
+    </Box>
+  )
+}
+
+/** The countdown line under a waiting row: the ring in still steps, the words, and on the own session's row `I'll answer`. An empty row once the wait is over. */
+function autoLine(p: AppPane, r: ModRibbon): RenderElement | null {
+  const { Box, Text, Button, Svg } = p.table
+  const line = p.lines.get(r.agent.id)
+  if (line === undefined) return null
+  if (line.over) return <Box key={`auto-gone:${r.agent.id}`}><Text size="caption"> </Text></Box>
+  const ring = waitRingSvg(autoLineStep(line, p.now), AUTO_WAIT_WORDS.line)
+  return (
+    <Box key={`auto:${r.agent.id}`} flexDirection="row" gap={1} alignItems="center">
+      <Svg source={ring.source} alt={ring.alt} width={ring.width} height={ring.height} />
+      <Text dimColor size="caption">{AUTO_WAIT_WORDS.line}</Text>
+      <Box flexGrow={1} />
+      {r.agent.sessionId === p.ownSession && (
+        <Button key={`auto-hold:${r.agent.id}`} plain onPress={() => p.hold(r, line)}>
+          <Text size="caption">{AUTO_WAIT_WORDS.hold}</Text>
+        </Button>
+      )}
     </Box>
   )
 }
@@ -197,17 +228,20 @@ export function appStrip(p: AppPane, rows: readonly ModRibbon[]): RenderElement 
         // A subagent's `sessionId` is its session's: its row opens that session's page, as the sidebar's does.
         const page = pageUrlOf(p.snapshot, a.sessionId)
         return (
-          <Box key={`strip:${a.id}`} flexDirection="row" gap={1} alignItems="center">
-            {stateIcon(p, r)}
-            <Text color={palette.review} size="caption">{ROW_WORDS.needsYou}</Text>
-            <Box flexGrow={1} flexShrink={1} minWidth={0}>
-              <Text wrap="wrap" maxLines={SUMMARY_LINES}>{needsYouLine(a)}</Text>
+          <Box key={`strip:${a.id}`} flexDirection="column">
+            <Box flexDirection="row" gap={1} alignItems="center">
+              {stateIcon(p, r)}
+              <Text color={palette.review} size="caption">{ROW_WORDS.needsYou}</Text>
+              <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                <Text wrap="wrap" maxLines={SUMMARY_LINES}>{needsYouLine(a)}</Text>
+              </Box>
+              {page !== null && (
+                <Button key={`strip-monitor:${a.id}`} onPress={() => p.open(page)}>
+                  <Text>{ROW_WORDS.monitor}</Text>
+                </Button>
+              )}
             </Box>
-            {page !== null && (
-              <Button key={`strip-monitor:${a.id}`} onPress={() => p.open(page)}>
-                <Text>{ROW_WORDS.monitor}</Text>
-              </Button>
-            )}
+            {autoLine(p, r)}
           </Box>
         )
       })}

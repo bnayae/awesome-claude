@@ -1,5 +1,6 @@
 import * as assert from 'node:assert';
 import * as vscode from 'vscode';
+import { openedBy } from './opened.js';
 
 interface UnitLike {
   readonly id: string;
@@ -10,6 +11,7 @@ interface Probe {
   readonly contextSend: (
     message:
       | { readonly type: 'set'; readonly unitId: string; readonly scope: 'user' | 'project' | 'local'; readonly target: 'on' | 'off' | 'unset'; readonly repo: string | null }
+      | { readonly type: 'open-docs'; readonly section: 'context' }
       | { readonly type: 'undo'; readonly unitId: string; readonly repo: string | null },
   ) => Promise<void>;
   readonly contextData: () => { readonly units: readonly UnitLike[]; readonly notes: readonly string[]; readonly repo: string | null } | undefined;
@@ -88,6 +90,11 @@ suite('context', function () {
     // The fake claude (`false`) fails every CLI call: the notes say so, and own skills still show.
     assert.ok(data?.notes.some((n) => n.startsWith('Installed plugins: ')), String(data?.notes));
     assert.ok(data?.units.some((u) => u.id === 'skill:own/user/vt-skill'), String(data?.units.map((u) => u.id)));
+  });
+
+  test('Docs in the panel opens its part of the guide', async () => {
+    const opened = await openedBy(() => probe.contextSend({ type: 'open-docs', section: 'context' }));
+    assert.deepStrictEqual(opened, ['https://github.com/bnayae/awesome-claude/blob/main/extensions/herd/README.md#context']);
   });
 
   test('a set on an own skill changes the row data and stays busy until the reload', async () => {

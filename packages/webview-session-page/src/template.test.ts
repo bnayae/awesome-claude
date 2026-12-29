@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { AGENT_KIND_BADGE, AGENT_STATE_GLYPH, AGENTS_HEADING, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, formatClock, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink, type UntrustedRuleFile } from '@herd/model';
+import { AGENT_KIND_BADGE, AGENT_STATE_GLYPH, AGENTS_HEADING, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink, type UntrustedRuleFile } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { ANSWER_WORDS, AUTO_SENSITIVITIES, AUTO_WAIT_DEFAULT_S, AUTO_WAIT_WORDS, DOCS_WORDS, HERD_DOCS, SENSITIVITY_WORDS, undoText, UNDO_TEXT_MAX, type AutoContinue, type AutoStop, type OldAutoContinue } from '@herd/model';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
 import { agent, NOW, page } from './fixtures.js';
@@ -213,6 +214,14 @@ describe('tasks', () => {
     expect(cells.map((c) => c.querySelector('.st-label')?.textContent)).toEqual(TASK_STATE_ORDER.map((s) => TASK_STATE_LABEL[s]));
     expect(cells.map((c) => c.getAttribute('title'))).toEqual(TASK_STATE_ORDER.map((s) => TASK_STATE_LABEL[s]));
     expect(cells.map((c) => [...c.classList].find((k) => k.startsWith('s-')))).toEqual(TASK_STATE_ORDER.map((s) => `s-${s}`));
+  });
+
+  test('the Docs link is in the header and gives GitHub no page address, which can hold a key', () => {
+    const link = document.querySelector('header a');
+    if (!(link instanceof HTMLAnchorElement)) throw new Error('no Docs link');
+    expect([link.textContent, link.getAttribute('aria-label'), link.title]).toEqual([DOCS_WORDS.label, DOCS_WORDS.name, DOCS_WORDS.name]);
+    expect([link.getAttribute('href'), link.target, link.rel]).toEqual([HERD_DOCS.page, '_blank', 'noopener noreferrer']);
+    expect(document.activeElement).toBe(document.body);
   });
 
   test('the table heads read What, Note and Activity; the status column has no visible header', () => {
@@ -1105,29 +1114,6 @@ describe('automation', () => {
     path: '/r/api/.claude/herd-auto.json', scope: 'project', hash: 'f'.repeat(64),
     rules: [{ id: 'plan-gate', when: 'the plan is approved' }, { id: 'evil', when: '<img src=x onerror="window.pwned=1">' }],
   };
-  const lines = (): string[] => [...document.querySelectorAll('#autoLog li')].map((li) => li.textContent);
-
-  test('each auto-continue is one line, newest first: Auto-approved by <id> (<scope>), <time>: <question>', () => {
-    const at1 = Date.UTC(2026, 11, 23, 9, 5);
-    const at2 = Date.UTC(2026, 11, 23, 9, 40);
-    herd.receive(page({ session: agent({ autoContinues: [
-      { at: at1, ruleId: 'plan-gate', scope: 'project', question: 'Approve the plan?' },
-      { at: at2, ruleId: 'spec-gate', scope: 'local', question: '<b>Approve</b> the spec?' },
-    ] }) }));
-    expect(byId('autoLog').hidden).toBe(false);
-    expect(lines()).toEqual([
-      `Auto-approved by spec-gate (local), ${formatClock(at2, Date.now())}: <b>Approve</b> the spec?`,
-      `Auto-approved by plan-gate (project), ${formatClock(at1, Date.now())}: Approve the plan?`,
-    ]);
-    expect(byId('autoLog').querySelector('b')).toBeNull();
-  });
-
-  test('with no auto-continues the section is not shown', () => {
-    expect(byId('autoLog').hidden).toBe(true);
-    herd.receive(page());
-    expect(byId('autoLog').hidden).toBe(true);
-    expect(lines()).toEqual([]);
-  });
 
   test('an untrusted file shows its path, scope, each rule as <id>: <when>, and a Trust button; rule text stays text', () => {
     herd.receive(page({ untrusted: [file] }));
@@ -1140,6 +1126,35 @@ describe('automation', () => {
     expect(box.querySelector('img')).toBeNull();
     const button = item?.querySelector('button');
     expect(button?.textContent).toBe('Trust');
+  });
+
+  test('a rule that answers shows how, as text in its own element', () => {
+    herd.receive(page({ untrusted: [{ ...file, rules: [{ id: 'a', when: 'a question', how: '<img src=x onerror="window.pwned=1">' }, { id: 'b', when: 'a plan' }] }] }));
+    const box = byId('autoTrust');
+    expect([...box.querySelectorAll('.trust-how')].map((e) => e.textContent)).toEqual(['How to answer: <img src=x onerror="window.pwned=1">']);
+    expect(box.querySelectorAll('.trust-rule')).toHaveLength(2);
+    expect(box.querySelector('img')).toBeNull();
+  });
+
+  test('each rule shows how long Herd waits, the default for one with no value', () => {
+    herd.receive(page({ untrusted: [{ ...file, rules: [{ id: 'a', when: 'w', waitSeconds: 30 }, { id: 'b', when: 'w' }] }] }));
+    expect([...byId('autoTrust').querySelectorAll('.trust-wait')].map((e) => e.textContent)).toEqual(['waits 30 s', `waits ${String(AUTO_WAIT_DEFAULT_S)} s`]);
+  });
+
+  test('each rule shows its sensitivity, Strict for one with no value', () => {
+    const levels = AUTO_SENSITIVITIES.map((sensitivity) => ({ id: sensitivity, when: 'w', sensitivity }));
+    herd.receive(page({ untrusted: [{ ...file, rules: [{ id: 'old', when: 'w' }, ...levels] }] }));
+    expect([...byId('autoTrust').querySelectorAll('.trust-level')].map((e) => e.textContent)).toEqual(['Sensitivity: Strict', ...AUTO_SENSITIVITIES.map((level) => `Sensitivity: ${SENSITIVITY_WORDS[level].name}`)]);
+    expect([...byId('autoTrust').querySelectorAll('.trust-hint')].map((e) => e.textContent)).toEqual([SENSITIVITY_WORDS.strict.hint, ...AUTO_SENSITIVITIES.map((level) => SENSITIVITY_WORDS[level].hint)]);
+  });
+
+  test('a level that the page does not know shows as unknown', () => {
+    const rules = ['loose', 'Strict', '', null, 1].map((sensitivity) => Object.assign({ id: 'a', when: 'w' }, { sensitivity }));
+    const message = page({ untrusted: [file] });
+    Object.assign(message, { untrusted: [{ ...file, rules }] });
+    herd.receive(message);
+    expect([...byId('autoTrust').querySelectorAll('.trust-level')].map((e) => e.textContent)).toEqual(rules.map(() => 'Sensitivity: unknown'));
+    expect(byId('autoTrust').querySelectorAll('.trust-hint')).toHaveLength(0);
   });
 
   test('Trust sends exactly the trust-rules message with the shown path and hash', async () => {
@@ -1161,11 +1176,768 @@ describe('automation', () => {
   });
 });
 
+describe('the countdown line', () => {
+  const autoWait = { id: 'w1', openedAt: NOW, endsAt: NOW + 90_000 };
+  const dialog = (over: Partial<Agent> = {}): Agent => agent({ question: 'Which color?', dialogQuestion: true, waitingSince: NOW, autoWait, ...over });
+  const { autoWait: _wait, ...withoutWait } = dialog();
+  const line = (): HTMLElement => byId('askAuto');
+  const arc = (): SVGElement => {
+    const found = line().querySelector('.arc');
+    if (!(found instanceof SVGElement)) throw new Error('no arc');
+    return found;
+  };
+  const ringOf = (): { ms: number; at: number } => ({ ms: parseFloat(arc().style.getPropertyValue('--ring-ms')), at: parseFloat(arc().style.getPropertyValue('--ring-at')) });
+  /** The part of the ring that is left right after it was drawn. */
+  const left = (): number => 1 + ringOf().at / ringOf().ms;
+  const button = (): HTMLButtonElement => {
+    const found = byId('askHold');
+    if (!(found instanceof HTMLButtonElement)) throw new Error('no button');
+    return found;
+  };
+  const isShown = (): boolean => !line().hidden && !line().classList.contains('gone');
+  const css = (): string => /<style>([\s\S]*?)<\/style>/.exec(template)?.[1] ?? '';
+
+  // The page's steady clock stands still, so a slow test run does not move the ring.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['performance', 'setInterval', 'clearInterval'] }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  test('shows only while a rule may answer, below the question; the dot stands still meanwhile', () => {
+    herd.receive(page({ session: withoutWait }));
+    expect(line().hidden).toBe(true);
+    herd.receive(page({ session: dialog() }));
+    expect(isShown()).toBe(true);
+    expect(byId('askAutoText').textContent).toBe(AUTO_WAIT_WORDS.line);
+    expect(button().textContent).toBe(AUTO_WAIT_WORDS.hold);
+    expect(byId('askQ').compareDocumentPosition(line()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(byId('ask').classList.contains('counting')).toBe(true);
+    expect(css()).toContain('.ask.counting .pulse { animation: none; }');
+  });
+
+  test('a dialog question has its card, no choices, and says where to answer', () => {
+    herd.receive(page({ session: dialog() }));
+    expect(byId('ask').hidden).toBe(false);
+    expect(byId('askQ').textContent).toBe('Which color?');
+    expect(byId('askOpts').children).toHaveLength(0);
+    expect(byId('askReply').hidden).toBe(true);
+    expect(byId('askStatus').textContent).toBe('Answer it in the Claude chat.');
+  });
+
+  test.each<[string, Partial<Agent>]>([
+    ['plan', { question: 'Approve the plan?', dialogQuestion: true, waitingSince: NOW }],
+    ['decided chat question', { question: 'Tabs or spaces?', turnQuestion: { text: 'Tabs or spaces?', endedAt: NOW, counted: true }, stoppedAt: NOW, waitingSince: NOW }],
+  ])('a %s has its card with the line, no choices, and says where to answer', (_name, over) => {
+    herd.receive(page({ session: agent({ ...over, autoWait }) }));
+    expect(byId('ask').hidden).toBe(false);
+    expect(byId('askQ').textContent).toBe(over.question);
+    expect(isShown()).toBe(true);
+    expect(byId('askOpts').children).toHaveLength(0);
+    expect(byId('askReply').hidden).toBe(true);
+    expect(byId('askStatus').textContent).toBe('Answer it in the Claude chat.');
+  });
+
+  test('a page question keeps its choices next to the line', () => {
+    herd.receive(page({ session: agent({ question: 'Which DB?', ask: choiceAsk, autoWait }), ask: choiceAsk }));
+    expect(isShown()).toBe(true);
+    expect(byId('askOpts').children).toHaveLength(2);
+  });
+
+  test('a chat question the agent has not read yet shows nothing, and nothing changes when it is gone', () => {
+    herd.receive(page({ session: agent() }));
+    const before = document.body.innerHTML;
+    herd.receive(page({ session: agent({ stoppedAt: NOW, autoWait }) }));
+    expect(document.body.innerHTML).toBe(before);
+    herd.receive(page({ session: agent() }));
+    expect(document.body.innerHTML).toBe(before);
+  });
+
+  test('the ring follows the service clock, not the clock of the page', () => {
+    herd.receive(page({ session: dialog(), nowMs: NOW + 30_000 }));
+    expect(ringOf()).toEqual({ ms: 90_000, at: -30_000 });
+    expect(Math.abs(Date.now() - NOW)).toBeGreaterThan(90_000);
+  });
+
+  test('another message about the same wait draws nothing again', () => {
+    herd.receive(page({ session: dialog() }));
+    const was = arc();
+    const seen: MutationRecord[] = [];
+    const watch = new MutationObserver((records) => { seen.push(...records); });
+    watch.observe(line(), { subtree: true, childList: true, characterData: true, attributes: true });
+    herd.receive(page({ session: dialog({ toolCalls: 4 }), nowMs: NOW + 1 }));
+    seen.push(...watch.takeRecords());
+    watch.disconnect();
+    expect(seen).toEqual([]);
+    expect(arc()).toBe(was);
+  });
+
+  test('a service clock that jumped, as after a sleep, draws the ring at its new place', () => {
+    herd.receive(page({ session: dialog() }));
+    herd.receive(page({ session: dialog(), nowMs: NOW + 45_000 }));
+    expect(left()).toBeCloseTo(0.5);
+  });
+
+  test.each([['shorter', 30_000], ['longer', 600_000]])('an end that moves to a %s time: the ring goes on from its place and is empty at the new end', (_name, ms) => {
+    herd.receive(page({ session: dialog(), nowMs: NOW + 9_000 }));
+    herd.receive(page({ session: dialog({ autoWait: { ...autoWait, endsAt: NOW + ms } }), nowMs: NOW + 9_000 }));
+    expect(left()).toBeCloseTo(0.9);
+    expect(ringOf().ms + ringOf().at).toBeCloseTo(ms - 9_000);
+  });
+
+  test('a time that is over: an empty ring, and a tooltip without seconds', () => {
+    herd.receive(page({ session: dialog(), nowMs: NOW + 95_000 }));
+    expect(isShown()).toBe(true);
+    expect(left()).toBeLessThanOrEqual(0);
+    byId('askAutoSay').dispatchEvent(new Event('mouseenter'));
+    expect(byId('askAutoSay').hasAttribute('title')).toBe(false);
+  });
+
+  test('the tooltip counts whole seconds while the pointer is on it', () => {
+    herd.receive(page({ session: dialog(), nowMs: NOW + 30_500 }));
+    const say = byId('askAutoSay');
+    expect(say.hasAttribute('title')).toBe(false);
+    say.dispatchEvent(new Event('mouseenter'));
+    expect(say.title).toBe('60 s left');
+    vi.advanceTimersByTime(1_000);
+    expect(say.title).toBe('59 s left');
+    say.dispatchEvent(new Event('mouseleave'));
+    vi.advanceTimersByTime(5_000);
+    expect(say.title).toBe('59 s left');
+  });
+
+  test('when the wait ends the line fades and keeps its height until the card changes', () => {
+    herd.receive(page({ session: dialog() }));
+    herd.receive(page({ session: withoutWait }));
+    expect(line().hidden).toBe(false);
+    expect(line().classList.contains('gone')).toBe(true);
+    expect(byId('askAutoText').textContent).toBe(AUTO_WAIT_WORDS.line);
+    expect(byId('ask').classList.contains('counting')).toBe(false);
+    expect(css()).toMatch(/\.auto-wait \{ height: 24px;/);
+    expect(css()).toMatch(/\.auto-wait\.gone \{ opacity: 0; visibility: hidden;/);
+    herd.receive(page({ session: { ...withoutWait, question: 'Which size?' } }));
+    expect(line().hidden).toBe(true);
+  });
+
+  test('a new question in the same message as the end of the wait has no line', () => {
+    herd.receive(page({ session: dialog() }));
+    herd.receive(page({ session: { ...withoutWait, question: 'Which size?' } }));
+    expect(line().hidden).toBe(true);
+  });
+
+  test('a lost service answers nothing: the line goes', () => {
+    herd.receive(page({ session: dialog() }));
+    herd.offline();
+    expect(isShown()).toBe(false);
+  });
+
+  test('the same wait back after a lost service goes on from its place, and is not read again', () => {
+    const long = dialog({ autoWait: { ...autoWait, endsAt: NOW + 600_000 } });
+    herd.receive(page({ session: dialog(), nowMs: NOW }));
+    vi.advanceTimersByTime(45_000);
+    herd.receive(page({ session: long, nowMs: NOW + 45_000 }));
+    const was = arc();
+    const seen: MutationRecord[] = [];
+    const watch = new MutationObserver((records) => { seen.push(...records); });
+    watch.observe(byId('askAutoText'), { subtree: true, childList: true, characterData: true });
+    button().focus();
+    button().click();
+    herd.offline();
+    expect(isShown()).toBe(false);
+    vi.advanceTimersByTime(10_000);
+    herd.receive(page({ session: long, nowMs: NOW + 55_000 }));
+    seen.push(...watch.takeRecords());
+    watch.disconnect();
+    expect(isShown()).toBe(true);
+    expect(byId('ask').classList.contains('counting')).toBe(true);
+    expect(button().hasAttribute('aria-disabled')).toBe(false);
+    expect(seen).toEqual([]);
+    // The running animation is still right: half was left at 45 s, and it ends at the new end.
+    expect(arc()).toBe(was);
+    expect(left()).toBeCloseTo(0.5);
+  });
+
+  test("I'll answer sends the hold once, and works again when the message could not go out", async () => {
+    herd.receive(page({ session: dialog() }));
+    sendOk = false;
+    button().click();
+    await settle();
+    expect(button().hasAttribute('aria-disabled')).toBe(false);
+    sendOk = true;
+    button().click();
+    button().click();
+    await settle();
+    expect(sent).toEqual([{ type: 'auto-hold', waitId: 'w1' }]);
+    expect(button().getAttribute('aria-disabled')).toBe('true');
+    // The next question gets a fresh button.
+    herd.receive(page({ session: dialog({ question: 'Which size?', autoWait: { ...autoWait, id: 'w2' } }) }));
+    expect(button().hasAttribute('aria-disabled')).toBe(false);
+  });
+
+  test('a real button with a focus ring; the keyboard focus moves to the question when it goes', () => {
+    herd.receive(page({ session: dialog() }));
+    expect(button().type).toBe('button');
+    expect(css()).toContain('.auto-hold:focus-visible');
+    button().focus();
+    herd.receive(page({ session: withoutWait }));
+    expect(document.activeElement).toBe(byId('askQ'));
+  });
+
+  test('reduced motion: four still steps and no fade; the drawing is hidden from screen readers', () => {
+    expect(css()).toMatch(/@media \(prefers-reduced-motion: reduce\) \{ \.auto-ring \.arc \{ animation-timing-function: steps\(4, end\); \} \.auto-wait, \.auto-wait\.gone \{ transition: none; \} \}/);
+    expect(line().querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(byId('askAutoText').getAttribute('aria-live')).toBe('polite');
+    // The card is a live region: only the words are read, not the button.
+    expect(button().closest('[aria-live]')?.getAttribute('aria-live')).toBe('off');
+  });
+
+  test('a db without hold, as on claude.ai, shows no line', async () => {
+    document.body.innerHTML = bodyMarkup();
+    const { db } = herd;
+    const bare = { ...db, doc: (path: string) => (path === 'auto/wait' ? { onSnapshot: (next: (s: object) => void) => { next({ exists: true, data: () => ({ ...autoWait, nowMs: NOW }) }); } } : db.doc(path)) };
+    Object.assign(window, { claude: { use: () => Promise.resolve(bare) } });
+    runScript();
+    await settle();
+    expect(line().hidden).toBe(true);
+  });
+});
+
 describe('offline', () => {
   test('live text says updates stopped', () => {
     herd.receive(page());
     herd.offline();
     expect(byId('liveText').textContent).toBe('Live updates stopped (herd-offline). Reload to reconnect.');
     expect(byId('sub').textContent).toBe('Herd restarted or stopped. Open the monitor again from Herd.');
+  });
+});
+
+describe('answers that Herd gave', () => {
+  const given = (id: string, over: Partial<AutoContinue> = {}): AutoContinue => ({ at: NOW, ruleId: 'take-recommended', scope: 'local', question: `Question ${id}?`, id, kind: 'dialog', answer: `Answer ${id}`, why: 'It is recommended.', ...over });
+  const show = (autoContinues: readonly (AutoContinue | OldAutoContinue)[], over: Partial<Agent> = {}): void => {
+    herd.receive(page({ session: agent({ autoContinues, autoSincePrompt: autoContinues.length, undoReady: true, ...over }) }));
+  };
+  const showWithoutMod = (answer = given('a')): void => { herd.receive(page({ session: agent({ autoContinues: [answer] }) })); };
+  const cards = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#answered > .ask')];
+  const recent = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#answeredList > *')];
+  const only = (list: readonly HTMLElement[]): HTMLElement => {
+    const [first, ...more] = list;
+    if (first === undefined || more.length > 0) throw new Error(`${String(list.length)} elements`);
+    return first;
+  };
+  const isHidden = (e: Element): boolean => e.closest('[hidden]') !== null;
+  const buttons = (box: Element): string[] => [...box.querySelectorAll('button')].filter((b) => !isHidden(b)).map((b) => b.getAttribute('aria-label') ?? b.textContent);
+  const button = (box: Element, name: string): HTMLButtonElement => {
+    const found = [...box.querySelectorAll('button')].find((b) => !isHidden(b) && (b.getAttribute('aria-label') ?? b.textContent) === name);
+    if (found === undefined) throw new Error(`no ${name}`);
+    return found;
+  };
+  const boxText = (box: Element): HTMLTextAreaElement => {
+    const found = box.querySelector('textarea');
+    if (found === null || isHidden(found)) throw new Error('no text box');
+    return found;
+  };
+  const type = (box: Element, value: string): void => {
+    boxText(box).value = value;
+    boxText(box).dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const copies: string[] = [];
+  const clipboard = (writeText: (text: string) => Promise<void>): void => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } }); };
+  beforeEach(() => {
+    copies.length = 0;
+    clipboard((text) => { copies.push(text); return Promise.resolve(); });
+  });
+
+  test('a card says what was asked, the answer, why, and what Claude does, with Undo and a close button', () => {
+    show([given('a', { question: '<b>Which</b> storage?', answer: '<i>JSON</i>' })]);
+    const card = only(cards());
+    for (const text of [ANSWER_WORDS.title, '<b>Which</b> storage?', '<i>JSON</i>', 'It is recommended. Your rule: take-recommended.', 'Claude goes on with it']) expect(card.textContent).toContain(text);
+    expect(card.querySelector('b, i')).toBeNull();
+    expect(buttons(card)).toEqual([ANSWER_WORDS.close, ANSWER_WORDS.undo]);
+    expect(button(card, ANSWER_WORDS.close).title).toBe(ANSWER_WORDS.closeHint);
+    expect(button(card, ANSWER_WORDS.close).textContent).toBe('✕');
+    show([given('a')], { stoppedAt: NOW });
+    expect(only(cards()).textContent).toContain('Claude finished the work');
+  });
+
+  test('it is gray and still, below the open question, which keeps its orange border', () => {
+    show([given('a')], { question: 'Which size?', dialogQuestion: true, waitingSince: NOW });
+    const card = only(cards());
+    expect(byId('ask').hidden).toBe(false);
+    expect(byId('ask').contains(card)).toBe(false);
+    expect(byId('ask').compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(byId('summaryCard').compareDocumentPosition(card) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(card.classList.contains('soft')).toBe(true);
+    expect(byId('ask').classList.contains('soft')).toBe(false);
+    expect(template).toContain('.ask.soft { border: 1px solid var(--line); }');
+    expect(template).toContain('.soft .pulse { background: var(--muted); animation: none; }');
+  });
+
+  test('newest first, at most 3 cards; the others are in the list, each with its own Undo', () => {
+    show(['a', 'b', 'c', 'd', 'e'].map((id) => given(id)));
+    expect(cards().map((c) => c.querySelector('.ask-q')?.textContent)).toEqual(['Question e?', 'Question d?', 'Question c?']);
+    expect(byId('answeredLog').querySelector('h2')?.textContent).toBe(ANSWER_WORDS.recent);
+    expect(recent().map((r) => r.querySelector('.recent-q')?.textContent)).toEqual(['Question b? → Answer b', 'Question a? → Answer a']);
+    expect(recent().map(buttons)).toEqual([[ANSWER_WORDS.undo], [ANSWER_WORDS.undo]]);
+  });
+
+  test('with no answers there is no card and no list', () => {
+    herd.receive(page());
+    expect([byId('answered').hidden, byId('answeredLog').hidden]).toEqual([true, true]);
+  });
+
+  test('the close button sends auto-close; the closed answer is in the list with its Undo', async () => {
+    show([given('a')]);
+    button(only(cards()), ANSWER_WORDS.close).focus();
+    button(only(cards()), ANSWER_WORDS.close).click();
+    await settle();
+    expect(sent).toEqual([{ type: 'auto-close', answerId: 'a' }]);
+    show([given('a', { closed: true })]);
+    expect(cards()).toEqual([]);
+    expect(document.activeElement).toBe(button(only(recent()), ANSWER_WORDS.undo));
+  });
+
+  test('Undo opens the message, which can be changed and sent', async () => {
+    show([given('a')]);
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    const box = boxText(card);
+    expect(document.activeElement).toBe(box);
+    expect(box.value).toBe(undoText('Question a?', 'Answer a'));
+    expect(box.maxLength).toBe(UNDO_TEXT_MAX);
+    expect(card.querySelector(`label[for="${box.id}"]`)?.textContent).toBe(ANSWER_WORDS.label);
+    expect(buttons(card)).toEqual([ANSWER_WORDS.close, ANSWER_WORDS.send, ANSWER_WORDS.keep]);
+    type(card, 'Stop. Use SQLite.');
+    button(card, ANSWER_WORDS.send).click();
+    button(card, ANSWER_WORDS.send).click();
+    await settle();
+    expect(sent).toEqual([{ type: 'auto-undo', answerId: 'a', text: 'Stop. Use SQLite.' }]);
+  });
+
+  test('an undo that did not arrive can be sent again also when the card went to the list in the meantime', async () => {
+    show([given('a')]);
+    vi.useFakeTimers();
+    try {
+      button(only(cards()), ANSWER_WORDS.undo).click();
+      button(only(cards()), ANSWER_WORDS.send).click();
+      await vi.advanceTimersByTimeAsync(1_000);
+      show([given('a', { closed: true })]);
+      const again = button(only(recent()), ANSWER_WORDS.send);
+      expect(again.getAttribute('aria-disabled')).toBe('true');
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(again.hasAttribute('aria-disabled')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('an empty message cannot be sent', () => {
+    show([given('a')]);
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    type(card, '  ');
+    expect(button(card, ANSWER_WORDS.send).disabled).toBe(true);
+    type(card, 'Stop.');
+    expect(button(card, ANSWER_WORDS.send).disabled).toBe(false);
+  });
+
+  test('a new push keeps the open box, its text and the focus, also when the card moves to the list', () => {
+    show([given('a')]);
+    button(only(cards()), ANSWER_WORDS.undo).click();
+    type(only(cards()), 'My words');
+    const box = boxText(only(cards()));
+    show([given('a'), given('b')], { toolCalls: 9, stoppedAt: NOW });
+    expect(boxText(cards()[1] ?? document.body)).toBe(box);
+    expect(document.activeElement).toBe(box);
+    expect(box.value).toBe('My words');
+    show([given('a', { closed: true }), given('b')]);
+    expect(boxText(only(recent())).value).toBe('My words');
+  });
+
+  test('Keep the answer and Escape close the box and send nothing; the text is still there', () => {
+    show([given('a')]);
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    type(card, 'My words');
+    button(card, ANSWER_WORDS.keep).click();
+    expect(document.activeElement).toBe(button(card, ANSWER_WORDS.undo));
+    button(card, ANSWER_WORDS.undo).click();
+    expect(boxText(card).value).toBe('My words');
+    boxText(card).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(buttons(card)).toEqual([ANSWER_WORDS.close, ANSWER_WORDS.undo]);
+    expect(sent).toEqual([]);
+  });
+
+  test('after it is sent the card says Undoing, with no buttons, then the item says Undone', () => {
+    show([given('a')]);
+    button(only(cards()), ANSWER_WORDS.undo).click();
+    show([given('a', { undoing: true })]);
+    const card = only(cards());
+    expect(card.querySelector('.ask-head span:not(.pulse)')?.textContent).toBe(ANSWER_WORDS.undoing);
+    expect(card.textContent).toContain('Claude is undoing the work that used "Answer a"');
+    expect(buttons(card)).toEqual([]);
+    expect(card.contains(document.activeElement)).toBe(true);
+    show([given('a', { undone: true })]);
+    expect(cards()).toEqual([]);
+    expect(only(recent()).textContent).toContain(ANSWER_WORDS.undone);
+    expect(buttons(only(recent()))).toEqual([]);
+  });
+
+  test('a message that cannot be sent says so and can be sent again', async () => {
+    show([given('a')]);
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    sendOk = false;
+    button(card, ANSWER_WORDS.send).click();
+    await settle();
+    expect(card.textContent).toContain('Could not send (herd-offline).');
+    sendOk = true;
+    button(card, ANSWER_WORDS.send).click();
+    await settle();
+    expect(sent).toHaveLength(1);
+  });
+
+  test('a command is not sent, and the box says why', async () => {
+    show([given('a')]);
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    type(card, '/clear');
+    button(card, ANSWER_WORDS.send).click();
+    await settle();
+    expect(sent).toEqual([]);
+    expect(card.textContent).toContain(ANSWER_WORDS.noCommand);
+  });
+
+  test('an undo that did not reach Claude is back with its text', () => {
+    show([given('a')]);
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    type(card, 'My words');
+    show([given('a', { undoing: true })]);
+    expect(buttons(card)).toEqual([]);
+    show([given('a')]);
+    expect(boxText(card).value).toBe('My words');
+  });
+
+  test('with no mod the message is copied, and Herd is told which text to expect', async () => {
+    showWithoutMod();
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    expect(card.querySelector('label')?.textContent).toBe(ANSWER_WORDS.copyLabel);
+    expect(buttons(card)).toEqual([ANSWER_WORDS.close, ANSWER_WORDS.copy, ANSWER_WORDS.keep]);
+    button(card, ANSWER_WORDS.copy).click();
+    await settle();
+    expect(copies).toEqual([undoText('Question a?', 'Answer a')]);
+    expect(sent).toEqual([{ type: 'auto-undo', answerId: 'a', text: undoText('Question a?', 'Answer a') }]);
+    expect(card.textContent).toContain(ANSWER_WORDS.copied);
+  });
+
+  test("the question's words name no file and hide nothing, in the box and in the copy", async () => {
+    showWithoutMod(given('a', { question: 'Use @src/x.ts or "y"?\u001b[31m' }));
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    const text = boxText(card).value;
+    expect(text).toContain('"Use @ src/x.ts or \'y\'?\uFFFD[31m"');
+    button(card, ANSWER_WORDS.copy).click();
+    await settle();
+    expect(copies).toEqual([text]);
+  });
+
+  test('a browser that refuses the clipboard gets the text selected', async () => {
+    clipboard(() => Promise.reject(new Error('refused')));
+    showWithoutMod();
+    const card = only(cards());
+    button(card, ANSWER_WORDS.undo).click();
+    button(card, ANSWER_WORDS.copy).click();
+    await settle();
+    expect(card.textContent).toContain('Press Ctrl+C or ⌘C to copy it.');
+    const box = boxText(card);
+    expect(document.activeElement).toBe(box);
+    expect([box.selectionStart, box.selectionEnd]).toEqual([0, box.value.length]);
+  });
+
+  test('a new answer and an undo are read out once; the answers that were there at the start are not', () => {
+    show([given('a')]);
+    const said = (): string | null => byId('answeredSay').textContent;
+    expect(byId('answeredSay').getAttribute('aria-live')).toBe('polite');
+    expect(said()).toBe('');
+    show([given('a'), given('b')]);
+    expect(said()).toBe('Answered for you: Question b? Answer b');
+    show([given('a', { undoing: true }), given('b')]);
+    expect(said()).toBe('Claude is undoing the work that used "Answer a"');
+  });
+
+  test('a db without undo and close (claude.ai) shows nothing', async () => {
+    const data = { cards: [{ id: 'a', at: new Date(NOW).toISOString(), question: 'Q', answer: 'A', reason: 'R', state: 'given', status: '' }], recent: [] };
+    const fake = {
+      doc: (path: string) => ({ onSnapshot: (next: (s: { exists: boolean; data: () => object }) => void) => { next({ exists: true, data: () => (path === 'auto/continues' ? data : {}) }); return () => undefined; }, update: () => Promise.resolve() }),
+      collection: () => ({ orderBy: () => ({ onSnapshot: (next: (s: { docs: never[] }) => void) => { next({ docs: [] }); return () => undefined; } }) }),
+    };
+    Object.defineProperty(window, 'claude', { configurable: true, writable: true, value: { use: () => Promise.resolve(fake) } });
+    document.body.innerHTML = bodyMarkup();
+    runScript();
+    await settle();
+    expect([byId('answered').hidden, byId('answeredLog').hidden]).toEqual([true, true]);
+  });
+
+  describe('the decision behind an answer or a stop', () => {
+    const WHY = 'It is recommended. Your rule: take-recommended.';
+    const STOPPED = 'Stopped by the word "overwrite".';
+    const levelled = (id: string, over: Partial<AutoContinue> = {}): AutoContinue => given(id, { sensitivity: 'strict', ...over });
+    const stop = (id: string, over: Partial<AutoStop> = {}): AutoStop => ({ id, at: NOW, kind: 'dialog', question: `Question ${id}?`, stop: { by: 'word', word: 'overwrite', ruleId: 'next-stage' }, scope: 'user', sensitivity: 'strict', ...over });
+    const byAgent = (id: string): AutoStop => ({ id, at: NOW, kind: 'chat', question: `Question ${id}?`, stop: { by: 'agent', why: 'It <b>deletes</b> a table.' } });
+    const stops = (...autoStops: readonly AutoStop[]): void => { show([], { autoStops }); };
+    const reason = (box: Element): HTMLButtonElement => {
+      const found = box.querySelector('button[data-act=why]');
+      if (!(found instanceof HTMLButtonElement)) throw new Error('the reason is no button');
+      return found;
+    };
+    const picker = (box: Element): HTMLSelectElement => {
+      const found = box.querySelector('select');
+      if (found === null || isHidden(found)) throw new Error('no list');
+      return found;
+    };
+    const pick = (box: Element, level: string): void => {
+      picker(box).focus();
+      picker(box).value = level;
+      picker(box).dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const open = (box: Element): void => { reason(box).focus(); reason(box).click(); };
+    const shown = (box: Element): string => [...box.querySelectorAll('*')].filter((e) => e.children.length === 0 && !isHidden(e)).map((e) => e.textContent).join('\n');
+    const note = (box: Element): string | undefined => box.querySelector('.level-note')?.textContent;
+
+    test('the reason is a button that opens the rule, the level and a native list', () => {
+      show([levelled('a', { sensitivity: 'balanced' })]);
+      const card = only(cards());
+      expect(reason(card).textContent).toContain(WHY);
+      expect(reason(card).getAttribute('aria-expanded')).toBe('false');
+      expect(() => picker(card)).toThrow('no list');
+      open(card);
+      expect(reason(card).getAttribute('aria-expanded')).toBe('true');
+      expect(shown(card)).toContain('Your rule: take-recommended');
+      expect(picker(card).value).toBe('balanced');
+      expect([...picker(card).options].map((o) => [o.value, o.textContent])).toEqual(AUTO_SENSITIVITIES.map((level) => [level, SENSITIVITY_WORDS[level].name]));
+      expect(picker(card).labels[0]?.textContent).toContain('Sensitivity');
+      open(card);
+      expect(() => picker(card)).toThrow('no list');
+    });
+
+    test('a pick sends the item and the level; every pick goes out', async () => {
+      show([levelled('a')]);
+      const card = only(cards());
+      open(card);
+      pick(card, 'balanced');
+      pick(card, 'relaxed');
+      await settle();
+      expect(sent).toEqual([{ type: 'auto-sensitivity', itemId: 'a', sensitivity: 'balanced' }, { type: 'auto-sensitivity', itemId: 'a', sensitivity: 'relaxed' }]);
+    });
+
+    test('the pick stays through a push while the service works; then the list shows what the file has', () => {
+      show([levelled('a')]);
+      const card = only(cards());
+      open(card);
+      pick(card, 'relaxed');
+      show([levelled('a'), levelled('b')]);
+      expect(picker(card).value).toBe('relaxed');
+      expect(document.activeElement).toBe(picker(card));
+      show([levelled('a', { sensitivity: 'relaxed' })]);
+      show([levelled('a', { sensitivity: 'balanced' })]);
+      expect(picker(card).value).toBe('balanced');
+    });
+
+    test('the picker says what its level gives up, also right after a pick', () => {
+      const described = (box: Element): (string | null)[] => (picker(box).getAttribute('aria-describedby') ?? '').split(' ').map((id) => byId(id).textContent);
+      show([levelled('a', { scope: 'project' }), levelled('b')]);
+      const [own, shared] = cards();
+      if (shared === undefined || own === undefined) throw new Error('two cards expected');
+      open(shared);
+      for (const level of AUTO_SENSITIVITIES) {
+        pick(shared, level);
+        expect(described(shared)).toEqual([SENSITIVITY_WORDS[level].hint, ANSWER_WORDS.shared]);
+      }
+      open(own);
+      expect(described(own)).toEqual([SENSITIVITY_WORDS.strict.hint]);
+    });
+
+    test('a refused pick says why and goes back; the same refusal again, which makes no push, goes back too', async () => {
+      const refused = 'The level did not change: the rule is gone or was changed.';
+      show([levelled('a')]);
+      const card = only(cards());
+      open(card);
+      expect(card.querySelector('.level-note')?.getAttribute('role')).toBe('status');
+      pick(card, 'relaxed');
+      show([levelled('a', { levelRefused: 'gone' })]);
+      expect([picker(card).value, note(card)]).toEqual(['strict', refused]);
+      vi.useFakeTimers();
+      try {
+        pick(card, 'relaxed');
+        expect([picker(card).value, note(card)]).toEqual(['relaxed', '']);
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect([picker(card).value, note(card)]).toEqual(['strict', refused]);
+      } finally {
+        vi.useRealTimers();
+      }
+      open(card);
+      expect(shown(card)).toContain(refused);
+    });
+
+    test('a level that cannot be sent goes back and says so', async () => {
+      show([levelled('a')]);
+      const card = only(cards());
+      open(card);
+      sendOk = false;
+      pick(card, 'relaxed');
+      await settle();
+      expect([picker(card).value, note(card)]).toEqual(['strict', 'Could not change the level (herd-offline).']);
+    });
+
+    test('a refused pick goes back also when the card went to the list in the meantime', async () => {
+      const refused = levelled('a', { levelRefused: 'gone' });
+      show([refused]);
+      open(only(cards()));
+      vi.useFakeTimers();
+      try {
+        pick(only(cards()), 'relaxed');
+        await vi.advanceTimersByTimeAsync(1_000);
+        show([levelled('a', { levelRefused: 'gone', closed: true })]);
+        expect(picker(only(recent())).value).toBe('relaxed');
+        await vi.advanceTimersByTimeAsync(6_000);
+        const row = only(recent());
+        expect([picker(row).value, note(row)]).toEqual(['strict', 'The level did not change: the rule is gone or was changed.']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test.each([
+      ['a new level', { sensitivity: 'relaxed' }, ['relaxed', '']],
+      ['a refusal', { levelRefused: 'gone' }, ['strict', 'The level did not change: the rule is gone or was changed.']],
+      ['a rule that is not in use', { levelRefused: 'inactive' }, ['strict', 'The level did not change: this rule is off, or another rule with its id is in use.']],
+    ] as const)('%s takes the place of the note that nothing was sent', async (_name, change, after) => {
+      show([levelled('a')]);
+      const card = only(cards());
+      open(card);
+      sendOk = false;
+      pick(card, 'relaxed');
+      await settle();
+      sendOk = true;
+      show([levelled('a'), levelled('b')]);
+      expect(note(card)).toBe('Could not change the level (herd-offline).');
+      show([levelled('a', change)]);
+      expect([picker(card).value, note(card)]).toEqual(after);
+      show([levelled('a')]);
+      expect([picker(card).value, note(card)]).toEqual(['strict', '']);
+    });
+
+    test('the undo box and the decision stay open through a push', () => {
+      show([levelled('a')]);
+      const card = only(cards());
+      open(card);
+      button(card, ANSWER_WORDS.undo).click();
+      const box = boxText(card);
+      box.value = 'mine';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      box.focus();
+      show([levelled('a', { sensitivity: 'balanced' }), levelled('b')]);
+      expect([box.value, isHidden(box), picker(card).value]).toEqual(['mine', false, 'balanced']);
+      expect(document.activeElement).toBe(box);
+    });
+
+    test('a screen reader knows the places of the notes before a note comes', () => {
+      show([levelled('a')]);
+      const card = only(cards());
+      const places = [...card.querySelectorAll('[role=status]')];
+      expect(places.map((e) => [e.textContent, isHidden(e)])).toEqual([['', false], ['', false]]);
+      // Only `display` takes a place out of the page. An empty one is out of the flow, so it leaves no gap.
+      expect(places.map((e) => e.className)).toEqual(['level-note', 'ask-status undo-note']);
+      expect(template.match(/^.*(?:level|undo)-note:empty.*$/gm)).toEqual(['.level-note:empty, .undo-note:empty { position: absolute; }']);
+    });
+
+    test('Escape closes the decision and gives the focus back to the reason', () => {
+      show([levelled('a')]);
+      const card = only(cards());
+      for (const from of [picker, reason]) {
+        open(card);
+        picker(card).focus();
+        from(card).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        expect(() => picker(card)).toThrow('no list');
+        expect(document.activeElement).toBe(reason(card));
+      }
+      expect(sent).toEqual([]);
+    });
+
+    test('only a project rule says that its file is shared', () => {
+      show([levelled('a', { scope: 'project' }), levelled('b', { scope: 'local' })]);
+      const [local, project] = cards();
+      if (local === undefined || project === undefined) throw new Error('two cards');
+      open(local);
+      open(project);
+      expect(shown(project)).toContain('This file is shared through git.');
+      expect(shown(local)).not.toContain('git');
+    });
+
+    test('a stopped card: Left for you, the question, the word, the rule and its level, the list and a close button', async () => {
+      stops(stop('x', { stop: { by: 'word', word: '<i>overwrite', ruleId: '<b>next' } }));
+      const card = only(cards());
+      expect(card.querySelector('.ask-head span:not(.pulse)')?.textContent).toBe('Left for you');
+      expect(card.getAttribute('aria-label')).toBe('Left for you: Question x?');
+      for (const text of ['Question x?', 'Stopped by the word "<i>overwrite".', 'Your rule: <b>next · Sensitivity: Strict']) expect(shown(card)).toContain(text);
+      expect(card.querySelector('b, i')).toBeNull();
+      expect(card.textContent).not.toContain(ANSWER_WORDS.title);
+      expect(card.querySelector('.answer')).toBeNull();
+      expect(buttons(card)).not.toContain(ANSWER_WORDS.undo);
+      expect(button(card, ANSWER_WORDS.close).title).toBe('Close');
+      open(card);
+      pick(card, 'balanced');
+      button(card, ANSWER_WORDS.close).click();
+      await settle();
+      expect(sent).toEqual([{ type: 'auto-sensitivity', itemId: 'x', sensitivity: 'balanced' }, { type: 'auto-close', answerId: 'x' }]);
+      stops(stop('x', { sensitivity: 'balanced' }));
+      open(card);
+      expect(shown(card)).toContain('Sensitivity: Balanced');
+    });
+
+    test('a closed stop is in the list with its reason, and keeps the focus', () => {
+      stops(stop('x'));
+      button(only(cards()), ANSWER_WORDS.close).focus();
+      stops(stop('x', { closed: true }));
+      expect(cards()).toEqual([]);
+      const row = only(recent());
+      expect(row.querySelector('.recent-q')?.textContent).toBe('Left for you: Question x?');
+      expect(reason(row).textContent).toContain(STOPPED);
+      expect(reason(row).previousElementSibling?.textContent).toMatch(/^\S.* ·$/);
+      expect(document.activeElement).toBe(reason(row));
+    });
+
+    test('an open decision goes with its item to the list, with the focus', () => {
+      show([levelled('a')]);
+      open(only(cards()));
+      picker(only(cards())).focus();
+      show([levelled('a', { closed: true })]);
+      expect(document.activeElement).toBe(picker(only(recent())));
+    });
+
+    test('a stop by the agent is only in the list, with its reason as text and the fixed sentence', () => {
+      stops(byAgent('g'));
+      expect(cards()).toEqual([]);
+      const row = only(recent());
+      expect(row.getAttribute('aria-label')).toBe('Left for you: Question g?');
+      for (const text of ['Left for you: Question g?', 'It <b>deletes</b> a table.', 'Sensitivity does not change this.']) expect(shown(row)).toContain(text);
+      expect(row.querySelector('b')).toBeNull();
+      expect(buttons(row)).toEqual([]);
+    });
+
+    test('an answer with no level is drawn as before: its reason is text', () => {
+      show([given('a')]);
+      const card = only(cards());
+      expect(card.querySelector('.ask-d')?.textContent).toBe(WHY);
+      expect(card.querySelector('[data-act=why], select, .level-note')).toBeNull();
+    });
+
+    test('a new stop is read out once with its reason; those of the start are not', () => {
+      const said = (): string | null => byId('answeredSay').textContent;
+      stops(stop('x'));
+      expect(said()).toBe('');
+      stops(stop('x'), stop('y'));
+      expect(said()).toBe(`Left for you: Question y? ${STOPPED}`);
+      stops(stop('x'), stop('y'), byAgent('g'));
+      expect(said()).toBe('Left for you: Question g? It <b>deletes</b> a table.');
+    });
   });
 });

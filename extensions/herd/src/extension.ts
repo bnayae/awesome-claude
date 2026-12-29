@@ -41,6 +41,10 @@ export interface HerdTestProbe {
   /** Sends a message to the open Context panel as the webview would. Resolves when the host is done with it. */
   readonly contextSend: (message: FromWebview) => Promise<void>;
   readonly agentViews: typeof openAgentViews;
+  /** Sends a message to the agent view, as its webview does. */
+  readonly agentSend: (json: unknown) => void;
+  /** Where the agent view sends what it asks of the service. */
+  readonly connection: HerdConnection;
   /** Archive or restore a session as the row's buttons do. */
   readonly archive: (sessionId: string) => Promise<void>;
   readonly restore: (sessionId: string) => Promise<void>;
@@ -151,6 +155,8 @@ export function activate(context: vscode.ExtensionContext): HerdApi & { readonly
       await CatalogPanel.open?.handle(message);
     },
     agentViews: openAgentViews,
+    agentSend: (json) => { AgentView.active?.onViewMessage(json); },
+    connection,
     archive: (sessionId) => archiveSession(deps, sessionId),
     restore: (sessionId) => restoreSession(deps, sessionId),
     connected: () => connection.connected,

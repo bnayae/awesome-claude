@@ -1,6 +1,6 @@
-import { ANSWER_MAX, CHART, type Agent, type AskSpec, type MinuteDetail, type SessionTask, type ShellJob, type TaskLink, type UntrustedRuleFile } from '@herd/model';
+import { ANSWER_MAX, CHART, undoText, type Agent, type AskSpec, type AutoContinue, type MinuteDetail, type SessionTask, type ShellJob, type TaskLink, type UntrustedRuleFile } from '@herd/model';
 import { describe, expect, test } from 'vitest';
-import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, metaDoc, taskDocs } from './documents.js';
+import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, metaDoc, taskDocs, autoWaitDoc } from './documents.js';
 import { agent, NOW, page } from './fixtures.js';
 
 const SINCE = Date.UTC(2026, 11, 16, 9, 30);
@@ -414,28 +414,56 @@ describe('metaDoc: the task picture', () => {
 describe('automation docs', () => {
   const file: UntrustedRuleFile = { path: '/r/.claude/herd-auto.local.json', scope: 'local', hash: 'd'.repeat(64), rules: [{ id: 'plan-gate', when: 'the plan is approved' }] };
 
-  test('auto/continues lists the session\'s auto-continues newest first, with ISO times', () => {
-    const session = agent({
-      autoContinues: [
-        { at: Date.UTC(2026, 11, 23, 9, 0), ruleId: 'plan-gate', scope: 'project', question: 'Approve the plan?' },
-        { at: Date.UTC(2026, 11, 23, 10, 0), ruleId: 'spec-gate', scope: 'user', question: 'Approve the spec?' },
-      ],
-    });
+  const given: AutoContinue = { at: NOW - 1_000, ruleId: 'take-recommended', scope: 'local', question: 'Which storage?', id: 'c1', kind: 'dialog', answer: 'One JSON file', why: 'It is recommended.' };
+  const doc = { at: new Date(NOW - 1_000).toISOString(), id: 'c1', question: 'Which storage?', answer: 'One JSON file', reason: 'It is recommended. Your rule: take-recommended.' };
+
+  test('auto/continues: an answer has a card with its reason, what Claude does, and the message of an undo', () => {
+    const session = agent({ autoContinues: [given], autoSincePrompt: 1, undoReady: true });
     expect(autoContinuesDoc(page({ session }))).toEqual({
-      items: [
-        { at: '2026-12-23T10:00:00.000Z', ruleId: 'spec-gate', scope: 'user', question: 'Approve the spec?' },
-        { at: '2026-12-23T09:00:00.000Z', ruleId: 'plan-gate', scope: 'project', question: 'Approve the plan?' },
-      ],
+      cards: [{ ...doc, state: 'given', status: 'Claude goes on with it', undo: 'send', undoText: undoText('Which storage?', 'One JSON file') }],
+      recent: [],
     });
   });
 
-  test('auto/continues is { items: [] } with none, or with no session', () => {
-    expect(autoContinuesDoc(page())).toEqual({ items: [] });
-    expect(autoContinuesDoc(page({ session: null }))).toEqual({ items: [] });
+  test('auto/continues: without the mod the message is for copying; a closed session offers none', () => {
+    expect(autoContinuesDoc(page({ session: agent({ autoContinues: [given] }) })).cards[0]?.undo).toBe('copy');
+    expect(autoContinuesDoc(page({ session: agent({ autoContinues: [given], closedAt: NOW }) })).cards[0]).not.toHaveProperty('undo');
+  });
+
+  test('auto/continues: an undo that runs keeps its card, one that is done is in the list, both without another undo', () => {
+    const autoContinues: AutoContinue[] = [{ ...given, undone: true }, { ...given, id: 'c2', undoing: true }];
+    const session = agent({ autoContinues, undoReady: true });
+    expect(autoContinuesDoc(page({ session }))).toEqual({
+      cards: [{ ...doc, id: 'c2', state: 'undoing', status: 'Claude is undoing the work that used "One JSON file"' }],
+      recent: [{ ...doc, state: 'undone', status: 'Undone' }],
+    });
+  });
+
+  test('auto/continues: an answer of an older service is only in the list, with what it holds', () => {
+    const session = agent({ autoContinues: [{ at: NOW, ruleId: 'old', scope: 'user', question: 'Go on?' }], undoReady: true });
+    expect(autoContinuesDoc(page({ session }))).toEqual({ cards: [], recent: [{ at: new Date(NOW).toISOString(), question: 'Go on?', answer: '', reason: 'Your rule: old.', state: 'given', status: '' }] });
+  });
+
+  test('auto/continues is empty with none, or with no session', () => {
+    expect(autoContinuesDoc(page())).toEqual({ cards: [], recent: [] });
+    expect(autoContinuesDoc(page({ session: null }))).toEqual({ cards: [], recent: [] });
   });
 
   test('auto/untrusted holds the message\'s files as sent; none (older service) is no files', () => {
     expect(autoUntrustedDoc(page({ untrusted: [file] }))).toEqual({ files: [file] });
     expect(autoUntrustedDoc(page())).toEqual({ files: [] });
+  });
+});
+
+describe('autoWaitDoc', () => {
+  const autoWait = { id: 'w1', openedAt: NOW, endsAt: NOW + 90_000 };
+  test('the wait of the shown question, with the service clock', () => {
+    const session = agent({ question: 'Which color?', dialogQuestion: true, autoWait });
+    expect(autoWaitDoc(page({ session, nowMs: NOW + 5 }))).toEqual({ ...autoWait, nowMs: NOW + 5 });
+  });
+  test('null without a wait, without a session, and before the agent has read a chat question', () => {
+    expect(autoWaitDoc(page({ session: agent({ question: 'Which color?', dialogQuestion: true }) }))).toBeNull();
+    expect(autoWaitDoc(page({ session: null }))).toBeNull();
+    expect(autoWaitDoc(page({ session: agent({ stoppedAt: NOW, autoWait }) }))).toBeNull();
   });
 });

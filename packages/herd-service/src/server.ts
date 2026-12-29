@@ -3,27 +3,35 @@ import { statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyAutoContinue, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, promptExcerpt, AUTO_LOOP_CAP, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type AutoContinue, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type ScopedRule, type TaskState, type UsageDays, projectLine } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, isOwnerPrompt, promptExcerpt, AUTO_LOOP_CAP, parseAutoChangeRequest, parseAutoListRequest, parseAutoTrustRequest, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type AutoChangeAnswer, type AutoRulesView, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, projectLine, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type ScopedRule, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { AutoVerdict, JudgeAuto } from './auto-judge.js';
+import { isAlive } from './alive.js';
+import { createAutoAnswers, type AnswerRule } from './auto-answers.js';
+import type { DecideAuto } from './auto-decide.js';
+import type { GateDeps } from './auto-gate.js';
 import { appendAutoLog } from './auto-log.js';
-import type { RuleScan, UntrustedFile } from './auto-rules-store.js';
+import type { RuleAdmin } from './auto-rules-admin.js';
+import { ruleRoot, type RuleScan, type UntrustedFile } from './auto-rules-store.js';
+import { errorCode } from './error-code.js';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
-import { readServiceInfo, removeServiceInfo, writeServiceInfo, type ServiceInfo } from './discovery.js';
+import { readServiceInfo, removeServiceInfo, writeServiceInfo } from './discovery.js';
 import { pageHostFor, pageTicket, pageUrl, SESSION_ID, type PageHost } from './page-access.js';
 import { createPageClients, pageMessage, pageSocketSession, servePage, type PageAccess } from './page-clients.js';
 import { buildShell, fallbackPolicy, fallbackShell, shellPolicy, type PageFonts } from './page-shell.js';
 import { freshLinks, loadMonitorLinks, saveMonitorLinks, type MonitorLinks } from './monitor-links-store.js';
+import { findPlace, TAKEOVER_TIMES, type TakeoverTimes } from './takeover.js';
 import { freshGuides, loadTaskGuides, saveTaskGuides, type TaskGuides } from './task-guides-store.js';
+import { loadUndoPauses, saveUndoPause } from './undo-pause.js';
 import { loadHistory, saveHistory } from './history-store.js';
 import { loadStats, saveStats } from './stats-store.js';
+import { logService, type ServiceLogLine, type StopReason } from './service-log.js';
 import type { Summarize } from './summarizer.js';
 import type { JudgeTurnEnd } from './turn-judge.js';
 import { loadUsage, saveUsage } from './usage-store.js';
 import { rebuildFromTranscript } from './rebuild.js';
 import { parseTranscriptLine, readNewLines, type ReadPoint } from './transcript.js';
 import { rawText } from './ws-text.js';
-import { parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, signContinue, verifiedHealth, type Behavior, type ClientRole, type OpenChoice, type Pages, type ServerMessage } from './protocol.js';
+import { parseAutoClose, parseAutoHold, parseAutoUndo, parseClientMessage, proveChallenge, PROTOCOL_VERSION, signAnswer, signContinue, signDialogAnswer, signNote, signPlanApproval, signPrompt, type Behavior, type ClientRole, type OpenChoice, type Pages, type ServerMessage } from './protocol.js';
 
 export type { ChromeEnv } from './chrome-opener.js';
 
@@ -33,6 +41,8 @@ export interface ServerOptions {
   readonly gitRun: GitRun;
   readonly pollMs: number;
   readonly idleStopMs: number;
+  /** How long a service that gives no answer keeps its place. */
+  readonly takeover?: TakeoverTimes;
   readonly permissionWaitMs: number;
   /** Plugin version the setup check expects, and the version `/health` reports. */
   readonly pluginVersion?: string;
@@ -63,22 +73,26 @@ export interface ServerOptions {
   readonly judgeTurnEnd?: JudgeTurnEnd;
   /** Wait before the judge call, so a session that closes right after its `Stop` costs no call. Default 1000. 0: call at once. */
   readonly judgeDelayMs?: number;
-  /** Judges a turn's last message against the automation rules. Absent: `/auto` answers `{}` at once. */
-  readonly judgeAuto?: JudgeAuto;
+  /** Decides if a rule answers a question. Its answers must have passed `checkDecision`. Absent: every question waits for the owner. */
+  readonly decideAuto?: DecideAuto;
+  /** Runs a function once after a time, and gives a function that cancels it. Default: a real timer. Only for the automatic answers. */
+  readonly schedule?: GateDeps['schedule'];
   /** The automation rules for a session's `cwd`, and the rule files that wait for trust. */
   readonly readRules?: (cwd: string) => RuleScan;
   /** Trusts a rule file's bytes; saves only when the file's hash still equals `hash`. */
   readonly trustRules?: (path: string, hash: string) => boolean;
-  /** The repository root of a `cwd`, for the auto-continue log. Default: the session's place. */
+  /** Lists and changes the rule files for the `/auto-rules/*` routes. Absent: they answer 404. */
+  readonly ruleAdmin?: RuleAdmin;
+  /** The repository root of a `cwd`, for the automatic answer log. Default: the session's place. */
   readonly rootOf?: (cwd: string) => string;
 }
 
 /** How a held `/ask` ends. */
-export type AskReply = { readonly answer: AskAnswer } | { readonly error: 'replaced' | 'herd unavailable' };
+export type AskReply = { readonly answer: AskAnswer & { readonly rule?: AnswerRule } } | { readonly error: 'replaced' | 'herd unavailable' };
 
 export interface RunningServer {
   readonly port: number;
-  readonly stop: () => Promise<void>;
+  readonly stop: (reason?: StopReason) => Promise<void>;
   /** Applies an event as if a hook had posted it. */
   readonly emit: (event: HookEvent) => void;
 }
@@ -101,31 +115,35 @@ const MAX_CLIENT_MESSAGE = 64 * 1024;
 /** How long the page keeps a session's list of rule files that wait for trust. */
 const UNTRUSTED_REFRESH_MS = 5_000;
 
-type StopEvent = Extract<HookEvent, { readonly event: 'Stop' }>;
-type MatchVerdict = Extract<AutoVerdict, { readonly kind: 'match' }>;
-/** What `/auto` answers: nothing, or a signed continue. */
-type AutoAnswer = Readonly<Record<string, never>> | { readonly decision: 'continue'; readonly ruleId: string; readonly reason: string; readonly sig: string };
+/** What a `permission.mjs` that can answer a dialog sends. An older one could not print the answer, so it must not be counted. */
+const DIALOG_ANSWER = 'dialog-answer';
 
-/** The reason Claude gets with an auto-continue (auto-continue spec, section 3). */
-function autoReason(rule: ScopedRule): string {
-  return `Herd auto-approved this by the rule "${rule.id}" (${rule.scope}): ${rule.when}. Continue with the next step. Do not ask again for this approval.`;
+const UNDO_STATUS = { waiting: 204, unknown: 404, already: 409 } as const;
+
+const realSchedule: GateDeps['schedule'] = (ms, run) => {
+  const timer = setTimeout(run, ms);
+  return () => {
+    clearTimeout(timer);
+  };
+};
+
+/** Aborted when the hook or script that waits for `res` went away. */
+function goneSignal(res: ServerResponse): AbortSignal {
+  const gone = new AbortController();
+  res.on('close', () => {
+    gone.abort();
+  });
+  return gone.signal;
 }
 
-/** True when another service (another port) in the file is alive and proves the answer key. */
-async function otherServiceAlive(info: ServiceInfo, ownPort: number): Promise<boolean> {
-  if (info.port === ownPort) return false;
-  return (await verifiedHealth(info, 2_000)) !== null;
+/** The nonce that a reply is signed for. */
+function nonceOf(req: IncomingMessage): string | undefined {
+  const nonce = req.headers['x-herd-nonce'];
+  return typeof nonce === 'string' && nonce !== '' ? nonce : undefined;
 }
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM: the process exists but belongs to someone else.
-    return error instanceof Error && 'code' in error && error.code === 'EPERM';
-  }
-}
+/** No idle check for so long: the computer slept. The checks run every 5 s at most. */
+const SLEPT_MS = 60_000;
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -395,6 +413,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     untrustedSeen.set(cwd, { at: nowMs, files });
     return files;
   };
+  /** The rule files as they are now. Undefined when they cannot be read. */
+  const viewOfRules = (cwd: string): AutoRulesView | undefined => {
+    try {
+      return options.ruleAdmin?.list(cwd) ?? undefined;
+    } catch (error) {
+      log(`automation rules could not be listed (${errorCode(error)})`);
+      return undefined;
+    }
+  };
   const pages = createPageClients({
     message: (sessionId) => pageMessage(state, sessionId, now(), untrustedFor),
     askAnswer: (sessionId, askId, raw) => {
@@ -403,7 +430,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (held?.id !== askId || ask?.id !== askId) return;
       // Checked against the spec the service stored, never one the page sends.
       const answer = parseAskAnswer(raw, ask.spec);
-      if (answer !== null) held.finish({ answer });
+      if (answer === null) return;
+      auto.pageAnswered(sessionId, askId);
+      held.finish({ answer });
     },
     trustRules: (sessionId, file, hash) => {
       const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
@@ -419,10 +448,22 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         log('automation rules could not be read');
         listed = false;
       }
-      if (listed) trust(file, hash);
+      if (listed && trust(file, hash)) auto.rulesChanged(viewOfRules(cwd));
       // Trusted or refused, the page draws again: its Trust button is enabled again and the list is fresh.
       untrustedSeen.delete(cwd);
       pages.push(sessionId);
+    },
+    autoHold: (sessionId, waitId) => {
+      auto.hold(sessionId, waitId);
+    },
+    autoUndo: (sessionId, { answerId, text }) => {
+      auto.undo(sessionId, answerId, text);
+    },
+    autoClose: (sessionId, answerId) => {
+      auto.close(sessionId, answerId);
+    },
+    autoSensitivity: (sessionId, { itemId, sensitivity }) => {
+      auto.setSensitivity(sessionId, itemId, sensitivity);
     },
   });
   const pageShell = (sessionId: string): string => {
@@ -487,7 +528,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const newestPrompt = new Map<string, number>();
   /**
    * Sessions whose own prompt this service run has seen. The loop count lives in memory only, so a session the service
-   * met after a restart or a prune has an unknown count: it is not auto-judged until its next prompt.
+   * met after a restart or a prune has an unknown count: no rule answers it until its next prompt.
    */
   const promptSeen = new Set<string>();
   let promptCount = 0;
@@ -524,19 +565,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return;
       }
       if (verdict === null || stopped !== undefined) return;
+      auto.turnAsks(sessionId, stoppedAt);
       update(applyTurnQuestion(state, sessionId, verdict, stoppedAt));
     } catch (error) {
       log(`turn-end check failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  /** Sessions whose `Stop` the auto judge decides, with that `Stop`'s time. The turn-end judge skips that `Stop` only. */
-  const autoClaims = new Map<string, number>();
-  /** `/auto` responses that wait for a verdict. `stop()` answers them `{}`. */
+  /** `/auto` and dialog responses that wait for a rule. `stop()` answers them `{}`. */
   const autoWaits = new Set<ServerResponse>();
   /** After a main session's `Stop`: waits, checks again, and asks the judge off the hook path. */
   const checkTurnEnd = (sessionId: string, stoppedAt: number, message: string | undefined): void => {
     const judge = options.judgeTurnEnd;
-    if (judge === undefined || autoClaims.get(sessionId) === stoppedAt || message === undefined || message.trim() === '' || !stillStopped(sessionId, stoppedAt)) return;
+    if (judge === undefined || auto.claims(sessionId, stoppedAt) || message === undefined || message.trim() === '' || !stillStopped(sessionId, stoppedAt)) return;
     const delay = options.judgeDelayMs ?? 1_000;
     if (delay <= 0) {
       void judgeTurn(judge, sessionId, stoppedAt, message);
@@ -617,8 +657,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
    * Applies a hook event at `at` (default: now). Gives that time, or undefined when the event was dropped (the
    * helper's own).
    */
-  const emit = (event: HookEvent, at: number = now()): number | undefined => {
-    if (options.helperCwd !== undefined && event.cwd === options.helperCwd) return undefined;
+  const emit = (given: HookEvent, at: number = now()): number | undefined => {
+    if (options.helperCwd !== undefined && given.cwd === options.helperCwd) return undefined;
+    const event = auto.received(given, at, applyEvent);
+    if (event !== null) applyEvent(event, at);
+    return at;
+  };
+  const applyEvent = (event: HookEvent, at: number): void => {
+    auto.onEvent(event, at);
     countUsage(event);
     // The turn's last commits: count them before the session moves to history, past the throttle.
     if (event.event === 'Stop' || event.event === 'StopFailure') runCommits(event.sessionId);
@@ -638,17 +684,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     // Shell jobs belong to the main session: a subagent's events do not move the tail.
     if (event.agentId === undefined && event.transcriptPath !== undefined) watchTranscript(event.sessionId, event.transcriptPath);
     refreshCommits(event.sessionId, stepBefore);
-    if (event.event === 'UserPromptSubmit' && event.agentId === undefined && isKnown(event.sessionId)) promptSeen.add(event.sessionId);
-    if (event.event === 'UserPromptSubmit' && event.agentId === undefined && event.prompt !== undefined && isKnown(event.sessionId)) {
+    if (isOwnerPrompt(event) && isKnown(event.sessionId)) promptSeen.add(event.sessionId);
+    if (event.event === 'UserPromptSubmit' && event.agentId === undefined && event.byHerd !== true && event.prompt !== undefined && isKnown(event.sessionId)) {
       promptCount += 1;
       newestPrompt.set(event.sessionId, promptCount);
       if (promptExcerpt(event.prompt).cut) void summarizePrompt(event.sessionId, promptCount, event.prompt);
     }
     if (event.event === 'Stop' && event.agentId === undefined) checkTurnEnd(event.sessionId, at, event.lastAssistantMessage);
-    return at;
   };
 
-  /** The rules in scope for `cwd`. A read that throws gives none: the `Stop` must still be applied. */
+  /** The rules in scope for `cwd`. A read that throws gives none: the question waits for the owner. */
   const rulesFor = (cwd: string): readonly ScopedRule[] => {
     try {
       return options.readRules?.(cwd).rules ?? [];
@@ -658,89 +703,49 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
   };
   /**
-   * True while the session has had fewer than `AUTO_LOOP_CAP` auto-continues since the user's last prompt, and this
+   * True while the session has had fewer than `AUTO_LOOP_CAP` automatic answers since the user's last prompt, and this
    * service run saw that prompt (else the count is unknown: fail closed).
    */
-  const belowLoopCap = (sessionId: string): boolean => {
+  const belowLoopCap = (sessionId: string, onTheWay: number): boolean => {
     if (!promptSeen.has(sessionId)) return false;
     const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
-    return (session?.autoSincePrompt ?? 0) < AUTO_LOOP_CAP;
+    return (session?.autoSincePrompt ?? 0) + onTheWay < AUTO_LOOP_CAP;
   };
-  /** The auto judge's verdict; a throw becomes an Error. */
-  const askAutoJudge = async (judge: JudgeAuto, message: string, rules: readonly ScopedRule[]): Promise<AutoVerdict | Error> => {
-    try {
-      return await judge(message, rules, summaries.signal);
-    } catch {
-      return new Error('auto judge failed');
-    }
-  };
-  /** The gate shows as Needs you, as the turn-end judge's `waiting` would. */
-  const showQuestion = (sessionId: string, question: string, stoppedAt: number): AutoAnswer => {
-    update(applyTurnQuestion(state, sessionId, question, stoppedAt));
-    return {};
-  };
-  /**
-   * A match: the session goes on, the log gets a line, and `auto.mjs` gets the signed reason. When the continue cannot
-   * apply, the gate shows as Needs you instead.
-   */
-  const continueSession = (event: StopEvent, verdict: MatchVerdict, rules: readonly ScopedRule[], stoppedAt: number, nonce: string): AutoAnswer => {
-    const rule = rules.find((r) => r.id === verdict.ruleId);
-    if (rule === undefined) return showQuestion(event.sessionId, verdict.question, stoppedAt);
-    const item: AutoContinue = { at: now(), ruleId: rule.id, scope: rule.scope, question: verdict.question };
-    const next = applyAutoContinue(state, event.sessionId, item, stoppedAt);
-    if (next === state) return showQuestion(event.sessionId, verdict.question, stoppedAt);
-    update(next);
-    const root = options.rootOf?.(event.cwd) ?? resolve(event.cwd).place.path;
-    try {
-      appendAutoLog(options.home, { at: item.at, sessionId: event.sessionId, root, ruleId: rule.id, scope: rule.scope });
-    } catch (error) {
-      log(`could not write the auto-continue log: ${String(error)}`);
-    }
-    const reason = autoReason(rule);
-    return { decision: 'continue', ruleId: rule.id, reason, sig: signContinue(answerKey, nonce, reason) };
-  };
-  /**
-   * Applies a main session's `Stop` once, and when rules are in scope asks the auto judge in place of the turn-end
-   * judge. Acts on the verdict only while the session still has this `Stop`'s stamp and the hook still waits.
-   * Never logs the message or the verdict's question.
-   */
-  const autoStop = async (event: StopEvent, nonce: string, gone: () => boolean): Promise<AutoAnswer> => {
-    const { sessionId } = event;
-    const message = event.lastAssistantMessage ?? '';
-    const judge = options.judgeAuto;
-    const judged = judge !== undefined && event.agentId === undefined && message.trim() !== '' && event.cwd !== options.helperCwd && belowLoopCap(sessionId);
-    const rules = judged ? rulesFor(event.cwd) : [];
-    if (judge === undefined || rules.length === 0) {
-      emit(event);
-      return {};
-    }
-    // Claimed before the `Stop` is applied, so the turn-end judge does not run for this `Stop`. A newer `Stop` has
-    // another time, so a claim that is still pending never blocks it.
-    const at = now();
-    autoClaims.set(sessionId, at);
-    const release = (): void => {
-      if (autoClaims.get(sessionId) === at) autoClaims.delete(sessionId);
-    };
-    try {
-      // An open ask, a closed or failed session: nothing to judge.
-      if (emit(event, at) === undefined || !stillStopped(sessionId, at)) return {};
-      const verdict = await askAutoJudge(judge, message, rules);
-      if (stopped !== undefined || !stillStopped(sessionId, at)) return {};
-      if (verdict instanceof Error) {
-        log(`auto check failed: ${verdict.message}`);
-        // The turn-end judge can still show Needs you for this `Stop`.
-        release();
-        checkTurnEnd(sessionId, at, message);
-        return {};
+  const { ruleAdmin } = options;
+  const auto = createAutoAnswers({
+    decide: options.decideAuto,
+    rulesFor,
+    belowCap: belowLoopCap,
+    ownerPrompted: (sessionId) => {
+      if (isKnown(sessionId)) promptSeen.add(sessionId);
+    },
+    now,
+    schedule: options.schedule ?? realSchedule,
+    state: () => state,
+    update,
+    record: (sessionId, cwd, { at, ruleId, scope, kind }, event) => {
+      try {
+        appendAutoLog(options.home, { at, sessionId, root: options.rootOf?.(cwd) ?? resolve(cwd).place.path, ruleId, scope, kind, event });
+      } catch (error) {
+        log(`could not write the automatic answer log: ${String(error)}`);
       }
-      if (verdict.kind === 'done') return {};
-      // The hook went away: nobody gets the continue, so a match shows as Needs you too.
-      if (verdict.kind === 'waiting' || gone()) return showQuestion(sessionId, verdict.question, at);
-      return continueSession(event, verdict, rules, at, nonce);
-    } finally {
-      release();
-    }
-  };
+    },
+    log,
+    applyStop: (event, at = now()) => emit(event, at) !== undefined && stillStopped(event.sessionId, at),
+    stillStopped,
+    checkTurnEnd,
+    pausedSessions: loadUndoPauses(options.home, log),
+    savePaused: (sessionId, isOn) => {
+      try {
+        saveUndoPause(options.home, sessionId, isOn, log);
+      } catch (error) {
+        log(`could not write the undo pauses file: ${String(error)}`);
+      }
+    },
+    ruleAdmin: ruleAdmin === undefined ? undefined : { list: (cwd) => ruleAdmin.list(cwd), change: (request) => rulesWritten(ruleAdmin.change(request)) },
+    ruleRootOf: (cwd) => ruleRoot(cwd, options.gitRun),
+    home: options.home,
+  });
 
   const authorized = (req: IncomingMessage): boolean => {
     const header = req.headers['x-herd-token'];
@@ -752,6 +757,40 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     const given = Buffer.from(typeof header === 'string' ? header : fromQuery);
     return given.length === tokenBytes.length && timingSafeEqual(given, tokenBytes);
+  };
+
+  /** A change or trust that wrote files renews what the session pages hold. */
+  const rulesWritten = (answer: AutoChangeAnswer | null): AutoChangeAnswer | null => {
+    // After `partial-write` some files may hold their new bytes. The whole map goes: it is keyed by session `cwd`.
+    if (answer !== null && (answer.ok || answer.code === 'partial-write')) {
+      untrustedSeen.clear();
+      auto.rulesChanged(answer.view);
+      pages.push();
+    }
+    return answer;
+  };
+  /** Answers one `/auto-rules/*` route: 404 with no admin, 400 for a bad body or a `cwd` that is no folder. */
+  const serveRules = <T>(res: ServerResponse, route: string, request: T | null, run: (admin: RuleAdmin, request: T) => object | null): void => {
+    const admin = options.ruleAdmin;
+    if (admin === undefined) {
+      send(res, 404);
+      return;
+    }
+    if (request === null) {
+      send(res, 400);
+      return;
+    }
+    let answer: object | null;
+    try {
+      answer = run(admin, request);
+    } catch (error) {
+      // Never the error's text: it can quote a rule file.
+      log(`request failed: ${route} (${errorCode(error)})`);
+      send(res, 500);
+      return;
+    }
+    if (answer === null) send(res, 400);
+    else send(res, 200, answer);
   };
 
   const viewConnected = (): boolean => [...clients.values()].includes('view');
@@ -775,8 +814,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   const waitForAnswer = (event: HookEvent & { event: 'PermissionRequest' }, detail: string, gone: Promise<void>): Promise<Behavior | undefined> => {
     if (!viewConnected()) return Promise.resolve(undefined);
-    // An Allow from a hook does not close these dialogs, so the session's own dialog answers.
-    if (isDialogTool(event.toolName)) return Promise.resolve(undefined);
     const requestId = randomBytes(8).toString('hex');
     return new Promise((done) => {
       const timer = setTimeout(() => {
@@ -797,6 +834,28 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       });
       broadcast({ type: 'permission', requestId, sessionId: event.sessionId, question, detail });
     });
+  };
+
+  /** Sends the whole answer, or the rest of one whose headers are out. */
+  const endHeld = (res: ServerResponse, body: object): void => {
+    if (res.writableEnded) return;
+    if (res.headersSent) res.end(JSON.stringify(body));
+    else send(res, 200, body);
+  };
+  /**
+   * Answers `res` with what `reply` gives, unless `stop()` or a closed connection was first. The headers go out when a
+   * gate opens: the script waits minutes only for a service that showed that it is there.
+   */
+  const holdForRule = async (res: ServerResponse, reply: (gone: AbortSignal, opened: () => void) => Promise<object>): Promise<void> => {
+    autoWaits.add(res);
+    try {
+      const opened = (): void => {
+        res.writeHead(200, { 'content-type': 'application/json' }).flushHeaders();
+      };
+      endHeld(res, await reply(goneSignal(res), opened));
+    } finally {
+      autoWaits.delete(res);
+    }
   };
 
   const http = createServer((req, res) => {
@@ -838,7 +897,25 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (route === '/hook') {
         const event = parseHookEvent(parseJson(body));
         if (event !== null) emit(event);
-        send(res, 204);
+        const nonce = nonceOf(req);
+        const note = event?.event === 'PreToolUse' && event.agentId === undefined && nonce !== undefined ? auto.takeNote(event.sessionId) : undefined;
+        if (note === undefined || nonce === undefined) send(res, 204);
+        else send(res, 200, { note, sig: signNote(answerKey, nonce, note) });
+        return;
+      }
+      if (route === '/auto-note') {
+        // answered.mjs: the question dialog closed, whoever answered it.
+        const raw = parseJson(body);
+        const sessionId = isRecord(raw) ? raw['sessionId'] : undefined;
+        const toolUseId = isRecord(raw) ? raw['toolUseId'] : undefined;
+        const nonce = nonceOf(req);
+        if (typeof sessionId !== 'string' || sessionId === '' || nonce === undefined) {
+          send(res, 400);
+          return;
+        }
+        auto.dialogClosed(sessionId, typeof toolUseId === 'string' ? toolUseId : undefined);
+        const note = auto.takeNote(sessionId);
+        send(res, 200, note === undefined ? {} : { note, sig: signNote(answerKey, nonce, note) });
         return;
       }
       if (route === '/monitor') {
@@ -915,13 +992,29 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (route === '/permission') {
         const raw = parseJson(body);
         const event = parseHookEvent(raw);
-        const nonce = req.headers['x-herd-nonce'];
-        if (event?.event !== 'PermissionRequest' || typeof nonce !== 'string' || nonce === '') {
+        const nonce = nonceOf(req);
+        if (event?.event !== 'PermissionRequest' || nonce === undefined) {
           send(res, 200, {});
           return;
         }
         emit(event);
-        const detail = JSON.stringify(isRecord(raw) ? (raw['tool_input'] ?? {}) : {});
+        const toolInput = isRecord(raw) ? raw['tool_input'] : undefined;
+        // An Allow of a view does not close these dialogs. Only a rule answers them here, else the session's own dialog.
+        if (isDialogTool(event.toolName)) {
+          if (req.headers['x-herd-accepts'] !== DIALOG_ANSWER) {
+            send(res, 200, {});
+            return;
+          }
+          await holdForRule(res, async (gone, opened) => {
+            const reply = await auto.dialog(event, toolInput, gone, opened);
+            if (reply === null) return {};
+            if (reply.decision === 'answer') return { ...reply, sig: signDialogAnswer(answerKey, nonce, reply.answers) };
+            // The text itself stays here: the hook has the file.
+            return { decision: reply.decision, sig: signPlanApproval(answerKey, nonce, reply.plan) };
+          });
+          return;
+        }
+        const detail = JSON.stringify(toolInput ?? {});
         const gone = new Promise<void>((done) => {
           res.on('close', () => {
             done();
@@ -933,28 +1026,86 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }
       if (route === '/auto') {
         const event = parseHookEvent(parseJson(body));
-        const nonce = req.headers['x-herd-nonce'];
+        const nonce = nonceOf(req);
         if (event === null) {
           send(res, 200, {});
           return;
         }
         // Without a nonce no answer can be signed: the `Stop` is applied as `/hook` would.
-        if (event.event !== 'Stop' || typeof nonce !== 'string' || nonce === '') {
+        if (event.event !== 'Stop' || nonce === undefined) {
           emit(event);
           send(res, 200, {});
           return;
         }
-        let closed = false;
-        res.on('close', () => {
-          closed = true;
+        await holdForRule(res, async (gone, opened) => {
+          const reply = await auto.chat(event, gone, opened);
+          return reply === null ? {} : { decision: 'continue', ...reply, sig: signContinue(answerKey, nonce, reply.reason) };
         });
-        autoWaits.add(res);
-        try {
-          const answer = await autoStop(event, nonce, () => closed);
-          if (!res.headersSent) send(res, 200, answer);
-        } finally {
-          autoWaits.delete(res);
+        return;
+      }
+      if (route === '/auto-hold') {
+        const hold = parseAutoHold(parseJson(body));
+        if (hold !== null) auto.hold(hold.sessionId, hold.waitId);
+        send(res, hold === null ? 400 : 204);
+        return;
+      }
+      if (route === '/auto-undo') {
+        const undo = parseAutoUndo(parseJson(body));
+        if (undo === null) {
+          send(res, 400);
+          return;
         }
+        send(res, UNDO_STATUS[auto.undo(undo.sessionId, undo.answerId, undo.text)]);
+        return;
+      }
+      if (route === '/auto-close') {
+        const close = parseAutoClose(parseJson(body));
+        if (close === null) send(res, 400);
+        else send(res, auto.close(close.sessionId, close.answerId) ? 204 : 404);
+        return;
+      }
+      if (route === '/auto-prompt') {
+        // The mod of the session saw the owner send this prompt. Its hook, which comes next, does not say who sent it.
+        const raw = parseJson(body);
+        const { sessionId, text } = isRecord(raw) ? raw : {};
+        if (typeof sessionId !== 'string' || sessionId === '' || typeof text !== 'string') {
+          send(res, 400);
+          return;
+        }
+        auto.typed(sessionId, text);
+        send(res, 204);
+        return;
+      }
+      if (route === '/auto-undo/next') {
+        // The mod of the session asks for a prompt to submit. Without a nonce it could not check the text.
+        const raw = parseJson(body);
+        const sessionId = isRecord(raw) ? raw['sessionId'] : undefined;
+        const { failed, done, pending, tells } = isRecord(raw) ? raw : {};
+        const nonce = nonceOf(req);
+        if (typeof sessionId !== 'string' || sessionId === '' || nonce === undefined) {
+          send(res, 400);
+          return;
+        }
+        const { undoable, prompt } = auto.nextPrompt(sessionId, {
+          failed: typeof failed === 'string' ? failed : undefined,
+          done: typeof done === 'string' ? done : undefined,
+          pending: typeof pending === 'string' ? pending : undefined,
+          tells: tells === true,
+        });
+        if (prompt === null) send(res, 200, { undoable });
+        else send(res, 200, { undoable, [prompt.kind]: { answerId: prompt.answerId, text: prompt.text }, sig: signPrompt(answerKey, nonce, sessionId, prompt) });
+        return;
+      }
+      if (route === '/auto-rules/list') {
+        serveRules(res, route, parseAutoListRequest(parseJson(body)), (admin, { cwd }) => admin.list(cwd));
+        return;
+      }
+      if (route === '/auto-rules/change') {
+        serveRules(res, route, parseAutoChangeRequest(parseJson(body)), (admin, request) => rulesWritten(admin.change(request)));
+        return;
+      }
+      if (route === '/auto-rules/trust') {
+        serveRules(res, route, parseAutoTrustRequest(parseJson(body)), (admin, request) => rulesWritten(admin.trust(request)));
         return;
       }
       if (route === '/ask') {
@@ -973,8 +1124,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         }
         update(opened);
         // `finish` answers on the spot: `stop()` closes the sockets right after it runs.
+        const closed = new AbortController();
         const finish = (reply: AskReply): void => {
           if (asks.get(sessionId)?.id === ask.id) asks.delete(sessionId);
+          // The first answer wins: a rule that still waits for this ask ends here.
+          closed.abort();
           if (!res.writableEnded) send(res, 200, reply);
           update(applyAskClose(state, sessionId, ask.id, now()));
         };
@@ -985,17 +1139,21 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         res.on('close', () => {
           if (asks.get(sessionId)?.id === ask.id) finish({ error: 'herd unavailable' });
         });
+        const byRule = await auto.page(sessionId, ask, closed.signal);
+        if (byRule !== null) finish({ answer: { ...byRule.answer, rule: byRule.rule } });
         return;
       }
       if (route === '/shutdown') {
         send(res, 204);
-        void stop();
+        void stop('asked');
         return;
       }
       send(res, 404);
     })().catch((error: unknown) => {
       log(`request failed: ${String(error)}`);
       if (!res.headersSent) send(res, 500);
+      // The headers of a held hook are out: without a whole body, the script prints nothing.
+      else if (!res.writableEnded) res.destroy();
     });
   });
 
@@ -1047,6 +1205,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           });
         } else if (message?.type === 'set-chrome-profile') {
           setChromeProfile(message.profile);
+        } else if (message?.type === 'auto-hold') {
+          auto.hold(message.sessionId, message.waitId);
+        } else if (message?.type === 'auto-undo') {
+          auto.undo(message.sessionId, message.answerId, message.text);
+        } else if (message?.type === 'auto-close') {
+          auto.close(message.sessionId, message.answerId);
+        } else if (message?.type === 'auto-sensitivity') {
+          auto.setSensitivity(message.sessionId, message.itemId, message.sensitivity);
         } else if (message?.type === 'answer' && clients.get(ws) === 'view') {
           // Only views answer, and only the first answer counts; later ones find no pending request.
           pending.get(message.requestId)?.finish(message.behavior);
@@ -1068,7 +1234,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const owner = readServiceInfo(options.home);
     if (owner?.pid !== process.pid || owner.port !== port) {
       log('service file now names another service, stopping');
-      await stop();
+      await stop('replaced');
       options.onIdleStop?.();
       return;
     }
@@ -1117,18 +1283,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       http6.close(() => { done(); });
       http6.closeAllConnections();
     });
+  const logLine = (line: Omit<ServiceLogLine, 'at' | 'pid'>): void => {
+    logService(options.home, { at: now(), pid: process.pid, ...line });
+  };
   // One service per home: when a live one owns the file, this one leaves before writing it.
-  const existing = readServiceInfo(options.home);
-  if (existing !== null && (await otherServiceAlive(existing, port))) {
+  const place = await findPlace(options.home, options.takeover ?? TAKEOVER_TIMES);
+  if (place.kind === 'taken') {
+    logLine({ event: 'left', reason: 'running', from: place.pid });
     await closeHttp6();
     await new Promise<void>((done) => {
       http.close(() => {
         done();
       });
     });
-    throw new Error(`Herd service already running (pid ${String(existing.pid)})`);
+    throw new Error(`Herd service already running (pid ${String(place.pid)})`);
   }
   writeServiceInfo(options.home, { port, token, answerKey, pid: process.pid, protocol: PROTOCOL_VERSION });
+  logLine(place.reason === 'first' ? { event: 'start', reason: 'first' } : { event: 'takeover', reason: place.reason, from: place.from });
   // `claude plugin list` can take seconds; clients must not wait for it.
   void refreshSetup();
   // Two starters (the reporter hook and the mod, or two windows) can both pass the check above and
@@ -1137,7 +1308,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const owner = readServiceInfo(options.home);
     if (owner?.pid === process.pid && owner.port === port) return;
     log('another service took the service file at start, stopping');
-    void stop().then(() => options.onIdleStop?.());
+    void stop('replaced').then(() => options.onIdleStop?.());
   }, RACE_CHECK_MS);
 
   let polling = false;
@@ -1148,19 +1319,26 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       polling = false;
     });
   }, options.pollMs);
+  let idleCheckAt = now();
   const idleTimer = setInterval(() => {
-    if (clients.size > 0 || Object.keys(state.agents).length > 0) lastBusyAt = now();
+    // The computer slept: no mod could ask in that time.
+    const slept = now() - idleCheckAt >= SLEPT_MS;
+    idleCheckAt = now();
+    if (slept || clients.size > 0 || Object.keys(state.agents).length > 0 || auto.isNeeded()) lastBusyAt = now();
     else if (now() - lastBusyAt >= options.idleStopMs) {
       log('idle, stopping');
-      void stop().then(() => options.onIdleStop?.());
+      void stop('idle').then(() => options.onIdleStop?.());
     }
   }, Math.max(10, Math.min(options.idleStopMs / 2, 5_000)));
   const stopSource = options.source?.(emit);
 
   let stopped: Promise<void> | undefined;
-  const stop = (): Promise<void> => {
+  const stop = (reason: StopReason = 'signal'): Promise<void> => {
     stopped ??= (async () => {
+      logLine({ event: 'stop', reason });
       clearTimeout(raceCheck);
+      // Before the files are written: the end of a wait changes the state.
+      auto.stop();
       if (historyTimer !== undefined) {
         clearTimeout(historyTimer);
         writeHistory();
@@ -1188,8 +1366,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       summaries.abort();
       for (const { finish } of pending.values()) finish(undefined);
       for (const { finish } of [...asks.values()]) finish({ error: 'herd unavailable' });
-      // A pending `/auto` gets no continue: `auto.mjs` prints nothing and the session ends normally.
-      for (const res of autoWaits) if (!res.headersSent) send(res, 200, {});
+      // Hooks that still wait get no answer: they print nothing, and the question stays with the owner.
+      for (const res of autoWaits) endHeld(res, {});
       autoWaits.clear();
       for (const ws of clients.keys()) ws.terminate();
       pages.closeAll();

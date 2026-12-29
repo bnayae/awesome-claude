@@ -1,9 +1,11 @@
 // Opens a blocking ask on the Herd page and prints the answer.
 // Usage: node ask.mjs <session-id> '<AskSpec JSON>'. Run it with Bash run_in_background; stopping it closes the ask.
 // Prints exactly one JSON line and always exits 0: the service body, or {"error":"..."}.
+// An answer that an automation rule gave also holds `rule: { id, scope }`, and the line has a `note` that explains it.
 import { request } from 'node:http';
 import { readServiceInfo } from './lib.mjs';
 
+const RULE_NOTE = 'An automation rule that the owner made gave this answer, not a person. It answers this one question only.';
 let printed = false;
 
 /**
@@ -55,14 +57,15 @@ else {
         if (!res.complete) return fail('herd unavailable');
         const status = res.statusCode ?? 0;
         if (status < 200 || status > 299) return fail(`${String(status)} ${STATUS_REASON[status] ?? 'request failed'}`);
-        /** @type {unknown} */
+        /** @type {{ answer?: { rule?: unknown } } | null} */
         let answer;
         try {
           answer = JSON.parse(text);
         } catch {
           return fail('herd unavailable');
         }
-        print(answer);
+        // `SessionStart` says that a person types the answers, and says nothing of rules to those who have none.
+        print(answer?.answer?.rule === undefined ? answer : { ...answer, note: RULE_NOTE });
       });
     },
   );

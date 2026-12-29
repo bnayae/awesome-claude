@@ -1,3 +1,4 @@
+export type { RuleAdmin } from './auto-rules-admin.js';
 export { connect, reconnectDelay, type HerdClient } from './client.js';
 export { herdHome, readServiceInfo, type ServiceInfo } from './discovery.js';
 export { parseServerMessage, PROTOCOL_VERSION, verifiedHealth, type Behavior, type ClientRole, type OpenChoice, type ServerMessage } from './protocol.js';

@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { scriptEnv } from './script-env.js';
 
 const TOKEN = 'a'.repeat(64);
 const INPUT = JSON.stringify({ session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
@@ -18,6 +19,14 @@ beforeEach(() => {
   shutdownTokens = [];
   home = mkdtempSync(path.join(tmpdir(), 'herd-takeover-'));
 });
+
+function isAlive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
 
 /** The service file's port, token and pid, or null. */
 function serviceFile(): { port: number; token: string; pid: number } | null {
@@ -48,7 +57,9 @@ afterEach(async () => {
     info = serviceFile();
   }
   if (info !== null && info.pid !== process.pid) {
-    await fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-herd-token': info.token } }).catch(() => undefined);
+    await fetch(`http://127.0.0.1:${String(info.port)}/shutdown`, { method: 'POST', headers: { 'x-herd-token': info.token }, signal: AbortSignal.timeout(2_000) }).catch(() => undefined);
+    // It writes files while it stops.
+    while (isAlive(info.pid) && Date.now() < deadline + 3_000) await new Promise((r) => setTimeout(r, 20));
   }
   rmSync(home, { recursive: true, force: true });
 }, 10_000);
@@ -84,7 +95,7 @@ async function fakeService(version: string, options: FakeOptions = {}): Promise<
     }
     if (req.url === '/health') {
       const answer = (): void => {
-        res.writeHead(200, { 'content-type': 'application/json' }).end(options.health ?? JSON.stringify({ protocol: 4, pid: process.pid, version }));
+        res.writeHead(200, { 'content-type': 'application/json' }).end(options.health ?? JSON.stringify({ protocol: 5, pid: process.pid, version }));
       };
       const firstDelay = healthAnswers++ === 0 ? options.firstHealthDelayMs : undefined;
       // A slow old service: each answer comes just inside the plugin's waits.
@@ -99,7 +110,7 @@ async function fakeService(version: string, options: FakeOptions = {}): Promise<
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('no port');
-  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: TOKEN, answerKey: 'b'.repeat(64), pid: process.pid, protocol: 4 }));
+  writeFileSync(path.join(home, 'service.json'), JSON.stringify({ port: address.port, token: TOKEN, answerKey: 'b'.repeat(64), pid: process.pid, protocol: 5 }));
   return seen;
 }
 
@@ -117,9 +128,7 @@ async function serviceStarted(): Promise<boolean> {
 /** Runs `session-note.mjs` from `pluginDir` (default: the real plugin). */
 function run(pluginDir = path.join(import.meta.dirname, '..', '..', 'herd')): Promise<number | null> {
   return new Promise((resolve) => {
-    // The real bundled service may start here: keep it short-lived and away from Claude.
-    const env = { ...process.env, HERD_HOME: home, HERD_CLAUDE: 'false', HERD_SUMMARY: 'off', HERD_IDLE_STOP_MS: '5000' };
-    const child = spawn(process.execPath, [path.join(pluginDir, 'scripts', 'session-note.mjs')], { env, stdio: ['pipe', 'ignore', 'ignore'] });
+    const child = spawn(process.execPath, [path.join(pluginDir, 'scripts', 'session-note.mjs')], { env: scriptEnv(home), stdio: ['pipe', 'ignore', 'ignore'] });
     child.on('close', (code) => { resolve(code); });
     child.stdin.end(INPUT);
   });

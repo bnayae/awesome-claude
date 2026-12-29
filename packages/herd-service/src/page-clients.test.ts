@@ -63,8 +63,8 @@ describe('automation on the page message', () => {
 
   test('the session carries its auto-continues to the page, oldest first as stored', () => {
     const items: readonly AutoContinue[] = [
-      { at: 1_000, ruleId: 'plan-gate', scope: 'project', question: 'Approve the plan?' },
-      { at: 2_000, ruleId: 'spec-gate', scope: 'local', question: 'Approve the spec?' },
+      { at: 1_000, ruleId: 'plan-gate', scope: 'project', question: 'Approve the plan?', id: 'c1', kind: 'chat', answer: 'Approved', why: 'It fits.' },
+      { at: 2_000, ruleId: 'spec-gate', scope: 'local', question: 'Approve the spec?', id: 'c2', kind: 'chat', answer: 'Approved', why: 'It fits.' },
     ];
     const state: HerdState = { ...EMPTY_HERD, agents: { s1: agent('s1', 'session', 's1', { autoContinues: items }) } };
     expect(pageMessage(state, 's1', 10).session?.autoContinues).toEqual(items);

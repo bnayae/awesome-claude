@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import type { Unit, Usage } from '@herd/context-model';
+import { DOCS_WORDS, HERD_DOCS } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { CatalogView } from './app.js';
 import type { FromWebview, ToWebview } from './messages.js';
@@ -58,6 +59,18 @@ async function click(sel: string): Promise<void> {
 const lastUi = (): Extract<FromWebview, { type: 'ui' }> | undefined => sent.filter((m): m is Extract<FromWebview, { type: 'ui' }> => m.type === 'ui').at(-1);
 
 describe('catalog view', () => {
+  test('the Docs link is in the header from the start and names its section, not an address', async () => {
+    await view.updateComplete;
+    const link = el('.head > [data-act=docs]');
+    expect([link.textContent, link.getAttribute('aria-label'), link.title]).toEqual([DOCS_WORDS.label, DOCS_WORDS.name, DOCS_WORDS.name]);
+    expect(document.activeElement).toBe(document.body);
+    await show(dataMsg());
+    expect(sent).toEqual([]);
+    await click('.head > [data-act=docs]');
+    expect(sent).toEqual([{ type: 'open-docs', section: 'context' }]);
+    expect(HERD_DOCS.context).toMatch(/\/extensions\/herd\/README\.md#context$/);
+  });
+
   test('posts ready is main.ts job; shows installed units A-Z by default', async () => {
     await show(dataMsg());
     expect(names()).toEqual(['caveman', 'caveman-review', 'corp', 'github', 'pr']);

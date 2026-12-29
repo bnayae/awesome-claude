@@ -9,10 +9,13 @@
 import { atom, read, update } from 'claude-code'
 import type { ElementTable, EngineInterface, On, PluginOptions } from 'claude-code'
 
-import type { HerdModUi } from '../types'
+import type { HerdAnswerForm, HerdModUi } from '../types'
 import { appRibbon, appStrip, type AppPane } from './pane-app'
-import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, headLineNow, INK, kpiLine, modView, needsYouLine, ON_TONE, ORDERS, PALETTE, parseAgent, parseSnapshotAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
+import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, answerBoard, AUTO_RING_GLYPHS, AUTO_WAIT_WORDS, autoLineStep, DOCS_WORDS, headLineNow, HERD_DOCS, INK, isUndoText, kpiLine, modView, needsYouLine, ON_TONE, ORDERS, PALETTE, parseAgent, parseAnswerSession, parseSnapshotAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type AutoLine, type BoardAnswer, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
+import { answerCards, fieldText, recentAnswers, startText, type AnswersPane } from './answers'
+import { autoLines } from './auto-line'
 import { openInBrowser } from './browser'
+import { sendAct } from './connection'
 import { bandCells, pageUrlOf, taskCells } from './monitor-band'
 import { DEFAULT_UI, STARTING, UNCHECKED } from './defaults'
 import { splitAtWidth, textWidth } from './text-width'
@@ -22,6 +25,7 @@ const snapshotAtom = atom({ plugin: 'herd', key: 'snapshot' } as const, '')
 const connectionAtom = atom({ plugin: 'herd', key: 'connection' } as const, STARTING)
 const uiAtom = atom({ plugin: 'herd', key: 'ui' } as const, DEFAULT_UI, { shape: 'ui-1' })
 const paneOpenedAtom = atom({ plugin: 'herd', key: 'paneOpened' } as const, false)
+const answerFormAtom = atom({ plugin: 'herd', key: 'answerForm' } as const, { text: '' })
 const vscodeAtom = atom({ plugin: 'herd', key: 'vscode' } as const, UNCHECKED)
 
 const PANE = 'herd'
@@ -207,6 +211,9 @@ export function registerPane(on: On, options: PluginOptions): void {
               <Text dimColor>⧉</Text>
             </Button>
           )}
+          <Button key="docs" plain label={DOCS_WORDS.name} onPress={() => openInBrowser($, HERD_DOCS.pane)}>
+            <Text dimColor underline>{DOCS_WORDS.label}</Text>
+          </Button>
         </Box>
         {vscode.checked && vscode.code && !vscode.extension && (
           <Button key="get-extension" plain onPress={() => installExtension($)}>
@@ -240,6 +247,46 @@ export function registerPane(on: On, options: PluginOptions): void {
     // The snapshot's agents, read once per render: the details and the chart take the session from here.
     const agents = snapshotAgents(snapshot, parseAgent)
 
+    const lines = autoLines(view.needsYou, now)
+    const board = answerBoard(view.ribbons.flatMap(({ agent }) => parseAnswerSession(agent) ?? []))
+    const hasAnswers = view.ribbons.some(({ agent }) => board.recentOf(agent.id).length > 0) || board.cards.length > 0
+    // Read only when a row can have a button.
+    const ownSession = hasAnswers || [...lines.values()].some((l) => !l.over) ? await $.session.id() : null
+    const hold = async (r: ModRibbon, line: AutoLine) => {
+      // The session can change while the drawn button waits for a press.
+      if (r.agent.sessionId !== await $.session.id()) return
+      const text = await sendAct($, '/auto-hold', { sessionId: r.agent.sessionId, waitId: line.waitId })
+      if (text !== null) await update($, snapshotAtom, () => text)
+    }
+
+    /** An act on an answer of the pane's own session. False: the service did not take it. */
+    const act = async ({ sessionId, view: { id } }: BoardAnswer, path: string, body: { readonly text?: string }): Promise<boolean> => {
+      if (id === undefined || sessionId !== await $.session.id()) return false
+      const text = await sendAct($, path, { sessionId, answerId: id, ...body })
+      if (text !== null) await update($, snapshotAtom, () => text)
+      return text !== null
+    }
+    const answers: AnswersPane = {
+      table: { Box, Text, Button, Input: table.Input }, board, ownSession, form: await read($, answerFormAtom),
+      open: async ({ key, view: answer }) => { await update($, answerFormAtom, () => ({ key, text: startText(answer) })) },
+      type: async (text) => { await update($, answerFormAtom, ({ key }) => ({ ...(key === undefined ? {} : { key }), text: fieldText(text) })) },
+      keep: async () => { await update($, answerFormAtom, () => ({ text: '' })) },
+      close: async (answer) => { await act(answer, '/auto-close', {}) },
+      send: async (answer, surface, typed) => {
+        // Not the text of the drawing: the owner can type while the button is drawn.
+        const text = typed ?? (await read($, answerFormAtom)).text
+        if (answer.sessionId !== await $.session.id() || !isUndoText(text)) return
+        let note: HerdAnswerForm['note']
+        if (answer.view.undo === 'copy') {
+          note = (await $.ui.copy({ text, surface })).isCopied ? 'copied' : 'notCopied'
+          // The service then knows the message when it arrives. It can be copied without that.
+          await act(answer, '/auto-undo', { text })
+        } else if (!(await act(answer, '/auto-undo', { text }))) note = 'notSent'
+        // The box stays open under `Undoing`: an undo that did not reach Claude is then back with its text.
+        await update($, answerFormAtom, () => ({ key: answer.key, text, ...(note === undefined ? {} : { note }) }))
+      },
+    }
+
     // App surfaces draw the sidebar's ribbon. An open row there shows the sidebar's card (pane-app.tsx), never
     // these details, whose monitor address carries the page's token: there Monitor opens it, unshown.
     const appTable = usesAppRibbon(e.surface, table) && 'Svg' in table ? table : null
@@ -249,6 +296,8 @@ export function registerPane(on: On, options: PluginOptions): void {
       setUi: async (change) => { await update($, uiAtom, (u) => change(cur(u))) },
       // The pane opens only monitor pages, whose address holds the token: a failed open never repeats it.
       open: (url) => openInBrowser($, url, true),
+      lines, ownSession, hold,
+      recent: (id) => recentAnswers(answers, id),
     }
 
     const details = (r: ModRibbon) => {
@@ -271,6 +320,7 @@ export function registerPane(on: On, options: PluginOptions): void {
           {summary !== null && <Text dimColor>{kpiLine(summary, now)}</Text>}
           {page !== null && <Text dimColor>{`Monitor: ${page}`}</Text>}
           {r.agent.monitorUrl !== undefined && <Text dimColor>{`Task page: ${r.agent.monitorUrl}`}</Text>}
+          {recentAnswers(answers, r.agent.id)}
         </Box>
       )
     }
@@ -341,6 +391,23 @@ export function registerPane(on: On, options: PluginOptions): void {
       )
     }
 
+    /** The countdown line under a waiting row: a still ring that steps with the pane's own redraws, and no seconds. Only the own session's row has the button. */
+    const autoLine = (r: ModRibbon) => {
+      const line = lines.get(r.agent.id)
+      if (line === undefined) return null
+      if (line.over) return <Box key={`auto-gone:${r.agent.id}`}><Text> </Text></Box>
+      return (
+        <Box key={`auto:${r.agent.id}`} flexDirection="row" gap={2} marginLeft={2}>
+          <Text dimColor>{`${AUTO_RING_GLYPHS[autoLineStep(line, now)] ?? ''} ${AUTO_WAIT_WORDS.line}`}</Text>
+          {r.agent.sessionId === ownSession && (
+            <Button key={`auto-hold:${r.agent.id}`} plain onPress={() => hold(r, line)}>
+              <Text>{AUTO_WAIT_WORDS.hold}</Text>
+            </Button>
+          )}
+        </Box>
+      )
+    }
+
     /** The row of one agent, in the surface's look. */
     const row = (r: ModRibbon) => (app === null ? ribbon(r) : appRibbon(app, r))
 
@@ -370,10 +437,14 @@ export function registerPane(on: On, options: PluginOptions): void {
         {view.needsYou.length > 0 && app === null && (
           <Box flexDirection="column" borderStyle="round" borderColor={REVIEW} paddingX={1} marginTop={1}>
             {view.needsYou.map((r) => (
-              <Text color={REVIEW}>{`${AGENT_STATE_GLYPH['needs-you']} ${needsYouLine(r.agent)}`}</Text>
+              <Box key={`strip:${r.agent.id}`} flexDirection="column">
+                <Text color={REVIEW}>{`${AGENT_STATE_GLYPH['needs-you']} ${needsYouLine(r.agent)}`}</Text>
+                {autoLine(r)}
+              </Box>
             ))}
           </Box>
         )}
+        {answerCards(answers)}
         {view.ribbons.length === 0 && <Text dimColor>No agents running.</Text>}
         {view.groups.map(group)}
         <Box flexDirection="row" marginTop={1}>

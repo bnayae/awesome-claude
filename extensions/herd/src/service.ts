@@ -1,6 +1,6 @@
 import { connect, ensureService, herdHome, reconnectDelay, type Behavior, type ClientRole, type HerdClient, type OpenChoice, type ServerMessage } from '@herd/herd-service';
 import type { SetupState } from '@herd/claude-cli';
-import type { ChromeInfo, DayKey, DayStats, HerdState } from '@herd/model';
+import type { AutoSensitivity, ChromeInfo, DayKey, DayStats, HerdState } from '@herd/model';
 import * as vscode from 'vscode';
 import { NOT_CONNECTED, SERVICE_TOO_OLD } from './page-open.js';
 
@@ -81,6 +81,26 @@ export class HerdConnection implements vscode.Disposable {
   /** Stores the default Chrome profile; `null` clears it. Dropped while not connected. */
   setChromeProfile(profile: string | null): void {
     this.client?.setChromeProfile(profile);
+  }
+
+  /** `I'll answer`: ends the wait before automation answers. Dropped while not connected; an old wait does nothing. */
+  autoHold(sessionId: string, waitId: string): void {
+    this.client?.autoHold(sessionId, waitId);
+  }
+
+  /** Undoes an automatic answer. Dropped while not connected: the view then still offers it. */
+  autoUndo(sessionId: string, answerId: string, text: string): void {
+    this.client?.autoUndo(sessionId, answerId, text);
+  }
+
+  /** Closes the card of an automatic answer in every view. */
+  autoClose(sessionId: string, answerId: string): void {
+    this.client?.autoClose(sessionId, answerId);
+  }
+
+  /** Changes the level of the rule behind an answer or a stop. Dropped while not connected; an older service does nothing. */
+  autoSensitivity(sessionId: string, itemId: string, sensitivity: AutoSensitivity): void {
+    this.client?.autoSensitivity(sessionId, itemId, sensitivity);
   }
 
   /** Chrome profiles and the default, as the service last sent them. Undefined from an older service. */

@@ -2,7 +2,7 @@
 
 See every running Claude Code agent across your repositories and worktrees, know at once when one needs you, and choose what Claude can use.
 
-> Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. With the Claude plugin, herd sends nothing off your machine except texts to Anthropic's Haiku model through `claude -p`: a long prompt, for its summary; the end of a session's last chat message (up to 4,000 characters), at each turn end of a main session, to see if Claude waits for you; and, in a session with automation rules, the same message end with the `when` text of the rules, to see if a rule covers the gate. Set `HERD_SUMMARY=off` to stop all of them, or `HERD_AUTO=off` to stop only the rules check.
+> Herd is not made by Anthropic. It works beside the official Claude Code extension and uses only documented Claude Code interfaces. With the Claude plugin, Herd sends some texts to Anthropic through `claude -p`, and nothing else by itself. The Haiku model gets a long prompt, for its summary, and the end of a session's last chat message (up to 4,000 characters) at each turn end of a main session, to see if Claude waits for you. In a session with automation rules, the Sonnet model also gets Claude's questions, what Claude wrote before them in the same turn, and your rules. It gets the end of Claude's last message at each turn end, also when Claude asks nothing (see [Privacy](#privacy)). Set `HERD_SUMMARY=off` to stop all of them, or `HERD_AUTO=off` to stop only the rules check.
 
 Herd has two tabs, **Agents** and **Context**, and a link to **Monitor**. Install the Claude plugin too (`claude plugin marketplace add bnayae/awesome-claude`, then `claude plugin install herd@awesome-claude`) for the best experience; the extension works without it. The [install guide](https://github.com/bnayae/awesome-claude/blob/main/docs/install.md) has both steps, sharing with your team, updating and troubleshooting.
 
@@ -14,9 +14,15 @@ Herd has two tabs, **Agents** and **Context**, and a link to **Monitor**. Instal
 |---|---|
 | Does anything need me? Is anything still busy? | Status bar: `✻ 3 running`, and `? 1 needs you` on a warning background when an agent waits. |
 | An agent needs me: who, what, where? | The amber strip at the top of the agent view, with **Monitor ↗** (the session monitor in your browser) and **Open chat**. |
+| May a rule answer it? | With automation rules, the strip shows **Automation may answer** and **I'll answer**. |
+| What did a rule answer? | An **Answered for you** card with **Undo** and close. At most 3 cards show. The others are under **Recent answers** in the session's open row. |
+| Why did a rule not answer? | A **Left for you** card names the risky word that stopped the rule. |
+| Is a rule too strict, or not strict enough? | Press the reason on a card to see the rule and its level: Strict, Balanced or Relaxed. Pick another level there. It counts from the next question. See the [plugin README](https://github.com/bnayae/awesome-claude/tree/main/claude-plugins/herd#automation-rules-answer-a-question-by-itself). |
 | Follow one agent | Click a ribbon to expand it: where it runs, progress, health, last steps, subagents. Pin it to keep it open. |
 | What finished? What broke? | **history** in the view's footer, with reasons. |
 | How did today go? | Click the badge in the footer: Shipped, Success %, Streak, Fastest, Agent time, and **Copy badge as Markdown**. |
+
+**Docs** in the header of each tab opens this guide on GitHub, in your browser.
 
 The view lives in its own sidebar: click the Herd icon in the activity bar, run **Herd: Open agents**, or click the status bar. To put it on another screen, run **Herd: Open agents in a tab** (or the ↗ button on the sidebar), then **Move into New Window** on the tab.
 
@@ -173,11 +179,11 @@ The Output channel **Herd Context** logs each pick: the unit, the scope, the val
 
 Every session, running or ended, has a live Herd page on this machine. Pick **Monitor in browser** (your browser) or **Monitor in integrated browser** (a VS Code editor tab) at the top of the row's **Open ▾** menu. A VS Code without the integrated browser warns and opens your browser. It shows the session's steps, tasks and subagents, and any question Claude opened there. A pending permission prompt shows read-only: answer it in the terminal or VS Code. If the Herd service is not running, the click starts it and waits up to 5 seconds; if it still does not connect, a warning says "Herd service is not running."
 
-To follow one long job task by task, run `/herd:monitor` in Claude (or ask for a task monitor). Claude publishes a private claude.ai page with every task, a progress meter and an ask card you can answer from a browser or your phone. The Herd page links to it. See the [plugin README](https://github.com/bnayae/awesome-claude/tree/main/claude-plugins/herd).
+To follow one long job task by task, run `/herd:monitor` in Claude (or ask for a task monitor). The session's Herd page then shows every task, the progress and an ask card. To follow it from your phone, ask Claude for a claude.ai page too. Only then does Claude publish one. It is private, and the Herd page links to it. See the [plugin README](https://github.com/bnayae/awesome-claude/tree/main/claude-plugins/herd).
 
 ## Privacy
 
-Herd runs on your machine. With the Claude plugin, it sends these texts to Anthropic's Haiku model through `claude -p`: a long prompt, for its summary; the end of a session's last chat message (up to 4,000 characters), at each turn end of a main session; and, in a session with automation rules, the same message end with the `when` text of the rules in scope. Set `HERD_SUMMARY=off` to stop all of them, or `HERD_AUTO=off` to stop only the rules check. Apart from these, Herd sends nothing to any server. The Herd service listens on loopback only (`127.0.0.1` and `::1`) and needs a token stored in `~/.claude-herd/service.json`, readable only by you. Claude's tools run as you too, so a script Claude starts could read that token and answer Allow/Deny itself: Herd treats Claude on this machine as trusted. A key that Claude cannot read is planned.
+Herd runs on your machine. With the Claude plugin, it sends these texts to Anthropic through `claude -p`: to the Haiku model, a long prompt, for its summary, and the end of a session's last chat message (up to 4,000 characters), at each turn end of a main session. In a session with automation rules, to the Sonnet model: the end of Claude's last message at each turn end, also when Claude asks nothing; each question with its options or plan; up to 4,000 characters of what Claude wrote before that in the same turn; and the `id`, `action`, `when` and `how` of the rules in scope. Set `HERD_SUMMARY=off` to stop all of them, or `HERD_AUTO=off` to stop only the rules check. Apart from these, Herd sends nothing to any server by itself. Claude also publishes a private claude.ai page of a job, but only when you ask for it. The Herd service listens on loopback only (`127.0.0.1` and `::1`) and needs a token stored in `~/.claude-herd/service.json`, readable only by you. Claude's tools run as you too, so a script Claude starts could read that token and answer Allow/Deny itself: Herd treats Claude on this machine as trusted. A key that Claude cannot read is planned.
 
 ## Moving from Fleet
 

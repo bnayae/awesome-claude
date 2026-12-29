@@ -6,7 +6,7 @@ import { proof } from './hmac'
 const HOME = '/home/test'
 const INFO = { port: 4711, token: 't0k', answerKey: 'k3y', pid: 99 }
 const SNAPSHOT = JSON.stringify({
-  protocol: 4,
+  protocol: 5,
   setup: null,
   days: {},
   state: {
@@ -68,7 +68,7 @@ test('a service that cannot prove itself is down; no snapshot is asked for', asy
   const urls: string[] = []
   on('fs.read', () => ({ value: JSON.stringify(INFO) }))
   on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
-  on('http.fetch', (_, e) => { urls.push(e.url); return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 4, pid: 99, proof: 'forged' }) } } })
+  on('http.fetch', (_, e) => { urls.push(e.url); return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 5, pid: 99, proof: 'forged' }) } } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   const writes: Record<string, unknown> = {}
   const connection = connectionWritten(on, writes)
@@ -90,7 +90,7 @@ test('a proven service: the snapshot lands in state, and the status line leaves 
   on('http.fetch', async (_, e) => {
     if (e.url.endsWith('/snapshot')) return { value: { status: 200, ok: true, headers: {}, text: SNAPSHOT } }
     const challenge = e.init?.headers?.['x-herd-challenge'] ?? ''
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 4, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 5, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
   })
   on('ui.status', (_, e) => { statuses.push(e.text); return { value: undefined } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -103,6 +103,31 @@ test('a proven service: the snapshot lands in state, and the status line leaves 
   expect(writes['connection']).toEqual({ status: 'ok' })
   // The status line is this session's own tasks; counts across all sessions are not shown there.
   expect(statuses.some((t) => t?.includes('running') === true)).toBe(false)
+})
+
+test('the health check and the request to stop an old service have a time limit', async ($, on) => {
+  mock.env(on, { HOME })
+  const clock = mock.clock(on, { now: 100_000 })
+  const limits: Record<string, number | undefined> = {}
+  on('fs.read', () => ({ value: JSON.stringify(INFO) }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('http.fetch', async (_, e) => {
+    limits[new URL(e.url).pathname] = e.init?.timeoutMs
+    const challenge = e.init?.headers?.['x-herd-challenge'] ?? ''
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 4, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const writes: Record<string, unknown> = {}
+  const connection = connectionWritten(on, writes)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(1)
+  await connection
+  for (let i = 0; i < 20 && limits['/shutdown'] === undefined; i++) {
+    await clock.advance(1_000)
+    await clock.settle()
+  }
+  expect(limits['/health']).toBe(5_000)
+  expect(limits['/shutdown']).toBe(5_000)
 })
 
 test('a second start (a reload) leaves one poll loop', async ($, on) => {
@@ -164,7 +189,7 @@ test('a newer service is not compatible; a token it refuses is down; neither get
   on('http.fetch', async (_, e) => {
     urls.push(e.url)
     const challenge = e.init?.headers?.['x-herd-challenge'] ?? ''
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 5, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ protocol: 6, pid: 99, proof: await proof(INFO.answerKey, challenge) }) } }
   })
   const connection = connectionWritten(on, writes)
   on('session.start', (_, e) => ({ cwd: e.cwd }))

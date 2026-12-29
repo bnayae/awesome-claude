@@ -7,7 +7,7 @@ it('summary is on unless HERD_SUMMARY=off', () => {
   expect(summaryEnabled({ HERD_SUMMARY: 'off' })).toBe(false);
 });
 
-it('auto judge is off with HERD_AUTO=off or HERD_SUMMARY=off', () => {
+it('automatic answers are off with HERD_AUTO=off or HERD_SUMMARY=off', () => {
   expect(autoEnabled({})).toBe(true);
   expect(autoEnabled({ HERD_AUTO: 'off' })).toBe(false);
   expect(autoEnabled({ HERD_SUMMARY: 'off' })).toBe(false);

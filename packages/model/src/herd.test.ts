@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
 import { deriveState } from './state.js';
-import { applyAgentsPoll, applyAskClose, applyAskOpen, applyAutoContinue, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt } from './herd.js';
-import type { Agent, AutoContinue, ShellJob } from './agent.js';
+import { applyAgentsPoll, applyAnswerMark, applyAskClose, applyAskOpen, applyAutoAnswer, applyAutoContinue, applyAutoCount, applyAutoLevel, applyAutoStop, applyAutoWait, applyAutoWaitEnd, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyStopClose, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, applyUndoReady, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt, findAnswer } from './herd.js';
+import type { Agent, AutoContinue, AutoStop, AutoWait, ShellJob } from './agent.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
 import { minuteOf } from './timeline.js';
@@ -1237,7 +1237,7 @@ describe('auto-continue', () => {
   const sub = { ...b, agentId: 'a1', agentType: 'Plan' } as const;
   const deferred = run([{ event: 'SessionStart', ...b }, { event: 'SubagentStart', ...sub }, { event: 'Stop', ...b }]);
   const DEFERRED_STOP = T0 + 2000;
-  const item = (at: number, question = 'Approve the plan?'): AutoContinue => ({ at, ruleId: 'plan-gate', scope: 'project', question });
+  const item = (at: number, question = 'Approve the plan?'): AutoContinue => ({ id: `c${String(at)}`, at, kind: 'chat', ruleId: 'plan-gate', scope: 'project', question, answer: 'Approved', why: 'It fits.' });
 
   test('an ended session comes back running, as a new turn, with the item and the counter', () => {
     const it = item(T0 + 5000);
@@ -1267,6 +1267,27 @@ describe('auto-continue', () => {
     expect(s.turnEnded['s1']).toBeUndefined();
     const after = ev({ event: 'SubagentStop', ...sub }, s, T0 + 6000);
     expect(after.agents['s1']).toBeDefined();
+  });
+
+  test('a question that shows while its rule waits is answered: it goes, and its wait is not run time', () => {
+    const shown = applyTurnQuestion(stopped, 's1', 'Approve the plan?', STOP);
+    const s = applyAutoContinue(shown, 's1', item(T0 + 5000), STOP);
+    const agent = s.agents['s1'];
+    for (const field of ['question', 'waitingSince', 'turnQuestion', 'stoppedAt']) expect(agent).not.toHaveProperty(field);
+    expect(agent).toMatchObject({ turnStartedAt: T0 + 5000, autoSincePrompt: 1 });
+    expect(s.today).toBe(stopped.today);
+    // Another turn end, or a prompt of the owner, still drops the answer.
+    expect(applyAutoContinue(shown, 's1', item(T0 + 5000), STOP + 1)).toBe(shown);
+    const prompted = ev({ event: 'UserPromptSubmit', ...b, prompt: 'no' }, shown, T0 + 4000);
+    expect(applyAutoContinue(prompted, 's1', item(T0 + 5000), STOP)).toBe(prompted);
+  });
+
+  test('the same for a turn whose end waits for a subagent', () => {
+    const shown = applyTurnQuestion(deferred, 's1', 'Approve the plan?', DEFERRED_STOP);
+    const s = applyAutoContinue(shown, 's1', item(T0 + 5000), DEFERRED_STOP);
+    for (const field of ['question', 'waitingSince', 'turnQuestion', 'stoppedAt']) expect(s.agents['s1']).not.toHaveProperty(field);
+    expect(s.turnEnded['s1']).toBeUndefined();
+    expect(s.agents['s1']?.autoSincePrompt).toBe(1);
   });
 
   test('a late or blocked call gives the same state back', () => {
@@ -1311,5 +1332,201 @@ describe('auto-continue', () => {
   test('an empty question is stored as the default text', () => {
     const s = applyAutoContinue(stopped, 's1', item(T0 + 5000, ''), STOP);
     expect(s.agents['s1']?.autoContinues?.[0]?.question).toBe('Claude is waiting for you');
+  });
+});
+
+type AutoItemSeen = NonNullable<Agent['autoContinues']>[number];
+
+describe('automatic answers', () => {
+  const wait: AutoWait = { id: 'w1', openedAt: T0 + 1000, endsAt: T0 + 91_000 };
+  const running = run([{ event: 'SessionStart', ...b }]);
+  const ended = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
+  const entryOf = (state: HerdState): Agent | undefined => state.history.find((h) => h.id === 's1');
+  const dialog: HookEvent = { event: 'PermissionRequest', ...b, toolName: 'AskUserQuestion', toolInput: {}, dialogQuestion: 'Which storage?' };
+  const item: AutoContinue = { id: 'c1', at: T0 + 95_000, kind: 'dialog', ruleId: 'take-recommended', scope: 'user', question: 'Which storage?', answer: 'JSON file', why: 'It is recommended.' };
+
+  test('a wait is set, moves its end, and goes', () => {
+    const set = applyAutoWait(running, 's1', wait);
+    expect(set.agents['s1']?.autoWait).toEqual(wait);
+    const moved = applyAutoWait(set, 's1', { ...wait, endsAt: T0 + 31_000 });
+    expect(moved.agents['s1']?.autoWait).toEqual({ ...wait, endsAt: T0 + 31_000 });
+    expect(applyAutoWaitEnd(moved, 's1', 'w1')).toEqual(running);
+  });
+
+  test('a wait of a turn that already ended stays with the session when its chat question shows', () => {
+    const set = applyAutoWait(ended, 's1', wait);
+    expect(set.agents['s1']).toBeUndefined();
+    expect(entryOf(set)?.autoWait).toEqual(wait);
+    expect(applyAutoWaitEnd(set, 's1', 'w1')).toEqual(ended);
+    const shown = applyTurnQuestion(set, 's1', 'Go on?', T0 + 1000);
+    expect(shown.agents['s1']).toMatchObject({ question: 'Go on?', autoWait: wait });
+    expect(applyAutoWaitEnd(shown, 's1', 'w1').agents['s1']).not.toHaveProperty('autoWait');
+  });
+
+  test('an old wait id, a session with no wait, a subagent and an unknown session give the same state', () => {
+    const set = applyAutoWait(running, 's1', wait);
+    expect(applyAutoWaitEnd(set, 's1', 'w0')).toBe(set);
+    expect(applyAutoWaitEnd(running, 's1', 'w1')).toBe(running);
+    expect(applyAutoWaitEnd(ended, 's1', 'w1')).toBe(ended);
+    expect(applyAutoWait(running, 's9', wait)).toBe(running);
+    expect(applyAutoWaitEnd(running, 's9', 'w1')).toBe(running);
+    const withSub = run([{ event: 'SessionStart', ...b }, { event: 'SubagentStart', ...b, agentId: 'a1', agentType: 'Plan' }]);
+    expect(applyAutoWait(withSub, 's1/a1', wait)).toBe(withSub);
+  });
+
+  test('an answered dialog is kept and counted, and its question goes', () => {
+    const asked = run([{ event: 'SessionStart', ...b }, dialog]);
+    const agent = applyAutoAnswer(asked, 's1', item).agents['s1'];
+    expect(agent?.autoContinues).toEqual([item]);
+    expect(agent?.autoSincePrompt).toBe(1);
+    expect(agent?.lastStepAt).toBe(item.at);
+    for (const field of ['question', 'waitingSince', 'dialogQuestion']) expect(agent).not.toHaveProperty(field);
+  });
+
+  test('an answer to a page question leaves the open ask to applyAskClose', () => {
+    const ask: Ask = { id: 'k1', spec: { kind: 'approval', question: 'Start stage 2?' }, openedAt: T0 + 2000 };
+    const opened = applyAskOpen(running, 's1', ask, T0 + 2000);
+    if (opened === null) throw new Error('ask did not open');
+    const answered = applyAutoAnswer(opened, 's1', { ...item, kind: 'page' });
+    expect(answered.agents['s1']).toMatchObject({ ask, question: 'Start stage 2?', waitingSince: T0 + 2000, autoSincePrompt: 1 });
+    expect(applyAskClose(answered, 's1', 'k1', item.at).agents['s1']).not.toHaveProperty('question');
+  });
+
+  test('all kinds share one count, and a prompt of the owner starts it again', () => {
+    const two = applyAutoAnswer(applyAutoContinue(ended, 's1', { ...item, kind: 'chat' }, T0 + 1000), 's1', { ...item, id: 'c2', kind: 'plan' });
+    expect(two.agents['s1']?.autoSincePrompt).toBe(2);
+    expect(two.agents['s1']?.autoContinues?.map(({ id }) => id)).toEqual(['c1', 'c2']);
+    expect(ev({ event: 'UserPromptSubmit', ...b, prompt: 'go' }, two, T0 + 99_000).agents['s1']?.autoSincePrompt).toBeUndefined();
+  });
+
+  test('an answer that is known late is kept and counted, and changes nothing else', () => {
+    for (const state of [ended, run([{ event: 'SessionStart', ...b }, dialog])]) {
+      const was = state.agents['s1'] ?? state.history[0];
+      const counted = applyAutoCount(state, 's1', 1, item);
+      expect(counted.agents['s1'] ?? counted.history[0]).toEqual({ ...was, autoContinues: [item], autoSincePrompt: 1 });
+      const only = applyAutoCount(state, 's1', 1);
+      expect(only.agents['s1'] ?? only.history[0]).toEqual({ ...was, autoSincePrompt: 1 });
+    }
+    const two = applyAutoCount(applyAutoCount(ended, 's1', 2), 's1', 0, item);
+    expect(two.history[0]).toMatchObject({ autoContinues: [item], autoSincePrompt: 2 });
+    // The owner's prompt was known late: what counted before it goes.
+    expect(applyAutoCount(two, 's1', -1).history[0]?.autoSincePrompt).toBe(1);
+    expect(applyAutoCount(two, 's1', -2).history[0]).not.toHaveProperty('autoSincePrompt');
+    expect(applyAutoCount(EMPTY_HERD, 's1', 1, item)).toBe(EMPTY_HERD);
+  });
+
+  test('an answer for a session that does not run gives the same state', () => {
+    expect(applyAutoAnswer(ended, 's1', item)).toBe(ended);
+    expect(applyAutoAnswer(EMPTY_HERD, 's1', item)).toBe(EMPTY_HERD);
+  });
+
+  test('isHerdState accepts items from before they had an id, a kind and an answer', () => {
+    const old: AutoItemSeen = { at: T0, ruleId: 'plan-gate', scope: 'project', question: 'Go on?' };
+    const agent = running.agents['s1'];
+    expect(isHerdState({ ...running, agents: { s1: { ...agent, autoContinues: [old] } } })).toBe(true);
+    expect(isHerdState({ ...running, history: [{ ...agent, autoContinues: [old] }] })).toBe(true);
+    // The type makes a reader check the id before it reads the newer fields.
+    const answers = [old, item].map((seen) => (seen.id === undefined ? null : seen.answer));
+    expect(answers).toEqual([null, 'JSON file']);
+  });
+});
+
+describe('undo of an automatic answer', () => {
+  const item: AutoContinue = { id: 'a1', at: T0, kind: 'dialog', ruleId: 'r', scope: 'local', question: 'Which storage?', answer: 'One JSON file', why: '' };
+  const running = applyAutoAnswer(run([{ event: 'UserPromptSubmit', ...b, prompt: 'go' }]), 's1', item);
+  const idle = run([{ event: 'Stop', ...b }], running);
+  const itemIn = (state: HerdState): unknown => (state.agents['s1'] ?? state.history[0])?.autoContinues?.[0];
+
+  test('marks one answer, in a session that runs or is idle', () => {
+    expect(idle.agents['s1']).toBeUndefined();
+    for (const state of [running, idle]) {
+      expect(itemIn(applyAnswerMark(state, 's1', 'a1', 'closed'))).toEqual({ ...item, closed: true });
+      const undoing = applyAnswerMark(state, 's1', 'a1', 'undoing');
+      expect(itemIn(undoing)).toEqual({ ...item, undoing: true });
+      expect(itemIn(applyAnswerMark(undoing, 's1', 'a1', 'kept'))).toEqual(item);
+      expect(itemIn(applyAnswerMark(undoing, 's1', 'a1', 'closed'))).toEqual({ ...item, undoing: true, closed: true });
+      expect(itemIn(applyAnswerMark(undoing, 's1', 'a1', 'undone'))).toEqual({ ...item, undone: true });
+    }
+  });
+
+  test('an unknown answer or session changes nothing', () => {
+    expect(applyAnswerMark(running, 's1', 'a2', 'closed')).toBe(running);
+    expect(applyAnswerMark(running, 's2', 'a1', 'closed')).toBe(running);
+    expect(findAnswer(running, 's1', 'a2')).toBeUndefined();
+    expect(findAnswer(running, 's2', 'a1')).toBeUndefined();
+    expect(findAnswer(running, 's1', 'a1')).toEqual(item);
+    expect(findAnswer(idle, 's1', 'a1')).toEqual(item);
+  });
+
+  test('nothing can be undone in a session that is closed', () => {
+    const closed = run([{ event: 'SessionEnd', ...b }], idle);
+    expect(itemIn(closed)).toEqual(item);
+    expect(findAnswer(closed, 's1', 'a1')).toBeUndefined();
+  });
+
+  test('the mark of the mod is set once and goes away', () => {
+    for (const state of [running, idle]) {
+      const ready = applyUndoReady(state, 's1', true);
+      expect((ready.agents['s1'] ?? ready.history[0])?.undoReady).toBe(true);
+      expect(applyUndoReady(ready, 's1', true)).toBe(ready);
+      expect(applyUndoReady(ready, 's1', false)).toEqual(state);
+      expect(applyUndoReady(state, 's1', false)).toBe(state);
+    }
+    expect(applyUndoReady(running, 's2', true)).toBe(running);
+  });
+
+  test("a prompt that Herd sent starts a turn, but is not the owner's", () => {
+    const state = run([{ event: 'UserPromptSubmit', ...b, prompt: 'Stop. Undo it.', byHerd: true }], idle);
+    expect(state.agents['s1']).toMatchObject({ autoSincePrompt: 1, task: 'go' });
+    expect(state.agents['s1']?.stoppedAt).toBeUndefined();
+  });
+
+  test("a prompt of a schedule or another plugin starts a turn and names the work, but does not start the count again", () => {
+    const state = run([{ event: 'UserPromptSubmit', ...b, prompt: 'Look at the build.', byOther: true }], idle);
+    expect(state.agents['s1']).toMatchObject({ autoSincePrompt: 1, task: 'Look at the build.' });
+    expect(state.agents['s1']?.stoppedAt).toBeUndefined();
+  });
+});
+
+describe('a question that a rule left for the owner', () => {
+  const stop: AutoStop = { id: 'x1', at: T0 + 5000, question: 'May I overwrite it?', kind: 'dialog', stop: { by: 'word', word: 'overwrite', ruleId: 'r' }, scope: 'local', sensitivity: 'balanced' };
+  const byAgent: AutoStop = { id: 'x2', at: T0 + 6000, question: 'Delete it?', kind: 'dialog', stop: { by: 'agent', why: 'It deletes a table.' } };
+  const item: AutoContinue = { id: 'a1', at: T0, kind: 'dialog', ruleId: 'r', scope: 'local', question: 'Which storage?', answer: 'One JSON file', why: '', sensitivity: 'strict' };
+  const running = applyAutoAnswer(run([{ event: 'UserPromptSubmit', ...b, prompt: 'go' }]), 's1', item);
+  const idle = run([{ event: 'Stop', ...b }], running);
+  const sessionIn = (state: HerdState): Agent | undefined => state.agents['s1'] ?? state.history[0];
+
+  test('is kept in a session that runs or is idle, and changes nothing else', () => {
+    for (const state of [running, idle]) expect(sessionIn(applyAutoStop(state, 's1', stop))).toEqual({ ...sessionIn(state), autoStops: [stop] });
+    expect(applyAutoStop(running, 's2', stop)).toBe(running);
+  });
+  test('newest last, at most 20, with the question as every view shows it', () => {
+    let state = running;
+    for (let i = 0; i < 25; i += 1) state = applyAutoStop(state, 's1', { ...stop, id: `x${String(i)}`, question: `\n ${'long '.repeat(60)}\nmore` });
+    const stops = sessionIn(state)?.autoStops ?? [];
+    expect(stops.map(({ id }) => id)).toEqual(Array.from({ length: 20 }, (_, i) => `x${String(i + 5)}`));
+    expect(stops[0]?.question.length).toBeLessThanOrEqual(140);
+    expect(stops[0]?.question).not.toContain('\n');
+  });
+  test('is closed alone; an unknown one gives the same state', () => {
+    const state = applyAutoStop(applyAutoStop(idle, 's1', stop), 's1', byAgent);
+    expect(sessionIn(applyStopClose(state, 's1', 'x1'))?.autoStops).toEqual([{ ...stop, closed: true }, byAgent]);
+    expect(applyStopClose(state, 's1', 'a1')).toBe(state);
+    expect(applyStopClose(state, 's2', 'x1')).toBe(state);
+  });
+  test('a new level shows on a stop and on an answer, and ends an old refusal', () => {
+    const state = applyAutoStop(running, 's1', stop);
+    const refused = applyAutoLevel(applyAutoLevel(state, 's1', 'x1', { refused: 'untrusted' }), 's1', 'a1', { refused: 'gone' });
+    expect(sessionIn(refused)).toMatchObject({ autoStops: [{ ...stop, levelRefused: 'untrusted' }], autoContinues: [{ ...item, levelRefused: 'gone' }] });
+    const changed = applyAutoLevel(applyAutoLevel(refused, 's1', 'x1', { sensitivity: 'relaxed' }), 's1', 'a1', { sensitivity: 'relaxed' });
+    expect(sessionIn(changed)?.autoStops).toEqual([{ ...stop, sensitivity: 'relaxed' }]);
+    expect(sessionIn(changed)?.autoContinues).toEqual([{ ...item, sensitivity: 'relaxed' }]);
+  });
+  test('a stop by the agent names no rule, so it has no level; an unknown item gives the same state', () => {
+    const state = applyAutoStop(running, 's1', byAgent);
+    expect(applyAutoLevel(state, 's1', 'x2', { sensitivity: 'relaxed' })).toBe(state);
+    expect(applyAutoLevel(state, 's1', 'x2', { refused: 'gone' })).toBe(state);
+    expect(applyAutoLevel(state, 's1', 'x9', { refused: 'gone' })).toBe(state);
+    expect(applyAutoLevel(state, 's2', 'a1', { refused: 'gone' })).toBe(state);
   });
 });

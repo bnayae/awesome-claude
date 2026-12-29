@@ -1,6 +1,7 @@
 import type { Agent } from './agent.js';
 import type { Ask } from './ask.js';
-import type { UntrustedRuleFile } from './auto-rules.js';
+import { isUndoText } from './auto-card.js';
+import { isSensitivity, isWaitSeconds, type AutoSensitivity, type UntrustedRuleFile } from './auto-rules.js';
 import { isRecord, num, str, type JsonRecord } from './guards.js';
 
 /** What the service pushes to a monitor page. */
@@ -24,14 +25,69 @@ export type PageServerMessage = {
 export type PageClientMessage =
   | { readonly type: 'ask-answer'; readonly askId: string; readonly answer: unknown }
   /** Trusts a rule file's current bytes. The service acts only on a file its own scan lists as untrusted for the page's session. */
-  | { readonly type: 'trust-rules'; readonly path: string; readonly hash: string };
+  | { readonly type: 'trust-rules'; readonly path: string; readonly hash: string }
+  /** "I'll answer": no rule answers the question of this wait. The page's own session only, so it names none. */
+  | { readonly type: 'auto-hold'; readonly waitId: string }
+  | ({ readonly type: 'auto-undo' } & UndoRequest)
+  /** Closes the card of an automatic answer, or of a question left for the owner, in every view. The answer stays. */
+  | { readonly type: 'auto-close'; readonly answerId: string }
+  /** Changes the level of the rule behind an answer or a stop. The service finds the rule: the page cannot name one. */
+  | ({ readonly type: 'auto-sensitivity' } & SensitivityRequest);
+
+/** The new level for the rule of one item. */
+export interface SensitivityRequest {
+  /** The id of an automatic answer, or of a question left for the owner. */
+  readonly itemId: string;
+  readonly sensitivity: AutoSensitivity;
+}
+
+/** Undoes an automatic answer: `text` goes to Claude as a prompt. */
+export interface UndoRequest {
+  readonly answerId: string;
+  readonly text: string;
+}
+
+export function parseAnswerId(json: unknown): string | null {
+  const id = isRecord(json) ? str(json, 'answerId') : undefined;
+  return id === undefined || id === '' ? null : id;
+}
+
+/** Null also for a text that cannot go to Claude (`isUndoText`). */
+export function parseUndoRequest(json: unknown): UndoRequest | null {
+  const answerId = parseAnswerId(json);
+  const text = isRecord(json) ? str(json, 'text') : undefined;
+  return answerId === null || text === undefined || !isUndoText(text) ? null : { answerId, text };
+}
+
+/** Null also for an unknown level and for any key but `known`: this message can make a safety check looser. */
+function parseSensitivity(json: unknown, known: readonly string[]): SensitivityRequest | null {
+  if (!isRecord(json) || !Object.keys(json).every((key) => known.includes(key))) return null;
+  const itemId = str(json, 'itemId') ?? '';
+  const { sensitivity } = json;
+  return itemId === '' || !isSensitivity(sensitivity) ? null : { itemId, sensitivity };
+}
+
+/** The `auto-sensitivity` message of a view that shows many sessions. */
+export function parseSessionSensitivity(json: unknown): ({ readonly sessionId: string } & SensitivityRequest) | null {
+  const sessionId = isRecord(json) ? (str(json, 'sessionId') ?? '') : '';
+  const request = parseSensitivity(json, ['type', 'sessionId', 'itemId', 'sensitivity']);
+  return sessionId === '' || request === null ? null : { sessionId, ...request };
+}
 
 /** A SHA-256 hex digest. */
-const SHA256_HEX = /^[0-9a-f]{64}$/;
+export const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /** Top-level shape only: agents come from our own service, like `isHerdState`. */
 function isAgent(value: unknown): value is Agent {
   return isRecord(value) && str(value, 'id') !== undefined && str(value, 'sessionId') !== undefined && (value['kind'] === 'session' || value['kind'] === 'subagent');
+}
+
+/** A how, a wait or a sensitivity that cannot be drawn drops the file: the owner would trust it unread. */
+function isUntrustedRule(rule: unknown): boolean {
+  if (!isRecord(rule) || str(rule, 'id') === undefined || str(rule, 'when') === undefined) return false;
+  const { how, waitSeconds, sensitivity } = rule;
+  return (how === undefined || typeof how === 'string') && (waitSeconds === undefined || isWaitSeconds(waitSeconds))
+    && (sensitivity === undefined || isSensitivity(sensitivity));
 }
 
 function isUntrustedRuleFile(value: unknown): value is UntrustedRuleFile {
@@ -40,7 +96,7 @@ function isUntrustedRuleFile(value: unknown): value is UntrustedRuleFile {
   const path = str(value, 'path');
   const hash = str(value, 'hash');
   return path !== undefined && path !== '' && hash !== undefined && SHA256_HEX.test(hash) && (scope === 'project' || scope === 'local')
-    && Array.isArray(rules) && rules.every((rule) => isRecord(rule) && str(rule, 'id') !== undefined && str(rule, 'when') !== undefined);
+    && Array.isArray(rules) && rules.every(isUntrustedRule);
 }
 
 function isAsk(value: unknown): value is Ask {
@@ -78,6 +134,22 @@ export function parsePageClientMessage(json: unknown): PageClientMessage | null 
     const hash = str(json, 'hash');
     if (path === undefined || path === '' || hash === undefined || !SHA256_HEX.test(hash)) return null;
     return { type, path, hash };
+  }
+  if (type === 'auto-hold') {
+    const waitId = str(json, 'waitId');
+    return waitId === undefined || waitId === '' ? null : { type, waitId };
+  }
+  if (type === 'auto-undo') {
+    const undo = parseUndoRequest(json);
+    return undo === null ? null : { type, ...undo };
+  }
+  if (type === 'auto-close') {
+    const answerId = parseAnswerId(json);
+    return answerId === null ? null : { type, answerId };
+  }
+  if (type === 'auto-sensitivity') {
+    const request = parseSensitivity(json, ['type', 'itemId', 'sensitivity']);
+    return request === null ? null : { type, ...request };
   }
   return null;
 }

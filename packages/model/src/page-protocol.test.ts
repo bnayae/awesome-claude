@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Agent } from './agent.js';
 import { parseChromeInfo, parseOpenPageResult } from './chrome-profile.js';
-import { parsePageClientMessage, parsePageServerMessage } from './page-protocol.js';
+import { parsePageClientMessage, parsePageServerMessage, parseSessionSensitivity } from './page-protocol.js';
 
 const agent: Agent = {
   id: 's1',
@@ -112,6 +112,24 @@ describe('untrusted rule files', () => {
     expect(parsePageServerMessage(JSON.parse(JSON.stringify(page)))).not.toHaveProperty('untrusted');
   });
 
+  test('the how of a rule is kept, and a how that is no string drops the entry', () => {
+    const decide = { ...file, rules: [{ id: 'a', when: 'w', how: 'say yes' }] };
+    const bad = { ...file, rules: [{ id: 'a', when: 'w', how: 5 }] };
+    expect(parsePageServerMessage({ ...page, untrusted: [bad, decide] })?.untrusted).toEqual([decide]);
+  });
+
+  test('the wait of a rule is kept, and a bad one drops the entry', () => {
+    const waits = { ...file, rules: [{ id: 'a', when: 'w', waitSeconds: 30 }] };
+    const bad = ['30', 4, 601].map((waitSeconds) => ({ ...file, rules: [{ id: 'a', when: 'w', waitSeconds }] }));
+    expect(parsePageServerMessage({ ...page, untrusted: [...bad, waits] })?.untrusted).toEqual([waits]);
+  });
+
+  test('the level of a rule is kept, and a bad one drops the entry', () => {
+    const level = { ...file, rules: [{ id: 'a', when: 'w', sensitivity: 'relaxed' }] };
+    const bad = ['loose', 'Strict', 1, null].map((sensitivity) => ({ ...file, rules: [{ id: 'a', when: 'w', sensitivity }] }));
+    expect(parsePageServerMessage({ ...page, untrusted: [...bad, level] })?.untrusted).toEqual([level]);
+  });
+
   test('a bad entry is dropped, the good ones stay; a field that is not a list reads as none', () => {
     const bad = [
       { ...file, scope: 'user' },
@@ -124,5 +142,42 @@ describe('untrusted rule files', () => {
     ];
     expect(parsePageServerMessage({ ...page, untrusted: [...bad, file] })?.untrusted).toEqual([file]);
     expect(parsePageServerMessage({ ...page, untrusted: 'x' })?.untrusted).toEqual([]);
+  });
+});
+
+describe('auto-hold page message', () => {
+  test('takes only the wait: a session id from the page is dropped', () => {
+    expect(parsePageClientMessage({ type: 'auto-hold', waitId: 'w1', sessionId: 's2' })).toEqual({ type: 'auto-hold', waitId: 'w1' });
+  });
+  test.each([[{}], [{ waitId: '' }], [{ waitId: 7 }]])('%j is refused', (body) => {
+    expect(parsePageClientMessage({ type: 'auto-hold', ...body })).toBeNull();
+  });
+});
+
+describe('undo and close page messages', () => {
+  test('take only the answer and the text: a session id from the page is dropped', () => {
+    expect(parsePageClientMessage({ type: 'auto-undo', answerId: 'a1', text: ' Stop. ', sessionId: 's2' })).toEqual({ type: 'auto-undo', answerId: 'a1', text: ' Stop. ' });
+    expect(parsePageClientMessage({ type: 'auto-close', answerId: 'a1', sessionId: 's2' })).toEqual({ type: 'auto-close', answerId: 'a1' });
+  });
+  test.each([[{ text: 'x' }], [{ answerId: '', text: 'x' }], [{ answerId: 'a1' }], [{ answerId: 'a1', text: ' ' }], [{ answerId: 'a1', text: '/clear' }], [{ answerId: 'a1', text: 7 }]])('the undo %j is refused', (body) => {
+    expect(parsePageClientMessage({ type: 'auto-undo', ...body })).toBeNull();
+  });
+  test('a close with no answer is refused', () => {
+    expect(parsePageClientMessage({ type: 'auto-close' })).toBeNull();
+  });
+});
+
+describe('auto-sensitivity page message', () => {
+  const message = { type: 'auto-sensitivity', itemId: 'x1', sensitivity: 'relaxed' };
+  test('takes the item and a known level', () => {
+    for (const sensitivity of ['strict', 'balanced', 'relaxed']) expect(parsePageClientMessage({ ...message, sensitivity })).toEqual({ ...message, sensitivity });
+  });
+  test.each([[{ itemId: '' }], [{ itemId: 7 }], [{ sensitivity: 'loose' }], [{ sensitivity: undefined }], [{ sensitivity: null }], [{ sessionId: 's2' }], [{ scope: 'user' }], [{ ruleId: 'r' }], [{ path: '/x' }], [{ accept: [] }]])('with %j it is refused', (over) => {
+    expect(parsePageClientMessage({ ...message, ...over })).toBeNull();
+  });
+  test('the form with a session needs one, and takes no other key', () => {
+    const full = { ...message, sessionId: 's1' };
+    expect(parseSessionSensitivity(full)).toEqual({ sessionId: 's1', itemId: 'x1', sensitivity: 'relaxed' });
+    for (const bad of [message, { ...full, sessionId: '' }, { ...full, sensitivity: 'loose' }, { ...full, root: '/r' }, null, []]) expect(parseSessionSensitivity(bad)).toBeNull();
   });
 });

@@ -13,6 +13,12 @@ export interface ModAgent {
   readonly place: { readonly kind: 'worktree' | 'branch'; readonly name: string; readonly path: string }
   readonly cwd?: string
   readonly question?: string
+  /** What tells which question `autoWait` is about (`questionAutoWait`). */
+  readonly dialogQuestion?: boolean
+  readonly turnQuestion?: { readonly text: string }
+  readonly ask?: { readonly openedAt: number; readonly spec: { readonly question: string } }
+  /** Not checked by `modView`. */
+  readonly autoWait?: unknown
   readonly monitorUrl?: string
   /** A session's summary of its current work: at most 2 lines. Sessions only. */
   readonly task?: string
@@ -218,3 +224,214 @@ export declare function barSizeText(barMinutes: number): string
 export declare function formatClock(ms: number, nowMs: number): string
 /** A chart's end: `now` while open, else its clock time. */
 export declare function chartEndText(toMs: number | undefined, nowMs: number): string
+// The countdown line (packages/model/src/auto-line.ts).
+export interface AutoWait {
+  readonly id: string
+  readonly openedAt: number
+  readonly endsAt: number
+}
+export interface AutoLine {
+  readonly question: string
+  readonly waitId: string
+  readonly startsAt: number
+  readonly endsAt: number
+  /** The wait is over: the line shows nothing and keeps its height. */
+  readonly over: boolean
+}
+export declare const AUTO_WAIT_WORDS: { readonly line: 'Automation may answer'; readonly hold: "I'll answer" }
+/** By the quarters that are left. */
+export declare const AUTO_RING_GLYPHS: readonly ['○', '◔', '◑', '◕', '●']
+export declare function questionAutoWait(agent: Pick<ModAgent, 'question' | 'dialogQuestion' | 'turnQuestion' | 'ask' | 'autoWait'>): AutoWait | undefined
+export declare function nextAutoLine(before: AutoLine | undefined, question: string | undefined, wait: AutoWait | undefined, nowMs: number): AutoLine | undefined
+/** The quarters that are left, 4 to 0. */
+export declare function autoLineStep(line: Pick<AutoLine, 'startsAt' | 'endsAt'>, nowMs: number): number
+export declare function waitRingSvg(step: number, alt: string): Drawing
+// The automation rules (packages/model/src/auto-rules.ts, auto-rules-edit.ts and auto-rules-api.ts).
+export type AutoScope = 'user' | 'project' | 'local'
+export declare const AUTO_SCOPES: readonly AutoScope[]
+export declare const RULE_TEXT_MAX: 300
+export declare const AUTO_WAIT_DEFAULT_S: 90
+export declare const AUTO_WAIT_MIN_S: 5
+export declare const AUTO_WAIT_MAX_S: 600
+export declare function isWaitSeconds(value: unknown): value is number
+export declare function ruleWaitSeconds(rule: { readonly waitSeconds?: number }): number
+export type AutoAction = 'approve' | 'decide'
+export type AutoSensitivity = 'strict' | 'balanced' | 'relaxed'
+export declare const AUTO_SENSITIVITIES: readonly AutoSensitivity[]
+export declare const SENSITIVITY_WORDS: Readonly<Record<AutoSensitivity, { readonly name: string; readonly hint: string }>>
+export declare function isSensitivity(value: unknown): value is AutoSensitivity
+/** `strict` for a rule that sets none. */
+export declare function ruleSensitivity(rule: { readonly sensitivity?: AutoSensitivity }): AutoSensitivity
+export interface AutoRule {
+  readonly id: string
+  readonly when: string
+  readonly action: AutoAction
+  readonly how?: string // a `decide` rule only
+  readonly waitSeconds?: number
+  readonly sensitivity?: AutoSensitivity
+  readonly enabled: boolean
+  readonly note?: string
+  readonly createdAt?: string
+  readonly updatedAt?: string
+}
+/** `null` removes the note, the how, the wait or the sensitivity. */
+export interface RulePatch {
+  readonly id?: string
+  readonly when?: string
+  readonly action?: AutoAction
+  readonly how?: string | null
+  readonly waitSeconds?: number | null
+  readonly sensitivity?: AutoSensitivity | null
+  readonly enabled?: boolean
+  readonly note?: string | null
+}
+export interface NewRule {
+  readonly id: string
+  readonly when: string
+  readonly enabled: boolean
+  readonly note?: string
+  readonly action?: AutoAction
+  readonly how?: string
+  readonly waitSeconds?: number
+  readonly sensitivity?: AutoSensitivity
+}
+export type AutoRuleChange =
+  | { readonly kind: 'add'; readonly scope: AutoScope; readonly rule: NewRule }
+  | { readonly kind: 'edit'; readonly scope: AutoScope; readonly id: string; readonly set: RulePatch }
+  | { readonly kind: 'delete'; readonly scope: AutoScope; readonly id: string }
+  | { readonly kind: 'move'; readonly scope: AutoScope; readonly id: string; readonly to: AutoScope; readonly set?: RulePatch }
+export interface RuleRef {
+  readonly scope: AutoScope
+  readonly id: string
+}
+export type EditCode = 'duplicate-id' | 'not-found' | 'bad-id' | 'bad-when' | 'bad-how' | 'bad-wait' | 'bad-sensitivity' | 'bad-note' | 'incomplete-rule' | 'unreadable-twin'
+export type AutoChangeCode = EditCode | 'stale' | 'untrusted' | 'bad-file' | 'activates' | 'trust-not-saved' | 'write-failed' | 'partial-write' | 'unsafe-path'
+export interface AutoRulesView {
+  readonly root: string
+  readonly engineOn: boolean
+  readonly files: readonly AutoFileView[] // user, project, local
+  readonly recent: readonly AutoLogView[] // newest first, at most 10, all projects
+}
+export interface AutoLogView {
+  readonly at: number
+  readonly ruleId: string
+  readonly scope: AutoScope
+  readonly root: string
+}
+export interface AutoFileView {
+  readonly scope: AutoScope
+  readonly path: string
+  readonly state: 'missing' | 'ok' | 'bad' // bad: not readable, not JSON, or an unknown version
+  readonly hash: string | null // null when missing or not readable
+  readonly trusted: boolean // always true for user, and for a missing file
+  readonly gitIgnored?: boolean // local only, and only inside git
+  readonly rules: readonly AutoRuleView[]
+  readonly unreadable: number
+}
+export interface AutoRuleView extends AutoRule {
+  readonly status: 'on' | 'off' | 'untrusted' | 'overridden' | 'turned-off'
+  readonly by?: AutoScope // for overridden and turned-off
+  readonly complete: boolean // false: an off entry that cannot be turned on as it is
+}
+export interface AutoChangeRequest {
+  readonly cwd: string
+  /** The root of the list the caller was shown. The session can move to another project, where the hashes can be equal. */
+  readonly root: string
+  /** For each file the changes touch, and each file of a rule in `accept`, the hash the caller was shown; null for a missing file. */
+  readonly expected: Readonly<Partial<Record<AutoScope, string | null>>>
+  readonly changes: readonly AutoRuleChange[]
+  readonly accept?: readonly RuleRef[]
+}
+export interface AutoTrustRequest {
+  readonly cwd: string
+  /** The root of the list the caller was shown. The session can move to another project, where the hashes can be equal. */
+  readonly root: string
+  readonly scope: 'project' | 'local'
+  readonly hash: string
+}
+export type AutoChangeAnswer =
+  | { readonly ok: true; readonly view: AutoRulesView }
+  | {
+      readonly ok: false
+      readonly code: AutoChangeCode
+      readonly message: string
+      readonly view: AutoRulesView
+      readonly change?: number
+      readonly activates?: readonly RuleRef[]
+      readonly paths?: readonly string[]
+    }
+export declare function parseAutoRuleChange(json: unknown): AutoRuleChange | null
+export declare function parseAutoRulesView(json: unknown): AutoRulesView | null
+export declare function parseAutoChangeAnswer(json: unknown): AutoChangeAnswer | null
+/** Text that is safe to draw: each hidden character becomes U+FFFD. For paths, which no rule check covers. */
+export declare function drawableText(text: string): string
+// The answers that Herd gave (packages/model/src/auto-card.ts).
+export declare const ANSWER_WORDS: {
+  readonly title: 'Answered for you'
+  readonly left: 'Left for you'
+  readonly close: 'Close'
+  readonly closeHint: 'Close. The answer stays.'
+  readonly undo: 'Undo'
+  readonly send: 'Undo and ask me again'
+  readonly copy: 'Copy the message'
+  readonly keep: 'Keep the answer'
+  readonly label: 'This goes to Claude. Change it if you like.'
+  readonly copyLabel: "Copy this into Claude's chat. Change it if you like."
+  readonly copied: "Copied. Paste it into Claude's chat."
+  readonly noCommand: 'It must not start with /.'
+  readonly notSent: 'Could not send. Try again.'
+  readonly notCopied: 'Could not copy it.'
+  readonly undoing: 'Undoing'
+  readonly undone: 'Undone'
+  readonly recent: 'Recent answers'
+  readonly rule: 'Your rule'
+  readonly level: 'Sensitivity'
+  readonly shared: 'This file is shared through git.'
+}
+/** One automatic answer as every view shows it. */
+export interface AnswerView {
+  readonly id?: string
+  readonly at: number
+  readonly question: string
+  readonly answer: string
+  readonly reason: string
+  /** `stopped`: it was left for the owner, so there is no `answer`. */
+  readonly state: 'given' | 'undoing' | 'undone' | 'stopped'
+  readonly status: string
+  /** None: it cannot be undone, or not again. */
+  readonly undo?: 'send' | 'copy'
+  readonly undoText?: string
+  /** The rule and its level. All three are set, or none. */
+  readonly ruleId?: string
+  readonly scope?: AutoScope
+  readonly sensitivity?: AutoSensitivity
+  /** One sentence about the level: why it did not change, or that it does not matter here. */
+  readonly levelNote?: string
+}
+export interface AnswerSession {
+  readonly id: string
+  readonly sessionId: string
+  readonly name: string
+}
+export interface BoardAnswer {
+  /** Its own over all sessions. */
+  readonly key: string
+  readonly sessionId: string
+  readonly name: string
+  readonly view: AnswerView
+}
+export interface AnswerBoard {
+  readonly cards: readonly BoardAnswer[]
+  /** The answers of a session that have no card. */
+  readonly recentOf: (id: string) => readonly BoardAnswer[]
+}
+/** The rule and its level in one line. Undefined with no level. */
+export declare function levelLine(view: AnswerView): string | undefined
+export declare function answerBoard(sessions: readonly AnswerSession[]): AnswerBoard
+/** The answers of a session in a snapshot, checked. Null when it is no session. */
+export declare function parseAnswerSession(value: unknown): AnswerSession | null
+export declare function isUndoText(text: string): boolean
+/** What the Docs link shows, and its name for a screen reader. */
+export declare const DOCS_WORDS: { readonly label: 'Docs'; readonly name: 'Docs: Herd documentation' }
+/** The part of the guide that each panel opens. */
+export declare const HERD_DOCS: Readonly<Record<'agents' | 'context' | 'page' | 'pane' | 'rules', string>>

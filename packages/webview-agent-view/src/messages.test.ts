@@ -54,3 +54,39 @@ describe('parseViewMessage open-monitor', () => {
     expect(parseViewMessage({ type: 'open-monitor' })).toBeNull();
   });
 });
+
+describe('parseViewMessage auto-hold', () => {
+  test('needs a session and a wait', () => {
+    expect(parseViewMessage({ type: 'auto-hold', sessionId: 's1', waitId: 'w1', more: 1 })).toEqual({ type: 'auto-hold', sessionId: 's1', waitId: 'w1' });
+    expect(parseViewMessage({ type: 'auto-hold', sessionId: 's1' })).toBeNull();
+    expect(parseViewMessage({ type: 'auto-hold', waitId: 'w1' })).toBeNull();
+  });
+});
+
+describe('parseViewMessage of an answer', () => {
+  test('auto-undo needs a session, an answer, and a text that can go to Claude', () => {
+    const undo = { type: 'auto-undo', sessionId: 's1', answerId: 'a1', text: 'Stop.' };
+    expect(parseViewMessage({ ...undo, more: 1 })).toEqual(undo);
+    for (const bad of [{ sessionId: 1 }, { answerId: '' }, { text: ' ' }, { text: '/clear' }]) expect(parseViewMessage({ ...undo, ...bad })).toBeNull();
+  });
+  test('auto-close needs a session and an answer', () => {
+    expect(parseViewMessage({ type: 'auto-close', sessionId: 's1', answerId: 'a1' })).toEqual({ type: 'auto-close', sessionId: 's1', answerId: 'a1' });
+    expect(parseViewMessage({ type: 'auto-close', sessionId: 's1' })).toBeNull();
+    expect(parseViewMessage({ type: 'auto-close', answerId: 'a1' })).toBeNull();
+  });
+});
+
+describe('parseViewMessage of a level', () => {
+  test('auto-sensitivity needs a session, an item and a known level, and takes no other key', () => {
+    const message = { type: 'auto-sensitivity', sessionId: 's1', itemId: 'x1', sensitivity: 'balanced' };
+    expect(parseViewMessage(message)).toEqual(message);
+    for (const bad of [{ sessionId: '' }, { sessionId: 7 }, { itemId: '' }, { sensitivity: 'loose' }, { sensitivity: undefined }, { scope: 'user' }]) expect(parseViewMessage({ ...message, ...bad })).toBeNull();
+  });
+});
+
+describe('parseViewMessage open-docs', () => {
+  test('takes a known section only, and never an address', () => {
+    expect(parseViewMessage({ type: 'open-docs', section: 'agents', url: 'https://evil.example' })).toEqual({ type: 'open-docs', section: 'agents' });
+    for (const section of [undefined, 'nope', 'toString', 'https://evil.example', 3]) expect(parseViewMessage({ type: 'open-docs', section })).toBeNull();
+  });
+});

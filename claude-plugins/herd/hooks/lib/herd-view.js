@@ -23,6 +23,44 @@ function num(record, key) {
   const value = record[key];
   return typeof value === "number" && Number.isFinite(value) ? value : void 0;
 }
+function bool(record, key) {
+  const value = record[key];
+  return typeof value === "boolean" ? value : void 0;
+}
+
+// ../../packages/model/src/prompt-excerpt.ts
+var PROMPT_MAX = 4e3;
+
+// ../../packages/model/src/hook-event.ts
+function isTaskNotification(prompt) {
+  return prompt.trimStart().startsWith("<task-notification>");
+}
+
+// ../../packages/model/src/auto-rules.ts
+var AUTO_SCOPES = ["user", "project", "local"];
+var AUTO_WAIT_DEFAULT_S = 90;
+var AUTO_WAIT_MIN_S = 5;
+var AUTO_WAIT_MAX_S = 600;
+var AUTO_SENSITIVITIES = ["strict", "balanced", "relaxed"];
+var SENSITIVITY_WORDS = {
+  strict: { name: "Strict", hint: "Also stops on a risky word anywhere in the text around the question." },
+  balanced: { name: "Balanced", hint: "Also stops on a risky word in the question, its options, a plan or the whole chat message." },
+  relaxed: { name: "Relaxed", hint: "Only the agent decides. No second check if it misjudges a risky step." }
+};
+var RULE_TEXT_MAX = 300;
+var HIDDEN_CHAR = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
+function isWaitSeconds(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= AUTO_WAIT_MIN_S && value <= AUTO_WAIT_MAX_S;
+}
+function ruleWaitSeconds({ waitSeconds }) {
+  return waitSeconds ?? AUTO_WAIT_DEFAULT_S;
+}
+function isSensitivity(value) {
+  return AUTO_SENSITIVITIES.some((level) => level === value);
+}
+function ruleSensitivity({ sensitivity }) {
+  return sensitivity ?? "strict";
+}
 
 // ../../packages/model/src/design-tokens.ts
 var PALETTE = {
@@ -354,9 +392,9 @@ var AVATARS = {
   "docs-writer": "\u{1F4DD}"
 };
 var REPO_COLOURS = ["#c4a7ff", "#7ee0c8", "#f4d35e", "#8ab4f8", "#f28b82", "#a8dab5", "#fdcfe8", "#fbbc04"];
-function hash(text) {
+function hash(text2) {
   let h = 0;
-  for (const ch of text) h = h * 31 + (ch.codePointAt(0) ?? 0) >>> 0;
+  for (const ch of text2) h = h * 31 + (ch.codePointAt(0) ?? 0) >>> 0;
   return h;
 }
 function avatarFor(agent) {
@@ -720,6 +758,414 @@ function isMonitorUrl(url) {
   return parsed.protocol === "https:" && parsed.hostname === "claude.ai" && parsed.username === "" && parsed.password === "" && parsed.port === "" && PATH.test(parsed.pathname);
 }
 
+// ../../packages/model/src/auto-rules-api.ts
+var CHANGE_CODES = {
+  "duplicate-id": true,
+  "not-found": true,
+  "bad-id": true,
+  "bad-when": true,
+  "bad-how": true,
+  "bad-wait": true,
+  "bad-sensitivity": true,
+  "bad-note": true,
+  "incomplete-rule": true,
+  "unreadable-twin": true,
+  stale: true,
+  untrusted: true,
+  "bad-file": true,
+  activates: true,
+  "trust-not-saved": true,
+  "write-failed": true,
+  "partial-write": true,
+  "unsafe-path": true
+};
+var RULE_STATUSES = { on: true, off: true, untrusted: true, overridden: true, "turned-off": true };
+function isChangeCode(value) {
+  return Object.hasOwn(CHANGE_CODES, value);
+}
+function isRuleStatus(value) {
+  return Object.hasOwn(RULE_STATUSES, value);
+}
+function isScope(value) {
+  return AUTO_SCOPES.some((scope) => scope === value);
+}
+function listOf(value, parse) {
+  if (!Array.isArray(value)) return null;
+  const items = value;
+  const parsed = [];
+  for (const item of items) {
+    const next = parse(item);
+    if (next === null) return null;
+    parsed.push(next);
+  }
+  return parsed;
+}
+var text = (value) => typeof value === "string" ? value : null;
+function parseRef(json) {
+  if (!isRecord(json)) return null;
+  const { scope } = json;
+  const id = str(json, "id");
+  return isScope(scope) && id !== void 0 ? { scope, id } : null;
+}
+var RULE_KEYS = ["id", "when", "action", "how", "waitSeconds", "sensitivity", "enabled", "note"];
+var CHANGE_KEYS = {
+  add: ["kind", "scope", "rule"],
+  edit: ["kind", "scope", "id", "set"],
+  delete: ["kind", "scope", "id"],
+  move: ["kind", "scope", "id", "to", "set"]
+};
+function isKind(value) {
+  return typeof value === "string" && Object.hasOwn(CHANGE_KEYS, value);
+}
+function hasOnly(json, keys) {
+  return Object.keys(json).every((key) => keys.includes(key));
+}
+function isAction(value) {
+  return value === "approve" || value === "decide";
+}
+function parsePatch(json) {
+  if (!isRecord(json) || !hasOnly(json, RULE_KEYS)) return null;
+  const { id, when, action, how, waitSeconds, sensitivity, enabled, note } = json;
+  if (id !== void 0 && typeof id !== "string") return null;
+  if (when !== void 0 && typeof when !== "string") return null;
+  if (enabled !== void 0 && typeof enabled !== "boolean") return null;
+  if (note !== void 0 && note !== null && typeof note !== "string") return null;
+  if (action !== void 0 && !isAction(action)) return null;
+  if (how !== void 0 && how !== null && typeof how !== "string") return null;
+  if (waitSeconds !== void 0 && waitSeconds !== null && typeof waitSeconds !== "number") return null;
+  if (sensitivity !== void 0 && sensitivity !== null && !isSensitivity(sensitivity)) return null;
+  return {
+    ...id === void 0 ? {} : { id },
+    ...when === void 0 ? {} : { when },
+    ...action === void 0 ? {} : { action },
+    ...how === void 0 ? {} : { how },
+    ...waitSeconds === void 0 ? {} : { waitSeconds },
+    ...sensitivity === void 0 ? {} : { sensitivity },
+    ...enabled === void 0 ? {} : { enabled },
+    ...note === void 0 ? {} : { note }
+  };
+}
+function parseNewRule(json) {
+  if (!isRecord(json) || !hasOnly(json, RULE_KEYS)) return null;
+  const { action, sensitivity } = json;
+  const how = str(json, "how");
+  const waitSeconds = num(json, "waitSeconds");
+  if (action !== void 0 && !isAction(action)) return null;
+  if (json["how"] !== void 0 && how === void 0) return null;
+  if (json["waitSeconds"] !== void 0 && waitSeconds === void 0) return null;
+  if (sensitivity !== void 0 && !isSensitivity(sensitivity)) return null;
+  const id = str(json, "id");
+  const when = str(json, "when");
+  const enabled = bool(json, "enabled");
+  const note = str(json, "note");
+  if (id === void 0 || when === void 0 || enabled === void 0) return null;
+  if (json["note"] !== void 0 && note === void 0) return null;
+  return {
+    id,
+    when,
+    enabled,
+    ...note === void 0 ? {} : { note },
+    ...action === void 0 ? {} : { action },
+    ...how === void 0 ? {} : { how },
+    ...waitSeconds === void 0 ? {} : { waitSeconds },
+    ...sensitivity === void 0 ? {} : { sensitivity }
+  };
+}
+function parseAutoRuleChange(json) {
+  if (!isRecord(json)) return null;
+  const { kind, scope } = json;
+  if (!isKind(kind) || !isScope(scope) || !hasOnly(json, CHANGE_KEYS[kind])) return null;
+  if (kind === "add") {
+    const rule = parseNewRule(json["rule"]);
+    return rule === null ? null : { kind, scope, rule };
+  }
+  const id = str(json, "id");
+  if (id === void 0) return null;
+  if (kind === "delete") return { kind, scope, id };
+  if (kind === "edit") {
+    const set2 = parsePatch(json["set"]);
+    return set2 === null ? null : { kind, scope, id, set: set2 };
+  }
+  const { to } = json;
+  if (!isScope(to) || to === scope) return null;
+  if (json["set"] === void 0) return { kind, scope, id, to };
+  const set = parsePatch(json["set"]);
+  return set === null ? null : { kind, scope, id, to, set };
+}
+function parseRuleView(json) {
+  if (!isRecord(json)) return null;
+  const id = str(json, "id");
+  const when = str(json, "when");
+  const enabled = bool(json, "enabled");
+  const status = str(json, "status");
+  const complete = bool(json, "complete");
+  const note = str(json, "note");
+  const createdAt = str(json, "createdAt");
+  const updatedAt = str(json, "updatedAt");
+  const how = str(json, "how");
+  const { action, by, waitSeconds, sensitivity } = json;
+  if (id === void 0 || when === void 0 || !isAction(action) || enabled === void 0) return null;
+  if (action === "decide" ? how === void 0 : json["how"] !== void 0) return null;
+  if (waitSeconds !== void 0 && !isWaitSeconds(waitSeconds)) return null;
+  if (sensitivity !== void 0 && !isSensitivity(sensitivity)) return null;
+  if (status === void 0 || !isRuleStatus(status) || complete === void 0) return null;
+  if (by !== void 0 && !isScope(by)) return null;
+  if (json["note"] !== void 0 && note === void 0) return null;
+  if (json["createdAt"] !== void 0 && createdAt === void 0) return null;
+  if (json["updatedAt"] !== void 0 && updatedAt === void 0) return null;
+  return {
+    id,
+    when,
+    action,
+    ...how === void 0 ? {} : { how },
+    ...waitSeconds === void 0 ? {} : { waitSeconds },
+    ...sensitivity === void 0 ? {} : { sensitivity },
+    enabled,
+    ...note === void 0 ? {} : { note },
+    ...createdAt === void 0 ? {} : { createdAt },
+    ...updatedAt === void 0 ? {} : { updatedAt },
+    status,
+    ...by === void 0 ? {} : { by },
+    complete
+  };
+}
+function parseFileView(json) {
+  if (!isRecord(json)) return null;
+  const { scope, state, hash: hash2 } = json;
+  const path = str(json, "path");
+  const trusted = bool(json, "trusted");
+  const gitIgnored = bool(json, "gitIgnored");
+  const rules = listOf(json["rules"], parseRuleView);
+  const unreadable = num(json, "unreadable");
+  if (!isScope(scope) || path === void 0 || state !== "missing" && state !== "ok" && state !== "bad") return null;
+  if (hash2 !== null && typeof hash2 !== "string" || trusted === void 0 || rules === null || unreadable === void 0) return null;
+  if (json["gitIgnored"] !== void 0 && gitIgnored === void 0) return null;
+  return { scope, path, state, hash: hash2, trusted, ...gitIgnored === void 0 ? {} : { gitIgnored }, rules, unreadable };
+}
+function parseLogView(json) {
+  if (!isRecord(json)) return null;
+  const at2 = num(json, "at");
+  const ruleId = str(json, "ruleId");
+  const { scope } = json;
+  const root = str(json, "root");
+  return at2 === void 0 || ruleId === void 0 || !isScope(scope) || root === void 0 ? null : { at: at2, ruleId, scope, root };
+}
+function parseAutoRulesView(json) {
+  if (!isRecord(json)) return null;
+  const root = str(json, "root");
+  const engineOn = bool(json, "engineOn");
+  const files = listOf(json["files"], parseFileView);
+  const recent = listOf(json["recent"], parseLogView);
+  return root === void 0 || engineOn === void 0 || files === null || recent === null ? null : { root, engineOn, files, recent };
+}
+function parseAutoChangeAnswer(json) {
+  if (!isRecord(json)) return null;
+  const ok = bool(json, "ok");
+  const view = parseAutoRulesView(json["view"]);
+  if (ok === void 0 || view === null) return null;
+  if (ok) return { ok, view };
+  const code = str(json, "code");
+  const message = str(json, "message");
+  if (code === void 0 || !isChangeCode(code) || message === void 0) return null;
+  const change = num(json, "change");
+  const activates = json["activates"] === void 0 ? void 0 : listOf(json["activates"], parseRef);
+  const paths = json["paths"] === void 0 ? void 0 : listOf(json["paths"], text);
+  if (json["change"] !== void 0 && change === void 0 || activates === null || paths === null) return null;
+  return {
+    ok,
+    code,
+    message,
+    view,
+    ...change === void 0 ? {} : { change },
+    ...activates === void 0 ? {} : { activates },
+    ...paths === void 0 ? {} : { paths }
+  };
+}
+function drawableText(text2) {
+  return text2.replace(new RegExp(HIDDEN_CHAR.source, "gu"), "\uFFFD");
+}
+
+// ../../packages/model/src/auto-card.ts
+var UNDO_TEXT_MAX = PROMPT_MAX;
+var ANSWER_CARDS_MAX = 3;
+var QUOTE_MAX = 1800;
+var ANSWER_WORDS = {
+  title: "Answered for you",
+  left: "Left for you",
+  close: "Close",
+  closeHint: "Close. The answer stays.",
+  undo: "Undo",
+  send: "Undo and ask me again",
+  copy: "Copy the message",
+  keep: "Keep the answer",
+  label: "This goes to Claude. Change it if you like.",
+  copyLabel: "Copy this into Claude's chat. Change it if you like.",
+  copied: "Copied. Paste it into Claude's chat.",
+  noCommand: "It must not start with /.",
+  notSent: "Could not send. Try again.",
+  notCopied: "Could not copy it.",
+  undoing: "Undoing",
+  undone: "Undone",
+  recent: "Recent answers",
+  rule: "Your rule",
+  level: "Sensitivity",
+  shared: "This file is shared through git."
+};
+var REFUSED_NOTES = {
+  untrusted: "The level did not change: the rule file is not trusted.",
+  gone: "The level did not change: the rule is gone or was changed.",
+  inactive: "The level did not change: this rule is off, or another rule with its id is in use.",
+  failed: "The level did not change: the rule file could not be written."
+};
+var AGENT_STOP_NOTE = "Sensitivity does not change this.";
+function quote(text2) {
+  const safe = text2.trim().split(/\r?\n/).map(drawableText).join("\n").replace(/["\u201C-\u201F]/g, "'").replace(/@(?=\S)/g, "@ ");
+  return `"${safe.length > QUOTE_MAX ? `${safe.slice(0, QUOTE_MAX).replace(/[\uD800-\uDBFF]$/, "")}\u2026` : safe}"`;
+}
+function undoText(question, answer) {
+  return `Stop. I do not agree with this answer: ${quote(answer)} (question: ${quote(question)}).
+Undo the work that used it. Tell me if something cannot be undone.
+Then ask me the question again.`;
+}
+function isUndoText(text2) {
+  const start = text2.trimStart();
+  return start !== "" && !start.startsWith("/") && !isTaskNotification(start) && text2.length <= UNDO_TEXT_MAX;
+}
+function answeredItems({ autoContinues = [] }) {
+  const newest = autoContinues.toReversed();
+  const cards = newest.filter((item) => item.id !== void 0).filter((item) => item.closed !== true && item.undone !== true).slice(0, ANSWER_CARDS_MAX);
+  return { cards, recent: newest.filter((item) => !cards.some(({ id }) => id === item.id)) };
+}
+function answerReason({ why, ruleId }) {
+  const said = why.trim();
+  const end = said === "" || /[.!?]$/.test(said) ? "" : ".";
+  return `${said}${end} Your rule: ${ruleId}.`.trimStart();
+}
+function answerProgress(session, item) {
+  if (session.failReason !== void 0) return void 0;
+  const { autoContinues = [], autoSincePrompt = 0 } = session;
+  const older = autoContinues.length - autoContinues.findIndex(({ id }) => id === item.id) > autoSincePrompt;
+  const finished = older || session.stoppedAt !== void 0 || session.endedAt !== void 0 || (session.turnStartedAt ?? 0) > item.at;
+  return finished ? "Claude finished the work" : "Claude goes on with it";
+}
+function undoWay({ undoReady, closedAt }, item) {
+  if (closedAt !== void 0 || item.id === void 0 || item.undoing === true || item.undone === true) return void 0;
+  return undoReady === true ? "send" : "copy";
+}
+function undoingText({ answer }) {
+  return `Claude is undoing the work that used "${answer}"`;
+}
+function levelView(ruleId, { scope, sensitivity, levelRefused }) {
+  return {
+    ...scope === void 0 || sensitivity === void 0 ? {} : { ruleId, scope, sensitivity: isSensitivity(sensitivity) ? sensitivity : "strict" },
+    ...levelRefused === void 0 ? {} : { levelNote: REFUSED_NOTES[levelRefused] }
+  };
+}
+function levelLine({ state, ruleId, sensitivity }) {
+  if (ruleId === void 0 || sensitivity === void 0) return void 0;
+  const level = `${ANSWER_WORDS.level}: ${SENSITIVITY_WORDS[sensitivity].name}`;
+  return state === "stopped" ? `${ANSWER_WORDS.rule}: ${ruleId} \xB7 ${level}` : level;
+}
+function stopView(item) {
+  const { id, at: at2, question, stop } = item;
+  const view = { id, at: at2, question, answer: "", state: "stopped", status: "" };
+  if (stop.by === "agent") return { ...view, reason: stop.why, levelNote: AGENT_STOP_NOTE };
+  return { ...view, reason: `Stopped by the word "${drawableText(stop.word)}".`, ...levelView(stop.ruleId, item) };
+}
+function answerView(session, item) {
+  const { at: at2, question } = item;
+  if (item.id === void 0) return { at: at2, question, answer: "", reason: answerReason({ why: "", ruleId: item.ruleId }), state: "given", status: "" };
+  const view = { id: item.id, at: at2, question, answer: item.answer, reason: answerReason(item), ...levelView(item.ruleId, item) };
+  if (item.undone === true) return { ...view, state: "undone", status: ANSWER_WORDS.undone };
+  if (item.undoing === true) return { ...view, state: "undoing", status: undoingText(item) };
+  const undo = undoWay(session, item);
+  return { ...view, state: "given", status: answerProgress(session, item) ?? "", ...undo === void 0 ? {} : { undo, undoText: undoText(question, item.answer) } };
+}
+var newestFirst = (a, b) => b.at - a.at;
+function answerViews(session) {
+  const { cards, recent } = answeredItems(session);
+  const view = (item) => answerView(session, item);
+  const stops = (session.autoStops ?? []).toReversed();
+  const hasCard = ({ stop, closed }) => stop.by === "word" && closed !== true;
+  const open = [...cards.map(view), ...stops.filter(hasCard).map(stopView)].sort(newestFirst);
+  const others = [...open.slice(ANSWER_CARDS_MAX), ...recent.map(view), ...stops.filter((stop) => !hasCard(stop)).map(stopView)];
+  return { cards: open.slice(0, ANSWER_CARDS_MAX), recent: others.sort(newestFirst) };
+}
+function answerBoard(sessions) {
+  const newest = (a, b) => b.view.at - a.view.at;
+  const all = sessions.map((session) => {
+    const { cards: cards2, recent } = answerViews(session);
+    const { id, sessionId, name } = session;
+    const place = (view) => ({ key: `${id} ${view.id ?? `at ${String(view.at)}`}`, sessionId, name, view });
+    return { id, cards: cards2.map(place), recent: recent.map(place) };
+  });
+  const cards = all.flatMap((of) => of.cards).sort(newest).slice(0, ANSWER_CARDS_MAX);
+  return {
+    cards,
+    recentOf: (id) => all.filter((of) => of.id === id).flatMap((of) => [...of.cards.filter((answer) => !cards.includes(answer)), ...of.recent]).sort(newest)
+  };
+}
+var REFUSALS = ["untrusted", "gone", "inactive", "failed"];
+function parseLevel(value) {
+  const scope = AUTO_SCOPES.find((known) => known === value["scope"]);
+  const { sensitivity } = value;
+  const levelRefused = REFUSALS.find((known) => known === value["levelRefused"]);
+  return {
+    ...scope === void 0 ? {} : { scope },
+    ...sensitivity === void 0 ? {} : { sensitivity: isSensitivity(sensitivity) ? sensitivity : "strict" },
+    ...levelRefused === void 0 ? {} : { levelRefused }
+  };
+}
+function parseReason(value) {
+  if (!isRecord(value)) return null;
+  const word = str(value, "word");
+  const ruleId = str(value, "ruleId");
+  const why = str(value, "why");
+  if (value["by"] === "word") return word === void 0 || ruleId === void 0 ? null : { by: "word", word, ruleId };
+  return value["by"] === "agent" && why !== void 0 ? { by: "agent", why } : null;
+}
+function parseStop(value) {
+  if (!isRecord(value)) return null;
+  const id = str(value, "id") ?? "";
+  const at2 = num(value, "at");
+  const question = str(value, "question");
+  const stop = parseReason(value["stop"]);
+  if (id === "" || at2 === void 0 || question === void 0 || stop === null) return null;
+  return { id, at: at2, question, stop, ...parseLevel(value), ...value["closed"] === true ? { closed: true } : {} };
+}
+var listOf2 = (value) => Array.isArray(value) ? value : [];
+function parseItem(value) {
+  if (!isRecord(value)) return null;
+  const at2 = num(value, "at");
+  const ruleId = str(value, "ruleId");
+  const question = str(value, "question");
+  if (at2 === void 0 || ruleId === void 0 || question === void 0) return null;
+  const id = str(value, "id");
+  const answer = str(value, "answer");
+  const why = str(value, "why");
+  if (id === void 0 || id === "" || answer === void 0 || why === void 0) return { at: at2, ruleId, question };
+  return { at: at2, ruleId, question, id, answer, why, ...parseLevel(value), ...value["closed"] === true ? { closed: true } : {}, ...value["undoing"] === true ? { undoing: true } : {}, ...value["undone"] === true ? { undone: true } : {} };
+}
+function parseAnswerSession(value) {
+  if (!isRecord(value) || str(value, "kind") !== "session") return null;
+  const id = str(value, "id");
+  const sessionId = str(value, "sessionId");
+  const name = str(value, "name");
+  if (id === void 0 || sessionId === void 0 || name === void 0) return null;
+  const numbers = { stoppedAt: num(value, "stoppedAt"), endedAt: num(value, "endedAt"), closedAt: num(value, "closedAt"), turnStartedAt: num(value, "turnStartedAt"), autoSincePrompt: num(value, "autoSincePrompt") };
+  const failReason = str(value, "failReason");
+  return {
+    id,
+    sessionId,
+    name,
+    autoContinues: listOf2(value["autoContinues"]).flatMap((item) => parseItem(item) ?? []),
+    autoStops: listOf2(value["autoStops"]).flatMap((item) => parseStop(item) ?? []),
+    ...Object.fromEntries(Object.entries(numbers).filter(([, n]) => n !== void 0)),
+    ...failReason === void 0 ? {} : { failReason },
+    ...value["undoReady"] === true ? { undoReady: true } : {}
+  };
+}
+
 // ../../packages/model/src/task-picture.ts
 var NO_GROUP = "Tasks";
 var WORKING = ["running", "review", "fixing"];
@@ -971,6 +1417,70 @@ function terminalBars(chart, cells) {
   );
 }
 
+// ../../packages/model/src/docs-links.ts
+var REPO = "https://github.com/bnayae/awesome-claude/blob/main";
+var EXTENSION = `${REPO}/extensions/herd/README.md`;
+var PLUGIN = `${REPO}/claude-plugins/herd/README.md`;
+var HERD_DOCS = {
+  agents: `${EXTENSION}#agents`,
+  context: `${EXTENSION}#context`,
+  page: `${PLUGIN}#watch-one-job-in-detail-the-monitor-skill`,
+  pane: `${PLUGIN}#the-herd-pane-inside-claude`,
+  rules: `${PLUGIN}#automation-rules-answer-a-question-by-itself`
+};
+var DOCS_WORDS = { label: "Docs", name: "Docs: Herd documentation" };
+
+// ../../packages/model/src/auto-line.ts
+var AUTO_WAIT_WORDS = { line: "Automation may answer", hold: "I'll answer" };
+var AUTO_RING_GLYPHS = ["\u25CB", "\u25D4", "\u25D1", "\u25D5", "\u25CF"];
+function parseWait(value) {
+  if (!isRecord(value)) return void 0;
+  const id = str(value, "id");
+  const openedAt = num(value, "openedAt");
+  const endsAt = num(value, "endsAt");
+  return id === void 0 || openedAt === void 0 || endsAt === void 0 ? void 0 : { id, openedAt, endsAt };
+}
+var isAskWait = (wait, ask) => wait.openedAt === ask?.openedAt;
+function questionAutoWait(agent) {
+  const { question, dialogQuestion, turnQuestion, ask } = agent;
+  const wait = parseWait(agent.autoWait);
+  if (wait === void 0 || question === void 0) return void 0;
+  if (isAskWait(wait, ask)) return dialogQuestion !== true && question === ask?.spec.question ? wait : void 0;
+  return dialogQuestion === true || question === turnQuestion?.text ? wait : void 0;
+}
+function autoLineLeft({ startsAt, endsAt }, nowMs) {
+  return endsAt <= nowMs ? 0 : Math.min(1, (endsAt - nowMs) / (endsAt - startsAt));
+}
+function autoLineStep(line, nowMs) {
+  return Math.ceil(autoLineLeft(line, nowMs) * 4);
+}
+function nextAutoLine(before, question, wait, nowMs) {
+  if (question === void 0) return void 0;
+  const same = before?.question === question ? before : void 0;
+  if (wait === void 0) return same === void 0 || same.over ? same : { ...same, over: true };
+  const { id: waitId, openedAt, endsAt } = wait;
+  if (same?.waitId !== waitId) return { question, waitId, startsAt: openedAt, endsAt, over: false };
+  const line = same.over ? { ...same, over: false } : same;
+  if (line.endsAt === endsAt) return line;
+  const left = autoLineLeft(line, nowMs);
+  const startsAt = left > 0 && endsAt > nowMs ? endsAt - (endsAt - nowMs) / left : openedAt;
+  return { ...line, startsAt, endsAt };
+}
+var BOX = 14;
+var RADIUS = 6;
+var STROKE = 2;
+function waitRingSvg(step, alt) {
+  const circle = `cx="7" cy="7" r="${String(RADIUS)}" fill="none" stroke="${INK.dim}" stroke-width="${String(STROKE)}"`;
+  const arc = step > 0 ? `<circle ${circle} pathLength="100" stroke-dasharray="${String(step * 25)} 100" transform="rotate(-90 7 7)"/>` : "";
+  const size = String(BOX);
+  return {
+    source: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle ${circle} stroke-opacity="0.3"/>${arc}</svg>`,
+    alt,
+    width: BOX,
+    height: BOX
+  };
+}
+
 // ../../packages/model/src/pane-drawings.ts
 var RING_STATES = ["running", "near", "quiet"];
 var GLYPH_SIZE = 11;
@@ -1114,9 +1624,9 @@ function cardChips(a, grouping, summary) {
   const flat = grouping === "flat";
   if (a.place.name !== "" || flat) {
     const worktree = a.place.kind === "worktree";
-    const text = `${worktree ? CHIP_GLYPH.worktree : CHIP_GLYPH.branch} ${a.place.name}`;
+    const text2 = `${worktree ? CHIP_GLYPH.worktree : CHIP_GLYPH.branch} ${a.place.name}`;
     const title = `${worktree ? "Worktree" : "Branch"} ${a.place.name}`;
-    chips.push(flat ? { kind: "place", repo: a.repo.name, text, title } : { kind: "place", text, title });
+    chips.push(flat ? { kind: "place", repo: a.repo.name, text: text2, title } : { kind: "place", text: text2, title });
   }
   const t = a.tasks;
   if (t !== void 0 && t.total > 0 && !(summary !== null && summary.total > 0)) {
@@ -1136,12 +1646,22 @@ export {
   AGENT_STATE_GLYPH,
   AGENT_STATE_LABEL,
   AGENT_STATE_TONE,
+  ANSWER_WORDS,
+  AUTO_RING_GLYPHS,
+  AUTO_SCOPES,
+  AUTO_SENSITIVITIES,
+  AUTO_WAIT_DEFAULT_S,
+  AUTO_WAIT_MAX_S,
+  AUTO_WAIT_MIN_S,
+  AUTO_WAIT_WORDS,
   BAND_WORDS,
   CHART_TEXT,
   CHIP_GLYPH,
+  DOCS_WORDS,
   DONE_WORD,
   GLYPH,
   GUESSED_WORD,
+  HERD_DOCS,
   INK,
   NO_TASK_LINE_WORD,
   ON_TONE,
@@ -1150,33 +1670,50 @@ export {
   PALETTE,
   PICTURE_AGENT_STATE,
   ROW_WORDS,
+  RULE_TEXT_MAX,
+  SENSITIVITY_WORDS,
   TASK_STATES,
   TASK_STATE_GLYPH,
   TASK_STATE_LABEL,
   TASK_STATE_TONE,
   activityChartSvg,
   agentSpan,
+  answerBoard,
+  autoLineStep,
   bandTasks,
   barSizeText,
   cardChips,
   cardIsEmpty,
   chartEndText,
   doneFoldLine,
+  drawableText,
   formatClock,
   headLineNow,
   isFinished,
   isMonitorUrl,
+  isSensitivity,
+  isUndoText,
+  isWaitSeconds,
   kpiCells,
   kpiLine,
+  levelLine,
   milestoneCount,
   modView,
   moreTasksLine,
   needsYouLine,
+  nextAutoLine,
   noTaskLine,
   parseAgent,
+  parseAnswerSession,
+  parseAutoChangeAnswer,
+  parseAutoRuleChange,
+  parseAutoRulesView,
   parseSnapshotAgent,
   parseTaskList,
   pctDoneText,
+  questionAutoWait,
+  ruleSensitivity,
+  ruleWaitSeconds,
   sessionActivity,
   sessionMarks,
   sessionSummary,
@@ -1185,5 +1722,6 @@ export {
   stateIconSvg,
   taskListModel,
   taskWaits,
-  terminalBars
+  terminalBars,
+  waitRingSvg
 };

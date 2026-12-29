@@ -45,6 +45,10 @@ h1 { margin: 0; font-size: 1.45rem; font-weight: 600; text-wrap: balance; }
 .live { font-family: var(--font-mono); font-size: .78rem; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--wait); }
 .live.on .dot { background: var(--ok); }
+.head-end { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.docs { color: var(--muted); font-size: .85rem; }
+.docs:hover { color: var(--fg); }
+.docs:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .summary { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 10px; }
 .count { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
 .count b { font-size: 1.6rem; font-weight: 600; }
@@ -129,9 +133,28 @@ tr.agent.main td { padding: 9px 12px; font-size: .92rem; }
 .btn { font: inherit; font-size: .9rem; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); cursor: pointer; }
 .btn.secondary { background: transparent; color: var(--accent); }
 .btn:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.btn[disabled] { opacity: .5; cursor: default; }
+.btn[disabled], .btn[aria-disabled="true"] { opacity: .5; cursor: default; }
 textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); resize: vertical; }
 .ask-status { font-size: .85rem; color: var(--muted); }
+/* The countdown line (only Herd's local page fills it): a rule may answer this question. Calm on purpose: no number, no
+   warning colour. It keeps its height when it fades out, so nothing on the card moves. */
+.ask.counting .pulse { animation: none; }
+.auto-wait { height: 24px; display: flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--muted); transition: opacity .5s; }
+.auto-wait.gone { opacity: 0; visibility: hidden; transition: opacity .5s, visibility 0s .5s; }
+.auto-say { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.auto-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.auto-ring { width: 14px; height: 14px; flex: none; transform: rotate(-90deg); }
+.auto-ring circle { fill: none; stroke: var(--line); stroke-width: 2; }
+/* It starts inside its run (a negative delay), so no script moves it. */
+.auto-ring .arc { stroke: var(--muted); stroke-dasharray: 100; animation: ring-empty var(--ring-ms) linear var(--ring-at) both; }
+@keyframes ring-empty { from { stroke-dashoffset: 0 } to { stroke-dashoffset: 100 } }
+.auto-hold { font: inherit; padding: 2px 0; border: 0; border-radius: 4px; background: none; color: var(--accent); white-space: nowrap; cursor: pointer; }
+.auto-hold:hover { text-decoration: underline; }
+.auto-hold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The keyboard focus comes here when "I'll answer" goes. */
+.ask-q:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 2px; }
+.auto-hold[aria-disabled="true"] { color: var(--muted); text-decoration: none; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .auto-ring .arc { animation-timing-function: steps(4, end); } .auto-wait, .auto-wait.gone { transition: none; } }
 .needs-item { display: grid; gap: 2px; }
 .needs-item + .needs-item { margin-top: 8px; }
 .ask.answered { border-color: var(--ok); }
@@ -140,10 +163,44 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 .trust-path { font-family: var(--font-mono); font-size: .85rem; overflow-wrap: anywhere; }
 .trust-scope { color: var(--muted); font-size: .82rem; }
 .trust-rules { margin: 0; padding-left: 18px; font-size: .9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.trust-how, .trust-wait, .trust-level, .trust-hint { color: var(--muted); }
 .trust-file .btn { justify-self: start; }
-.auto-log { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; display: grid; gap: 6px; }
-.auto-log h2 { margin: 0; font-size: .9rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
-.auto-log ul { margin: 0; padding-left: 18px; font-size: .9rem; overflow-wrap: anywhere; }
+/* An answer that Herd gave. Gray and still: it asks for nothing. */
+.answers { display: grid; gap: 14px; overflow-wrap: anywhere; }
+.ask.soft { border: 1px solid var(--line); }
+.soft .ask-head { color: var(--muted); }
+.soft .pulse { background: var(--muted); animation: none; }
+.x { margin: -4px -6px -4px auto; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 1rem; line-height: 1; cursor: pointer; }
+.x:hover { color: var(--fg); background: var(--bg); }
+.x:focus-visible, .recent-q:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.answer { font-weight: 600; white-space: pre-wrap; }
+/* The reason of a decision is a button: it opens the rule and its level. */
+.why-box { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: .92rem; }
+.recent-item .why-box { gap: 4px; font-size: .85rem; }
+.why-head { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.why-head > span { flex: none; }
+.why-btn { min-width: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+.why-btn:hover { color: var(--fg); text-decoration: underline; }
+.decision { display: grid; gap: 6px; border-left: 2px solid var(--line); padding-left: 12px; min-width: 0; }
+.level { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.level select { font: inherit; max-width: 100%; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+.why-btn:focus-visible, .level select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* An empty note keeps its place for a screen reader, and takes no room. */
+.level-note:empty, .undo-note:empty { position: absolute; }
+.answer-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 24px; font-size: .85rem; color: var(--muted); }
+.answer-status { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.undo-form { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+.undo-form label { font-size: .85rem; color: var(--muted); }
+.undo-form textarea { min-height: 92px; }
+.spin { width: 14px; height: 14px; flex: none; animation: spin 2.4s linear infinite; }
+.spin circle { fill: none; stroke: var(--line); stroke-width: 2; }
+.spin .arc { stroke: var(--muted); stroke-dasharray: 30 70; }
+@keyframes spin { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+.recent { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; display: grid; gap: 6px; font-size: .9rem; overflow-wrap: anywhere; }
+.recent h2 { margin: 0; font-size: .9rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+.recent-item { display: grid; gap: 4px; }
+.recent-item + .recent-item { margin-top: 6px; }
 .ask.answered .ask-head { color: var(--ok); }
 .ask.answered .pulse { background: var(--ok); animation: none; }
 /* Activity charts: one bar per <i>, every bar --bar wide with a --gap gap, in every layout (chart tokens). A chart is as wide
@@ -186,7 +243,11 @@ td.activity .act { margin-left: 0; }
       <div class="project" id="project">__PROJECT__</div>
       <div class="sub" id="sub">__SUBTITLE__</div>
     </div>
-    <span class="live" id="live"><span class="dot"></span><span id="liveText">Connecting…</span></span>
+    <span class="head-end">
+      <span class="live" id="live"><span class="dot"></span><span id="liveText">Connecting…</span></span>
+      <!-- HERD_DOCS.page of the model. -->
+      <a class="docs" href="https://github.com/bnayae/awesome-claude/blob/main/claude-plugins/herd/README.md#watch-one-job-in-detail-the-monitor-skill" target="_blank" rel="noopener noreferrer" title="Docs: Herd documentation" aria-label="Docs: Herd documentation">Docs</a>
+    </span>
   </header>
   <p id="summary" hidden></p>
 
@@ -198,7 +259,7 @@ td.activity .act { margin-left: 0; }
 
   <div class="ask" id="ask" hidden aria-live="assertive">
     <div class="ask-head"><span class="pulse"></span><span id="askHead">Waiting for you</span></div>
-    <div class="ask-q" id="askQ"></div>
+    <div class="ask-q" id="askQ" tabindex="-1"></div>
     <div class="ask-d" id="askD"></div>
     <div class="ask-link" id="askLink" hidden></div>
     <code class="ask-cmd" id="askCmd" hidden></code>
@@ -209,6 +270,14 @@ td.activity .act { margin-left: 0; }
       <div class="ask-opts"><button class="btn secondary" id="askSend" type="button">Send reply</button></div>
     </div>
     <div class="ask-status" id="askStatus"></div>
+    <!-- The card is a live region. Of this line only the words are read, not the button. -->
+    <div class="auto-wait" id="askAuto" hidden aria-live="off">
+      <span class="auto-say" id="askAutoSay">
+        <svg class="auto-ring" id="askAutoRing" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6"/><circle class="arc" cx="7" cy="7" r="6" pathLength="100"/></svg>
+        <span class="auto-text" id="askAutoText" aria-live="polite"></span>
+      </span>
+      <button class="auto-hold" id="askHold" type="button">I'll answer</button>
+    </div>
   </div>
 
   <!-- A task is blocked but no question is open: say so, so a blocked row never waits unseen. Read-only. -->
@@ -217,6 +286,10 @@ td.activity .act { margin-left: 0; }
     <div id="needsList"></div>
     <div class="ask-status">No question is open on this page: answer in the Claude chat.</div>
   </div>
+
+  <!-- What Herd answered in this session, newest first, until you close it (only Herd's local page fills it). -->
+  <div class="answers" id="answered" hidden></div>
+  <div class="sr" id="answeredSay" aria-live="polite"></div>
 
   <!-- Rule files of this repository that wait for your trust (only Herd's local page fills it). -->
   <div class="notice" id="autoTrust" hidden role="note">
@@ -239,10 +312,10 @@ td.activity .act { margin-left: 0; }
     <div class="empty">The task list appears here as soon as Claude records it. Each row updates live as the task moves from pending to done.</div>
   </div>
 
-  <!-- What Herd auto-approved in this session, newest first (only Herd's local page fills it). -->
-  <div class="auto-log" id="autoLog" hidden aria-live="polite">
-    <h2>Auto-approvals</h2>
-    <ul id="autoLogList"></ul>
+  <!-- The older and the closed answers of Herd, newest first. -->
+  <div class="recent" id="answeredLog" hidden>
+    <h2>Recent answers</h2>
+    <div id="answeredList"></div>
   </div>
 </div>
 
@@ -270,10 +343,16 @@ td.activity .act { margin-left: 0; }
 //     main session's own row. With it and no tasks, an "Agents" section takes the placeholder's place: the main row (state
 //     icon, "main", the state label and `text`, the session chart, the run time), then every agent.
 //   Automation, all optional (only Herd's local page fills it):
-//   auto/continues {items: [{at, ruleId, scope, question}]} newest first, at ISO: one line each,
-//     "Auto-approved by <ruleId> (<scope>), <time>: <question>". No items: no section.
-//   auto/untrusted {files: [{path, scope, hash, rules: [{id, when}]}]}: each file with a Trust button. The button calls
+//   auto/continues {cards, recent}, both newest first, of {id?, at, question, answer, reason, state: "given"|"undoing"|"undone"|"stopped",
+//     status, undo?: "send"|"copy", undoText?, ruleId?, scope?, sensitivity?, levelNote?}: the answers that a rule gave, and with "stopped" the
+//     questions left for the user, which have no answer. With ruleId, scope and sensitivity the reason is a button that opens the rule and a
+//     list of levels, which calls the doc ref's setSensitivity(id, level); levelNote says why a level did not change. `cards` stay below the open question until "✕", which calls the
+//     doc ref's close(id). `recent` is the list at the end. With `undo` an answer has "Undo", which opens a box with undoText. Its button
+//     calls undo(id, text); with "copy" it also copies the text for the chat. A db without undo() and close(): nothing shows.
+//   auto/untrusted {files: [{path, scope, hash, rules: [{id, when, how?, waitSeconds?, sensitivity?}]}]}: each file with a Trust button. The button calls
 //     the doc ref's trust(path, hash) with the path and hash as shown. No files, or a db without trust(): no box.
+//   auto/wait {id, openedAt, endsAt, nowMs} or null, times in ms, nowMs the service clock: a rule may answer the question on the
+//     card at endsAt. The card then shows a ring and "I'll answer", which calls the doc ref's hold(id). A db without hold(): no line.
 // The summary card (count, bar, legend) shows only while the list has tasks.
 // State order, labels, state icons, the note mark, the wait mark and its label, the agent kind badges, the guessed word,
 // the done word, the finished agents words, the exit word, the no-task heading, the agents heading, the task state of each agent state,
@@ -645,6 +724,89 @@ function setLive(on, text) {
 
   // An ask Claude opened through Herd, or a question waiting in the chat, is answered there; this page only shows it.
   let readOnly = false;
+
+  // The countdown line. `wait`: the wait that shows, with the span its ring empties over.
+  const waitRef = db.doc("auto/wait");
+  const autoLine = document.getElementById("askAuto");
+  const autoSay = document.getElementById("askAutoSay");
+  const holdButton = document.getElementById("askHold");
+  const CLOCK_JUMP_MS = 2000;
+  const HOLD_AGAIN_MS = 5000;
+  let wait = null;
+  // The wait that showed last: after a lost connection the same one can come back.
+  let lastWait = null;
+  // The service clock minus this page's steady one: the page's own time of day can be wrong.
+  let clockAt = 0;
+  const serviceNow = () => clockAt + performance.now();
+  function drawRing() {
+    // A new element: an animation that runs would not start again from a new place.
+    const old = document.querySelector("#askAutoRing .arc");
+    const arc = old.cloneNode(false);
+    arc.style.setProperty("--ring-ms", (wait.endsAt - wait.startsAt) + "ms");
+    arc.style.setProperty("--ring-at", (wait.startsAt - serviceNow()) + "ms");
+    old.replaceWith(arc);
+  }
+  function endWait() {
+    if (!wait) return;
+    lastWait = wait;
+    wait = null;
+    ask.classList.remove("counting");
+    if (document.activeElement === holdButton) document.getElementById("askQ").focus();
+    autoLine.classList.add("gone");
+  }
+  function showWait() {
+    ask.classList.add("counting");
+    autoLine.hidden = false;
+    autoLine.classList.remove("gone");
+    holdButton.disabled = false;
+    holdButton.removeAttribute("aria-disabled");
+  }
+  waitRef.onSnapshot(snap => {
+    const w = snap.exists ? snap.data() : null;
+    if (typeof waitRef.hold !== "function" || !w || typeof w.id !== "string" || ![w.openedAt, w.endsAt, w.nowMs].every(Number.isFinite)) { endWait(); return; }
+    const now = w.nowMs;
+    const at = now - performance.now();
+    const jumped = Math.abs(at - clockAt) > CLOCK_JUMP_MS;
+    clockAt = at;
+    if (!wait && lastWait && lastWait.id === w.id) {
+      // Its ring still runs and its text was read.
+      wait = lastWait;
+      showWait();
+    }
+    if (wait && wait.id === w.id) {
+      if (wait.endsAt === w.endsAt && !jumped) return;
+      if (wait.endsAt !== w.endsAt) {
+        // The ring goes on from its place and is empty at the new end: it never jumps or fills again.
+        const left = Math.min(1, (wait.endsAt - now) / (wait.endsAt - wait.startsAt));
+        const startsAt = left > 0 && w.endsAt > now ? w.endsAt - (w.endsAt - now) / left : w.openedAt;
+        wait = { id: w.id, startsAt, endsAt: w.endsAt };
+      }
+      drawRing();
+      return;
+    }
+    wait = { id: w.id, startsAt: w.openedAt, endsAt: w.endsAt };
+    drawRing();
+    showWait();
+    // Set once for each wait: this is what a screen reader says.
+    document.getElementById("askAutoText").textContent = "Automation may answer";
+  }, () => {});
+  holdButton.addEventListener("click", async () => {
+    // Not `disabled`: that would drop the keyboard focus.
+    if (!wait || holdButton.hasAttribute("aria-disabled")) return;
+    const id = wait.id;
+    const again = () => { if (wait && wait.id === id) holdButton.removeAttribute("aria-disabled"); };
+    holdButton.setAttribute("aria-disabled", "true");
+    try { await waitRef.hold(id); setTimeout(again, HOLD_AGAIN_MS); } catch { again(); }
+  });
+  // The seconds left are only in the tooltip, and count only while the pointer is there.
+  let tooltipTimer;
+  const setTooltip = () => {
+    const seconds = wait ? Math.ceil((wait.endsAt - serviceNow()) / 1000) : 0;
+    if (seconds > 0) autoSay.title = seconds + " s left"; else autoSay.removeAttribute("title");
+  };
+  autoSay.addEventListener("mouseenter", () => { setTooltip(); clearInterval(tooltipTimer); tooltipTimer = setInterval(setTooltip, 1000); });
+  autoSay.addEventListener("mouseleave", () => clearInterval(tooltipTimer));
+
   async function answer(text) {
     const value = String(text || "").trim();
     if (!value || readOnly) return;
@@ -666,6 +828,8 @@ function setLive(on, text) {
     ask.hidden = !open;
     askOpen = open;
     syncNeeds();
+    // Another card: the room of a line that faded out is not needed any more.
+    if (!wait) autoLine.hidden = true;
     if (!open) return;
     const onHerd = a.answerOn === "herd";
     const inChat = a.answerOn === "chat";
@@ -734,16 +898,237 @@ function setLive(on, text) {
     render(lastRows);
   }, () => {});
 
-  // Automation. Every text goes in as text: rule text and questions come from files and messages, never markup.
-  db.doc("auto/continues").onSnapshot(snap => {
+  // Automation. Every text goes in as text: rule text, questions and answers come from files and messages, never markup.
+  const continuesRef = db.doc("auto/continues");
+  const SEND_AGAIN_MS = 5000;
+  // What the owner did with each answer, by its id: it stays when a push draws again and when a card moves to the list.
+  const undoForms = new Map();
+  // SENSITIVITY_WORDS of the model. A rule with no level is strict.
+  const levelNames = new Map([["strict", "Strict"], ["balanced", "Balanced"], ["relaxed", "Relaxed"]]);
+  const levelHints = new Map([
+    ["strict", "Also stops on a risky word anywhere in the text around the question."],
+    ["balanced", "Also stops on a risky word in the question, its options, a plan or the whole chat message."],
+    ["relaxed", "Only the agent decides. No second check if it misjudges a risky step."]
+  ]);
+  // The drawn answers, by place and id. An element stays for as long as its answer is in that place.
+  let answerBoxes = new Map();
+  let answerStates = null;
+  const formOf = id => { if (!undoForms.has(id)) undoForms.set(id, { open: false, text: null, note: "", busy: false, why: false, pick: null, unsent: null }); return undoForms.get(id); };
+  const button = (cls, text, onClick) => { const b = el("button", cls, text); b.type = "button"; b.addEventListener("click", onClick); return b; };
+
+  // Work that ends later: the answer can be in another place by then, in another box.
+  const redraw = id => { for (const box of answerBoxes.values()) if (box.id === id) box.draw(); };
+
+  // The reason as a button that opens the rule and its level. `item` gives the item as it is now.
+  function decisionBox(id, time, item, form, draw) {
+    const root = el("div", "why-box"), note = el("div", "level-note");
+    note.setAttribute("role", "status");
+    const why = button("why-btn", "", () => { form.why = !form.why; draw(); });
+    const mark = el("span"); mark.setAttribute("aria-hidden", "true");
+    why.dataset.act = "why";
+    why.append(el("span", "", item().reason), " ", mark);
+    const details = el("div", "decision"), line = el("div");
+    const row = el("div", "level"), label = el("label", "", "Sensitivity"), select = el("select");
+    select.id = id; label.htmlFor = id; select.dataset.act = "level";
+    for (const [level, name] of levelNames) { const option = el("option", "", name); option.value = level; select.append(option); }
+    row.append(label, select);
+    const hint = el("div");
+    hint.id = id + "-hint"; select.setAttribute("aria-describedby", hint.id);
+    details.append(el("div", "", "Your rule: " + item().ruleId), row, hint);
+    if (item().scope === "project") {
+      const file = el("div", "", "This file is shared through git.");
+      file.id = id + "-file"; select.setAttribute("aria-describedby", hint.id + " " + file.id);
+      details.append(file);
+    }
+    select.addEventListener("change", async () => {
+      const pick = { level: select.value, note: item().levelNote };
+      const end = () => { if (form.pick === pick) { form.pick = null; redraw(item().id); } };
+      form.pick = pick; form.unsent = null;
+      draw();
+      // The same refusal as before makes no push, so a pick also ends by time.
+      try { await continuesRef.setSensitivity(item().id, pick.level); setTimeout(end, SEND_AGAIN_MS); }
+      catch (e) { form.unsent = { text: "Could not change the level (" + (e && e.code || "error") + ").", sensitivity: item().sensitivity, levelNote: item().levelNote }; end(); }
+    });
+    root.addEventListener("keydown", e => { if (e.key === "Escape" && form.why) { form.why = false; draw(); why.focus(); } });
+    const head = el("div", "why-head");
+    if (time) head.append(el("span", "", time + " ·"));
+    head.append(why);
+    root.append(head, line, details, note);
+    return {
+      root, why,
+      draw() {
+        const { state, ruleId, sensitivity, levelNote } = item();
+        const pick = form.pick;
+        if (pick && (pick.level === sensitivity || (levelNote && levelNote !== pick.note))) form.pick = null;
+        if (form.unsent && (form.unsent.sensitivity !== sensitivity || form.unsent.levelNote !== levelNote)) form.unsent = null;
+        why.setAttribute("aria-expanded", String(form.why));
+        mark.textContent = form.why ? "▾" : "▸";
+        details.hidden = !form.why;
+        line.hidden = form.why || state !== "stopped";
+        line.textContent = `Your rule: ${ruleId} · Sensitivity: ${levelNames.get(sensitivity) ?? "Strict"}`;
+        const level = form.pick ? form.pick.level : levelNames.has(sensitivity) ? sensitivity : "strict";
+        if (select.value !== level) select.value = level;
+        hint.textContent = levelHints.get(level);
+        note.textContent = form.pick ? "" : form.unsent ? form.unsent.text : levelNote || "";
+      }
+    };
+  }
+
+  function answerBox(place, first) {
+    const card = place === "card";
+    let item = first;
+    const form = formOf(first.id);
+    const root = el("div", card ? "ask soft" : "recent-item");
+    root.setAttribute("role", "group");
+    const stopped = item.state === "stopped";
+    const name = stopped ? "Left for you" : "Answered for you";
+    root.setAttribute("aria-label", name + ": " + item.question);
+    const title = el("span");
+    const close = button("x", "✕", async () => {
+      if (close.hasAttribute("aria-disabled")) return;
+      close.setAttribute("aria-disabled", "true");
+      try { await continuesRef.close(item.id); setTimeout(() => close.removeAttribute("aria-disabled"), SEND_AGAIN_MS); }
+      catch (e) { close.removeAttribute("aria-disabled"); form.note = "Could not close (" + (e && e.code || "error") + ")."; draw(); }
+    });
+    close.setAttribute("aria-label", "Close"); close.title = stopped ? "Close" : "Close. The answer stays.";
+    const question = el("div", card ? "ask-q" : "recent-q", card ? item.question : stopped ? name + ": " + item.question : item.answer ? item.question + " → " + item.answer : item.question);
+    question.tabIndex = -1;
+    const at = toDate(item.at), time = at ? clock(at, !isToday(at)) : "";
+    const hasLevel = typeof continuesRef.setSensitivity === "function" && item.ruleId && item.scope && item.sensitivity;
+    const decision = hasLevel ? decisionBox("level-" + place + "-" + item.id, card ? "" : time, () => item, form, () => draw()) : null;
+    if (card) {
+      const head = el("div", "ask-head");
+      head.append(el("span", "pulse"), title, close);
+      root.append(head, question);
+      if (!stopped) root.append(el("div", "answer", item.answer));
+      if (!decision) root.append(el("div", "ask-d", item.reason));
+    } else {
+      root.append(question);
+      if (!decision) root.append(el("div", "ask-status", (time ? time + " · " : "") + item.reason));
+    }
+    if (decision) root.append(decision.root);
+    // With no level there is nothing to change: a stop by the agent says so.
+    else if (item.levelNote) root.append(el("div", "ask-status", item.levelNote));
+
+    const acts = el("div", "answer-acts");
+    const status = el("span", "answer-status");
+    const ring = document.getElementById("askAutoRing").cloneNode(true);
+    ring.removeAttribute("id"); ring.setAttribute("class", "spin");
+    const statusText = el("span");
+    status.append(ring, statusText);
+    const undo = button("auto-hold", "Undo", () => { form.open = true; draw(); text.focus(); });
+    acts.append(status, undo);
+
+    const box = el("div", "undo-form");
+    const label = el("label"); const text = el("textarea");
+    text.id = "undo-" + place + "-" + item.id; label.htmlFor = text.id;
+    text.maxLength = 4000; // UNDO_TEXT_MAX of the model.
+    text.addEventListener("input", () => { form.text = text.value; form.note = ""; draw(); });
+    const shut = () => { form.open = false; form.note = ""; draw(); undo.focus(); };
+    text.addEventListener("keydown", e => { if (e.key === "Escape" && !e.isComposing) shut(); });
+    const send = button("btn", "", async () => {
+      if (form.busy) return;
+      const value = text.value;
+      form.busy = true; form.note = "";
+      draw();
+      const again = () => { form.busy = false; redraw(item.id); };
+      if (item.undo === "copy") {
+        // Herd then knows the message when it arrives. It can be copied without that.
+        continuesRef.undo(item.id, value).catch(() => {});
+        try { await navigator.clipboard.writeText(value); form.note = "Copied. Paste it into Claude's chat."; }
+        catch { text.focus(); text.select(); form.note = "Press Ctrl+C or ⌘C to copy it."; }
+        again();
+        return;
+      }
+      try { await continuesRef.undo(item.id, value); setTimeout(again, SEND_AGAIN_MS); }
+      catch (e) {
+        form.note = e && e.code === "bad-answer" ? "It must not start with /." : "Could not send (" + (e && e.code || "error") + "). Try again, or write it in the Claude chat.";
+        again();
+      }
+    });
+    const formActs = el("div", "answer-acts");
+    formActs.append(send, button("auto-hold", "Keep the answer", shut));
+    box.append(label, text, formActs);
+    const note = el("div", "ask-status undo-note"); note.setAttribute("role", "status");
+    root.append(acts, box, note);
+
+    function draw() {
+      const undoing = item.state === "undoing";
+      // An undo that did not reach Claude can be sent again: its box is back then, with the text.
+      const open = form.open && !!item.undo;
+      title.textContent = undoing ? "Undoing" : name;
+      if (decision) decision.draw();
+      close.hidden = undoing;
+      ring.toggleAttribute("hidden", !undoing);
+      statusText.textContent = item.status;
+      undo.hidden = !item.undo;
+      acts.hidden = open || (!item.status && !item.undo);
+      box.hidden = !open;
+      label.textContent = item.undo === "copy" ? "Copy this into Claude's chat. Change it if you like." : "This goes to Claude. Change it if you like.";
+      send.textContent = item.undo === "copy" ? "Copy the message" : "Undo and ask me again";
+      const value = form.text ?? item.undoText ?? "";
+      if (text.value !== value) text.value = value;
+      send.disabled = value.trim() === "";
+      if (form.busy) send.setAttribute("aria-disabled", "true"); else send.removeAttribute("aria-disabled");
+      note.textContent = undoing ? "" : form.note;
+    }
+    return {
+      root, question, undo, draw, why: decision && decision.why,
+      update(next) {
+        // The part with the keyboard focus can go: the focus then stays in this answer.
+        const focused = root.contains(document.activeElement);
+        item = next; draw();
+        if (focused && document.activeElement.closest("[hidden]")) question.focus();
+      }
+    };
+  }
+
+  continuesRef.onSnapshot(snap => {
     const c = snap.exists ? (snap.data() || {}) : {};
-    const items = (Array.isArray(c.items) ? c.items : []).filter(i => i && typeof i.ruleId === "string" && toDate(i.at));
-    const list = document.getElementById("autoLogList");
-    list.replaceChildren(...items.map(i => {
-      const at = toDate(i.at);
-      return el("li", null, `Auto-approved by ${i.ruleId} (${String(i.scope || "")}), ${clock(at, !isToday(at))}: ${String(i.question || "")}`);
-    }));
-    document.getElementById("autoLog").hidden = items.length === 0;
+    const canUndo = typeof continuesRef.undo === "function" && typeof continuesRef.close === "function";
+    const listOf = v => (canUndo && Array.isArray(v) ? v : []).filter(i => i && typeof i.question === "string");
+    const cards = listOf(c.cards), recent = listOf(c.recent);
+    const focusAct = document.activeElement?.dataset?.act;
+    const focusId = [...answerBoxes].find(([, b]) => b.root.contains(document.activeElement))?.[1].id;
+    const boxes = new Map();
+    const fill = (place, root, items) => {
+      const roots = items.map((i, n) => {
+        const key = place + " " + (i.id ?? `${i.at} ${n}`);
+        const box = answerBoxes.get(key) ?? answerBox(place, i);
+        boxes.set(key, { ...box, id: i.id });
+        box.update(i);
+        return box.root;
+      });
+      for (const old of [...root.children]) if (!roots.includes(old)) old.remove();
+      // Only what is new goes in: a move would take the keyboard focus away.
+      roots.forEach((r, n) => { if (root.children[n] !== r) root.insertBefore(r, root.children[n] ?? null); });
+    };
+    fill("card", document.getElementById("answered"), cards);
+    fill("recent", document.getElementById("answeredList"), recent);
+    answerBoxes = boxes;
+    document.getElementById("answered").hidden = cards.length === 0;
+    document.getElementById("answeredLog").hidden = recent.length === 0;
+    if (focusId !== undefined && ![...boxes.values()].some(b => b.root.contains(document.activeElement))) {
+      // The answer with the focus went to the list. The page must not jump there.
+      const box = [...boxes.values()].find(b => b.id === focusId);
+      if (box) {
+        const same = focusAct && box.root.querySelector(`[data-act="${focusAct}"]`);
+        const at = same || (box.root.querySelector(".undo-form:not([hidden]) textarea") ?? (box.undo.hidden ? box.why || box.question : box.undo));
+        at.focus({ preventScroll: true });
+      }
+    }
+
+    // Read out what is new. What was there when the page opened is not.
+    const states = new Map([...recent, ...cards].filter(i => i.id).map(i => [i.id, i.state]));
+    if (answerStates) {
+      for (const i of [...recent, ...cards]) {
+        const was = answerStates.get(i.id);
+        if (!i.id || was === i.state || (was && i.state === "given")) continue;
+        document.getElementById("answeredSay").textContent = i.state === "stopped" ? `Left for you: ${i.question} ${i.reason}`
+          : i.state === "given" ? `Answered for you: ${i.question} ${i.answer}` : i.status;
+      }
+    }
+    answerStates = states;
   }, () => {});
 
   const untrustedRef = db.doc("auto/untrusted");
@@ -757,7 +1142,18 @@ function setLive(on, text) {
       box.appendChild(el("div", "trust-path", f.path));
       box.appendChild(el("div", "trust-scope", String(f.scope || "")));
       const rules = el("ul", "trust-rules");
-      (Array.isArray(f.rules) ? f.rules : []).forEach(r => rules.appendChild(el("li", "trust-rule", `${String(r && r.id || "")}: ${String(r && r.when || "")}`)));
+      (Array.isArray(f.rules) ? f.rules : []).forEach(r => {
+        // Each part in its own element, so no "when" text can pass for another one.
+        const item = el("li");
+        item.appendChild(el("div", "trust-rule", `${String(r && r.id || "")}: ${String(r && r.when || "")}`));
+        if (r && typeof r.how === "string") item.appendChild(el("div", "trust-how", `How to answer: ${r.how}`));
+        // 90: AUTO_WAIT_DEFAULT_S of the model.
+        item.appendChild(el("div", "trust-wait", `waits ${r && typeof r.waitSeconds === "number" ? r.waitSeconds : 90} s`));
+        const level = r && r.sensitivity !== undefined ? r.sensitivity : "strict";
+        item.appendChild(el("div", "trust-level", `Sensitivity: ${levelNames.get(level) ?? "unknown"}`));
+        if (levelHints.has(level)) item.appendChild(el("div", "trust-hint", levelHints.get(level)));
+        rules.appendChild(item);
+      });
       box.appendChild(rules);
       const button = el("button", "btn", "Trust"); button.type = "button";
       // The exact path and hash this box shows: the service trusts only bytes whose hash still matches.

@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { type AutoRule, mergeAutoRules, parseAutoRuleFile, RULE_TEXT_MAX } from './auto-rules.js';
+import {
+  AUTO_SENSITIVITIES,
+  AUTO_WAIT_DEFAULT_S,
+  AUTO_WAIT_MAX_S,
+  AUTO_WAIT_MIN_S,
+  type AutoRule,
+  isSensitivity,
+  ruleSensitivity,
+  ruleWaitSeconds,
+  mergeAutoRules,
+  parseAutoRuleFile,
+  RULE_TEXT_MAX,
+  ruleStatuses,
+  type ScopedRuleFile,
+  SENSITIVITY_WORDS,
+  usedRecordIndex,
+  validRuleId,
+  validText,
+} from './auto-rules.js';
 
 const rule = (over: Readonly<Record<string, unknown>> = {}): Record<string, unknown> => ({
   id: 'plan-gate',
@@ -115,6 +133,11 @@ describe('parseAutoRuleFile', () => {
     expect(rules.map((r) => [r.id, r.enabled])).toEqual([['plan-gate', false]]);
   });
 
+  it('keeps the place of the first duplicate when a disable entry beats it', () => {
+    const rules = parsedRules([rule({ id: 'a' }), rule({ id: 'b' }), rule({ id: 'a', enabled: false })]);
+    expect(rules.map((r) => [r.id, r.enabled])).toEqual([['a', false], ['b', true]]);
+  });
+
   it('keeps a rule with no timestamps, without the keys', () => {
     const [first] = parsedRules([rule({ createdAt: undefined, updatedAt: undefined })]);
     expect(first).toBeDefined();
@@ -177,6 +200,14 @@ describe('mergeAutoRules', () => {
     expect(merged[0]).toMatchObject({ when: 'b', scope: 'project' });
   });
 
+  it('lists ids in the order they first appear, not where the winner is', () => {
+    const merged = mergeAutoRules([
+      { scope: 'user', rules: [typed({ id: 'a' }), typed({ id: 'b' })] },
+      { scope: 'local', rules: [typed({ id: 'b' }), typed({ id: 'a' })] },
+    ]);
+    expect(merged.map((r) => [r.id, r.scope])).toEqual([['a', 'local'], ['b', 'local']]);
+  });
+
   it('does not depend on input order', () => {
     const files = [
       { scope: 'user', rules: [typed({ id: 'u' }), typed({ id: 'shared', when: 'user' })] },
@@ -189,5 +220,181 @@ describe('mergeAutoRules', () => {
     expect(forward.find((r) => r.id === 'shared')).toMatchObject({ when: 'local', scope: 'local' });
     expect(mergeAutoRules([...files].reverse())).toEqual(forward);
     expect(mergeAutoRules([files[1], files[2], files[0]])).toEqual(forward);
+  });
+});
+
+const statusOf = (files: readonly ScopedRuleFile[]) => ruleStatuses(files).map((r) => [r.scope, r.rule.id, r.status, r.by]);
+const entry = (id: string, enabled: boolean): AutoRule => typed({ id, enabled });
+
+describe('ruleStatuses', () => {
+  it('a narrower enabled rule overrides, a narrower off entry turns off', () => {
+    expect(statusOf([
+      { scope: 'user', trusted: true, rules: [entry('a', true), entry('b', true)] },
+      { scope: 'local', trusted: true, rules: [entry('a', true), entry('b', false)] },
+    ])).toEqual([
+      ['user', 'a', 'overridden', 'local'], ['user', 'b', 'turned-off', 'local'],
+      ['local', 'a', 'on', undefined], ['local', 'b', 'off', undefined],
+    ]);
+  });
+
+  it('an untrusted file overrides nothing, but its off entries still apply', () => {
+    expect(statusOf([
+      { scope: 'user', trusted: true, rules: [entry('a', true), entry('b', true)] },
+      { scope: 'project', trusted: false, rules: [entry('a', true), entry('b', false)] },
+    ])).toEqual([
+      ['user', 'a', 'on', undefined], ['user', 'b', 'turned-off', 'project'],
+      ['project', 'a', 'untrusted', undefined], ['project', 'b', 'off', undefined],
+    ]);
+  });
+
+  it('by names the scope that wins', () => {
+    const files = (['user', 'project', 'local'] as const).map((scope) => ({ scope, trusted: true, rules: [entry('a', true)] }));
+    expect(ruleStatuses(files).map((r) => r.by)).toEqual(['local', 'local', undefined]);
+  });
+
+  it('keeps an untrusted enabled rule untrusted when a narrower rule wins', () => {
+    expect(statusOf([
+      { scope: 'project', trusted: false, rules: [entry('a', true)] },
+      { scope: 'local', trusted: true, rules: [entry('a', true)] },
+    ])).toEqual([['project', 'a', 'untrusted', undefined], ['local', 'a', 'on', undefined]]);
+  });
+
+  it('lets a narrower enabled rule win over an off entry between the scopes', () => {
+    expect(statusOf([
+      { scope: 'user', trusted: true, rules: [entry('a', true)] },
+      { scope: 'project', trusted: true, rules: [entry('a', false)] },
+      { scope: 'local', trusted: true, rules: [entry('a', true)] },
+    ])).toEqual([
+      ['user', 'a', 'overridden', 'local'], ['project', 'a', 'off', undefined], ['local', 'a', 'on', undefined],
+    ]);
+  });
+
+  it('lists rules in scope order, whatever the file order', () => {
+    expect(ruleStatuses([
+      { scope: 'local', trusted: true, rules: [entry('l', true)] },
+      { scope: 'user', trusted: true, rules: [entry('u2', true), entry('u1', true)] },
+    ]).map((r) => r.rule.id)).toEqual(['u2', 'u1', 'l']);
+  });
+});
+
+describe('usedRecordIndex', () => {
+  const on = { id: 'A', when: 'x', action: 'approve', enabled: true };
+
+  it('gives the first record, except an off entry wins; case does not matter', () => {
+    expect(usedRecordIndex([on, { ...on, when: 'y' }], 'a')).toBe(0);
+    expect(usedRecordIndex([on, { id: 'a', enabled: false }], 'a')).toBe(1);
+    expect(usedRecordIndex([on], 'A')).toBe(0);
+  });
+
+  it('skips records phase 1 cannot read, and other ids', () => {
+    expect(usedRecordIndex([{ ...on, action: 'pick' }], 'a')).toBe(-1);
+    expect(usedRecordIndex([null, { ...on, action: 'pick' }, { ...on, id: 'b' }, on], 'a')).toBe(3);
+  });
+});
+
+describe('rule checks', () => {
+  it('validRuleId takes the ids a file may hold', () => {
+    expect(['a', 'Plan-Gate_2', 'a'.repeat(64)].map(validRuleId)).toEqual([true, true, true]);
+    expect(['', '-a', 'a b', '../x', 'a'.repeat(65)].map(validRuleId)).toEqual([false, false, false, false, false]);
+  });
+
+  it('validText refuses long text and hidden characters', () => {
+    expect(validText('x'.repeat(RULE_TEXT_MAX))).toBe(true);
+    expect(validText('x'.repeat(RULE_TEXT_MAX + 1))).toBe(false);
+    expect(validText('a\u200Bb')).toBe(false);
+  });
+});
+
+describe('decide rules', () => {
+  const decide = (over: Readonly<Record<string, unknown>> = {}): Record<string, unknown> => rule({ action: 'decide', how: 'say yes', ...over });
+  const BAD_HOW: readonly (readonly [string, unknown])[] = [
+    ['no how', undefined],
+    ['a how that is no string', 5],
+    ['an empty how', ''],
+    ['a blank how', '  '],
+    ['a long how', 'x'.repeat(RULE_TEXT_MAX + 1)],
+    ['a how with a hidden character', 'say\u200Byes'],
+  ];
+
+  it('keeps a decide rule with its how', () => {
+    expect(parsedRules([decide()])).toStrictEqual([decide()]);
+  });
+
+  it.each(BAD_HOW)('drops an enabled decide rule with %s', (_name, how) => {
+    expect(parsedRules([decide({ how })])).toStrictEqual([]);
+  });
+
+  it.each(BAD_HOW)('keeps a decide rule with %s that is not enabled as a disable entry', (_name, how) => {
+    expect(parsedRules([decide({ how, enabled: false })])).toStrictEqual([{ id: 'plan-gate', when: '', action: 'approve', enabled: false }]);
+  });
+
+  it('drops an approve rule with a how, and keeps it as a disable entry when not enabled', () => {
+    expect(parsedRules([rule({ how: 'say yes' })])).toStrictEqual([]);
+    expect(parsedRules([rule({ how: 'say yes', enabled: false })])).toStrictEqual([{ id: 'plan-gate', when: '', action: 'approve', enabled: false }]);
+  });
+
+  it('reads an old approve rule with no how key', () => {
+    expect(parsedRules([rule({ note: 'n' })])).toStrictEqual([{ ...rule(), note: 'n' }]);
+  });
+});
+
+describe('waitSeconds', () => {
+  const BAD: readonly unknown[] = [4, 601, 0, -30, 30.5, '30', null, Number.NaN];
+  const both = [{}, { action: 'decide', how: 'h' }] as const;
+
+  it('has the owner\'s limits', () => {
+    expect([AUTO_WAIT_DEFAULT_S, AUTO_WAIT_MIN_S, AUTO_WAIT_MAX_S]).toEqual([90, 5, 600]);
+  });
+
+  it.each(both)('keeps a wait from 5 to 600 on %j, and writes no default', (over) => {
+    for (const waitSeconds of [5, 600]) expect(parsedRules([rule({ ...over, waitSeconds })])).toStrictEqual([rule({ ...over, waitSeconds })]);
+    expect(parsedRules([rule(over)])).toStrictEqual([rule(over)]);
+  });
+
+  it.each(BAD)('drops an enabled rule that waits %j, and keeps one that is not enabled as a disable entry', (waitSeconds) => {
+    for (const over of both) {
+      expect(parsedRules([rule({ ...over, waitSeconds })])).toStrictEqual([]);
+      expect(parsedRules([rule({ ...over, waitSeconds, enabled: false })])).toStrictEqual([{ id: 'plan-gate', when: '', action: 'approve', enabled: false }]);
+    }
+  });
+
+  it('gives the rule\'s wait, or the default', () => {
+    expect(ruleWaitSeconds({ waitSeconds: 30 })).toBe(30);
+    expect(ruleWaitSeconds({})).toBe(90);
+  });
+});
+
+describe('sensitivity', () => {
+  const BAD: readonly unknown[] = ['Strict', 'loose', '', ' relaxed', 0, null, true, ['relaxed'], 'toString'];
+  const both = [{}, { action: 'decide', how: 'h' }] as const;
+
+  it('has three levels, from strict to relaxed, with the owner\'s words', () => {
+    expect(AUTO_SENSITIVITIES).toEqual(['strict', 'balanced', 'relaxed']);
+    expect(SENSITIVITY_WORDS).toEqual({
+      strict: { name: 'Strict', hint: 'Also stops on a risky word anywhere in the text around the question.' },
+      balanced: { name: 'Balanced', hint: 'Also stops on a risky word in the question, its options, a plan or the whole chat message.' },
+      relaxed: { name: 'Relaxed', hint: 'Only the agent decides. No second check if it misjudges a risky step.' },
+    });
+  });
+
+  it.each(both)('keeps each level on %j, and writes none for a rule without one', (over) => {
+    for (const sensitivity of AUTO_SENSITIVITIES) expect(parsedRules([rule({ ...over, sensitivity })])).toStrictEqual([rule({ ...over, sensitivity })]);
+    expect(parsedRules([rule(over)])).toStrictEqual([rule(over)]);
+  });
+
+  it.each(BAD)('reads the unknown level %j as strict, on and off', (sensitivity) => {
+    expect(isSensitivity(sensitivity)).toBe(false);
+    for (const over of both) {
+      for (const enabled of [true, false]) expect(parsedRules([rule({ ...over, sensitivity, enabled })])).toStrictEqual([rule({ ...over, sensitivity: 'strict', enabled })]);
+    }
+  });
+
+  it('an unknown level does not hand the id to a later record of the same file', () => {
+    expect(parsedRules([rule({ sensitivity: 'Strict' }), rule({ sensitivity: 'relaxed' })])).toStrictEqual([rule({ sensitivity: 'strict' })]);
+  });
+
+  it('gives the rule\'s level, or strict', () => {
+    expect(ruleSensitivity({ sensitivity: 'relaxed' })).toBe('relaxed');
+    expect(ruleSensitivity({})).toBe('strict');
   });
 });

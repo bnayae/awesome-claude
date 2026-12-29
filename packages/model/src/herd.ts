@@ -1,12 +1,12 @@
-import type { Agent, AgentCall, AutoContinue, ShellJob } from './agent.js';
-import { AUTO_CONTINUES_MAX } from './auto-rules.js';
+import type { Agent, AgentCall, AutoContinue, AutoStop, AutoWait, LevelRefusal, ShellJob } from './agent.js';
+import { AUTO_CONTINUES_MAX, type AutoSensitivity } from './auto-rules.js';
 import { ROW_WORDS } from './design-tokens.js';
 import { isHerdJob, linkAgent, type TaskLink } from './agent-link.js';
 import type { Ask } from './ask.js';
 import { isRecord } from './guards.js';
 import { dayKey, type DayStats } from './stats.js';
 import { promptExcerpt, SUMMARY_MAX } from './prompt-excerpt.js';
-import { summarizeTool, type HookEvent, type ToolInput } from './hook-event.js';
+import { isOwnerPrompt, summarizeTool, type HookEvent, type ToolInput } from './hook-event.js';
 import { isUpkeep, toolKind, type ToolKind } from './activity.js';
 import { applyTaskChange, keepPastGroups, markTaskWork, MAX_PAST, taskCounts, type PastGroup, type SessionTask, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 import { addWaiting, markWork, minuteOf } from './timeline.js';
@@ -378,9 +378,10 @@ export function applyHookEvent(input: HerdState, event: HookEvent, now: number, 
       // A new prompt means running again: no question (but an open ask still waits), and a pending end of turn is void.
       const next = { ...state, turnEnded: withoutKey(state.turnEnded, event.sessionId) };
       // Only the user's own prompt sets the task: a subagent's prompt does not, and an empty one keeps the old text.
-      const excerpt = event.agentId === undefined && event.prompt !== undefined ? promptExcerpt(event.prompt).text : '';
+      const excerpt = event.agentId === undefined && event.byHerd !== true && event.prompt !== undefined ? promptExcerpt(event.prompt).text : '';
+      const turn = event.agentId === undefined ? newTurn(agent, now) : agent;
       // The user's own prompt also starts the auto-continue count again.
-      const own = event.agentId === undefined ? withoutAutoCount(newTurn(agent, now)) : agent;
+      const own = isOwnerPrompt(event) ? withoutAutoCount(turn) : turn;
       return put(next, work({ ...settleQuestion(own, now), lastStepAt: now, ...(excerpt === '' ? {} : { task: excerpt }), ...(event.sessionTitle === undefined ? {} : { name: event.sessionTitle }) }, now, undefined, subagentCount(next, event.sessionId)));
     }
     case 'PreToolUse': {
@@ -729,21 +730,148 @@ function withAutoContinue(agent: Agent, item: AutoContinue): Agent {
  * A rule let the session go on after the turn that ended at `stoppedAt` (auto-continue spec, section 6). The `Stop`
  * was applied and counted before. An ended session comes back to `agents` running, as a new turn from `item.at`.
  * A session whose end is deferred stays and is no longer ending: like a typed prompt, its turn goes on. Either way
- * the stamp goes, so a late turn-end verdict is dropped. Checks as `applyTurnQuestion`; any other case gives the
- * same state.
+ * the stamp goes, so a late turn-end verdict is dropped. The chat question may show already: it goes too. Checks as
+ * `applyTurnQuestion`; any other case gives the same state.
  */
 export function applyAutoContinue(state: HerdState, sessionId: string, item: AutoContinue, stoppedAt: number): HerdState {
   const running = state.agents[sessionId];
   if (running !== undefined) {
-    if (running.kind !== 'session' || running.stoppedAt !== stoppedAt || state.turnEnded[sessionId] !== true || running.ask !== undefined || running.turnQuestion !== undefined) return state;
-    const { stoppedAt: _stopped, ...rest } = clearQuestion(running, item.at);
-    return { ...put(state, withAutoContinue({ ...rest, lastStepAt: item.at }, item)), turnEnded: withoutKey(state.turnEnded, sessionId) };
+    // A session is still here after its turn end when work holds that end back, or when its chat question shows.
+    const ended = state.turnEnded[sessionId] === true || running.turnQuestion !== undefined;
+    if (running.kind !== 'session' || running.stoppedAt !== stoppedAt || !ended || running.ask !== undefined) return state;
+    const next = clearQuestion(newTurn(running, item.at), item.at);
+    return { ...put(state, withAutoContinue({ ...next, lastStepAt: item.at }, item)), turnEnded: withoutKey(state.turnEnded, sessionId) };
   }
   const entry = state.history.find((h) => h.id === sessionId);
   if (entry === undefined || entry.kind !== 'session' || entry.stoppedAt !== stoppedAt || entry.failReason !== undefined || entry.closedAt !== undefined) return state;
   const { turnQuestion: _marker, ...back } = withoutDialogMark(reopen(entry, item.at));
   const next: HerdState = { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: 'hook' } };
   return put(next, withAutoContinue(back, item));
+}
+
+/**
+ * A rule answered a dialog, a plan or a page question. Claude goes on, so a dialog question goes. An open ask stays
+ * until `applyAskClose`. A session that does not run gives the same state: the answer was not counted, so do not give it.
+ */
+export function applyAutoAnswer(state: HerdState, sessionId: string, item: AutoContinue): HerdState {
+  const running = state.agents[sessionId];
+  if (running?.kind !== 'session') return state;
+  return put(state, withAutoContinue({ ...settleQuestion(running, item.at), lastStepAt: item.at }, item));
+}
+
+/**
+ * Changes the count of automatic answers of a session, running or in history, when something is known late. `item`: an
+ * answer that Claude got, and that is not shown yet. The question stays as it is.
+ */
+export function applyAutoCount(state: HerdState, sessionId: string, by: number, item?: AutoContinue): HerdState {
+  const session = findSession(state, sessionId);
+  if (session === undefined) return state;
+  const count = Math.max(0, (session.autoSincePrompt ?? 0) + by);
+  const shown = item === undefined ? session : withAutoContinue(session, item);
+  return replaceSession(state, count === 0 ? withoutAutoCount(shown) : { ...shown, autoSincePrompt: count });
+}
+
+/**
+ * Sets the wait of a session, running or in history: a chat question opens after its turn ended, and
+ * `applyTurnQuestion` brings the session back with its wait. Any other id gives the same state.
+ */
+export function applyAutoWait(state: HerdState, sessionId: string, wait: AutoWait): HerdState {
+  const running = state.agents[sessionId];
+  if (running !== undefined) return running.kind === 'session' ? put(state, { ...running, autoWait: wait }) : state;
+  const entry = state.history.find((h) => h.id === sessionId);
+  if (entry?.kind !== 'session') return state;
+  return { ...state, history: state.history.map((h) => (h === entry ? { ...h, autoWait: wait } : h)) };
+}
+
+/** Removes the wait `waitId` of a session, running or in history. An old id gives the same state. */
+export function applyAutoWaitEnd(state: HerdState, sessionId: string, waitId: string): HerdState {
+  const running = state.agents[sessionId];
+  if (running !== undefined) return running.autoWait?.id === waitId ? put(state, withoutAutoWait(running)) : state;
+  const entry = state.history.find((h) => h.id === sessionId);
+  if (entry?.autoWait?.id !== waitId) return state;
+  return { ...state, history: state.history.map((h) => (h === entry ? withoutAutoWait(h) : h)) };
+}
+
+function withoutAutoWait(agent: Agent): Agent {
+  const { autoWait: _wait, ...rest } = agent;
+  return rest;
+}
+
+/** What the owner did with an automatic answer. `kept`: an undo that did not reach Claude. */
+export type AnswerMark = 'closed' | 'undoing' | 'undone' | 'kept';
+
+function marked(item: AutoContinue, mark: AnswerMark): AutoContinue {
+  if (mark === 'closed') return { ...item, closed: true };
+  const { undoing: _undoing, ...rest } = item;
+  return mark === 'kept' ? rest : { ...rest, [mark]: true };
+}
+
+/** Marks an automatic answer of a session, running or in history. An unknown one gives the same state. */
+export function applyAnswerMark(state: HerdState, sessionId: string, answerId: string, mark: AnswerMark): HerdState {
+  const session = findSession(state, sessionId);
+  if (session?.autoContinues?.some(({ id }) => id === answerId) !== true) return state;
+  return replaceSession(state, { ...session, autoContinues: session.autoContinues.map((item) => (item.id === answerId ? marked(item, mark) : item)) });
+}
+
+/** An automatic answer that can still be undone or closed: none in a session that is closed. */
+export function findAnswer(state: HerdState, sessionId: string, answerId: string): AutoContinue | undefined {
+  const session = findSession(state, sessionId);
+  return session?.closedAt === undefined ? session?.autoContinues?.filter((item) => item.id !== undefined).find(({ id }) => id === answerId) : undefined;
+}
+
+/** Keeps a question that stayed with the owner, in a session that runs or is in history. It counts as nothing else. */
+export function applyAutoStop(state: HerdState, sessionId: string, stop: AutoStop): HerdState {
+  const session = findSession(state, sessionId);
+  if (session === undefined) return state;
+  const shown: AutoStop = { ...stop, question: shownQuestion(stop.question) };
+  return replaceSession(state, { ...session, autoStops: [...(session.autoStops ?? []), shown].slice(-AUTO_CONTINUES_MAX) });
+}
+
+/** Closes the card of a question that stayed with the owner. An unknown one gives the same state. */
+export function applyStopClose(state: HerdState, sessionId: string, stopId: string): HerdState {
+  const session = findSession(state, sessionId);
+  if (session?.autoStops?.some(({ id }) => id === stopId) !== true) return state;
+  return replaceSession(state, { ...session, autoStops: session.autoStops.map((stop) => (stop.id === stopId ? { ...stop, closed: true } : stop)) });
+}
+
+/** The new level of a rule, or why it was not written. */
+export type LevelChange = { readonly sensitivity: AutoSensitivity } | { readonly refused: LevelRefusal };
+
+type ShownLevel = { readonly sensitivity: AutoSensitivity } | { readonly levelRefused: LevelRefusal };
+
+function withLevel<T extends { readonly levelRefused?: LevelRefusal }>(item: T, change: LevelChange): Omit<T, 'levelRefused'> & ShownLevel {
+  const { levelRefused: _refused, ...rest } = item;
+  const shown: ShownLevel = 'refused' in change ? { levelRefused: change.refused } : { sensitivity: change.sensitivity };
+  return { ...rest, ...shown };
+}
+
+/** Shows a change of the level on one answer or stop. The same state for an unknown one, and for a stop that names no rule. */
+export function applyAutoLevel(state: HerdState, sessionId: string, itemId: string, change: LevelChange): HerdState {
+  const session = findSession(state, sessionId);
+  if (session?.autoContinues?.some(({ id }) => id === itemId) === true) {
+    return replaceSession(state, { ...session, autoContinues: session.autoContinues.map((item) => (item.id === itemId ? withLevel(item, change) : item)) });
+  }
+  if (session?.autoStops?.some(({ id, stop }) => id === itemId && stop.by === 'word') !== true) return state;
+  return replaceSession(state, { ...session, autoStops: session.autoStops.map((item) => (item.id === itemId ? withLevel(item, change) : item)) });
+}
+
+/** Says whether the mod of a session, running or in history, can send an undo. The same state when nothing changed. */
+export function applyUndoReady(state: HerdState, sessionId: string, ready: boolean): HerdState {
+  const session = findSession(state, sessionId);
+  if (session === undefined || (session.undoReady === true) === ready) return state;
+  const { undoReady: _ready, ...rest } = session;
+  return replaceSession(state, ready ? { ...rest, undoReady: true } : rest);
+}
+
+function findSession(state: HerdState, sessionId: string): Agent | undefined {
+  const found = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
+  return found?.kind === 'session' ? found : undefined;
+}
+
+/** Puts a changed session back where it is: running, or in history. */
+function replaceSession(state: HerdState, session: Agent): HerdState {
+  if (state.agents[session.id] !== undefined) return put(state, session);
+  return { ...state, history: state.history.map((h) => (h.id === session.id ? session : h)) };
 }
 
 /** Sets the commit count of a running session. Any other session leaves the state as it was. */

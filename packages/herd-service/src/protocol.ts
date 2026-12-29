@@ -1,9 +1,10 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { PartState, SetupState } from '@herd/claude-cli';
-import { isHerdState, isRecord, num, parseChromeInfo, parseDays, parseOpenChoice, parseOpenPageResult, parseProfileSetting, str, type ChromeInfo, type DayKey, type DayStats, type HerdState, type OpenPageResult } from '@herd/model';
+import { isHerdState, isRecord, num, parseAnswerId, parseChromeInfo, parseDays, parseOpenChoice, parseOpenPageResult, parseProfileSetting, parseSessionSensitivity, parseUndoRequest, str, type ChromeInfo, type DayKey, type DayStats, type HerdState, type OpenPageResult, type SensitivityRequest, type UndoRequest } from '@herd/model';
+import type { Outgoing } from './auto-undo.js';
 
 /** Raised on any breaking change to the messages or HTTP routes below. */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** `view` can answer permission prompts; `mod` and `status` only watch (spec 5.2: the hook waits only for a view). */
 export type ClientRole = 'view' | 'mod' | 'status';
@@ -45,7 +46,36 @@ export type ClientMessage =
   /** Open the session's claude.ai page in Chrome. No URL: the service uses the one it stored. The reply is `open-page-result`. */
   | ({ readonly type: 'open-page'; readonly sessionId: string } & OpenChoice)
   /** Store (or with `null`, clear) the default Chrome profile. No reply; the next state carries it. */
-  | { readonly type: 'set-chrome-profile'; readonly profile: string | null };
+  | { readonly type: 'set-chrome-profile'; readonly profile: string | null }
+  /** "I'll answer": no rule answers the question of this wait. No reply; the next state has no wait. An old wait changes nothing. */
+  | { readonly type: 'auto-hold'; readonly sessionId: string; readonly waitId: string }
+  /** Undoes an automatic answer. No reply; the next state shows it. */
+  | ({ readonly type: 'auto-undo'; readonly sessionId: string } & UndoRequest)
+  | { readonly type: 'auto-close'; readonly sessionId: string; readonly answerId: string }
+  /** Changes the level of the rule behind an answer or a stop. No reply; the next state shows the level, or why it did not change. */
+  | ({ readonly type: 'auto-sensitivity'; readonly sessionId: string } & SensitivityRequest);
+
+/** The body of `POST /auto-hold` and of the `auto-hold` message. */
+export function parseAutoHold(json: unknown): { readonly sessionId: string; readonly waitId: string } | null {
+  if (!isRecord(json)) return null;
+  const sessionId = str(json, 'sessionId') ?? '';
+  const waitId = str(json, 'waitId') ?? '';
+  return sessionId === '' || waitId === '' ? null : { sessionId, waitId };
+}
+
+/** The body of `POST /auto-undo` and of the `auto-undo` message. */
+export function parseAutoUndo(json: unknown): ({ readonly sessionId: string } & UndoRequest) | null {
+  const sessionId = isRecord(json) ? (str(json, 'sessionId') ?? '') : '';
+  const undo = parseUndoRequest(json);
+  return sessionId === '' || undo === null ? null : { sessionId, ...undo };
+}
+
+/** The body of `POST /auto-close` and of the `auto-close` message. */
+export function parseAutoClose(json: unknown): { readonly sessionId: string; readonly answerId: string } | null {
+  const sessionId = isRecord(json) ? (str(json, 'sessionId') ?? '') : '';
+  const answerId = parseAnswerId(json);
+  return sessionId === '' || answerId === null ? null : { sessionId, answerId };
+}
 
 export function parseClientMessage(json: unknown): ClientMessage | null {
   if (!isRecord(json)) return null;
@@ -68,6 +98,22 @@ export function parseClientMessage(json: unknown): ClientMessage | null {
   if (type === 'set-chrome-profile') {
     const profile = parseProfileSetting(json);
     return profile === undefined ? null : { type, profile };
+  }
+  if (type === 'auto-hold') {
+    const hold = parseAutoHold(json);
+    return hold === null ? null : { type, ...hold };
+  }
+  if (type === 'auto-undo') {
+    const undo = parseAutoUndo(json);
+    return undo === null ? null : { type, ...undo };
+  }
+  if (type === 'auto-close') {
+    const close = parseAutoClose(json);
+    return close === null ? null : { type, ...close };
+  }
+  if (type === 'auto-sensitivity') {
+    const change = parseSessionSensitivity(json);
+    return change === null ? null : { type, ...change };
   }
   if (type === 'answer') {
     const requestId = str(json, 'requestId');
@@ -159,33 +205,83 @@ export function signContinue(answerKey: string, nonce: string, reason: string): 
   return createHmac('sha256', answerKey).update(`${nonce}:continue:${reason}`).digest('hex');
 }
 
+/** Signs the answer to a question dialog for `permission.mjs`: HMAC over `<nonce>:answer:<answers as JSON>`, hex. */
+export function signDialogAnswer(answerKey: string, nonce: string, answers: Readonly<Record<string, string>>): string {
+  return createHmac('sha256', answerKey).update(`${nonce}:answer:${JSON.stringify(answers)}`).digest('hex');
+}
+
+/**
+ * Signs a plan approval for `permission.mjs`: HMAC over `<nonce>:approve-plan:<SHA-256 of the plan as hex>`, hex. The hook
+ * takes the hash from the plan file, so the approval counts only for the text that was judged.
+ */
+export function signPlanApproval(answerKey: string, nonce: string, plan: string): string {
+  const hash = createHash('sha256').update(plan).digest('hex');
+  return createHmac('sha256', answerKey).update(`${nonce}:approve-plan:${hash}`).digest('hex');
+}
+
+/** Signs the note that a hook gives to Claude: HMAC over `<nonce>:note:<note>`, hex. */
+export function signNote(answerKey: string, nonce: string, note: string): string {
+  return createHmac('sha256', answerKey).update(`${nonce}:note:${note}`).digest('hex');
+}
+
+/**
+ * Signs a prompt that the mod submits: HMAC over `<nonce>:<kind>:<[sessionId, answerId, text] as JSON>`, hex. The mod
+ * stops a turn and speaks to Claude only for a text of the real service.
+ */
+export function signPrompt(answerKey: string, nonce: string, sessionId: string, { kind, answerId, text }: Outgoing): string {
+  return createHmac('sha256', answerKey).update(`${nonce}:${kind}:${JSON.stringify([sessionId, answerId, text])}`).digest('hex');
+}
+
 /** Proof that a service knows the answer key: HMAC over `challenge:<challenge>`. */
 export function proveChallenge(answerKey: string, challenge: string): string {
   return createHmac('sha256', answerKey).update(`challenge:${challenge}`).digest('hex');
 }
 
+export interface Health {
+  readonly protocol: number;
+  readonly pid: number;
+  readonly version?: string;
+}
+/** `slow`: no answer in time. `refused`: nobody listens. `stranger`: it cannot prove that it is the service. */
+export type HealthAnswer = { readonly kind: 'ok'; readonly health: Health } | { readonly kind: 'slow' | 'refused' | 'stranger' };
+
 /**
  * Asks the service in `info` for its health with a fresh challenge, and accepts it only when it
  * proves the answer key from the 0600 file. A process that took over a dead service's port cannot.
  */
-export async function verifiedHealth(info: { port: number; token: string; answerKey: string; pid: number }, timeoutMs: number): Promise<{ protocol: number; pid: number; version?: string } | null> {
+export async function askHealth(info: { port: number; token: string; answerKey: string; pid: number }, timeoutMs: number): Promise<HealthAnswer> {
   const challenge = randomBytes(16).toString('hex');
   try {
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/health`, {
       headers: { 'x-herd-token': info.token, 'x-herd-challenge': challenge },
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const body: unknown = res.ok ? await res.json() : null;
-    if (!isRecord(body)) return null;
+    const text = res.ok ? await res.text() : '';
+    const body = parseJson(text);
+    if (!isRecord(body)) return { kind: 'stranger' };
     const protocol = num(body, 'protocol');
     const pid = num(body, 'pid');
     const proof = Buffer.from(str(body, 'proof') ?? '');
     const expected = Buffer.from(proveChallenge(info.answerKey, challenge));
-    if (protocol === undefined || pid !== info.pid || proof.length !== expected.length || !timingSafeEqual(proof, expected)) return null;
+    if (protocol === undefined || pid !== info.pid || proof.length !== expected.length || !timingSafeEqual(proof, expected)) return { kind: 'stranger' };
     // An older service sends no version.
     const version = str(body, 'version');
-    return version === undefined ? { protocol, pid } : { protocol, pid, version };
-  } catch {
-    return null;
+    return { kind: 'ok', health: version === undefined ? { protocol, pid } : { protocol, pid, version } };
+  } catch (error) {
+    return { kind: error instanceof Error && error.name === 'TimeoutError' ? 'slow' : 'refused' };
   }
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** As `askHealth`: the health, or null when the service gave no good answer in time. */
+export async function verifiedHealth(info: Parameters<typeof askHealth>[0], timeoutMs: number): Promise<Health | null> {
+  const answer = await askHealth(info, timeoutMs);
+  return answer.kind === 'ok' ? answer.health : null;
 }
