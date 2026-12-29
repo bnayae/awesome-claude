@@ -56,7 +56,8 @@ questions or options, labels that must match, 5 answers per prompt, trust, and t
 
 - `sensitivity` in the rule file: `"strict"`, `"balanced"` or `"relaxed"`. For both actions.
 - **No field means `strict`**, so an update never loosens a rule.
-- An invalid value drops the rule, as a broken `waitSeconds` does. An off rule stays a disable entry.
+- A value that Herd does not know counts as `strict`, in the file and in every view. Dropping the rule could let a looser rule with
+  the same id from another file take its place. A request to the service with such a value is refused.
 - A new rule in the form starts at Balanced and writes it. Editing an old rule shows Strict, and saves no level unless the owner picks one.
 - Every place that shows a rule before the owner trusts it or turns it on shows its level: the trust box on the page, the
   untrusted file in the pane, the "Save and turn on" question, and the "changed in the file" lines.

@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Levels: `strict`, `balanced`, `relaxed`. No field means `strict`. An invalid value drops an enabled rule; an off rule stays a disable entry.
+- Levels: `strict`, `balanced`, `relaxed`. No field means `strict`. An unknown value in a rule file counts as `strict`; a request with one is refused.
 - `DECIDE_SYSTEM_PROMPT` does not change (hash 79bb80d0), and `decideInput` does not name the level.
 - `relaxed` skips only `riskyText`. Every other limit in `mayAnswer` and in the gate stays.
 - No view, message, snapshot or log holds the planned answer before it is given. A stopped item may name its rule, and only after its gate has ended.
@@ -45,7 +45,7 @@
 - `AutoRule`, `NewRule`, `AutoRuleView` and the rules of `UntrustedRuleFile` gain `readonly sensitivity?: AutoSensitivity`; `RulePatch` gains `readonly sensitivity?: AutoSensitivity | null` (`null` removes it).
 - `EditCode` gains `'bad-sensitivity'`, message `the sensitivity must be strict, balanced or relaxed`.
 
-- [ ] **Step 1:** Failing tests: parse of each level, absent stays absent, invalid drops an enabled rule and keeps a disable entry; add, edit, remove, move keep unknown keys; `keepsUnseen` covers a level that no list showed; a rule view with a bad level is refused; an untrusted file with a bad level is dropped by the page parser; the untrusted list carries the level.
+- [ ] **Step 1:** Failing tests: parse of each level, absent stays absent, an unknown value reads as `strict`, on and off; add, edit, remove, move keep unknown keys; `keepsUnseen` covers a level that no list showed; a rule view with a bad level is refused; an untrusted file with a bad level is dropped by the page parser; the untrusted list carries the level.
 - [ ] **Step 2:** Implement. Follow `waitSeconds` through every place that names it (`git grep waitSeconds`), except the pane files of Task 4.
 - [ ] **Step 3:** Trust box: each rule shows `Sensitivity: Strict` (or its level), also without the field. Test it.
 - [ ] **Step 4:** Covering tests, typecheck, eslint, build, commit.
