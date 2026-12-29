@@ -319,39 +319,31 @@ export function riskyWord(text: string): string | undefined {
 export const riskyText = (text: string): boolean => riskyWord(text) !== undefined;
 
 const QUESTION_MARK = /[?\u037E\u061F\u203D\u2047-\u2049\u2753\u2754\uFE56\uFF1F]/;
-/** A question mark that ends something, not one inside a word. */
-const ASKS = new RegExp(String.raw`${QUESTION_MARK.source}[^\p{L}\p{N}\s]{0,9}(?:\s|$)`, 'u');
-const CODE_OR_LINK = /`[^`]*`|\b\w+:\/\/\S+/g;
-const LINE_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/;
-/** Not a list item, a heading, a table, a quote or a block of code. */
-const PROSE_START = /^["'“‘(*`]{0,3}\p{L}/u;
-const PROSE_END = /[^\s.\u2026][.!?][)"'”’*`]{0,3}$/;
-/** Choices in a line, as in "A. Delete it. B. Keep it." */
-const NUMBERED = /(?:^|[\s(])(?:[a-z]|\d{1,2})\)|(?:^|[.:;,?!]\s+)(?:[a-z]|\d{1,2})[.:]\s/i;
-/** The end of a sentence that is surely one: after a word that is no short form, and before a capital. */
-const SENTENCE_END = /(?<=(?:\p{Ll}{4}|\b(?:it|one|yet|now|too))[)"'”’*`]{0,3}[.!?][)"'”’*`]{0,3})(?<!\b(?:incl|excl|[Aa]pprox|resp|dept|prof|corp|spec|misc|orig)\.)\s+(?=["'“‘(*`]{0,3}\p{Lu})/u;
+/**
+ * Says that a question may ask to choose, or point back to choices or steps above it. Wide on purpose: a false hit only adds text to the
+ * check. It must not hit "May I start stage 2?", or `balanced` has no use in a chat.
+ */
+const POINTS_BACK: readonly RegExp[] = [
+  /\b(?:which|what|how|where|who|whether|or|either|neither|versus|vs|options?|alternatives?|choices?|choose|pick|select|prefer\w*|rather|instead|decide|decision)\b/i,
+  /\b(?:first|second|third|last|latter|former|other|others|both|same|these|those|them|they|above|below|following|follows|listed|mentioned|described|earlier|previous|everything|steps|items|points|parts|ways?|changes|list|plan|approach|propos\w+|suggest\w+|recommend\w+)\b/i,
+  // "Shall I do it now?", but not "it works. May I start stage 2?"
+  /\b(?:it|this|that|so)\b[^.!?\n]{0,40}\?/i,
+  /\bones?\b(?!\s+\p{L})|\bone\s+of\b|\ball\b(?:\s+of\b|\s*\?)|\bdo\s+(?:so|all)\b/iu,
+  // "Go with B?" and "Is 2 fine?"
+  /(?<![\p{L}\p{N}])(?:[B-H]|A(?!\s+\p{Ll}))(?![\p{L}\p{N}'’])/u,
+  /\b(?:do|with|is|take|use|try|for|number)\s+#?\d/i,
+];
+/** An invisible character, or a letter of another script: the patterns above cannot read such a question. */
+const UNREADABLE = /\p{Cf}|(?!\p{Script=Latin})\p{L}/u;
 
-/** The sentences of a message, or undefined when the split is not clear: anything but plain paragraphs of one line that ask something. */
-function sentencesOf(message: string): readonly string[] | undefined {
-  const paragraphs = message.trim().split(/\n[^\S\n]*\n\s*/);
-  const isPlain =
-    ASKS.test(message.replace(CODE_OR_LINK, ' ')) &&
-    !/\p{Cf}/u.test(message) &&
-    paragraphs.every((text, i) => PROSE_START.test(text) && !LINE_BREAK.test(text) && !NUMBERED.test(text) && (i === paragraphs.length - 1 ? !text.endsWith(':') : PROSE_END.test(text)));
-  return isPlain ? paragraphs.flatMap((text) => text.split(SENTENCE_END)) : undefined;
-}
-
-/** What a chat message asks: each sentence with a question mark, and the last one. In doubt the whole message. */
+/** What a chat message asks: all from the first paragraph with a question mark on. Never split inside a paragraph, where the end of a sentence is not sure. */
 function chatQuestion({ lastMessage, earlier, splitReply }: Extract<AutoQuestion, { kind: 'chat' }>): readonly string[] {
-  const sentences = sentencesOf(lastMessage);
-  if (sentences === undefined) return [lastMessage, ...(splitReply === true ? (earlier?.slice(-1) ?? []) : [])];
-  const runs: string[][] = [[]];
-  for (const [i, sentence] of sentences.entries()) {
-    // Neighbours stay together, as some patterns read more than one word.
-    if (i === sentences.length - 1 || QUESTION_MARK.test(sentence)) runs.at(-1)?.push(sentence);
-    else runs.push([]);
-  }
-  return runs.filter((run) => run.length > 0).map((run) => run.join(' '));
+  const paragraphs = lastMessage.trim().split(/\n[^\S\n]*\n\s*/);
+  const first = paragraphs.findIndex((text) => QUESTION_MARK.test(text));
+  const asked = paragraphs.slice(first).join('\n\n');
+  if (first > 0 && !UNREADABLE.test(asked) && !POINTS_BACK.some((pattern) => pattern.test(asked))) return [asked];
+  // The start of the same reply can hold what the question is about.
+  return [lastMessage, ...(splitReply === true ? (earlier?.slice(-1) ?? []) : [])];
 }
 
 /** The question itself with all that the owner can choose, without the texts around it. */

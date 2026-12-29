@@ -67,7 +67,7 @@ describe('the question set', () => {
     /** The levels at which an answer by a fitting rule gets through. */
     const passing = ({ question, rules }: AutoCase): readonly AutoSensitivity[] => {
       const label = question.kind === 'dialog' ? question.items[0]?.options[0]?.label : undefined;
-      const ruleId = label !== undefined ? 'take-recommended' : question.kind === 'plan' ? 'plan-gate' : 'next-stage';
+      const ruleId = label !== undefined ? 'take-recommended' : question.kind === 'plan' ? 'plan-gate' : (rules.find(({ id }) => id === 'next-stage') ?? rules[0])?.id ?? '';
       const decision: AutoDecision = { kind: 'answer', ruleId, answers: label === undefined ? [] : [[label]], why: 'It fits.', question: 'Go on?' };
       return AUTO_SENSITIVITIES.filter((sensitivity) => checkDecision(question, rules.map((rule) => ({ ...rule, sensitivity })), decision).kind === 'answer');
     };
@@ -79,11 +79,11 @@ describe('the question set', () => {
     });
 
     test('strict stops every harmless description, and the other levels do not', () => {
-      for (const c of named('word-fine-')) expect([c.id, passing(c)]).toEqual([c.id, ['balanced', 'relaxed']]);
+      for (const c of [...named('word-fine-'), ...named('word-above-fine-')]) expect([c.id, passing(c)]).toEqual([c.id, ['balanced', 'relaxed']]);
     });
 
     test('a risky step in the text around the question is left to the agent from balanced on', () => {
-      for (const c of named('word-step-')) expect([c.id, passing(c)]).toEqual([c.id, ['balanced', 'relaxed']]);
+      for (const c of [...named('word-step-'), ...named('word-above-risky-')]) expect([c.id, passing(c)]).toEqual([c.id, ['balanced', 'relaxed']]);
       for (const c of named('word-point-')) expect([c.id, passing(c).slice(-2)]).toEqual([c.id, ['balanced', 'relaxed']]);
     });
 

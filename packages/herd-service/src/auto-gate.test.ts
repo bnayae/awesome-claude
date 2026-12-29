@@ -377,6 +377,47 @@ describe('why the question stays with the owner', () => {
     expect(await end).toEqual({ kind: 'owner', question: 'Go on?' });
   });
 
+  describe('`stillOpen`, asked before a reason is told', () => {
+    let settle: (open: boolean) => void;
+    let fail: (error: Error) => void;
+    const agent = { ...stopped, stop: { by: 'agent', why: 'It sends a mail.' } } as const;
+    async function look(decision: AutoDecision): Promise<{ readonly end: Promise<GateEnd> }> {
+      let asked = 0;
+      const end = gates.open({ ...input, stillOpen: () => new Promise((resolve, reject) => { asked += 1; settle = resolve; fail = reject; }) });
+      await decide(0, decision);
+      expect(asked).toBe(1);
+      return { end };
+    }
+
+    test('true: the reason is told', async () => {
+      const first = await look(stopped);
+      settle(true);
+      expect(await first.end).toEqual({ ...stopped, rule: HALF });
+    });
+
+    test.each([['a word', stopped], ['the agent', agent]])('by %s: false, an error or an act of the owner tells no reason', async (_name, decision) => {
+      for (const act of [() => { settle(false); }, () => { fail(new Error('broken')); }, () => { gates.ownerActed('s1'); settle(true); }]) {
+        calls = [];
+        const { end } = await look(decision);
+        act();
+        expect(await end).toEqual({ kind: 'owner', question: 'Go on?' });
+      }
+    });
+
+    test('a pause while it runs tells no word', async () => {
+      const { end } = await look(stopped);
+      paused = true;
+      settle(true);
+      expect(await end).toEqual({ kind: 'owner', question: 'Go on?' });
+    });
+
+    test('it is not asked when there is no reason to tell', async () => {
+      const end = gates.open({ ...input, stillOpen: () => Promise.reject(new Error('asked')) });
+      await decide(0, { kind: 'owner', question: 'Go on?' });
+      expect(await end).toEqual({ kind: 'owner', question: 'Go on?' });
+    });
+  });
+
   test('no reason when the owner was first, or after a timeout', async () => {
     const first = open([HALF]);
     gates.ownerActed('s1');
