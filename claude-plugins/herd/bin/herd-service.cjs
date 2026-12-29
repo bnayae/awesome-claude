@@ -6337,27 +6337,53 @@ var RISKY_USES = [
   /\bgit(?:\s+-\S+(?:\s+(?!(?:clean|restore)\b)(?:"[^"]*"|'[^']*'|[^\s"'-]\S*))?){0,8}\s+(?:clean|restore)\b/i,
   /\bterraform(?:\s+-(?:"[^"]*"|'[^']*'|[^\s"'])+){0,8}\s+apply\b/i
 ];
-var NOT_OVERWRITTEN = /(?<![\w-])(?:never[ \t]+(?:overwrites?|(?:be[ \t]+)?overwritten)|(?:will[ \t]+not|won['’]t)[ \t]+(?:overwrite|be[ \t]+overwritten)|(?:rather[ \t]+than|instead[ \t]+of)[ \t]+overwriting|nothing[ \t]+(?:gets|is|will[ \t]+be)[ \t]+overwritten)(?![\w-])/gi;
-var CONDITION = String.raw`(?:for\s+now|until|till|unless|without|before|except|but|yet|now|if|when|whenever|once|only|after|while|as\s+long\s+as|provided|otherwise|else|first)\b`;
-var HAS_CONDITION = new RegExp(String.raw`\b${CONDITION}`, "i");
-var STARTS_WITH_CONDITION = new RegExp(String.raw`^(?:[^\p{L}\p{N}]|\d+[.)])*${CONDITION}`, "iu");
-var HEDGE = /\b(?:almost|nearly|practically|mostly|usually|normally|probably)\b/i;
-var SPEAKER = /\b(?:I|we|Claude)\b/i;
-var SUBJECT = /\b(?:it|they|this|that|which|these|those|the|a|an|its|each|every)\b|[\w-]{2,}\.[a-z]\w*|`[^`\n]+`|\w\s+(?:is|are)\s+$/i;
-var SENTENCE_END = /(?:[?!]|(?<!\b(?:e\.g|i\.e|etc|vs))\.)["'”’)\]]*(?=\s+[^\sa-z]|\s*$)|\n(?=[ \t]*(?:\n|[-*•][ \t]|\d+[.)][ \t]))/;
-function withoutDescriptions(text3) {
-  return text3.replace(NOT_OVERWRITTEN, (phrase, at2) => {
-    const before = text3.slice(0, at2).split(SENTENCE_END).at(-1) ?? "";
-    const rest = text3.slice(at2 + phrase.length);
-    const end2 = SENTENCE_END.exec(rest);
-    const nextAt = end2 === null ? rest.length : end2.index + end2[0].length;
-    const sentence = `${before} ${rest.slice(0, nextAt)}`;
-    const isDescription = (SUBJECT.test(before) || /^nothing/i.test(phrase)) && !SPEAKER.test(sentence) && !sentence.includes("?");
-    const isLimited = HEDGE.test(before) || HAS_CONDITION.test(sentence) || STARTS_WITH_CONDITION.test(rest.slice(nextAt));
-    return isDescription && !isLimited ? "" : phrase;
-  });
+var NOT_OVERWRITTEN = /(?<![\w-])(?:never[ \t]+overwrites|(?:is|are)[ \t]+never[ \t]+overwritten|(?:will[ \t]+not|won['’]t)[ \t]+(?:overwrite|be[ \t]+overwritten)|(?:rather[ \t]+than|instead[ \t]+of)[ \t]+overwriting|nothing[ \t]+(?:gets|is|will[ \t]+be)[ \t]+overwritten)(?![\w-])/gi;
+var FILE_NAME = String.raw`(?:(?:\w[\w-]*\/)*\w[\w-]*\.(?:[cm]?[jt]sx?|json|md|txt|ya?ml|toml|html|css|csv)|(?:\w[\w-]*\/)+|[A-Z]+(?:_[A-Z]+)+)`;
+var SUBJECT = String.raw`(?:the|an?|it|its|this|each|${FILE_NAME})`;
+var OBJECT = String.raw`(?:${SUBJECT}|one|corrupt|existing|files?|folder|notes?)`;
+var PLAIN = String.raw`(?:${OBJECT}|\d+|and|or|so|in|which|is|stage|app|tool|commands?|format|context:|json|empty|recorded|holds|loads|saves|finds|refuses|needs)`;
+var tokens = (word) => new RegExp(String.raw`^\(?(?:${word}|"${word}"|'${word}'|\`${word}\`)\)?[,;]?$`, "i");
+var IS_SUBJECT = tokens(SUBJECT);
+var IS_OBJECT = tokens(OBJECT);
+var IS_PLAIN = tokens(PLAIN);
+var OBJECT_WORDS_MAX = 6;
+var SENTENCE_MAX = 400;
+var END_BEFORE = /(?<=[a-z]{4}[)"'`]?[)"'`]?)[.!?][)"'`]*\s+/g;
+var END_AFTER = /[.!?][)"'`]*(?=\s|$)/;
+var TAKES_BACK = /\?|(?<![\w-])--?[a-z]|\b(?:no|not|cannot|none|neither|nor|guarantee[sd]?|claim(?:s|ed)?|wrong|false|true|untrue|incorrect|myth|assum\w+|think|should|hope|almost|nearly|usually|normally|mostly|probably|maybe|might|may|could|would|sometimes|often|default|however|but|except\w*|excl\w*|approx|unless|until|till|only|if|when|whenever|once|while|without|otherwise|else|though|although|still|yet|instead|apart|provided|as\s+long\s+as|flag|option)\b|n['’]t\b/i;
+var STARTS_WITH_LIMIT = /^(?:[^\p{L}\p{N}]|\d+[.)])*(?:with|now|first|then|before|after|for\s+now)\b/iu;
+var wordsOf = (text3) => text3.split(/\s+/).filter((word) => word !== "");
+function isPlainDescription(text3, phrase, at2) {
+  const start = Math.max(0, at2 - SENTENCE_MAX);
+  const near = text3.slice(start, at2);
+  const ends = [...near.matchAll(END_BEFORE)];
+  const lastEnd = ends.at(-1);
+  if (lastEnd === void 0 && start > 0) return false;
+  const from = lastEnd === void 0 ? 0 : lastEnd.index + lastEnd[0].length;
+  const previous = near.slice((ends.at(-2)?.index ?? -1) + 1, from);
+  const rest = text3.slice(at2 + phrase.length);
+  const end2 = END_AFTER.exec(rest.slice(0, SENTENCE_MAX + 2));
+  if (end2 === null ? rest.length > SENTENCE_MAX : end2.index > SENTENCE_MAX || !end2[0].startsWith(".")) return false;
+  const next = end2 === null ? "" : rest.slice(end2.index + end2[0].length).slice(0, SENTENCE_MAX);
+  const nextEnd = [...next.matchAll(END_BEFORE)][0];
+  if (TAKES_BACK.test(previous) || TAKES_BACK.test(nextEnd === void 0 ? next : next.slice(0, nextEnd.index + 1)) || STARTS_WITH_LIMIT.test(next)) return false;
+  const before = wordsOf(near.slice(from));
+  const mark = /^\)?[,;]?(?=\s|$)/.exec(rest.slice(0, end2?.index))?.[0];
+  if (mark === void 0) return false;
+  const after = wordsOf(rest.slice(mark.length, end2?.index));
+  const clauseEnd = mark === "" ? after.findIndex((word) => /^and$/i.test(word) || /[),;]$/.test(word)) : 0;
+  const object = mark === "" ? after.slice(0, clauseEnd === -1 ? void 0 : clauseEnd + (/^and$/i.test(after[clauseEnd] ?? "") ? 0 : 1)) : [];
+  return (/^nothing/i.test(phrase) || before.some((word) => IS_SUBJECT.test(word))) && [...before, ...after].every((word) => IS_PLAIN.test(word)) && object.length <= OBJECT_WORDS_MAX && object.every((word) => IS_OBJECT.test(word));
 }
-var isRisky = (text3) => RISKY_STARTS.test(text3) || /\boverwr[io]t/i.test(withoutDescriptions(text3)) || RISKY_USES.some((use) => use.test(text3));
+function mayOverwrite(text3) {
+  const described = /* @__PURE__ */ new Set();
+  for (const { 0: phrase, index } of text3.matchAll(NOT_OVERWRITTEN)) {
+    if (!isPlainDescription(text3, phrase, index)) return true;
+    described.add(index + phrase.search(/overwr/i));
+  }
+  return [...text3.matchAll(/\boverwr[io]t/gi)].some(({ index }) => !described.has(index));
+}
+var isRisky = (text3) => RISKY_STARTS.test(text3) || mayOverwrite(text3) || RISKY_USES.some((use) => use.test(text3));
 var overwrites = (text3) => text3.match(/\boverwr[io]t/gi)?.length ?? 0;
 function plainText(text3) {
   return text3.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "").replaceAll("_", " ");

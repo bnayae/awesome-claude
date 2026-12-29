@@ -171,38 +171,76 @@ const RISKY_USES: readonly RegExp[] = [
 ];
 
 /** Says that something is not overwritten. Only these forms: "does not overwrite" and "without overwriting" stay risky. */
-const NOT_OVERWRITTEN = /(?<![\w-])(?:never[ \t]+(?:overwrites?|(?:be[ \t]+)?overwritten)|(?:will[ \t]+not|won['’]t)[ \t]+(?:overwrite|be[ \t]+overwritten)|(?:rather[ \t]+than|instead[ \t]+of)[ \t]+overwriting|nothing[ \t]+(?:gets|is|will[ \t]+be)[ \t]+overwritten)(?![\w-])/gi;
-/** Words that limit it, as in "it will not be overwritten until you say yes". */
-const CONDITION = String.raw`(?:for\s+now|until|till|unless|without|before|except|but|yet|now|if|when|whenever|once|only|after|while|as\s+long\s+as|provided|otherwise|else|first)\b`;
-const HAS_CONDITION = new RegExp(String.raw`\b${CONDITION}`, 'i');
-/** At the start of the next sentence, after quotes, brackets and list marks. */
-const STARTS_WITH_CONDITION = new RegExp(String.raw`^(?:[^\p{L}\p{N}]|\d+[.)])*${CONDITION}`, 'iu');
-const HEDGE = /\b(?:almost|nearly|practically|mostly|usually|normally|probably)\b/i;
-/** The speaker promises a step of its own. Only a description of a file or a program counts. */
-const SPEAKER = /\b(?:I|we|Claude)\b/i;
-/** What the description is about: "it", "the file", "store.js", `save` in backticks, or "notes are". */
-const SUBJECT = /\b(?:it|they|this|that|which|these|those|the|a|an|its|each|every)\b|[\w-]{2,}\.[a-z]\w*|`[^`\n]+`|\w\s+(?:is|are)\s+$/i;
-/**
- * The end of a sentence. When unsure it is not one, as in "notes.json" and "e.g. A": then a condition is looked for in
- * more text. A line break counts only before an empty line or a list item.
- */
-const SENTENCE_END = /(?:[?!]|(?<!\b(?:e\.g|i\.e|etc|vs))\.)["'”’)\]]*(?=\s+[^\sa-z]|\s*$)|\n(?=[ \t]*(?:\n|[-*•][ \t]|\d+[.)][ \t]))/;
+const NOT_OVERWRITTEN = /(?<![\w-])(?:never[ \t]+overwrites|(?:is|are)[ \t]+never[ \t]+overwritten|(?:will[ \t]+not|won['’]t)[ \t]+(?:overwrite|be[ \t]+overwritten)|(?:rather[ \t]+than|instead[ \t]+of)[ \t]+overwriting|nothing[ \t]+(?:gets|is|will[ \t]+be)[ \t]+overwritten)(?![\w-])/gi;
+/** `store.js`, "commands/" and "NOTES_FILE". */
+const FILE_NAME = String.raw`(?:(?:\w[\w-]*\/)*\w[\w-]*\.(?:[cm]?[jt]sx?|json|md|txt|ya?ml|toml|html|css|csv)|(?:\w[\w-]*\/)+|[A-Z]+(?:_[A-Z]+)+)`;
+const SUBJECT = String.raw`(?:the|an?|it|its|this|each|${FILE_NAME})`;
+/** What is not overwritten: "a corrupt file", "it", "existing notes". */
+const OBJECT = String.raw`(?:${SUBJECT}|one|corrupt|existing|files?|folder|notes?)`;
+/** All other words that a sentence with such a phrase may hold. Any word that is not here goes to the owner, so add none that can deny, limit or doubt, or that names a change. */
+const PLAIN = String.raw`(?:${OBJECT}|\d+|and|or|so|in|which|is|stage|app|tool|commands?|format|context:|json|empty|recorded|holds|loads|saves|finds|refuses|needs)`;
+/** Whole tokens: one word, in quotes or not, with a bracket or a comma. */
+const tokens = (word: string): RegExp => new RegExp(String.raw`^\(?(?:${word}|"${word}"|'${word}'|\`${word}\`)\)?[,;]?$`, 'i');
+const IS_SUBJECT = tokens(SUBJECT);
+const IS_OBJECT = tokens(OBJECT);
+const IS_PLAIN = tokens(PLAIN);
+const OBJECT_WORDS_MAX = 6;
+/** How far a sentence is read on each side of the phrase. */
+const SENTENCE_MAX = 400;
+/** The end of a sentence before the phrase. A short word, as in "No. 5" and "St. Louis", may be cut, so it ends none. */
+const END_BEFORE = /(?<=[a-z]{4}[)"'`]?[)"'`]?)[.!?][)"'`]*\s+/g;
+const END_AFTER = /[.!?][)"'`]*(?=\s|$)/;
+/** The sentences next to it must not take the description back. These words are only a second line: the agent reads those sentences too. */
+const TAKES_BACK =
+  /\?|(?<![\w-])--?[a-z]|\b(?:no|not|cannot|none|neither|nor|guarantee[sd]?|claim(?:s|ed)?|wrong|false|true|untrue|incorrect|myth|assum\w+|think|should|hope|almost|nearly|usually|normally|mostly|probably|maybe|might|may|could|would|sometimes|often|default|however|but|except\w*|excl\w*|approx|unless|until|till|only|if|when|whenever|once|while|without|otherwise|else|though|although|still|yet|instead|apart|provided|as\s+long\s+as|flag|option)\b|n['’]t\b/i;
+const STARTS_WITH_LIMIT = /^(?:[^\p{L}\p{N}]|\d+[.)])*(?:with|now|first|then|before|after|for\s+now)\b/iu;
 
-/** The text without each description that says something is not overwritten. Any other "overwrite" stays. */
-function withoutDescriptions(text: string): string {
-  return text.replace(NOT_OVERWRITTEN, (phrase: string, at: number) => {
-    const before = text.slice(0, at).split(SENTENCE_END).at(-1) ?? '';
-    const rest = text.slice(at + phrase.length);
-    const end = SENTENCE_END.exec(rest);
-    const nextAt = end === null ? rest.length : end.index + end[0].length;
-    const sentence = `${before} ${rest.slice(0, nextAt)}`;
-    const isDescription = (SUBJECT.test(before) || /^nothing/i.test(phrase)) && !SPEAKER.test(sentence) && !sentence.includes('?');
-    const isLimited = HEDGE.test(before) || HAS_CONDITION.test(sentence) || STARTS_WITH_CONDITION.test(rest.slice(nextAt));
-    return isDescription && !isLimited ? '' : phrase;
-  });
+const wordsOf = (text: string): readonly string[] => text.split(/\s+/).filter((word) => word !== '');
+
+/** True when the phrase at this place stands in a sentence of plain words only, and no sentence next to it takes it back. In doubt false. */
+function isPlainDescription(text: string, phrase: string, at: number): boolean {
+  const start = Math.max(0, at - SENTENCE_MAX);
+  const near = text.slice(start, at);
+  const ends = [...near.matchAll(END_BEFORE)];
+  const lastEnd = ends.at(-1);
+  if (lastEnd === undefined && start > 0) return false;
+  const from = lastEnd === undefined ? 0 : lastEnd.index + lastEnd[0].length;
+  const previous = near.slice((ends.at(-2)?.index ?? -1) + 1, from);
+
+  const rest = text.slice(at + phrase.length);
+  // One character more, so that a cut does not look like the end of the text.
+  const end = END_AFTER.exec(rest.slice(0, SENTENCE_MAX + 2));
+  if (end === null ? rest.length > SENTENCE_MAX : end.index > SENTENCE_MAX || !end[0].startsWith('.')) return false;
+  const next = end === null ? '' : rest.slice(end.index + end[0].length).slice(0, SENTENCE_MAX);
+  const nextEnd = [...next.matchAll(END_BEFORE)][0];
+  if (TAKES_BACK.test(previous) || TAKES_BACK.test(nextEnd === undefined ? next : next.slice(0, nextEnd.index + 1)) || STARTS_WITH_LIMIT.test(next)) return false;
+
+  const before = wordsOf(near.slice(from));
+  // A mark right after the phrase ends the clause, as in "rather than overwriting, and".
+  const mark = /^\)?[,;]?(?=\s|$)/.exec(rest.slice(0, end?.index))?.[0];
+  if (mark === undefined) return false;
+  const after = wordsOf(rest.slice(mark.length, end?.index));
+  const clauseEnd = mark === '' ? after.findIndex((word) => /^and$/i.test(word) || /[),;]$/.test(word)) : 0;
+  const object = mark === '' ? after.slice(0, clauseEnd === -1 ? undefined : clauseEnd + (/^and$/i.test(after[clauseEnd] ?? '') ? 0 : 1)) : [];
+  return (
+    (/^nothing/i.test(phrase) || before.some((word) => IS_SUBJECT.test(word))) &&
+    [...before, ...after].every((word) => IS_PLAIN.test(word)) &&
+    object.length <= OBJECT_WORDS_MAX &&
+    object.every((word) => IS_OBJECT.test(word))
+  );
 }
 
-const isRisky = (text: string): boolean => RISKY_STARTS.test(text) || /\boverwr[io]t/i.test(withoutDescriptions(text)) || RISKY_USES.some((use) => use.test(text));
+/** True when an "overwrite" in the text is anything but a plain description that something is not overwritten. */
+function mayOverwrite(text: string): boolean {
+  const described = new Set<number>();
+  for (const { 0: phrase, index } of text.matchAll(NOT_OVERWRITTEN)) {
+    if (!isPlainDescription(text, phrase, index)) return true;
+    described.add(index + phrase.search(/overwr/i));
+  }
+  return [...text.matchAll(/\boverwr[io]t/gi)].some(({ index }) => !described.has(index));
+}
+
+const isRisky = (text: string): boolean => RISKY_STARTS.test(text) || mayOverwrite(text) || RISKY_USES.some((use) => use.test(text));
 const overwrites = (text: string): number => text.match(/\boverwr[io]t/gi)?.length ?? 0;
 
 /** The text without the tricks that hide a word: other forms of a letter, marks on it, invisible characters, and `_`, which is no word break in a pattern. */

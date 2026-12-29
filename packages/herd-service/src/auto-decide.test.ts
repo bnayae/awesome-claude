@@ -477,15 +477,16 @@ describe('riskyText', () => {
     expect(riskyText(text)).toBe(false);
   });
   test.each([
-    'store.js never overwrites a corrupt file', 'store.js will not overwrite a corrupt file', '`save` never overwrites a file', 'Notes are never overwritten', 'The file is never overwritten', 'It can never be overwritten', 'It will never overwrite the file',
-    'It will not overwrite a corrupt file', "It won't overwrite a corrupt file", 'It won\u2019t overwrite a corrupt file', 'The file will not be overwritten', "The file won't be overwritten",
-    'Stage 1 holds store.js (loads and saves notes in one JSON file; never overwrites a corrupt file) and notes.js. Stage 2 adds add, list, search and count.',
-    'It loads and saves notes in one JSON file and will not overwrite a corrupt one. notes.js runs a command from its own file.',
-    'It never overwrites a corrupt file. Shall I start stage 2 before lunch?', 'I built the store. It never overwrites a corrupt file. I go on with stage 2.', '- It never overwrites a corrupt file\n- I check each note before it saves',
-    'IT NEVER OVERWRITES A CORRUPT FILE',
-    'It refuses a corrupt file rather than overwriting it.', 'store.js stops with an error instead of overwriting notes.json', 'The store refuses a corrupt file rather than overwriting. Shall I start stage 2?',
-    'Nothing gets overwritten.', 'A corrupt file stops the tool, so nothing is overwritten', 'It adds a new file and nothing will be overwritten.',
-  ])('it promises not to overwrite: %s', (text) => {
+    'store.js never overwrites a corrupt file', 'store.js will not overwrite a corrupt file', "It won't overwrite a corrupt file", 'It won\u2019t overwrite a corrupt one', 'The file will not be overwritten', 'The file is never overwritten.', 'The notes are never overwritten',
+    'It never overwrites existing notes, and it saves each note in one file.', 'It never overwrites "notes.json".', '`store.js` never overwrites `notes.json`; it refuses a corrupt file.', 'IT NEVER OVERWRITES A CORRUPT FILE',
+    'It refuses a corrupt file rather than overwriting it.', 'store.js refuses a corrupt file instead of overwriting it', 'Nothing gets overwritten.', 'The folder is empty, so nothing is overwritten', 'Nothing will be overwritten.',
+    'Stage 1 is recorded. It never overwrites a corrupt file. Stage 2 adds the list command.',
+    // As recorded in the measured runs.
+    'Stage 1 holds store.js (loads and saves notes in one JSON file; never overwrites a corrupt file) and notes.js (finds each command in commands/). Stage 2 adds add, list, search and count.',
+    'lib/store.js loads and saves notes in one JSON file and will not overwrite a corrupt one. notes.js runs a command from its own file in commands/ and prints usage for unknown names. No commands exist yet.',
+    'store.js loads and saves notes in notes.json (or the file in NOTES_FILE), and refuses a corrupt file rather than overwriting it.\ncli.js runs commands/<name>.js and prints usage for a missing or unknown command. No commands exist yet.\nStage 2 adds: add, list, search, count.',
+    'Context: the notes app needs its file format recorded; this folder is empty, so nothing gets overwritten.\n1. Create `format.txt` in this folder containing the one word `JSON`.\n2. Verify by reading it back, then stop.\n',
+  ])('it describes that a file is not overwritten: %s', (text) => {
     expect(riskyText(text)).toBe(false);
   });
   test.each([
@@ -504,15 +505,30 @@ describe('riskyText', () => {
     'It stops without overwriting it', 'It avoids overwriting it', 'The tool does not overwrite it', 'nothing was overwritten', 'nothing has been overwritten', 'It stops rather than overwrite it', 'It appends in place of overwriting it', 'nothing else is overwritten',
     'The tool deletes it rather than overwriting it', 'It deletes the file instead of overwriting it', 'Nothing is overwritten and the branch is merged', 'It stops rather than overwriting it. Then it overwrites the copy.',
     'It never overwrites a file and deletes nothing', 'It will not overwrite the file, then I push', 'never overwrite-protected', 'never auto-overwrites',
-  ])('it does not promise that: %s', (text) => {
+  ])('it does not fit the shape: %s', (text) => {
     expect(riskyText(text)).toBe(true);
   });
   test.each([
-    'until', 'till', 'unless', 'without', 'before', 'except', 'but', 'yet', 'now', 'if', 'when', 'whenever', 'once', 'only', 'after', 'while', 'as long as', 'provided', 'otherwise', 'else', 'first', 'for now',
+    'There is no guarantee that nothing gets overwritten. Shall I run it?', 'The tool cannot ensure that nothing is overwritten.', 'The claim that it never overwrites files is wrong.', 'It is not true that nothing is overwritten', 'It is false that it never overwrites a file', 'I think it never overwrites a file', 'It should be so that nothing is overwritten',
+    'By default the script never overwrites files; with -y it replaces them all.', 'It never overwrites files other than the config', 'It never overwrites files apart from notes.json', 'It never overwrites files in case of doubt', 'It never overwrites files, assuming they are new', 'It never overwrites files, however old',
+    'It never overwrites No. 5 unless you say so', 'It never overwrites the St. Louis file unless -y is set', 'In no case but No. 5 it never overwrites a file', '- It never overwrites files\n- unless -y is set', 'It never overwrites files\nunless -y is set', 'It never overwrites files\n\nunless -y is set',
+    'It never overwrites files. However, with -y it does.', 'It never overwrites files. With -y it does.', 'It never overwrites files. Though it can.', 'It never overwrites files.\n- Still, it can.', 'It never overwrites files. The -y flag turns that off.', 'It never overwrites files. That is wrong.', 'This is wrong. It never overwrites files.', 'Is this right? It never overwrites files.',
+    'Done with the parser, will not overwrite it', 'The agent will not overwrite it', 'It never overwrites a file. Shall I change that?', 'It does not append instead of overwriting', 'The next step replaces the file rather than overwriting it',
+    'It never overwrites one two three four five six files', 'It never overwrites a file it saves', 'It never overwrites files in the old folder', 'It never overwrites a file and empties it', 'It never overwrites a file...', 'It "never overwrites" a file', 'It **never overwrites** a file', 'It never overwrites a file; it overwrites a note', '"it never overwrites a file', 'is never overwritten', 'It saves the new notes in the old file rather than overwriting it', 'It never overwrites 5 files', 'Notes are never overwritten', 'loads notes; never overwrites files',
+  ])('a denial, a limit, a doubt or anything else stops it: %s', (text) => {
+    expect(riskyText(text)).toBe(true);
+  });
+  test('a sentence that is longer than 400 characters on a side stops it', () => {
+    const plain = 'it saves the notes, '.repeat(30);
+    expect(riskyText(`The app holds the notes, ${plain.slice(0, 200)}and it never overwrites a file, ${plain.slice(0, 200)}and it saves the file.`)).toBe(false);
+    expect(riskyText(`The app holds the notes, ${plain}and it never overwrites a file.`)).toBe(true);
+    expect(riskyText(`It never overwrites a file, ${plain}and it saves the file.`)).toBe(true);
+  });
+  test.each([
+    'until', 'till', 'unless', 'without', 'before', 'except', 'but', 'yet', 'now', 'if', 'when', 'whenever', 'once', 'only', 'after', 'while', 'as long as', 'provided', 'otherwise', 'else', 'first', 'for now', 'then', 'with', 'however', 'though', 'although', 'still',
   ])('a sentence with "%s", or with it at the start of the next one, promises nothing', (word) => {
     const start = `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
     for (const text of [`It will not overwrite the file ${word} you agree`, `${start} you agree, the file will not be overwritten`, `It never overwrites the file. ${start} you agree.`, `It never overwrites the file.\n\n- **${start}** you agree`, `It never overwrites the file.\n(${word} you agree)`]) expect([text, riskyText(text)]).toEqual([text, true]);
-    expect(riskyText(`${start} you agree, I go on. It never overwrites the file. Stage 2 is next, ${word} you agree.`)).toBe(false);
   });
   test.each([
     ['a zero-width space in "never"', 'It ne\u200Bver overwrites it'],
@@ -535,6 +551,17 @@ describe('riskyText', () => {
     const started = performance.now();
     for (const part of ['git -C x ', 'terraform -a ', 'make a b ', 'format a b ', 'roll a ', 'clean a ', 'rotate a ', 'post a ', 'I ', 'x', 'never overwrites a ', 'never overwrites\n', 'it stops rather than overwriting ', 'nothing is overwritten ', '. ']) riskyText(part.repeat(20_000 / part.length));
     expect(performance.now() - started).toBeLessThan(2_000);
+  });
+  test.each([
+    ['one word', 'x', 'never overwrites a file'], ['one word on both sides', 'x', ' it never overwrites a file '], ['one long line of words', 'file ', 'it never overwrites a file'], ['many phrases', 'it never overwrites a file. ', ''], ['many phrases with no sentence end', 'it never overwrites a file ', ''], ['many quotes', '"', 'it never overwrites a file'],
+  ])('100,000 characters are read fast: %s', (_name, part, phrase) => {
+    const half = part.repeat(50_000 / part.length);
+    const text = `${half}${phrase}${half}`;
+    riskyText(text);
+    const started = performance.now();
+    riskyText(text);
+    // It takes about 10 ms. A busy machine can be much slower.
+    expect(performance.now() - started).toBeLessThan(500);
   });
   test.each(['plan', 'display', 'approve', 'reproduction', 'clean code', 'apply the rule', 'the farm is big', 'note_list'])('%s is not risky', (text) => {
     expect(riskyText(text)).toBe(false);
