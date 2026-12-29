@@ -292,9 +292,21 @@ describe('the decision behind an answer or a stop', () => {
     expect(picker().value).toBe('balanced');
   });
 
+  test('the picker says what its level gives up, also right after a pick', async () => {
+    const described = (): string[] => (picker().getAttribute('aria-describedby') ?? '').split(' ').map((id) => said(one(`[id="${id}"]`)));
+    await show([session('s', [levelled('a', { scope: 'project' })])]);
+    await open(one(CARD));
+    for (const level of AUTO_SENSITIVITIES) {
+      await pick(level);
+      expect(described()).toEqual([SENSITIVITY_WORDS[level].hint, ANSWER_WORDS.shared]);
+    }
+    await show([session('s', [levelled('a')])], { nowMs: NOW + 7_000 });
+    expect(described()).toEqual([SENSITIVITY_WORDS.strict.hint]);
+  });
+
   test('a refused pick says why and goes back; the same refusal again goes back too', async () => {
     const refused = levelled('a', { levelRefused: 'gone' });
-    const note = 'The level did not change: the rule is gone.';
+    const note = 'The level did not change: the rule is gone or was changed.';
     await show([session('s', [levelled('a')])]);
     await open(one(CARD));
     const say = one(`${CARD} .level-note`);

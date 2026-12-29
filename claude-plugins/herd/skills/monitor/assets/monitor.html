@@ -896,6 +896,11 @@ function setLive(on, text) {
   const undoForms = new Map();
   // SENSITIVITY_WORDS of the model. A rule with no level is strict.
   const levelNames = new Map([["strict", "Strict"], ["balanced", "Balanced"], ["relaxed", "Relaxed"]]);
+  const levelHints = new Map([
+    ["strict", "Also stops on a risky word anywhere in the text around the question."],
+    ["balanced", "Also stops on a risky word in the question, its options, a plan or the whole chat message."],
+    ["relaxed", "Only the agent decides. No second check if it misjudges a risky step."]
+  ]);
   // The drawn answers, by place and id. An element stays for as long as its answer is in that place.
   let answerBoxes = new Map();
   let answerStates = null;
@@ -915,10 +920,12 @@ function setLive(on, text) {
     select.id = id; label.htmlFor = id; select.dataset.act = "level";
     for (const [level, name] of levelNames) { const option = el("option", "", name); option.value = level; select.append(option); }
     row.append(label, select);
-    details.append(el("div", "", "Your rule: " + item().ruleId), row);
+    const hint = el("div");
+    hint.id = id + "-hint"; select.setAttribute("aria-describedby", hint.id);
+    details.append(el("div", "", "Your rule: " + item().ruleId), row, hint);
     if (item().scope === "project") {
       const file = el("div", "", "This file is shared through git.");
-      file.id = id + "-file"; select.setAttribute("aria-describedby", file.id);
+      file.id = id + "-file"; select.setAttribute("aria-describedby", hint.id + " " + file.id);
       details.append(file);
     }
     select.addEventListener("change", async () => {
@@ -948,6 +955,7 @@ function setLive(on, text) {
         line.textContent = `Your rule: ${ruleId} · Sensitivity: ${levelNames.get(sensitivity) ?? "Strict"}`;
         const level = form.pick ? form.pick.level : levelNames.has(sensitivity) ? sensitivity : "strict";
         if (select.value !== level) select.value = level;
+        hint.textContent = levelHints.get(level);
         note.textContent = form.pick ? "" : form.levelNote || levelNote || "";
       }
     };

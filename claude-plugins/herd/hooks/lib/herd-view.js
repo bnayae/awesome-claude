@@ -1013,7 +1013,7 @@ var ANSWER_WORDS = {
 };
 var REFUSED_NOTES = {
   untrusted: "The level did not change: the rule file is not trusted.",
-  gone: "The level did not change: the rule is gone.",
+  gone: "The level did not change: the rule is gone or was changed.",
   failed: "The level did not change: the rule file could not be written."
 };
 var AGENT_STOP_NOTE = "Sensitivity does not change this.";

@@ -1714,8 +1714,22 @@ describe('answers that Herd gave', () => {
       expect(picker(card).value).toBe('balanced');
     });
 
+    test('the picker says what its level gives up, also right after a pick', () => {
+      const described = (box: Element): (string | null)[] => (picker(box).getAttribute('aria-describedby') ?? '').split(' ').map((id) => byId(id).textContent);
+      show([levelled('a', { scope: 'project' }), levelled('b')]);
+      const [own, shared] = cards();
+      if (shared === undefined || own === undefined) throw new Error('two cards expected');
+      open(shared);
+      for (const level of AUTO_SENSITIVITIES) {
+        pick(shared, level);
+        expect(described(shared)).toEqual([SENSITIVITY_WORDS[level].hint, ANSWER_WORDS.shared]);
+      }
+      open(own);
+      expect(described(own)).toEqual([SENSITIVITY_WORDS.strict.hint]);
+    });
+
     test('a refused pick says why and goes back; the same refusal again, which makes no push, goes back too', async () => {
-      const refused = 'The level did not change: the rule is gone.';
+      const refused = 'The level did not change: the rule is gone or was changed.';
       show([levelled('a')]);
       const card = only(cards());
       open(card);

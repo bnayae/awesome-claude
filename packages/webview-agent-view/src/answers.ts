@@ -152,6 +152,7 @@ export class Answers {
     if (ruleId === undefined || scope === undefined || sensitivity === undefined) return undefined;
     const open = this.formOf(key).why === true;
     const pick = this.pickOf(item);
+    const shown = pick?.level ?? sensitivity;
     const id = `level-${key.replaceAll(' ', '-')}`;
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape' || !open) return;
@@ -165,9 +166,10 @@ export class Answers {
       ${open
         ? html`<div class="decision">
           <div>${ANSWER_WORDS.rule}: ${ruleId}</div>
-          <div class="level"><label for=${id}>${ANSWER_WORDS.level}</label><select id=${id} data-act="level" aria-disabled=${this.connected ? nothing : 'true'} aria-describedby=${scope === 'project' ? `${id}-file` : nothing} @change=${(e: Event) => { if (e.target instanceof HTMLSelectElement) this.sendLevel(item, e.target.value); }}>
-            ${AUTO_SENSITIVITIES.map((level) => html`<option value=${level} .selected=${live(level === (pick?.level ?? sensitivity))}>${SENSITIVITY_WORDS[level].name}</option>`)}
+          <div class="level"><label for=${id}>${ANSWER_WORDS.level}</label><select id=${id} data-act="level" aria-disabled=${this.connected ? nothing : 'true'} aria-describedby=${scope === 'project' ? `${id}-hint ${id}-file` : `${id}-hint`} @change=${(e: Event) => { if (e.target instanceof HTMLSelectElement) this.sendLevel(item, e.target.value); }}>
+            ${AUTO_SENSITIVITIES.map((level) => html`<option value=${level} .selected=${live(level === shown)}>${SENSITIVITY_WORDS[level].name}</option>`)}
           </select></div>
+          <div id="${id}-hint">${SENSITIVITY_WORDS[shown].hint}</div>
           ${scope === 'project' ? html`<div id="${id}-file">${ANSWER_WORDS.shared}</div>` : nothing}
         </div>`
         : view.state === 'stopped' ? html`<div class="answer-level">${levelLine(view)}</div>` : nothing}

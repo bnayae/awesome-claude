@@ -40,7 +40,7 @@ export const ANSWER_WORDS = {
 /** Shown next to the level: why it did not change. */
 const REFUSED_NOTES: Readonly<Record<LevelRefusal, string>> = {
   untrusted: 'The level did not change: the rule file is not trusted.',
-  gone: 'The level did not change: the rule is gone.',
+  gone: 'The level did not change: the rule is gone or was changed.',
   failed: 'The level did not change: the rule file could not be written.',
 };
 const AGENT_STOP_NOTE = 'Sensitivity does not change this.';
