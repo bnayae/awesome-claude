@@ -35,15 +35,13 @@ The agent judges every question first, at every level. It must leave risky steps
 | Level | Texts that the word check reads |
 | :- | :- |
 | `strict` | All that it reads today, with today's rules |
-| `balanced` | The question, its options and a plan. Not the descriptions around them |
+| `balanced` | The question, its options and a plan. In a chat, the whole last message. Not the descriptions around the others |
 | `relaxed` | None |
 
 `balanced`, exactly:
 
-- **chat:** the whole message, with one exception. When the last paragraph is only a question that names its own step by a
-  label, as in "May I start stage 2?" or "Shall I go on with phase B?", the check reads that question and every other
-  paragraph that names the same label. The text around them is a description. The exception never holds for a reply that
-  was split, or when another paragraph asks something. Every other chat, as "Shall I go on?" or "Which one?", is read whole.
+- **chat:** the whole last message, as code cannot tell for sure which part of it is the question. With a split reply, also its start.
+  In 1,683 real chat questions, no safe split helped even once. So for chats `balanced` is close to `strict`, and `relaxed` is the level that helps.
 - **dialog:** every field of every item: question, header, and each option's label, description and preview.
 - **page:** the question, the options and the link. Not the detail.
 - **plan:** the whole plan.
@@ -70,7 +68,7 @@ questions or options, labels that must match, 5 answers per prompt, trust, and t
 **Form:** a "Sensitivity" picker with one line under it for the picked level:
 
 - Strict: `Also stops on a risky word anywhere in the text around the question.`
-- Balanced: `Also stops on a risky word in the question, its options or a plan.`
+- Balanced: `Also stops on a risky word in the question, its options, a plan or the whole chat message.`
 - Relaxed: `Only the agent decides. No second check if it misjudges a risky step.`
 
 **Answered card:** as today. The reason becomes a control. Selected, it opens the decision: reason, rule, level, and a picker to change the level.
