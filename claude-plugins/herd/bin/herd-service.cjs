@@ -6329,7 +6329,7 @@ function agentStop(output) {
   const json = parseJson(output);
   if (!isRecord(json) || json["risky"] !== true) return void 0;
   const why = json["decision"] === "owner" ? str(json, "why")?.slice(0, AUTO_WHY_MAX) : void 0;
-  return { by: "agent", why: why ?? CALLED_RISKY };
+  return { by: "agent", why: why === void 0 || why.trim() === "" ? CALLED_RISKY : why };
 }
 function withAgentStop(output) {
   const decision = parseDecision(output);

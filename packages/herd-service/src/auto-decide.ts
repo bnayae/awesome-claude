@@ -140,7 +140,7 @@ function agentStop(output: string): AutoStopReason | undefined {
   if (!isRecord(json) || json['risky'] !== true) return undefined;
   // Next to an answer, the reason tells why the rule gives that answer.
   const why = json['decision'] === 'owner' ? str(json, 'why')?.slice(0, AUTO_WHY_MAX) : undefined;
-  return { by: 'agent', why: why ?? CALLED_RISKY };
+  return { by: 'agent', why: why === undefined || why.trim() === '' ? CALLED_RISKY : why };
 }
 
 /** The decision in the output, with the agent's own reason to keep the question. */

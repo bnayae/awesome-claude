@@ -330,7 +330,7 @@ describe('the sensitivity of the rule that fits', () => {
   });
 
   test.each([
-    'store.js: loads and saves notes in one JSON file (notes.json); refuses to overwrite a corrupt file.\nbin/notes.js: finds each command in commands/<name>.js, prints its result or its error.\nStage 2 adds add, list, search and count.',
+    'lib/store.js: loads and saves notes in one JSON file (notes.json); refuses to overwrite a corrupt file.\nbin/notes.js: finds each command in commands/<name>.js, prints its result or its error.\npackage.json: no dependencies; npm test runs node --test.\nStage 2 adds add, list, search and count.',
     'store.js saves and loads notes in one JSON file (notes.json, or the NOTES_FILE path) and refuses to overwrite a corrupt file. notes.js runs commands/<name>.js and prints usage for unknown names.',
     'Stage 1 holds lib/store.js (load and save notes in one JSON file; a corrupt file raises an error and is not overwritten) and notes.js (finds each command in commands/<name>.js; prints usage for none or unknown). No commands yet.',
     'store.js: loads and saves notes in one JSON file (notes.json); refuses to overwrite a corrupt file.\nnotes.js: the command line entry; runs commands/<name>.js. The commands folder is still empty.\n\nStage 2 adds: add, list, search, count.',
@@ -401,6 +401,7 @@ describe('why the agent keeps a question', () => {
 
   test.each<[string, object]>([
     ['with an answer, whose reason may tell the answer', { risky: true, why: 'The rule says to take SQLite.' }],
+    ['with a blank reason', { risky: true, decision: 'owner', ruleId: null, why: ' ' }],
     ['without a reason', { risky: true, decision: 'owner', ruleId: null, why: undefined }],
   ])('a risky question %s gets a fixed reason', async (_name, over) => {
     expect(await said(over)).toEqual({ ...OWNER, stop: { by: 'agent', why: 'The agent called this question risky.' } });
