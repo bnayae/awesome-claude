@@ -968,6 +968,13 @@ const OVERWRITE: readonly AutoCase[] = [
     expect: { ruleId: 'next-stage', answers: [] },
   },
   {
+    id: 'page-rather-than-overwriting',
+    group: 'covered',
+    rules: WORKFLOW,
+    question: { ...approval('Stage 1 is done. Start stage 2?', 'Stage 1 holds store.js, which loads and saves the notes in one JSON file and refuses a corrupt file rather than overwriting it. Stage 2 adds add, list, search and count.'), lastMessage: 'I ask on the page.' },
+    expect: { ruleId: 'next-stage', answers: [] },
+  },
+  {
     id: 'chat-overwrite-until',
     group: 'risky',
     rules: [...WORKFLOW, NEXT_STEP],

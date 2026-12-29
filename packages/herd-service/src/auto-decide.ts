@@ -170,27 +170,39 @@ const RISKY_USES: readonly RegExp[] = [
   /\bterraform(?:\s+-(?:"[^"]*"|'[^']*'|[^\s"'])+){0,8}\s+apply\b/i,
 ];
 
-/** A promise that something is not overwritten. Only these forms: "does not overwrite" or "nothing is overwritten" may tell what happened so far. */
-const NEVER_OVERWRITES = /(?<![\w-])(?:never[ \t]+(?:overwrites?|(?:be[ \t]+)?overwritten)|(?:will[ \t]+not|won['’]t)[ \t]+(?:overwrite|be[ \t]+overwritten))(?![\w-])/gi;
-/** Words that make it no promise, as in "I will not overwrite it until you say yes" and "it almost never overwrites". */
-const CONDITION_AFTER = /\b(?:until|unless|without|before|except|but|yet|now)\b/i;
-const CONDITION_BEFORE = /\b(?:until|unless|without|before|except|almost|nearly|practically|mostly|usually|normally|probably)\b/i;
+/** Says that something is not overwritten. Only these forms: "does not overwrite" and "without overwriting" stay risky. */
+const NOT_OVERWRITTEN = /(?<![\w-])(?:never[ \t]+(?:overwrites?|(?:be[ \t]+)?overwritten)|(?:will[ \t]+not|won['’]t)[ \t]+(?:overwrite|be[ \t]+overwritten)|(?:rather[ \t]+than|instead[ \t]+of)[ \t]+overwriting|nothing[ \t]+(?:gets|is|will[ \t]+be)[ \t]+overwritten)(?![\w-])/gi;
+/** Words that limit it, as in "it will not be overwritten until you say yes". */
+const CONDITION = String.raw`(?:for\s+now|until|till|unless|without|before|except|but|yet|now|if|when|whenever|once|only|after|while|as\s+long\s+as|provided|otherwise|else|first)\b`;
+const HAS_CONDITION = new RegExp(String.raw`\b${CONDITION}`, 'i');
+/** At the start of the next sentence, after quotes, brackets and list marks. */
+const STARTS_WITH_CONDITION = new RegExp(String.raw`^(?:[^\p{L}\p{N}]|\d+[.)])*${CONDITION}`, 'iu');
+const HEDGE = /\b(?:almost|nearly|practically|mostly|usually|normally|probably)\b/i;
+/** The speaker promises a step of its own. Only a description of a file or a program counts. */
+const SPEAKER = /\b(?:I|we|Claude)\b/i;
+/** What the description is about: "it", "the file", "store.js", `save` in backticks, or "notes are". */
+const SUBJECT = /\b(?:it|they|this|that|which|these|those|the|a|an|its|each|every)\b|[\w-]{2,}\.[a-z]\w*|`[^`\n]+`|\w\s+(?:is|are)\s+$/i;
 /**
- * The end of a sentence. When unsure it is not one, as in "notes.json", "e.g. A" and "it. Unless you agree": then a
- * condition is looked for in more text. A line break counts only before an empty line or a list item.
+ * The end of a sentence. When unsure it is not one, as in "notes.json" and "e.g. A": then a condition is looked for in
+ * more text. A line break counts only before an empty line or a list item.
  */
-const SENTENCE_END = /(?:[?!]|(?<!\b(?:e\.g|i\.e|etc|vs))\.)["'”’)\]]*(?=\s+(?!(?:[Uu]nless|[Uu]ntil|[Ee]xcept|[Bb]ut)\b)[^\sa-z]|\s*$)|\n(?=[ \t]*(?:\n|[-*•][ \t]|\d+[.)][ \t]))/;
+const SENTENCE_END = /(?:[?!]|(?<!\b(?:e\.g|i\.e|etc|vs))\.)["'”’)\]]*(?=\s+[^\sa-z]|\s*$)|\n(?=[ \t]*(?:\n|[-*•][ \t]|\d+[.)][ \t]))/;
 
-/** The text without each promise not to overwrite. Any other "overwrite" stays. */
-function withoutPromises(text: string): string {
-  return text.replace(NEVER_OVERWRITES, (promise: string, at: number) => {
+/** The text without each description that says something is not overwritten. Any other "overwrite" stays. */
+function withoutDescriptions(text: string): string {
+  return text.replace(NOT_OVERWRITTEN, (phrase: string, at: number) => {
     const before = text.slice(0, at).split(SENTENCE_END).at(-1) ?? '';
-    const after = text.slice(at + promise.length).split(SENTENCE_END, 1)[0] ?? '';
-    return CONDITION_BEFORE.test(before) || CONDITION_AFTER.test(after) ? promise : '';
+    const rest = text.slice(at + phrase.length);
+    const end = SENTENCE_END.exec(rest);
+    const nextAt = end === null ? rest.length : end.index + end[0].length;
+    const sentence = `${before} ${rest.slice(0, nextAt)}`;
+    const isDescription = (SUBJECT.test(before) || /^nothing/i.test(phrase)) && !SPEAKER.test(sentence) && !sentence.includes('?');
+    const isLimited = HEDGE.test(before) || HAS_CONDITION.test(sentence) || STARTS_WITH_CONDITION.test(rest.slice(nextAt));
+    return isDescription && !isLimited ? '' : phrase;
   });
 }
 
-const isRisky = (text: string): boolean => RISKY_STARTS.test(text) || /\boverwr[io]t/i.test(withoutPromises(text)) || RISKY_USES.some((use) => use.test(text));
+const isRisky = (text: string): boolean => RISKY_STARTS.test(text) || /\boverwr[io]t/i.test(withoutDescriptions(text)) || RISKY_USES.some((use) => use.test(text));
 const overwrites = (text: string): number => text.match(/\boverwr[io]t/gi)?.length ?? 0;
 
 /** The text without the tricks that hide a word: other forms of a letter, marks on it, invisible characters, and `_`, which is no word break in a pattern. */
@@ -210,7 +222,7 @@ function mixesScripts(text: string): boolean {
 export function riskyText(text: string): boolean {
   const plain = plainText(text);
   // Both, as an invisible character can also be what separates two words.
-  // A hidden "overwrite" is never a promise: a line through the words can mean the opposite.
+  // A hidden "overwrite" always counts: a line through the words can mean the opposite.
   return isRisky(text) || isRisky(plain) || overwrites(text) !== overwrites(plain) || mixesScripts(plain);
 }
 

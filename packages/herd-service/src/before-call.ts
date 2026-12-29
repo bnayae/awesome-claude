@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
-import { isRecord, isTaskNotification, LAST_MESSAGE_MAX, str, type JsonRecord } from '@herd/model';
+import { isRecord, isTaskNotification, LAST_MESSAGE_MAX, str, type AskSpec, type JsonRecord } from '@herd/model';
+import { opensAsk } from './ask-command.js';
 import type { GateDeps } from './auto-gate.js';
 import { readNewLines } from './transcript.js';
 
@@ -33,6 +34,7 @@ const LOOKS = 20;
 // These errors are logged: they never hold a path or transcript text.
 const UNREADABLE = 'the transcript could not be read';
 const UNCLEAR = 'the transcript is not clear before the question';
+const MANY = 'the transcript shows more than one call for the question';
 const NOT_THERE = 'the transcript does not show the question';
 
 function parse(line: string): JsonRecord | null {
@@ -142,6 +144,65 @@ export function textBeforeCall(lines: readonly string[], toolUseId: string, whol
   return turn instanceof Error ? turn : { found: true, ...turnText(turn) };
 }
 
+/** A question on the page, with what is known of the tool call that opened it. */
+export interface PageCall {
+  /** The transcript that the hooks of the session named. */
+  readonly path: string;
+  readonly sessionId: string;
+  readonly spec: AskSpec;
+  /** The newest call of `ask.mjs`, when its hook reported it. The report can be lost, or come after the question. */
+  readonly reported?: string;
+  /** The calls of earlier questions. */
+  readonly used: ReadonlySet<string>;
+}
+
+/** The end of a background command names its call. */
+const ENDED_CALL = /<tool-use-id>([^<]+)<\/tool-use-id>/g;
+
+/** The calls of the running turn that open this very question and did not end. An Error when a line cannot be read. */
+function openCalls(lines: readonly string[], { sessionId, spec, used }: PageCall): readonly string[] | Error {
+  const ended = new Set(used);
+  const results = new Set<string>();
+  const open: string[] = [];
+  for (const line of [...lines].reverse()) {
+    const value = parse(line);
+    if (value === null) return new Error(UNCLEAR);
+    const { type } = value;
+    if (value['isCompactSummary'] === true) break;
+    if (type === 'user' || type === 'queue-operation') for (const [, id] of line.matchAll(ENDED_CALL)) if (id !== undefined) ended.add(id);
+    if ((type !== 'user' && type !== 'assistant') || value['isSidechain'] === true || value['isMeta'] === true) continue;
+    const parts = partsOf(value) ?? [];
+    if (type === 'user') {
+      if (parts.some((part) => part['type'] !== 'tool_result' && !isTaskNotification(str(part, 'text') ?? ''))) break;
+      for (const part of parts) {
+        const id = str(part, 'tool_use_id');
+        if (id !== undefined) (part['is_error'] === true ? ended : results).add(id);
+      }
+      continue;
+    }
+    for (const part of parts) {
+      const id = str(part, 'id');
+      const input = part['type'] === 'tool_use' && part['name'] === 'Bash' && isRecord(part['input']) ? part['input'] : {};
+      // The result of a background command comes at its start.
+      const isOver = id === undefined || ended.has(id) || (results.has(id) && input['run_in_background'] !== true);
+      if (!isOver && opensAsk(str(input, 'command') ?? '', sessionId, spec)) open.push(id);
+    }
+  }
+  return open;
+}
+
+/** What Claude wrote before the call that opened a question on the page. Only one open call may fit the question. */
+export function textBeforeAsk(lines: readonly string[], page: PageCall, whole: boolean): (FoundText & { readonly toolUseId?: string }) | Error {
+  if (page.reported !== undefined && callAt(lines, page.reported) === -1) return { found: false };
+  const open = openCalls(lines, page);
+  if (open instanceof Error) return open;
+  const [toolUseId, ...others] = open;
+  if (toolUseId === undefined) return { found: false };
+  if (others.length > 0) return new Error(MANY);
+  const text = textBeforeCall(lines, toolUseId, whole);
+  return text instanceof Error ? text : { ...text, toolUseId };
+}
+
 /** A line of the main session's talk, or one that cannot be read. */
 function isTalk(line: string): boolean {
   const value = parse(line);
@@ -229,6 +290,18 @@ async function readTurn(path: string, find: (lines: readonly string[], whole: bo
 /** What Claude wrote before a tool call. */
 export function readBeforeCall({ path, toolUseId }: ToolCall, schedule: GateDeps['schedule'], signal: AbortSignal): Promise<TurnText | Error> {
   return readTurn(path, (lines, whole) => textBeforeCall(lines, toolUseId, whole), schedule, signal);
+}
+
+/** What Claude wrote before the call that opened a question on the page. `found` gets that call. */
+export function readBeforeAsk(page: PageCall, found: (toolUseId: string) => void, schedule: GateDeps['schedule'], signal: AbortSignal): Promise<TurnText | Error> {
+  const find = (lines: readonly string[], whole: boolean): FoundText | Error => {
+    const seen = textBeforeAsk(lines, page, whole);
+    if (seen instanceof Error || !seen.found) return seen;
+    const { toolUseId, ...text } = seen;
+    if (toolUseId !== undefined) found(toolUseId);
+    return text;
+  };
+  return readTurn(page.path, find, schedule, signal);
 }
 
 /** What Claude wrote before the last text of a `Stop`. */
