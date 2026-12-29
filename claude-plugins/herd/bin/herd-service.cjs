@@ -7604,7 +7604,7 @@ function hasItem(state, sessionId, itemId) {
   const session2 = Object.hasOwn(state.agents, sessionId) ? state.agents[sessionId] : state.history.find(({ id }) => id === sessionId);
   return [...session2?.autoContinues ?? [], ...session2?.autoStops ?? []].some(({ id }) => id === itemId);
 }
-function createLevels({ admin, rootOf, state, update, log }) {
+function createLevels({ admin, home, rootOf, state, update, log }) {
   const decided = /* @__PURE__ */ new Map();
   const prune = () => {
     for (const [sessionId, items] of decided) {
@@ -7612,15 +7612,19 @@ function createLevels({ admin, rootOf, state, update, log }) {
       if (items.size === 0) decided.delete(sessionId);
     }
   };
-  const write = ({ root, scope, ...rule }, sensitivity) => {
+  const write = ({ root: decidedRoot, scope, ...rule }, sensitivity) => {
     if (admin === void 0) return "failed";
-    const view = admin.list(root);
-    if (view?.root !== root) return "gone";
+    const shown = admin.list(decidedRoot);
+    const view = shown === null && scope === "user" ? admin.list(home) : shown;
+    if (view === null || scope !== "user" && view.root !== decidedRoot) return "gone";
+    const { root } = view;
     const file = view.files.find((found) => found.scope === scope);
     if (file === void 0 || file.state === "missing") return "gone";
     if (file.state === "bad" || file.hash === null) return file.trusted ? "failed" : "untrusted";
-    if (!file.rules.some((found) => isSameText(found, rule))) return "gone";
+    const current = file.rules.find((found) => isSameText(found, rule));
+    if (current === void 0) return "gone";
     if (!file.trusted) return "untrusted";
+    if (ruleSensitivity(current) === sensitivity) return null;
     const answer = admin.change({ cwd: root, root, expected: { [scope]: file.hash }, changes: [{ kind: "edit", scope, id: rule.id, set: { sensitivity } }] });
     if (answer === null) return "gone";
     return answer.ok ? null : REFUSALS[answer.code];
@@ -7656,6 +7660,18 @@ function createLevels({ admin, rootOf, state, update, log }) {
       let next = state();
       for (const [id, items] of decided) {
         for (const [other, itsRule] of items) if (isSameRule(itsRule, rule)) next = applyAutoLevel(next, id, other, { sensitivity });
+      }
+      update(next);
+    },
+    refresh: ({ root, files: files2 }) => {
+      let next = state();
+      for (const [sessionId, items] of decided) {
+        for (const [itemId, rule] of items) {
+          if (rule.scope !== "user" && rule.root !== root) continue;
+          const file = files2.find(({ scope }) => scope === rule.scope);
+          const current = file?.trusted === true ? file.rules.find((found) => isSameText(found, rule)) : void 0;
+          if (current !== void 0) next = applyAutoLevel(next, sessionId, itemId, { sensitivity: ruleSensitivity(current) });
+        }
       }
       update(next);
     }
@@ -8206,7 +8222,7 @@ function createAutoAnswers(deps) {
     pauses
   });
   const sessionOf = (sessionId) => state().agents[sessionId] ?? state().history.find((h) => h.id === sessionId);
-  const levels = createLevels({ admin: deps.ruleAdmin, rootOf: deps.ruleRootOf, state, update, log });
+  const levels = createLevels({ admin: deps.ruleAdmin, home: deps.home, rootOf: deps.ruleRootOf, state, update, log });
   const belowCap = (sessionId) => deps.belowCap(sessionId, undos.answersOut(sessionId));
   const gates = createGates({
     decide,
@@ -8313,7 +8329,8 @@ function createAutoAnswers(deps) {
     const planned = chatItem(end2);
     let isCounted = false;
     const given = (at2) => {
-      const item = { ...planned, at: at2 };
+      const current = deps.rulesFor(cwd).find((found) => found.scope === end2.rule.scope && isSameText(found, end2.rule));
+      const item = { ...planned, at: at2, sensitivity: ruleSensitivity(current ?? end2.rule) };
       const next = isCounted ? state() : applyAutoContinue(state(), sessionId, item, turn.at);
       update(next === state() ? applyAutoCount(state(), sessionId, isCounted ? 0 : 1, item) : next);
       levels.remember(sessionId, item.id, cwd, end2.rule);
@@ -8446,8 +8463,9 @@ function createAutoAnswers(deps) {
       if (event.agentId === void 0 && (event.event === "UserPromptSubmit" || event.event === "SessionEnd")) for (const kind2 of ["dialog", "plan", "page"]) toolCalls.delete(callKey(sessionId, kind2));
       if (mayBeOwner(event) || event.agentId === void 0 && event.event === "SessionEnd") notes.delete(sessionId);
     },
-    rulesChanged: () => {
+    rulesChanged: (view) => {
       gates.endAll();
+      if (view !== void 0) levels.refresh(view);
     },
     hold: (sessionId, waitId) => {
       gates.hold(sessionId, waitId);
@@ -9622,6 +9640,14 @@ async function startServer(options) {
     untrustedSeen.set(cwd, { at: nowMs, files: files2 });
     return files2;
   };
+  const viewOfRules = (cwd) => {
+    try {
+      return options.ruleAdmin?.list(cwd) ?? void 0;
+    } catch (error) {
+      log(`automation rules could not be listed (${errorCode(error)})`);
+      return void 0;
+    }
+  };
   const pages = createPageClients({
     message: (sessionId) => pageMessage(state, sessionId, now(), untrustedFor),
     askAnswer: (sessionId, askId, raw) => {
@@ -9646,7 +9672,7 @@ async function startServer(options) {
         log("automation rules could not be read");
         listed = false;
       }
-      if (listed && trust(file, hash)) auto.rulesChanged();
+      if (listed && trust(file, hash)) auto.rulesChanged(viewOfRules(cwd));
       untrustedSeen.delete(cwd);
       pages.push(sessionId);
     },
@@ -9900,7 +9926,8 @@ async function startServer(options) {
       }
     },
     ruleAdmin: ruleAdmin === void 0 ? void 0 : { list: (cwd) => ruleAdmin.list(cwd), change: (request) => rulesWritten(ruleAdmin.change(request)) },
-    ruleRootOf: (cwd) => ruleRoot(cwd, options.gitRun)
+    ruleRootOf: (cwd) => ruleRoot(cwd, options.gitRun),
+    home: options.home
   });
   const authorized = (req) => {
     const header = req.headers["x-herd-token"];
@@ -9915,7 +9942,7 @@ async function startServer(options) {
   const rulesWritten = (answer) => {
     if (answer !== null && (answer.ok || answer.code === "partial-write")) {
       untrustedSeen.clear();
-      auto.rulesChanged();
+      auto.rulesChanged(answer.view);
       pages.push();
     }
     return answer;

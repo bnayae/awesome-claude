@@ -181,6 +181,8 @@ Claude goes on with it                                       Undo
 - Anything hard to undo or that leaves the machine: delete, migrate, push, merge, deploy, send, pay, credentials.
   The agent is told so, and a word check in code also stops it. The check reads the whole question, the options and
   the plan. It is English only, and it will sometimes stop a harmless question.
+  **Changed on 2026-12-29:** each rule has a level that says what the word check reads, and `relaxed` has no word check.
+  See `2026-12-29-herd-auto-sensitivity-design.md`. Where the two differ, that one wins.
 - A question that only a person can answer, such as a password or a fact that is not in the context.
 - **Plan approval needs a rule that names plans,** because it also turns on "accept edits".
 
