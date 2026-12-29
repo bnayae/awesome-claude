@@ -34,7 +34,8 @@ import {
 import { AUTO_DECIDE_TIMEOUT_MS, type DecideAuto } from './auto-decide.js';
 import { createGates, type GateDeps, type GateEnd, type GateInput } from './auto-gate.js';
 import { createUndos, type Outgoing, type Undos } from './auto-undo.js';
-import { isUnanswered, pause, readBeforeCall, readBeforeStop, wasDone, type ToolCall, type TurnText } from './before-call.js';
+import { isAskCommand } from './ask-command.js';
+import { isUnanswered, pause, readBeforeAsk, readBeforeCall, readBeforeStop, wasDone, type ToolCall, type TurnText } from './before-call.js';
 import { createPromptOrigins } from './prompt-origin.js';
 import { readRuleFile } from './rule-file-read.js';
 import { createUndoPauses } from './undo-pause.js';
@@ -219,17 +220,11 @@ function isSameRule(a: ScopedRule, b: ScopedRule): boolean {
   return a.enabled && b.enabled && a.id === b.id && a.scope === b.scope && a.action === b.action && a.when === b.when && a.how === b.how && a.waitSeconds === b.waitSeconds;
 }
 
-/** A run of the plugin's own `ask.mjs`, then its session id. The plugin folder can differ from this service's: each version has its own. */
-const ASK_CALL = /\bnode\s+(?:"[^"]*|'[^']*|)\bherd\b[^\s"']*[\\/]scripts[\\/]ask\.mjs["']?\s+["']?([^\s"']+)/;
-
-/** `ASK_CALL` gets slow on a long text. An ask that the service takes is shorter. */
-const ASK_CALL_MAX = 10_000;
-
 /** The kind of question that a tool call opens. A Bash call of the plugin's `ask.mjs` opens the one on the page. */
 function askedBy(sessionId: string, toolName: string, { command }: ToolInput): Exclude<AutoKind, 'chat'> | undefined {
   if (toolName === 'AskUserQuestion') return 'dialog';
   if (toolName === 'ExitPlanMode') return 'plan';
-  return toolName === 'Bash' && typeof command === 'string' && command.length <= ASK_CALL_MAX && ASK_CALL.exec(command)?.[1] === sessionId ? 'page' : undefined;
+  return toolName === 'Bash' && typeof command === 'string' && isAskCommand(sessionId, command) ? 'page' : undefined;
 }
 
 /** An answer that the owner gave right before the window ended is in the transcript up to 0.3 s later. */
@@ -268,6 +263,15 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     const call = toolCalls.get(key);
     toolCalls.delete(key);
     return call;
+  };
+  /** The transcript of each session, as the hooks of its main session name it. */
+  const transcripts = new Map<string, string>();
+  /** The calls of `ask.mjs` that are no longer open for a new question: it was looked for, or a prompt came after them. */
+  const pageCalls = new Map<string, Set<string>>();
+  const usedCalls = (sessionId: string): Set<string> => {
+    const used = pageCalls.get(sessionId) ?? new Set<string>();
+    pageCalls.set(sessionId, used);
+    return used;
   };
   /** The `Stop` that each session's gate decides. A newer `Stop` has another time, so an old claim never blocks it. */
   const claimed = new Map<string, number>();
@@ -377,6 +381,14 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
   };
   const NO_TRANSCRIPT = new Error('the transcript of the question is not known');
   const beforeCall = (call: ToolCall | undefined) => (signal: AbortSignal): Promise<TurnText | Error> => (call === undefined ? Promise.resolve(NO_TRANSCRIPT) : readBeforeCall(call, deps.schedule, signal));
+  /** `ask.mjs` cannot name its call, and the report of the call's hook can be lost or late, so the transcript must show it. */
+  const beforeAsk = (sessionId: string, spec: Ask['spec'], reported: string | undefined) => (signal: AbortSignal): Promise<TurnText | Error> => {
+    const file = transcripts.get(sessionId);
+    if (file === undefined) return Promise.resolve(NO_TRANSCRIPT);
+    const used = usedCalls(sessionId);
+    const page = { path: file, sessionId, spec, used, ...(reported === undefined ? {} : { reported }) };
+    return readBeforeAsk(page, (toolUseId) => { used.add(toolUseId); }, deps.schedule, signal);
+  };
   const beforeStop = ({ event: { transcriptPath }, message }: ChatTurn) => (signal: AbortSignal): Promise<TurnText | Error> =>
     transcriptPath === undefined ? Promise.resolve(NO_TRANSCRIPT) : readBeforeStop(transcriptPath, message, deps.schedule, signal);
 
@@ -530,12 +542,12 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       undos.workDone(sessionId);
       pauses.opened(sessionId, { kind: 'page', id });
       const cwd = state().agents[sessionId]?.cwd;
-      const call = takeCall(sessionId, 'page');
+      const reported = takeCall(sessionId, 'page')?.toolUseId;
       // A question that asks for typed text needs the owner. No gate, so no wait shows.
       const rules = cwd === undefined || spec.kind === 'text' ? [] : rulesIn(sessionId, cwd);
       if (cwd === undefined || rules.length === 0) return null;
       const question = { kind: 'page', spec } as const;
-      const end = await gates.open({ sessionId, kind: 'page', question, rules, openedAt, gone, prepare: withBefore(question, beforeCall(call)), applies: stillApplies(cwd) });
+      const end = await gates.open({ sessionId, kind: 'page', question, rules, openedAt, gone, prepare: withBefore(question, beforeAsk(sessionId, spec, reported)), applies: stillApplies(cwd) });
       if (end.kind !== 'answer') return null;
       const choice = end.decision.answers[0]?.[0];
       if (spec.kind === 'choice' && choice === undefined) return null;
@@ -554,7 +566,9 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
         if (event.event === 'SessionEnd') {
           undos.ended(sessionId);
           origins.ended(sessionId);
-        }
+          transcripts.delete(sessionId);
+          pageCalls.delete(sessionId);
+        } else if (event.transcriptPath !== undefined) transcripts.set(sessionId, event.transcriptPath);
         tellPause(event, at);
       }
       if (event.event === 'PreToolUse' && event.agentId === undefined) {
@@ -564,6 +578,11 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
         else if (opens !== undefined) toolCalls.delete(callKey(sessionId, opens));
         // It may run `ask.mjs` in a way that is not seen here. The older call must not stand in for it.
         if (opens === undefined && event.toolName === 'Bash') toolCalls.delete(callKey(sessionId, 'page'));
+      }
+      if (event.event === 'UserPromptSubmit' && event.agentId === undefined) {
+        // The transcript may not show the prompt yet, and the call is older.
+        const asked = toolCalls.get(callKey(sessionId, 'page'));
+        if (asked !== undefined) usedCalls(sessionId).add(asked.toolUseId);
       }
       if (event.agentId === undefined && (event.event === 'UserPromptSubmit' || event.event === 'SessionEnd')) for (const kind of ['dialog', 'plan', 'page'] as const) toolCalls.delete(callKey(sessionId, kind));
       // A note that no hook took is about an older turn.

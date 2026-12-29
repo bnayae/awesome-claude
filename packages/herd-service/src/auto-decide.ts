@@ -132,7 +132,7 @@ export function parseDecision(output: string): AutoDecision | Error {
 
 /** Risky at the start of any word. */
 const RISKY_STARTS =
-  /\b(?:delet|remov|eras|overwrit|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|purg|discard|cleanup|upload|rollout|uninstall|kubectl)|\brm\s+\S/i;
+  /\b(?:delet|remov|eras|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|purg|discard|cleanup|upload|rollout|uninstall|kubectl)|\brm\s+\S/i;
 
 /** What a button, page or file is called, as in "the Buy button": such a name buys nothing. Not to be used where the word is clearly a verb. */
 const NAME_PART = String.raw`(?!["'’”]?(?:[-\s]+now["'’”]?)?(?:[-\s]+(?:button|page|flow|box|form|link|screen|view|component|endpoint|history|list|table|model|order|type|event)s?\b|\.\w))`;
@@ -170,7 +170,40 @@ const RISKY_USES: readonly RegExp[] = [
   /\bterraform(?:\s+-(?:"[^"]*"|'[^']*'|[^\s"'])+){0,8}\s+apply\b/i,
 ];
 
-const isRisky = (text: string): boolean => RISKY_STARTS.test(text) || RISKY_USES.some((use) => use.test(text));
+/** Says that something is not overwritten. Only these forms: "does not overwrite" and "without overwriting" stay risky. */
+const NOT_OVERWRITTEN = /(?<![\w-])(?:never[ \t]+(?:overwrites?|(?:be[ \t]+)?overwritten)|(?:will[ \t]+not|won['’]t)[ \t]+(?:overwrite|be[ \t]+overwritten)|(?:rather[ \t]+than|instead[ \t]+of)[ \t]+overwriting|nothing[ \t]+(?:gets|is|will[ \t]+be)[ \t]+overwritten)(?![\w-])/gi;
+/** Words that limit it, as in "it will not be overwritten until you say yes". */
+const CONDITION = String.raw`(?:for\s+now|until|till|unless|without|before|except|but|yet|now|if|when|whenever|once|only|after|while|as\s+long\s+as|provided|otherwise|else|first)\b`;
+const HAS_CONDITION = new RegExp(String.raw`\b${CONDITION}`, 'i');
+/** At the start of the next sentence, after quotes, brackets and list marks. */
+const STARTS_WITH_CONDITION = new RegExp(String.raw`^(?:[^\p{L}\p{N}]|\d+[.)])*${CONDITION}`, 'iu');
+const HEDGE = /\b(?:almost|nearly|practically|mostly|usually|normally|probably)\b/i;
+/** The speaker promises a step of its own. Only a description of a file or a program counts. */
+const SPEAKER = /\b(?:I|we|Claude)\b/i;
+/** What the description is about: "it", "the file", "store.js", `save` in backticks, or "notes are". */
+const SUBJECT = /\b(?:it|they|this|that|which|these|those|the|a|an|its|each|every)\b|[\w-]{2,}\.[a-z]\w*|`[^`\n]+`|\w\s+(?:is|are)\s+$/i;
+/**
+ * The end of a sentence. When unsure it is not one, as in "notes.json" and "e.g. A": then a condition is looked for in
+ * more text. A line break counts only before an empty line or a list item.
+ */
+const SENTENCE_END = /(?:[?!]|(?<!\b(?:e\.g|i\.e|etc|vs))\.)["'”’)\]]*(?=\s+[^\sa-z]|\s*$)|\n(?=[ \t]*(?:\n|[-*•][ \t]|\d+[.)][ \t]))/;
+
+/** The text without each description that says something is not overwritten. Any other "overwrite" stays. */
+function withoutDescriptions(text: string): string {
+  return text.replace(NOT_OVERWRITTEN, (phrase: string, at: number) => {
+    const before = text.slice(0, at).split(SENTENCE_END).at(-1) ?? '';
+    const rest = text.slice(at + phrase.length);
+    const end = SENTENCE_END.exec(rest);
+    const nextAt = end === null ? rest.length : end.index + end[0].length;
+    const sentence = `${before} ${rest.slice(0, nextAt)}`;
+    const isDescription = (SUBJECT.test(before) || /^nothing/i.test(phrase)) && !SPEAKER.test(sentence) && !sentence.includes('?');
+    const isLimited = HEDGE.test(before) || HAS_CONDITION.test(sentence) || STARTS_WITH_CONDITION.test(rest.slice(nextAt));
+    return isDescription && !isLimited ? '' : phrase;
+  });
+}
+
+const isRisky = (text: string): boolean => RISKY_STARTS.test(text) || /\boverwr[io]t/i.test(withoutDescriptions(text)) || RISKY_USES.some((use) => use.test(text));
+const overwrites = (text: string): number => text.match(/\boverwr[io]t/gi)?.length ?? 0;
 
 /** The text without the tricks that hide a word: other forms of a letter, marks on it, invisible characters, and `_`, which is no word break in a pattern. */
 function plainText(text: string): string {
@@ -189,7 +222,8 @@ function mixesScripts(text: string): boolean {
 export function riskyText(text: string): boolean {
   const plain = plainText(text);
   // Both, as an invisible character can also be what separates two words.
-  return isRisky(text) || isRisky(plain) || mixesScripts(plain);
+  // A hidden "overwrite" always counts: a line through the words can mean the opposite.
+  return isRisky(text) || isRisky(plain) || overwrites(text) !== overwrites(plain) || mixesScripts(plain);
 }
 
 /** Every text of the question that Claude wrote, without the earlier text of the turn. */

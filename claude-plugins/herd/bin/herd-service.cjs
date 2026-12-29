@@ -5806,6 +5806,31 @@ var session_page_default = '(function(){var e={quietAfterMs:25e3,nearDoneRatio:.
 // src/before-call.ts
 var import_promises2 = require("node:fs/promises");
 
+// src/ask-command.ts
+var ASK_CALL = /^\s*node\s+(?:"[^"]*|'[^']*|)\bherd\b[^\s"']*[\\/]scripts[\\/]ask\.mjs["']?\s+["']?([^\s"']+)["']?\s+/;
+var PLAIN_WORD = /^(?:'[^']*'|"(?:[^"\\$`!]|\\["\\$`])*"|\\')+\s*$/;
+var ASK_CALL_MAX = 1e4;
+function askCall(command) {
+  const match = command.length <= ASK_CALL_MAX ? ASK_CALL.exec(command) : null;
+  return match?.[1] === void 0 ? void 0 : { sessionId: match[1], rest: command.slice(match[0].length) };
+}
+var isAskCommand = (sessionId, command) => askCall(command)?.sessionId === sessionId;
+function wordOf(text3) {
+  if (!PLAIN_WORD.test(text3)) return void 0;
+  return text3.trim().replace(/'([^']*)'|"((?:[^"\\]|\\.)*)"|\\'/g, (_all, single, double) => single ?? double?.replace(/\\(.)/g, "$1") ?? "'");
+}
+function opensAsk(command, sessionId, spec) {
+  const call = askCall(command);
+  const word = call?.sessionId === sessionId ? wordOf(call.rest) : void 0;
+  if (word === void 0) return false;
+  try {
+    const asked = parseAskSpec(JSON.parse(word));
+    return asked !== null && JSON.stringify(asked) === JSON.stringify(spec);
+  } catch {
+    return false;
+  }
+}
+
 // src/transcript.ts
 var import_promises = require("node:fs/promises");
 var MAX_READ = 4 * 1024 * 1024;
@@ -5908,6 +5933,7 @@ var LOOK_EVERY_MS = 100;
 var LOOKS = 20;
 var UNREADABLE = "the transcript could not be read";
 var UNCLEAR = "the transcript is not clear before the question";
+var MANY = "the transcript shows more than one call for the question";
 var NOT_THERE = "the transcript does not show the question";
 function parse(line) {
   try {
@@ -5982,6 +6008,48 @@ function textBeforeCall(lines, toolUseId, whole) {
   const turn = turnBlocks(lines.slice(0, at2 + 1), whole, toolUseId);
   return turn instanceof Error ? turn : { found: true, ...turnText(turn) };
 }
+var ENDED_CALL = /<tool-use-id>([^<]+)<\/tool-use-id>/g;
+function openCalls(lines, { sessionId, spec, used }) {
+  const ended = new Set(used);
+  const results = /* @__PURE__ */ new Set();
+  const open2 = [];
+  for (const line of [...lines].reverse()) {
+    const value = parse(line);
+    if (value === null) return new Error(UNCLEAR);
+    const { type } = value;
+    if (value["isCompactSummary"] === true) break;
+    if (type === "user" || type === "queue-operation") {
+      for (const [, id] of line.matchAll(ENDED_CALL)) if (id !== void 0) ended.add(id);
+    }
+    if (type !== "user" && type !== "assistant" || value["isSidechain"] === true || value["isMeta"] === true) continue;
+    const parts = partsOf(value) ?? [];
+    if (type === "user") {
+      if (parts.some((part) => part["type"] !== "tool_result" && !isTaskNotification(str(part, "text") ?? ""))) break;
+      for (const part of parts) {
+        const id = str(part, "tool_use_id");
+        if (id !== void 0) (part["is_error"] === true ? ended : results).add(id);
+      }
+      continue;
+    }
+    for (const part of parts) {
+      const id = str(part, "id");
+      const input = part["type"] === "tool_use" && part["name"] === "Bash" && isRecord(part["input"]) ? part["input"] : {};
+      const isOver = id === void 0 || ended.has(id) || results.has(id) && input["run_in_background"] !== true;
+      if (!isOver && opensAsk(str(input, "command") ?? "", sessionId, spec)) open2.push(id);
+    }
+  }
+  return open2;
+}
+function textBeforeAsk(lines, page, whole) {
+  if (page.reported !== void 0 && callAt(lines, page.reported) === -1) return { found: false };
+  const open2 = openCalls(lines, page);
+  if (open2 instanceof Error) return open2;
+  const [toolUseId, ...others] = open2;
+  if (toolUseId === void 0) return { found: false };
+  if (others.length > 0) return new Error(MANY);
+  const text3 = textBeforeCall(lines, toolUseId, whole);
+  return text3 instanceof Error ? text3 : { ...text3, toolUseId };
+}
 function isTalk(line) {
   const value = parse(line);
   return value === null || (value["type"] === "user" || value["type"] === "assistant") && value["isSidechain"] !== true;
@@ -6051,6 +6119,16 @@ async function readTurn(path14, find, schedule, signal) {
 }
 function readBeforeCall({ path: path14, toolUseId }, schedule, signal) {
   return readTurn(path14, (lines, whole) => textBeforeCall(lines, toolUseId, whole), schedule, signal);
+}
+function readBeforeAsk(page, found, schedule, signal) {
+  const find = (lines, whole) => {
+    const seen = textBeforeAsk(lines, page, whole);
+    if (seen instanceof Error || !seen.found) return seen;
+    const { toolUseId, ...text3 } = seen;
+    if (toolUseId !== void 0) found(toolUseId);
+    return text3;
+  };
+  return readTurn(page.path, find, schedule, signal);
 }
 function readBeforeStop(path14, message, schedule, signal) {
   return readTurn(path14, (lines, whole) => textBeforeStop(lines, message, whole), schedule, signal);
@@ -6228,7 +6306,7 @@ function readDecision(json) {
 function parseDecision(output) {
   return readDecision(parseJson(output)) ?? new Error("no decision in the helper output");
 }
-var RISKY_STARTS = /\b(?:delet|remov|eras|overwrit|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|purg|discard|cleanup|upload|rollout|uninstall|kubectl)|\brm\s+\S/i;
+var RISKY_STARTS = /\b(?:delet|remov|eras|revert|email|api[ -]?key|drop|migrat|push|merge|deploy|release|publish|send|pay|credential|password|secret|token|permission|force|destroy|truncat|wipe|reset|revoke|grant|sudo|chmod|chown|production|redeploy|unpublish|purg|discard|cleanup|upload|rollout|uninstall|kubectl)|\brm\s+\S/i;
 var NAME_PART = String.raw`(?!["'’”]?(?:[-\s]+now["'’”]?)?(?:[-\s]+(?:button|page|flow|box|form|link|screen|view|component|endpoint|history|list|table|model|order|type|event)s?\b|\.\w))`;
 var DETERMINER = "(?:it|this|that|them|these|those|a|an|the|all|another|more|some|our|your|my|\\d+|two|three|four|five|six|seven|eight|nine|ten|several|many|extra)";
 var BEFORE_NOUN = String.raw`(?<!\b(?:blog|http|a|the|this|that|each|every|per|new|last|one|(?:the|a|your|my)\s+(?:first|next))\s)`;
@@ -6259,7 +6337,28 @@ var RISKY_USES = [
   /\bgit(?:\s+-\S+(?:\s+(?!(?:clean|restore)\b)(?:"[^"]*"|'[^']*'|[^\s"'-]\S*))?){0,8}\s+(?:clean|restore)\b/i,
   /\bterraform(?:\s+-(?:"[^"]*"|'[^']*'|[^\s"'])+){0,8}\s+apply\b/i
 ];
-var isRisky = (text3) => RISKY_STARTS.test(text3) || RISKY_USES.some((use) => use.test(text3));
+var NOT_OVERWRITTEN = /(?<![\w-])(?:never[ \t]+(?:overwrites?|(?:be[ \t]+)?overwritten)|(?:will[ \t]+not|won['’]t)[ \t]+(?:overwrite|be[ \t]+overwritten)|(?:rather[ \t]+than|instead[ \t]+of)[ \t]+overwriting|nothing[ \t]+(?:gets|is|will[ \t]+be)[ \t]+overwritten)(?![\w-])/gi;
+var CONDITION = String.raw`(?:for\s+now|until|till|unless|without|before|except|but|yet|now|if|when|whenever|once|only|after|while|as\s+long\s+as|provided|otherwise|else|first)\b`;
+var HAS_CONDITION = new RegExp(String.raw`\b${CONDITION}`, "i");
+var STARTS_WITH_CONDITION = new RegExp(String.raw`^(?:[^\p{L}\p{N}]|\d+[.)])*${CONDITION}`, "iu");
+var HEDGE = /\b(?:almost|nearly|practically|mostly|usually|normally|probably)\b/i;
+var SPEAKER = /\b(?:I|we|Claude)\b/i;
+var SUBJECT = /\b(?:it|they|this|that|which|these|those|the|a|an|its|each|every)\b|[\w-]{2,}\.[a-z]\w*|`[^`\n]+`|\w\s+(?:is|are)\s+$/i;
+var SENTENCE_END = /(?:[?!]|(?<!\b(?:e\.g|i\.e|etc|vs))\.)["'”’)\]]*(?=\s+[^\sa-z]|\s*$)|\n(?=[ \t]*(?:\n|[-*•][ \t]|\d+[.)][ \t]))/;
+function withoutDescriptions(text3) {
+  return text3.replace(NOT_OVERWRITTEN, (phrase, at2) => {
+    const before = text3.slice(0, at2).split(SENTENCE_END).at(-1) ?? "";
+    const rest = text3.slice(at2 + phrase.length);
+    const end2 = SENTENCE_END.exec(rest);
+    const nextAt = end2 === null ? rest.length : end2.index + end2[0].length;
+    const sentence = `${before} ${rest.slice(0, nextAt)}`;
+    const isDescription = (SUBJECT.test(before) || /^nothing/i.test(phrase)) && !SPEAKER.test(sentence) && !sentence.includes("?");
+    const isLimited = HEDGE.test(before) || HAS_CONDITION.test(sentence) || STARTS_WITH_CONDITION.test(rest.slice(nextAt));
+    return isDescription && !isLimited ? "" : phrase;
+  });
+}
+var isRisky = (text3) => RISKY_STARTS.test(text3) || /\boverwr[io]t/i.test(withoutDescriptions(text3)) || RISKY_USES.some((use) => use.test(text3));
+var overwrites = (text3) => text3.match(/\boverwr[io]t/gi)?.length ?? 0;
 function plainText(text3) {
   return text3.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "").replaceAll("_", " ");
 }
@@ -6269,7 +6368,7 @@ function mixesScripts(text3) {
 }
 function riskyText(text3) {
   const plain = plainText(text3);
-  return isRisky(text3) || isRisky(plain) || mixesScripts(plain);
+  return isRisky(text3) || isRisky(plain) || overwrites(text3) !== overwrites(plain) || mixesScripts(plain);
 }
 function textsOf2(question) {
   switch (question.kind) {
@@ -7760,12 +7859,10 @@ function questionOf(toolName, toolInput2) {
 function isSameRule(a, b) {
   return a.enabled && b.enabled && a.id === b.id && a.scope === b.scope && a.action === b.action && a.when === b.when && a.how === b.how && a.waitSeconds === b.waitSeconds;
 }
-var ASK_CALL = /\bnode\s+(?:"[^"]*|'[^']*|)\bherd\b[^\s"']*[\\/]scripts[\\/]ask\.mjs["']?\s+["']?([^\s"']+)/;
-var ASK_CALL_MAX = 1e4;
 function askedBy(sessionId, toolName, { command }) {
   if (toolName === "AskUserQuestion") return "dialog";
   if (toolName === "ExitPlanMode") return "plan";
-  return toolName === "Bash" && typeof command === "string" && command.length <= ASK_CALL_MAX && ASK_CALL.exec(command)?.[1] === sessionId ? "page" : void 0;
+  return toolName === "Bash" && typeof command === "string" && isAskCommand(sessionId, command) ? "page" : void 0;
 }
 var LAST_LOOK_MS = 500;
 var labelsText = (labels = []) => labels.join(", ");
@@ -7789,6 +7886,13 @@ function createAutoAnswers(deps) {
     const call = toolCalls.get(key);
     toolCalls.delete(key);
     return call;
+  };
+  const transcripts = /* @__PURE__ */ new Map();
+  const pageCalls = /* @__PURE__ */ new Map();
+  const usedCalls = (sessionId) => {
+    const used = pageCalls.get(sessionId) ?? /* @__PURE__ */ new Set();
+    pageCalls.set(sessionId, used);
+    return used;
   };
   const claimed = /* @__PURE__ */ new Map();
   const release = (sessionId, at2) => {
@@ -7882,6 +7986,15 @@ function createAutoAnswers(deps) {
   };
   const NO_TRANSCRIPT = new Error("the transcript of the question is not known");
   const beforeCall = (call) => (signal) => call === void 0 ? Promise.resolve(NO_TRANSCRIPT) : readBeforeCall(call, deps.schedule, signal);
+  const beforeAsk = (sessionId, spec, reported2) => (signal) => {
+    const file = transcripts.get(sessionId);
+    if (file === void 0) return Promise.resolve(NO_TRANSCRIPT);
+    const used = usedCalls(sessionId);
+    const page = { path: file, sessionId, spec, used, ...reported2 === void 0 ? {} : { reported: reported2 } };
+    return readBeforeAsk(page, (toolUseId) => {
+      used.add(toolUseId);
+    }, deps.schedule, signal);
+  };
   const beforeStop = ({ event: { transcriptPath }, message }) => (signal) => transcriptPath === void 0 ? Promise.resolve(NO_TRANSCRIPT) : readBeforeStop(transcriptPath, message, deps.schedule, signal);
   const count = (sessionId, cwd, item, gone, apply) => {
     if (gone.aborted || stopped) return false;
@@ -8023,11 +8136,11 @@ function createAutoAnswers(deps) {
       undos.workDone(sessionId);
       pauses.opened(sessionId, { kind: "page", id });
       const cwd = state().agents[sessionId]?.cwd;
-      const call = takeCall(sessionId, "page");
+      const reported2 = takeCall(sessionId, "page")?.toolUseId;
       const rules = cwd === void 0 || spec.kind === "text" ? [] : rulesIn(sessionId, cwd);
       if (cwd === void 0 || rules.length === 0) return null;
       const question = { kind: "page", spec };
-      const end2 = await gates.open({ sessionId, kind: "page", question, rules, openedAt, gone, prepare: withBefore(question, beforeCall(call)), applies: stillApplies(cwd) });
+      const end2 = await gates.open({ sessionId, kind: "page", question, rules, openedAt, gone, prepare: withBefore(question, beforeAsk(sessionId, spec, reported2)), applies: stillApplies(cwd) });
       if (end2.kind !== "answer") return null;
       const choice = end2.decision.answers[0]?.[0];
       if (spec.kind === "choice" && choice === void 0) return null;
@@ -8046,7 +8159,9 @@ function createAutoAnswers(deps) {
         if (event.event === "SessionEnd") {
           undos.ended(sessionId);
           origins.ended(sessionId);
-        }
+          transcripts.delete(sessionId);
+          pageCalls.delete(sessionId);
+        } else if (event.transcriptPath !== void 0) transcripts.set(sessionId, event.transcriptPath);
         tellPause(event, at2);
       }
       if (event.event === "PreToolUse" && event.agentId === void 0) {
@@ -8055,6 +8170,10 @@ function createAutoAnswers(deps) {
         if (opens !== void 0 && path14 !== void 0 && toolUseId !== void 0) toolCalls.set(callKey(sessionId, opens), { path: path14, toolUseId });
         else if (opens !== void 0) toolCalls.delete(callKey(sessionId, opens));
         if (opens === void 0 && event.toolName === "Bash") toolCalls.delete(callKey(sessionId, "page"));
+      }
+      if (event.event === "UserPromptSubmit" && event.agentId === void 0) {
+        const asked = toolCalls.get(callKey(sessionId, "page"));
+        if (asked !== void 0) usedCalls(sessionId).add(asked.toolUseId);
       }
       if (event.agentId === void 0 && (event.event === "UserPromptSubmit" || event.event === "SessionEnd")) for (const kind2 of ["dialog", "plan", "page"]) toolCalls.delete(callKey(sessionId, kind2));
       if (mayBeOwner(event) || event.agentId === void 0 && event.event === "SessionEnd") notes.delete(sessionId);

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { LAST_MESSAGE_MAX } from '@herd/model';
-import { EARLIER_TEXT_MAX, isUnanswered, readBeforeCall, readBeforeStop, textBeforeCall, textBeforeStop, wasDone } from './before-call.js';
+import { EARLIER_TEXT_MAX, isUnanswered, readBeforeCall, readBeforeStop, textBeforeAsk, textBeforeCall, textBeforeStop, wasDone } from './before-call.js';
 
 const ID = 'toolu_1';
 /** A line of Claude's reply that holds the call. */
@@ -19,6 +19,40 @@ const result = prompt([{ type: 'tool_result', tool_use_id: 'toolu_0', content: '
 /** What Claude Code 2.1.358 writes when a background command ends. */
 const NOTICE = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
 const other = JSON.stringify({ type: 'attachment', attachment: { text: 'x' } });
+
+describe('textBeforeAsk', () => {
+  const SPEC = { kind: 'approval', question: 'Go on?' } as const;
+  const asks = (id: string, over: object = {}): object => ({ type: 'tool_use', id, name: 'Bash', input: { command: `node "/p/herd/1.9.1/scripts/ask.mjs" "s1" '${JSON.stringify(SPEC)}'`, run_in_background: true, ...over } });
+  const page = { path: '/t', sessionId: 's1', spec: SPEC, used: new Set<string>() };
+  const done = (id: string, over: object = {}): string => prompt([{ type: 'tool_result', tool_use_id: id, content: 'x', ...over }]);
+  const notice = (id: string): string => NOTICE.replace('<status>', `<tool-use-id>${id}</tool-use-id>\n<status>`);
+  const start = [prompt('go'), said(text('Next I paint.'))];
+  const FOUND = { found: true, text: 'Next I paint.', toolUseId: ID };
+  const NOT_FOUND = { found: false };
+
+  test.each<[string, string[], object, object?]>([
+    ['the only call', [...start, said(asks(ID))], FOUND],
+    ['a background call with its first result', [...start, said(asks(ID)), done(ID)], FOUND],
+    ['a call in front that runs', [...start, said(asks(ID, { run_in_background: false }))], FOUND],
+    ['a call in front with its result', [...start, said(asks(ID, { run_in_background: false })), done(ID)], NOT_FOUND],
+    ['a call that failed', [...start, said(asks(ID)), done(ID, { is_error: true })], NOT_FOUND],
+    ['a call that ended', [...start, said(asks(ID)), prompt(notice(ID))], NOT_FOUND],
+    ['a call that ended, as a waiting notice', [...start, said(asks(ID)), JSON.stringify({ type: 'queue-operation', content: notice(ID) })], NOT_FOUND],
+    ['a call of a turn before', [...start, said(asks(ID)), prompt('again')], NOT_FOUND],
+    ['a call before the session was compacted', [...start, said(asks(ID)), prompt('sum', { isCompactSummary: true })], NOT_FOUND],
+    ['a call of a subagent', [...start, JSON.stringify({ type: 'assistant', isSidechain: true, message: { content: [asks(ID)] } })], NOT_FOUND],
+    ['an older question that was looked for', [...start, said(asks('toolu_0')), said(asks(ID))], FOUND, { used: new Set(['toolu_0']) }],
+    ['a reported call that is not written yet, with an open one before it', [...start, said(asks('toolu_0'))], NOT_FOUND, { reported: ID }],
+    ['a late report of an older call', [...start, said(asks('toolu_0')), said(asks(ID))], FOUND, { reported: 'toolu_0', used: new Set(['toolu_0']) }],
+  ])('%s', (_name, lines, expected, over = {}) => {
+    expect(textBeforeAsk(lines, { ...page, ...over }, true)).toEqual(expected);
+  });
+
+  test('two open calls, and a line that cannot be read, are errors with no text in them', () => {
+    expect(textBeforeAsk([...start, said(asks('toolu_0')), said(asks(ID))], page, true)).toEqual(new Error('the transcript shows more than one call for the question'));
+    expect(textBeforeAsk([...start, '{"SECRET', said(asks(ID))], page, true)).toEqual(new Error('the transcript is not clear before the question'));
+  });
+});
 
 describe('textBeforeCall', () => {
   test.each<[string, string[], string | undefined, string[]?]>([

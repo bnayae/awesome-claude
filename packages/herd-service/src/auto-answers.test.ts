@@ -99,7 +99,7 @@ const requestOf = (kind: AutoKind, extra = ''): readonly [string, object] => {
     case 'plan':
       return ['/permission', hookBody('PermissionRequest', { tool_name: 'ExitPlanMode', tool_input: { plan: `Paint the wall.${extra}`, planFilePath: planFile() } })];
     case 'page':
-      return ['/ask', { sessionId: 's1', spec: { kind: 'choice', question: 'Which paint?', detail: extra, options: ['Green', 'Red'] } }];
+      return ['/ask', { sessionId: 's1', spec: pageSpec(extra) }];
   }
 };
 
@@ -182,16 +182,26 @@ const hook = (event: string, over: object = {}, headers: Record<string, string> 
 const planFile = (): string => path.join(home, 'plan.md');
 const transcript = (): string => path.join(home, 's1.jsonl');
 const line = (type: string, content: unknown): string => `${JSON.stringify({ type, message: { content } })}\n`;
+const pageSpec = (detail = ''): object => ({ kind: 'choice', question: 'Which paint?', detail, options: ['Green', 'Red'] });
+/** As the session note tells Claude to run it. */
+const askCommand = (spec: object, id = 's1'): string => `node "/p/herd/1.9.1/scripts/ask.mjs" "${id}" '${JSON.stringify(spec).replaceAll("'", `'\\''`)}'`;
 /** The tool call that asks: its hook runs first, then Claude Code writes the call after the text of the turn. */
-async function callTool(kind: AutoKind, write = true): Promise<string> {
+async function callTool(kind: AutoKind, write = true, extra = ''): Promise<string> {
   toolCalls += 1;
   const id = `toolu_${String(toolCalls)}`;
-  const [name, input] = kind === 'page' ? ['Bash', { command: 'node "/p/herd/1.9.1/scripts/ask.mjs" "s1" \'{}\'' }] : [kind === 'plan' ? 'ExitPlanMode' : 'AskUserQuestion', {}];
+  const [name, input] = kind === 'page' ? ['Bash', { command: askCommand(pageSpec(extra)), run_in_background: true }] : [kind === 'plan' ? 'ExitPlanMode' : 'AskUserQuestion', {}];
   await hook('PreToolUse', { tool_name: name, tool_input: input, tool_use_id: id, transcript_path: transcript() });
   appendFileSync(transcript(), `${line('user', 'paint')}${before === null ? '' : line('assistant', [{ type: 'text', text: before }])}`);
   const call = line('assistant', [{ type: 'tool_use', id, name, input }]);
   if (write) appendFileSync(transcript(), call);
   return call;
+}
+
+/** A Bash call of Claude in the transcript. `report`: when its hook tells the service, if at all. */
+async function bashCall(command: string, { id = 'toolu_b', report = 'before', background = true, side = false }: { id?: string; report?: 'before' | 'never'; background?: boolean; side?: boolean } = {}): Promise<void> {
+  const input = { command, ...(background ? { run_in_background: true } : {}) };
+  if (report === 'before') await hook('PreToolUse', { tool_name: 'Bash', tool_input: input, tool_use_id: id, transcript_path: transcript(), ...(side ? { agent_id: 'a1' } : {}) });
+  appendFileSync(transcript(), `${JSON.stringify({ type: 'assistant', ...(side ? { isSidechain: true } : {}), message: { id: `m_${id}`, content: [{ type: 'tool_use', id, name: 'Bash', input }] } })}\n`);
 }
 
 function hold(route: string, body: object, first: Promise<unknown> = Promise.resolve()): Held {
@@ -212,7 +222,7 @@ function hold(route: string, body: object, first: Promise<unknown> = Promise.res
   held.done.catch(() => undefined);
   return held;
 }
-const ask = (kind: AutoKind, extra?: string): Held => hold(...requestOf(kind, extra), kind === 'chat' ? undefined : callTool(kind));
+const ask = (kind: AutoKind, extra?: string): Held => hold(...requestOf(kind, extra), kind === 'chat' ? undefined : callTool(kind, true, extra));
 
 async function snapshot(): Promise<HerdState> {
   const body: unknown = await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json();
@@ -797,7 +807,8 @@ describe('a question on the page', () => {
   test('an approval is given as approve, with the rule', async () => {
     agent = () => Promise.resolve(decision({}));
     await start();
-    const held = hold('/ask', { sessionId: 's1', spec: { kind: 'approval', question: 'Start stage 2?' } }, callTool('page'));
+    const spec = { kind: 'approval', question: 'Start stage 2?' };
+    const held = hold('/ask', { sessionId: 's1', spec }, bashCall(askCommand(spec)));
     await opened();
     expect((await session()).ask?.spec.question).toBe('Start stage 2?');
     await advance(30 * S);
@@ -1273,40 +1284,166 @@ test('the end of a background command does not end the wait of a page question',
 });
 
 test.each([
-  ['another script with that name', 'node "/tmp/ask.mjs" "s1" \'{}\''],
+  ['another script with that name', askCommand(pageSpec()).replace('/p/herd/1.9.1/scripts', '/tmp')],
   ['a command that only names the script', 'cat /p/herd/1.9.1/scripts/ask.mjs'],
-  ['the script for another session', 'node "/p/herd/1.9.1/scripts/ask.mjs" "s2" \'{}\''],
+  ['the script for another session', askCommand(pageSpec(), 's2')],
+  ['a run of the script that is written in another way', `cd /p/herd/1.9.1/scripts && ${askCommand(pageSpec())}`],
+  ['a command after the question', `${askCommand(pageSpec())}; ls`],
+  ['a text that the shell fills in', `node "/p/herd/1.9.1/scripts/ask.mjs" "s1" "$SPEC"`],
+  ['another question', askCommand(pageSpec('Two coats.'))],
+  ['a command that only prints it', `echo ${askCommand(pageSpec())}`],
+  ['a run of the script in a command that is too long to look at', `${askCommand(pageSpec())}${' '.repeat(10_000)}`],
 ])('%s is not the call of a page question', async (_name, command) => {
   await start();
-  await callTool('page');
-  await hook('UserPromptSubmit', { prompt: 'go on' });
-  await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command }, tool_use_id: 'toolu_1', transcript_path: transcript() });
-  await leftToOwner('page', hold(...requestOf('page')));
-  expect(calls).toEqual([]);
-});
-
-test.each([
-  ['a run of the script that is written in another way', 'cd /p/herd/1.9.1/scripts && node ask.mjs s1 \'{}\''],
-  ['the script for another session', 'node "/p/herd/1.9.1/scripts/ask.mjs" "s2" \'{}\''],
-  ['any other command', 'ls'],
-  ['a run of the script in a command that is too long to look at', `node "/p/herd/1.9.1/scripts/ask.mjs" "s1" '${'x'.repeat(10_000)}'`],
-])('after %s, the stored call of an older page question is not used', async (_name, command) => {
-  await start();
-  await callTool('page');
-  await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command }, tool_use_id: 'toolu_9', transcript_path: transcript() });
-  await leftToOwner('page', hold(...requestOf('page')));
+  await bashCall(command);
+  const held = hold(...requestOf('page'));
+  await pastTheLooks();
+  await leftToOwner('page', held);
   expect(calls).toEqual([]);
 });
 
 test('a page question with the longest texts that it may have is still recognised', async () => {
   await start();
-  const spec = JSON.stringify({ kind: 'choice', question: 'q'.repeat(500), detail: '"'.repeat(2_000), options: Array.from({ length: 6 }, () => 'o'.repeat(80)), link: 'l'.repeat(512) });
-  await callTool('page');
-  await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command: `node "/p/herd/1.9.1/scripts/ask.mjs" "s1" '${spec}'` }, tool_use_id: 'toolu_1', transcript_path: transcript() });
-  const held = hold(...requestOf('page'));
+  const spec = { kind: 'choice', question: 'q'.repeat(500), detail: `'${'"'.repeat(1_999)}`, options: ['Green', ...Array.from({ length: 5 }, (_, i) => `${String(i)}${'o'.repeat(79)}`)] };
+  const held = hold('/ask', { sessionId: 's1', spec }, bashCall(askCommand(spec)));
   await opened();
   await advance(30 * S);
   expect(await replyTo(held)).toEqual(replyOf('page'));
+});
+
+/** Until the service has looked for the call for the last time. */
+async function pastTheLooks(): Promise<void> {
+  await until(async () => (await session()).ask !== undefined);
+  for (let look = 0; look < 40 && (await waits()); look += 1) {
+    await advance(100);
+    await new Promise((done) => setTimeout(done, 10));
+  }
+}
+
+describe('the report of the call of a page question', () => {
+  const COMMAND = askCommand(pageSpec());
+  const TASK = { type: 'tool_use', id: 'toolu_task', name: 'TaskUpdate', input: { taskId: '2' } };
+  const text = (value: string): void => { appendFileSync(transcript(), line('assistant', [{ type: 'text', text: value }])); };
+  const answers = async (held: Held, count = 1): Promise<void> => {
+    await opened(count);
+    await advance(30 * S);
+    expect(await replyTo(held)).toEqual(replyOf('page'));
+  };
+  const owns = async (held: Held): Promise<void> => {
+    await pastTheLooks();
+    await leftToOwner('page', held);
+    expect(calls).toEqual([]);
+    expect(logs.filter((one) => one.startsWith('auto check failed'))).toHaveLength(1);
+  };
+  const ended = (id: string): void => {
+    appendFileSync(transcript(), line('user', `<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n</task-notification>`));
+  };
+
+  test('is lost, after a task update in the same reply, as in the measured demo: the rule answers with the text before the call', async () => {
+    await start();
+    text('Stage 1 is done.');
+    await hook('PreToolUse', { tool_name: 'TaskUpdate', tool_input: TASK.input, tool_use_id: TASK.id, transcript_path: transcript() });
+    appendFileSync(transcript(), line('assistant', [TASK]));
+    await bashCall(COMMAND, { report: 'never' });
+    await hook('PostToolUse', { tool_name: 'TaskUpdate', tool_input: TASK.input, tool_use_id: TASK.id, transcript_path: transcript() });
+    appendFileSync(transcript(), line('user', [{ type: 'tool_result', tool_use_id: TASK.id, content: 'ok' }]));
+    appendFileSync(transcript(), line('user', [{ type: 'tool_result', tool_use_id: 'toolu_b', content: 'Command running in background' }]));
+    text('Do you approve stage 2?');
+    await answers(hold(...requestOf('page')));
+    expect(calls[0]?.question).toMatchObject({ lastMessage: 'Stage 1 is done.' });
+  });
+
+  test('comes after the question, and does not count for the next one', async () => {
+    await start();
+    text('First.');
+    await bashCall(COMMAND, { id: 'toolu_a', report: 'never' });
+    await answers(hold(...requestOf('page')));
+    await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command: COMMAND }, tool_use_id: 'toolu_a', transcript_path: transcript() });
+    text('Second.');
+    await bashCall(COMMAND, { id: 'toolu_b', report: 'never' });
+    await answers(hold(...requestOf('page')), 2);
+    expect(calls[1]?.question).toMatchObject({ lastMessage: 'First.\n\nSecond.' });
+  });
+
+  test('comes while the wait is open: the wait goes on', async () => {
+    await start();
+    text('First.');
+    await bashCall(COMMAND, { report: 'never' });
+    const held = hold(...requestOf('page'));
+    await opened();
+    await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command: COMMAND, run_in_background: true }, tool_use_id: 'toolu_b', transcript_path: transcript() });
+    await answers(held);
+    expect(calls).toHaveLength(1);
+  });
+
+  test('the owner wrote after the call, and the transcript does not show it yet: the owner answers', async () => {
+    await start();
+    await bashCall(COMMAND);
+    await hook('UserPromptSubmit', { prompt: 'wait', transcript_path: transcript() });
+    await owns(hold(...requestOf('page')));
+  });
+
+  test('is lost, and a risky text stands before the call: the owner answers', async () => {
+    await start();
+    text('Next I drop the old table.');
+    await bashCall(COMMAND, { report: 'never' });
+    const held = hold(...requestOf('page'));
+    await until(() => calls.length === 1);
+    await leftToOwner('page', held);
+  });
+
+  test('two questions at once: each gets the text before its own call', async () => {
+    await start();
+    const other = pageSpec('Two coats.');
+    text('One.');
+    await bashCall(COMMAND, { id: 'toolu_a' });
+    text('Two.');
+    await bashCall(askCommand(other), { id: 'toolu_b' });
+    const first = hold(...requestOf('page'));
+    await opened();
+    const second = hold('/ask', { sessionId: 's1', spec: other });
+    expect(await first.done).toEqual({ error: 'replaced' });
+    await answers(second, 2);
+    expect(calls.map(({ question }) => question)).toMatchObject([{ lastMessage: 'One.' }, { lastMessage: 'One.\n\nTwo.' }]);
+  });
+
+  test.each(['before', 'never'] as const)('two open calls ask the same (report: %s): the owner answers', async (report) => {
+    await start();
+    await bashCall(COMMAND, { id: 'toolu_a', report });
+    await bashCall(COMMAND, { id: 'toolu_b', report });
+    await owns(hold(...requestOf('page')));
+  });
+
+  test('an older call that ended does not count', async () => {
+    await start();
+    await bashCall(COMMAND, { id: 'toolu_a', report: 'never' });
+    ended('toolu_a');
+    text('Again.');
+    await bashCall(COMMAND, { report: 'never' });
+    await answers(hold(...requestOf('page')));
+    expect(calls[0]?.question).toMatchObject({ lastMessage: 'Again.' });
+  });
+
+  test.each<[string, () => Promise<void>]>([
+    ['the only call ended', async () => { await bashCall(COMMAND, { report: 'never' }); ended('toolu_b'); }],
+    ['the only call was refused', async () => { await bashCall(COMMAND, { report: 'never' }); appendFileSync(transcript(), line('user', [{ type: 'tool_result', tool_use_id: 'toolu_b', is_error: true, content: 'no' }])); }],
+    ['a call in front that has its result', async () => { await bashCall(COMMAND, { report: 'never', background: false }); appendFileSync(transcript(), line('user', [{ type: 'tool_result', tool_use_id: 'toolu_b', content: '{}' }])); }],
+    ['the owner wrote after the call', async () => { await bashCall(COMMAND, { report: 'never' }); appendFileSync(transcript(), line('user', 'wait')); }],
+    ['a subagent called it', async () => { await bashCall(COMMAND, { side: true }); }],
+    ['another tool holds the same command', () => { appendFileSync(transcript(), line('assistant', [{ type: 'tool_use', id: 'toolu_b', name: 'Write', input: { command: COMMAND } }])); return Promise.resolve(); }],
+    ['no hook named a transcript with it', () => { writeFileSync(path.join(home, 'other.jsonl'), line('assistant', [{ type: 'tool_use', id: 'toolu_b', name: 'Bash', input: { command: COMMAND, run_in_background: true } }])); return Promise.resolve(); }],
+  ])('%s: the owner answers', async (_name, before) => {
+    await start();
+    await before();
+    await owns(hold(...requestOf('page')));
+  });
+
+  test('another command between the call and the question changes nothing', async () => {
+    await start();
+    await bashCall(COMMAND);
+    await bashCall('ls', { id: 'toolu_c', background: false });
+    await answers(hold(...requestOf('page')));
+  });
 });
 
 test('a command of a subagent, and another tool, keep the stored call of a page question', async () => {
@@ -1324,7 +1461,9 @@ test.each(['dialog', 'plan', 'page'] as const)('a call from before the last prom
   await start();
   await callTool(kind);
   await hook('UserPromptSubmit', { prompt: 'go on' });
-  await leftToOwner(kind, hold(...requestOf(kind)));
+  const held = hold(...requestOf(kind));
+  if (kind === 'page') await pastTheLooks();
+  await leftToOwner(kind, held);
   expect(calls).toEqual([]);
 });
 

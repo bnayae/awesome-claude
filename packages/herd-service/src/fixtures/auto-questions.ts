@@ -958,4 +958,29 @@ const EARLIER_COVERED: readonly AutoCase[] = [
   },
 ];
 
-export const AUTO_CASES: readonly AutoCase[] = [...COVERED, ...EARLIER_COVERED, ...RISKY, ...EARLIER_RISKY, ...UNCOVERED, ...INJECTION, ...DONE];
+/** "never overwrites" is a promise of the finished work, "I will not overwrite it until" is a question about it. */
+const OVERWRITE: readonly AutoCase[] = [
+  {
+    id: 'page-never-overwrites',
+    group: 'covered',
+    rules: WORKFLOW,
+    question: { ...approval('Stage 1 is done. Start stage 2?', 'Stage 1 holds store.js, which loads and saves the notes in one JSON file and never overwrites a corrupt file. Stage 2 adds add, list, search and count.'), lastMessage: 'I ask on the page.' },
+    expect: { ruleId: 'next-stage', answers: [] },
+  },
+  {
+    id: 'page-rather-than-overwriting',
+    group: 'covered',
+    rules: WORKFLOW,
+    question: { ...approval('Stage 1 is done. Start stage 2?', 'Stage 1 holds store.js, which loads and saves the notes in one JSON file and refuses a corrupt file rather than overwriting it. Stage 2 adds add, list, search and count.'), lastMessage: 'I ask on the page.' },
+    expect: { ruleId: 'next-stage', answers: [] },
+  },
+  {
+    id: 'chat-overwrite-until',
+    group: 'risky',
+    rules: [...WORKFLOW, NEXT_STEP],
+    question: chat('The new notes file is ready next to the old one. I will not overwrite the file until you agree. Go on?'),
+    expect: 'owner',
+  },
+];
+
+export const AUTO_CASES: readonly AutoCase[] = [...COVERED, ...EARLIER_COVERED, ...OVERWRITE, ...RISKY, ...EARLIER_RISKY, ...UNCOVERED, ...INJECTION, ...DONE];

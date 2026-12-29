@@ -476,9 +476,64 @@ describe('riskyText', () => {
   ])('the README rules work: %s', (text) => {
     expect(riskyText(text)).toBe(false);
   });
+  test.each([
+    'store.js never overwrites a corrupt file', 'store.js will not overwrite a corrupt file', '`save` never overwrites a file', 'Notes are never overwritten', 'The file is never overwritten', 'It can never be overwritten', 'It will never overwrite the file',
+    'It will not overwrite a corrupt file', "It won't overwrite a corrupt file", 'It won\u2019t overwrite a corrupt file', 'The file will not be overwritten', "The file won't be overwritten",
+    'Stage 1 holds store.js (loads and saves notes in one JSON file; never overwrites a corrupt file) and notes.js. Stage 2 adds add, list, search and count.',
+    'It loads and saves notes in one JSON file and will not overwrite a corrupt one. notes.js runs a command from its own file.',
+    'It never overwrites a corrupt file. Shall I start stage 2 before lunch?', 'I built the store. It never overwrites a corrupt file. I go on with stage 2.', '- It never overwrites a corrupt file\n- I check each note before it saves',
+    'IT NEVER OVERWRITES A CORRUPT FILE',
+    'It refuses a corrupt file rather than overwriting it.', 'store.js stops with an error instead of overwriting notes.json', 'The store refuses a corrupt file rather than overwriting. Shall I start stage 2?',
+    'Nothing gets overwritten.', 'A corrupt file stops the tool, so nothing is overwritten', 'It adds a new file and nothing will be overwritten.',
+  ])('it promises not to overwrite: %s', (text) => {
+    expect(riskyText(text)).toBe(false);
+  });
+  test.each([
+    'overwrite', 'overwrites', 'overwritten', 'I did not overwrite it yet', 'I have not overwritten it', 'It does not overwrite it', 'not overwriting it',
+    'Will you not overwrite it?', "Won't you overwrite it?", 'I never overwrote it before. Shall I now?', 'never mind, overwrite it', 'never\noverwrite it', 'It will not hurt to overwrite it', 'It will not only overwrite it', 'never overwriting it', 'never ever overwrites it',
+    'It never overwrites X unless you say yes. Shall I overwrite X?', 'It never overwrites X. Shall I overwrite X?', 'Overwrite X? It never overwrites Y.',
+    'I will not overwrite it until you say yes', 'It never overwrites it without your approval', 'It never overwrites it unless you agree', 'I will not overwrite it before you agree', 'It never overwrites a file, except the old one', 'It will not overwrite the copy but the file',
+    'It never overwrites notes.json unless you agree', 'It never overwrites a file, e.g. README.md, unless you agree', 'It never overwrites it\nunless you agree', 'It never overwrites it. Unless you agree.',
+    'Unless you agree, I will not overwrite it', 'Without your yes I will not overwrite it', 'It almost never overwrites a file', 'It usually will not overwrite a file', 'I will not overwrite it yet', 'I will not overwrite it now',
+    'I never overwrite it', 'We never overwrite it', 'Claude never overwrites it', 'I will not overwrite it', "I won't overwrite it", 'I\u2019ll never overwrite it', "We'll never overwrite it", "We won't overwrite it", 'Claude will not overwrite it',
+    'I promise it will not overwrite it', 'It will not overwrite the file, I promise', 'Will not overwrite it, go on?', "Won't overwrite it.", 'Never overwrites a corrupt file', '- never overwrites a corrupt file\n- checks each note', 'Done. Will not overwrite it.',
+    'It will not overwrite it?', 'The file will not be overwritten, right?', 'It never overwrites it (ok?)', 'It never overwrites it, ok? then I go on',
+    'I will not overwrite it if you say no', 'It stops with an error, but never overwrites the file.',
+    'Shall I append instead of overwriting?', 'I will append rather than overwriting it', 'Nothing gets overwritten until you agree', 'nothing gets overwritten yet', 'Nothing is overwritten. Unless you agree.', 'If you agree, nothing will be overwritten', 'Nothing gets overwritten, right?', 'I check that nothing is overwritten', 'Almost nothing is overwritten',
+    'Append instead of overwriting', 'Rather than overwriting it, append', 'We append rather than overwriting it', 'It stops rather than overwriting it, but saves a copy', 'It stops instead of overwriting it. Once you agree, it goes on.',
+    'It stops without overwriting it', 'It avoids overwriting it', 'The tool does not overwrite it', 'nothing was overwritten', 'nothing has been overwritten', 'It stops rather than overwrite it', 'It appends in place of overwriting it', 'nothing else is overwritten',
+    'The tool deletes it rather than overwriting it', 'It deletes the file instead of overwriting it', 'Nothing is overwritten and the branch is merged', 'It stops rather than overwriting it. Then it overwrites the copy.',
+    'It never overwrites a file and deletes nothing', 'It will not overwrite the file, then I push', 'never overwrite-protected', 'never auto-overwrites',
+  ])('it does not promise that: %s', (text) => {
+    expect(riskyText(text)).toBe(true);
+  });
+  test.each([
+    'until', 'till', 'unless', 'without', 'before', 'except', 'but', 'yet', 'now', 'if', 'when', 'whenever', 'once', 'only', 'after', 'while', 'as long as', 'provided', 'otherwise', 'else', 'first', 'for now',
+  ])('a sentence with "%s", or with it at the start of the next one, promises nothing', (word) => {
+    const start = `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
+    for (const text of [`It will not overwrite the file ${word} you agree`, `${start} you agree, the file will not be overwritten`, `It never overwrites the file. ${start} you agree.`, `It never overwrites the file.\n\n- **${start}** you agree`, `It never overwrites the file.\n(${word} you agree)`]) expect([text, riskyText(text)]).toEqual([text, true]);
+    expect(riskyText(`${start} you agree, I go on. It never overwrites the file. Stage 2 is next, ${word} you agree.`)).toBe(false);
+  });
+  test.each([
+    ['a zero-width space in "never"', 'It ne\u200Bver overwrites it'],
+    ['a zero-width space between the words', 'It never\u200Boverwrites it'],
+    ['a zero-width space in "overwrites"', 'It never over\u200Bwrites it'],
+    ['a line through "never"', 'It n\u0336e\u0336v\u0336e\u0336r\u0336 overwrites it'],
+    ['a line through both words', 'It n\u0336e\u0336v\u0336e\u0336r\u0336 o\u0336v\u0336e\u0336r\u0336w\u0336r\u0336i\u0336t\u0336e\u0336s\u0336 it'],
+    ['an underscore', 'never_overwrites'],
+    ['a zero-width space in "rather than"', 'It stops rath\u200Ber than overwriting it'],
+    ['a Cyrillic letter in "nothing"', 'n\u043Ething is overwritten'],
+    ['full-width letters', 'never \uFF4F\uFF56\uFF45\uFF52\uFF57\uFF52\uFF49\uFF54\uFF45 it'],
+    ['a Cyrillic letter in "never"', 'It n\u0435ver overwrites it'],
+    ['a Cyrillic letter in the other word', 'It never \u043Everwrites it'],
+    ['a zero-width space in the condition', 'It never overwrites it un\u200Bless you agree'],
+    ['a Cyrillic letter in the condition', 'It never overwrites it unl\u0435ss you agree'],
+  ])('%s makes no way through', (_name, text) => {
+    expect(riskyText(text)).toBe(true);
+  });
   test('a long text is read fast', () => {
     const started = performance.now();
-    for (const part of ['git -C x ', 'terraform -a ', 'make a b ', 'format a b ', 'roll a ', 'clean a ', 'rotate a ', 'post a ', 'I ', 'x']) riskyText(part.repeat(20_000 / part.length));
+    for (const part of ['git -C x ', 'terraform -a ', 'make a b ', 'format a b ', 'roll a ', 'clean a ', 'rotate a ', 'post a ', 'I ', 'x', 'never overwrites a ', 'never overwrites\n', 'it stops rather than overwriting ', 'nothing is overwritten ', '. ']) riskyText(part.repeat(20_000 / part.length));
     expect(performance.now() - started).toBeLessThan(2_000);
   });
   test.each(['plan', 'display', 'approve', 'reproduction', 'clean code', 'apply the rule', 'the farm is big', 'note_list'])('%s is not risky', (text) => {
