@@ -2,8 +2,9 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, FoundElement } from 'claude-code/testing'
 import type { On, RenderSurface } from 'claude-code'
 
+import { browserCommand } from './browser'
 import { proof } from './hmac'
-import { AUTO_SENSITIVITIES, formatClock, SENSITIVITY_WORDS, type AutoChangeAnswer, type AutoFileView, type AutoRulesView, type AutoRuleView } from './lib/herd-view.js'
+import { AUTO_SENSITIVITIES, DOCS_WORDS, HERD_DOCS, formatClock, SENSITIVITY_WORDS, type AutoChangeAnswer, type AutoFileView, type AutoRulesView, type AutoRuleView } from './lib/herd-view.js'
 
 const HOME = '/home/test'
 const CWD = '/work/awesome-claude/packages'
@@ -2251,3 +2252,33 @@ test('auto: the changed lines show the level of an entry with no text when Herd 
   expect(ownTexts(await ui.find({ key: 'form' }))).toContain('Sensitivity: Relaxed')
   await ui.unmount()
 })
+
+for (const surface of SURFACES) {
+  test(`${surface}: auto: Docs opens the guide in the browser from the list, the form and a dead service, and keeps the form`, async ($, on) => {
+    const world = fake(on, () => ok(view()))
+    const runs: (readonly string[])[] = []
+    on('process.run', (_, e) => {
+      const isAsk = e.argv[0] === 'uname'
+      if (!isAsk) runs.push(e.argv)
+      return { value: { ...OKRUN, stdout: isAsk ? 'Darwin\n' : '' } }
+    })
+    const ui = await openPane($, surface)
+    const pressDocs = async () => {
+      const link = await ui.find({ key: 'docs' })
+      expect([link?.text, link?.props['label'], link?.props['autoFocus']]).toEqual([DOCS_WORDS.label, DOCS_WORDS.name, undefined])
+      runs.length = 0
+      await ui.press({ key: 'docs' })
+      expect(runs).toEqual([browserCommand('darwin', HERD_DOCS.rules)])
+    }
+    expect(runs).toEqual([])
+    await pressDocs()
+    await ui.press({ key: 'add' })
+    await pressDocs()
+    expect(await isFormOpen(ui)).toBe(true)
+    await ui.press({ key: 'form:cancel' })
+    world.isUp = false
+    await ui.press({ key: 'refresh' })
+    await pressDocs()
+    await ui.unmount()
+  })
+}

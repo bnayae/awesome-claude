@@ -83,3 +83,10 @@ describe('parseViewMessage of a level', () => {
     for (const bad of [{ sessionId: '' }, { sessionId: 7 }, { itemId: '' }, { sensitivity: 'loose' }, { sensitivity: undefined }, { scope: 'user' }]) expect(parseViewMessage({ ...message, ...bad })).toBeNull();
   });
 });
+
+describe('parseViewMessage open-docs', () => {
+  test('takes a known section only, and never an address', () => {
+    expect(parseViewMessage({ type: 'open-docs', section: 'agents', url: 'https://evil.example' })).toEqual({ type: 'open-docs', section: 'agents' });
+    for (const section of [undefined, 'nope', 'toString', 'https://evil.example', 3]) expect(parseViewMessage({ type: 'open-docs', section })).toBeNull();
+  });
+});

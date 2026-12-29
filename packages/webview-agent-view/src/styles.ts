@@ -22,6 +22,9 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .seg button.on { background: var(--vscode-button-secondaryBackground, #3c3c3c); color: var(--vscode-button-secondaryForeground, #fff); }
 .sp { flex:1; }
 .ib, .sortb { background:none; border:none; color:var(--dim); cursor:pointer; font:inherit; font-size:12px; padding:2px 6px; border-radius:4px; }
+.docs { margin-left:auto; background:none; border:none; padding:2px 4px; border-radius:4px; font:inherit; font-size:12px; color:var(--dim); text-decoration:underline; cursor:pointer; }
+.docs:hover { color:var(--hi); }
+.docs:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
 .ib:hover, .sortb:hover { background:var(--hover); color:var(--hi); }
 .chip { font-size:11px; padding:1px 8px; border-radius:10px; border:1px solid var(--line); color:var(--dim); cursor:pointer; background:none; }
 .vf { padding:6px 10px 0; flex:none; display:flex; gap:6px; align-items:center; }
@@ -57,6 +60,14 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .auto-hold:hover { text-decoration:underline; }
 .auto-hold:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
 .auto-hold[aria-disabled="true"] { color:inherit; text-decoration:none; cursor:default; }
+/* The usual width of a sidebar: the header stays on one line. */
+@media (max-width: 320px) {
+  .vh { gap:6px 3px; }
+  .vh .title { margin-right:0; }
+  .vh .seg button { padding:2px 6px; }
+  .vh .sortb { padding:2px 3px; }
+  .docs { padding:2px 0; }
+}
 /* An answer that Herd gave. Gray and still: it asks for nothing. */
 .answers { display:grid; gap:8px; margin-bottom:8px; }
 .answer { border:1px solid var(--line); border-radius:6px; padding:6px 8px; display:grid; gap:4px; min-width:0; overflow-wrap:anywhere; }

@@ -1,5 +1,5 @@
 import { defaultStates, describeOption, formatQuery, listView, parseQuery, SCOPE_FILES, SCOPE_REACH, SCOPE_TITLES, scopeOptions, webFor, type Kind, type OptionContext, type Query, type Row, type ScopeName, type ScopeOption, type Seg, type SortId, type StateChip, type Target, type Unit, type Usage } from '@herd/context-model';
-import { isRecord, str } from '@herd/model';
+import { DOCS_WORDS, isRecord, str } from '@herd/model';
 import { html, LitElement, nothing, type TemplateResult } from 'lit';
 import { ifDefined } from 'lit/directives/if-defined.js';
 import { repeat } from 'lit/directives/repeat.js';
@@ -367,6 +367,7 @@ export class CatalogView extends LitElement {
       <button class="btn" data-act="refresh" title="Read plugins, skills and settings again" @click=${() => { this.post({ type: 'refresh' }); }}>Refresh</button>
       ${this.refreshedAt > 0 ? html`<span>refreshed ${new Date(this.refreshedAt).toLocaleTimeString()}</span>` : nothing}
       ${this.usage === null ? html`<button class="btn" data-act="import-usage" title="Count past skill, agent and MCP use from your session files" @click=${() => { this.post({ type: 'import-usage' }); }}>Import usage</button>` : this.usage.partial ? html`<span>usage: partial</span>` : nothing}
+      <button class="docs" type="button" data-act="docs" title=${DOCS_WORDS.name} aria-label=${DOCS_WORDS.name} @click=${() => { this.post({ type: 'open-docs', section: 'context' }); }}>${DOCS_WORDS.label}</button>
     </div>`;
   }
 

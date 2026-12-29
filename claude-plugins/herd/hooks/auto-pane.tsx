@@ -9,7 +9,8 @@ import type { EngineInterface, On, PluginOptions } from 'claude-code'
 import type { HerdAutoDraft, HerdAutoUi } from '../types'
 import { changeRules, listRules, replaceService, stopService, trustRules, type AutoCall, type Restarted } from './auto-client'
 import { activatedRules, autoPane, editedRule, storedChange, takesChanges } from './auto-pane-view'
-import { AUTO_SCOPES, AUTO_WAIT_DEFAULT_S, AUTO_WAIT_MAX_S, AUTO_WAIT_MIN_S, isWaitSeconds, parseAutoRulesView, type AutoAction, type AutoChangeAnswer, type AutoChangeCode, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RulePatch, type RuleRef } from './lib/herd-view.js'
+import { openInBrowser } from './browser'
+import { AUTO_SCOPES, AUTO_WAIT_DEFAULT_S, AUTO_WAIT_MAX_S, AUTO_WAIT_MIN_S, HERD_DOCS, isWaitSeconds, parseAutoRulesView, type AutoAction, type AutoChangeAnswer, type AutoChangeCode, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RulePatch, type RuleRef } from './lib/herd-view.js'
 import { paneEnabled } from './pane'
 
 const IDLE: HerdAutoUi = { busy: false }
@@ -367,6 +368,7 @@ export function registerAutoPane(on: On, options: PluginOptions): void {
     const ui = await read($, autoUiAtom)
     const view = storedView(await read($, autoViewAtom))
     return autoPane({ Box, Text, Button, Input, Select }, view, ui, {
+      docs: () => openInBrowser($, HERD_DOCS.rules),
       refresh: () => refresh($),
       trust: (root, scope, hash) => trust($, { root, scope, hash }),
       restart: () => restart($),

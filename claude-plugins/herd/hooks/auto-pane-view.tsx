@@ -6,7 +6,7 @@ import type { BoxProps, ButtonProps, ElementConstructor, InputProps, RenderEleme
 
 import type { HerdAutoDraft, HerdAutoUi } from '../types'
 import { fieldText } from './answers'
-import { AUTO_SCOPES, AUTO_SENSITIVITIES, AUTO_WAIT_DEFAULT_S, drawableText, formatClock, PALETTE, parseAutoRuleChange, ruleSensitivity, ruleWaitSeconds, SENSITIVITY_WORDS, type AutoAction, type AutoFileView, type AutoLogView, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoSensitivity, type AutoTrustRequest, type RuleRef } from './lib/herd-view.js'
+import { AUTO_SCOPES, AUTO_SENSITIVITIES, AUTO_WAIT_DEFAULT_S, DOCS_WORDS, drawableText, formatClock, PALETTE, parseAutoRuleChange, ruleSensitivity, ruleWaitSeconds, SENSITIVITY_WORDS, type AutoAction, type AutoFileView, type AutoLogView, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoSensitivity, type AutoTrustRequest, type RuleRef } from './lib/herd-view.js'
 
 /** The elements the pane draws with, as `$.ui.resolve(e)` hands them out. */
 export interface AutoPaneElements {
@@ -18,6 +18,8 @@ export interface AutoPaneElements {
 }
 
 export interface AutoPaneActions {
+  /** Opens the guide in the browser. */
+  readonly docs: () => Promise<void>
   readonly refresh: () => Promise<void>
   /** `root` and `hash` are those of the list as it was drawn, so only what the owner saw is trusted. */
   readonly trust: (root: string, scope: AutoTrustRequest['scope'], hash: string) => Promise<void>
@@ -437,6 +439,9 @@ export function autoPane(el: AutoPaneElements, view: AutoRulesView | null, ui: H
         <Box flexGrow={1} />
         <Button key="refresh" label="Refresh" onPress={act.refresh} />
         {deleting === undefined && shown?.files.some(takesChanges) === true ? <Button key="add" label="+ Add rule" onPress={() => act.add(shown)} /> : null}
+        <Button key="docs" plain label={DOCS_WORDS.name} onPress={act.docs}>
+          <Text dimColor underline>{DOCS_WORDS.label}</Text>
+        </Button>
       </Box>
       {/* On its own line, so a long path can wrap. */}
       {named === null ? null : <Text dimColor>{drawableText(named.root)}</Text>}

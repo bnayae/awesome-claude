@@ -1416,6 +1416,19 @@ function terminalBars(chart, cells) {
   );
 }
 
+// ../../packages/model/src/docs-links.ts
+var REPO = "https://github.com/bnayae/awesome-claude/blob/main";
+var EXTENSION = `${REPO}/extensions/herd/README.md`;
+var PLUGIN = `${REPO}/claude-plugins/herd/README.md`;
+var HERD_DOCS = {
+  agents: `${EXTENSION}#agents`,
+  context: `${EXTENSION}#context`,
+  page: `${PLUGIN}#watch-one-job-in-detail-the-monitor-skill`,
+  pane: `${PLUGIN}#the-herd-pane-inside-claude`,
+  rules: `${PLUGIN}#automation-rules-answer-a-question-by-itself`
+};
+var DOCS_WORDS = { label: "Docs", name: "Herd documentation" };
+
 // ../../packages/model/src/auto-line.ts
 var AUTO_WAIT_WORDS = { line: "Automation may answer", hold: "I'll answer" };
 var AUTO_RING_GLYPHS = ["\u25CB", "\u25D4", "\u25D1", "\u25D5", "\u25CF"];
@@ -1643,9 +1656,11 @@ export {
   BAND_WORDS,
   CHART_TEXT,
   CHIP_GLYPH,
+  DOCS_WORDS,
   DONE_WORD,
   GLYPH,
   GUESSED_WORD,
+  HERD_DOCS,
   INK,
   NO_TASK_LINE_WORD,
   ON_TONE,

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { SetupState } from '@herd/claude-cli';
-import type { StateSettings } from '@herd/model';
+import { HERD_DOCS, type StateSettings } from '@herd/model';
 import { parseArchived, parseViewMessage, type HostMessage, type KeyAction } from '@herd/webview-agent-view';
 import { archive, restore, type Archived } from './archive-store.js';
 import * as vscode from 'vscode';
@@ -320,6 +320,9 @@ export class AgentView implements vscode.Disposable {
         break;
       case 'open-monitor':
         this.openMonitor(message.agentId, message.where);
+        break;
+      case 'open-docs':
+        void vscode.env.openExternal(vscode.Uri.parse(HERD_DOCS[message.section]));
         break;
       case 'open-page':
         this.openClaudePage(message.agentId, {

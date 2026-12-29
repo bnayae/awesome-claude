@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { AGENT_KIND_BADGE, AGENT_STATE_GLYPH, AGENTS_HEADING, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink, type UntrustedRuleFile } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { ANSWER_WORDS, AUTO_SENSITIVITIES, AUTO_WAIT_DEFAULT_S, AUTO_WAIT_WORDS, SENSITIVITY_WORDS, undoText, UNDO_TEXT_MAX, type AutoContinue, type AutoStop, type OldAutoContinue } from '@herd/model';
+import { ANSWER_WORDS, AUTO_SENSITIVITIES, AUTO_WAIT_DEFAULT_S, AUTO_WAIT_WORDS, DOCS_WORDS, HERD_DOCS, SENSITIVITY_WORDS, undoText, UNDO_TEXT_MAX, type AutoContinue, type AutoStop, type OldAutoContinue } from '@herd/model';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
 import { claudeApi, createDb } from './db.js';
 import { agent, NOW, page } from './fixtures.js';
@@ -214,6 +214,14 @@ describe('tasks', () => {
     expect(cells.map((c) => c.querySelector('.st-label')?.textContent)).toEqual(TASK_STATE_ORDER.map((s) => TASK_STATE_LABEL[s]));
     expect(cells.map((c) => c.getAttribute('title'))).toEqual(TASK_STATE_ORDER.map((s) => TASK_STATE_LABEL[s]));
     expect(cells.map((c) => [...c.classList].find((k) => k.startsWith('s-')))).toEqual(TASK_STATE_ORDER.map((s) => `s-${s}`));
+  });
+
+  test('the Docs link is in the header and gives GitHub no page address, which can hold a key', () => {
+    const link = document.querySelector('header a');
+    if (!(link instanceof HTMLAnchorElement)) throw new Error('no Docs link');
+    expect([link.textContent, link.getAttribute('aria-label'), link.title]).toEqual([DOCS_WORDS.label, DOCS_WORDS.name, DOCS_WORDS.name]);
+    expect([link.getAttribute('href'), link.target, link.rel]).toEqual([HERD_DOCS.page, '_blank', 'noopener noreferrer']);
+    expect(document.activeElement).toBe(document.body);
   });
 
   test('the table heads read What, Note and Activity; the status column has no visible header', () => {

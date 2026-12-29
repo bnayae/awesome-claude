@@ -1,4 +1,4 @@
-import { AGENT_STATE_GLYPH, cardChips, cardIsEmpty, type CardChip, needsYouLine, pctDoneText, ROW_WORDS, agentStateTitle, type ActivityLevels, type Agent, type AutoLine, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, GLYPH, headLineNow, isMonitorUrl, nextAutoLine, questionAutoWait, RING, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
+import { AGENT_STATE_GLYPH, cardChips, cardIsEmpty, DOCS_WORDS, type CardChip, needsYouLine, pctDoneText, ROW_WORDS, agentStateTitle, type ActivityLevels, type Agent, type AutoLine, ageTone, avatarFor, badgeMarkdown, type BarMarks, buildView, DEFAULT_STATE_SETTINGS, formatAgo, formatElapsed, GLYPH, headLineNow, isMonitorUrl, nextAutoLine, questionAutoWait, RING, sessionActivity, sessionEnd, sessionMarks, sessionWaits, sessionSummary, taskActivity, type BadgeStats, type ArchivedEntry, type ChromeInfo, ORDERS, WINDOWS, type Avatar, type HerdState, type RibbonModel, type SessionSummary, type ViewModel } from '@herd/model';
 import { html, LitElement, nothing, svg, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 import { Answers } from './answers.js';
@@ -430,6 +430,7 @@ export class AgentView extends LitElement {
       <span class="sp"></span>
       ${this.chip()}
       <button class="sortb" data-act="order" title="Change order (o)" @click=${() => { this.cycleOrder(); }}>⇅ ${order}</button>
+      <button class="docs" type="button" data-act="docs" title=${DOCS_WORDS.name} aria-label=${DOCS_WORDS.name} @click=${() => { this.post({ type: 'open-docs', section: 'agents' }); }}>${DOCS_WORDS.label}</button>
     </div>`;
   }
 
