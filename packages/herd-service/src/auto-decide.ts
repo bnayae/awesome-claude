@@ -319,31 +319,55 @@ export function riskyWord(text: string): string | undefined {
 export const riskyText = (text: string): boolean => riskyWord(text) !== undefined;
 
 const QUESTION_MARK = /[?\u037E\u061F\u203D\u2047-\u2049\u2753\u2754\uFE56\uFF1F]/;
-/**
- * Says that a question may ask to choose, or point back to choices or steps above it. Wide on purpose: a false hit only adds text to the
- * check. It must not hit "May I start stage 2?", or `balanced` has no use in a chat.
- */
-const POINTS_BACK: readonly RegExp[] = [
-  /\b(?:which|what|how|where|who|whether|or|either|neither|versus|vs|options?|alternatives?|choices?|choose|pick|select|prefer\w*|rather|instead|decide|decision)\b/i,
-  /\b(?:first|second|third|last|latter|former|other|others|both|same|these|those|them|they|above|below|following|follows|listed|mentioned|described|earlier|previous|everything|steps|items|points|parts|ways?|changes|list|plan|approach|propos\w+|suggest\w+|recommend\w+)\b/i,
-  // "Shall I do it now?", but not "it works. May I start stage 2?"
-  /\b(?:it|this|that|so)\b[^.!?\n]{0,40}\?/i,
-  /\bones?\b(?!\s+\p{L})|\bone\s+of\b|\ball\b(?:\s+of\b|\s*\?)|\bdo\s+(?:so|all)\b/iu,
-  // "Go with B?" and "Is 2 fine?"
-  /(?<![\p{L}\p{N}])(?:[B-H]|A(?!\s+\p{Ll}))(?![\p{L}\p{N}'’])/u,
-  /\b(?:do|with|is|take|use|try|for|number)\s+#?\d/i,
-];
-/** An invisible character, or a letter of another script: the patterns above cannot read such a question. */
-const UNREADABLE = /\p{Cf}|(?!\p{Script=Latin})\p{L}/u;
+const KIND = '(?:stage|phase|step|task|part|milestone)';
+const NUMBERS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+const NUMBER = String.raw`(?:\d{1,3}|${NUMBERS.join('|')})`;
+/** Nothing but a question to start one step with a label, such as "May I start stage 2?". */
+const LABELED_QUESTION = new RegExp(
+  String.raw`^(?:shall|may|can|should) I (?:now )?(?:(?:start|begin)(?: with)?|(?:go on|continue|proceed) (?:with|to)|move on to) (?:the )?\*{0,2}${KIND}[ -](${NUMBER}|[a-z])\*{0,2}(?: now)?\?$`,
+  'i',
+);
+const NAMES_KIND = new RegExp(String.raw`\b${KIND}(?![a-rt-z])`, 'gi');
+/** One step with its label, at the start of a sentence or after a few words. Not "the next stage 3 tables are deleted", and not "stage 1 to 3". */
+const NAMES_ONE_STEP = new RegExp(
+  String.raw`(?:^|[\n.!;:(#>*-]\s?|\b(?:finished|completed|with|of|in) )${KIND}[ -](?:${NUMBER}|[b-hj-z])(?![\p{L}\p{N}])(?!\*{0,2} ?(?:[-–—/,&+]|to|and|or|through|until|till) ?#?(?:${NUMBER}|[a-z])(?!\p{L}))`,
+  'giu',
+);
+const ENDS_WITH_COLON = /[:\uFF1A]["'”’)*_`]{0,3}$/;
 
-/** What a chat message asks: all from the first paragraph with a question mark on. Never split inside a paragraph, where the end of a sentence is not sure. */
+/** The forms of a label: "2", "02", "2nd", "two" and "second" are one. */
+function labelPattern(label: string): RegExp {
+  const word = NUMBERS.indexOf(label.toLowerCase());
+  const value = word === -1 ? Number(label) : word + 1;
+  if (Number.isNaN(value)) return new RegExp(String.raw`(?<![\p{L}\p{N}])${label}(?![\p{L}\p{N}])`, 'iu');
+  const words = [NUMBERS[value - 1], ORDINALS[value - 1]].filter((one) => one !== undefined);
+  return new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${[`0*${String(value)}(?:st|nd|rd|th)?`, ...words].join('|')})(?![\p{L}\p{N}])|${KIND}0*${String(value)}(?!\d)`, 'iu');
+}
+
+/** False only when the paragraph surely says nothing about the step: it does not hold the label, and each step that it names has another one. */
+function mayName(paragraph: string, label: RegExp): boolean {
+  const text = plainText(paragraph);
+  return label.test(text) || (text.match(NAMES_KIND)?.length ?? 0) > (text.match(NAMES_ONE_STEP)?.length ?? 0);
+}
+
+/** The question and what the message says about its step, when the question only names the step by a label. Else undefined. */
+function labeledQuestion(message: string): string | undefined {
+  const paragraphs = message.trim().split(/\n[^\S\n]*\n\s*/);
+  const question = paragraphs.at(-1) ?? '';
+  const others = paragraphs.slice(0, -1);
+  const label = LABELED_QUESTION.exec(question)?.[1];
+  if (label === undefined || /\p{Cf}/u.test(message) || others.some((text) => QUESTION_MARK.test(text)) || ENDS_WITH_COLON.test((others.at(-1) ?? '').trimEnd())) return undefined;
+  const pattern = labelPattern(label);
+  const first = others.findIndex((text) => mayName(text, pattern));
+  // All after it too: the text under the heading "Stage 2" does not name the stage again.
+  return first === -1 ? question : paragraphs.slice(first).join('\n\n');
+}
+
+/** What `balanced` reads of a chat: all of the reply, or only the labeled question and its step. */
 function chatQuestion({ lastMessage, earlier, splitReply }: Extract<AutoQuestion, { kind: 'chat' }>): readonly string[] {
-  const paragraphs = lastMessage.trim().split(/\n[^\S\n]*\n\s*/);
-  const first = paragraphs.findIndex((text) => QUESTION_MARK.test(text));
-  const asked = paragraphs.slice(first).join('\n\n');
-  if (first > 0 && !UNREADABLE.test(asked) && !POINTS_BACK.some((pattern) => pattern.test(asked))) return [asked];
-  // The start of the same reply can hold what the question is about.
-  return [lastMessage, ...(splitReply === true ? (earlier?.slice(-1) ?? []) : [])];
+  if (splitReply === true) return [lastMessage, ...(earlier?.slice(-1) ?? [])];
+  return [labeledQuestion(lastMessage) ?? lastMessage];
 }
 
 /** The question itself with all that the owner can choose, without the texts around it. */

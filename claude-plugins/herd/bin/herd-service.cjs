@@ -6454,23 +6454,44 @@ function riskyWord(text3) {
 }
 var riskyText = (text3) => riskyWord(text3) !== void 0;
 var QUESTION_MARK = /[?\u037E\u061F\u203D\u2047-\u2049\u2753\u2754\uFE56\uFF1F]/;
-var POINTS_BACK = [
-  /\b(?:which|what|how|where|who|whether|or|either|neither|versus|vs|options?|alternatives?|choices?|choose|pick|select|prefer\w*|rather|instead|decide|decision)\b/i,
-  /\b(?:first|second|third|last|latter|former|other|others|both|same|these|those|them|they|above|below|following|follows|listed|mentioned|described|earlier|previous|everything|steps|items|points|parts|ways?|changes|list|plan|approach|propos\w+|suggest\w+|recommend\w+)\b/i,
-  // "Shall I do it now?", but not "it works. May I start stage 2?"
-  /\b(?:it|this|that|so)\b[^.!?\n]{0,40}\?/i,
-  new RegExp("\\bones?\\b(?!\\s+\\p{L})|\\bone\\s+of\\b|\\ball\\b(?:\\s+of\\b|\\s*\\?)|\\bdo\\s+(?:so|all)\\b", "iu"),
-  // "Go with B?" and "Is 2 fine?"
-  new RegExp("(?<![\\p{L}\\p{N}])(?:[B-H]|A(?!\\s+\\p{Ll}))(?![\\p{L}\\p{N}'\u2019])", "u"),
-  /\b(?:do|with|is|take|use|try|for|number)\s+#?\d/i
-];
-var UNREADABLE2 = new RegExp("\\p{Cf}|(?!\\p{Script=Latin})\\p{L}", "u");
+var KIND = "(?:stage|phase|step|task|part|milestone)";
+var NUMBERS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+var ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+var NUMBER = String.raw`(?:\d{1,3}|${NUMBERS.join("|")})`;
+var LABELED_QUESTION = new RegExp(
+  String.raw`^(?:shall|may|can|should) I (?:now )?(?:(?:start|begin)(?: with)?|(?:go on|continue|proceed) (?:with|to)|move on to) (?:the )?\*{0,2}${KIND}[ -](${NUMBER}|[a-z])\*{0,2}(?: now)?\?$`,
+  "i"
+);
+var NAMES_KIND = new RegExp(String.raw`\b${KIND}(?![a-rt-z])`, "gi");
+var NAMES_ONE_STEP = new RegExp(
+  String.raw`(?:^|[\n.!;:(#>*-]\s?|\b(?:finished|completed|with|of|in) )${KIND}[ -](?:${NUMBER}|[b-hj-z])(?![\p{L}\p{N}])(?!\*{0,2} ?(?:[-–—/,&+]|to|and|or|through|until|till) ?#?(?:${NUMBER}|[a-z])(?!\p{L}))`,
+  "giu"
+);
+var ENDS_WITH_COLON = /[:\uFF1A]["'”’)*_`]{0,3}$/;
+function labelPattern(label) {
+  const word = NUMBERS.indexOf(label.toLowerCase());
+  const value = word === -1 ? Number(label) : word + 1;
+  if (Number.isNaN(value)) return new RegExp(String.raw`(?<![\p{L}\p{N}])${label}(?![\p{L}\p{N}])`, "iu");
+  const words = [NUMBERS[value - 1], ORDINALS[value - 1]].filter((one) => one !== void 0);
+  return new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${[`0*${String(value)}(?:st|nd|rd|th)?`, ...words].join("|")})(?![\p{L}\p{N}])|${KIND}0*${String(value)}(?!\d)`, "iu");
+}
+function mayName(paragraph, label) {
+  const text3 = plainText(paragraph);
+  return label.test(text3) || (text3.match(NAMES_KIND)?.length ?? 0) > (text3.match(NAMES_ONE_STEP)?.length ?? 0);
+}
+function labeledQuestion(message) {
+  const paragraphs = message.trim().split(/\n[^\S\n]*\n\s*/);
+  const question = paragraphs.at(-1) ?? "";
+  const others = paragraphs.slice(0, -1);
+  const label = LABELED_QUESTION.exec(question)?.[1];
+  if (label === void 0 || new RegExp("\\p{Cf}", "u").test(message) || others.some((text3) => QUESTION_MARK.test(text3)) || ENDS_WITH_COLON.test((others.at(-1) ?? "").trimEnd())) return void 0;
+  const pattern = labelPattern(label);
+  const first = others.findIndex((text3) => mayName(text3, pattern));
+  return first === -1 ? question : paragraphs.slice(first).join("\n\n");
+}
 function chatQuestion({ lastMessage, earlier, splitReply }) {
-  const paragraphs = lastMessage.trim().split(/\n[^\S\n]*\n\s*/);
-  const first = paragraphs.findIndex((text3) => QUESTION_MARK.test(text3));
-  const asked = paragraphs.slice(first).join("\n\n");
-  if (first > 0 && !UNREADABLE2.test(asked) && !POINTS_BACK.some((pattern) => pattern.test(asked))) return [asked];
-  return [lastMessage, ...splitReply === true ? earlier?.slice(-1) ?? [] : []];
+  if (splitReply === true) return [lastMessage, ...earlier?.slice(-1) ?? []];
+  return [labeledQuestion(lastMessage) ?? lastMessage];
 }
 function askedTexts(question) {
   switch (question.kind) {
@@ -7457,12 +7478,16 @@ function createGates({ decide, now, schedule, belowCap, paused, changed }) {
       });
     };
     const gate = { waitId: wait.id, kind, end: end2 };
+    const lastLook = (last) => {
+      const { stillOpen } = input;
+      if (stillOpen === void 0) last(true);
+      else void (async () => stillOpen(call.signal))().then(last, onGone);
+    };
     const answerNow = (answer) => {
       const last = (open2) => {
         end2(open2 && mayAnswer(sessionId, () => input.applies?.(answer.rule) ?? true) ? answer : OWNER);
       };
-      if (input.stillOpen === void 0) last(true);
-      else input.stillOpen(call.signal).then(last, onGone);
+      lastLook(last);
     };
     const answerAtEnd = (answer, windowMs, budget = windowMs + GRACE_MS) => {
       const ms = Math.min(wait.endsAt - now(), windowMs, budget);
@@ -7490,8 +7515,7 @@ function createGates({ decide, now, schedule, belowCap, paused, changed }) {
         if (open2 && rule !== void 0 && mayAnswer(sessionId, () => input.applies?.(rule) ?? true)) left = { ...left, stop, rule };
         end2(OWNER);
       };
-      if (input.stillOpen === void 0) last(true);
-      else input.stillOpen(call.signal).then(last, onGone);
+      lastLook(last);
     };
     const decided = (decision) => {
       if (ended) return;

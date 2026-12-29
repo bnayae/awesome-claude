@@ -155,12 +155,17 @@ export function createGates({ decide, now, schedule, belowCap, paused, changed }
       };
       const gate: OpenGate = { waitId: wait.id, kind, end };
 
+      /** Tells `last` if the question is still open. A throw ends the gate, also one before there is a promise. */
+      const lastLook = (last: (open: boolean) => void): void => {
+        const { stillOpen } = input;
+        if (stillOpen === undefined) last(true);
+        else void (async () => stillOpen(call.signal))().then(last, onGone);
+      };
       const answerNow = (answer: AnswerEnd): void => {
         const last = (open: boolean): void => {
           end(open && mayAnswer(sessionId, () => input.applies?.(answer.rule) ?? true) ? answer : OWNER);
         };
-        if (input.stillOpen === undefined) last(true);
-        else input.stillOpen(call.signal).then(last, onGone);
+        lastLook(last);
       };
       /** Answers when the window is over. `budget`: how long its timers may still run, whatever the clock says. */
       const answerAtEnd = (answer: AnswerEnd, windowMs: number, budget = windowMs + GRACE_MS): void => {
@@ -190,8 +195,7 @@ export function createGates({ decide, now, schedule, belowCap, paused, changed }
           if (open && rule !== undefined && mayAnswer(sessionId, () => input.applies?.(rule) ?? true)) left = { ...left, stop, rule };
           end(OWNER);
         };
-        if (input.stillOpen === undefined) last(true);
-        else input.stillOpen(call.signal).then(last, onGone);
+        lastLook(last);
       };
       const decided = (decision: Awaited<ReturnType<DecideAuto>>): void => {
         if (ended) return;

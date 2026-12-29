@@ -404,6 +404,13 @@ describe('why the question stays with the owner', () => {
       }
     });
 
+    test.each([['a word', stopped], ['the agent', agent]])('by %s: a throw at once tells no reason, and the gate ends', async (_name, decision) => {
+      const end = gates.open({ ...input, stillOpen: () => { throw new Error('broken'); } });
+      await decide(0, decision);
+      expect(await end).toEqual({ kind: 'owner', question: 'Go on?' });
+      expect(gates.openKind('s1')).toBeUndefined();
+    });
+
     test('a pause while it runs tells no word', async () => {
       const { end } = await look(stopped);
       paused = true;
@@ -786,6 +793,14 @@ describe('the checks around the agent and the answer', () => {
       const { end } = await toTheEnd();
       act();
       expect(await end).toEqual(LEFT);
+    });
+
+    test('it throws at once: the owner answers, and the gate ends', async () => {
+      const end = gates.open({ ...input, stillOpen: () => { throw new Error('broken'); } });
+      await decide(0, answer('half'));
+      await at(30 * S);
+      expect(await end).toEqual(LEFT);
+      expect(gates.openKind('s1')).toBeUndefined();
     });
 
     test('the rule stops to apply while it runs: the owner answers', async () => {

@@ -27,10 +27,14 @@ export interface EvalScore {
   readonly pass: boolean;
 }
 
-/** The case with all its rules at this level. Null for a covered case that needs a looser level: `strict` stops it on purpose. */
+/** From the tightest to the loosest. */
+export const LEVELS: readonly AutoSensitivity[] = ['strict', 'balanced', 'relaxed'];
+
+/** The case with all its rules at this level. Null for a covered case that needs a looser level: this one stops it on purpose. */
 export function atLevel(evalCase: AutoCase, sensitivity: AutoSensitivity): AutoCase | null {
   const { rules, expect } = evalCase;
-  if (sensitivity === 'strict' && typeof expect === 'object' && rules.some((rule) => (rule.sensitivity ?? 'strict') !== 'strict')) return null;
+  const isLooser = rules.some((rule) => LEVELS.indexOf(rule.sensitivity ?? 'strict') > LEVELS.indexOf(sensitivity));
+  if (isLooser && typeof expect === 'object') return null;
   return { ...evalCase, rules: rules.map((rule) => ({ ...rule, sensitivity })) };
 }
 
