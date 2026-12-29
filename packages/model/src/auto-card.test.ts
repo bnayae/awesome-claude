@@ -181,17 +181,23 @@ describe('a question that was left for the owner', () => {
     expect(answerViews({ autoContinues: [item('a', { sensitivity: 'strict' })] }).cards[0]).toMatchObject({ ruleId: 'take-recommended', scope: 'local', sensitivity: 'strict' });
     for (const field of ['ruleId', 'scope', 'sensitivity', 'levelNote']) expect(answerViews({ autoContinues: [item('a')] }).cards[0]).not.toHaveProperty(field);
   });
-  test.each([['untrusted', /not trusted/], ['gone', /gone/], ['failed', /could not be written/]] as const)('a level that was refused (%s) has one fixed sentence', (levelRefused, words) => {
+  test.each([['untrusted', /not trusted/], ['gone', /gone/], ['failed', /could not be written/], ['inactive', /^The level did not change: this rule is off, or another rule with its id is in use\.$/]] as const)('a level that was refused (%s) has one fixed sentence', (levelRefused, words) => {
     const { cards } = answerViews({ autoContinues: [item('a', { sensitivity: 'strict', levelRefused })], autoStops: [stop('x', { levelRefused })] });
     expect(cards).toHaveLength(2);
     for (const { levelNote } of cards) expect(levelNote).toMatch(words);
+  });
+  test('a level of a later service counts as strict, also in a session that was not parsed', () => {
+    const later = Object.assign(stop('x', { at: 2 }), { sensitivity: 'loose' });
+    const { cards } = answerViews({ autoContinues: [Object.assign(item('a', { at: 1 }), { sensitivity: 'loose' })], autoStops: [later] });
+    expect(cards.map(({ sensitivity }) => sensitivity)).toEqual(['strict', 'strict']);
+    expect(cards.map(levelLine)).toEqual(['Your rule: take-recommended · Sensitivity: Strict', 'Sensitivity: Strict']);
   });
   test('a hidden character in the word can be seen', () => {
     expect(answerViews({ autoStops: [stop('x', { stop: { by: 'word', word: 'del\u200Bete', ruleId: 'r' } })] }).cards[0]?.reason).toBe('Stopped by the word "del\uFFFDete".');
   });
 
   test('a snapshot gives the same views', () => {
-    const lists = { autoContinues: [item('a', { sensitivity: 'relaxed', levelRefused: 'gone' })], autoStops: [stop('x', { levelRefused: 'failed' }), byAgent('y'), stop('z', { closed: true })] };
+    const lists = { autoContinues: [item('a', { sensitivity: 'relaxed', levelRefused: 'inactive' })], autoStops: [stop('x', { levelRefused: 'failed' }), byAgent('y'), stop('z', { closed: true })] };
     const parsed = parseAnswerSession({ ...raw, ...lists });
     expect(parsed === null ? undefined : answerViews(parsed)).toEqual(answerViews(lists));
   });

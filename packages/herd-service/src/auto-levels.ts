@@ -2,7 +2,7 @@
  * Changes the level of the rule behind an answer or a stop, from the page or a view. They name only the item: the rule
  * comes from the record that was made here at the decision, and a rule that is not the same any more is never written.
  */
-import { applyAutoLevel, ruleSensitivity, type AutoChangeCode, type AutoContinue, type AutoRulesView, type AutoSensitivity, type AutoStop, type HerdState, type LevelRefusal, type OldAutoContinue, type ScopedRule } from '@herd/model';
+import { applyAutoLevel, ruleSensitivity, type AutoChangeCode, type AutoContinue, type AutoRulesView, type AutoSensitivity, type AutoStop, type HerdState, type LevelChange, type LevelRefusal, type OldAutoContinue, type ScopedRule } from '@herd/model';
 import type { RuleAdmin } from './auto-rules-admin.js';
 import { errorCode } from './error-code.js';
 
@@ -29,8 +29,10 @@ export interface Levels {
   remember(sessionId: string, itemId: string, cwd: string, rule: ScopedRule): void;
   /** Writes the level into the file of the item's rule, or shows on the item why not. Must not throw: a socket calls it. */
   set(sessionId: string, itemId: string, sensitivity: AutoSensitivity): void;
-  /** Shows the levels of these rule files on the items of the same rules. For a change that no item asked for. */
+  /** Shows the levels of these rule files on the items of the same rules, or that such a rule is not in use. For a change that no item asked for. */
   refresh(view: AutoRulesView): void;
+  /** The same for one item, which came after a change. */
+  check(sessionId: string, itemId: string): void;
 }
 
 const REFUSALS: Readonly<Record<AutoChangeCode, LevelRefusal>> = {
@@ -76,13 +78,35 @@ export function createLevels({ admin, home, rootOf, state, update, log }: Levels
     }
   };
 
-  /** Null when the level is written. */
-  const write = ({ root: decidedRoot, scope, ...rule }: DecidedRule, sensitivity: AutoSensitivity): LevelRefusal | null => {
-    if (admin === undefined) return 'failed';
-    const shown = admin.list(decidedRoot);
+  /** The rule files as the project of the decision has them now. Null when it is gone. */
+  const viewFor = (from: Pick<RuleAdmin, 'list'>, { root, scope }: DecidedRule): AutoRulesView | null => {
+    const shown = from.list(root);
     // Every project has the same user file, so a removed worktree does not matter for its rules.
-    const view = shown === null && scope === 'user' ? admin.list(home) : shown;
-    if (view === null || (scope !== 'user' && view.root !== decidedRoot)) return 'gone';
+    const view = shown === null && scope === 'user' ? from.list(home) : shown;
+    return view === null || (scope !== 'user' && view.root !== root) ? null : view;
+  };
+  const tryView = (rule: DecidedRule): AutoRulesView | null => {
+    try {
+      return admin === undefined ? null : viewFor(admin, rule);
+    } catch (error) {
+      log(`automation rules of an item could not be listed (${errorCode(error)})`);
+      return null;
+    }
+  };
+  /** What an item of the rule may show. Undefined when these files say nothing about it. */
+  const levelIn = (view: AutoRulesView | null, rule: DecidedRule): LevelChange | undefined => {
+    const file = view?.files.find(({ scope }) => scope === rule.scope);
+    const current = file?.trusted === true ? file.rules.find((found) => isSameText(found, rule)) : undefined;
+    if (current === undefined) return undefined;
+    return current.status === 'on' ? { sensitivity: ruleSensitivity(current) } : { refused: 'inactive' };
+  };
+
+  /** Null when the level is written. */
+  const write = (decidedRule: DecidedRule, sensitivity: AutoSensitivity): LevelRefusal | null => {
+    if (admin === undefined) return 'failed';
+    const { root: _root, scope, ...rule } = decidedRule;
+    const view = viewFor(admin, decidedRule);
+    if (view === null) return 'gone';
     const { root } = view;
     const file = view.files.find((found) => found.scope === scope);
     if (file === undefined || file.state === 'missing') return 'gone';
@@ -91,6 +115,8 @@ export function createLevels({ admin, home, rootOf, state, update, log }: Levels
     const current = file.rules.find((found) => isSameText(found, rule));
     if (current === undefined) return 'gone';
     if (!file.trusted) return 'untrusted';
+    // Its level counts nowhere, and a write could change a shared file for nothing.
+    if (current.status !== 'on') return 'inactive';
     // A write would end the open waits of every session. No level in the file means strict too.
     if (ruleSensitivity(current) === sensitivity) return null;
     const answer = admin.change({ cwd: root, root, expected: { [scope]: file.hash }, changes: [{ kind: 'edit', scope, id: rule.id, set: { sensitivity } }] });
@@ -130,26 +156,37 @@ export function createLevels({ admin, home, rootOf, state, update, log }: Levels
       }
       let next = state();
       for (const [id, items] of decided) {
-        for (const [other, itsRule] of items) if (isSameRule(itsRule, rule)) next = applyAutoLevel(next, id, other, { sensitivity });
-      }
-      update(next);
-    },
-    refresh: ({ root, files }) => {
-      let next = state();
-      for (const [sessionId, items] of decided) {
-        for (const [itemId, rule] of items) {
-          if (rule.scope !== 'user' && rule.root !== root) continue;
-          const file = files.find(({ scope }) => scope === rule.scope);
-          const current = file?.trusted === true ? file.rules.find((found) => isSameText(found, rule)) : undefined;
-          if (current === undefined) continue;
-          const sensitivity = ruleSensitivity(current);
-          const item = itemIn(next, sessionId, itemId);
-          // To read the file does not prove that Herd can write it now.
-          if (item?.id !== undefined && item.levelRefused === 'failed' && item.sensitivity === sensitivity) continue;
-          next = applyAutoLevel(next, sessionId, itemId, { sensitivity });
+        for (const [other, itsRule] of items) {
+          if (!isSameRule(itsRule, rule)) continue;
+          // In another project, a rule of the user file can be out of use.
+          const change = itsRule.root === rule.root ? undefined : levelIn(tryView(itsRule), itsRule);
+          next = applyAutoLevel(next, id, other, change ?? { sensitivity });
         }
       }
       update(next);
+    },
+    refresh: (view) => {
+      let next = state();
+      const views = new Map<string, AutoRulesView | null>([[view.root, view]]);
+      for (const [sessionId, items] of decided) {
+        for (const [itemId, rule] of items) {
+          if (rule.scope !== 'user' && rule.root !== view.root) continue;
+          // Whether a rule of the user file is in use depends on the files of the item's own project.
+          if (!views.has(rule.root)) views.set(rule.root, tryView(rule));
+          const change = levelIn(views.get(rule.root) ?? null, rule);
+          if (change === undefined) continue;
+          const item = itemIn(next, sessionId, itemId);
+          // To read the file does not prove that Herd can write it now.
+          if (item?.id !== undefined && item.levelRefused === 'failed' && 'sensitivity' in change && item.sensitivity === change.sensitivity) continue;
+          next = applyAutoLevel(next, sessionId, itemId, change);
+        }
+      }
+      update(next);
+    },
+    check: (sessionId, itemId) => {
+      const rule = decided.get(sessionId)?.get(itemId);
+      const change = rule === undefined ? undefined : levelIn(tryView(rule), rule);
+      if (change !== undefined) update(applyAutoLevel(state(), sessionId, itemId, change));
     },
   };
 }

@@ -51,7 +51,7 @@ export interface AutoWait {
 export type AutoKind = 'chat' | 'dialog' | 'plan' | 'page';
 
 /** Why a new level of a rule was not written: its file is not trusted, the rule is not the one of the decision any more, or the write did not work. */
-export type LevelRefusal = 'untrusted' | 'gone' | 'failed';
+export type LevelRefusal = 'untrusted' | 'gone' | 'inactive' | 'failed';
 
 /** One automatic answer: a rule fit Claude's question and Herd answered it. */
 export interface AutoContinue {

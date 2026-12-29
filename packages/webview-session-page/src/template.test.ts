@@ -1145,6 +1145,7 @@ describe('automation', () => {
     const levels = AUTO_SENSITIVITIES.map((sensitivity) => ({ id: sensitivity, when: 'w', sensitivity }));
     herd.receive(page({ untrusted: [{ ...file, rules: [{ id: 'old', when: 'w' }, ...levels] }] }));
     expect([...byId('autoTrust').querySelectorAll('.trust-level')].map((e) => e.textContent)).toEqual(['Sensitivity: Strict', ...AUTO_SENSITIVITIES.map((level) => `Sensitivity: ${SENSITIVITY_WORDS[level].name}`)]);
+    expect([...byId('autoTrust').querySelectorAll('.trust-hint')].map((e) => e.textContent)).toEqual([SENSITIVITY_WORDS.strict.hint, ...AUTO_SENSITIVITIES.map((level) => SENSITIVITY_WORDS[level].hint)]);
   });
 
   test('a level that the page does not know shows as unknown', () => {
@@ -1153,6 +1154,7 @@ describe('automation', () => {
     Object.assign(message, { untrusted: [{ ...file, rules }] });
     herd.receive(message);
     expect([...byId('autoTrust').querySelectorAll('.trust-level')].map((e) => e.textContent)).toEqual(rules.map(() => 'Sensitivity: unknown'));
+    expect(byId('autoTrust').querySelectorAll('.trust-hint')).toHaveLength(0);
   });
 
   test('Trust sends exactly the trust-rules message with the shown path and hash', async () => {
@@ -1806,6 +1808,7 @@ describe('answers that Herd gave', () => {
     test.each([
       ['a new level', { sensitivity: 'relaxed' }, ['relaxed', '']],
       ['a refusal', { levelRefused: 'gone' }, ['strict', 'The level did not change: the rule is gone or was changed.']],
+      ['a rule that is not in use', { levelRefused: 'inactive' }, ['strict', 'The level did not change: this rule is off, or another rule with its id is in use.']],
     ] as const)('%s takes the place of the note that nothing was sent', async (_name, change, after) => {
       show([levelled('a')]);
       const card = only(cards());

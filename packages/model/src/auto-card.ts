@@ -41,6 +41,7 @@ export const ANSWER_WORDS = {
 const REFUSED_NOTES: Readonly<Record<LevelRefusal, string>> = {
   untrusted: 'The level did not change: the rule file is not trusted.',
   gone: 'The level did not change: the rule is gone or was changed.',
+  inactive: 'The level did not change: this rule is off, or another rule with its id is in use.',
   failed: 'The level did not change: the rule file could not be written.',
 };
 const AGENT_STOP_NOTE = 'Sensitivity does not change this.';
@@ -136,9 +137,10 @@ export interface AnswerView {
 type AnswerSource = Parameters<typeof answerProgress>[0] & Parameters<typeof undoWay>[0] & { readonly autoStops?: readonly Stopped[] };
 type LevelView = Pick<AnswerView, 'ruleId' | 'scope' | 'sensitivity' | 'levelNote'>;
 
+/** The sidebar gets the state as it is: a level that only a later service knows counts as strict. */
 function levelView(ruleId: string, { scope, sensitivity, levelRefused }: Pick<Stopped, 'scope' | 'sensitivity' | 'levelRefused'>): LevelView {
   return {
-    ...(scope === undefined || sensitivity === undefined ? {} : { ruleId, scope, sensitivity }),
+    ...(scope === undefined || sensitivity === undefined ? {} : { ruleId, scope, sensitivity: isSensitivity(sensitivity) ? sensitivity : 'strict' }),
     ...(levelRefused === undefined ? {} : { levelNote: REFUSED_NOTES[levelRefused] }),
   };
 }
@@ -212,7 +214,7 @@ export function answerBoard(sessions: readonly AnswerSession[]): AnswerBoard {
   };
 }
 
-const REFUSALS: readonly LevelRefusal[] = ['untrusted', 'gone', 'failed'];
+const REFUSALS: readonly LevelRefusal[] = ['untrusted', 'gone', 'inactive', 'failed'];
 
 /** The scope, the level and the refusal of an item. A level that is not known counts as `strict`, as in a rule file. */
 function parseLevel(value: JsonRecord): Pick<Stopped, 'scope' | 'sensitivity' | 'levelRefused'> {

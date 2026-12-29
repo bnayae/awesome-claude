@@ -289,7 +289,8 @@ export class AgentView implements vscode.Disposable {
     );
   }
 
-  private onViewMessage(json: unknown): void {
+  /** Handles one message from the webview. Public so tests can send one. */
+  onViewMessage(json: unknown): void {
     const message = parseViewMessage(json);
     if (message === null) return;
     switch (message.type) {

@@ -2,11 +2,14 @@ import * as assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import * as vscode from 'vscode';
+import { openedBy } from './opened.js';
 
 interface TestApi {
   readonly statusBarTexts: () => readonly string[];
   readonly connected: () => boolean;
   readonly agentViews: () => readonly { readonly kind: 'tab' | 'sidebar'; readonly visible: boolean }[];
+  readonly agentSend: (json: unknown) => void;
+  readonly connection: object;
   readonly archive: (sessionId: string) => Promise<void>;
   readonly restore: (sessionId: string) => Promise<void>;
 }
@@ -92,6 +95,23 @@ suite('agent view', function () {
     await vscode.commands.executeCommand('herd.openAgents');
     await until(sidebarShown, 5_000, 'Agents sidebar');
     assert.ok(!tabs().includes('Agents'), 'no Agents tab');
+  });
+
+  test('Docs in the view opens its part of the guide', async () => {
+    const opened = await openedBy(() => { api.agentSend({ type: 'open-docs', section: 'agents' }); });
+    assert.deepStrictEqual(opened, ['https://github.com/bnayae/awesome-claude/blob/main/extensions/herd/README.md#agents']);
+  });
+
+  test('a picked level goes to the service with its session and item', () => {
+    const sent: unknown[][] = [];
+    // An own property hides the method of the class until it is deleted.
+    Object.defineProperty(api.connection, 'autoSensitivity', { configurable: true, value: (...args: unknown[]) => { sent.push(args); } });
+    try {
+      api.agentSend({ type: 'auto-sensitivity', sessionId: 'vt-1', itemId: 'x', sensitivity: 'relaxed' });
+    } finally {
+      Reflect.deleteProperty(api.connection, 'autoSensitivity');
+    }
+    assert.deepStrictEqual(sent, [['vt-1', 'x', 'relaxed']]);
   });
 
   test('the /agents link opens the sidebar view', async () => {

@@ -2891,6 +2891,25 @@ describe('a question that a rule leaves to the owner', () => {
       expect(await lastAnswer()).toMatchObject({ kind: 'chat', sensitivity: 'relaxed' });
     });
 
+    test('an answer whose rule is turned off on its way to the mod says so', async () => {
+      await startWithFile();
+      await stoppedInProject();
+      await next();
+      const [route, body] = requestOf('chat');
+      expect(await (await post(route, { ...body, cwd: root() })).json()).toEqual({});
+      await opened(2);
+      let given: unknown;
+      for (let i = 0; i < 30; i += 1) {
+        await advance(S);
+        given = await next();
+      }
+      expect(given).toHaveProperty('answer');
+      await change({ enabled: false });
+      expect(await stops()).toMatchObject([{ sensitivity: 'strict', levelRefused: 'inactive' }]);
+      await land(REASON);
+      expect(await lastAnswer()).toMatchObject({ kind: 'chat', sensitivity: 'strict', levelRefused: 'inactive' });
+    });
+
     test('a file changed by hand: the card says why, the file stays, and the log holds no text', async () => {
       await startWithFile();
       const item = await stoppedInProject();

@@ -1014,6 +1014,7 @@ var ANSWER_WORDS = {
 var REFUSED_NOTES = {
   untrusted: "The level did not change: the rule file is not trusted.",
   gone: "The level did not change: the rule is gone or was changed.",
+  inactive: "The level did not change: this rule is off, or another rule with its id is in use.",
   failed: "The level did not change: the rule file could not be written."
 };
 var AGENT_STOP_NOTE = "Sensitivity does not change this.";
@@ -1056,7 +1057,7 @@ function undoingText({ answer }) {
 }
 function levelView(ruleId, { scope, sensitivity, levelRefused }) {
   return {
-    ...scope === void 0 || sensitivity === void 0 ? {} : { ruleId, scope, sensitivity },
+    ...scope === void 0 || sensitivity === void 0 ? {} : { ruleId, scope, sensitivity: isSensitivity(sensitivity) ? sensitivity : "strict" },
     ...levelRefused === void 0 ? {} : { levelNote: REFUSED_NOTES[levelRefused] }
   };
 }
@@ -1104,7 +1105,7 @@ function answerBoard(sessions) {
     recentOf: (id) => all.filter((of) => of.id === id).flatMap((of) => [...of.cards.filter((answer) => !cards.includes(answer)), ...of.recent]).sort(newest)
   };
 }
-var REFUSALS = ["untrusted", "gone", "failed"];
+var REFUSALS = ["untrusted", "gone", "inactive", "failed"];
 function parseLevel(value) {
   const scope = AUTO_SCOPES.find((known) => known === value["scope"]);
   const { sensitivity } = value;

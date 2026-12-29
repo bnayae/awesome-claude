@@ -163,7 +163,7 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 .trust-path { font-family: var(--font-mono); font-size: .85rem; overflow-wrap: anywhere; }
 .trust-scope { color: var(--muted); font-size: .82rem; }
 .trust-rules { margin: 0; padding-left: 18px; font-size: .9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.trust-how, .trust-wait, .trust-level { color: var(--muted); }
+.trust-how, .trust-wait, .trust-level, .trust-hint { color: var(--muted); }
 .trust-file .btn { justify-self: start; }
 /* An answer that Herd gave. Gray and still: it asks for nothing. */
 .answers { display: grid; gap: 14px; overflow-wrap: anywhere; }
@@ -1151,6 +1151,7 @@ function setLive(on, text) {
         item.appendChild(el("div", "trust-wait", `waits ${r && typeof r.waitSeconds === "number" ? r.waitSeconds : 90} s`));
         const level = r && r.sensitivity !== undefined ? r.sensitivity : "strict";
         item.appendChild(el("div", "trust-level", `Sensitivity: ${levelNames.get(level) ?? "unknown"}`));
+        if (levelHints.has(level)) item.appendChild(el("div", "trust-hint", levelHints.get(level)));
         rules.appendChild(item);
       });
       box.appendChild(rules);

@@ -81,12 +81,12 @@ questions or options, labels that must match, 5 answers per prompt, trust, and t
 - It appears only after the automatic window has ended, so no automatic answer can follow. It never holds the answer that the agent planned.
 - When the agent itself calls the question risky, only the Recent list shows it, with the agent's reason and
   `Sensitivity does not change this.` No rule is named, as the agent names none.
-- A question that no rule covers shows nothing.
+- A question that no rule covers shows nothing, unless the agent calls it risky: then the Recent list shows it, as above.
 - Cards and stopped cards share the limit of 3.
 
 **Changing the level** writes the rule's file and counts from the next question. After it, every item of that rule shows the
-new level. When the write is refused, the card says so in one fixed sentence: the file is not trusted, the rule is gone, or
-the file could not be written. A project rule says `This file is shared through git.` next to the picker.
+new level. When the write is refused, the card says so in one fixed sentence: the file is not trusted, the rule is gone,
+the rule is off or another rule with its id is in use, or the file could not be written. A project rule says `This file is shared through git.` next to the picker.
 
 The Herd pane inside Claude shows both cards and the level. There, the level is changed with **Edit** in the rules pane.
 

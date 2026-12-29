@@ -295,6 +295,13 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     await ui.unmount()
   })
 
+  test(`${surface}: a card says that its rule is not in use`, async ($, on) => {
+    world(on, snapshot(agent('Own', [given('a', { sensitivity: 'balanced', levelRefused: 'inactive' })])))
+    const ui = await mount($)
+    expect(await texts(ui)).toContain('The level did not change: this rule is off, or another rule with its id is in use.')
+    await ui.unmount()
+  })
+
   test(`${surface}: an answer with no level shows none`, async ($, on) => {
     world(on, snapshot(agent('Own', [given('a')])))
     const ui = await mount($)

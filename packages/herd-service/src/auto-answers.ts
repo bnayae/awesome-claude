@@ -489,6 +489,8 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       // A prompt, or the end of the turn, may have come before the mod reported. Claude has it, so it counts all the same.
       update(next === state() ? applyAutoCount(state(), sessionId, isCounted ? 0 : 1, item) : next);
       levels.remember(sessionId, item.id, cwd, end.rule);
+      // The owner can have turned the rule off on the way.
+      if (current === undefined) levels.check(sessionId, item.id);
       deps.record(sessionId, cwd, item, 'answer');
     };
     undos.sendAnswer(sessionId, {

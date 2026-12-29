@@ -322,6 +322,21 @@ describe('the decision behind an answer or a stop', () => {
     expect(said(one(CARD))).toContain(note);
   });
 
+  test('a rule that is not in use says so, and the list goes back', async () => {
+    await show([session('s', [levelled('a')])]);
+    await open(one(CARD));
+    await pick('relaxed');
+    await show([session('s', [levelled('a', { levelRefused: 'inactive' })])], { nowMs: NOW + 1_000 });
+    expect([picker().value, said(one(`${CARD} .level-note`))]).toEqual(['strict', 'The level did not change: this rule is off, or another rule with its id is in use.']);
+  });
+
+  test('a level of a later service shows as Strict, and the sidebar still draws', async () => {
+    await show([session('s', [Object.assign(levelled('a'), { sensitivity: 'loose' })])]);
+    await open(one(CARD));
+    expect(picker().value).toBe('strict');
+    expect(said(one(`${CARD} .decision`))).toContain(SENSITIVITY_WORDS.strict.hint);
+  });
+
   test('Escape closes the decision, gives the focus back to the reason, and is no key of the view', async () => {
     ui = { ...ui, filter: 'Session' };
     await show([session('s', [levelled('a')])]);
