@@ -1,5 +1,5 @@
-import type { Agent, AgentCall, AutoContinue, AutoWait, ShellJob } from './agent.js';
-import { AUTO_CONTINUES_MAX } from './auto-rules.js';
+import type { Agent, AgentCall, AutoContinue, AutoStop, AutoWait, LevelRefusal, ShellJob } from './agent.js';
+import { AUTO_CONTINUES_MAX, type AutoSensitivity } from './auto-rules.js';
 import { ROW_WORDS } from './design-tokens.js';
 import { isHerdJob, linkAgent, type TaskLink } from './agent-link.js';
 import type { Ask } from './ask.js';
@@ -817,6 +817,42 @@ export function applyAnswerMark(state: HerdState, sessionId: string, answerId: s
 export function findAnswer(state: HerdState, sessionId: string, answerId: string): AutoContinue | undefined {
   const session = findSession(state, sessionId);
   return session?.closedAt === undefined ? session?.autoContinues?.filter((item) => item.id !== undefined).find(({ id }) => id === answerId) : undefined;
+}
+
+/** Keeps a question that stayed with the owner, in a session that runs or is in history. It counts as nothing else. */
+export function applyAutoStop(state: HerdState, sessionId: string, stop: AutoStop): HerdState {
+  const session = findSession(state, sessionId);
+  if (session === undefined) return state;
+  const shown: AutoStop = { ...stop, question: shownQuestion(stop.question) };
+  return replaceSession(state, { ...session, autoStops: [...(session.autoStops ?? []), shown].slice(-AUTO_CONTINUES_MAX) });
+}
+
+/** Closes the card of a question that stayed with the owner. An unknown one gives the same state. */
+export function applyStopClose(state: HerdState, sessionId: string, stopId: string): HerdState {
+  const session = findSession(state, sessionId);
+  if (session?.autoStops?.some(({ id }) => id === stopId) !== true) return state;
+  return replaceSession(state, { ...session, autoStops: session.autoStops.map((stop) => (stop.id === stopId ? { ...stop, closed: true } : stop)) });
+}
+
+/** The new level of a rule, or why it was not written. */
+export type LevelChange = { readonly sensitivity: AutoSensitivity } | { readonly refused: LevelRefusal };
+
+type ShownLevel = { readonly sensitivity: AutoSensitivity } | { readonly levelRefused: LevelRefusal };
+
+function withLevel<T extends { readonly levelRefused?: LevelRefusal }>(item: T, change: LevelChange): Omit<T, 'levelRefused'> & ShownLevel {
+  const { levelRefused: _refused, ...rest } = item;
+  const shown: ShownLevel = 'refused' in change ? { levelRefused: change.refused } : { sensitivity: change.sensitivity };
+  return { ...rest, ...shown };
+}
+
+/** Shows a change of the level on one answer or stop. The same state for an unknown one, and for a stop that names no rule. */
+export function applyAutoLevel(state: HerdState, sessionId: string, itemId: string, change: LevelChange): HerdState {
+  const session = findSession(state, sessionId);
+  if (session?.autoContinues?.some(({ id }) => id === itemId) === true) {
+    return replaceSession(state, { ...session, autoContinues: session.autoContinues.map((item) => (item.id === itemId ? withLevel(item, change) : item)) });
+  }
+  if (session?.autoStops?.some(({ id, stop }) => id === itemId && stop.by === 'word') !== true) return state;
+  return replaceSession(state, { ...session, autoStops: session.autoStops.map((item) => (item.id === itemId ? withLevel(item, change) : item)) });
 }
 
 /** Says whether the mod of a session, running or in history, can send an undo. The same state when nothing changed. */

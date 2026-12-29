@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, GLYPH, PALETTE, TASK_STATE_TONE, type TaskState } from './lib/herd-view.js'
+import { browserCommand } from './browser'
+import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, DOCS_WORDS, GLYPH, HERD_DOCS, PALETTE, TASK_STATE_TONE, type TaskState } from './lib/herd-view.js'
 import { summaryRows } from './pane'
 import { textWidth } from './text-width'
 
@@ -347,4 +348,25 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     expect(writes['ui']).toMatchObject({ value: { collapsed: ['api'] } })
     await ui.unmount()
   })
+}
+
+for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+  for (const status of ['ok', 'down'] as const) {
+    test(`${surface}: Docs opens the guide in the browser, only when pressed (service ${status})`, async ($, on) => {
+      const runs: (readonly string[])[] = []
+      on('process.run', (_, e) => {
+        const isAsk = e.argv[0] === 'uname'
+        if (!isAsk) runs.push(e.argv)
+        return { value: { exitCode: 0, stdout: isAsk ? 'Darwin\n' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      })
+      on('state.get', stateFrom({ connection: { status }, snapshot: status === 'ok' ? snapshot([agent('a')]) : '' }))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      const link = await ui.find({ key: 'docs' })
+      expect([link?.text, link?.props['label'], link?.props['autoFocus']]).toEqual([DOCS_WORDS.label, DOCS_WORDS.name, undefined])
+      expect(runs).toEqual([])
+      await ui.press({ key: 'docs' })
+      expect(runs).toEqual([browserCommand('darwin', HERD_DOCS.pane)])
+      await ui.unmount()
+    })
+  }
 }

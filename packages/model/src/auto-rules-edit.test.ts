@@ -577,10 +577,12 @@ describe('sensitivity', () => {
     expect(run(record, edit({ ...fix, sensitivity: null, enabled: true })).ok).toBe(true);
   });
 
-  it('does not turn on a record with a broken level until the owner sets one', () => {
+  it('keeps an unknown level as it is in the file when a save does not set one, and turns the rule on as strict', () => {
     const record = rule({ sensitivity: 'loose', enabled: false });
-    expect(isComplete(file(record), 'x')).toBe(false);
-    expect(run(record, edit({ when: 'new', enabled: true }))).toEqual(refused('incomplete-rule'));
-    expect(run(record, edit({ when: 'new', sensitivity: 'balanced', enabled: true })).ok).toBe(true);
+    expect(isComplete(file(record), 'x')).toBe(true);
+    const on = stored(run(record, edit({ when: 'new', enabled: true })));
+    expect(on).toStrictEqual(file({ ...record, when: 'new', enabled: true, updatedAt: NOW }));
+    expect(parseAutoRuleFile(on)).toMatchObject({ rules: [{ enabled: true, sensitivity: 'strict' }] });
+    expect(stored(run(record, edit({ sensitivity: 'balanced' })))).toStrictEqual(file({ ...record, sensitivity: 'balanced', updatedAt: NOW }));
   });
 });

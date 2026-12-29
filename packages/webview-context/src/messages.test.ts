@@ -100,6 +100,10 @@ describe('parseFromWebview', () => {
     expect(withUrl).toEqual({ type: 'open-link', unitId: 'plugin:a@m' });
     expect(withUrl).not.toHaveProperty('url');
   });
+  test('open-docs takes a known section only, and never an address', () => {
+    expect(parseFromWebview({ type: 'open-docs', section: 'context', url: 'https://evil.example' })).toEqual({ type: 'open-docs', section: 'context' });
+    for (const section of [undefined, 'nope', 'toString', 'https://evil.example', 3]) expect(parseFromWebview({ type: 'open-docs', section })).toBeNull();
+  });
   test('rejects the removed Move, Places and Clear messages', () => {
     expect(parseFromWebview({ type: 'move', unitId: 'x', from: 'user', to: 'project', repo: null })).toBeNull();
     expect(parseFromWebview({ type: 'places', unitId: 'x' })).toBeNull();

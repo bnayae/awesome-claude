@@ -16,6 +16,9 @@ const PANE = {
 const given = (id: string, over: Record<string, unknown> = {}) => ({
   at: Date.now(), ruleId: 'take-recommended', scope: 'local', question: `Question ${id}?`, id, kind: 'dialog', answer: `Answer ${id}`, why: 'It is recommended.', ...over,
 })
+const byWord = (id: string, over: Record<string, unknown> = {}) => ({
+  id, at: Date.now(), kind: 'dialog', question: `Question ${id}?`, stop: { by: 'word', word: 'overwrite', ruleId: 'next-stage' }, scope: 'user', sensitivity: 'strict', ...over,
+})
 const agent = (id: string, autoContinues: readonly unknown[], over: Record<string, unknown> = {}) => ({
   id, kind: 'session', sessionId: id, name: `Name ${id}`, repo: { name: 'api', root: '/r/api' }, place: { kind: 'branch', name: 'main', path: '/r/api' },
   startedAt: 0, lastStepAt: Date.now(), toolCalls: 2, errors: 0, recentSteps: [], activity: [], autoContinues, autoSincePrompt: autoContinues.length, undoReady: true, ...over,
@@ -265,6 +268,54 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
     await ui.unmount()
     ui = await mount($)
     expect((await ui.find({ key: 'answer-text' }))?.props.value).toContain('line 1\nline\uFFFD 2')
+    await ui.unmount()
+  })
+
+  test(`${surface}: a stopped card says Left for you, the word, the rule and its level; no answer, no Undo, no picker`, async ($, on) => {
+    const { service, requests } = world(on, snapshot(agent('Own', [], { autoStops: [byWord('x')] }), agent('Other', [], { autoStops: [byWord('y')] })))
+    const ui = await mount($)
+    const shown = await texts(ui)
+    for (const text of ['Left for you · Name Own', 'Question x?', 'Stopped by the word "overwrite".', 'Your rule: next-stage · Sensitivity: Strict']) expect(shown).toContain(text)
+    expect(shown.join('\n')).not.toContain(ANSWER_WORDS.title)
+    expect(shown).not.toContain('')
+    expect(await buttons(ui)).toEqual(['answer-close:Own x'])
+    expect(await ui.findAll({ type: 'Select' })).toHaveLength(0)
+    service.next = snapshot(agent('Own', [], { autoStops: [byWord('x', { closed: true })] }))
+    await ui.press({ key: 'answer-close:Own x' })
+    expect(requests).toEqual([{ path: '/auto-close', body: { sessionId: 'Own', answerId: 'x' }, token: INFO.token }])
+    await ui.unmount()
+  })
+
+  test(`${surface}: an answered card shows the level, and why it did not change`, async ($, on) => {
+    world(on, snapshot(agent('Own', [given('a', { sensitivity: 'balanced', levelRefused: 'untrusted' })])))
+    const ui = await mount($)
+    const shown = await texts(ui)
+    expect(shown).toContain('Sensitivity: Balanced')
+    expect(shown).toContain('The level did not change: the rule file is not trusted.')
+    await ui.unmount()
+  })
+
+  test(`${surface}: a card says that its rule is not in use`, async ($, on) => {
+    world(on, snapshot(agent('Own', [given('a', { sensitivity: 'balanced', levelRefused: 'inactive' })])))
+    const ui = await mount($)
+    expect(await texts(ui)).toContain('The level did not change: this rule is off, or another rule with its id is in use.')
+    await ui.unmount()
+  })
+
+  test(`${surface}: an answer with no level shows none`, async ($, on) => {
+    world(on, snapshot(agent('Own', [given('a')])))
+    const ui = await mount($)
+    expect((await texts(ui)).join('\n')).not.toContain('Sensitivity')
+    await ui.unmount()
+  })
+
+  test(`${surface}: the list names what was left for the owner and why, with hidden characters as marks`, async ($, on) => {
+    const byAgent = { id: 'g', at: Date.now(), kind: 'chat', question: 'Question g?', stop: { by: 'agent', why: 'It deletes\u202e a table.' } }
+    world(on, snapshot(agent('Own', [], { autoStops: [byAgent, byWord('x', { closed: true, stop: { by: 'word', word: 'overwrite', ruleId: 'next\u202e' } })] })), ['Own'])
+    const ui = await mount($)
+    const shown = await texts(ui)
+    for (const text of ['Left for you: Question g?', 'It deletes\uFFFD a table.', 'Sensitivity does not change this.', 'Left for you: Question x?', 'Stopped by the word "overwrite".', 'Your rule: next\uFFFD · Sensitivity: Strict']) expect(shown).toContain(text)
+    expect(await buttons(ui)).toEqual([])
     await ui.unmount()
   })
 }

@@ -11,7 +11,7 @@ import type { ElementTable, EngineInterface, On, PluginOptions } from 'claude-co
 
 import type { HerdAnswerForm, HerdModUi } from '../types'
 import { appRibbon, appStrip, type AppPane } from './pane-app'
-import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, answerBoard, AUTO_RING_GLYPHS, AUTO_WAIT_WORDS, autoLineStep, headLineNow, INK, isUndoText, kpiLine, modView, needsYouLine, ON_TONE, ORDERS, PALETTE, parseAgent, parseAnswerSession, parseSnapshotAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type AutoLine, type BoardAnswer, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
+import { AGENT_STATE_GLYPH, AGENT_STATE_TONE, answerBoard, AUTO_RING_GLYPHS, AUTO_WAIT_WORDS, autoLineStep, DOCS_WORDS, headLineNow, HERD_DOCS, INK, isUndoText, kpiLine, modView, needsYouLine, ON_TONE, ORDERS, PALETTE, parseAgent, parseAnswerSession, parseSnapshotAgent, sessionActivity, sessionSummary, terminalBars, type Agent, type AutoLine, type BoardAnswer, type ModGroup, type ModRibbon, type TerminalBar } from './lib/herd-view.js'
 import { answerCards, fieldText, recentAnswers, startText, type AnswersPane } from './answers'
 import { autoLines } from './auto-line'
 import { openInBrowser } from './browser'
@@ -211,6 +211,9 @@ export function registerPane(on: On, options: PluginOptions): void {
               <Text dimColor>⧉</Text>
             </Button>
           )}
+          <Button key="docs" plain label={DOCS_WORDS.name} onPress={() => openInBrowser($, HERD_DOCS.pane)}>
+            <Text dimColor underline>{DOCS_WORDS.label}</Text>
+          </Button>
         </Box>
         {vscode.checked && vscode.code && !vscode.extension && (
           <Button key="get-extension" plain onPress={() => installExtension($)}>

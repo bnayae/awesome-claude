@@ -22,6 +22,9 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .seg button.on { background: var(--vscode-button-secondaryBackground, #3c3c3c); color: var(--vscode-button-secondaryForeground, #fff); }
 .sp { flex:1; }
 .ib, .sortb { background:none; border:none; color:var(--dim); cursor:pointer; font:inherit; font-size:12px; padding:2px 6px; border-radius:4px; }
+.docs { margin-left:auto; background:none; border:none; padding:2px 4px; border-radius:4px; font:inherit; font-size:12px; color:var(--dim); text-decoration:underline; cursor:pointer; }
+.docs:hover { color:var(--hi); }
+.docs:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
 .ib:hover, .sortb:hover { background:var(--hover); color:var(--hi); }
 .chip { font-size:11px; padding:1px 8px; border-radius:10px; border:1px solid var(--line); color:var(--dim); cursor:pointer; background:none; }
 .vf { padding:6px 10px 0; flex:none; display:flex; gap:6px; align-items:center; }
@@ -57,6 +60,14 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .auto-hold:hover { text-decoration:underline; }
 .auto-hold:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
 .auto-hold[aria-disabled="true"] { color:inherit; text-decoration:none; cursor:default; }
+/* The usual width of a sidebar: the header stays on one line. */
+@media (max-width: 320px) {
+  .vh { gap:6px 3px; }
+  .vh .title { margin-right:0; }
+  .vh .seg button { padding:2px 6px; }
+  .vh .sortb { padding:2px 3px; }
+  .docs { padding:2px 0; }
+}
 /* An answer that Herd gave. Gray and still: it asks for nothing. */
 .answers { display:grid; gap:8px; margin-bottom:8px; }
 .answer { border:1px solid var(--line); border-radius:6px; padding:6px 8px; display:grid; gap:4px; min-width:0; overflow-wrap:anywhere; }
@@ -67,14 +78,24 @@ herd-agent-view { display:flex; flex-direction:column; height:100vh; }
 .answer-q { color:var(--hi); }
 .answer > .answer-q { font-weight:600; }
 .answer-a { color:var(--txt); font-weight:600; white-space:pre-wrap; }
-.answer-why, .answer-status, .undo-form label, .undo-note { color:var(--dim); font-size:.92em; }
+.answer-why, .answer-status, .undo-form label, .undo-note, .answer-level, .decision, .level-note { color:var(--dim); font-size:.92em; }
 .answer-acts { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; min-height:22px; }
 .answer-status { flex:1; min-width:0; display:flex; align-items:center; gap:8px; }
 .undo-form { display:grid; gap:6px; border-top:1px solid var(--line); padding-top:6px; }
 .undo-form textarea { font:inherit; width:100%; resize:vertical; padding:4px 6px; border-radius:4px; border:1px solid var(--vscode-input-border, var(--line)); background:var(--vscode-input-background, #2a2a2a); color:var(--vscode-input-foreground, #eee); }
 .undo-form textarea:focus-visible, .answer-q:focus-visible, .answer .ib:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
 .undo-form .btn[aria-disabled="true"] { opacity:.5; cursor:default; }
-.undo-note:empty { display:none; }
+/* An empty note keeps its place for a screen reader, and takes no room. */
+.undo-note:empty, .level-note:empty { position:absolute; }
+/* The reason of a decision is a button: it opens the rule and its level. */
+.why-box { display:grid; gap:4px; min-width:0; }
+.why-btn { justify-self:start; max-width:100%; background:none; border:none; border-radius:4px; padding:0; font-family:inherit; line-height:inherit; text-align:left; overflow-wrap:anywhere; cursor:pointer; }
+.why-btn:hover { color:var(--hi); text-decoration:underline; }
+.decision { display:grid; gap:4px; border-left:2px solid var(--line); padding-left:8px; min-width:0; }
+.level { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }
+.level select { background: var(--vscode-dropdown-background, #2a2a2a); color: var(--vscode-dropdown-foreground, #ddd); border:1px solid var(--vscode-dropdown-border, var(--line)); border-radius:4px; font:inherit; padding:2px 4px; max-width:100%; }
+.level select[aria-disabled="true"] { opacity:.5; }
+.why-btn:focus-visible, .level select:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
 .undo-spin { width:14px; height:14px; flex:none; animation:undo-spin 2.4s linear infinite; }
 .undo-spin circle { fill:none; stroke:var(--line); stroke-width:2; }
 .undo-spin .arc { stroke:var(--dim); stroke-dasharray:30 70; }

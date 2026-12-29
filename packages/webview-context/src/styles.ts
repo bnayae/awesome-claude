@@ -111,6 +111,9 @@ button:disabled { cursor:default; }
 .confirm .change { margin:3px 0; font-family:var(--mono); font-size:11px; }
 .cmd { font-family:var(--mono); font-size:11px; background: var(--vscode-textCodeBlock-background, #1b1b1b); border-radius:4px; padding:4px 6px; word-break:break-all; margin:4px 0; }
 .head { display:flex; gap:8px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line); font-size:11px; color:var(--dim); flex-wrap:wrap; }
+.docs { margin-left:auto; background:none; border:none; padding:2px 4px; border-radius:4px; font:inherit; font-size:11px; color:var(--dim); text-decoration:underline; cursor:pointer; }
+.docs:hover { color:var(--hi); }
+.docs:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
 .head select { background:var(--input); color:var(--hi); border:1px solid var(--line); border-radius:4px; font:inherit; font-size:11px; }
 .notes { padding:4px 10px; font-size:11px; color:var(--dim); border-bottom:1px dashed var(--line); }
 .more { display:block; margin:8px auto; }

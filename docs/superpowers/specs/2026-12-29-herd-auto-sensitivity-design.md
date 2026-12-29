@@ -16,6 +16,8 @@ when they see what was answered and what was stopped.
 - The `/herd:auto` form asks for it.
 - The Herd page and the VS Code sidebar show why a rule answered or stopped, and let the owner change the level there.
 - `/herd:auto:rules` shows the current rules.
+- Every Herd panel has a link to its guide. The owner, on 29 December 2026: "Another addition that I want in all panels is a
+  link to the official documentation. So if someone wants to learn about anything, let him have it ease to find."
 
 ## Non-goals
 
@@ -35,12 +37,13 @@ The agent judges every question first, at every level. It must leave risky steps
 | Level | Texts that the word check reads |
 | :- | :- |
 | `strict` | All that it reads today, with today's rules |
-| `balanced` | The question, its options and a plan. Not the descriptions around them |
+| `balanced` | The question, its options and a plan. In a chat, the whole last message. Not the descriptions around the others |
 | `relaxed` | None |
 
 `balanced`, exactly:
 
-- **chat:** each sentence with a question mark, and the last sentence. When the split is not clear, the whole message.
+- **chat:** the whole last message, as code cannot tell for sure which part of it is the question. With a split reply, also its start.
+  In 1,683 real chat questions, no safe split helped even once. So for chats `balanced` is close to `strict`, and `relaxed` is the level that helps.
 - **dialog:** every field of every item: question, header, and each option's label, description and preview.
 - **page:** the question, the options and the link. Not the detail.
 - **plan:** the whole plan.
@@ -67,7 +70,7 @@ questions or options, labels that must match, 5 answers per prompt, trust, and t
 **Form:** a "Sensitivity" picker with one line under it for the picked level:
 
 - Strict: `Also stops on a risky word anywhere in the text around the question.`
-- Balanced: `Also stops on a risky word in the question, its options or a plan.`
+- Balanced: `Also stops on a risky word in the question, its options, a plan or the whole chat message.`
 - Relaxed: `Only the agent decides. No second check if it misjudges a risky step.`
 
 **Answered card:** as today. The reason becomes a control. Selected, it opens the decision: reason, rule, level, and a picker to change the level.
@@ -78,16 +81,22 @@ questions or options, labels that must match, 5 answers per prompt, trust, and t
 - It appears only after the automatic window has ended, so no automatic answer can follow. It never holds the answer that the agent planned.
 - When the agent itself calls the question risky, only the Recent list shows it, with the agent's reason and
   `Sensitivity does not change this.` No rule is named, as the agent names none.
-- A question that no rule covers shows nothing.
+- A question that no rule covers shows nothing, unless the agent calls it risky: then the Recent list shows it, as above.
 - Cards and stopped cards share the limit of 3.
 
 **Changing the level** writes the rule's file and counts from the next question. After it, every item of that rule shows the
-new level. When the write is refused, the card says so in one fixed sentence: the file is not trusted, the rule is gone, or
-the file could not be written. A project rule says `This file is shared through git.` next to the picker.
+new level. When the write is refused, the card says so in one fixed sentence: the file is not trusted, the rule is gone,
+the rule is off or another rule with its id is in use, or the file could not be written. A project rule says `This file is shared through git.` next to the picker.
 
 The Herd pane inside Claude shows both cards and the level. There, the level is changed with **Edit** in the rules pane.
 
 **`/herd:auto:rules`** opens the rules pane on the list, each rule with its level. An open form with typed text stays, as with `/herd:auto`.
+
+## Documentation links
+
+One quiet link, **Docs**, in the header of the Agents tab, the Context tab, the Herd page, the `/herd` pane and the
+`/herd:auto` pane. It opens the matching section of Herd's README files on GitHub, in the outside browser. All addresses are
+fixed in one place in the model. A message from a webview names a section, never an address.
 
 ## Safety
 

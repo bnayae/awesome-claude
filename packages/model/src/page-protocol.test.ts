@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Agent } from './agent.js';
 import { parseChromeInfo, parseOpenPageResult } from './chrome-profile.js';
-import { parsePageClientMessage, parsePageServerMessage } from './page-protocol.js';
+import { parsePageClientMessage, parsePageServerMessage, parseSessionSensitivity } from './page-protocol.js';
 
 const agent: Agent = {
   id: 's1',
@@ -164,5 +164,20 @@ describe('undo and close page messages', () => {
   });
   test('a close with no answer is refused', () => {
     expect(parsePageClientMessage({ type: 'auto-close' })).toBeNull();
+  });
+});
+
+describe('auto-sensitivity page message', () => {
+  const message = { type: 'auto-sensitivity', itemId: 'x1', sensitivity: 'relaxed' };
+  test('takes the item and a known level', () => {
+    for (const sensitivity of ['strict', 'balanced', 'relaxed']) expect(parsePageClientMessage({ ...message, sensitivity })).toEqual({ ...message, sensitivity });
+  });
+  test.each([[{ itemId: '' }], [{ itemId: 7 }], [{ sensitivity: 'loose' }], [{ sensitivity: undefined }], [{ sensitivity: null }], [{ sessionId: 's2' }], [{ scope: 'user' }], [{ ruleId: 'r' }], [{ path: '/x' }], [{ accept: [] }]])('with %j it is refused', (over) => {
+    expect(parsePageClientMessage({ ...message, ...over })).toBeNull();
+  });
+  test('the form with a session needs one, and takes no other key', () => {
+    const full = { ...message, sessionId: 's1' };
+    expect(parseSessionSensitivity(full)).toEqual({ sessionId: 's1', itemId: 'x1', sensitivity: 'relaxed' });
+    for (const bad of [message, { ...full, sessionId: '' }, { ...full, sensitivity: 'loose' }, { ...full, root: '/r' }, null, []]) expect(parseSessionSensitivity(bad)).toBeNull();
   });
 });

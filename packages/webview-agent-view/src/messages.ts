@@ -1,4 +1,4 @@
-import { isHerdState, isRecord, num, parseAnswerId, parseChromeInfo, parseOpenChoice, parseProfileSetting, parseUndoRequest, str, WINDOWS, type BadgeStats, type ArchivedEntry, type ChromeInfo, type HerdState, type Grouping, type Order, type UndoRequest } from '@herd/model';
+import { isDocsSection, isHerdState, isRecord, num, parseAnswerId, parseChromeInfo, parseOpenChoice, parseProfileSetting, parseSessionSensitivity, parseUndoRequest, str, type DocsSection, WINDOWS, type BadgeStats, type ArchivedEntry, type ChromeInfo, type HerdState, type Grouping, type Order, type SensitivityRequest, type UndoRequest } from '@herd/model';
 
 export type PartState = 'missing' | 'disabled' | 'outdated' | 'ready' | 'unknown';
 /** Same shape as `SetupState` in `@herd/claude-cli` (kept here so the webview has no Node imports). */
@@ -101,6 +101,10 @@ export type ViewMessage =
   | ({ readonly type: 'auto-undo'; readonly sessionId: string } & UndoRequest)
   /** Closes the card of an automatic answer, in every view. The answer stays. */
   | { readonly type: 'auto-close'; readonly sessionId: string; readonly answerId: string }
+  /** Changes the level of the rule behind an answer or a stop. The service finds the rule. */
+  | ({ readonly type: 'auto-sensitivity'; readonly sessionId: string } & SensitivityRequest)
+  /** Opens a part of the guide. The host has its address; the webview never sends one. */
+  | { readonly type: 'open-docs'; readonly section: DocsSection }
   | { readonly type: 'archive'; readonly sessionId: string }
   | { readonly type: 'restore'; readonly sessionId: string };
 
@@ -321,6 +325,10 @@ export function parseViewMessage(json: unknown): ViewMessage | null {
       const text = str(json, 'text');
       return text === undefined ? null : { type: 'copy', text };
     }
+    case 'open-docs': {
+      const section = str(json, 'section');
+      return section === undefined || !isDocsSection(section) ? null : { type: 'open-docs', section };
+    }
     case 'auto-hold': {
       const sessionId = str(json, 'sessionId');
       const waitId = str(json, 'waitId');
@@ -335,6 +343,10 @@ export function parseViewMessage(json: unknown): ViewMessage | null {
       const sessionId = str(json, 'sessionId');
       const answerId = parseAnswerId(json);
       return sessionId === undefined || answerId === null ? null : { type: 'auto-close', sessionId, answerId };
+    }
+    case 'auto-sensitivity': {
+      const change = parseSessionSensitivity(json);
+      return change === null ? null : { type: 'auto-sensitivity', ...change };
     }
     case 'archive':
     case 'restore': {

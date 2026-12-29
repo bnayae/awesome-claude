@@ -1,7 +1,8 @@
 import type { TaskLink } from './agent-link.js';
 import type { Ask } from './ask.js';
 import type { PastGroup, SessionTask } from './task-list.js';
-import type { AutoScope } from './auto-rules.js';
+import type { AutoStopReason } from './auto-question.js';
+import type { AutoScope, AutoSensitivity } from './auto-rules.js';
 import type { Timeline } from './timeline.js';
 
 /** A background shell job (`Bash` with `run_in_background: true`) of a session. */
@@ -49,6 +50,9 @@ export interface AutoWait {
 /** How Claude asked: at the end of a turn, in a question dialog, with a plan, or on the Herd page. */
 export type AutoKind = 'chat' | 'dialog' | 'plan' | 'page';
 
+/** Why a new level of a rule was not written: its file is not trusted, the rule is not the one of the decision any more, or the write did not work. */
+export type LevelRefusal = 'untrusted' | 'gone' | 'inactive' | 'failed';
+
 /** One automatic answer: a rule fit Claude's question and Herd answered it. */
 export interface AutoContinue {
   readonly at: number;
@@ -62,11 +66,32 @@ export interface AutoContinue {
   readonly answer: string;
   /** Why the rule fits, in the agent's words. Empty when it gave no reason. */
   readonly why: string;
+  /** The level of the rule. An older service sends none. */
+  readonly sensitivity?: AutoSensitivity;
+  /** Why the last change of the level was refused. */
+  readonly levelRefused?: LevelRefusal;
   /** The owner closed the card. The answer counts, and it can still be undone. */
   readonly closed?: true;
   /** An undo is on its way to Claude, or Claude works on it. */
   readonly undoing?: true;
   readonly undone?: true;
+}
+
+/** A question that stayed with the owner, although a rule might have answered it. It never holds the planned answer, nor a hint of it. */
+export interface AutoStop {
+  readonly id: string;
+  readonly at: number;
+  /** The question as shown: one line, never empty. */
+  readonly question: string;
+  readonly kind: AutoKind;
+  readonly stop: AutoStopReason;
+  /** Of the rule that a word stopped. The agent names no rule. */
+  readonly scope?: AutoScope;
+  readonly sensitivity?: AutoSensitivity;
+  /** Why the last change of the level was refused. */
+  readonly levelRefused?: LevelRefusal;
+  /** The owner closed the card. */
+  readonly closed?: true;
 }
 
 /** An automatic answer as a service before protocol 5 sends it. Check for the `id` before you read more. */
@@ -146,6 +171,8 @@ export interface Agent {
   readonly dialogQuestion?: true;
   /** Auto-continues of the session, oldest first, at most 20. Sessions only; in memory, never saved. */
   readonly autoContinues?: readonly (AutoContinue | OldAutoContinue)[];
+  /** Questions that a rule left for the owner, oldest first, at most 20. Sessions only; in memory, never saved. */
+  readonly autoStops?: readonly AutoStop[];
   /** Auto-continues since the user's last prompt. Sessions only; in memory, never saved. */
   readonly autoSincePrompt?: number;
   /** Set while automation may answer the open question. Sessions only; in memory, never saved. */

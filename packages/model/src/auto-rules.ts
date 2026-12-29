@@ -19,7 +19,7 @@ export const AUTO_SENSITIVITIES: readonly AutoSensitivity[] = ['strict', 'balanc
 /** What the owner reads for each level. */
 export const SENSITIVITY_WORDS: Readonly<Record<AutoSensitivity, { readonly name: string; readonly hint: string }>> = {
   strict: { name: 'Strict', hint: 'Also stops on a risky word anywhere in the text around the question.' },
-  balanced: { name: 'Balanced', hint: 'Also stops on a risky word in the question, its options or a plan.' },
+  balanced: { name: 'Balanced', hint: 'Also stops on a risky word in the question, its options, a plan or the whole chat message.' },
   relaxed: { name: 'Relaxed', hint: 'Only the agent decides. No second check if it misjudges a risky step.' },
 };
 
@@ -29,7 +29,7 @@ export const RULE_TEXT_MAX = 300;
 /** Most auto-continues per session since the user's last prompt. */
 export const AUTO_LOOP_CAP = 5;
 
-/** Most auto-continues a session keeps. */
+/** Most auto-continues a session keeps, and most questions that a rule left for the owner. */
 export const AUTO_CONTINUES_MAX = 20;
 
 export interface AutoRule {
@@ -150,11 +150,11 @@ function parseFullRule(value: Readonly<Record<string, unknown>>, id: string): Au
   if (when === undefined || enabled === undefined) return undefined;
   const acts = parseAction(value);
   if (acts === null) return undefined;
-  const { waitSeconds, sensitivity } = value;
+  const { waitSeconds } = value;
   // A broken wait must not turn into the default, which can be shorter than the owner meant.
   if (waitSeconds !== undefined && !isWaitSeconds(waitSeconds)) return undefined;
-  // The owner meant some level, and Herd cannot tell which.
-  if (sensitivity !== undefined && !isSensitivity(sensitivity)) return undefined;
+  // An unknown level counts as strict. Without the rule, a looser one with its id could take its place.
+  const sensitivity = value['sensitivity'] === undefined || isSensitivity(value['sensitivity']) ? value['sensitivity'] : 'strict';
   if (!validText(when)) return undefined;
   if (value['note'] !== undefined && (note === undefined || !validText(note))) return undefined;
   return {

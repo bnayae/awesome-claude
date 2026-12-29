@@ -4,6 +4,7 @@ import type { StateSettings } from '@herd/model';
 import { parseArchived, parseViewMessage, type HostMessage, type KeyAction } from '@herd/webview-agent-view';
 import { archive, restore, type Archived } from './archive-store.js';
 import * as vscode from 'vscode';
+import { openDocs } from './docs-open.js';
 import { HostQueue } from './host-queue.js';
 import { INTEGRATED_BROWSER_OPEN, integratedBrowserArgs, openMonitor } from './monitor-open.js';
 import { openClaudePage } from './page-open.js';
@@ -288,7 +289,8 @@ export class AgentView implements vscode.Disposable {
     );
   }
 
-  private onViewMessage(json: unknown): void {
+  /** Handles one message from the webview. Public so tests can send one. */
+  onViewMessage(json: unknown): void {
     const message = parseViewMessage(json);
     if (message === null) return;
     switch (message.type) {
@@ -321,6 +323,9 @@ export class AgentView implements vscode.Disposable {
       case 'open-monitor':
         this.openMonitor(message.agentId, message.where);
         break;
+      case 'open-docs':
+        openDocs(message.section, (url) => { void vscode.env.openExternal(vscode.Uri.parse(url)); });
+        break;
       case 'open-page':
         this.openClaudePage(message.agentId, {
           ...(message.profile === undefined ? {} : { profile: message.profile }),
@@ -339,6 +344,9 @@ export class AgentView implements vscode.Disposable {
         break;
       case 'auto-close':
         this.deps.core.connection.autoClose(message.sessionId, message.answerId);
+        break;
+      case 'auto-sensitivity':
+        this.deps.core.connection.autoSensitivity(message.sessionId, message.itemId, message.sensitivity);
         break;
       case 'copy':
         void vscode.env.clipboard.writeText(message.text);

@@ -75,3 +75,18 @@ describe('parseViewMessage of an answer', () => {
     expect(parseViewMessage({ type: 'auto-close', answerId: 'a1' })).toBeNull();
   });
 });
+
+describe('parseViewMessage of a level', () => {
+  test('auto-sensitivity needs a session, an item and a known level, and takes no other key', () => {
+    const message = { type: 'auto-sensitivity', sessionId: 's1', itemId: 'x1', sensitivity: 'balanced' };
+    expect(parseViewMessage(message)).toEqual(message);
+    for (const bad of [{ sessionId: '' }, { sessionId: 7 }, { itemId: '' }, { sensitivity: 'loose' }, { sensitivity: undefined }, { scope: 'user' }]) expect(parseViewMessage({ ...message, ...bad })).toBeNull();
+  });
+});
+
+describe('parseViewMessage open-docs', () => {
+  test('takes a known section only, and never an address', () => {
+    expect(parseViewMessage({ type: 'open-docs', section: 'agents', url: 'https://evil.example' })).toEqual({ type: 'open-docs', section: 'agents' });
+    for (const section of [undefined, 'nope', 'toString', 'https://evil.example', 3]) expect(parseViewMessage({ type: 'open-docs', section })).toBeNull();
+  });
+});

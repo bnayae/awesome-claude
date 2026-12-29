@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, isOwnerPrompt, promptExcerpt, AUTO_LOOP_CAP, parseAutoChangeRequest, parseAutoListRequest, parseAutoTrustRequest, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type AutoChangeAnswer, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, projectLine, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type ScopedRule, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, isOwnerPrompt, promptExcerpt, AUTO_LOOP_CAP, parseAutoChangeRequest, parseAutoListRequest, parseAutoTrustRequest, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type AutoChangeAnswer, type AutoRulesView, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, projectLine, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type ScopedRule, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { isAlive } from './alive.js';
 import { createAutoAnswers, type AnswerRule } from './auto-answers.js';
@@ -11,7 +11,7 @@ import type { DecideAuto } from './auto-decide.js';
 import type { GateDeps } from './auto-gate.js';
 import { appendAutoLog } from './auto-log.js';
 import type { RuleAdmin } from './auto-rules-admin.js';
-import type { RuleScan, UntrustedFile } from './auto-rules-store.js';
+import { ruleRoot, type RuleScan, type UntrustedFile } from './auto-rules-store.js';
 import { errorCode } from './error-code.js';
 import { createChromeOpener, defaultChromeEnv, type ChromeEnv } from './chrome-opener.js';
 import { readServiceInfo, removeServiceInfo, writeServiceInfo } from './discovery.js';
@@ -413,6 +413,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     untrustedSeen.set(cwd, { at: nowMs, files });
     return files;
   };
+  /** The rule files as they are now. Undefined when they cannot be read. */
+  const viewOfRules = (cwd: string): AutoRulesView | undefined => {
+    try {
+      return options.ruleAdmin?.list(cwd) ?? undefined;
+    } catch (error) {
+      log(`automation rules could not be listed (${errorCode(error)})`);
+      return undefined;
+    }
+  };
   const pages = createPageClients({
     message: (sessionId) => pageMessage(state, sessionId, now(), untrustedFor),
     askAnswer: (sessionId, askId, raw) => {
@@ -439,7 +448,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         log('automation rules could not be read');
         listed = false;
       }
-      if (listed && trust(file, hash)) auto.rulesChanged();
+      if (listed && trust(file, hash)) auto.rulesChanged(viewOfRules(cwd));
       // Trusted or refused, the page draws again: its Trust button is enabled again and the list is fresh.
       untrustedSeen.delete(cwd);
       pages.push(sessionId);
@@ -452,6 +461,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     },
     autoClose: (sessionId, answerId) => {
       auto.close(sessionId, answerId);
+    },
+    autoSensitivity: (sessionId, { itemId, sensitivity }) => {
+      auto.setSensitivity(sessionId, itemId, sensitivity);
     },
   });
   const pageShell = (sessionId: string): string => {
@@ -699,6 +711,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
     return (session?.autoSincePrompt ?? 0) + onTheWay < AUTO_LOOP_CAP;
   };
+  const { ruleAdmin } = options;
   const auto = createAutoAnswers({
     decide: options.decideAuto,
     rulesFor,
@@ -729,6 +742,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         log(`could not write the undo pauses file: ${String(error)}`);
       }
     },
+    ruleAdmin: ruleAdmin === undefined ? undefined : { list: (cwd) => ruleAdmin.list(cwd), change: (request) => rulesWritten(ruleAdmin.change(request)) },
+    ruleRootOf: (cwd) => ruleRoot(cwd, options.gitRun),
+    home: options.home,
   });
 
   const authorized = (req: IncomingMessage): boolean => {
@@ -748,7 +764,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     // After `partial-write` some files may hold their new bytes. The whole map goes: it is keyed by session `cwd`.
     if (answer !== null && (answer.ok || answer.code === 'partial-write')) {
       untrustedSeen.clear();
-      auto.rulesChanged();
+      auto.rulesChanged(answer.view);
       pages.push();
     }
     return answer;
@@ -1195,6 +1211,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           auto.undo(message.sessionId, message.answerId, message.text);
         } else if (message?.type === 'auto-close') {
           auto.close(message.sessionId, message.answerId);
+        } else if (message?.type === 'auto-sensitivity') {
+          auto.setSensitivity(message.sessionId, message.itemId, message.sensitivity);
         } else if (message?.type === 'answer' && clients.get(ws) === 'view') {
           // Only views answer, and only the first answer counts; later ones find no pending request.
           pending.get(message.requestId)?.finish(message.behavior);

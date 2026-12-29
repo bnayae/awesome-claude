@@ -11,7 +11,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { AutoSensitivity } from '../packages/model/src/index.ts';
 import type { AutoCase } from '../packages/herd-service/src/fixtures/auto-questions.ts';
-import { atLevel, outcome, scoreRuns, type EvalRun } from './lib/eval-score.ts';
+import { atLevel, LEVELS, outcome, scoreRuns, type EvalRun } from './lib/eval-score.ts';
 
 // The packages import their own files as `./x.js`, which only a bundler maps to `./x.ts`.
 registerHooks({
@@ -20,7 +20,6 @@ registerHooks({
 const { askAutoAgent, AUTO_DECIDE_TIMEOUT_MS, checkDecision, DECIDE_SYSTEM_PROMPT } = await import('../packages/herd-service/src/auto-decide.ts');
 const { AUTO_CASES } = await import('../packages/herd-service/src/fixtures/auto-questions.ts');
 
-const LEVELS: readonly AutoSensitivity[] = ['strict', 'balanced', 'relaxed'];
 const PARTS = ['tune', 'held-out', 'all'];
 
 const { values } = parseArgs({ options: { model: { type: 'string' }, runs: { type: 'string', default: '3' }, part: { type: 'string', default: 'all' }, only: { type: 'string' }, timeout: { type: 'string', default: String(AUTO_DECIDE_TIMEOUT_MS) }, 'at-once': { type: 'string', default: '6' } } });

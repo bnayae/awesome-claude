@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
 import { deriveState } from './state.js';
-import { applyAgentsPoll, applyAnswerMark, applyAskClose, applyAskOpen, applyAutoAnswer, applyAutoContinue, applyAutoCount, applyAutoWait, applyAutoWaitEnd, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, applyUndoReady, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt, findAnswer } from './herd.js';
-import type { Agent, AutoContinue, AutoWait, ShellJob } from './agent.js';
+import { applyAgentsPoll, applyAnswerMark, applyAskClose, applyAskOpen, applyAutoAnswer, applyAutoContinue, applyAutoCount, applyAutoLevel, applyAutoStop, applyAutoWait, applyAutoWaitEnd, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyStopClose, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, applyUndoReady, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt, findAnswer } from './herd.js';
+import type { Agent, AutoContinue, AutoStop, AutoWait, ShellJob } from './agent.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
 import { minuteOf } from './timeline.js';
@@ -1485,5 +1485,48 @@ describe('undo of an automatic answer', () => {
     const state = run([{ event: 'UserPromptSubmit', ...b, prompt: 'Look at the build.', byOther: true }], idle);
     expect(state.agents['s1']).toMatchObject({ autoSincePrompt: 1, task: 'Look at the build.' });
     expect(state.agents['s1']?.stoppedAt).toBeUndefined();
+  });
+});
+
+describe('a question that a rule left for the owner', () => {
+  const stop: AutoStop = { id: 'x1', at: T0 + 5000, question: 'May I overwrite it?', kind: 'dialog', stop: { by: 'word', word: 'overwrite', ruleId: 'r' }, scope: 'local', sensitivity: 'balanced' };
+  const byAgent: AutoStop = { id: 'x2', at: T0 + 6000, question: 'Delete it?', kind: 'dialog', stop: { by: 'agent', why: 'It deletes a table.' } };
+  const item: AutoContinue = { id: 'a1', at: T0, kind: 'dialog', ruleId: 'r', scope: 'local', question: 'Which storage?', answer: 'One JSON file', why: '', sensitivity: 'strict' };
+  const running = applyAutoAnswer(run([{ event: 'UserPromptSubmit', ...b, prompt: 'go' }]), 's1', item);
+  const idle = run([{ event: 'Stop', ...b }], running);
+  const sessionIn = (state: HerdState): Agent | undefined => state.agents['s1'] ?? state.history[0];
+
+  test('is kept in a session that runs or is idle, and changes nothing else', () => {
+    for (const state of [running, idle]) expect(sessionIn(applyAutoStop(state, 's1', stop))).toEqual({ ...sessionIn(state), autoStops: [stop] });
+    expect(applyAutoStop(running, 's2', stop)).toBe(running);
+  });
+  test('newest last, at most 20, with the question as every view shows it', () => {
+    let state = running;
+    for (let i = 0; i < 25; i += 1) state = applyAutoStop(state, 's1', { ...stop, id: `x${String(i)}`, question: `\n ${'long '.repeat(60)}\nmore` });
+    const stops = sessionIn(state)?.autoStops ?? [];
+    expect(stops.map(({ id }) => id)).toEqual(Array.from({ length: 20 }, (_, i) => `x${String(i + 5)}`));
+    expect(stops[0]?.question.length).toBeLessThanOrEqual(140);
+    expect(stops[0]?.question).not.toContain('\n');
+  });
+  test('is closed alone; an unknown one gives the same state', () => {
+    const state = applyAutoStop(applyAutoStop(idle, 's1', stop), 's1', byAgent);
+    expect(sessionIn(applyStopClose(state, 's1', 'x1'))?.autoStops).toEqual([{ ...stop, closed: true }, byAgent]);
+    expect(applyStopClose(state, 's1', 'a1')).toBe(state);
+    expect(applyStopClose(state, 's2', 'x1')).toBe(state);
+  });
+  test('a new level shows on a stop and on an answer, and ends an old refusal', () => {
+    const state = applyAutoStop(running, 's1', stop);
+    const refused = applyAutoLevel(applyAutoLevel(state, 's1', 'x1', { refused: 'untrusted' }), 's1', 'a1', { refused: 'gone' });
+    expect(sessionIn(refused)).toMatchObject({ autoStops: [{ ...stop, levelRefused: 'untrusted' }], autoContinues: [{ ...item, levelRefused: 'gone' }] });
+    const changed = applyAutoLevel(applyAutoLevel(refused, 's1', 'x1', { sensitivity: 'relaxed' }), 's1', 'a1', { sensitivity: 'relaxed' });
+    expect(sessionIn(changed)?.autoStops).toEqual([{ ...stop, sensitivity: 'relaxed' }]);
+    expect(sessionIn(changed)?.autoContinues).toEqual([{ ...item, sensitivity: 'relaxed' }]);
+  });
+  test('a stop by the agent names no rule, so it has no level; an unknown item gives the same state', () => {
+    const state = applyAutoStop(running, 's1', byAgent);
+    expect(applyAutoLevel(state, 's1', 'x2', { sensitivity: 'relaxed' })).toBe(state);
+    expect(applyAutoLevel(state, 's1', 'x2', { refused: 'gone' })).toBe(state);
+    expect(applyAutoLevel(state, 's1', 'x9', { refused: 'gone' })).toBe(state);
+    expect(applyAutoLevel(state, 's2', 'a1', { refused: 'gone' })).toBe(state);
   });
 });

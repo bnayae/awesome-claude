@@ -372,7 +372,7 @@ describe('sensitivity', () => {
     expect(AUTO_SENSITIVITIES).toEqual(['strict', 'balanced', 'relaxed']);
     expect(SENSITIVITY_WORDS).toEqual({
       strict: { name: 'Strict', hint: 'Also stops on a risky word anywhere in the text around the question.' },
-      balanced: { name: 'Balanced', hint: 'Also stops on a risky word in the question, its options or a plan.' },
+      balanced: { name: 'Balanced', hint: 'Also stops on a risky word in the question, its options, a plan or the whole chat message.' },
       relaxed: { name: 'Relaxed', hint: 'Only the agent decides. No second check if it misjudges a risky step.' },
     });
   });
@@ -382,12 +382,15 @@ describe('sensitivity', () => {
     expect(parsedRules([rule(over)])).toStrictEqual([rule(over)]);
   });
 
-  it.each(BAD)('drops an enabled rule with the level %j, and keeps one that is not enabled as a disable entry', (sensitivity) => {
+  it.each(BAD)('reads the unknown level %j as strict, on and off', (sensitivity) => {
     expect(isSensitivity(sensitivity)).toBe(false);
     for (const over of both) {
-      expect(parsedRules([rule({ ...over, sensitivity })])).toStrictEqual([]);
-      expect(parsedRules([rule({ ...over, sensitivity, enabled: false })])).toStrictEqual([{ id: 'plan-gate', when: '', action: 'approve', enabled: false }]);
+      for (const enabled of [true, false]) expect(parsedRules([rule({ ...over, sensitivity, enabled })])).toStrictEqual([rule({ ...over, sensitivity: 'strict', enabled })]);
     }
+  });
+
+  it('an unknown level does not hand the id to a later record of the same file', () => {
+    expect(parsedRules([rule({ sensitivity: 'Strict' }), rule({ sensitivity: 'relaxed' })])).toStrictEqual([rule({ sensitivity: 'strict' })]);
   });
 
   it('gives the rule\'s level, or strict', () => {

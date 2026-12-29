@@ -318,47 +318,12 @@ export function riskyWord(text: string): string | undefined {
 
 export const riskyText = (text: string): boolean => riskyWord(text) !== undefined;
 
-const QUESTION_MARK = /[?\u037E\u061F\u203D\u2047-\u2049\u2753\u2754\uFE56\uFF1F]/;
-/** A question mark that ends something, not one inside a word. */
-const ASKS = new RegExp(String.raw`${QUESTION_MARK.source}[^\p{L}\p{N}\s]{0,9}(?:\s|$)`, 'u');
-const CODE_OR_LINK = /`[^`]*`|\b\w+:\/\/\S+/g;
-const LINE_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/;
-/** Not a list item, a heading, a table, a quote or a block of code. */
-const PROSE_START = /^["'“‘(*`]{0,3}\p{L}/u;
-const PROSE_END = /[^\s.\u2026][.!?][)"'”’*`]{0,3}$/;
-/** Choices in a line, as in "A. Delete it. B. Keep it." */
-const NUMBERED = /(?:^|[\s(])(?:[a-z]|\d{1,2})\)|(?:^|[.:;,?!]\s+)(?:[a-z]|\d{1,2})[.:]\s/i;
-/** The end of a sentence that is surely one: after a word that is no short form, and before a capital. */
-const SENTENCE_END = /(?<=(?:\p{Ll}{4}|\b(?:it|one|yet|now|too))[)"'”’*`]{0,3}[.!?][)"'”’*`]{0,3})(?<!\b(?:incl|excl|[Aa]pprox|resp|dept|prof|corp|spec|misc|orig)\.)\s+(?=["'“‘(*`]{0,3}\p{Lu})/u;
-
-/** The sentences of a message, or undefined when the split is not clear: anything but plain paragraphs of one line that ask something. */
-function sentencesOf(message: string): readonly string[] | undefined {
-  const paragraphs = message.trim().split(/\n[^\S\n]*\n\s*/);
-  const isPlain =
-    ASKS.test(message.replace(CODE_OR_LINK, ' ')) &&
-    !/\p{Cf}/u.test(message) &&
-    paragraphs.every((text, i) => PROSE_START.test(text) && !LINE_BREAK.test(text) && !NUMBERED.test(text) && (i === paragraphs.length - 1 ? !text.endsWith(':') : PROSE_END.test(text)));
-  return isPlain ? paragraphs.flatMap((text) => text.split(SENTENCE_END)) : undefined;
-}
-
-/** What a chat message asks: each sentence with a question mark, and the last one. In doubt the whole message. */
-function chatQuestion({ lastMessage, earlier, splitReply }: Extract<AutoQuestion, { kind: 'chat' }>): readonly string[] {
-  const sentences = sentencesOf(lastMessage);
-  if (sentences === undefined) return [lastMessage, ...(splitReply === true ? (earlier?.slice(-1) ?? []) : [])];
-  const runs: string[][] = [[]];
-  for (const [i, sentence] of sentences.entries()) {
-    // Neighbours stay together, as some patterns read more than one word.
-    if (i === sentences.length - 1 || QUESTION_MARK.test(sentence)) runs.at(-1)?.push(sentence);
-    else runs.push([]);
-  }
-  return runs.filter((run) => run.length > 0).map((run) => run.join(' '));
-}
-
-/** The question itself with all that the owner can choose, without the texts around it. */
+/** The question itself with all that the owner can choose, without the texts around it. Of a chat the whole reply. */
 function askedTexts(question: AutoQuestion): readonly string[] {
   switch (question.kind) {
     case 'chat':
-      return chatQuestion(question);
+      // Code cannot tell for sure which part of a message is the question.
+      return [question.lastMessage, ...(question.splitReply === true ? (question.earlier?.slice(-1) ?? []) : [])];
     case 'plan':
       return [question.plan];
     case 'dialog':

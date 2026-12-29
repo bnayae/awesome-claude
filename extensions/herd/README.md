@@ -15,10 +15,14 @@ Herd has two tabs, **Agents** and **Context**, and a link to **Monitor**. Instal
 | Does anything need me? Is anything still busy? | Status bar: `✻ 3 running`, and `? 1 needs you` on a warning background when an agent waits. |
 | An agent needs me: who, what, where? | The amber strip at the top of the agent view, with **Monitor ↗** (the session monitor in your browser) and **Open chat**. |
 | May a rule answer it? | With automation rules, the strip shows **Automation may answer** and **I'll answer**. |
-| What did a rule answer? | An **Answered for you** card with **Undo** and close. At most 3 cards show. The others are under **Recent answers** in the session's open row. See the [plugin README](https://github.com/bnayae/awesome-claude/tree/main/claude-plugins/herd#automation-rules-answer-a-question-by-itself). |
+| What did a rule answer? | An **Answered for you** card with **Undo** and close. At most 3 cards show. The others are under **Recent answers** in the session's open row. |
+| Why did a rule not answer? | A **Left for you** card names the risky word that stopped the rule. |
+| Is a rule too strict, or not strict enough? | Press the reason on a card to see the rule and its level: Strict, Balanced or Relaxed. Pick another level there. It counts from the next question. See the [plugin README](https://github.com/bnayae/awesome-claude/tree/main/claude-plugins/herd#automation-rules-answer-a-question-by-itself). |
 | Follow one agent | Click a ribbon to expand it: where it runs, progress, health, last steps, subagents. Pin it to keep it open. |
 | What finished? What broke? | **history** in the view's footer, with reasons. |
 | How did today go? | Click the badge in the footer: Shipped, Success %, Streak, Fastest, Agent time, and **Copy badge as Markdown**. |
+
+**Docs** in the header of each tab opens this guide on GitHub, in your browser.
 
 The view lives in its own sidebar: click the Herd icon in the activity bar, run **Herd: Open agents**, or click the status bar. To put it on another screen, run **Herd: Open agents in a tab** (or the ↗ button on the sidebar), then **Move into New Window** on the tab.
 

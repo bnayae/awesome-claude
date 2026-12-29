@@ -59,7 +59,7 @@
 - Produces: the owner decision gains `readonly stop?: AutoStopReason`, with `type AutoStopReason = { readonly by: 'word'; readonly word: string; readonly ruleId: string } | { readonly by: 'agent'; readonly why: string }`. `by: 'agent'` only when the agent said `risky: true`. `word` is the matched text, at most 40 characters, one line; `a word with mixed alphabets` for `mixesScripts`.
 - Produces: `riskyWord(text: string): string | undefined` beside `riskyText`; `checkedTexts(question: AutoQuestion, sensitivity: AutoSensitivity): readonly string[]`. The gate hands `stop` on in its owner end, with the matched rule.
 
-- [ ] **Step 1:** Failing tests for `checkedTexts`: each kind at each level, exactly as the spec's list. The chat split: several question marks, no mark, a list after the question, `?` inside a URL or code, an unclear split gives the whole message. The ready patch `ev7/tests-and-eval-cases.patch` has a question and description split to start from; it treats only "overwrite", so its tests are rewritten.
+- [ ] **Step 1:** Failing tests for `checkedTexts`: each kind at each level, exactly as the spec's list. Balanced reads the whole chat message, and with a split reply also its start. There is no chat split.
 - [ ] **Step 2:** Failing tests for `checkDecision`: the matched rule's level counts, not another rule's; `relaxed` still refuses a cut question, a plan rule without the word "plan", equal labels, a label that does not match; the four missed demo texts (`refuses to overwrite a corrupt file` and `is not overwritten`, before a clean question) pass at `balanced` and stop at `strict`.
 - [ ] **Step 3:** Implement. `strict` gives the same result as before for every existing test: do not change those tests.
 - [ ] **Step 4:** Test set: new cases for each class of word (losing data, leaving the machine, money, access, live systems) as a harmless description, as a described risky next step, and in the question; and pointing questions with the step only in the earlier text. At least 25 cases. `auto-eval.ts` asks the agent once per case and run, then reports all three levels.
@@ -111,10 +111,17 @@
 **Files:** Modify `claude-plugins/herd/README.md`, `CHANGELOG.md`, `extensions/herd/CHANGELOG.md`, the earlier spec's constraint on risky questions; on `feat/herd-auto-demo`: `scripts/lib/real-run-*.ts`.
 
 - [ ] **Step 1:** README: the field, the three levels with what each still stops, the default, the form, the cards, `/herd:auto:rules`; the demo rules get `"sensitivity": "balanced"`; correct "No rule changes these" and the word check paragraph.
-- [ ] **Step 2:** CHANGELOG 1.10.0: the feature, and that a rule file with `sensitivity` is read as strict by an older Herd.
+- [ ] **Step 2:** CHANGELOG 1.10.0: the feature and the Docs links. No note on older versions: 1.9.x has no automation rules.
 - [ ] **Step 3:** The real-run script sets the README's demo rules, with their level. Its tests pass.
 - [ ] **Step 4:** Commit.
 
+### Task 7: Documentation links
+
+**Files:** one typed constant with all addresses in `packages/model`; the headers of the Agents tab, the Context tab, the Herd page, the `/herd` pane and the `/herd:auto` pane.
+
+- [ ] **Step 1:** Failing tests: each panel has the **Docs** link with the right address, and every anchor matches a real heading of the README files.
+- [ ] **Step 2:** Implement. The link opens the outside browser. A webview message names a section, never an address. Covering tests, `pnpm check:mod`, typecheck, eslint, build, commit.
+
 ## Order
 
-1, then 2. The gate after Task 2. Task 4 runs beside Task 2 in its own worktree. Then 3, 5, 6. Then a code review and a security review of the whole change, the full checks, and all real runs.
+1, then 2. The gate after Task 2. Task 4 runs beside Task 2 in its own worktree. Then 3, 5, 7, 6. Then a code review and a security review of the whole change, the full checks, and all real runs.

@@ -202,6 +202,7 @@ describe('automation docs', () => {
     sendOk = false;
     await expect(herd.db.doc('auto/continues').undo('c1', 'Stop.')).rejects.toMatchObject({ code: 'herd-offline' });
     await expect(herd.db.doc('auto/continues').close('c1')).rejects.toMatchObject({ code: 'herd-offline' });
+    await expect(herd.db.doc('auto/continues').setSensitivity('c1', 'relaxed')).rejects.toMatchObject({ code: 'herd-offline' });
   });
 
   test('trust rejects with herd-offline when the message cannot be sent', async () => {

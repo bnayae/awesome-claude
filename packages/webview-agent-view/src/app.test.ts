@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, AUTO_WAIT_WORDS, EMPTY_HERD, formatClock, GLYPH, type Agent, type ChromeInfo, type HerdState, type MinuteDetail, type SessionTask, type Timeline } from '@herd/model';
+import { AGENT_STATE_GLYPH, AGENT_STATE_HINT, AGENT_STATE_LABEL, AUTO_WAIT_WORDS, DOCS_WORDS, EMPTY_HERD, formatClock, GLYPH, HERD_DOCS, type Agent, type ChromeInfo, type HerdState, type MinuteDetail, type SessionTask, type Timeline } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { AgentView, motion } from './app.js';
 import type { HostMessage, ViewMessage } from './messages.js';
@@ -49,6 +49,22 @@ const text = (sel: string): string => (q(sel)?.textContent ?? '').replace(/\s+/g
 
 const baseUi = { grouping: 'flat', order: 'needs', filter: '', pinned: [], expanded: [], collapsedRepos: [] };
 const waiting = agent('w', { question: 'Allow Bash: rm -rf dist?', waitingSince: NOW - 35_000 });
+
+describe('the Docs link', () => {
+  test('is in the header, also with no service, and names its section, not an address', async () => {
+    for (const connected of [true, false]) {
+      sent = [];
+      await show(stateMsg(herd([agent('a')]), { connected }));
+      const link = q('.vh > [data-act=docs]');
+      expect([link?.textContent, link?.getAttribute('aria-label'), link?.getAttribute('title')]).toEqual([DOCS_WORDS.label, DOCS_WORDS.name, DOCS_WORDS.name]);
+      expect(document.activeElement).toBe(document.body);
+      expect(sent).toEqual([]);
+      click('.vh > [data-act=docs]');
+      expect(sent).toEqual([{ type: 'open-docs', section: 'agents' }]);
+    }
+    expect(HERD_DOCS.agents).toMatch(/\/extensions\/herd\/README\.md#agents$/);
+  });
+});
 
 describe('needs-you strip', () => {
   test('shows the waiting agent and its question', async () => {
