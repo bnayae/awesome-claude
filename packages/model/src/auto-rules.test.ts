@@ -382,12 +382,15 @@ describe('sensitivity', () => {
     expect(parsedRules([rule(over)])).toStrictEqual([rule(over)]);
   });
 
-  it.each(BAD)('drops an enabled rule with the level %j, and keeps one that is not enabled as a disable entry', (sensitivity) => {
+  it.each(BAD)('reads the unknown level %j as strict, on and off', (sensitivity) => {
     expect(isSensitivity(sensitivity)).toBe(false);
     for (const over of both) {
-      expect(parsedRules([rule({ ...over, sensitivity })])).toStrictEqual([]);
-      expect(parsedRules([rule({ ...over, sensitivity, enabled: false })])).toStrictEqual([{ id: 'plan-gate', when: '', action: 'approve', enabled: false }]);
+      for (const enabled of [true, false]) expect(parsedRules([rule({ ...over, sensitivity, enabled })])).toStrictEqual([rule({ ...over, sensitivity: 'strict', enabled })]);
     }
+  });
+
+  it('an unknown level does not hand the id to a later record of the same file', () => {
+    expect(parsedRules([rule({ sensitivity: 'Strict' }), rule({ sensitivity: 'relaxed' })])).toStrictEqual([rule({ sensitivity: 'strict' })]);
   });
 
   it('gives the rule\'s level, or strict', () => {

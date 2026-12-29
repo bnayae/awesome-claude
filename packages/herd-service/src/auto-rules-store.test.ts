@@ -368,3 +368,14 @@ test('the level of an untrusted rule is listed, and a new level alone needs trus
   expect(read(root).rules).toEqual([]);
   expect(read(root).untrusted[0]?.rules[0]?.sensitivity).toBe('relaxed');
 });
+
+test('a rule with an unknown level still wins over a looser rule with its id, as strict', () => {
+  const local = path.join(root, '.claude/herd-auto.local.json');
+  const level = (sensitivity: string): string => body({ id: 'x', when: 'a plan', action: 'approve', enabled: true, sensitivity });
+  write(userFile, level('relaxed'));
+  write(local, level('Strict'));
+  const read = reader(noGit);
+  expect(read(root).untrusted[0]?.rules).toStrictEqual([{ id: 'x', when: 'a plan', sensitivity: 'strict' }]);
+  expect(trust.trust(local, hashOf(level('Strict')))).toBe(true);
+  expect(read(root).rules).toStrictEqual([{ id: 'x', when: 'a plan', action: 'approve', enabled: true, sensitivity: 'strict', scope: 'local' }]);
+});

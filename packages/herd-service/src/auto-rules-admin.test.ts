@@ -853,3 +853,12 @@ test('a level is saved and listed', () => {
   expect(answer?.ok).toBe(true);
   expect(fileOf(answer?.view, 'user').rules[0]?.sensitivity).toBe('balanced');
 });
+
+test('an unknown level in the file is listed as strict, for a rule that is on and one that is off', () => {
+  const rules = [true, false].map((enabled) => ({ id: enabled ? 'on' : 'off', when: 'w', action: 'approve', enabled, sensitivity: 'loose' }));
+  mkdirSync(path.dirname(userFile), { recursive: true });
+  writeFileSync(userFile, JSON.stringify({ version: 1, rules }));
+  const user = fileOf(admin().list(root) ?? undefined, 'user');
+  expect(user.unreadable).toBe(0);
+  expect(user.rules).toMatchObject([{ id: 'on', status: 'on', sensitivity: 'strict' }, { id: 'off', status: 'off', sensitivity: 'strict', complete: true }]);
+});

@@ -150,11 +150,11 @@ function parseFullRule(value: Readonly<Record<string, unknown>>, id: string): Au
   if (when === undefined || enabled === undefined) return undefined;
   const acts = parseAction(value);
   if (acts === null) return undefined;
-  const { waitSeconds, sensitivity } = value;
+  const { waitSeconds } = value;
   // A broken wait must not turn into the default, which can be shorter than the owner meant.
   if (waitSeconds !== undefined && !isWaitSeconds(waitSeconds)) return undefined;
-  // The owner meant some level, and Herd cannot tell which.
-  if (sensitivity !== undefined && !isSensitivity(sensitivity)) return undefined;
+  // An unknown level counts as strict. Without the rule, a looser one with its id could take its place.
+  const sensitivity = value['sensitivity'] === undefined || isSensitivity(value['sensitivity']) ? value['sensitivity'] : 'strict';
   if (!validText(when)) return undefined;
   if (value['note'] !== undefined && (note === undefined || !validText(note))) return undefined;
   return {

@@ -510,6 +510,16 @@ describe.each(KINDS)('%s', (kind) => {
     expect((await session()).question).toBe(SHOWN[kind]);
   });
 
+  test('a rule that gets an explicit strict during the wait still answers', async () => {
+    await start();
+    const held = ask(kind);
+    await opened();
+    await advance(10 * S);
+    rules = [rule(30, { sensitivity: 'strict' })];
+    await advance(20 * S);
+    expect(await replyTo(held)).toEqual(replyOf(kind));
+  });
+
   describe('with real rule files', () => {
     /** A rule file of a project, trusted through the real store, read by the real reader, changed by the real routes. */
     async function startWithFiles(): Promise<{ readonly file: string; readonly text: string; readonly root: string }> {

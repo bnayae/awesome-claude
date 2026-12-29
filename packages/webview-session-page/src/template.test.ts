@@ -1139,6 +1139,14 @@ describe('automation', () => {
     expect([...byId('autoTrust').querySelectorAll('.trust-level')].map((e) => e.textContent)).toEqual(['Sensitivity: Strict', ...AUTO_SENSITIVITIES.map((level) => `Sensitivity: ${SENSITIVITY_WORDS[level].name}`)]);
   });
 
+  test('a level that the page does not know shows as unknown', () => {
+    const rules = ['loose', 'Strict', '', null, 1].map((sensitivity) => Object.assign({ id: 'a', when: 'w' }, { sensitivity }));
+    const message = page({ untrusted: [file] });
+    Object.assign(message, { untrusted: [{ ...file, rules }] });
+    herd.receive(message);
+    expect([...byId('autoTrust').querySelectorAll('.trust-level')].map((e) => e.textContent)).toEqual(rules.map(() => 'Sensitivity: unknown'));
+  });
+
   test('Trust sends exactly the trust-rules message with the shown path and hash', async () => {
     herd.receive(page({ untrusted: [file] }));
     const button = byId('autoTrust').querySelector('button');

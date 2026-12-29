@@ -1047,8 +1047,7 @@ function setLive(on, text) {
         // 90: AUTO_WAIT_DEFAULT_S of the model.
         item.appendChild(el("div", "trust-wait", `waits ${r && typeof r.waitSeconds === "number" ? r.waitSeconds : 90} s`));
         const level = r ? r.sensitivity : undefined;
-        // An unknown level shows as it is, never as a level that Herd has.
-        item.appendChild(el("div", "trust-level", `Sensitivity: ${levelNames.get(level) ?? String(level)}`));
+        item.appendChild(el("div", "trust-level", `Sensitivity: ${levelNames.get(level) ?? "unknown"}`));
         rules.appendChild(item);
       });
       box.appendChild(rules);
