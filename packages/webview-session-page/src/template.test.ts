@@ -1508,6 +1508,23 @@ describe('answers that Herd gave', () => {
     expect(sent).toEqual([{ type: 'auto-undo', answerId: 'a', text: 'Stop. Use SQLite.' }]);
   });
 
+  test('an undo that did not arrive can be sent again also when the card went to the list in the meantime', async () => {
+    show([given('a')]);
+    vi.useFakeTimers();
+    try {
+      button(only(cards()), ANSWER_WORDS.undo).click();
+      button(only(cards()), ANSWER_WORDS.send).click();
+      await vi.advanceTimersByTimeAsync(1_000);
+      show([given('a', { closed: true })]);
+      const again = button(only(recent()), ANSWER_WORDS.send);
+      expect(again.getAttribute('aria-disabled')).toBe('true');
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(again.hasAttribute('aria-disabled')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('an empty message cannot be sent', () => {
     show([given('a')]);
     const card = only(cards());

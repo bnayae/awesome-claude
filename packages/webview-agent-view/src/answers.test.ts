@@ -370,6 +370,15 @@ describe('the decision behind an answer or a stop', () => {
     expect(note()).toBe('');
   });
 
+  test('a pick that cannot be sent also ends the one before it, which was sent', async () => {
+    await show([session('s', [levelled('a')])]);
+    await open(one(CARD));
+    await pick('relaxed');
+    await show([session('s', [levelled('a')])], { connected: false, nowMs: NOW + 1_000 });
+    await pick('balanced');
+    expect([picker().value, said(one(`${CARD} .level-note`))]).toEqual(['strict', 'Could not change the level (herd-offline).']);
+  });
+
   test('a new pick clears the note that nothing was sent', async () => {
     await show([session('s', [levelled('a')])], { connected: false });
     await open(one(CARD));

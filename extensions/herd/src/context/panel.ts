@@ -2,9 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { userPlaces, type Exec, type ScopeName, type UserPlaces } from '@herd/claude-cli';
 import { type Target, type Usage } from '@herd/context-model';
-import { HERD_DOCS } from '@herd/model';
 import { parseFromWebview, type FromWebview, type ToWebview } from '@herd/webview-context';
 import * as vscode from 'vscode';
+import { openDocs } from '../docs-open.js';
 import { addPlugin, linkToOpen, pluginTarget, sameDialogRepo, scopeErrors, setSegment, WriteTracker } from './actions.js';
 import { dataMessage, noteText, projectsFolderText, userFileText, type DataMessage } from './data-message.js';
 import { load } from './loader.js';
@@ -258,7 +258,7 @@ export class CatalogPanel implements vscode.Disposable {
         return;
       }
       case 'open-docs':
-        void vscode.env.openExternal(vscode.Uri.parse(HERD_DOCS[message.section]));
+        openDocs(message.section, (url) => { void vscode.env.openExternal(vscode.Uri.parse(url)); });
         return;
       case 'dropped':
         this.deps.log(`webview dropped a ${message.messageType} message`);

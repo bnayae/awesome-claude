@@ -1427,7 +1427,7 @@ var HERD_DOCS = {
   pane: `${PLUGIN}#the-herd-pane-inside-claude`,
   rules: `${PLUGIN}#automation-rules-answer-a-question-by-itself`
 };
-var DOCS_WORDS = { label: "Docs", name: "Herd documentation" };
+var DOCS_WORDS = { label: "Docs", name: "Docs: Herd documentation" };
 
 // ../../packages/model/src/auto-line.ts
 var AUTO_WAIT_WORDS = { line: "Automation may answer", hold: "I'll answer" };

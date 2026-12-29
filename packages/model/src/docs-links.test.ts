@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { HERD_DOCS, isDocsSection, type DocsSection } from './docs-links.js';
+import { DOCS_WORDS, HERD_DOCS, isDocsSection, type DocsSection } from './docs-links.js';
 
 const BASE = 'https://github.com/bnayae/awesome-claude/blob/main/';
 const EXTENSION = 'extensions/herd/README.md';
@@ -32,6 +32,10 @@ describe('the Docs links', () => {
 
   test('every link is in the table above', () => {
     expect(Object.keys(HERD_DOCS).sort()).toEqual(Object.keys(HEADINGS).sort());
+  });
+
+  test('the name holds the word that is on the screen, for a person who says it', () => {
+    expect(DOCS_WORDS).toEqual({ label: 'Docs', name: 'Docs: Herd documentation' });
   });
 
   test('only the name of a section is a section', () => {

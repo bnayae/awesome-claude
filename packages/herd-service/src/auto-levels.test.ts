@@ -343,6 +343,39 @@ describe('rule files that changed in another way', () => {
     expect(itemOf('s1', 'x')?.sensitivity).toBe('relaxed');
   });
 
+  test('a level that could not be written stays refused, until the file has another level', () => {
+    const other = path.join(dir, 'other.json');
+    const fill = (sensitivity: AutoSensitivity): void => {
+      write(other, textOf(rule({ sensitivity })), false);
+      trust.trust(fileOf('project'), hashFile(readFileSync(other)));
+    };
+    mkdirSync(path.dirname(fileOf('project')), { recursive: true });
+    symlinkSync(other, fileOf('project'));
+    fill('balanced');
+    stopped('s1', 'x');
+    levels.set('s1', 'x', 'relaxed');
+    expect(itemOf('s1', 'x')).toEqual({ ...stopOf('x', 'project'), levelRefused: 'failed' });
+    refresh();
+    expect(itemOf('s1', 'x')).toEqual({ ...stopOf('x', 'project'), levelRefused: 'failed' });
+    fill('strict');
+    refresh();
+    expect(itemOf('s1', 'x')).toEqual({ ...stopOf('x', 'project'), sensitivity: 'strict' });
+  });
+
+  test('a file that is trusted again, or that has the rule again, ends the refusal', () => {
+    const text = textOf(rule({ sensitivity: 'balanced' }));
+    write(fileOf('project'), text);
+    stopped('s1', 'x');
+    for (const [now, trusted, why] of [[`${text}\n`, false, 'untrusted'], [textOf(), true, 'gone']] as const) {
+      write(fileOf('project'), now, trusted);
+      levels.set('s1', 'x', 'relaxed');
+      expect(itemOf('s1', 'x')?.levelRefused).toBe(why);
+      write(fileOf('project'), text);
+      refresh();
+      expect(itemOf('s1', 'x')).toEqual(stopOf('x', 'project'));
+    }
+  });
+
   test('a file that is not trusted counts as nothing', () => {
     write(fileOf('project'), textOf(rule({ sensitivity: 'relaxed' })), false);
     stopped('s1', 'x');

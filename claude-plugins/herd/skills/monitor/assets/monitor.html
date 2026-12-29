@@ -246,7 +246,7 @@ td.activity .act { margin-left: 0; }
     <span class="head-end">
       <span class="live" id="live"><span class="dot"></span><span id="liveText">Connecting…</span></span>
       <!-- HERD_DOCS.page of the model. -->
-      <a class="docs" href="https://github.com/bnayae/awesome-claude/blob/main/claude-plugins/herd/README.md#watch-one-job-in-detail-the-monitor-skill" target="_blank" rel="noopener noreferrer" title="Herd documentation" aria-label="Herd documentation">Docs</a>
+      <a class="docs" href="https://github.com/bnayae/awesome-claude/blob/main/claude-plugins/herd/README.md#watch-one-job-in-detail-the-monitor-skill" target="_blank" rel="noopener noreferrer" title="Docs: Herd documentation" aria-label="Docs: Herd documentation">Docs</a>
     </span>
   </header>
   <p id="summary" hidden></p>
@@ -916,6 +916,9 @@ function setLive(on, text) {
   const formOf = id => { if (!undoForms.has(id)) undoForms.set(id, { open: false, text: null, note: "", busy: false, why: false, pick: null, unsent: null }); return undoForms.get(id); };
   const button = (cls, text, onClick) => { const b = el("button", cls, text); b.type = "button"; b.addEventListener("click", onClick); return b; };
 
+  // Work that ends later: the answer can be in another place by then, in another box.
+  const redraw = id => { for (const box of answerBoxes.values()) if (box.id === id) box.draw(); };
+
   // The reason as a button that opens the rule and its level. `item` gives the item as it is now.
   function decisionBox(id, time, item, form, draw) {
     const root = el("div", "why-box"), note = el("div", "level-note");
@@ -939,8 +942,7 @@ function setLive(on, text) {
     }
     select.addEventListener("change", async () => {
       const pick = { level: select.value, note: item().levelNote };
-      // The answer can be in another place by then, in another box.
-      const end = () => { if (form.pick === pick) { form.pick = null; for (const box of answerBoxes.values()) if (box.id === item().id) box.draw(); } };
+      const end = () => { if (form.pick === pick) { form.pick = null; redraw(item().id); } };
       form.pick = pick; form.unsent = null;
       draw();
       // The same refusal as before makes no push, so a pick also ends by time.
@@ -1029,7 +1031,7 @@ function setLive(on, text) {
       const value = text.value;
       form.busy = true; form.note = "";
       draw();
-      const again = () => { form.busy = false; draw(); };
+      const again = () => { form.busy = false; redraw(item.id); };
       if (item.undo === "copy") {
         // Herd then knows the message when it arrives. It can be copied without that.
         continuesRef.undo(item.id, value).catch(() => {});

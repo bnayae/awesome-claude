@@ -2,7 +2,7 @@
  * Changes the level of the rule behind an answer or a stop, from the page or a view. They name only the item: the rule
  * comes from the record that was made here at the decision, and a rule that is not the same any more is never written.
  */
-import { applyAutoLevel, ruleSensitivity, type AutoChangeCode, type AutoRulesView, type AutoSensitivity, type HerdState, type LevelRefusal, type ScopedRule } from '@herd/model';
+import { applyAutoLevel, ruleSensitivity, type AutoChangeCode, type AutoContinue, type AutoRulesView, type AutoSensitivity, type AutoStop, type HerdState, type LevelRefusal, type OldAutoContinue, type ScopedRule } from '@herd/model';
 import type { RuleAdmin } from './auto-rules-admin.js';
 import { errorCode } from './error-code.js';
 
@@ -59,9 +59,9 @@ export const isSameText = (a: RuleTexts, b: RuleTexts): boolean => a.id === b.id
 /** The user file is one file for every root. */
 const isSameRule = (a: DecidedRule, b: DecidedRule): boolean => a.scope === b.scope && (a.scope === 'user' || a.root === b.root) && isSameText(a, b);
 
-function hasItem(state: HerdState, sessionId: string, itemId: string): boolean {
+function itemIn(state: HerdState, sessionId: string, itemId: string): AutoContinue | OldAutoContinue | AutoStop | undefined {
   const session = Object.hasOwn(state.agents, sessionId) ? state.agents[sessionId] : state.history.find(({ id }) => id === sessionId);
-  return [...(session?.autoContinues ?? []), ...(session?.autoStops ?? [])].some(({ id }) => id === itemId);
+  return [...(session?.autoContinues ?? []), ...(session?.autoStops ?? [])].find(({ id }) => id === itemId);
 }
 
 export function createLevels({ admin, home, rootOf, state, update, log }: LevelsDeps): Levels {
@@ -71,7 +71,7 @@ export function createLevels({ admin, home, rootOf, state, update, log }: Levels
   /** Drops the records whose item left the state. */
   const prune = (): void => {
     for (const [sessionId, items] of decided) {
-      for (const itemId of items.keys()) if (!hasItem(state(), sessionId, itemId)) items.delete(itemId);
+      for (const itemId of items.keys()) if (itemIn(state(), sessionId, itemId) === undefined) items.delete(itemId);
       if (items.size === 0) decided.delete(sessionId);
     }
   };
@@ -121,7 +121,7 @@ export function createLevels({ admin, home, rootOf, state, update, log }: Levels
       decided.set(sessionId, items.set(itemId, { root, id, scope, when, action, ...(how === undefined ? {} : { how }) }));
     },
     set: (sessionId, itemId, sensitivity) => {
-      if (!hasItem(state(), sessionId, itemId)) return;
+      if (itemIn(state(), sessionId, itemId) === undefined) return;
       const rule = decided.get(sessionId)?.get(itemId);
       const refused = rule === undefined ? 'gone' : tryWrite(rule, sensitivity);
       if (rule === undefined || refused !== null) {
@@ -141,7 +141,12 @@ export function createLevels({ admin, home, rootOf, state, update, log }: Levels
           if (rule.scope !== 'user' && rule.root !== root) continue;
           const file = files.find(({ scope }) => scope === rule.scope);
           const current = file?.trusted === true ? file.rules.find((found) => isSameText(found, rule)) : undefined;
-          if (current !== undefined) next = applyAutoLevel(next, sessionId, itemId, { sensitivity: ruleSensitivity(current) });
+          if (current === undefined) continue;
+          const sensitivity = ruleSensitivity(current);
+          const item = itemIn(next, sessionId, itemId);
+          // To read the file does not prove that Herd can write it now.
+          if (item?.id !== undefined && item.levelRefused === 'failed' && item.sensitivity === sensitivity) continue;
+          next = applyAutoLevel(next, sessionId, itemId, { sensitivity });
         }
       }
       update(next);

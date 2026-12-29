@@ -432,6 +432,6 @@ export declare function answerBoard(sessions: readonly AnswerSession[]): AnswerB
 export declare function parseAnswerSession(value: unknown): AnswerSession | null
 export declare function isUndoText(text: string): boolean
 /** What the Docs link shows, and its name for a screen reader. */
-export declare const DOCS_WORDS: { readonly label: 'Docs'; readonly name: 'Herd documentation' }
+export declare const DOCS_WORDS: { readonly label: 'Docs'; readonly name: 'Docs: Herd documentation' }
 /** The part of the guide that each panel opens. */
 export declare const HERD_DOCS: Readonly<Record<'agents' | 'context' | 'page' | 'pane' | 'rules', string>>

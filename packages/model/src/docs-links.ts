@@ -14,7 +14,7 @@ export const HERD_DOCS = {
 export type DocsSection = keyof typeof HERD_DOCS;
 
 /** What the link shows, and its name for a screen reader and the tooltip. */
-export const DOCS_WORDS = { label: 'Docs', name: 'Herd documentation' } as const;
+export const DOCS_WORDS = { label: 'Docs', name: 'Docs: Herd documentation' } as const;
 
 export function isDocsSection(value: string): value is DocsSection {
   return Object.hasOwn(HERD_DOCS, value);

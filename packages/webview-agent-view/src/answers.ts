@@ -256,7 +256,7 @@ export class Answers {
       return;
     }
     if (!this.connected) {
-      this.change(key, { unsent: { sensitivity: view.sensitivity, note: view.levelNote } });
+      this.change(key, { pick: undefined, unsent: { sensitivity: view.sensitivity, note: view.levelNote } });
       return;
     }
     this.host.post({ type: 'auto-sensitivity', sessionId, itemId: view.id, sensitivity: level });
