@@ -1,12 +1,12 @@
 // What the automation rules pane draws, from the last list the service sent. It holds no `$`: every act comes in as a
 // function. Rule text, paths and service messages are drawn with `Text`, never `Markdown`, and through `drawableText`,
 // so no hidden character can change how a rule reads. Rule text is never cut: the owner trusts what they see. Each part
-// of a rule (when, how, wait) is its own `Text`, so one cannot pass for another.
+// of a rule (when, how, wait, level) is its own `Text`, so one cannot pass for another.
 import type { BoxProps, ButtonProps, ElementConstructor, InputProps, RenderElement, SelectProps, TextProps } from 'claude-code'
 
 import type { HerdAutoDraft, HerdAutoUi } from '../types'
 import { fieldText } from './answers'
-import { AUTO_SCOPES, AUTO_WAIT_DEFAULT_S, drawableText, formatClock, PALETTE, parseAutoRuleChange, ruleWaitSeconds, type AutoAction, type AutoFileView, type AutoLogView, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoTrustRequest, type RuleRef } from './lib/herd-view.js'
+import { AUTO_SCOPES, AUTO_SENSITIVITIES, AUTO_WAIT_DEFAULT_S, drawableText, formatClock, PALETTE, parseAutoRuleChange, ruleSensitivity, ruleWaitSeconds, SENSITIVITY_WORDS, type AutoAction, type AutoFileView, type AutoLogView, type AutoRuleChange, type AutoRulesView, type AutoRuleView, type AutoScope, type AutoSensitivity, type AutoTrustRequest, type RuleRef } from './lib/herd-view.js'
 
 /** The elements the pane draws with, as `$.ui.resolve(e)` hands them out. */
 export interface AutoPaneElements {
@@ -52,6 +52,11 @@ const ACTIONS: readonly AutoAction[] = ['approve', 'decide']
 
 const howText = (how: string): string => `How to answer: ${drawableText(how)}`
 const waitText = (rule: { readonly waitSeconds?: number }): string => `waits ${String(ruleWaitSeconds(rule))} s`
+const levelText = (rule: { readonly sensitivity?: AutoSensitivity }): string => `Sensitivity: ${SENSITIVITY_WORDS[ruleSensitivity(rule)].name}`
+/** Undefined when Herd cannot tell: an entry it cannot read whole, with no level in the list. An off entry with no text can have one. */
+const knownLevel = ({ sensitivity, complete }: AutoRuleView): AutoSensitivity | undefined => sensitivity ?? (complete ? 'strict' : undefined)
+/** With its own name, so a note cannot pass for another part of the rule. */
+const noteText = (note: string): string => `Note: ${drawableText(note)}`
 
 const WARN = PALETTE.dark.review
 const INDENT = 2
@@ -76,6 +81,7 @@ export interface ActivatedRule extends RuleRef {
   readonly action: AutoAction
   readonly how?: string
   readonly waitSeconds?: number
+  readonly sensitivity?: AutoSensitivity
 }
 
 const isSameId = (one: string, other: string): boolean => one.toLowerCase() === other.toLowerCase()
@@ -90,6 +96,7 @@ function targetOf(view: AutoRulesView, change: AutoRuleChange | null): Activated
   const action = set?.action ?? source.action
   const how = action !== 'decide' || set?.how === null ? undefined : (set?.how?.trim() ?? source.how)
   const waitSeconds = set?.waitSeconds === null ? undefined : (set?.waitSeconds ?? source.waitSeconds)
+  const sensitivity = set?.sensitivity === null ? undefined : (set?.sensitivity ?? source.sensitivity)
   return {
     scope: change.kind === 'move' ? change.to : scope,
     id: set?.id ?? id,
@@ -97,6 +104,7 @@ function targetOf(view: AutoRulesView, change: AutoRuleChange | null): Activated
     action,
     ...(how === undefined ? {} : { how }),
     ...(waitSeconds === undefined ? {} : { waitSeconds }),
+    ...(sensitivity === undefined ? {} : { sensitivity }),
   }
 }
 
@@ -112,8 +120,8 @@ export function activatedRules(view: AutoRulesView, refs: readonly { readonly sc
     const file = view.files.find((one) => one.scope === scope)
     const rule = file?.rules.find((one) => one.id === id)
     if (file === undefined || rule === undefined || !isShowable(rule)) return []
-    const { when, action, how, waitSeconds } = rule
-    return [{ scope: file.scope, id, when, action, ...(how === undefined ? {} : { how }), ...(waitSeconds === undefined ? {} : { waitSeconds }) }]
+    const { when, action, how, waitSeconds, sensitivity } = rule
+    return [{ scope: file.scope, id, when, action, ...(how === undefined ? {} : { how }), ...(waitSeconds === undefined ? {} : { waitSeconds }), ...(sensitivity === undefined ? {} : { sensitivity }) }]
   })
   return found.length === 0 || found.length < refs.length ? null : found
 }
@@ -162,6 +170,7 @@ function ruleRow(el: AutoPaneElements, view: AutoRulesView, file: AutoFileView, 
   const { Box, Text, Button } = el
   const { scope } = file
   const on = rule.status === 'on'
+  const level = knownLevel(rule)
   const isAsked = deleting?.scope === scope && deleting.id === rule.id
   return (
     <Box key={`rule:${scope}:${rule.id}`} flexDirection="column" marginLeft={INDENT}>
@@ -175,7 +184,10 @@ function ruleRow(el: AutoPaneElements, view: AutoRulesView, file: AutoFileView, 
         {rule.how === undefined ? null : <Text>{howText(rule.how)}</Text>}
         {/* An untrusted file is read before it is trusted, so there the default wait shows too. */}
         {rule.waitSeconds !== undefined || !file.trusted ? <Text dimColor>{waitText(rule)}</Text> : null}
-        {rule.note !== undefined && rule.note !== '' ? <Text dimColor>{drawableText(rule.note)}</Text> : null}
+        {level === undefined ? null : <Text dimColor>{levelText({ sensitivity: level })}</Text>}
+        {/* The one level with no second check: the owner reads what it means before they trust the file. */}
+        {!file.trusted && level === 'relaxed' ? <Text>{SENSITIVITY_WORDS.relaxed.hint}</Text> : null}
+        {rule.note !== undefined && rule.note !== '' ? <Text dimColor>{noteText(rule.note)}</Text> : null}
         {takesChanges(file) && isAsked ? deleteQuestion(el, view, { scope, id: rule.id }, act) : null}
         {takesChanges(file) && deleting === undefined ? (
           <Box flexDirection="row" gap={1} flexWrap="wrap">
@@ -270,13 +282,26 @@ function textField({ Box, Text, Input }: AutoPaneElements, key: string, label: s
   )
 }
 
+/** The rule that the form edits, as the list has it now. */
+export function editedRule(view: AutoRulesView, from: NonNullable<HerdAutoDraft['from']>): AutoRuleView | undefined {
+  return view.files.find((file) => file.scope === from.scope)?.rules.find((rule) => rule.id === from.id)
+}
+
+/** The picked level, or else the one the rule has now. Undefined when Herd cannot tell. */
+function shownLevel(view: AutoRulesView, { from, sensitivity }: HerdAutoDraft): AutoSensitivity | undefined {
+  if (sensitivity !== '') return sensitivity
+  const now = from === undefined ? undefined : editedRule(view, from)
+  return now === undefined ? undefined : knownLevel(now)
+}
+
 /** What the file has now, when it is not what the form opened with, and whether Herd can read all of it. The form keeps the owner's text, so without this they would save over a text they never saw. */
 function changedLines({ Box, Text }: AutoPaneElements, view: AutoRulesView, from: NonNullable<HerdAutoDraft['from']>): RenderElement | null {
-  const now = view.files.find((file) => file.scope === from.scope)?.rules.find((rule) => rule.id === from.id)
+  const now = editedRule(view, from)
   if (now === undefined) return <Text color={WARN}>⚠ This rule is no longer in the file.</Text>
   const note = now.note ?? ''
+  const level = knownLevel(now)
   const wait = now.waitSeconds === undefined ? '' : String(now.waitSeconds)
-  const isChanged = now.when !== from.when || now.action !== from.action || (now.how ?? '') !== (from.action === 'decide' ? from.how : '') || wait !== from.wait || note !== from.note || now.enabled !== from.enabled
+  const isChanged = now.when !== from.when || now.action !== from.action || (now.how ?? '') !== (from.action === 'decide' ? from.how : '') || wait !== from.wait || ruleSensitivity(now) !== (from.sensitivity || 'strict') || note !== from.note || now.enabled !== from.enabled
   return (
     <Box flexDirection="column">
       {isChanged ? (
@@ -288,12 +313,13 @@ function changedLines({ Box, Text }: AutoPaneElements, view: AutoRulesView, from
             <Text>{ACTION_NAME[now.action]}</Text>
             {now.how === undefined ? null : <Text>{howText(now.how)}</Text>}
             <Text>{waitText(now)}</Text>
-            {note === '' ? null : <Text dimColor>{drawableText(note)}</Text>}
+            {level === undefined ? null : <Text>{levelText({ sensitivity: level })}</Text>}
+            {note === '' ? null : <Text dimColor>{noteText(note)}</Text>}
           </Box>
         </Box>
       ) : null}
       {/* The list cannot tell an entry with no text from one whose text Herd does not show. */}
-      {now.complete ? null : <Text dimColor>Herd shows no text for this entry. If the file holds a text or a note that Herd cannot read, it is not shown here. A field that you do not change stays as it is in the file.</Text>}
+      {now.complete ? null : <Text dimColor>{`Herd shows no text for this entry. If the file holds ${level === undefined ? 'a text, a sensitivity or a note' : 'a text or a note'} that Herd cannot read, it is not shown here. A field that you do not change stays as it is in the file.`}</Text>}
     </Box>
   )
 }
@@ -312,6 +338,7 @@ function scopeLines({ Box, Text }: AutoPaneElements, scope: AutoScope, file: Aut
 function ruleForm(el: AutoPaneElements, view: AutoRulesView, draft: HerdAutoDraft, problem: HerdAutoUi['problem'], act: AutoPaneActions): RenderElement {
   const { Box, Text, Button, Select } = el
   const { from, scope, enabled, action } = draft
+  const level = shownLevel(view, draft)
   const open = view.files.filter(takesChanges).map((file) => file.scope)
   const pick = async (value: string): Promise<void> => {
     const picked = AUTO_SCOPES.find((one) => one === value)
@@ -320,6 +347,10 @@ function ruleForm(el: AutoPaneElements, view: AutoRulesView, draft: HerdAutoDraf
   const pickAction = async (value: string): Promise<void> => {
     const picked = ACTIONS.find((one) => one === value)
     if (picked !== undefined) await act.type({ action: picked })
+  }
+  const pickLevel = async (value: string): Promise<void> => {
+    const picked = AUTO_SENSITIVITIES.find((one) => one === value)
+    if (picked !== undefined) await act.type({ sensitivity: picked })
   }
   return (
     <Box key="form" flexDirection="column" marginTop={1}>
@@ -334,6 +365,8 @@ function ruleForm(el: AutoPaneElements, view: AutoRulesView, draft: HerdAutoDraf
       {textField(el, 'form:when', 'When', draft.when, (when) => act.type({ when }))}
       <Select key="form:action" label="What Herd may do" value={action} options={ACTIONS.map((value) => ({ value, label: ACTION_NAME[value] }))} onSelect={pickAction} />
       {action === 'decide' ? textField(el, 'form:how', 'How to answer', draft.how, (how) => act.type({ how })) : null}
+      <Select key="form:sensitivity" label="Sensitivity" {...(level === undefined ? {} : { value: level })} options={AUTO_SENSITIVITIES.map((value) => ({ value, label: SENSITIVITY_WORDS[value].name }))} onSelect={pickLevel} />
+      {level === undefined ? null : <Text dimColor>{SENSITIVITY_WORDS[level].hint}</Text>}
       {textField(el, 'form:wait', 'Wait before answering, in seconds', draft.wait, (wait) => act.type({ wait }))}
       <Text dimColor>{`Empty: ${String(AUTO_WAIT_DEFAULT_S)} seconds.`}</Text>
       {textField(el, 'form:note', 'Note', draft.note, (note) => act.type({ note }))}
@@ -356,7 +389,7 @@ function activatesQuestion({ Box, Text, Button }: AutoPaneElements, view: AutoRu
   return (
     <Box key="confirm" flexDirection="column" marginTop={1}>
       <Text color={WARN}>Not saved yet. This change also turns on:</Text>
-      {rules.map(({ scope, id, when, how, waitSeconds }) => (
+      {rules.map(({ scope, id, when, how, ...rule }) => (
         <Box key={`confirm:${scope}:${id}`} flexDirection="column" marginLeft={INDENT}>
           <Box flexDirection="row" gap={1} flexWrap="wrap">
             <Text bold>{drawableText(id)}</Text>
@@ -365,7 +398,8 @@ function activatesQuestion({ Box, Text, Button }: AutoPaneElements, view: AutoRu
           <Box flexDirection="column" marginLeft={INDENT}>
             <Text>{drawableText(when)}</Text>
             {how === undefined ? null : <Text>{howText(how)}</Text>}
-            <Text dimColor>{waitText(waitSeconds === undefined ? {} : { waitSeconds })}</Text>
+            <Text dimColor>{waitText(rule)}</Text>
+            <Text dimColor>{levelText(rule)}</Text>
           </Box>
         </Box>
       ))}

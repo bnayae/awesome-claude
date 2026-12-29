@@ -372,7 +372,7 @@ describe('sensitivity', () => {
     expect(AUTO_SENSITIVITIES).toEqual(['strict', 'balanced', 'relaxed']);
     expect(SENSITIVITY_WORDS).toEqual({
       strict: { name: 'Strict', hint: 'Also stops on a risky word anywhere in the text around the question.' },
-      balanced: { name: 'Balanced', hint: 'Also stops on a risky word in the question, its options or a plan.' },
+      balanced: { name: 'Balanced', hint: 'Also stops on a risky word in the question, its options, a plan or the whole chat message.' },
       relaxed: { name: 'Relaxed', hint: 'Only the agent decides. No second check if it misjudges a risky step.' },
     });
   });

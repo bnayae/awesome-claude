@@ -19,7 +19,7 @@ export const AUTO_SENSITIVITIES: readonly AutoSensitivity[] = ['strict', 'balanc
 /** What the owner reads for each level. */
 export const SENSITIVITY_WORDS: Readonly<Record<AutoSensitivity, { readonly name: string; readonly hint: string }>> = {
   strict: { name: 'Strict', hint: 'Also stops on a risky word anywhere in the text around the question.' },
-  balanced: { name: 'Balanced', hint: 'Also stops on a risky word in the question, its options or a plan.' },
+  balanced: { name: 'Balanced', hint: 'Also stops on a risky word in the question, its options, a plan or the whole chat message.' },
   relaxed: { name: 'Relaxed', hint: 'Only the agent decides. No second check if it misjudges a risky step.' },
 };
 
