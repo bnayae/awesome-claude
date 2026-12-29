@@ -3,7 +3,7 @@ import type { Engine, FoundElement } from 'claude-code/testing'
 import type { On, RenderSurface } from 'claude-code'
 
 import { proof } from './hmac'
-import { formatClock, type AutoChangeAnswer, type AutoFileView, type AutoRulesView, type AutoRuleView } from './lib/herd-view.js'
+import { AUTO_SENSITIVITIES, formatClock, SENSITIVITY_WORDS, type AutoChangeAnswer, type AutoFileView, type AutoRulesView, type AutoRuleView } from './lib/herd-view.js'
 
 const HOME = '/home/test'
 const CWD = '/work/awesome-claude/packages'
@@ -94,8 +94,8 @@ function fake(on: On, answer: Fake['answer']): Fake {
   return world
 }
 
-const runCommand = ($: Engine) =>
-  $.command.run({ command: 'herd:auto', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 160 } })
+const runCommand = ($: Engine, command = 'herd:auto') =>
+  $.command.run({ command, args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 160 } })
 
 async function openPane($: Engine, surface: (typeof SURFACES)[number]) {
   await runCommand($)
@@ -725,7 +725,7 @@ for (const surface of SURFACES) {
     await type(ui, 'when', 'When new-gate')
     await ui.press({ key: 'form:save' })
     expect(changesOf(world)).toEqual([
-      { cwd: CWD, root: ROOT, expected: { project: null }, changes: [{ kind: 'add', scope: 'project', rule: { id: 'new-gate', when: 'When new-gate', enabled: true } }] },
+      { cwd: CWD, root: ROOT, expected: { project: null }, changes: [{ kind: 'add', scope: 'project', rule: { id: 'new-gate', when: 'When new-gate', enabled: true, sensitivity: 'balanced' } }] },
     ])
     expect(await isFormOpen(ui)).toBe(false)
     expect(await ui.find({ key: 'rule:project:new-gate' })).toBeTruthy()
@@ -834,7 +834,7 @@ test('auto: a new rule with a note, saved off, sends both', async ($, on) => {
   expect(changesOf(world)).toEqual([])
   await ui.press({ key: 'form:enabled' })
   await ui.press({ key: 'form:save' })
-  expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'x', when: '', enabled: false, note: 'why' } }] }])
+  expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'x', when: '', enabled: false, sensitivity: 'balanced', note: 'why' } }] }])
   await ui.unmount()
 })
 
@@ -1044,7 +1044,7 @@ test('auto: a control character, which no field can hold, does not blank the pan
   expect(await valueOf(ui, 'when')).toBeUndefined()
   expect((await ui.find({ type: 'Text', text: /hidden character/ }))?.text).toContain('a\uFFFDb')
   await ui.press({ key: 'form:save' })
-  expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'add', scope: 'user', rule: { id: '', when: typed, enabled: true } }] }])
+  expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'add', scope: 'user', rule: { id: '', when: typed, enabled: true, sensitivity: 'balanced' } }] }])
   await type(ui, 'when', 'ab')
   expect(await valueOf(ui, 'when')).toBe('ab')
   expect(await ui.find({ type: 'Text', text: /hidden character\. Each/ })).toBeFalsy()
@@ -1655,7 +1655,7 @@ for (const surface of SURFACES) {
     await typeHow(ui, 'h')
     await ui.press({ key: 'form:save' })
     expect(setsOf(world)).toEqual([
-      { cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'answer-gate', when: 'w', enabled: true, action: 'decide', how: 'h' } }] },
+      { cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'answer-gate', when: 'w', enabled: true, action: 'decide', how: 'h', sensitivity: 'balanced' } }] },
     ])
     await ui.unmount()
   })
@@ -1852,5 +1852,218 @@ test('auto: the question shows the new wait of the rule that is edited', async (
   await ui.press({ key: 'form:save' })
   expect(await questionText(ui)).toContain('waits 5 s')
   expect(await questionText(ui)).not.toContain('waits 30 s')
+  await ui.unmount()
+})
+
+const levelValue = async (ui: Ui) => (await ui.find({ key: 'form:sensitivity' }))?.props['value']
+const pickLevel = (ui: Ui, value: string) => ui.select({ key: 'form:sensitivity', value })
+/** The texts that are drawn, each in its own element, under one key. */
+const ownTexts = (el: FoundElement | undefined): readonly string[] => {
+  const texts = (children: readonly unknown[]): readonly string[] => children.flatMap((child): readonly string[] => {
+    if (!isRecord(child)) return []
+    const props = isRecord(child['props']) ? child['props'] : {}
+    const nested = Array.isArray(child['children']) ? child['children'] : Array.isArray(props['children']) ? props['children'] : []
+    return child['type'] === 'Text' ? [nested.join('')] : texts(nested)
+  })
+  return texts(el?.children ?? [])
+}
+const hints = Object.values(SENSITIVITY_WORDS).map(({ hint }) => hint)
+
+for (const surface of SURFACES) {
+  test(`auto ${surface}: the list shows the level of each rule, Strict when it has none, and no hint`, async ($, on) => {
+    fake(on, () => ok(view({ user: { rules: [rule('none'), ...AUTO_SENSITIVITIES.map((sensitivity) => rule(sensitivity, { sensitivity }))] } })))
+    const ui = await openPane($, surface)
+    for (const [id, name] of [['none', 'Strict'], ['strict', 'Strict'], ['balanced', 'Balanced'], ['relaxed', 'Relaxed']] as const) {
+      const drawn = ownTexts(await ui.find({ key: `rule:user:${id}` }))
+      expect(drawn).toContain(`Sensitivity: ${name}`)
+      for (const hint of hints) expect(drawn).not.toContain(hint)
+    }
+    await ui.unmount()
+  })
+
+  test(`auto ${surface}: an untrusted file shows each level in its own text before the trust button, and what Relaxed means`, async ($, on) => {
+    const rules = [rule('none', { status: 'untrusted' }), ...AUTO_SENSITIVITIES.map((sensitivity) => rule(sensitivity, { status: 'untrusted', sensitivity }))]
+    fake(on, () => ok(view({ project: { trusted: false, rules } })))
+    const ui = await openPane($, surface)
+    for (const [id, name] of [['none', 'Strict'], ['strict', 'Strict'], ['balanced', 'Balanced'], ['relaxed', 'Relaxed']] as const) {
+      const drawn = ownTexts(await ui.find({ key: `rule:project:${id}` }))
+      expect(drawn.filter((text) => text.includes('Sensitivity'))).toEqual([`Sensitivity: ${name}`])
+      expect(drawn.filter((text) => hints.includes(text))).toEqual(id === 'relaxed' ? [SENSITIVITY_WORDS.relaxed.hint] : [])
+    }
+    const text = section(await ui.find({ key: 'scope:project' })).text
+    expect(text.indexOf('Trust this file')).toBeGreaterThan(text.indexOf(SENSITIVITY_WORDS.relaxed.hint))
+    await ui.unmount()
+  })
+
+  test(`auto ${surface}: a new rule starts at Balanced, the hint follows the pick, and the pick is saved`, async ($, on) => {
+    const world = fake(on, routes(planView(), ok({ ok: true, view: planView() })))
+    const ui = await openPane($, surface)
+    await ui.press({ key: 'add' })
+    const picker = await ui.find({ key: 'form:sensitivity' })
+    expect(picker?.props['label']).toBe('Sensitivity')
+    expect(picker?.props['value']).toBe('balanced')
+    expect(picker?.props['options']).toEqual([{ value: 'strict', label: 'Strict' }, { value: 'balanced', label: 'Balanced' }, { value: 'relaxed', label: 'Relaxed' }])
+    const shownHints = async () => ownTexts(await ui.find({ key: 'form' })).filter((text) => hints.includes(text))
+    expect(await shownHints()).toEqual([SENSITIVITY_WORDS.balanced.hint])
+    for (const level of ['relaxed', 'strict'] as const) {
+      await pickLevel(ui, level)
+      expect(await levelValue(ui)).toBe(level)
+      expect(await shownHints()).toEqual([SENSITIVITY_WORDS[level].hint])
+    }
+    await type(ui, 'id', 'a')
+    await type(ui, 'when', 'w')
+    await ui.press({ key: 'form:save' })
+    expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'add', scope: 'user', rule: { id: 'a', when: 'w', enabled: true, sensitivity: 'strict' } }] }])
+    await ui.unmount()
+  })
+
+  test(`auto ${surface}: /herd:auto:rules opens the same pane on the list, and runs no model turn`, async ($, on) => {
+    const world = fake(on, () => ok(planView({ sensitivity: 'relaxed' })))
+    const ran = await runCommand($, 'herd:auto:rules')
+    expect(world.opened).toEqual([{ id: 'herd-auto', title: 'Automation rules' }])
+    expect(world.requests.map((r) => r.path)).toEqual(['/auto-rules/list'])
+    expect(world.passedOn).toEqual([])
+    expect(ran.text).toBe('Automation rules pane opened.')
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(ownTexts(await ui.find({ key: 'rule:user:plan-gate' }))).toContain('Sensitivity: Relaxed')
+    await ui.unmount()
+  })
+}
+
+test('auto: an old rule without a level shows Strict, and a new text, a move or a turn off writes no level', async ($, on) => {
+  const world = fake(on, routes(planView(), ok({ ok: true, view: planView() })))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  expect(await levelValue(ui)).toBe('strict')
+  expect(ownTexts(await ui.find({ key: 'form' }))).toContain(SENSITIVITY_WORDS.strict.hint)
+  await type(ui, 'when', 'A new text')
+  await ui.press({ key: 'form:save' })
+  await ui.press({ key: 'edit:user:plan-gate' })
+  await ui.select({ key: 'form:scope', value: 'local' })
+  await ui.press({ key: 'form:save' })
+  await ui.press({ key: 'toggle:user:plan-gate' })
+  expect(changesOf(world)).toHaveLength(3)
+  expect(changesOf(world)[0]).toMatchObject({ changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set: { when: 'A new text' } }] })
+  expect(JSON.stringify(changesOf(world))).not.toContain('sensitivity')
+  await ui.unmount()
+})
+
+for (const [what, from, picks, set] of [
+  ['Relaxed on a rule without a level', undefined, ['relaxed'], { sensitivity: 'relaxed' }],
+  // The owner picked it, so it is written.
+  ['Strict on a rule without a level', undefined, ['strict'], { sensitivity: 'strict' }],
+  ['Balanced on a relaxed rule', 'relaxed', ['balanced'], { sensitivity: 'balanced' }],
+] as const) {
+  test(`auto: picking ${what} sends only the level`, async ($, on) => {
+    const world = fake(on, routes(planView(from === undefined ? {} : { sensitivity: from }), ok({ ok: true, view: planView() })))
+    const ui = await openPane($, 'terminal')
+    await ui.press({ key: 'edit:user:plan-gate' })
+    for (const level of picks) await pickLevel(ui, level)
+    await ui.press({ key: 'form:save' })
+    expect(changesOf(world)).toEqual([{ cwd: CWD, root: ROOT, expected: { user: HASH.user }, changes: [{ kind: 'edit', scope: 'user', id: 'plan-gate', set }] }])
+    await ui.unmount()
+  })
+}
+
+test('auto: a level picked and put back sends nothing', async ($, on) => {
+  const world = fake(on, () => ok(planView({ sensitivity: 'relaxed' })))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  expect(await levelValue(ui)).toBe('relaxed')
+  await pickLevel(ui, 'strict')
+  await pickLevel(ui, 'relaxed')
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world)).toEqual([])
+  expect(await isFormOpen(ui)).toBe(false)
+  await ui.unmount()
+})
+
+for (const [what, before, after, name] of [
+  ['a looser level', {}, { sensitivity: 'relaxed' }, 'Relaxed'],
+  ['no level any more', { sensitivity: 'relaxed' }, {}, 'Strict'],
+] as const) {
+  test(`auto: after a stale refusal the form shows that the file has ${what} now, and keeps it`, async ($, on) => {
+    const fresh = planView(after, NEW_HASH)
+    const world = fake(on, routes(planView(before), refusal('stale', 'not what was shown', fresh)))
+    const ui = await openPane($, 'terminal')
+    await ui.press({ key: 'edit:user:plan-gate' })
+    expect(ownTexts(await ui.find({ key: 'form' })).filter((text) => text.startsWith('Sensitivity: '))).toEqual([])
+    await type(ui, 'note', 'n')
+    await ui.press({ key: 'form:save' })
+    expect(await formText(ui)).toContain('This rule changed in the file')
+    expect(ownTexts(await ui.find({ key: 'form' }))).toContain(`Sensitivity: ${name}`)
+    await ui.press({ key: 'form:save' })
+    expect(JSON.stringify(changesOf(world))).not.toContain('sensitivity')
+    await ui.unmount()
+  })
+}
+
+test('auto: a level that says Strict where there was none is no change to warn about', async ($, on) => {
+  const world = fake(on, () => ok(planView()))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'edit:user:plan-gate' })
+  world.answer = () => ok(planView({ sensitivity: 'strict' }, NEW_HASH))
+  await ui.press({ key: 'refresh' })
+  expect(await formText(ui)).not.toContain('This rule changed in the file')
+  await ui.unmount()
+})
+
+for (const [what, over, name] of [['its own level', { sensitivity: 'relaxed' }, 'Relaxed'], ['Strict without one', {}, 'Strict']] as const) {
+  test(`auto: the question shows ${what} for a rule that would turn on`, async ($, on) => {
+    const list = view({ user: { rules: [rule('g', over)] }, local: { rules: [rule('g')] } })
+    fake(on, routes(list, activates([{ scope: 'user', id: 'g' }], list)))
+    const ui = await openPane($, 'terminal')
+    await ui.press({ key: 'delete:local:g' })
+    await ui.press({ key: 'delete-yes' })
+    expect(ownTexts(await ui.find({ key: 'confirm:user:g' }))).toContain(`Sensitivity: ${name}`)
+    await ui.unmount()
+  })
+}
+
+for (const [what, pick, name] of [['the picked level', 'balanced', 'Balanced'], ['the level it keeps', undefined, 'Relaxed']] as const) {
+  test(`auto: the question shows ${what} of the rule that is edited`, async ($, on) => {
+    const list = view({ user: { rules: [rule('g', { status: 'overridden', by: 'local', sensitivity: 'relaxed' })] }, local: { rules: [rule('g')] } })
+    fake(on, routes(list, activates([{ scope: 'user', id: 'other' }], list)))
+    const ui = await openPane($, 'terminal')
+    await ui.press({ key: 'edit:user:g' })
+    await type(ui, 'id', 'other')
+    if (pick !== undefined) await pickLevel(ui, pick)
+    await ui.press({ key: 'form:save' })
+    expect(ownTexts(await ui.find({ key: 'confirm:user:other' })).filter((text) => text.startsWith('Sensitivity'))).toEqual([`Sensitivity: ${name}`])
+    await ui.unmount()
+  })
+}
+
+test('auto: /herd:auto:rules keeps an open form, its text and its level', async ($, on) => {
+  fake(on, () => ok(planView()))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'add' })
+  await type(ui, 'when', 'Half a text')
+  await pickLevel(ui, 'relaxed')
+  await runCommand($, 'herd:auto:rules')
+  expect(await valueOf(ui, 'when')).toBe('Half a text')
+  expect(await levelValue(ui)).toBe('relaxed')
+  await ui.unmount()
+})
+
+test('auto: with the option pane off, /herd:auto:rules goes on to the markdown command', { options: { pane: false } }, async ($, on) => {
+  const world = fake(on, () => ok(view()))
+  await runCommand($, 'herd:auto:rules')
+  expect(world.passedOn).toEqual(['herd:auto:rules'])
+  expect(world.opened).toEqual([])
+})
+
+test('auto: an older service that took over while the form was open: Save sends it nothing, offers the restart and keeps the level', async ($, on) => {
+  const world = fake(on, () => ok(planView()))
+  const ui = await openPane($, 'terminal')
+  await ui.press({ key: 'add' })
+  await type(ui, 'id', 'mine')
+  await pickLevel(ui, 'relaxed')
+  world.health = { protocol: 4, forged: false }
+  await ui.press({ key: 'form:save' })
+  expect(changesOf(world)).toEqual([])
+  expect(await formText(ui)).toContain('older than this plugin')
+  expect(await ui.find({ key: 'restart' })).toBeTruthy()
+  expect([await valueOf(ui, 'id'), await levelValue(ui)]).toEqual(['mine', 'relaxed'])
   await ui.unmount()
 })

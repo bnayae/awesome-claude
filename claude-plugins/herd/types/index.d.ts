@@ -34,6 +34,8 @@ export type HerdAutoDraft = {
     readonly how: string;
     /** Empty: the default wait. */
     readonly wait: string;
+    /** Empty: the rule has no level, so it counts as strict. */
+    readonly sensitivity: 'strict' | 'balanced' | 'relaxed' | '';
     /** Empty: no note. */
     readonly note: string;
     readonly enabled: boolean;
@@ -46,6 +48,8 @@ export type HerdAutoDraft = {
   readonly how: string;
   /** Seconds, as typed. Empty: the default wait. */
   readonly wait: string;
+  /** Empty: the owner picked none, so none is saved. */
+  readonly sensitivity: 'strict' | 'balanced' | 'relaxed' | '';
   readonly note: string;
   readonly enabled: boolean;
 };

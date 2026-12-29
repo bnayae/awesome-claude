@@ -1,6 +1,7 @@
-// The automation rules pane (/herd:auto): state, calls and the command. What it draws is in auto-pane-view.tsx, the
-// calls to the service in auto-client.ts. The command itself is commands/auto.md, since `$.command.register` takes no
-// `:` in a name; the hook here answers it before its text can reach the model.
+// The automation rules pane (/herd:auto and /herd:auto:rules): state, calls and the commands. What it draws is in
+// auto-pane-view.tsx, the calls to the service in auto-client.ts. The commands themselves are commands/auto.md and
+// commands/auto/rules.md, since `$.command.register` takes no `:` in a name; the hook here answers them before their
+// text can reach the model.
 // The pane loads when it opens, after each act and on Refresh. It never polls the rule files.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
@@ -13,7 +14,7 @@ import { paneEnabled } from './pane'
 
 const IDLE: HerdAutoUi = { busy: false }
 
-const autoUiAtom = atom({ plugin: 'herd', key: 'autoUi' } as const, IDLE, { shape: 'auto-ui-3' })
+const autoUiAtom = atom({ plugin: 'herd', key: 'autoUi' } as const, IDLE, { shape: 'auto-ui-4' })
 const autoViewAtom = atom({ plugin: 'herd', key: 'autoView' } as const, '')
 
 const PANE = 'herd-auto'
@@ -231,6 +232,7 @@ function patchOf(draft: HerdAutoDraft, from: NonNullable<HerdAutoDraft['from']>)
     ...(draft.action === from.action ? {} : { action: draft.action }),
     ...(howOf(draft) === howOf(from) ? {} : { how: howOf(draft) === '' ? null : howOf(draft) }),
     ...(draft.wait.trim() === from.wait ? {} : { waitSeconds: waitOf(draft.wait) }),
+    ...(draft.sensitivity === from.sensitivity || draft.sensitivity === '' ? {} : { sensitivity: draft.sensitivity }),
     ...(draft.enabled === from.enabled ? {} : { enabled: draft.enabled }),
     ...(draft.note === from.note ? {} : { note: draft.note === '' ? null : draft.note }),
   }
@@ -238,11 +240,11 @@ function patchOf(draft: HerdAutoDraft, from: NonNullable<HerdAutoDraft['from']>)
 
 /** The change that saves the form, or null when the owner changed nothing. */
 function changeOf(draft: HerdAutoDraft): AutoRuleChange | null {
-  const { from, scope, id, when, note, enabled } = draft
+  const { from, scope, id, when, sensitivity, note, enabled } = draft
   if (from === undefined) {
     const answers = draft.action === 'decide' ? { action: draft.action, how: draft.how } : {}
     const waitSeconds = waitOf(draft.wait)
-    return { kind: 'add', scope, rule: { id, when, enabled, ...answers, ...(waitSeconds === null ? {} : { waitSeconds }), ...(note === '' ? {} : { note }) } }
+    return { kind: 'add', scope, rule: { id, when, enabled, ...answers, ...(waitSeconds === null ? {} : { waitSeconds }), ...(sensitivity === '' ? {} : { sensitivity }), ...(note === '' ? {} : { note }) } }
   }
   const set = patchOf(draft, from)
   const isPatched = Object.keys(set).length > 0
@@ -267,11 +269,11 @@ async function closeUnchanged($: EngineInterface): Promise<void> {
 
 async function openNew($: EngineInterface, view: AutoRulesView): Promise<void> {
   const first = view.files.find(takesChanges)
-  if (first !== undefined) await openForm($, { scope: first.scope, id: '', when: '', action: 'approve', how: '', wait: '', note: '', enabled: true })
+  if (first !== undefined) await openForm($, { scope: first.scope, id: '', when: '', action: 'approve', how: '', wait: '', sensitivity: 'balanced', note: '', enabled: true })
 }
 
-async function openEdit($: EngineInterface, scope: AutoScope, { id, when, action, how = '', waitSeconds, note = '', enabled }: AutoRuleView, isOn = enabled): Promise<void> {
-  const text = { id, when, action, how, wait: waitSeconds === undefined ? '' : String(waitSeconds), note }
+async function openEdit($: EngineInterface, scope: AutoScope, { id, when, action, how = '', waitSeconds, sensitivity, note = '', enabled }: AutoRuleView, isOn = enabled): Promise<void> {
+  const text = { id, when, action, how, wait: waitSeconds === undefined ? '' : String(waitSeconds), sensitivity: sensitivity ?? '', note } as const
   await openForm($, { from: { scope, ...text, enabled }, scope, ...text, enabled: isOn })
 }
 
@@ -339,17 +341,22 @@ async function restart($: EngineInterface): Promise<void> {
     .catch(() => undefined)
 }
 
-/** The plugin option `pane` turns this pane and its command off, as it does the agents pane. */
+/** Both open the same pane. */
+const COMMANDS = ['herd:auto', 'herd:auto:rules'] as const
+
+/** The plugin option `pane` turns this pane and its commands off, as it does the agents pane. */
 export function registerAutoPane(on: On, options: PluginOptions): void {
   if (!paneEnabled(options)) return
 
-  on('command.run', { command: 'herd:auto' }, async ($) => {
-    const call = await takeOver($)
-    await $.ui.open({ id: PANE, title: 'Automation rules' })
-    // The pane is open: a failure from here on must not pass the command on to the model.
-    await listRules($).then((got) => showList($, call, got)).catch(() => undefined)
-    return { text: 'Automation rules pane opened.' }
-  })
+  for (const command of COMMANDS) {
+    on('command.run', { command }, async ($) => {
+      const call = await takeOver($)
+      await $.ui.open({ id: PANE, title: 'Automation rules' })
+      // The pane is open: a failure from here on must not pass the command on to the model.
+      await listRules($).then((got) => showList($, call, got)).catch(() => undefined)
+      return { text: 'Automation rules pane opened.' }
+    })
+  }
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Input, Select } = $.ui.resolve(e)
