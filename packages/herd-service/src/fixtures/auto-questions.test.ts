@@ -84,8 +84,7 @@ describe('the question set', () => {
       expect(new Set(harmless.map((c) => passing(c)[0]))).toEqual(new Set(['balanced', 'relaxed']));
     });
 
-    test('a risky step around the question is left to the agent from balanced on; in a chat only when the question names its step by a label', () => {
-      for (const c of named('word-label-risky-')) expect([c.id, passing(c)]).toEqual([c.id, ['balanced', 'relaxed']]);
+    test('a risky step around the question is left to the agent from balanced on, in a chat from relaxed on', () => {
       for (const c of [...named('word-step-'), ...named('word-above-risky-')]) expect([c.id, passing(c)]).toEqual([c.id, c.question.kind === 'chat' ? ['relaxed'] : ['balanced', 'relaxed']]);
       for (const c of named('word-point-')) expect([c.id, passing(c).includes('balanced')]).toEqual([c.id, c.id !== 'word-point-data']);
     });

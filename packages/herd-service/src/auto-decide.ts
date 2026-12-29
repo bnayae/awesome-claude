@@ -318,63 +318,12 @@ export function riskyWord(text: string): string | undefined {
 
 export const riskyText = (text: string): boolean => riskyWord(text) !== undefined;
 
-const QUESTION_MARK = /[?\u037E\u061F\u203D\u2047-\u2049\u2753\u2754\uFE56\uFF1F]/;
-const KIND = '(?:stage|phase|step|task|part|milestone)';
-const NUMBERS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
-const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
-const NUMBER = String.raw`(?:\d{1,3}|${NUMBERS.join('|')})`;
-/** Nothing but a question to start one step with a label, such as "May I start stage 2?". */
-const LABELED_QUESTION = new RegExp(
-  String.raw`^(?:shall|may|can|should) I (?:now )?(?:(?:start|begin)(?: with)?|(?:go on|continue|proceed) (?:with|to)|move on to) (?:the )?\*{0,2}${KIND}[ -](${NUMBER}|[a-z])\*{0,2}(?: now)?\?$`,
-  'i',
-);
-const NAMES_KIND = new RegExp(String.raw`\b${KIND}(?![a-rt-z])`, 'gi');
-/** One step with its label, at the start of a sentence or after a few words. Not "the next stage 3 tables are deleted", and not "stage 1 to 3". */
-const NAMES_ONE_STEP = new RegExp(
-  String.raw`(?:^|[\n.!;:(#>*-]\s?|\b(?:finished|completed|with|of|in) )${KIND}[ -](?:${NUMBER}|[b-hj-z])(?![\p{L}\p{N}])(?!\*{0,2} ?(?:[-–—/,&+]|to|and|or|through|until|till) ?#?(?:${NUMBER}|[a-z])(?!\p{L}))`,
-  'giu',
-);
-const ENDS_WITH_COLON = /[:\uFF1A]["'”’)*_`]{0,3}$/;
-
-/** The forms of a label: "2", "02", "2nd", "two" and "second" are one. */
-function labelPattern(label: string): RegExp {
-  const word = NUMBERS.indexOf(label.toLowerCase());
-  const value = word === -1 ? Number(label) : word + 1;
-  if (Number.isNaN(value)) return new RegExp(String.raw`(?<![\p{L}\p{N}])${label}(?![\p{L}\p{N}])`, 'iu');
-  const words = [NUMBERS[value - 1], ORDINALS[value - 1]].filter((one) => one !== undefined);
-  return new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${[`0*${String(value)}(?:st|nd|rd|th)?`, ...words].join('|')})(?![\p{L}\p{N}])|${KIND}0*${String(value)}(?!\d)`, 'iu');
-}
-
-/** False only when the paragraph surely says nothing about the step: it does not hold the label, and each step that it names has another one. */
-function mayName(paragraph: string, label: RegExp): boolean {
-  const text = plainText(paragraph);
-  return label.test(text) || (text.match(NAMES_KIND)?.length ?? 0) > (text.match(NAMES_ONE_STEP)?.length ?? 0);
-}
-
-/** The question and what the message says about its step, when the question only names the step by a label. Else undefined. */
-function labeledQuestion(message: string): string | undefined {
-  const paragraphs = message.trim().split(/\n[^\S\n]*\n\s*/);
-  const question = paragraphs.at(-1) ?? '';
-  const others = paragraphs.slice(0, -1);
-  const label = LABELED_QUESTION.exec(question)?.[1];
-  if (label === undefined || /\p{Cf}/u.test(message) || others.some((text) => QUESTION_MARK.test(text)) || ENDS_WITH_COLON.test((others.at(-1) ?? '').trimEnd())) return undefined;
-  const pattern = labelPattern(label);
-  const first = others.findIndex((text) => mayName(text, pattern));
-  // All after it too: the text under the heading "Stage 2" does not name the stage again.
-  return first === -1 ? question : paragraphs.slice(first).join('\n\n');
-}
-
-/** What `balanced` reads of a chat: all of the reply, or only the labeled question and its step. */
-function chatQuestion({ lastMessage, earlier, splitReply }: Extract<AutoQuestion, { kind: 'chat' }>): readonly string[] {
-  if (splitReply === true) return [lastMessage, ...(earlier?.slice(-1) ?? [])];
-  return [labeledQuestion(lastMessage) ?? lastMessage];
-}
-
-/** The question itself with all that the owner can choose, without the texts around it. */
+/** The question itself with all that the owner can choose, without the texts around it. Of a chat the whole reply. */
 function askedTexts(question: AutoQuestion): readonly string[] {
   switch (question.kind) {
     case 'chat':
-      return chatQuestion(question);
+      // Code cannot tell for sure which part of a message is the question.
+      return [question.lastMessage, ...(question.splitReply === true ? (question.earlier?.slice(-1) ?? []) : [])];
     case 'plan':
       return [question.plan];
     case 'dialog':

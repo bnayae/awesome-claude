@@ -44,7 +44,7 @@ var AUTO_WAIT_MAX_S = 600;
 var AUTO_SENSITIVITIES = ["strict", "balanced", "relaxed"];
 var SENSITIVITY_WORDS = {
   strict: { name: "Strict", hint: "Also stops on a risky word anywhere in the text around the question." },
-  balanced: { name: "Balanced", hint: "Also stops on a risky word in the question, its options or a plan." },
+  balanced: { name: "Balanced", hint: "Also stops on a risky word in the question, its options, a plan or the whole chat message." },
   relaxed: { name: "Relaxed", hint: "Only the agent decides. No second check if it misjudges a risky step." }
 };
 var RULE_TEXT_MAX = 300;

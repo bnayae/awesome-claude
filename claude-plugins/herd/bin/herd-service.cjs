@@ -6453,50 +6453,10 @@ function riskyWord(text3) {
   return mixesScripts(plain) ? "a word with mixed alphabets" : void 0;
 }
 var riskyText = (text3) => riskyWord(text3) !== void 0;
-var QUESTION_MARK = /[?\u037E\u061F\u203D\u2047-\u2049\u2753\u2754\uFE56\uFF1F]/;
-var KIND = "(?:stage|phase|step|task|part|milestone)";
-var NUMBERS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
-var ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
-var NUMBER = String.raw`(?:\d{1,3}|${NUMBERS.join("|")})`;
-var LABELED_QUESTION = new RegExp(
-  String.raw`^(?:shall|may|can|should) I (?:now )?(?:(?:start|begin)(?: with)?|(?:go on|continue|proceed) (?:with|to)|move on to) (?:the )?\*{0,2}${KIND}[ -](${NUMBER}|[a-z])\*{0,2}(?: now)?\?$`,
-  "i"
-);
-var NAMES_KIND = new RegExp(String.raw`\b${KIND}(?![a-rt-z])`, "gi");
-var NAMES_ONE_STEP = new RegExp(
-  String.raw`(?:^|[\n.!;:(#>*-]\s?|\b(?:finished|completed|with|of|in) )${KIND}[ -](?:${NUMBER}|[b-hj-z])(?![\p{L}\p{N}])(?!\*{0,2} ?(?:[-–—/,&+]|to|and|or|through|until|till) ?#?(?:${NUMBER}|[a-z])(?!\p{L}))`,
-  "giu"
-);
-var ENDS_WITH_COLON = /[:\uFF1A]["'”’)*_`]{0,3}$/;
-function labelPattern(label) {
-  const word = NUMBERS.indexOf(label.toLowerCase());
-  const value = word === -1 ? Number(label) : word + 1;
-  if (Number.isNaN(value)) return new RegExp(String.raw`(?<![\p{L}\p{N}])${label}(?![\p{L}\p{N}])`, "iu");
-  const words = [NUMBERS[value - 1], ORDINALS[value - 1]].filter((one) => one !== void 0);
-  return new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${[`0*${String(value)}(?:st|nd|rd|th)?`, ...words].join("|")})(?![\p{L}\p{N}])|${KIND}0*${String(value)}(?!\d)`, "iu");
-}
-function mayName(paragraph, label) {
-  const text3 = plainText(paragraph);
-  return label.test(text3) || (text3.match(NAMES_KIND)?.length ?? 0) > (text3.match(NAMES_ONE_STEP)?.length ?? 0);
-}
-function labeledQuestion(message) {
-  const paragraphs = message.trim().split(/\n[^\S\n]*\n\s*/);
-  const question = paragraphs.at(-1) ?? "";
-  const others = paragraphs.slice(0, -1);
-  const label = LABELED_QUESTION.exec(question)?.[1];
-  if (label === void 0 || new RegExp("\\p{Cf}", "u").test(message) || others.some((text3) => QUESTION_MARK.test(text3)) || ENDS_WITH_COLON.test((others.at(-1) ?? "").trimEnd())) return void 0;
-  const pattern = labelPattern(label);
-  const first = others.findIndex((text3) => mayName(text3, pattern));
-  return first === -1 ? question : paragraphs.slice(first).join("\n\n");
-}
-function chatQuestion({ lastMessage, earlier, splitReply }) {
-  if (splitReply === true) return [lastMessage, ...earlier?.slice(-1) ?? []];
-  return [labeledQuestion(lastMessage) ?? lastMessage];
-}
 function askedTexts(question) {
   switch (question.kind) {
     case "chat":
-      return chatQuestion(question);
+      return [question.lastMessage, ...question.splitReply === true ? question.earlier?.slice(-1) ?? [] : []];
     case "plan":
       return [question.plan];
     case "dialog":
