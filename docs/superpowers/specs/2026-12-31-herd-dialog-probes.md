@@ -12,21 +12,21 @@ Date: 2026-12-31. Claude Code 2.1.358, model Sonnet. For step 3 of `2026-12-31-h
 ## How
 
 A small test plugin with a `PermissionRequest` hook that waits 8 s (20 s in the "owner first" cases), then prints one
-decision. Each case ran 3 times per host, and all runs of a case gave the same result. No Herd code ran.
+decision. Each case ran 3 times per host that its row names, and all runs of a case gave the same result. No Herd code ran.
 
 - **Terminal**: an interactive session in tmux.
 - **Host**: the SDK host protocol (stream-json, permission prompts over stdio), twice with the entry name of VS Code and
   once with that of Claude Desktop. The apps themselves did not run.
 
-The texts come from the transcripts. `<...>` stands for a part left out, and `-` for a long dash.
+The texts come from the transcripts. `<first option>` stands for the label of the option, which changed from run to run. `<...>` stands for a part left out, and `-` for a long dash.
 
 ## Results
 
 | Case, in both hosts | The dialog | What Claude got, word for word |
 |---|---|---|
 | One question, own text | Closed | `The user answered: "<question>"="Teal, but "soft" (own text HK1)". Read the answers carefully - they may request clarification, changes, or that you not proceed - and follow what they actually say.` |
-| Several options allowed: one option and own text, joined with `, ` | Closed | The same, with `"<question>"="Event details, a guest book (own text HK2)"` |
-| Two questions, own text for the second | Closed | The same, with `"<question 1>"="Warm red", "<question 2>"="Next to the old mill (own text HK3)"` |
+| Several options allowed: one option and own text, joined with `, ` | Closed | The same, with `"<question>"="<first option>, a guest book (own text HK2)"` |
+| Two questions, own text for the second | Closed | The same, with `"<question 1>"="<first option>", "<question 2>"="Next to the old mill (own text HK3)"` |
 | Plan, `deny` with a message | Closed. A new one opened with the changed plan | An error result with only the message: `Add a last step that rings a small bell (reason HK4)` |
 | Plan, `deny` with no message | Closed | An error result. Terminal: `Permission denied by hook`. Host: `Permission denied by PermissionRequest hook` |
 | Plan, `allow` | Closed | `User has approved your plan. You can now start coding. <...>` |
@@ -48,7 +48,8 @@ The dialog left the terminal within 0.5 s. The host got `control_cancel_request`
 | Default | Host | Default. The first file edit opened a permission prompt |
 | "Accept edits" | Terminal, host | "Accept edits". The file was written with no prompt |
 
-Shift+Tab in the terminal goes through "accept edits" to plan mode, which may explain the result of the earlier probe.
+Shift+Tab in the terminal goes through "accept edits" to plan mode, which may explain the result of the earlier probe in
+`2026-12-27-herd-auto-everywhere-design.md`.
 
 **The owner and the hook together**
 
@@ -71,8 +72,8 @@ Shift+Tab in the terminal goes through "accept edits" to plan mode, which may ex
 
 | Card | May be built | Stays in the session's own dialog |
 |---|---|---|
-| Question dialog | The options, several where it allows several, and a text box for each question. Join several choices and own text with `, `. The hook's check already takes any text | Nothing that we tested |
-| Plan | **Approve** and **Reject** with a reason | A choice of the mode after approval, and changes to the plan's text (both not tested) |
+| Question dialog | The options, several where it allows several, and a text box for each question. Join several choices and own text with `, `. Tested: one option and own text. Two or more options together are not tested, but the SDK page says to join the labels so. The hook's check already takes any text | Nothing that we tested |
+| Plan | **Approve** and **Reject** with a reason. Herd's hook can print only an approval today, so Reject needs a change there | For now, a choice of the mode after approval and changes to the plan's text. Both are not tested. The hooks page describes `updatedPermissions` with `setMode` for the mode |
 | Permission prompt | **Allow** and **Deny**, as today. This probe did not test them | Not tested here: "do not ask again" and changes to the input |
 
 Rules that follow:
@@ -80,12 +81,14 @@ Rules that follow:
 1. **Reject always sends a message.** It first says that the owner rejected the plan on the Herd page, then gives the
    reason, if there is one. Claude gets nothing else. Test the final wording, as this probe did not.
 2. **Change the text about Approve.** For example: "Claude leaves plan mode and goes back to the mode from before". The same
-   claim is in the plugin README and in a comment in `auto-decide.ts`.
+   claim is in the plugin README, in a comment in `auto-decide.ts` and in `2026-12-27-herd-auto-everywhere-design.md`.
 3. **The card must close when the owner answers in the session.** The hook does not learn it, so the service must see it from
-   other events. After a rejected plan, that can take until Claude's next step. A click before that has no effect, so the
-   page must not say that Claude got it.
+   other events. After a rejected plan, that can take until Claude's next step. A late approval or answer had no effect. A late Reject was not tested. So
+   the page must not say that Claude got it.
 
 ## Where the docs and the runs differ
+
+The pages were read on 2026-12-31.
 
 - The [hooks page](https://code.claude.com/docs/en/hooks) says that `answers` holds the label of an option. It does not name
   own text. The [SDK page](https://code.claude.com/docs/en/agent-sdk/user-input) allows own text, and the hook takes it too.
@@ -96,6 +99,8 @@ Rules that follow:
 ## Not tested
 
 - The real VS Code and Claude Desktop apps, other Claude Code versions and other models.
+- Two or more options of one question together, and a label that holds `, `.
+- A late Reject, and a late answer to a question while the next question is open.
 - Two answers at almost the same moment, and a host that answers after the hook.
 - The fields `response` and `interrupt`, and `answers` as a list. Text with line breaks.
 - Esc in a dialog, a rejection with no text by the owner, and dialogs of subagents.
