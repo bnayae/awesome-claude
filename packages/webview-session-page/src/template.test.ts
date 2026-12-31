@@ -1587,7 +1587,7 @@ describe('the card of a turn end', () => {
   });
 
   describe('a reply that surely or perhaps did not arrive when its card goes', () => {
-    const LOST = 'A rule answered this question first. Your reply may not have arrived. Check the chat before you send it again.';
+    const LOST = 'A rule answered before you did. Your reply may not have arrived. Check the chat before you send it again.';
     const lost = (): HTMLElement => byId('replyLost');
     const given = (id: string, over: Partial<AutoContinue> = {}): AutoContinue =>
       ({ id, at: NOW, kind: 'chat', ruleId: 'a', scope: 'user', question: 'Which build?', answer: 'In-session', why: '', ...over });

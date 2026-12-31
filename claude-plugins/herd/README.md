@@ -101,7 +101,7 @@ Claude gets your answer as your own prompt. The chat labels it as a prompt from 
 |---|---|
 | Could not send. Try again, or answer in the chat. | Claude did not get it. Your text and your selection stay on the card. |
 | It may not have arrived. Check the chat before you send it again. | Herd does not know if Claude got it. If you send it again, Claude may get it twice. The card also says this when the Herd service stops or restarts while it sends. Then you can copy the answer. |
-| A rule answered this question first. Your reply may not have arrived. Check the chat before you send it again. | A rule's answer reached Claude before your reply. The card is closed, and your reply stays in a box of its own, to copy, until you close it. |
+| A rule answered before you did. Your reply may not have arrived. Check the chat before you send it again. | A rule's answer reached Claude before your reply. The card is closed, and your reply stays in a box of its own, to copy, until you close it. |
 
 Herd must run inside the session: in the terminal, Claude Desktop or the VS Code chat panel, also with the pane off. Elsewhere, as in `claude -p`, the button is **Copy the answer**: paste it into the chat. There, a click on an option only selects it. The same goes for a session that started with an older plugin, until you restart it. Update the plugin and the VS Code extension together.
 

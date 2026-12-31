@@ -1095,7 +1095,7 @@ function setLive(on, text) {
   const lostBox = document.getElementById("replyLost");
   const lostSay = document.getElementById("replyLostSay");
   const lostText = document.getElementById("replyLostText");
-  const REPLY_LOST = "A rule answered this question first. Your reply may not have arrived. Check the chat before you send it again.";
+  const REPLY_LOST = "A rule answered before you did. Your reply may not have arrived. Check the chat before you send it again.";
   lostRef.onSnapshot(snap => {
     const lost = snap.exists ? snap.data() : null;
     const shows = typeof lostRef.close === "function" && !!lost && typeof lost.text === "string";
