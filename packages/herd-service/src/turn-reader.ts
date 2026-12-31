@@ -1,4 +1,7 @@
-import { drawableText, isFinished, isRecord, parseTurnCard, safeWords, type TaskState, type TurnCard } from '@herd/model';
+import {
+  ASKS_MAX, DONE_MAX, OPTION_MAX, OPTIONS_MAX, QUESTION_MAX, SUGGESTION_MAX,
+  drawableText, isFinished, isRecord, parseTurnCard, safeWords, type TaskState, type TurnCard,
+} from '@herd/model';
 import { fenced } from './auto-decide.js';
 import { claudeHelper } from './summarizer.js';
 
@@ -15,14 +18,6 @@ export type ReadTurnEnd = (end: TurnEnd, signal?: AbortSignal) => Promise<TurnCa
 export const READER_TIMEOUT_MS = 30_000;
 const ROWS_MAX = 30;
 const TITLE_MAX = 200;
-
-/** The limits of `parseTurnCard`. */
-const ASKS_MAX = 4;
-const OPTIONS_MAX = 6;
-const QUESTION_MAX = 300;
-const OPTION_MAX = 80;
-const DONE_MAX = 300;
-const SUGGESTION_MAX = 500;
 
 const NO_QUESTION = 'Claude is waiting for you';
 const NO_STAGE = 'The stage is done.';

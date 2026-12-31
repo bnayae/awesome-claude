@@ -31,4 +31,4 @@ export { AUTO_CONTINUES_MAX, AUTO_LOOP_CAP, AUTO_SCOPES, AUTO_SENSITIVITIES, AUT
 export { parseDialogItems, type AnswerDecision, type AutoDecision, type AutoItem, type AutoOption, type AutoQuestion, type AutoStopReason } from './auto-question.js';
 export { applyRuleChanges, completeIds, isComplete, newlyActive, touchedScopes, unreadableCount, type AutoRuleChange, type EditCode, type EditResult, type RawRuleFiles, type RulePatch, type RuleRef } from './auto-rules-edit.js';
 export { AUTO_CHANGES_MAX, drawableText, parseAutoChangeAnswer, parseAutoChangeRequest, parseAutoListRequest, parseAutoRuleChange, parseAutoRulesView, parseAutoTrustRequest, type AutoChangeAnswer, type AutoChangeCode, type AutoChangeRequest, type AutoFileView, type AutoListRequest, type AutoLogView, type AutoRulesView, type AutoRuleView, type AutoTrustRequest } from './auto-rules-api.js';
-export { cardText, parseTurnCard, replyPrompt, type TurnAsk, type TurnCard, type TurnReply } from './turn-card.js';
+export { ASKS_MAX, DONE_MAX, OPTION_MAX, OPTIONS_MAX, QUESTION_MAX, SUGGESTION_MAX, cardText, parseTurnCard, replyPrompt, type TurnAsk, type TurnCard, type TurnReply } from './turn-card.js';

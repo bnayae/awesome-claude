@@ -19,12 +19,13 @@ export interface TurnReply {
   readonly text: string;
 }
 
+/** The limits of a card. */
 export const ASKS_MAX = 4;
-const OPTIONS_MAX = 6;
-const QUESTION_MAX = 300;
-const OPTION_MAX = 80;
-const DONE_MAX = 300;
-const SUGGESTION_MAX = 500;
+export const OPTIONS_MAX = 6;
+export const QUESTION_MAX = 300;
+export const OPTION_MAX = 80;
+export const DONE_MAX = 300;
+export const SUGGESTION_MAX = 500;
 
 /** The rule of `validText`, with a length of its own: a suggestion is longer than a text of a rule. */
 function isModelText(value: unknown, max: number): value is string {
