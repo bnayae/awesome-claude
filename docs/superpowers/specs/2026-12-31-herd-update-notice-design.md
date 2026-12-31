@@ -1,6 +1,6 @@
 # Herd: a notice when a new version is out
 
-Date: 2026-12-31. Status: waits for the owner's approval. Size: a small project.
+Date: 2026-12-31. Status: approved by the owner on 31 December 2026, on the Herd page. Size: a small project.
 
 ## Why
 
