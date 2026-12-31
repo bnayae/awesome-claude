@@ -77,7 +77,7 @@ Pick the view that fits:
 | One job's tasks in detail | `/herd:monitor`, or ask for a task monitor; the Herd page shows it |
 | The same, on a page you can open from your phone | Ask in the chat for the claude.ai page |
 
-Every session has a live Herd page on this machine (`http://localhost:<port>/m/<session>`, or `127.0.0.1` when another program holds `::1` on that port). It shows the session's title, summary, progress, task groups, activity charts, subagents, its ask card, the card of a turn end, the cards of automatic answers and **Recent answers**. A pending permission prompt, a question dialog and a plan approval show read-only. The page has no Allow or Deny, so answer them in the session. Open it from the agent view's **Monitor in browser** (row's Open menu, for running and ended sessions; it starts the Herd service when it is down), from the `/herd` pane's `Monitor: <url>` line, or from the row above the prompt, next to the model and the status line: `◉ Session monitor · <current step> · Open monitor ↗`, or `◉ Task monitor ■■■■■ 3/5 tasks · Open monitor ↗` when the session has tasks, with `? waiting for you` only while a question is open. The row stays after Claude's turn ends. When a session also has a claude.ai page from `/herd:monitor`, the pane shows it as `Task page: <url>` and the Herd page links to it.
+Every session has a live Herd page on this machine (`http://localhost:<port>/m/<session>`, or `127.0.0.1` when another program holds `::1` on that port). It shows the session's title, summary, progress, task groups, activity charts, subagents, its ask card, the card of a turn end, the cards of automatic answers and **Recent answers**. A pending permission prompt, a question dialog and a plan approval show read-only. The page has no Allow or Deny, so answer them in the session. Open it from the agent view's **Monitor in browser** (row's Open menu, for running and ended sessions; it starts the Herd service when it is down), from the `/herd` pane's `Monitor: <url>` line, or from the row above the prompt, next to the model and the status line: `◉ Session monitor · <current step> · Open monitor ↗`, or `◉ Task monitor ■■■■■ 3/5 tasks · Open monitor ↗` when the session has tasks, with `? waiting for you` only while a question or a next step is open. The row stays after Claude's turn ends. When a session also has a claude.ai page from `/herd:monitor`, the pane shows it as `Task page: <url>` and the Herd page links to it.
 
 ### Answer a question from the chat on the page
 
@@ -90,16 +90,17 @@ If a stage ended and work is left, the card says **Stage done**. It suggests the
 
 - You can edit the text. **Go** sends it.
 - **Dismiss** closes the card, and the session shows as idle.
-- Nothing sends a next step by itself: no rule and no timer. Finished work with nothing left shows no card.
+- Nothing sends a next step by itself: no rule and no timer.
+- Finished work with nothing left should show no card. The Haiku model decides this, and it can be wrong. Your next prompt clears the card.
 
-Claude gets your answer as your own prompt. It must not start with `/`. A text that starts with `!` or `#` is plain text for Claude: `!` runs no shell command. The card says **Sending…** until Claude has the answer. If you answer in the chat first, the card closes.
+Claude gets your answer as your own prompt. It must not start with `/`. In the terminal, with Claude Code 2.1.358, a text that starts with `!` or `#` went to Claude as plain text: `!` ran no shell command. Other apps and versions were not checked. The card says **Sending…** until Claude has the answer. If you answer in the chat first, the card closes.
 
 | The card says | What it means |
 |---|---|
 | Could not send. Try again, or answer in the chat. | Claude did not get it. Your text and your selection stay on the card. |
 | It may not have arrived. Check the chat before you send it again. | Herd does not know if Claude got it. If you send it again, Claude may get it twice. |
 
-Herd must run inside the session: in the terminal, Claude Desktop or the VS Code chat panel, also with the pane off. Elsewhere, as in `claude -p`, the button is **Copy the answer**: paste it into the chat. The same goes for a session that started with an older plugin, until you restart it. Update the plugin and the VS Code extension together.
+Herd must run inside the session: in the terminal, Claude Desktop or the VS Code chat panel, also with the pane off. Elsewhere, as in `claude -p`, the button is **Copy the answer**: paste it into the chat. There, a click on an option only selects it. The same goes for a session that started with an older plugin, until you restart it. Update the plugin and the VS Code extension together.
 
 Known limit: a prompt that you type in the chat just after Herd handed over your answer reaches Claude next to it. Claude then gets both.
 
