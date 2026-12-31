@@ -1,6 +1,6 @@
 # Herd: make an automation rule from a question
 
-Date: 2026-12-31. Status: waits for the owner's approval. Size: a project.
+Date: 2026-12-31. Status: approved by the owner on 31 December 2026, on the Herd page. Size: a project.
 
 Builds on:
 - `2026-12-23-herd-auto-continue-design.md`: rule files, trust, hard limits.
