@@ -674,6 +674,16 @@ describe('a reply of the owner', () => {
     expect(letter.got).toEqual(['lost']);
   });
 
+  test('one whose hook never came, and the mod goes away: an answer of a rule that waits since is kept', () => {
+    out();
+    undos.done('s1', 'o1');
+    advance(10 * S);
+    expect(present.at(-1)).toBe(false);
+    undos.sendAnswer('s1', chat());
+    advance(60 * S);
+    expect(take()).toMatchObject({ kind: 'answer', answerId: 'c1' });
+  });
+
   test('says if the hook was seen before', () => {
     const seen: boolean[] = [];
     const arrived = (_at: number, isSeen: boolean): void => { seen.push(isSeen); };

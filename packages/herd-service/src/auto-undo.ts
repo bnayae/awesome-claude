@@ -236,7 +236,7 @@ export function createUndos(deps: UndoDeps): Undos {
       box.queue = [];
       for (const letter of waiting) letter.dropped();
       const forgetEmpty = (): void => {
-        if (box.expected.length === 0 && box.undoing.length === 0) boxes.delete(sessionId);
+        if (box.expected.length === 0 && box.undoing.length === 0 && box.queue.length === 0) boxes.delete(sessionId);
       };
       forgetEmpty();
       // No look of the mod comes any more that would forget them.
