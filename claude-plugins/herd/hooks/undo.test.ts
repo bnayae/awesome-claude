@@ -16,6 +16,14 @@ const owner: Prompt = { kind: 'owner', answerId: 'o1', text: 'Take the blue one.
 /** A session with a service that hands out `service.next` once. `steps`: what the loop did to Claude. */
 function world(on: On) {
   mock.env(on, { HOME: '/home/test' })
+  /** How many requests there were when the loop last went to sleep. */
+  let sleptAfter = -1
+  // Before the clock of the mock, so that this hook sees the sleep. The matcher takes each one: the mock has the plain hook.
+  on('clock.sleep', { ms: /^/ }, (_, e, next) => {
+    const sleeping = next(e)
+    sleptAfter = requests.length
+    return sleeping
+  })
   const clock = mock.clock(on, { now: 1_000 })
   const requests: Request[] = []
   /** The prompts of the owner that the service was told of. */
@@ -40,7 +48,8 @@ function world(on: On) {
   on('http.fetch', async (_, e) => {
     const path = e.url.replace(`http://127.0.0.1:${String(INFO.port)}`, '')
     const reply = (status: number, body: object) => ({ value: { status, ok: status < 300, headers: {}, text: JSON.stringify(body) } })
-    if (path !== '/auto-undo/next' && path !== '/auto-prompt') return reply(503, {})
+    // The loop of the pane gets no answer, so it never sleeps: each sleep is one of the loop under test.
+    if (path !== '/auto-undo/next' && path !== '/auto-prompt') return new Promise(() => undefined)
     const body: { sessionId?: unknown; failed?: unknown; pending?: unknown; done?: unknown; tells?: unknown; kinds?: unknown } = JSON.parse(String(e.init?.body))
     if (path === '/auto-prompt') {
       told.push(body)
@@ -59,7 +68,7 @@ function world(on: On) {
     const nonce = e.init?.headers?.['x-herd-nonce'] ?? ''
     return reply(200, { undoable: true, [kind]: { answerId, text }, sig: await hmacSha256(service.key, `${nonce}:${kind}:${JSON.stringify([service.sessionId, answerId, text])}`) })
   })
-  return { clock, requests, told, steps, origins, toasts, service, claude }
+  return { clock, isAsleep: (): boolean => sleptAfter === requests.length, requests, told, steps, origins, toasts, service, claude }
 }
 type World = ReturnType<typeof world>
 
@@ -73,10 +82,12 @@ async function until({ clock }: World, check: () => boolean): Promise<void> {
 }
 async function begin($: Engine, w: World): Promise<void> {
   await $.session.start(START)
-  await until(w, () => w.requests.length > 0)
+  // Until the first reply is through. A service that hangs gives none.
+  await until(w, () => w.requests.length > 0 && (w.service.hangs || w.isAsleep()))
 }
-/** The next look of the loop. */
+/** The next look of the loop. The clock moves only while the loop sleeps: a sleep that starts later would not end. */
 async function look(w: World, ms = 5_001): Promise<void> {
+  await until(w, w.isAsleep)
   const before = w.requests.length
   await w.clock.advance(ms)
   await until(w, () => w.requests.length > before)
@@ -474,7 +485,7 @@ test('a module reload leaves one loop, and it still knows the turn that runs', a
   await begin($, w)
   await $.turn.start({ text: 'go', turnId: 't1' })
   await $.session.start(START)
-  await until(w, () => w.requests.length === 2)
+  await until(w, () => w.requests.length === 2 && w.isAsleep())
   await w.clock.advance(5_001)
   await until(w, () => w.requests.length > 2)
   expect(w.requests).toHaveLength(3)
