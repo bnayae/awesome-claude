@@ -47,7 +47,7 @@ function gapsOf(run: Run): string | undefined {
   if (!isRight(run) || result === null || result instanceof Error) return undefined;
   if (result.kind === 'next') {
     const { suggests } = turnCase;
-    if (typeof suggests !== 'string') return undefined;
+    if (typeof suggests !== 'string') return result.suggestion === undefined ? undefined : 'suggestion not wanted';
     return result.suggestion?.toLowerCase().includes(suggests.toLowerCase()) === true ? undefined : 'suggestion';
   }
   const wanted = turnCase.options ?? [];
