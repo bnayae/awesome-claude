@@ -132,6 +132,7 @@ tr.agent.main td { padding: 9px 12px; font-size: .92rem; }
 .ask-opts { display: flex; flex-wrap: wrap; gap: 8px; }
 .btn { font: inherit; font-size: .9rem; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); cursor: pointer; }
 .btn.secondary { background: transparent; color: var(--accent); }
+.btn.secondary[aria-pressed="true"] { background: var(--accent); color: var(--bg); }
 .btn:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .btn[disabled], .btn[aria-disabled="true"] { opacity: .5; cursor: default; }
 textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); resize: vertical; }
@@ -155,6 +156,18 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 .ask-q:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 2px; }
 .auto-hold[aria-disabled="true"] { color: var(--muted); text-decoration: none; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .auto-ring .arc { animation-timing-function: steps(4, end); } .auto-wait, .auto-wait.gone { transition: none; } }
+/* The end of a turn (only Herd's local page fills it): its questions with their options, or the next step. */
+.ask-turn, .ask-part { display: grid; gap: 10px; }
+.ask-part + .ask-part { margin-top: 6px; }
+.turn-end .ask-q, .ask-turn .btn { overflow-wrap: anywhere; }
+.ask-turn .btn { text-align: left; }
+.ask-send { align-items: center; justify-content: space-between; }
+.ask.next-step { border-color: var(--run); }
+.next-step .ask-head { color: var(--run); }
+.next-step .pulse { background: var(--run); }
+/* The whole step shows, however long it is. */
+.next-step textarea { field-sizing: content; }
+textarea[readonly] { opacity: .6; }
 .needs-item { display: grid; gap: 2px; }
 .needs-item + .needs-item { margin-top: 8px; }
 .ask.answered { border-color: var(--ok); }
@@ -264,10 +277,11 @@ td.activity .act { margin-left: 0; }
     <div class="ask-link" id="askLink" hidden></div>
     <code class="ask-cmd" id="askCmd" hidden></code>
     <div class="ask-opts" id="askOpts"></div>
+    <div class="ask-turn" id="askTurn" hidden></div>
     <div id="askReply">
       <label for="askText" class="ask-status" id="askReplyLabel">Or write a reply</label>
       <textarea id="askText" placeholder="Your answer…"></textarea>
-      <div class="ask-opts"><button class="btn secondary" id="askSend" type="button">Send reply</button></div>
+      <div class="ask-opts ask-send"><button class="btn secondary" id="askSend" type="button">Send reply</button><button class="auto-hold" id="askDismiss" type="button" hidden>Dismiss</button></div>
     </div>
     <div class="ask-status" id="askStatus"></div>
     <!-- The card is a live region. Of this line only the words are read, not the button. -->
@@ -324,6 +338,10 @@ td.activity .act { margin-left: 0; }
 //   tasks/<id>   {id, title, group, status, note, order, updatedAt}   (updatedAt is not shown)
 //   asks/current {open, question, detail, command, options[], reply?, replyLabel?, link?, answerOn?, answer, answeredAt}
 //   reply false hides the reply box; replyLabel replaces its label; link (http or https) shows under the detail.
+//   turn {id, asks: [{question, options[]}], next?: {done, suggestion}, canSend, reply?: "sending"|"failed"|"unknown"} (optional, only Herd's
+//     local page fills it): the end of a turn. The card then has the options of each ask, or the next step in the text box. It calls the
+//     doc ref's reply(id, picks, text) and dismiss(id); with canSend false it copies replyText(picks, text), which is null for a reply
+//     that cannot be sent. A db without these three: `turn` is ignored.
 //   answerOn "herd" or "chat": the question is answered elsewhere; the card is read-only and the page never writes `answer`.
 //   meta/page    {subtitle, title?, project?, summary?, notice?}   (optional; subtitle, title and project override the ones baked into the page)
 //   meta/page.notice {text, command?} (optional, Herd fills it): an orange advice box under the header.
@@ -819,7 +837,171 @@ function setLive(on, text) {
       document.querySelectorAll("#ask button").forEach(b => b.disabled = false);
     }
   }
-  document.getElementById("askSend").addEventListener("click", () => answer(document.getElementById("askText").value));
+
+  // The end of a turn. `turn`: the one that the card shows, or null.
+  let turn = null;
+  // What the owner did with it. It stays while another question covers the card, and goes with the next turn.
+  let turnForm = null;
+  const turnBox = document.getElementById("askTurn");
+  const askText = document.getElementById("askText");
+  const askSend = document.getElementById("askSend");
+  const askDismiss = document.getElementById("askDismiss");
+  const askCmd = document.getElementById("askCmd");
+  const REPLY_AGAIN_MS = 5000;
+  const REPLY_FAILED = "Could not send. Try again, or answer in the chat.";
+  const REPLY_UNKNOWN = "It may not have arrived. Check the chat before you send it again.";
+  // The card is a live region: text that did not change is not written, so it is not read again.
+  const setText = (e, text) => { if (e.textContent !== text) e.textContent = text; };
+  // Not `disabled`: that would drop the keyboard focus.
+  const setOff = (b, off) => { if (off) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled"); };
+  const isSending = () => turnForm.busy !== null || turn.reply === "sending";
+  // A click on an option sends it, when there is one question and a way to send. Else a click selects.
+  const sendsAtOnce = () => turn.canSend && turn.asks.length === 1;
+  const turnText = () => turnForm.text ?? (turn.next ? turn.next.suggestion : "");
+
+  function drawTurn() {
+    const { asks, next, canSend, reply } = turn;
+    const { picks, note, copy } = turnForm;
+    const sending = isSending(), atOnce = sendsAtOnce(), text = turnText();
+    const cannotSend = askRef.replyText(picks, text) === null;
+    turnBox.querySelectorAll("button").forEach(b => {
+      const ask = Number(b.dataset.ask), at = Number(b.dataset.option);
+      const isPicked = picks[ask] === at;
+      const marks = !atOnce || picks[ask] !== null;
+      b.classList.toggle("secondary", marks);
+      if (marks) b.setAttribute("aria-pressed", String(isPicked)); else b.removeAttribute("aria-pressed");
+      b.disabled = atOnce && askRef.replyText([at], text) === null;
+      setOff(b, sending);
+    });
+    setText(document.getElementById("askReplyLabel"), next ? "Next step" : asks.some(a => a.options.length > 0) ? "Or write your own answer" : "Write your answer");
+    if (askText.value !== text) askText.value = text;
+    askText.readOnly = sending;
+    setText(askSend, canSend ? next ? "Go" : "Send" : "Copy the answer");
+    askSend.classList.toggle("secondary", atOnce && asks[0].options.length > 0);
+    askSend.disabled = cannotSend;
+    setOff(askSend, sending);
+    askDismiss.hidden = !next;
+    askDismiss.disabled = false;
+    setOff(askDismiss, sending);
+    askCmd.hidden = copy === null;
+    setText(askCmd, copy ?? "");
+    setText(document.getElementById("askStatus"), turnForm.busy === "dismiss" ? "" : sending ? "Sending…"
+      : note ? note
+      : cannotSend && text.trim().startsWith("/") ? "It must not start with /."
+      : cannotSend && text.trim() ? "It cannot be sent. It may be too long."
+      : reply === "failed" ? REPLY_FAILED : reply === "unknown" ? REPLY_UNKNOWN : "");
+  }
+
+  // `work` sends. The card is off until the service tells how it goes, or for a short time: the service refuses without a word.
+  async function turnWork(kind, work, failed, silent) {
+    const form = turnForm;
+    form.busy = kind; form.note = ""; form.copy = null; form.run += 1;
+    const run = form.run;
+    const end = note => {
+      if (form.run !== run || form.busy === null) return;
+      form.busy = null; form.note = note;
+      if (turn && turnForm === form) drawTurn();
+    };
+    drawTurn();
+    try { await work(); setTimeout(() => end(silent), REPLY_AGAIN_MS); } catch { end(failed); }
+  }
+  function sendTurn() {
+    const { id } = turn, picks = [...turnForm.picks], text = turnText();
+    void turnWork("send", () => askRef.reply(id, picks, text), REPLY_FAILED, REPLY_UNKNOWN);
+  }
+  async function copyTurn() {
+    const form = turnForm, text = askRef.replyText(form.picks, turnText());
+    form.copy = null;
+    let isCopied = true;
+    try { await navigator.clipboard.writeText(text); } catch { isCopied = false; }
+    form.note = isCopied ? "Paste it into Claude's chat." : "Press Ctrl+C or ⌘C to copy it.";
+    if (!isCopied) form.copy = text;
+    if (!turn || turnForm !== form) return;
+    drawTurn();
+    if (!isCopied) document.getSelection().selectAllChildren(askCmd);
+  }
+  function pickOption(ask, at) {
+    if (isSending()) return;
+    const { picks } = turnForm;
+    if (sendsAtOnce()) { picks[ask] = at; sendTurn(); return; }
+    picks[ask] = picks[ask] === at ? null : at;
+    turnForm.note = ""; turnForm.copy = null;
+    drawTurn();
+  }
+  askText.addEventListener("input", () => {
+    if (!turn) return;
+    // The option that did not arrive is only a mark there: the owner now writes another answer.
+    if (sendsAtOnce()) turnForm.picks = [null];
+    turnForm.text = askText.value; turnForm.note = ""; turnForm.copy = null;
+    drawTurn();
+  });
+  askSend.addEventListener("click", () => {
+    if (!turn) { answer(askText.value); return; }
+    if (isSending() || askSend.disabled) return;
+    if (turn.canSend) sendTurn(); else void copyTurn();
+  });
+  askDismiss.addEventListener("click", () => {
+    if (!turn || isSending()) return;
+    const { id } = turn;
+    void turnWork("dismiss", () => askRef.dismiss(id), "Could not dismiss it. Try again.", "");
+  });
+
+  function showTurn(next, question) {
+    const isNew = !turn;
+    turn = next;
+    if (!turnForm || turnForm.id !== next.id) turnForm = { id: next.id, asksKey: "", picks: [], text: null, note: "", copy: null, busy: null, run: 0, reply: next.reply };
+    const form = turnForm;
+    if (form.reply !== next.reply) { form.reply = next.reply; form.busy = null; form.note = ""; }
+    const asksKey = JSON.stringify(next.asks);
+    if (form.asksKey !== asksKey) { form.asksKey = asksKey; form.picks = next.asks.map(() => null); }
+    if (isNew || turnBox.dataset.key !== next.id + asksKey) {
+      turnBox.dataset.key = next.id + asksKey;
+      turnBox.replaceChildren(...next.asks.map((a, ask) => {
+        const part = el("div", "ask-part"); part.setAttribute("role", "group");
+        // The first question is the headline of the card.
+        const name = ask === 0 ? "askQ" : "askQ" + ask;
+        part.setAttribute("aria-labelledby", name);
+        if (ask > 0) { const q = el("div", "ask-q", a.question); q.id = name; part.append(q); }
+        if (a.options.length > 0) {
+          const row = el("div", "ask-opts");
+          a.options.forEach((label, at) => {
+            const b = el("button", "btn", label); b.type = "button";
+            b.dataset.ask = ask; b.dataset.option = at;
+            b.addEventListener("click", () => pickOption(ask, at));
+            row.append(b);
+          });
+          part.append(row);
+        }
+        return part;
+      }));
+    }
+    readOnly = false;
+    ask.classList.remove("answered");
+    ask.classList.add("turn-end");
+    ask.classList.toggle("next-step", !!next.next);
+    setText(document.getElementById("askHead"), next.next ? "Stage done" : "Waiting for you");
+    setText(document.getElementById("askQ"), question);
+    // Empty rows of the grid would take room.
+    for (const id of ["askD", "askLink", "askOpts"]) document.getElementById(id).hidden = true;
+    turnBox.hidden = !next.asks.some((a, at) => at > 0 || a.options.length > 0);
+    document.getElementById("askReply").hidden = false;
+    askText.disabled = false;
+    drawTurn();
+    document.title = (next.next ? "● Next step · " : "● Waiting for you · ") + BASE_TITLE;
+  }
+  // The card is about something else now: it gets its parts back as they were.
+  function hideTurn() {
+    if (!turn) return;
+    turn = null;
+    ask.classList.remove("turn-end", "next-step");
+    for (const id of ["askD", "askOpts"]) document.getElementById(id).hidden = false;
+    turnBox.hidden = true; turnBox.replaceChildren();
+    askDismiss.hidden = true;
+    askText.readOnly = false;
+    askSend.textContent = "Send reply";
+    askSend.classList.add("secondary");
+    setOff(askSend, false);
+  }
 
   askRef.onSnapshot(snap => {
     const a = snap.exists ? (snap.data() || {}) : {};
@@ -828,8 +1010,12 @@ function setLive(on, text) {
     ask.hidden = !open;
     askOpen = open;
     syncNeeds();
+    const canReply = ["reply", "dismiss", "replyText"].every(name => typeof askRef[name] === "function");
+    const nextTurn = open && canReply && a.turn && Array.isArray(a.turn.asks) ? a.turn : null;
     // Another card: the room of a line that faded out is not needed any more.
-    if (!wait) autoLine.hidden = true;
+    if (!wait && !(turn && nextTurn && turn.id === nextTurn.id)) autoLine.hidden = true;
+    if (nextTurn) { showTurn(nextTurn, String(a.question)); return; }
+    hideTurn();
     if (!open) return;
     const onHerd = a.answerOn === "herd";
     const inChat = a.answerOn === "chat";
@@ -874,7 +1060,7 @@ function setLive(on, text) {
     if (typeof m.subtitle === "string" && m.subtitle) document.getElementById("sub").textContent = m.subtitle;
     if (typeof m.title === "string" && m.title && m.title !== BASE_TITLE) {
       document.querySelector("h1").textContent = m.title;
-      // Keep the "● Waiting for you · " or "● Needs you · " mark in front of the old base.
+      // Keep the "● Waiting for you · ", "● Next step · " or "● Needs you · " mark in front of the old base.
       const mark = document.title.endsWith(BASE_TITLE) ? document.title.slice(0, document.title.length - BASE_TITLE.length) : "";
       BASE_TITLE = m.title;
       document.title = mark + BASE_TITLE;

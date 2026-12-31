@@ -1,4 +1,4 @@
-import type { Ask, PageClientMessage, SessionTask, UntrustedRuleFile } from '@herd/model';
+import type { Agent, Ask, PageClientMessage, SessionTask, TurnCard, UntrustedRuleFile } from '@herd/model';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { createDb, OFFLINE_SUBTITLE, type DbError } from './db.js';
 import type { AgentDoc, AskDoc, AutoContinuesDoc, AutoUntrustedDoc, MetaDoc, TaskDoc } from './documents.js';
@@ -283,5 +283,63 @@ describe('auto/wait', () => {
     expect(sent).toEqual([{ type: 'auto-hold', waitId: 'w1' }]);
     sendOk = false;
     await expect(herd.db.doc('auto/wait').hold('w1')).rejects.toMatchObject({ code: 'herd-offline' });
+  });
+});
+
+describe('the owner\'s reply to a turn end', () => {
+  const card: TurnCard = { kind: 'questions', asks: [{ question: 'Which build?', options: ['Subagents', 'In-session'] }, { question: 'Start?', options: ['Yes', 'No'] }] };
+  const waiting = (over: Partial<Agent> = {}, shown: TurnCard = card): Agent =>
+    agent({ question: 'Which build?', stoppedAt: NOW, replyReady: true, turnQuestion: { text: 'Which build?', endedAt: NOW, counted: true, card: shown }, ...over });
+  const ref = () => herd.db.doc('asks/current');
+
+  test('it goes out with the turn, the picks and the text', async () => {
+    herd.receive(page({ session: waiting() }));
+    await ref().reply(NOW, [1, null], 'Go on');
+    expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [1, null], text: 'Go on' }]);
+  });
+
+  test('the text to copy is the prompt that the service would send', () => {
+    herd.receive(page({ session: waiting() }));
+    expect(ref().replyText([1, 0], ' Go on ')).toBe('Which build? In-session\nStart? Yes\n\nGo on');
+    expect(ref().replyText([null, null], '')).toBeNull();
+    expect(ref().replyText([], '/clear')).toBeNull();
+  });
+
+  test('a question with no card takes a typed answer', async () => {
+    herd.receive(page({ session: agent({ question: 'Which build?', stoppedAt: NOW, replyReady: true, turnQuestion: { text: 'Which build?', endedAt: NOW, counted: true } }) }));
+    await ref().reply(NOW, [], 'Subagents');
+    expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [], text: 'Subagents' }]);
+  });
+
+  test.each<[string, () => Promise<void>, string]>([
+    ['another turn', () => ref().reply(NOW - 1, [0, null], ''), 'no-ask'],
+    ['nothing chosen', () => ref().reply(NOW, [null, null], ' '), 'bad-answer'],
+    ['a command', () => ref().reply(NOW, [], '/clear'), 'bad-answer'],
+    ['an option that is not there', () => ref().reply(NOW, [2, null], ''), 'bad-answer'],
+    ['a dismiss of another turn', () => ref().dismiss(NOW - 1), 'no-ask'],
+  ])('%s sends nothing', async (_name, act, code) => {
+    herd.receive(page({ session: waiting() }));
+    await expect(act()).rejects.toMatchObject({ code });
+    expect(sent).toEqual([]);
+  });
+
+  test('nothing goes out while another question covers it, or while the mod takes no reply', async () => {
+    herd.receive(page({ session: waiting({ question: 'Allow Bash?' }) }));
+    await expect(ref().reply(NOW, [0, null], '')).rejects.toMatchObject({ code: 'no-ask' });
+    expect(ref().replyText([0, null], '')).toBeNull();
+    const { replyReady: _ready, ...noMod } = waiting();
+    herd.receive(page({ session: noMod }));
+    await expect(ref().reply(NOW, [0, null], '')).rejects.toMatchObject({ code: 'no-ask' });
+    expect(ref().replyText([0, null], '')).toBe('Which build? Subagents');
+    expect(sent).toEqual([]);
+  });
+
+  test('a dismiss names the turn; with no connection it fails', async () => {
+    herd.receive(page({ session: waiting({}, { kind: 'next', done: 'The spec is written.' }) }));
+    await ref().dismiss(NOW);
+    expect(sent).toEqual([{ type: 'turn-dismiss', turn: NOW }]);
+    sendOk = false;
+    await expect(ref().dismiss(NOW)).rejects.toMatchObject({ code: 'herd-offline' });
+    await expect(ref().reply(NOW, [], 'Go on')).rejects.toMatchObject({ code: 'herd-offline' });
   });
 });

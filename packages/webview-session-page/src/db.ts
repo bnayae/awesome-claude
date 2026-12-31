@@ -1,6 +1,6 @@
 // The `db` the claude.ai task page template reads, fed from Herd's page socket instead of claude.ai.
-import { isUndoText, type AutoSensitivity, type PageClientMessage, type PageServerMessage } from '@herd/model';
-import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, autoWaitDoc, metaDoc, taskDocs, type AgentDoc, type AskDoc, type AutoContinuesDoc, type AutoUntrustedDoc, type AutoWaitDoc, type MetaDoc, type TaskDoc } from './documents.js';
+import { isUndoText, replyPrompt, type AutoSensitivity, type PageClientMessage, type PageServerMessage } from '@herd/model';
+import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, autoWaitDoc, metaDoc, openTurn, taskDocs, type AgentDoc, type AskDoc, type AutoContinuesDoc, type AutoUntrustedDoc, type AutoWaitDoc, type MetaDoc, type OpenTurn, type TaskDoc } from './documents.js';
 
 export type DbErrorCode = 'herd-offline' | 'herd-untracked' | 'no-ask' | 'bad-answer';
 
@@ -42,6 +42,12 @@ export interface AskUpdate {
 
 export interface AskRef extends DocRef<AskDoc> {
   update(data: AskUpdate): Promise<void>;
+  /** Sends the owner's reply to the turn end `turn`. `picks`: one index per ask, null for none; empty for a next step. How it goes shows in `AskDoc.turn.reply`. */
+  reply(turn: number, picks: readonly (number | null)[], text: string): Promise<void>;
+  /** The owner wants no next step after the turn end `turn`. */
+  dismiss(turn: number): Promise<void>;
+  /** The prompt that this reply to the shown turn end becomes. Null when it cannot be sent. */
+  replyText(picks: readonly (number | null)[], text: string): string | null;
 }
 
 export interface ContinuesRef extends DocRef<AutoContinuesDoc> {
@@ -187,7 +193,23 @@ export function createDb(transport: Transport): HerdDb {
   }
 
   const deliver = (out: PageClientMessage): Promise<void> => (transport.send(out) ? Promise.resolve() : Promise.reject(new DbError('herd-offline')));
-  const askRef: AskRef = { onSnapshot: (next, error) => ask.add({ next, error }, undefined), update };
+  const shownTurn = (): OpenTurn | undefined => (message === null ? undefined : openTurn(message));
+  function replyText(picks: readonly (number | null)[], text: string): string | null {
+    const shown = shownTurn();
+    return shown === undefined ? null : replyPrompt(shown.turnQuestion.card, { picks, text });
+  }
+  const askRef: AskRef = {
+    onSnapshot: (next, error) => ask.add({ next, error }, undefined),
+    update,
+    // The service refuses a bad reply without a word, so it is checked here.
+    reply: (turn, picks, text) => {
+      const shown = shownTurn();
+      if (shown?.id !== turn || !shown.canSend) return Promise.reject(new DbError('no-ask'));
+      return replyText(picks, text) === null ? Promise.reject(new DbError('bad-answer')) : deliver({ type: 'turn-reply', turn, picks, text });
+    },
+    dismiss: (turn) => (shownTurn()?.id === turn ? deliver({ type: 'turn-dismiss', turn }) : Promise.reject(new DbError('no-ask'))),
+    replyText,
+  };
   const metaRef: DocRef<MetaDoc> = { onSnapshot: (next, error) => meta.add({ next, error }, undefined) };
   const continuesRef: ContinuesRef = {
     onSnapshot: (next, error) => continues.add({ next, error }, undefined),

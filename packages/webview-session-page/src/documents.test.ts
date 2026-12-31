@@ -1,4 +1,4 @@
-import { ANSWER_MAX, CHART, undoText, type Agent, type AskSpec, type AutoContinue, type MinuteDetail, type SessionTask, type ShellJob, type TaskLink, type UntrustedRuleFile } from '@herd/model';
+import { ANSWER_MAX, CHART, undoText, type Agent, type AskSpec, type AutoContinue, type MinuteDetail, type SessionTask, type ShellJob, type TaskLink, type TurnQuestion, type UntrustedRuleFile } from '@herd/model';
 import { describe, expect, test } from 'vitest';
 import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, metaDoc, taskDocs, autoWaitDoc } from './documents.js';
 import { agent, NOW, page } from './fixtures.js';
@@ -203,6 +203,45 @@ describe('times', () => {
     const session = timed([task('1', { subject: 'G · a', state: 'running', startedAt: at(11, 27) })]);
     expect(metaDoc(page({ session, nowMs: at(11, 45) + 50_000 }))).toEqual(metaDoc(page({ session, nowMs: at(11, 45) + 1_000 })));
     expect(taskDocs(session, at(11, 45) + 50_000, false, false)).toEqual(taskDocs(session, at(11, 45) + 1_000, false, false));
+  });
+});
+
+describe('askDoc of a turn end', () => {
+  const asks = [{ question: 'Subagent-driven or in-session build?', options: ['Subagent-driven', 'In-session'] }, { question: 'Start now?', options: [] }];
+  const waiting = (turnQuestion: Partial<TurnQuestion> = {}, over: Partial<Agent> = {}): Agent =>
+    agent({ question: 'Which build?', stoppedAt: NOW, turnQuestion: { text: 'Which build?', endedAt: NOW, counted: true, ...turnQuestion }, ...over });
+
+  test('its questions and options go to the card, which is not read-only', () => {
+    expect(askDoc(page({ session: waiting({ card: { kind: 'questions', asks } }, { replyReady: true }) }))).toEqual({
+      open: true, question: 'Subagent-driven or in-session build?', turn: { id: NOW, asks, canSend: true },
+    });
+  });
+
+  test('with no card it still takes an answer', () => {
+    expect(askDoc(page({ session: waiting() }))).toEqual({ open: true, question: 'Which build?', turn: { id: NOW, asks: [], canSend: false } });
+  });
+
+  test.each(['sending', 'failed', 'unknown'] as const)('it tells that the reply is %s', (reply) => {
+    expect(askDoc(page({ session: waiting({ reply }) }))).toMatchObject({ turn: { reply } });
+  });
+
+  test('a next step gives what is done and the suggestion, empty when there is none', () => {
+    const next = (suggestion?: string) => askDoc(page({ session: waiting({ card: { kind: 'next', done: 'The spec is written.', ...(suggestion === undefined ? {} : { suggestion }) } }) }));
+    expect(next('Write the plan.')).toEqual({ open: true, question: 'The spec is written.', turn: { id: NOW, asks: [], next: { done: 'The spec is written.', suggestion: 'Write the plan.' }, canSend: false } });
+    expect(next()).toMatchObject({ turn: { next: { suggestion: '' } } });
+  });
+
+  test.each<[string, Partial<Agent>]>([
+    ['a permission prompt', { question: 'Allow Bash?' }],
+    ['a dialog', { question: 'Which color?', dialogQuestion: true }],
+    ['a dialog with the same words', { dialogQuestion: true }],
+  ])('%s over the question is answered in the chat', (_name, over) => {
+    const session = waiting({ card: { kind: 'questions', asks } }, over);
+    expect(askDoc(page({ session }))).toEqual({ open: true, question: session.question, answerOn: 'chat' });
+  });
+
+  test('an open ask has the card', () => {
+    expect(askDoc(page({ session: waiting({ card: { kind: 'questions', asks } }), ask: ask(text) }))).toEqual({ open: true, question: 'Name?' });
   });
 });
 
