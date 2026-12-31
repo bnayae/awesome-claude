@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeSetup, HERD_PLUGIN_VERSION, listAgents, listPlugins, type Exec, type SetupState } from '@herd/claude-cli';
 import { countBranchCommits, resolvePlace, type GitRun } from '@herd/git';
-import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, isOwnerPrompt, promptExcerpt, AUTO_LOOP_CAP, parseAutoChangeRequest, parseAutoListRequest, parseAutoTrustRequest, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type AutoChangeAnswer, type AutoRulesView, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, projectLine, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type ScopedRule, type TaskState, type UsageDays } from '@herd/model';
+import { addUsage, applyAgentsPoll, applyAskClose, applyAskOpen, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnCard, isOwnerPrompt, promptExcerpt, AUTO_LOOP_CAP, parseAutoChangeRequest, parseAutoListRequest, parseAutoTrustRequest, dayKey, EMPTY_HERD, isDialogTool, isMonitorUrl, isRecord, parseAskAnswer, parseAskSpec, TASK_STATES, type AskAnswer, type AutoChangeAnswer, type AutoRulesView, type ChromeInfo, type DayKey, type DayStats, parseHookEvent, parseTaskItems, pictureMissing, projectLine, pruneStale, summarizeTool, usageKeyOf, type HerdState, type HookEvent, type OpenPageResult, type Place, type ScopedRule, type TaskState, type UsageDays } from '@herd/model';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { isAlive } from './alive.js';
 import { createAutoAnswers, type AnswerRule } from './auto-answers.js';
@@ -26,7 +26,7 @@ import { loadHistory, saveHistory } from './history-store.js';
 import { loadStats, saveStats } from './stats-store.js';
 import { logService, type ServiceLogLine, type StopReason } from './service-log.js';
 import type { Summarize } from './summarizer.js';
-import type { JudgeTurnEnd } from './turn-judge.js';
+import type { ReadTurnEnd, TurnEnd } from './turn-reader.js';
 import { loadUsage, saveUsage } from './usage-store.js';
 import { rebuildFromTranscript } from './rebuild.js';
 import { parseTranscriptLine, readNewLines, type ReadPoint } from './transcript.js';
@@ -69,10 +69,10 @@ export interface ServerOptions {
    * and hook events with this `cwd` are dropped: no card, no history entry.
    */
   readonly helperCwd?: string;
-  /** Says whether a turn's last message waits for the user. Absent: no check. */
-  readonly judgeTurnEnd?: JudgeTurnEnd;
-  /** Wait before the judge call, so a session that closes right after its `Stop` costs no call. Default 1000. 0: call at once. */
-  readonly judgeDelayMs?: number;
+  /** Reads the end of a turn: questions to the owner, a next step, or finished work. Absent: no turn is read. */
+  readonly readTurnEnd?: ReadTurnEnd;
+  /** Wait before the reader call, so a session that closes right after its `Stop` costs no call. Default 1000. 0: call at once. */
+  readonly readDelayMs?: number;
   /** Decides if a rule answers a question. Its answers must have passed `checkDecision`. Absent: every question waits for the owner. */
   readonly decideAuto?: DecideAuto;
   /** Runs a function once after a time, and gives a function that cancels it. Default: a real timer. Only for the automatic answers. */
@@ -549,44 +549,50 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       log(`prompt summary failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  /** Judge calls that wait for their delay. Cleared on stop. */
-  const judgeTimers = new Set<NodeJS.Timeout>();
+  /** Reader calls that wait for their delay. Cleared on stop. */
+  const readTimers = new Set<NodeJS.Timeout>();
   /** True while the session still has the stamp of this `Stop`, has no open ask, and did not close or fail. */
   const stillStopped = (sessionId: string, stoppedAt: number): boolean => {
     const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
     return session !== undefined && session.stoppedAt === stoppedAt && session.ask === undefined && session.failReason === undefined && session.closedAt === undefined;
   };
-  /** Asks the judge about the turn's last message. A question brings the session back as Needs you. Never logs the message or the verdict. */
-  const judgeTurn = async (judge: JudgeTurnEnd, sessionId: string, stoppedAt: number, message: string): Promise<void> => {
+  /** The rows of the session's task list, for the reader. A row from the history file has no title until its session is rebuilt. */
+  const taskRows = (sessionId: string): TurnEnd['tasks'] => {
+    const session = state.agents[sessionId] ?? state.history.find((h) => h.id === sessionId);
+    return (session?.taskList ?? []).flatMap(({ subject, state: taskState }) => (subject === undefined ? [] : [{ title: subject, state: taskState }]));
+  };
+  /** Reads the turn's last message. A card brings the session back as Needs you. Never logs the message or the card. */
+  const readTurn = async (read: ReadTurnEnd, sessionId: string, stoppedAt: number, message: string): Promise<void> => {
     try {
-      const verdict = await judge(message, summaries.signal);
-      if (verdict instanceof Error) {
-        log(`turn-end check failed: ${verdict.message}`);
+      const card = await read({ message, tasks: taskRows(sessionId) }, summaries.signal);
+      if (card instanceof Error) {
+        log(`turn-end check failed: ${card.message}`);
         return;
       }
-      if (verdict === null || stopped !== undefined) return;
-      auto.turnAsks(sessionId, stoppedAt);
-      update(applyTurnQuestion(state, sessionId, verdict, stoppedAt));
+      if (card === null || stopped !== undefined) return;
+      // A next step is no question: the owner's next prompt does not answer one.
+      if (card.kind === 'questions') auto.turnAsks(sessionId, stoppedAt);
+      update(applyTurnCard(state, sessionId, card, stoppedAt));
     } catch (error) {
       log(`turn-end check failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
   /** `/auto` and dialog responses that wait for a rule. `stop()` answers them `{}`. */
   const autoWaits = new Set<ServerResponse>();
-  /** After a main session's `Stop`: waits, checks again, and asks the judge off the hook path. */
+  /** After a main session's `Stop`: waits, checks again, and reads the turn off the hook path. */
   const checkTurnEnd = (sessionId: string, stoppedAt: number, message: string | undefined): void => {
-    const judge = options.judgeTurnEnd;
-    if (judge === undefined || auto.claims(sessionId, stoppedAt) || message === undefined || message.trim() === '' || !stillStopped(sessionId, stoppedAt)) return;
-    const delay = options.judgeDelayMs ?? 1_000;
+    const read = options.readTurnEnd;
+    if (read === undefined || auto.claims(sessionId, stoppedAt) || message === undefined || message.trim() === '' || !stillStopped(sessionId, stoppedAt)) return;
+    const delay = options.readDelayMs ?? 1_000;
     if (delay <= 0) {
-      void judgeTurn(judge, sessionId, stoppedAt, message);
+      void readTurn(read, sessionId, stoppedAt, message);
       return;
     }
     const timer = setTimeout(() => {
-      judgeTimers.delete(timer);
-      if (stillStopped(sessionId, stoppedAt)) void judgeTurn(judge, sessionId, stoppedAt, message);
+      readTimers.delete(timer);
+      if (stillStopped(sessionId, stoppedAt)) void readTurn(read, sessionId, stoppedAt, message);
     }, delay);
-    judgeTimers.add(timer);
+    readTimers.add(timer);
   };
   /** Each session's transcript while it has a running shell job: where the last read stopped. */
   const transcripts = new Map<string, ReadPoint & { readonly path: string }>();
@@ -669,10 +675,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     // The turn's last commits: count them before the session moves to history, past the throttle.
     if (event.event === 'Stop' || event.event === 'StopFailure') runCommits(event.sessionId);
     const stepBefore = state.agents[event.sessionId]?.currentStep;
-    // Judged before the event: the event's own job, call or task must not hide a missing picture.
+    // Checked before the event: the event's own job, call or task must not hide a missing picture.
     const transcriptPath = event.agentId === undefined ? event.transcriptPath : undefined;
     const rebuild = transcriptPath !== undefined && !rebuilt.has(event.sessionId) && pictureMissing(state, event.sessionId);
-    // One time for the event: a main session's `Stop` stamps the session with it, and the judge checks that stamp.
+    // One time for the event: a main session's `Stop` stamps the session with it, and the card of the turn needs that stamp.
     update(applyHookEvent(state, event, at, resolve));
     // Only a running session: one the event left in history (a stray PostToolUse after a restart) waits for its next turn.
     if (rebuild && state.agents[event.sessionId] !== undefined) {
@@ -1361,8 +1367,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clearInterval(pollTimer);
       clearInterval(idleTimer);
       stopSource?.();
-      for (const timer of judgeTimers) clearTimeout(timer);
-      judgeTimers.clear();
+      for (const timer of readTimers) clearTimeout(timer);
+      readTimers.clear();
       summaries.abort();
       for (const { finish } of pending.values()) finish(undefined);
       for (const { finish } of [...asks.values()]) finish({ error: 'herd unavailable' });

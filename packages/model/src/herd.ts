@@ -1,4 +1,4 @@
-import type { Agent, AgentCall, AutoContinue, AutoStop, AutoWait, LevelRefusal, ShellJob } from './agent.js';
+import type { Agent, AgentCall, AutoContinue, AutoStop, AutoWait, LevelRefusal, ShellJob, TurnQuestion } from './agent.js';
 import { AUTO_CONTINUES_MAX, type AutoSensitivity } from './auto-rules.js';
 import { ROW_WORDS } from './design-tokens.js';
 import { isHerdJob, linkAgent, type TaskLink } from './agent-link.js';
@@ -10,6 +10,7 @@ import { isOwnerPrompt, summarizeTool, type HookEvent, type ToolInput } from './
 import { isUpkeep, toolKind, type ToolKind } from './activity.js';
 import { applyTaskChange, keepPastGroups, markTaskWork, MAX_PAST, taskCounts, type PastGroup, type SessionTask, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 import { addWaiting, markWork, minuteOf } from './timeline.js';
+import { cardText, type TurnCard } from './turn-card.js';
 
 /** Where an agent works. Resolved from its `cwd` by the caller (git lookup lives outside the model). */
 export interface Place {
@@ -168,7 +169,7 @@ function finishDeferred(state: HerdState, agent: Agent, now: number): HerdState 
   if (marker === undefined) return end(state, agent, now);
   // As in `end()`: an `Agent` call no subagent took by now can never pair, so a later turn must not inherit it.
   const { agentCalls: _calls, ...rest } = agent;
-  const waiting = settleQuestion({ ...rest, turnQuestion: { text: marker.text, endedAt: now, counted: true } }, now);
+  const waiting = settleQuestion({ ...rest, turnQuestion: { ...marker, endedAt: now, counted: true } }, now);
   return { ...put(state, waiting), turnEnded: withoutKey(state.turnEnded, agent.id), today: countEnd(state.today, now - (agent.turnStartedAt ?? agent.startedAt), true) };
 }
 
@@ -699,19 +700,69 @@ function shownQuestion(question: string): string {
  * verdict: the same state comes back.
  */
 export function applyTurnQuestion(state: HerdState, sessionId: string, question: string, stoppedAt: number): HerdState {
+  return waitOnTurn(state, sessionId, question, stoppedAt);
+}
+
+function waitOnTurn(state: HerdState, sessionId: string, question: string, stoppedAt: number, card?: TurnCard): HerdState {
   const text = shownQuestion(question);
+  const shown = { text, ...(card === undefined ? {} : { card }) };
   const running = state.agents[sessionId];
   if (running !== undefined) {
     if (running.kind !== 'session' || running.stoppedAt !== stoppedAt || state.turnEnded[sessionId] !== true || running.ask !== undefined || running.turnQuestion !== undefined) return state;
-    return put(state, { ...withoutDialogMark(running), question: text, waitingSince: stoppedAt, turnQuestion: { text, endedAt: stoppedAt, counted: false } });
+    return put(state, { ...withoutDialogMark(running), question: text, waitingSince: stoppedAt, turnQuestion: { ...shown, endedAt: stoppedAt, counted: false } });
   }
   const entry = state.history.find((h) => h.id === sessionId);
   if (entry === undefined || entry.kind !== 'session' || entry.stoppedAt !== stoppedAt || entry.failReason !== undefined || entry.closedAt !== undefined) return state;
   // The turn is already in today's counts: it comes back as it ended, only without its end time.
   const { endedAt, ...rest } = entry;
-  const back: Agent = { ...withoutDialogMark(rest), question: text, waitingSince: stoppedAt, turnQuestion: { text, endedAt: endedAt ?? stoppedAt, counted: true } };
+  const back: Agent = { ...withoutDialogMark(rest), question: text, waitingSince: stoppedAt, turnQuestion: { ...shown, endedAt: endedAt ?? stoppedAt, counted: true } };
   const next: HerdState = { ...state, history: state.history.filter((h) => h.id !== sessionId), sources: { ...state.sources, [sessionId]: 'hook' } };
   return put(next, back);
+}
+
+/**
+ * Shows the card of the turn that ended at `stoppedAt`: as `applyTurnQuestion` with the card in one line. When the
+ * question of that turn shows already, a `questions` card is only added to it, and a `next` card changes nothing.
+ */
+export function applyTurnCard(state: HerdState, sessionId: string, card: TurnCard, stoppedAt: number): HerdState {
+  const marker = turnQuestionAt(state, sessionId, stoppedAt);
+  if (marker === undefined) return waitOnTurn(state, sessionId, cardText(card), stoppedAt, card);
+  return marker.card !== undefined || card.kind !== 'questions' ? state : withTurnQuestion(state, sessionId, { ...marker, card });
+}
+
+/** Says how the owner's answer to the turn that ended at `stoppedAt` goes. The same state when its question does not show. */
+export function applyTurnReply(state: HerdState, sessionId: string, stoppedAt: number, reply: 'sending' | 'failed'): HerdState {
+  const marker = turnQuestionAt(state, sessionId, stoppedAt);
+  return marker === undefined || marker.reply === reply ? state : withTurnQuestion(state, sessionId, { ...marker, reply });
+}
+
+/**
+ * The owner wants no next step after the turn that ended at `stoppedAt`. A counted session goes back to history as it
+ * was. A deferred end stays deferred. The stamp goes, so nothing late finds this turn end. The wait is not added
+ * to the timeline. The same state when no `next` card shows.
+ */
+export function applyTurnDismiss(state: HerdState, sessionId: string, stoppedAt: number): HerdState {
+  const agent = state.agents[sessionId];
+  const marker = turnQuestionAt(state, sessionId, stoppedAt);
+  if (agent === undefined || marker?.card?.kind !== 'next') return state;
+  const { turnQuestion: _marker, stoppedAt: _stopped, ...rest } = agent;
+  // A subagent's permission prompt can sit over the card. It still waits.
+  if (!marker.counted && agent.question !== marker.text) return put(state, rest);
+  const { question: _question, waitingSince: _since, dialogQuestion: _dialog, ...idle } = rest;
+  if (!marker.counted) return put(state, idle);
+  const dropped = dropSession(state, sessionId);
+  return { ...dropped, history: insertHistory(dropped.history, { ...idle, endedAt: marker.endedAt }).slice(0, HISTORY_LIMIT) };
+}
+
+/** The chat question that a session shows for the turn that ended at `stoppedAt`. */
+function turnQuestionAt(state: HerdState, sessionId: string, stoppedAt: number): TurnQuestion | undefined {
+  const agent = state.agents[sessionId];
+  return agent?.stoppedAt === stoppedAt ? agent.turnQuestion : undefined;
+}
+
+function withTurnQuestion(state: HerdState, sessionId: string, turnQuestion: TurnQuestion): HerdState {
+  const agent = state.agents[sessionId];
+  return agent === undefined ? state : put(state, { ...agent, turnQuestion });
 }
 
 /** The agent without its auto-continue count: the user typed a prompt. */

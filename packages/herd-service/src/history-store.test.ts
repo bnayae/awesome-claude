@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { applyHookEvent, applyRebuild, EMPTY_HERD, type Agent, type AutoContinue, type AutoStop, type HerdState, type HookEvent, type Rebuilt } from '@herd/model';
+import { applyHookEvent, applyRebuild, EMPTY_HERD, type Agent, type AutoContinue, type AutoStop, type HerdState, type HookEvent, type Rebuilt, type TurnCard } from '@herd/model';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { HISTORY_VERSION, loadHistory, saveHistory } from './history-store.js';
 
@@ -133,6 +133,17 @@ test('the stamp, the chat question and the dialog mark are not saved', () => {
   saveHistory(home, [{ ...ended('a'), stoppedAt: 5, turnQuestion: { text: 'the secret question', endedAt: 2, counted: true }, dialogQuestion: true }]);
   const saved = readFileSync(file(), 'utf8');
   for (const word of ['secret', 'stoppedAt', 'turnQuestion', 'dialogQuestion']) expect(saved).not.toContain(word);
+});
+
+test('no card of a turn end is saved, nor the reply to it', () => {
+  const cards: readonly TurnCard[] = [
+    { kind: 'questions', asks: [{ question: 'Is the secret red?', options: ['A secret yes'] }] },
+    { kind: 'next', done: 'The secret stage is done.', suggestion: 'Build the secret page.' },
+  ];
+  saveHistory(home, cards.map((card, i) => ({ ...ended(`s${String(i)}`), turnQuestion: { text: 'the secret question', endedAt: 2, counted: true, card, reply: 'failed' } })));
+  const text = readFileSync(file(), 'utf8');
+  for (const word of ['secret', 'turnQuestion', '"card"', '"reply"']) expect(text).not.toContain(word);
+  expect(loadHistory(home, log).history).toHaveLength(2);
 });
 
 test('auto-continues, the auto count and an open wait are not saved', () => {

@@ -4,6 +4,7 @@ import type { PastGroup, SessionTask } from './task-list.js';
 import type { AutoStopReason } from './auto-question.js';
 import type { AutoScope, AutoSensitivity } from './auto-rules.js';
 import type { Timeline } from './timeline.js';
+import type { TurnCard } from './turn-card.js';
 
 /** A background shell job (`Bash` with `run_in_background: true`) of a session. */
 export interface ShellJob {
@@ -37,6 +38,10 @@ export interface TurnQuestion {
   readonly endedAt: number;
   /** The turn's end is already in today's counts. */
   readonly counted: boolean;
+  /** What the owner can answer with one click. Absent until the turn was read, or when that failed. */
+  readonly card?: TurnCard;
+  /** The owner's answer is on its way to Claude, or it did not get there. */
+  readonly reply?: 'sending' | 'failed';
 }
 
 /** An open question that automation may answer. It must never tell which rule fits, or the answer. */

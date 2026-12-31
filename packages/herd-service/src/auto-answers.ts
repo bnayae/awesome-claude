@@ -85,7 +85,7 @@ export interface AutoAnswersDeps {
   readonly stillStopped: (sessionId: string, stoppedAt: number) => boolean;
   /** The last prompt of the session was the owner's, although its event did not say so. */
   readonly ownerPrompted: (sessionId: string) => void;
-  /** The check that shows a chat question when no rule is there to answer it. */
+  /** Reads the turn for the owner: a question gets its card, and finished work may have a next step. Call it once per `Stop`, when no rule answers. */
   readonly checkTurnEnd: (sessionId: string, stoppedAt: number, message: string) => void;
   /** The sessions that were paused by an undo in the last run of the service, and what stores a change. Must not throw. */
   readonly pausedSessions: readonly string[];
@@ -153,7 +153,7 @@ export interface AutoAnswers {
   pageAnswered(sessionId: string, askId: string): void;
   /** The question dialog of the session closed. An older script does not name its call. */
   dialogClosed(sessionId: string, toolUseId: string | undefined): void;
-  /** The message of the `Stop` of that time asks the owner something. */
+  /** The message of the `Stop` of that time asks the owner something. A next step does not. */
   turnAsks(sessionId: string, stoppedAt: number): void;
   /** What Claude must hear about the last answered dialog or plan. Given once. */
   takeNote(sessionId: string): string | undefined;
@@ -439,7 +439,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     sensitivity: ruleSensitivity(rule),
   });
 
-  /** The question at the end of an applied `Stop`. Null when it stays with the owner: then it shows. */
+  /** The question at the end of an applied `Stop`. Null when it stays with the owner: then it shows, and the turn is read. */
   const gateChat = async (turn: ChatTurn, show: (question: string) => void, gone?: AbortSignal): Promise<AnswerEnd | null> => {
     const { event: { sessionId, cwd }, message, rules, at } = turn;
     const question = { kind: 'chat', lastMessage: message } as const;
@@ -447,10 +447,8 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     if (stopped || !deps.stillStopped(sessionId, at)) return null;
     if (end.kind === 'answer') return end;
     if (end.question !== undefined) show(end.question);
-    else if (end.done !== true) {
-      release(sessionId, at);
-      deps.checkTurnEnd(sessionId, at, message);
-    }
+    release(sessionId, at);
+    deps.checkTurnEnd(sessionId, at, message);
     showStop(sessionId, cwd, 'chat', end.question ?? '', end);
     return null;
   };

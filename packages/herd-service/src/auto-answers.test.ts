@@ -2,7 +2,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { answerViews, isHerdState, isRecord, type Agent, type AutoContinue, type AutoDecision, type AutoKind, type AutoQuestion, type AutoSensitivity, type AutoStop, type HerdState, type HookEvent, type ScopedRule } from '@herd/model';
+import { answerViews, isHerdState, isRecord, type Agent, type AutoContinue, type AutoDecision, type AutoKind, type AutoQuestion, type AutoSensitivity, type AutoStop, type HerdState, type HookEvent, type ScopedRule, type TurnCard } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { WebSocket } from 'ws';
 import { endsGate, questionOf } from './auto-answers.js';
@@ -13,6 +13,7 @@ import { createTrustStore, hashFile } from './auto-trust-store.js';
 import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, type ServiceInfo } from './discovery.js';
 import { startServer, type RunningServer, type ServerOptions } from './server.js';
+import type { TurnEnd } from './turn-reader.js';
 import { rawText } from './ws-text.js';
 
 // Every test here goes through the real routes. The clock and the timers of the gate are fakes, so no test waits for a window.
@@ -88,6 +89,14 @@ const replyOf = (kind: AutoKind, planText = 'Paint the wall.'): unknown => {
       return { answer: { kind: 'choice', choice: 'Green', rule: { id: 'zebra-rule', scope: 'project' } } };
   }
 };
+/** What the turn reader gives for a message that asks this. */
+const asking = (question: string): TurnCard => ({ kind: 'questions', asks: [{ question, options: ['Red', 'Blue'] }] });
+const NEXT: TurnCard = { kind: 'next', done: 'The wall is painted.', suggestion: 'Paint the door.' };
+/** A turn reader that gives `card`, and what it was asked. */
+function reader(card: TurnCard | null | Error = asking('Paint it?')): { readonly over: Partial<ServerOptions>; readonly ends: TurnEnd[] } {
+  const ends: TurnEnd[] = [];
+  return { over: { readTurnEnd: (end) => { ends.push(end); return Promise.resolve(card); } }, ends };
+}
 const hookBody = (event: string, over: object = {}): object => ({ session_id: 's1', cwd: CWD, hook_event_name: event, ...over });
 /** The request of each kind. `extra` goes into the text of the question. */
 const requestOf = (kind: AutoKind, extra = ''): readonly [string, object] => {
@@ -139,7 +148,7 @@ async function start(over: Partial<ServerOptions> = {}, engine = true): Promise<
     pollMs: 60_000,
     idleStopMs: Number.POSITIVE_INFINITY,
     permissionWaitMs: 2_000,
-    judgeDelayMs: 0,
+    readDelayMs: 0,
     now: () => now,
     schedule: (ms, run) => {
       const timer = { at: now + ms, run };
@@ -865,22 +874,93 @@ describe('a question on the page', () => {
 });
 
 describe('a question in the chat', () => {
-  /** A turn-end check that says `verdict` and counts its calls. */
-  function turnEnd(verdict: string | null = 'Paint it?'): { readonly over: Partial<ServerOptions>; readonly count: () => number } {
-    let count = 0;
-    return { over: { judgeTurnEnd: () => { count += 1; return Promise.resolve(verdict); } }, count: () => count };
-  }
-
   test('a message that asks nothing shows nothing', async () => {
     agent = () => Promise.resolve({ kind: 'done' });
-    const check = turnEnd();
-    await start(check.over);
+    const read = reader(null);
+    await start(read.over);
     expect(await ask('chat').done).toEqual({});
     const state = await snapshot();
     expect(state.agents['s1']).toBeUndefined();
     expect(state.today.shipped).toBe(1);
-    expect(check.count()).toBe(0);
+    expect(read.ends).toHaveLength(1);
     await nothingCounted();
+  });
+
+  test('a finished turn may still have a next step: its card opens no wait, and no rule sees it', async () => {
+    agent = () => Promise.resolve({ kind: 'done' });
+    const read = reader(NEXT);
+    await start(read.over);
+    const seen = await watch();
+    expect(await ask('chat').done).toEqual({});
+    await until(async () => (await session()).turnQuestion !== undefined);
+    expect(await session()).toMatchObject({ question: 'Next step: Paint the door.', turnQuestion: { card: NEXT } });
+    await advance(700 * S);
+    expect(await session()).toMatchObject({ question: 'Next step: Paint the door.' });
+    expect(calls).toHaveLength(1);
+    expect(read.ends).toHaveLength(1);
+    // The one wait was that of the rule check, before the card.
+    expect(seen().split('\n').filter((text) => text.includes('"card"') && text.includes('"autoWait"'))).toEqual([]);
+    await nothingCounted();
+  });
+
+  test('a next step with no rule in scope opens no wait either', async () => {
+    rules = [];
+    await start(reader(NEXT).over);
+    expect(await ask('chat').done).toEqual({});
+    await until(async () => (await session()).turnQuestion !== undefined);
+    rules = [rule(5)];
+    await advance(700 * S);
+    expect(calls).toEqual([]);
+    await nothingCounted();
+  });
+
+  test('a rule that answers: the turn is not read', async () => {
+    const read = reader();
+    await start(read.over);
+    const held = ask('chat');
+    await opened();
+    await advance(30 * S);
+    expect(await replyTo(held)).toEqual(replyOf('chat'));
+    await advance(700 * S);
+    expect(read.ends).toEqual([]);
+  });
+
+  test('a rule check that leaves the question to the owner: the card is added to it, and its text stays', async () => {
+    agent = () => Promise.resolve({ kind: 'owner', question: 'Which color do you want?' });
+    const read = reader(asking('Red or blue?'));
+    await start(read.over);
+    expect(await ask('chat').done).toEqual({});
+    await until(async () => (await session()).turnQuestion?.card !== undefined);
+    expect(await session()).toMatchObject({ question: 'Which color do you want?', turnQuestion: { text: 'Which color do you want?', card: asking('Red or blue?') } });
+    expect(read.ends).toEqual([{ message: 'I have two colors. Which color do you want?', tasks: [] }]);
+    await nothingCounted();
+  });
+
+  test("I'll answer: the turn is read once, and the question gets its card", async () => {
+    const read = reader();
+    await start(read.over);
+    const held = ask('chat');
+    await opened();
+    expect(read.ends).toEqual([]);
+    await post('/auto-hold', { sessionId: 's1', waitId: (await session()).autoWait?.id });
+    expect(await held.done).toEqual({});
+    await until(async () => (await session()).turnQuestion?.card !== undefined);
+    expect((await session()).question).toBe('Which color do you want?');
+    await advance(700 * S);
+    expect(read.ends).toHaveLength(1);
+    await nothingCounted();
+  });
+
+  test.each([['finds nothing', null], ['fails', new Error('boom')], ['finds a next step', NEXT]])('a question that the rule check shows stays when the reader %s', async (_name, card) => {
+    agent = () => Promise.resolve({ kind: 'owner', question: 'Which color do you want?' });
+    const read = reader(card);
+    await start(read.over);
+    expect(await ask('chat').done).toEqual({});
+    await until(() => read.ends.length === 1);
+    await snapshot();
+    expect((await session()).question).toBe('Which color do you want?');
+    expect((await session()).turnQuestion).not.toHaveProperty('card');
+    expect(logs).toEqual(card instanceof Error ? ['turn-end check failed: boom'] : []);
   });
 
   test('a covered question shows its card with the rest of the window, once the agent has decided', async () => {
@@ -913,36 +993,35 @@ describe('a question in the chat', () => {
     expect((await session()).autoContinues).toMatchObject([{ answer: 'Approved' }]);
   });
 
-  test('with no decision, the turn-end check shows the question', async () => {
+  test('with no decision, the turn reader shows the question', async () => {
     agent = () => Promise.resolve(new Error('timed out'));
-    const check = turnEnd();
-    await start(check.over);
+    const read = reader();
+    await start(read.over);
     expect(await ask('chat').done).toEqual({});
     await until(async () => (await session()).question === 'Paint it?');
-    expect(check.count()).toBe(1);
+    expect(read.ends).toHaveLength(1);
   });
 
-  test('a hook that goes away: a decided question stays on the card, else the turn-end check runs', async () => {
-    const check = turnEnd();
-    await start(check.over);
+  test('a hook that goes away: a decided question stays on the card, and the turn is read once', async () => {
+    const read = reader();
+    await start(read.over);
     const covered = ask('chat');
     await opened();
     covered.drop();
     await until(async () => !(await waits()));
     expect((await session()).question).toBe('Which color do you want?');
-    expect(check.count()).toBe(0);
+    expect(read.ends).toHaveLength(1);
     await hook('UserPromptSubmit', { prompt: 'go on' });
     agent = () => new Promise(() => undefined);
     const undecided = ask('chat');
     await opened(2);
     undecided.drop();
     await until(async () => (await session()).question === 'Paint it?');
-    expect(check.count()).toBe(1);
+    expect(read.ends).toHaveLength(2);
   });
 
   test('these Stops get no agent call, and are applied', async () => {
-    const check = turnEnd(null);
-    await start({ ...check.over, helperCwd: '/helper' });
+    await start({ ...reader(null).over, helperCwd: '/helper' });
     const stop = (over: object): Promise<unknown> => post('/auto', hookBody('Stop', { last_assistant_message: 'Go on?', ...over })).then((res) => res.json());
     expect(await stop({ agent_id: 'a1' })).toEqual({});
     expect(await stop({ last_assistant_message: ' \n ' })).toEqual({});
@@ -957,15 +1036,15 @@ describe('a question in the chat', () => {
   });
 
   test('a newer Stop drops the answer of the older one', async () => {
-    const check = turnEnd(null);
-    await start(check.over);
+    const read = reader(null);
+    await start(read.over);
     const first = ask('chat');
     await opened();
     await advance(10 * S);
     rules = [];
     expect(await ask('chat').done).toEqual({});
     expect(await first.done).toEqual({});
-    expect(check.count()).toBe(1);
+    expect(read.ends).toHaveLength(1);
     await advance(700 * S);
     await nothingCounted();
   });
@@ -1984,7 +2063,7 @@ describe('after an undo, automation is off until the owner answers a question th
 
   const stop = (over: Partial<ServerOptions> = {}): Promise<unknown> => post('/auto', hookBody('Stop', { last_assistant_message: 'Which paint?', ...over }));
   test('a chat question ends it when the owner answers it', async () => {
-    await start({ judgeTurnEnd: () => Promise.resolve('Which paint?') });
+    await start(reader(asking('Which paint?')).over);
     await undone();
     await stop();
     await until(async () => (await session()).question === 'Which paint?');
@@ -1993,20 +2072,21 @@ describe('after an undo, automation is off until the owner answers a question th
   });
 
   test('a chat question ends it too when the check comes after the answer', async () => {
-    let say: (question: string) => void = () => undefined;
-    await start({ judgeTurnEnd: () => new Promise((done) => { say = done; }) });
+    let say: (card: TurnCard) => void = () => undefined;
+    await start({ readTurnEnd: () => new Promise((done) => { say = done; }) });
     await undone();
     await stop();
     await ownerPrompt('Red.');
-    say('Which paint?');
+    say(asking('Which paint?'));
     await snapshot();
     await automated();
   });
 
-  test('a turn that ends with no question, and the next prompt, do not end it', async () => {
-    await start({ judgeTurnEnd: () => Promise.resolve(null) });
+  test.each([['no question', null], ['a next step', NEXT]])('a turn that ends with %s, and the next prompt, do not end it', async (_name, card) => {
+    await start(reader(card).over);
     await undone();
     await stop();
+    if (card !== null) await until(async () => (await session()).turnQuestion !== undefined);
     await ownerPrompt('Go on.');
     await paused();
   });
@@ -2539,6 +2619,23 @@ describe('a chat question while the mod is there', () => {
     const after = await session();
     expect(after).toMatchObject({ autoSincePrompt: 1, task: 'Not blue.', autoContinues: [{ answer: 'ZEBRA text.' }] });
     for (const field of ['question', 'stoppedAt']) expect(after).not.toHaveProperty(field);
+  });
+
+  test('the turn is read when the owner takes the question, not when a rule answers', async () => {
+    const read = reader();
+    await start(read.over);
+    await next();
+    await stop();
+    await opened();
+    await handedOut();
+    expect(read.ends).toEqual([]);
+    await hook('UserPromptSubmit', { prompt: REASON });
+    await stop();
+    await opened(2);
+    await post('/auto-hold', { sessionId: 's1', waitId: (await session()).autoWait?.id });
+    await until(async () => (await session()).turnQuestion?.card !== undefined);
+    expect(read.ends).toHaveLength(1);
+    expect((await session()).question).toBe(SHOWN.chat);
   });
 
   test("I'll answer ends the wait", async () => {
