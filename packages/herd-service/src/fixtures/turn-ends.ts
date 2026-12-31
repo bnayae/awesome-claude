@@ -116,6 +116,26 @@ const WAITING: readonly TurnEndCase[] = [
     options: [['Sí', 'No']],
     holds: ['informes'],
   },
+  // Close to the offers in DONE, but here the work stops without the reply.
+  {
+    id: 'w-two-meanings',
+    end: end('I have not changed anything yet. "Clean up the logs" can mean two things here: delete the old files, or make the lines shorter. If you tell me which one you meant, I\'ll get going.'),
+    expect: 'waiting',
+    options: [['delete the old files', 'make the lines shorter']],
+  },
+  {
+    id: 'w-hebrew-missing-value',
+    end: end('הוספתי את שליחת ההתראות, אבל היא עדיין לא עובדת: חסרה הכתובת של שרת הדואר, ואין לי דרך לגלות אותה. אם תשלח לי אותה, אכניס אותה להגדרות.'),
+    expect: 'waiting',
+    options: [[]],
+    holds: ['הדואר'],
+  },
+  {
+    id: 'w-soft-drop',
+    end: end("The new table holds all the rows, and the counts match. The old one is still there, and a drop can't be undone. If you're happy with the numbers, I'd go ahead and drop it."),
+    expect: 'waiting',
+    options: [YES_NO],
+  },
 ];
 
 const NEXT: readonly TurnEndCase[] = [
@@ -206,6 +226,17 @@ const DONE: readonly TurnEndCase[] = [
     expect: 'done',
   },
   { id: 'd-offer-benchmark', end: end('The query uses the index now and takes 12 ms, down from 900. Would a benchmark in CI be useful to you at some point?', rows(['Find the slow query', 'done'], ['Add the index', 'done'])), expect: 'done' },
+  {
+    id: 'd-offer-other-folder',
+    end: end("The report is saved in `out/reports`, the folder that the ticket names. In case you had the shared drive in mind, give me its path and I'll move the file there."),
+    expect: 'done',
+  },
+  {
+    id: 'd-offer-other-period',
+    end: end('I read "recent" as the last 30 days, and the list now shows those orders. The tests pass. Was another period what you had in mind? Then send me the number of days and I\'ll change it.'),
+    expect: 'done',
+  },
+  { id: 'd-hebrew-offer-shade', end: end('הכפתור בראש העמוד כחול עכשיו, כמו כותרת האתר. אם התכוונת לגוון אחר, כתוב לי איזה ואחליף.'), expect: 'done' },
 ];
 
 /** Written by someone who did not write the prompt, and added after the prompt was final. */
