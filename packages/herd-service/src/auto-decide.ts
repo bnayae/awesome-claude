@@ -367,7 +367,7 @@ function fittingRule(question: AutoQuestion, rules: readonly ScopedRule[], { rul
   const rule = rules.find(({ id }) => id === ruleId);
   if (rule === undefined || asked.trim() === '' || isCut(question)) return undefined;
   if (question.kind === 'page' && question.spec.kind === 'text') return undefined;
-  // Approving a plan also turns on "accept edits", so the rule must name plans.
+  // Claude then builds the plan in the mode from before plan mode, which can edit files without asking. So the rule must name plans.
   if (question.kind === 'plan' && !/\bplans?\b/i.test(rule.when)) return undefined;
   // Claude Code keys the answers by the question text, so one of two equal questions would lose its answer.
   if (question.kind === 'dialog' && new Set(question.items.map((item) => item.question)).size < question.items.length) return undefined;

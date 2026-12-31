@@ -81,6 +81,8 @@ Or write your own answer
 
 - One question: a click on an option sends it.
 - Several questions: a click selects. **Send** sends all selected answers and the text together, as one prompt that names each question.
+- **Dismiss** closes the card with no answer, as on a next step (step 2). A countdown ends, and no rule answers this turn end.
+- The first text in the box ends a countdown, as **I'll answer** does. A rule must not answer over the owner's draft.
 - Options and questions are text from a model: they pass `validText` and are drawn with `textContent`.
 
 **Delivery.** A new kind of prompt, `owner`, next to `undo` and `answer`:
@@ -110,7 +112,7 @@ Next step
 ```
 
 - The suggestion is whole and editable. **Go** sends the text of the field through the same `owner` prompt.
-- **Dismiss** makes the session idle. The next turn end is read again.
+- **Dismiss** makes the session idle, here and on a question card. The next turn end is read again.
 - The card has its own title and color, so that it differs from a question that blocks.
 - Rules never see this card, and no countdown runs on it.
 - `HERD_SUMMARY=off` turns the reader off, as it does the judge today.

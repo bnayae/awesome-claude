@@ -81,28 +81,31 @@ Every session has a live Herd page on this machine (`http://localhost:<port>/m/<
 
 ### Answer a question from the chat on the page
 
-When a turn ends, Herd reads the end of Claude's message. If Claude waits for you, the page shows a **Waiting for you** card with up to 4 questions. The answers that Claude offered are buttons, and a yes-or-no question has Yes and No. An open question has no buttons. A text box takes your own answer.
+When a turn ends, Herd reads the end of Claude's message. If Claude waits for you, the page shows a **Waiting for you** card with up to 4 questions. If Herd found more, the card says **Claude asked more. See the chat.** The answers that Claude offered are buttons, and a yes-or-no question has Yes and No. An open question has no buttons. A text box takes your own answer.
 
 - **One question, empty box**: a click on an option sends it at once.
 - **Text in the box, or two or more questions**: a click only selects. **Send** sends the selected options and the text together, as one prompt.
+- **Dismiss** closes the card with no answer. Claude gets nothing, and the session shows as idle. A countdown ends, and no rule answers this question later.
+- **Typing in the box stops the countdown** of an [automation rule](#automation-rules-answer-a-question-by-itself), as **I'll answer** does. So no rule answers over your draft.
 
 If a stage ended and work is left, the card says **Stage done**. It suggests the next step when Claude's message or the task list makes it clear.
 
 - You can edit the text. **Go** sends it.
 - **Dismiss** closes the card, and the session shows as idle.
 - Nothing sends a next step by itself: no rule and no timer.
-- Finished work with nothing left should show no card. The Haiku model decides this, and it can be wrong. Your next prompt clears the card.
+- Finished work with nothing left should show no card. The Haiku model decides this, and it can be wrong. **Dismiss** or your next prompt clears the card.
 
-Claude gets your answer as your own prompt. It must not start with `/`. In the terminal, with Claude Code 2.1.358, a text that starts with `!` or `#` went to Claude as plain text: `!` ran no shell command. Other apps and versions were not checked. The card says **Sending…** until Claude has the answer. If you answer in the chat first, the card closes.
+Claude gets your answer as your own prompt. The chat labels it as a prompt from the herd plugin: Claude Code draws that label. Your answer must not start with `/`. In the terminal, with Claude Code 2.1.358, a text that starts with `!` or `#` went to Claude as plain text: `!` ran no shell command. Other apps and versions were not checked. The card says **Sending…** until Claude has the answer. If you answer in the chat first, the card closes.
 
 | The card says | What it means |
 |---|---|
 | Could not send. Try again, or answer in the chat. | Claude did not get it. Your text and your selection stay on the card. |
-| It may not have arrived. Check the chat before you send it again. | Herd does not know if Claude got it. If you send it again, Claude may get it twice. |
+| It may not have arrived. Check the chat before you send it again. | Herd does not know if Claude got it. If you send it again, Claude may get it twice. The card also says this when the Herd service stops or restarts while it sends. Then you can copy the answer. |
+| A rule answered this question first. Your reply may not have arrived. Check the chat before you send it again. | A rule's answer reached Claude before your reply. The card is closed, and your reply stays in a box of its own, to copy, until you close it. |
 
 Herd must run inside the session: in the terminal, Claude Desktop or the VS Code chat panel, also with the pane off. Elsewhere, as in `claude -p`, the button is **Copy the answer**: paste it into the chat. There, a click on an option only selects it. The same goes for a session that started with an older plugin, until you restart it. Update the plugin and the VS Code extension together.
 
-Known limit: a prompt that you type in the chat just after Herd handed over your answer reaches Claude next to it. Claude then gets both.
+Known limit: a prompt that you type in the chat just after Herd handed over your answer reaches Claude next to it. Claude then gets both. An answer of a rule that Herd handed over just before you pressed **Dismiss** or typed in the box still reaches Claude.
 
 The optional claude.ai page starts private to you, and only you (and people you give edit access) can answer its ask card. Claude treats an answer as data, never as a command to run. It needs Claude Code signed in to claude.ai, because Artifacts and their data live there.
 
@@ -202,7 +205,7 @@ A dialog with several questions gets an answer to all of them, or to none.
 
 Type `/herd:auto` to see and change your rules in a pane (see [below](#the-herdauto-pane)). You can also edit the files by hand.
 
-**The countdown.** Herd waits 90 seconds before it answers, or the `waitSeconds` of the rule. No automatic answer comes before the end. The question's card on the session page, in the VS Code sidebar and in the `/herd` pane shows one quiet line: a thin ring that empties, **Automation may answer**, and an **I'll answer** button. On the page and in the sidebar, the tooltip holds the seconds left. The pane shows no seconds, its ring moves in steps, and only the pane's own session has the button. **I'll answer** stops automation for this question only. The card never shows the answer before it is given.
+**The countdown.** Herd waits 90 seconds before it answers, or the `waitSeconds` of the rule. No automatic answer comes before the end. The question's card on the session page, in the VS Code sidebar and in the `/herd` pane shows one quiet line: a thin ring that empties, **Automation may answer**, and an **I'll answer** button. On the page and in the sidebar, the tooltip holds the seconds left. The pane shows no seconds, its ring moves in steps, and only the pane's own session has the button. **I'll answer** stops automation for this question only. Typing an answer to a chat question on the page does the same. The card never shows the answer before it is given.
 
 - Until the agent decides, the ring uses 90 seconds, or the rules' own time when all rules in scope have the same one. Then it moves to the time of the rule that fits. If that time is over, the answer comes at once.
 - When no rule fits, the line fades out and the question stays with you. The same happens when the agent gives no decision in 1 minute.
@@ -296,14 +299,14 @@ After the agent, a word check in code looks for risky words. The `sensitivity` o
 
 **What always waits for you.** No rule and no level changes these.
 - A question that only a person can answer, such as a password or a fact that is not in the context.
-- A plan, unless the rule that fits has the word "plan" or "plans" in its `when`. An approved plan also turns on "accept edits".
+- A plan, unless the rule that fits has the word "plan" or "plans" in its `when`. After the approval, Claude leaves plan mode and goes back to the mode from before. That can be "accept edits", where Claude edits files without asking.
 - A plan that also asks for permissions.
 - A plan whose file Herd cannot read, or whose file changes before the answer. The file is what Claude Code approves, so the agent and the word check of `strict` and `balanced` read the file, not the text that Claude sent with the question.
 - A question that Herd cannot read whole: it is too long (a last message of about 4,000 characters or more), the session's transcript cannot be read or does not show it, or Claude Code compacted the session in the same turn and Claude has written little since.
 - A choice or approval on the page when Herd cannot find for sure which call of `ask.mjs` opened it: the session's transcript must show exactly one open call with this very question, and a subagent's call does not count.
 - A question that no rule covers, and any failure: the service is down, an error, no clear answer, or no decision in 1 minute.
 
-At most 5 automatic answers come after each prompt of yours, counted over all kinds of question. After that the question waits for you. Where Herd runs inside your session, only a prompt that you send starts the count again (also from Remote Control or Slack). Elsewhere, as in `claude -p`, prompts from schedules and channels do too. Herd's own messages and notices of background tasks never do. When another plugin changes the text of your own prompts, Herd cannot tell that they are yours, so rules do not answer in that session. After a service restart, a session needs one new prompt before automation works again.
+At most 5 automatic answers come after each prompt of yours, counted over all kinds of question. After that the question waits for you. Where Herd runs inside your session, only a prompt that you send starts the count again (also from Remote Control or Slack). A reply that you send from the Herd page counts as one. Elsewhere, as in `claude -p`, prompts from schedules and channels do too. Herd's own messages and notices of background tasks never do. When another plugin changes the text of your own prompts, Herd cannot tell that they are yours, so rules do not answer in that session. After a service restart, a session needs one new prompt before automation works again.
 
 **What you see.** The cards and **Recent answers**, as above. Claude is told that the answer came from your rule, not from you. The log `~/.claude-herd/auto-log.jsonl` (`HERD_HOME` moves it) keeps at most 1,000 lines with time, session, root, rule id, scope, kind of question, and whether it was an answer or an undo. It holds no question, answer or undo text.
 
@@ -335,7 +338,7 @@ The plugin option **Agent pane** turns this pane off too.
 - **Undo and answers in the chat** run in your session (`hooks/undo.ts`), also with the pane off. It asks the service on `127.0.0.1` for a waiting answer, undo or reply from the page, stops the turn for an undo, and sends the text as a prompt. It also sends the service the text of each prompt that you send (up to 4,000 characters), to tell your prompts from others. The service keeps it in memory for at most 30 seconds. An undo message is text from the Herd page, the sidebar or the pane that becomes a prompt. It goes only to the session that asked, and only for an answer that a rule gave. A reply from the Herd page also becomes a prompt. It goes only to that page's session, and only while the question or next step on the card is still open. `scripts/answered.mjs` sends the id of an answered dialog.
 - **The Herd page** is served by the service at `/m/<session>`. Its URL carries a page ticket: it opens that one session's page, and nothing else. It is not the service token. The service swaps the ticket for a cookie limited to that page and drops it from the address. The service checks `Host` and `Origin` on page requests, so other sites cannot reach the page. A service restart makes old page links stop working; Herd surfaces always hand out a fresh one.
 - **The `SessionStart` note** (`scripts/session-note.mjs`) adds a short text to every session's context while the service runs: how to run `scripts/ask.mjs` and `scripts/tasks.mjs`. It holds neither the page URL nor the service token.
-- **Trust:** Herd treats Claude on this machine as trusted. Claude's tools run as you, so a script Claude starts can read `~/.claude-herd/service.json` and answer Herd's Allow/Deny prompts itself. Herd keeps the page URL out of the model's context, but does not stop a script that goes looking. A key that Claude cannot read is planned.
+- **Trust:** Herd treats Claude on this machine as trusted. Claude's tools run as you, so a script Claude starts can read `~/.claude-herd/service.json` and answer Herd's Allow/Deny prompts itself. With that token it can also send Claude a prompt as you, while the card of a question or a next step is open. Herd keeps the page URL out of the model's context, but does not stop a script that goes looking. A key that Claude cannot read is planned.
 - **`scripts/tasks.mjs`** posts task changes to the service on `127.0.0.1` and exits 0, also on failure. It prints a line only when the list is lost or unreadable.
 - **`scripts/ask.mjs`** posts one ask to the service on `127.0.0.1` and waits for the answer from the Herd page.
 - **The monitor skill** is the only part that publishes anything: it creates a private claude.ai Artifact page for the job you asked it to track, and reports that page's URL to the local service. The service accepts only `https://claude.ai/` artifact URLs.
