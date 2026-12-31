@@ -23,7 +23,7 @@ export interface ChatAnswer {
   readonly arrived: (at: number, isSeen: boolean) => void;
   /** It went out, and nothing says that Claude got it. */
   readonly lost: () => void;
-  /** It surely did not reach Claude, and will not go out again. */
+  /** It surely did not reach Claude, and will not go out again. Not told for the answer of a rule when an undo or a reply took its place, or the session ended. */
   readonly dropped: () => void;
 }
 
@@ -132,11 +132,15 @@ interface Sent {
   readonly over?: 'undone' | 'kept';
 }
 
+interface Expected extends Letter {
+  readonly since: number;
+}
+
 interface Box {
   queue: readonly Letter[];
   sent: readonly Sent[];
   /** Prompts that the mod does not have and that may still arrive: copied ones, and those whose hook is late. */
-  expected: readonly Letter[];
+  expected: readonly Expected[];
   /** The undos that Claude works on. */
   undoing: readonly string[];
   seenAt: number | undefined;
@@ -156,8 +160,10 @@ export function createUndos(deps: UndoDeps): Undos {
   };
 
   const expect = (box: Box, letter: Letter): void => {
-    box.expected = [...box.expected, letter].slice(-EXPECTED_MAX);
+    box.expected = [...box.expected, { ...letter, since: now() }].slice(-EXPECTED_MAX);
   };
+  /** A reply can be one short word. Later the same word may come from a schedule or a channel, and must not count as the owner's. */
+  const isStale = ({ kind, since }: Expected): boolean => kind === 'owner' && now() - since >= LOST_MS;
   const drop = (box: Box, sent: Sent): void => {
     box.sent = box.sent.filter((other) => other !== sent);
   };
@@ -270,13 +276,13 @@ export function createUndos(deps: UndoDeps): Undos {
         expect(box, letter);
         return 'waiting';
       }
-      const replaced = box.queue.filter(({ kind }) => kind !== 'undo');
+      const replies = box.queue.filter(({ kind }) => kind === 'owner');
       box.queue = [...box.queue.filter(({ kind }) => kind === 'undo'), letter];
       // An answer or a reply that the mod still has must not keep the undo waiting. It may arrive all the same.
       box.sent = box.sent.map((one) => (one.letter.kind !== 'undo' && one.hasLanded !== true ? { ...one, isReplaced: true } : one));
       deps.pauses.start(sessionId, answerId);
       mark(sessionId, answerId, 'undoing');
-      for (const other of replaced) other.dropped();
+      for (const reply of replies) reply.dropped();
       return 'waiting';
     },
     sendAnswer: (sessionId, answer) => {
@@ -314,8 +320,8 @@ export function createUndos(deps: UndoDeps): Undos {
       if (box === undefined || sent === undefined) return;
       const { letter } = sent;
       drop(box, sent);
-      // The owner has replied, so the answer of the rule does not go out again.
-      if (letter.kind === 'answer' && box.queue.some(({ kind }) => kind === 'owner')) return;
+      // The owner has undone something or replied, so the answer of the rule does not go out again.
+      if (letter.kind === 'answer' && (sent.isReplaced === true || box.queue.some(({ kind }) => kind === 'owner'))) return;
       if (sent.isReplaced === true || letter.tries >= TRIES) {
         letter.dropped();
         return;
@@ -334,7 +340,7 @@ export function createUndos(deps: UndoDeps): Undos {
       // It was taken for lost.
       const letter = box.expected.find((one) => one.answerId === answerId);
       if (letter === undefined) return;
-      box.expected = box.expected.map((one) => (one === letter ? known(letter) : one));
+      box.expected = box.expected.map((one) => (one === letter ? { ...known(letter), since: letter.since } : one));
       box.queue = box.queue.filter((one) => one.answerId !== answerId);
       letter.reported();
       letter.arrived(now(), false);
@@ -344,7 +350,7 @@ export function createUndos(deps: UndoDeps): Undos {
       const reported = wellFormed(prompt).trim();
       const isIt = ({ kind, text }: Letter): boolean => text.trim() === reported && !(isTyped && kind === 'owner');
       const sent = box?.sent.find((one) => one.hasLanded !== true && isIt(one.letter));
-      const letter = sent?.letter ?? box?.expected.find(isIt);
+      const letter = sent?.letter ?? box?.expected.find((one) => isIt(one) && !isStale(one));
       if (box === undefined) return 'no';
       if (letter === undefined) {
         // Only for a text of a rule: a reply can be one short word, which is in many prompts.
@@ -401,7 +407,7 @@ export function createUndos(deps: UndoDeps): Undos {
       if (box === undefined) return;
       box.cancelWatch();
       settleOrLose(sessionId, box, box.sent);
-      for (const letter of box.queue) letter.dropped();
+      for (const letter of box.queue) if (letter.kind !== 'answer') letter.dropped();
       workEnds(sessionId, box.undoing, 'kept');
       boxes.delete(sessionId);
       deps.present(sessionId, false, false);

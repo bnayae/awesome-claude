@@ -592,6 +592,17 @@ describe('a rule answer that surely did not go out says so once', () => {
   });
 });
 
+test.each(['waits', 'is with the mod'])('an undo takes the place of a rule answer that %s, or the session ends: the question is not left to the owner', (where) => {
+  for (const end of [(): void => { undos.request('s1', 'a1', TEXT); undos.failed('s1', 'c1'); }, (): void => { undos.ended('s1'); }]) {
+    const answer = chat();
+    undos.take('s1');
+    undos.sendAnswer('s1', answer);
+    if (where !== 'waits') undos.take('s1');
+    end();
+    expect(answer.got).not.toContain('dropped');
+  }
+});
+
 describe('a reply of the owner', () => {
   const YES = 'Yes';
   const reply = (over: Partial<ChatAnswer> = {}): ReturnType<typeof chat> => chat({ answerId: 'o1', text: YES, ...over });
@@ -624,6 +635,17 @@ describe('a reply of the owner', () => {
     expect(lands(YES)).toBe('owner');
     expect(lands(YES)).toBe('no');
     expect(letter.got).toEqual(['arrived']);
+  });
+
+  test('its hook never comes: a minute later the same words of somebody else are not the reply', () => {
+    out();
+    undos.done('s1', 'o1');
+    advance(59 * S);
+    expect(lands(YES)).toBe('owner');
+    out();
+    undos.done('s1', 'o1');
+    advance(60 * S);
+    expect(lands(YES)).toBe('no');
   });
 
   test('says if the hook was seen before', () => {
