@@ -1,5 +1,6 @@
-// Gives Claude the prompts that the service has for this session: the owner's undo of an automatic answer, and the answer
-// of a rule to a question in the chat. Also tells the service which prompts the owner sent, as no hook says that.
+// Gives Claude the prompts that the service has for this session: the owner's undo of an automatic answer, the answer of a
+// rule to a question in the chat, and the reply that the owner gave on the page. Also tells the service which prompts the
+// owner sent, as no hook says that.
 // Runs also when the Agent pane is off, and never writes to the chat itself.
 import { atom, update } from 'claude-code'
 import type { EngineInterface, On, PromptOrigin } from 'claude-code'
@@ -22,8 +23,8 @@ const PROMPT_MAX = 4_000
 const OWNER_ORIGINS: ReadonlySet<PromptOrigin['kind']> = new Set(['composer', 'bridge', 'slack-ping'])
 
 interface Prompt {
-  /** An undo stops the turn that runs. An answer goes in only while none does. */
-  readonly kind: 'undo' | 'answer'
+  /** An undo stops the turn that runs. An answer and a reply of the owner go in only while none does. */
+  readonly kind: 'undo' | 'answer' | 'owner'
   readonly answerId: string
   readonly text: string
 }
@@ -54,7 +55,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** The prompt of a reply. Null when there is none. An Error when the real service did not sign it. */
 async function promptOf(reply: Record<string, unknown>, sessionId: string, nonce: string, answerKey: string): Promise<Prompt | null | Error> {
-  for (const kind of ['undo', 'answer'] as const) {
+  for (const kind of ['undo', 'answer', 'owner'] as const) {
     const given = reply[kind]
     if (!isRecord(given)) continue
     const { answerId, text } = given
@@ -72,7 +73,7 @@ async function askNext($: EngineInterface, info: ServiceInfo, report: Report): P
   const res = await $.http.fetch(`http://127.0.0.1:${String(info.port)}/auto-undo/next`, {
     method: 'POST',
     headers: { 'x-herd-token': info.token, 'x-herd-nonce': nonce, 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId, tells: true, ...report }),
+    body: JSON.stringify({ sessionId, tells: true, kinds: ['owner'], ...report }),
     timeoutMs: TIMEOUT_MS,
   })
   const json: unknown = res.ok ? JSON.parse(res.text) : null
@@ -85,7 +86,7 @@ async function askNext($: EngineInterface, info: ServiceInfo, report: Report): P
 async function submit($: EngineInterface, { kind, text }: Prompt, seen: number): Promise<boolean> {
   try {
     const turnId = (await $.state.get({ plugin: 'herd', key: 'mainTurn' } as const)).value ?? ''
-    if (kind === 'answer' && (turnId !== '' || entering > 0 || entered !== seen)) return false
+    if (kind !== 'undo' && (turnId !== '' || entering > 0 || entered !== seen)) return false
     // The turn may have ended just now: then the stop is refused, and there is nothing to stop.
     if (kind === 'undo' && turnId !== '') await $.turn.abort({ turnId }).catch(() => undefined)
     return (await $.prompt.submit({ text })).drop === undefined

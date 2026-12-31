@@ -6,11 +6,12 @@ import { hmacSha256 } from './hmac'
 
 const INFO = { port: 4711, token: 't0k', answerKey: 'k3y', pid: 99 }
 const START = { cwd: '/', surface: 'terminal', isInteractive: true } as const
-interface Prompt { readonly kind: 'undo' | 'answer'; readonly answerId: string; readonly text: string }
-interface Request { readonly path: string; readonly sessionId: unknown; readonly failed: unknown; readonly pending: unknown; readonly done: unknown; readonly tells: unknown; readonly at: number }
+interface Prompt { readonly kind: 'undo' | 'answer' | 'owner'; readonly answerId: string; readonly text: string }
+interface Request { readonly path: string; readonly sessionId: unknown; readonly failed: unknown; readonly pending: unknown; readonly done: unknown; readonly tells: unknown; readonly kinds: unknown; readonly at: number }
 
 const undo: Prompt = { kind: 'undo', answerId: 'a1', text: 'Stop. Ask me again.' }
 const answer: Prompt = { kind: 'answer', answerId: 'c1', text: 'Answered by a rule.' }
+const owner: Prompt = { kind: 'owner', answerId: 'o1', text: 'Take the blue one.' }
 
 /** A session with a service that hands out `service.next` once. `steps`: what the loop did to Claude. */
 function world(on: On) {
@@ -38,13 +39,13 @@ function world(on: On) {
     const path = e.url.replace(`http://127.0.0.1:${String(INFO.port)}`, '')
     const reply = (status: number, body: object) => ({ value: { status, ok: status < 300, headers: {}, text: JSON.stringify(body) } })
     if (path !== '/auto-undo/next' && path !== '/auto-prompt') return reply(503, {})
-    const body: { sessionId?: unknown; failed?: unknown; pending?: unknown; done?: unknown; tells?: unknown } = JSON.parse(String(e.init?.body))
+    const body: { sessionId?: unknown; failed?: unknown; pending?: unknown; done?: unknown; tells?: unknown; kinds?: unknown } = JSON.parse(String(e.init?.body))
     if (path === '/auto-prompt') {
       told.push(body)
       await service.telling()
       return reply(service.isOld ? 404 : 204, {})
     }
-    requests.push({ path, sessionId: body.sessionId, failed: body.failed, pending: body.pending, done: body.done, tells: body.tells, at: clock.now() })
+    requests.push({ path, sessionId: body.sessionId, failed: body.failed, pending: body.pending, done: body.done, tells: body.tells, kinds: body.kinds, at: clock.now() })
     if (service.hangs) return new Promise(() => undefined)
     if (!service.isUp) throw new Error('ECONNREFUSED')
     if (service.isOld) return reply(404, {})
@@ -254,6 +255,114 @@ test('a chat answer does not follow a prompt of the owner whose hooks still run'
   await look(w)
   await refusals(2)
   expect(w.steps).toEqual(['submit Blue.'])
+})
+
+test('each look says that the mod takes replies of the owner', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  let fail: (why: Error) => void = () => undefined
+  w.claude.submit = () => new Promise((_, reject) => { fail = reject })
+  w.service.undoable = true
+  w.service.next = owner
+  await look(w)
+  await until(w, () => w.steps.length === 1)
+  await look(w, 1_001)
+  fail(new Error('refused'))
+  await w.clock.settle()
+  await look(w, 1_001)
+  w.claude.submit = () => undefined
+  w.service.next = owner
+  await look(w, 1_001)
+  await until(w, () => w.steps.length === 2)
+  await look(w, 1_001)
+  // One look without it and the service gives up a waiting reply.
+  expect(w.requests.map(({ kinds }) => kinds)).toEqual(w.requests.map(() => ['owner']))
+  expect(w.requests.some(({ pending }) => pending === 'o1')).toBe(true)
+  expect(w.requests.some(({ failed }) => failed === 'o1')).toBe(true)
+  expect(w.requests.some(({ done }) => done === 'o1')).toBe(true)
+})
+
+test('a reply of the owner goes in without a stop, and is told as done', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  w.service.next = owner
+  await look(w)
+  await until(w, () => w.steps.length === 1)
+  await look(w)
+  expect(w.steps).toEqual([`submit ${owner.text}`])
+  expect(w.requests.at(-1)).toMatchObject({ done: 'o1', failed: undefined })
+})
+
+test('a reply of the owner never goes into a turn that runs, and does not stop it', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  w.service.next = owner
+  await look(w)
+  await look(w)
+  expect(w.requests.at(-1)?.failed).toBe('o1')
+  expect(w.steps).toEqual([])
+})
+
+test('a reply of the owner does not follow a prompt that was sent while the service was asked', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  w.service.next = owner
+  w.service.during = async () => {
+    w.service.during = () => Promise.resolve()
+    await $.prompt.submit({ text: 'Blue.', wait: true, origin: { kind: 'composer' } })
+  }
+  await look(w)
+  await until(w, () => w.steps.length === 1)
+  await look(w)
+  expect(w.steps).toEqual(['submit Blue.'])
+  expect(w.requests.at(-1)?.failed).toBe('o1')
+})
+
+test('a reply of the owner does not follow a prompt whose hooks still run', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  let done: () => void = () => undefined
+  w.claude.submit = () => new Promise((resolve) => { done = resolve })
+  const sent = $.prompt.submit({ text: 'Blue.', wait: false, origin: { kind: 'composer' } })
+  await until(w, () => w.steps.length === 1)
+  w.service.next = owner
+  const refused = (): boolean => w.requests.some(({ failed }) => failed === 'o1')
+  // The refusal is known a little later: the look after it tells.
+  for (let i = 0; i < 4 && !refused(); i += 1) await look(w)
+  expect(refused()).toBe(true)
+  expect(w.steps).toEqual(['submit Blue.'])
+  done()
+  await sent
+})
+
+test('a reply of the owner that the real service did not sign goes nowhere; a signed one goes in', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  w.service.key = 'other'
+  w.service.next = owner
+  await look(w)
+  await look(w, 30_001)
+  expect(w.steps).toEqual([])
+  expect(w.requests.at(-1)).toMatchObject({ failed: undefined, done: undefined, pending: undefined })
+  w.service.key = INFO.answerKey
+  w.service.next = owner
+  await look(w, 30_001)
+  await until(w, () => w.steps.length === 1)
+  expect(w.steps).toEqual([`submit ${owner.text}`])
+})
+
+// The service knows its reply by the id. A word of it as a typed prompt would count it twice.
+// The engine does not run the mod's own `prompt.submit` hook for this submit: this guards a `tell` from `submit`.
+test('the service is not told of the submit of a reply as a prompt that the owner typed', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  w.service.next = owner
+  await look(w)
+  await until(w, () => w.steps.length === 1)
+  await look(w)
+  expect(w.steps).toEqual([`submit ${owner.text}`])
+  expect(w.told).toEqual([])
 })
 
 const ORIGINS: readonly (readonly [PromptOrigin, boolean])[] = [
