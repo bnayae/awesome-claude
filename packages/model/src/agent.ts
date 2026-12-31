@@ -31,6 +31,12 @@ export interface AgentCall {
   readonly at: number;
 }
 
+/**
+ * `sending`: on its way to Claude. `failed`: it surely did not get there. `unknown`: Claude may have it, but nothing says so.
+ * After the last two the owner can answer again.
+ */
+export type TurnReplyState = 'sending' | 'failed' | 'unknown';
+
 /** A chat question the session waits on: the question of its last message, after its turn ended. */
 export interface TurnQuestion {
   readonly text: string;
@@ -40,8 +46,8 @@ export interface TurnQuestion {
   readonly counted: boolean;
   /** What the owner can answer with one click. Absent until the turn was read, or when that failed. */
   readonly card?: TurnCard;
-  /** The owner's answer is on its way to Claude, or it did not get there. */
-  readonly reply?: 'sending' | 'failed';
+  /** How the owner's answer goes. */
+  readonly reply?: TurnReplyState;
 }
 
 /** An open question that automation may answer. It must never tell which rule fits, or the answer. */

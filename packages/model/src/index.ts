@@ -1,4 +1,4 @@
-export type { Agent, AgentCall, AutoContinue, AutoKind, AutoStop, AutoWait, LevelRefusal, OldAutoContinue, ShellJob, TurnQuestion } from './agent.js';
+export type { Agent, AgentCall, AutoContinue, AutoKind, AutoStop, AutoWait, LevelRefusal, OldAutoContinue, ShellJob, TurnQuestion, TurnReplyState } from './agent.js';
 export { DEFAULT_STATE_SETTINGS, deriveState, sessionEnd, sessionWaits, type AgentState, type StateSettings } from './state.js';
 export { isDialogTool, isOwnerPrompt, isTaskNotification, LAST_MESSAGE_MAX, parseHookEvent, summarizeTool, taskChange, type HookEvent, type HookEventName, type ToolInput } from './hook-event.js';
 export { bool, isRecord, num, str, type JsonRecord } from './guards.js';

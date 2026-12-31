@@ -159,11 +159,16 @@ export function createUndos(deps: UndoDeps): Undos {
     return box;
   };
 
-  const expect = (box: Box, letter: Letter): void => {
-    box.expected = [...box.expected, { ...letter, since: now() }].slice(-EXPECTED_MAX);
-  };
   /** A reply can be one short word. Later the same word may come from a schedule or a channel, and must not count as the owner's. */
   const isStale = ({ kind, since }: Expected): boolean => kind === 'owner' && now() - since >= LOST_MS;
+  /** The text of an old reply does not stay in memory, and takes no place from a copied undo. */
+  const forgetStale = (box: Box): void => {
+    box.expected = box.expected.filter((letter) => !isStale(letter));
+  };
+  const expect = (box: Box, letter: Letter): void => {
+    forgetStale(box);
+    box.expected = [...box.expected, { ...letter, since: now() }].slice(-EXPECTED_MAX);
+  };
   const drop = (box: Box, sent: Sent): void => {
     box.sent = box.sent.filter((other) => other !== sent);
   };
@@ -219,6 +224,7 @@ export function createUndos(deps: UndoDeps): Undos {
   const watch = (sessionId: string, box: Box, ms: number): void => {
     box.cancelWatch();
     box.cancelWatch = deps.schedule(ms, () => {
+      forgetStale(box);
       const left = (box.seenAt ?? 0) + PRESENT_MS - now();
       if (left > 0) {
         watch(sessionId, box, left);
@@ -229,7 +235,17 @@ export function createUndos(deps: UndoDeps): Undos {
       box.seenAt = undefined;
       box.queue = [];
       for (const letter of waiting) letter.dropped();
-      if (box.expected.length === 0 && box.undoing.length === 0) boxes.delete(sessionId);
+      const forgetEmpty = (): void => {
+        if (box.expected.length === 0 && box.undoing.length === 0) boxes.delete(sessionId);
+      };
+      forgetEmpty();
+      // No look of the mod comes any more that would forget them.
+      if (box.expected.some(({ kind }) => kind === 'owner')) {
+        box.cancelWatch = deps.schedule(LOST_MS, () => {
+          forgetStale(box);
+          forgetEmpty();
+        });
+      }
       deps.present(sessionId, false, false);
     });
   };

@@ -40,6 +40,7 @@ import {
   type ToolInput,
   type TurnQuestion,
   type TurnReplyRequest,
+  type TurnReplyState,
 } from '@herd/model';
 import { AUTO_DECIDE_TIMEOUT_MS, type DecideAuto } from './auto-decide.js';
 import { createGates, type GateDeps, type GateEnd, type GateInput } from './auto-gate.js';
@@ -508,6 +509,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       if (current === undefined) levels.check(sessionId, item.id);
       deps.record(sessionId, cwd, item, 'answer');
     };
+    unread.set(sessionId, { at: turn.at, message: turn.message });
     undos.sendAnswer(sessionId, {
       answerId: planned.id,
       text: chatReason(end),
@@ -518,8 +520,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
         isCounted = true;
         update(applyAutoCount(state(), sessionId, 1));
       },
-      // The question stays with the owner, who needs its options.
-      dropped: () => { deps.checkTurnEnd(sessionId, turn.at, turn.message); },
+      dropped: () => { readLate(sessionId, turn.at); },
     });
   };
 
@@ -530,6 +531,17 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     update(applyAutoCount(state(), sessionId, -before));
     deps.ownerPrompted(sessionId);
     pauses.wasOwner(sessionId);
+  };
+
+  /** The turn whose question a rule was to answer through the mod, so that nobody read it for the owner. */
+  const unread = new Map<string, Pick<ChatTurn, 'at' | 'message'>>();
+  /** No answer went in, so the owner needs the options of the question. Once per turn. */
+  const readLate = (sessionId: string, at: number): void => {
+    const turn = unread.get(sessionId);
+    const open = openTurn(sessionId, at);
+    if (turn?.at !== at || open === undefined || open.card !== undefined) return;
+    unread.delete(sessionId);
+    deps.checkTurnEnd(sessionId, at, turn.message);
   };
 
   /** The mod has something to wait for in this session. */
@@ -627,6 +639,8 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       const kind = gates.openKind(sessionId);
       if (kind !== undefined && endsGate(kind, event)) gates.ownerActed(sessionId);
       if (event.agentId === undefined) {
+        // Before the queue is told of the end of the session.
+        if (MOVED_ON.has(event.event)) unread.delete(sessionId);
         if (endsUndo(event)) undos.workDone(sessionId);
         if (event.event === 'StopFailure') undos.workFailed(sessionId);
         if (event.event === 'SessionEnd') {
@@ -677,7 +691,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       if (text === null) return;
       // As with "I'll answer": no rule may answer this question any more.
       gates.ownerActed(sessionId);
-      const failed = (): void => { update(applyTurnReply(state(), sessionId, turn, 'failed')); };
+      const ends = (as: TurnReplyState): void => { update(applyTurnReply(state(), sessionId, turn, as)); };
       update(applyTurnReply(state(), sessionId, turn, 'sending'));
       undos.sendOwner(sessionId, {
         answerId: randomUUID(),
@@ -694,8 +708,13 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
           const missed = origins.holds(sessionId, text);
           if (missed !== undefined) correct(sessionId, missed);
         },
-        lost: failed,
-        dropped: failed,
+        lost: () => { ends('unknown'); },
+        dropped: () => {
+          // Claude may still have an earlier reply.
+          ends(open.reply === 'unknown' ? 'unknown' : 'failed');
+          // It may have taken the place of the answer of a rule.
+          readLate(sessionId, turn);
+        },
       });
     },
     dismiss: (sessionId, turn) => {

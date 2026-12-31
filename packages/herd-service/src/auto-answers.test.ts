@@ -2954,15 +2954,24 @@ describe("the owner's reply from the page", () => {
     expect((await owner())?.text).toBe('Blue');
   });
 
-  test.each([['before it took the reply', false], ['after it', true]])('the mod goes away %s: it failed, and the page offers no reply', async (_name, isTaken) => {
+  test.each([['before it took the reply, so it failed', false, 'failed'], ['after it, so Claude may have it', true, 'unknown']])('the mod goes away %s: the card is open again, and the page offers no reply', async (_name, isTaken, state) => {
     const { page, turn } = await carded();
     await page.send(reply(turn, [0]));
     if (isTaken) await owner();
     await advance(11 * S);
-    expect(await session()).toMatchObject({ question: 'Paint it?', turnQuestion: { reply: 'failed' } });
+    expect(await session()).toMatchObject({ question: 'Paint it?', turnQuestion: { reply: state } });
     for (const field of ['undoReady', 'replyReady']) expect(await session()).not.toHaveProperty(field);
     await page.send(reply(turn, [1]));
-    expect(await replyState()).toBe('failed');
+    expect(await replyState()).toBe(state);
+    await look();
+    await page.send(reply(turn, [1]));
+    expect(await replyState()).toBe('sending');
+    const again = await owner();
+    expect(again?.text).toBe('Blue');
+    await owner({ failed: again?.answerId });
+    await owner({ failed: again?.answerId });
+    // That the second one failed says nothing about the first.
+    expect(await replyState()).toBe(state);
   });
 
   describe('while a rule may answer', () => {
@@ -3014,6 +3023,31 @@ describe("the owner's reply from the page", () => {
       await nothingCounted();
     });
 
+    test.each([['did not take yet', 29], ['could not submit', 30]])('the reply took the place of an answer that the mod %s, and then failed too: the turn is read once', async (_name, seconds) => {
+      const read = reader();
+      await start(read.over);
+      await look();
+      await post(...requestOf('chat'));
+      await opened();
+      const turn = now;
+      const page = await pageOf();
+      const given = (await polls(seconds)).at(-1);
+      if (seconds === 29) await advance(S);
+      await page.send(reply(turn, [], 'Take blue.'));
+      const sent = await owner(isRecord(given) && isRecord(given['answer']) ? { failed: given['answer']['answerId'] } : {});
+      expect(sent?.text).toBe('Take blue.');
+      await owner({ failed: sent?.answerId });
+      expect(read.ends).toEqual([]);
+      await owner({ failed: sent?.answerId });
+      await until(async () => (await session()).turnQuestion?.card !== undefined);
+      expect(await replyState()).toBe('failed');
+      await page.send(reply(turn, [], 'Take red.'));
+      const second = await owner();
+      await owner({ failed: second?.answerId });
+      await owner({ failed: second?.answerId });
+      expect(read.ends).toHaveLength(1);
+    });
+
     test('the answer that the mod has went in: the reply does not', async () => {
       const page = await counting();
       const turn = now;
@@ -3040,7 +3074,7 @@ describe("the owner's reply from the page", () => {
     await stops();
     await hook('SessionEnd');
     await server?.stop();
-    const files = readdirSync(home, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => readFileSync(path.join(home, entry.name), 'utf8'));
+    const files = readdirSync(home, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => readFileSync(path.join(entry.parentPath, entry.name), 'utf8'));
     expect(files.length).toBeGreaterThan(0);
     expect(`${files.join('\n')}${logs.join('\n')}`).not.toContain('QUAGGA');
   });

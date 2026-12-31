@@ -648,6 +648,32 @@ describe('a reply of the owner', () => {
     expect(lands(YES)).toBe('no');
   });
 
+  test('old replies take no place from an undo that the owner copied', () => {
+    undos.request('s1', 'a1', TEXT);
+    for (let i = 0; i < 10; i += 1) {
+      out();
+      undos.done('s1', 'o1');
+      advance(60 * S);
+    }
+    expect(lands(TEXT)).toBe('now');
+  });
+
+  test.each([['stays', true], ['went away', false]])('one that was lost is forgotten a minute later, when the mod %s', (_name, stays) => {
+    const letter = out();
+    for (let i = 0; i < 12 && letter.got.length === 0; i += 1) {
+      advance(5 * S);
+      if (stays) take();
+    }
+    expect(letter.got).toEqual(['lost']);
+    for (let i = 0; i < 15; i += 1) {
+      advance(5 * S);
+      if (stays) take();
+    }
+    // A late report finds it only while it is kept.
+    undos.done('s1', 'o1');
+    expect(letter.got).toEqual(['lost']);
+  });
+
   test('says if the hook was seen before', () => {
     const seen: boolean[] = [];
     const arrived = (_at: number, isSeen: boolean): void => { seen.push(isSeen); };

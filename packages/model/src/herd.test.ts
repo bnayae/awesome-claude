@@ -1281,7 +1281,7 @@ describe('the card of a turn end', () => {
       const shown = applyTurnCard(stopped, 's1', questions, STOP);
       const sending = applyTurnReply(shown, 's1', STOP, 'sending');
       expect(sending).toEqual({ ...shown, agents: { s1: { ...shown.agents['s1'], turnQuestion: { text: TEXT, endedAt: STOP, counted: true, card: questions, reply: 'sending' } } } });
-      expect(applyTurnReply(sending, 's1', STOP, 'failed').agents['s1']?.turnQuestion?.reply).toBe('failed');
+      for (const reply of ['failed', 'unknown'] as const) expect(applyTurnReply(sending, 's1', STOP, reply).agents['s1']?.turnQuestion?.reply).toBe(reply);
       expect(applyTurnReply(sending, 's1', STOP, 'sending')).toBe(sending);
     });
     test('changes nothing for another turn end, or with no chat question', () => {

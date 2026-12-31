@@ -1,4 +1,4 @@
-import type { Agent, AgentCall, AutoContinue, AutoStop, AutoWait, LevelRefusal, ShellJob, TurnQuestion } from './agent.js';
+import type { Agent, AgentCall, AutoContinue, AutoStop, AutoWait, LevelRefusal, ShellJob, TurnQuestion, TurnReplyState } from './agent.js';
 import { AUTO_CONTINUES_MAX, type AutoSensitivity } from './auto-rules.js';
 import { ROW_WORDS } from './design-tokens.js';
 import { isHerdJob, linkAgent, type TaskLink } from './agent-link.js';
@@ -731,7 +731,7 @@ export function applyTurnCard(state: HerdState, sessionId: string, card: TurnCar
 }
 
 /** Says how the owner's answer to the turn that ended at `stoppedAt` goes. The same state when its question does not show. */
-export function applyTurnReply(state: HerdState, sessionId: string, stoppedAt: number, reply: 'sending' | 'failed'): HerdState {
+export function applyTurnReply(state: HerdState, sessionId: string, stoppedAt: number, reply: TurnReplyState): HerdState {
   const marker = turnQuestionAt(state, sessionId, stoppedAt);
   return marker === undefined || marker.reply === reply ? state : withTurnQuestion(state, sessionId, { ...marker, reply });
 }
