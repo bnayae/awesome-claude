@@ -89,7 +89,8 @@ async function submit($: EngineInterface, { kind, text }: Prompt, seen: number):
     if (kind !== 'undo' && (turnId !== '' || entering > 0 || entered !== seen)) return false
     // The turn may have ended just now: then the stop is refused, and there is nothing to stop.
     if (kind === 'undo' && turnId !== '') await $.turn.abort({ turnId }).catch(() => undefined)
-    return (await $.prompt.submit({ text })).drop === undefined
+    // The reply is what the owner wrote: Claude reads it bare, not as a message of the mod.
+    return (await $.prompt.submit(kind === 'owner' ? { text, asUser: true } : { text })).drop === undefined
   } catch {
     return false
   }

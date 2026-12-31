@@ -21,6 +21,8 @@ function world(on: On) {
   /** The prompts of the owner that the service was told of. */
   const told: unknown[] = []
   const steps: string[] = []
+  /** Who sent each submitted prompt, as the hooks see it. */
+  const origins: PromptOrigin[] = []
   const toasts: string[] = []
   const service = { isUp: true, isOld: false, undoable: false, next: undefined as Prompt | undefined, key: INFO.answerKey, sessionId: 's1', surfaces: ['terminal'] as ('terminal' | 'vscode')[], hangs: false, during: async (): Promise<void> => undefined, telling: async (): Promise<void> => undefined }
   const claude: { abort: () => void; submit: () => Promise<void> | void } = { abort: () => undefined, submit: () => undefined }
@@ -34,7 +36,7 @@ function world(on: On) {
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('turn.abort', (_, e) => { steps.push(`abort ${e.turnId}`); claude.abort(); return { value: undefined } })
-  on('prompt.submit', async (_, e) => { steps.push(`submit ${e.text}`); await claude.submit(); return { text: e.text } })
+  on('prompt.submit', async (_, e) => { steps.push(`submit ${e.text}`); origins.push(e.origin); await claude.submit(); return { text: e.text } })
   on('http.fetch', async (_, e) => {
     const path = e.url.replace(`http://127.0.0.1:${String(INFO.port)}`, '')
     const reply = (status: number, body: object) => ({ value: { status, ok: status < 300, headers: {}, text: JSON.stringify(body) } })
@@ -57,7 +59,7 @@ function world(on: On) {
     const nonce = e.init?.headers?.['x-herd-nonce'] ?? ''
     return reply(200, { undoable: true, [kind]: { answerId, text }, sig: await hmacSha256(service.key, `${nonce}:${kind}:${JSON.stringify([service.sessionId, answerId, text])}`) })
   })
-  return { clock, requests, told, steps, toasts, service, claude }
+  return { clock, requests, told, steps, origins, toasts, service, claude }
 }
 type World = ReturnType<typeof world>
 
@@ -351,6 +353,17 @@ test('a reply of the owner that the real service did not sign goes nowhere; a si
   await until(w, () => w.steps.length === 1)
   expect(w.steps).toEqual([`submit ${owner.text}`])
 })
+
+for (const [given, asUser] of [[owner, true], [undo, undefined], [answer, undefined]] as const) {
+  test(`the submit of the kind ${given.kind} ${asUser === true ? 'is' : 'is not'} in the words of the owner`, async ($, on) => {
+    const w = world(on)
+    await begin($, w)
+    w.service.next = given
+    await look(w)
+    await until(w, () => w.steps.length === 1)
+    expect(w.origins.map((origin) => origin.kind === 'plugin' ? [origin.kind, origin.asUser] : [origin.kind])).toEqual([['plugin', asUser]])
+  })
+}
 
 // The service knows its reply by the id. A word of it as a typed prompt would count it twice.
 // The engine does not run the mod's own `prompt.submit` hook for this submit: this guards a `tell` from `submit`.
