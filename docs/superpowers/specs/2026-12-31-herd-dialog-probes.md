@@ -11,30 +11,27 @@ Date: 2026-12-31. Claude Code 2.1.358, model Sonnet. For step 3 of `2026-12-31-h
 
 ## How
 
-A small test plugin with one `PermissionRequest` hook. The hook waits 8 s (20 s in the "owner first" cases), then prints
-one decision. It answers only the first dialog of a run. No Herd code or service ran.
+A small test plugin with a `PermissionRequest` hook that waits 8 s (20 s in the "owner first" cases), then prints one
+decision. Each case ran 3 times per host, and all runs of a case gave the same result. No Herd code ran.
 
-- **Terminal**: an interactive session in tmux. The dialog was on the screen at the time of the answer in every run.
-- **Host**: the SDK host protocol (stream-json, permission prompts over stdio). Two runs of each case used the entry name
-  of VS Code and one that of Claude Desktop. The apps themselves did not run.
+- **Terminal**: an interactive session in tmux.
+- **Host**: the SDK host protocol (stream-json, permission prompts over stdio), twice with the entry name of VS Code and
+  once with that of Claude Desktop. The apps themselves did not run.
 
-The texts below come from the transcripts. `<...>` stands for a part left out, and
-`-` for a long dash. Every run of a case gave the same result.
+The texts come from the transcripts. `<...>` stands for a part left out, and `-` for a long dash.
 
 ## Results
 
-| Case | Host | Runs | The dialog | What Claude got, word for word |
-|---|---|---|---|---|
-| One question, own text | Terminal, host | 3 + 3 | Closed | `The user answered: "<question>"="Teal, but "soft" (own text HK1)". Read the answers carefully - they may request clarification, changes, or that you not proceed - and follow what they actually say.` |
-| Several options allowed: one option and own text, joined with `, ` | Terminal, host | 3 + 3 | Closed | The same sentence, with `"<question>"="Event details, a guest book (own text HK2)"` |
-| Two questions, own text for the second | Terminal, host | 3 + 3 | Closed | The same sentence, with `"<question 1>"="Warm red", "<question 2>"="Next to the old mill (own text HK3)"` |
-| Plan, `deny` with a message | Terminal, host | 3 + 3 | Closed. A new one opened with the changed plan | An error result with only the message: `Add a last step that rings a small bell (reason HK4)` |
-| Plan, `deny` with no message | Terminal | 3 | Closed | An error result: `Permission denied by hook` |
-| Plan, `deny` with no message | Host | 3 | Closed | An error result: `Permission denied by PermissionRequest hook` |
-| Plan, `allow` | Terminal, host | 3 + 3 | Closed | `User has approved your plan. You can now start coding. <...>` |
+| Case, in both hosts | The dialog | What Claude got, word for word |
+|---|---|---|
+| One question, own text | Closed | `The user answered: "<question>"="Teal, but "soft" (own text HK1)". Read the answers carefully - they may request clarification, changes, or that you not proceed - and follow what they actually say.` |
+| Several options allowed: one option and own text, joined with `, ` | Closed | The same, with `"<question>"="Event details, a guest book (own text HK2)"` |
+| Two questions, own text for the second | Closed | The same, with `"<question 1>"="Warm red", "<question 2>"="Next to the old mill (own text HK3)"` |
+| Plan, `deny` with a message | Closed. A new one opened with the changed plan | An error result with only the message: `Add a last step that rings a small bell (reason HK4)` |
+| Plan, `deny` with no message | Closed | An error result. Terminal: `Permission denied by hook`. Host: `Permission denied by PermissionRequest hook` |
+| Plan, `allow` | Closed | `User has approved your plan. You can now start coding. <...>` |
 
-"Closed" in the terminal: the dialog left the screen within 0.5 s. In the host: it got `control_cancel_request` for the
-dialog's id, at the same moment.
+The dialog left the terminal within 0.5 s. The host got `control_cancel_request` for it at the same moment.
 
 **What Claude did next**
 
@@ -43,7 +40,7 @@ dialog's id, at the same moment.
 - After a `deny` with no message, Claude stayed in plan mode, wrote the plan in the chat and stopped (6 of 6). It told the
   user that a hook had blocked the approval, not that a person said no.
 
-**The mode after `allow`** (3 runs per line)
+**The mode after `allow`**
 
 | Before plan mode | Host | After `allow` |
 |---|---|---|
@@ -51,12 +48,11 @@ dialog's id, at the same moment.
 | Default | Host | Default. The first file edit opened a permission prompt |
 | "Accept edits" | Terminal, host | "Accept edits". The file was written with no prompt |
 
-In the terminal, Shift+Tab goes from default through "accept edits" to plan mode. So after these keys, Approve gives
-"accept edits". This may explain the earlier probe.
+Shift+Tab in the terminal goes through "accept edits" to plan mode, which may explain the result of the earlier probe.
 
 **The owner and the hook together**
 
-| Case | Terminal, 3 runs | Host, 3 runs |
+| Case | Terminal | Host |
 |---|---|---|
 | The owner answers a question first | The owner's answer counts | Same |
 | The owner rejects a plan with a text first | The rejection counts | Same |
@@ -88,7 +84,6 @@ Rules that follow:
 3. **The card must close when the owner answers in the session.** The hook does not learn it, so the service must see it from
    other events. After a rejected plan, that can take until Claude's next step. A click before that has no effect, so the
    page must not say that Claude got it.
-4. **An answer from the page closes the dialog under the owner's hands.** Text typed there is lost.
 
 ## Where the docs and the runs differ
 
@@ -102,8 +97,8 @@ Rules that follow:
 
 - The real VS Code and Claude Desktop apps, other Claude Code versions and other models.
 - Two answers at almost the same moment, and a host that answers after the hook.
-- The fields `response` and `interrupt`, and `answers` as a list. Text with line breaks, and very long text.
+- The fields `response` and `interrupt`, and `answers` as a list. Text with line breaks.
 - Esc in a dialog, a rejection with no text by the owner, and dialogs of subagents.
 - Plan mode that Claude enters by itself, and approval in a session that was in auto mode before.
 
-Two plugins that the computer's managed settings add were loaded too. They have no hooks.
+Two plugins from the organization's managed settings were loaded in spite of the flags. They have no hooks.
