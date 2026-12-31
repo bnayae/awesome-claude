@@ -886,7 +886,7 @@ function setLive(on, text) {
     askSend.classList.toggle("secondary", atOnce && asks[0].options.length > 0);
     askSend.disabled = cannotSend;
     setOff(askSend, sending);
-    askDismiss.hidden = !next;
+    askDismiss.hidden = false;
     askDismiss.disabled = false;
     setOff(askDismiss, sending);
     askCmd.hidden = copy === null;

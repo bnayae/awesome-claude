@@ -737,14 +737,15 @@ export function applyTurnReply(state: HerdState, sessionId: string, stoppedAt: n
 }
 
 /**
- * The owner wants no next step after the turn that ended at `stoppedAt`. A counted session goes back to history as it
- * was, with the wait on its timeline. It stays while it has running work, or a permission prompt or dialog over the
- * card. The stamp goes, so nothing late finds this turn end. The same state when no `next` card shows.
+ * The owner does not answer the question, or wants no next step, after the turn that ended at `stoppedAt`. A counted
+ * session goes back to history as it was, with the wait on its timeline. It stays while it has running work, or a
+ * permission prompt or dialog over the card. The stamp goes, so nothing late finds this turn end. The same state when
+ * nothing of that turn end shows.
  */
 export function applyTurnDismiss(state: HerdState, sessionId: string, stoppedAt: number, now: number): HerdState {
   const agent = state.agents[sessionId];
   const marker = turnQuestionAt(state, sessionId, stoppedAt);
-  if (agent === undefined || marker?.card?.kind !== 'next') return state;
+  if (agent === undefined || marker === undefined) return state;
   const { turnQuestion: _marker, stoppedAt: _stopped, ...rest } = { ...agent, timeline: addWaiting(agent.timeline, stoppedAt, now) };
   const { question: _question, waitingSince: _since, dialogQuestion: _dialog, ...idle } = rest;
   // Another question can sit over the card. It still waits, with its own start.

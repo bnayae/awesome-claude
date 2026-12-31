@@ -152,7 +152,10 @@ export interface AutoAnswers {
    * when it gives no prompt. Only a message of the session page may call this: no rule and no timer.
    */
   reply(sessionId: string, reply: TurnReplyRequest): void;
-  /** The owner wants no next step after the turn end `turn`. Nothing happens for a question, or when a reply is on its way. */
+  /**
+   * The owner does not answer the question, or wants no next step, after the turn end `turn`. Nothing goes to Claude, and no
+   * rule answers it later. Nothing happens when a reply is on its way.
+   */
   dismiss(sessionId: string, turn: number): void;
   /** Closes the card of an answer, or of a question that a rule left to the owner. False when there is none. */
   close(sessionId: string, itemId: string): boolean;
@@ -718,7 +721,12 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       });
     },
     dismiss: (sessionId, turn) => {
-      if (openTurn(sessionId, turn)?.reply !== 'sending') update(applyTurnDismiss(state(), sessionId, turn, now()));
+      const open = openTurn(sessionId, turn);
+      if (open === undefined || open.reply === 'sending') return;
+      gates.ownerActed(sessionId);
+      // The next prompt does not answer it.
+      pauses.movedOn(sessionId);
+      update(applyTurnDismiss(state(), sessionId, turn, now()));
     },
     close: (sessionId, itemId) => {
       const isAnswer = findAnswer(state(), sessionId, itemId) !== undefined;

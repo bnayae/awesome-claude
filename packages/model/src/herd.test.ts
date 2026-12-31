@@ -1353,11 +1353,17 @@ describe('the card of a turn end', () => {
       expect(s.history).toEqual([]);
       expect(ev({ event: 'PermissionDenied', ...b, toolName: 'Bash', toolInput: {} }, s, LATER).agents['s1']).not.toHaveProperty('question');
     });
-    test('changes nothing on a question, with no card, or for another turn end', () => {
-      const plain = applyTurnQuestion(stopped, 's1', 'Go on?', STOP);
-      const asked = applyTurnCard(stopped, 's1', questions, STOP);
+    test('a question goes as a next step does, also one whose card did not come yet', () => {
+      const idle = applyTurnDismiss(applyTurnCard(stopped, 's1', next, STOP), 's1', STOP, LATER);
+      for (const shown of [applyTurnCard(stopped, 's1', questions, STOP), applyTurnQuestion(stopped, 's1', 'Go on?', STOP)]) {
+        const s = applyTurnDismiss(shown, 's1', STOP, LATER);
+        expect(s).toEqual(idle);
+        expect(applyTurnCard(s, 's1', questions, STOP)).toBe(s);
+      }
+    });
+    test('changes nothing with no question, or for another turn end', () => {
       const shown = applyTurnCard(stopped, 's1', next, STOP);
-      for (const state of [plain, asked, stopped, EMPTY_HERD]) expect(applyTurnDismiss(state, 's1', STOP, LATER)).toBe(state);
+      for (const state of [stopped, EMPTY_HERD]) expect(applyTurnDismiss(state, 's1', STOP, LATER)).toBe(state);
       expect(applyTurnDismiss(shown, 's1', STOP + 1, LATER)).toBe(shown);
     });
   });

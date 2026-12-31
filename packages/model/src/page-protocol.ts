@@ -36,7 +36,7 @@ export type PageClientMessage =
   | ({ readonly type: 'auto-sensitivity' } & SensitivityRequest)
   /** The owner's reply to the turn end `turn`, the session's `stoppedAt`. The service takes the options from its own card. */
   | ({ readonly type: 'turn-reply' } & TurnReplyRequest)
-  /** The owner wants no next step after the turn end `turn`. */
+  /** The owner does not answer the question, or wants no next step, after the turn end `turn`. */
   | { readonly type: 'turn-dismiss'; readonly turn: number };
 
 export interface TurnReplyRequest extends TurnReply {

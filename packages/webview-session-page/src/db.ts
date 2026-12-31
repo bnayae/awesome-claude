@@ -44,7 +44,7 @@ export interface AskRef extends DocRef<AskDoc> {
   update(data: AskUpdate): Promise<void>;
   /** Sends the owner's reply to the turn end `turn`. `picks`: one index per ask, null for none; empty for a next step. How it goes shows in `AskDoc.turn.reply`. */
   reply(turn: number, picks: readonly (number | null)[], text: string): Promise<void>;
-  /** The owner wants no next step after the turn end `turn`. */
+  /** Closes the question or the next step of the turn end `turn` with no answer. Claude gets nothing. */
   dismiss(turn: number): Promise<void>;
   /** The prompt that this reply to the shown turn end becomes. Null when it cannot be sent. */
   replyText(picks: readonly (number | null)[], text: string): string | null;

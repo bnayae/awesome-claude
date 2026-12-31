@@ -3095,15 +3095,78 @@ describe("the owner's reply from the page", () => {
       expect(await owner()).toBeUndefined();
     });
 
-    test('of questions changes nothing', async () => {
+    test('of questions makes the session idle too, sends nothing, and the next turn end is read again', async () => {
       const { page, turn } = await carded();
-      const was = await session();
       await page.send({ type: 'turn-dismiss', turn });
-      expect(await session()).toEqual(was);
+      const state = await snapshot();
+      expect(state.agents['s1']).toBeUndefined();
+      expect(state.history[0]).toMatchObject({ id: 's1', endedAt: turn });
+      expect(await look()).toEqual({ undoable: false });
+      await ownerPrompt('Now the door.');
+      expect((await again()).turn).toBeGreaterThan(turn);
+      expect(await session()).toMatchObject({ question: 'Paint it?' });
     });
 
-    test('changes nothing while a reply is on its way: Claude may have it', async () => {
-      const { page, turn } = await carded(NEXT);
+    test('while a rule may answer: the countdown ends, no rule answers this turn end, and nobody reads it', async () => {
+      const read = reader();
+      await start(read.over);
+      await look();
+      await post(...requestOf('chat'));
+      await opened();
+      const turn = now;
+      const page = await pageOf();
+      await page.send({ type: 'turn-dismiss', turn });
+      for (let i = 0; i < 100; i += 1) {
+        await advance(S);
+        expect(await look()).toEqual({ undoable: false });
+      }
+      expect((await snapshot()).agents['s1']).toBeUndefined();
+      expect(read.ends).toEqual([]);
+      await nothingCounted();
+    });
+
+    test('the same where Herd does not run in the session: the hook ends with no answer', async () => {
+      const read = reader();
+      await start(read.over);
+      const held = ask('chat');
+      await opened();
+      const page = await pageOf();
+      await page.send({ type: 'turn-dismiss', turn: now });
+      expect(await held.done).toEqual({});
+      expect((await snapshot()).agents['s1']).toBeUndefined();
+      expect(read.ends).toEqual([]);
+      await nothingCounted();
+    });
+
+    test('an answer of a rule that the mod did not take yet does not go out', async () => {
+      await start(reader().over);
+      await look();
+      await post(...requestOf('chat'));
+      await opened();
+      const turn = now;
+      const page = await pageOf();
+      for (let i = 0; i < 29; i += 1) {
+        await advance(S);
+        await look();
+      }
+      await advance(S);
+      await page.send({ type: 'turn-dismiss', turn });
+      expect(await look()).toEqual({ undoable: false });
+      await nothingCounted();
+    });
+
+    test('is no answer: a pause after an undo goes on', async () => {
+      await start(reader().over);
+      await undone();
+      const { page, turn } = await again();
+      await page.send({ type: 'turn-dismiss', turn });
+      await post('/auto-prompt', { sessionId: 's1', text: 'Now the door.' });
+      await ownerPrompt('Now the door.');
+      await paused();
+    });
+
+    test.each([['questions', asking('Paint it?')], ['a next step', NEXT]])('of %s changes nothing while a reply is on its way: Claude may have it', async (_name, card) => {
+      const { page, turn } = await carded(card);
       await page.send(reply(turn, [], 'Go.'));
       await page.send({ type: 'turn-dismiss', turn });
       expect(await replyState()).toBe('sending');

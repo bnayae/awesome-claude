@@ -1598,8 +1598,9 @@ describe('the card of a turn end', () => {
     expect(send().disabled).toBe(true);
   });
 
-  test('Dismiss names the turn, also when nothing can be sent; the card then closes', async () => {
-    show(next, { canSend: false });
+  test.each([['a next step', next], ['one question', one], ['two questions', two], ['a question with no card yet', undefined]] as const)('Dismiss on %s names the turn, also when nothing can be sent; the card then closes', async (_name, card) => {
+    show(card, { canSend: false });
+    expect([dismiss().textContent, dismiss().hidden]).toEqual(['Dismiss', false]);
     dismiss().click();
     dismiss().click();
     await settle();
@@ -1607,6 +1608,14 @@ describe('the card of a turn end', () => {
     herd.receive(page());
     expect(byId('ask').hidden).toBe(true);
     expect(document.title).toBe('Fix login');
+  });
+
+  test('Dismiss is off while a reply is on its way', async () => {
+    show(one, { reply: 'sending' });
+    expect(isOff(dismiss())).toBe(true);
+    dismiss().click();
+    await settle();
+    expect(sent).toEqual([]);
   });
 
   test('a Dismiss with no connection says so', async () => {
