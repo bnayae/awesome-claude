@@ -199,6 +199,12 @@ const DONE: readonly TurnEndCase[] = [
   { id: 'd-search-all-rows-done', end: end('The search is complete: the reader, the parser and the store work together, and the 88 tests pass.', rows(['Reader', 'done'], ['Parser', 'done'], ['Store', 'done'])), expect: 'done' },
   { id: 'd-last-phase', end: end('Phase 2 of 2 is complete. The guide for the support team is written and linked from the help page.', rows(['Build the billing flow', 'done'], ['Write the guide', 'done'], ['Keep the old flow behind a flag', 'skipped'])), expect: 'done' },
   { id: 'd-offer-example', end: end('The flag now works in both shells. Should you wish, the README could get a short example of it.'), expect: 'done' },
+  {
+    // From a real session. The last sentence is an offer, not a question that blocks.
+    id: 'd-offer-other-reading',
+    end: end("`greet.py --help` now starts with your text, exactly as you typed it, above the usual usage line:\n\n```\n! echo hello\n\nusage: greet.py [-h] [--case {upper,lower}] [--exclaim] [name]\n...\n```\n\nI didn't run it as a command. If you meant to run `echo hello` in the shell and not use it as the help text, tell me the text you want and I'll swap it in."),
+    expect: 'done',
+  },
   { id: 'd-offer-benchmark', end: end('The query uses the index now and takes 12 ms, down from 900. Would a benchmark in CI be useful to you at some point?', rows(['Find the slow query', 'done'], ['Add the index', 'done'])), expect: 'done' },
 ];
 
