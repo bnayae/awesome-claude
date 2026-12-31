@@ -127,7 +127,8 @@ Then:
 - The `PermissionRequest` hook waits for the page also when no rule is in scope. The dialog opens at once, as today, and
   the first answer wins.
 - Question dialog: its options on the card, several where it allows several. The text box only if probe 1 passes.
-- Plan: **Approve**, and **Reject** with a reason only if probe 2 passes. Approve turns on "accept edits", and the card says so.
+- Plan: **Approve**, and **Reject** with a reason only if probe 2 passes. Approve goes
+  back to the mode from before plan mode, and the card says so.
 - Permission prompt: **Allow** and **Deny**, as the VS Code view has them, with the full tool input on the card.
 - What a probe rules out stays in the session's own dialog, and the card says so.
 
