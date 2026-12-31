@@ -79,6 +79,13 @@ describe('parseTurnRead cleans a small fault, so that it does not lose the card'
     expect(asksOf(...['1?', '2?', '3?', '4?', '5?'].map((question) => ({ question }))).map((ask) => ask.question)).toEqual(['1?', '2?', '3?', '4?']);
   });
 
+  test('more than 4 questions are marked, 4 are not, and one with no text does not count', () => {
+    const list = ['1?', '2?', '3?', '4?'].map((question) => ({ question }));
+    expect(parseTurnRead(waiting(...list, { question: '5?' }))).toMatchObject({ kind: 'questions', more: true });
+    expect(parseTurnRead(waiting(...list))).not.toHaveProperty('more');
+    expect(parseTurnRead(waiting(...list, { question: ' ' }))).not.toHaveProperty('more');
+  });
+
   test('a question with no text is left out, the others stay', () => {
     expect(asksOf({ question: ' ' }, { options: ['A'] }, { question: 7 }, { question: 'B?' })).toEqual([{ question: 'B?', options: [] }]);
   });

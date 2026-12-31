@@ -10,7 +10,8 @@ export interface TurnAsk {
 }
 
 export type TurnCard =
-  | { readonly kind: 'questions'; readonly asks: readonly TurnAsk[] }
+  /** `more`: the message held more questions than the card can. */
+  | { readonly kind: 'questions'; readonly asks: readonly TurnAsk[]; readonly more?: true }
   | { readonly kind: 'next'; readonly done: string; readonly suggestion?: string };
 
 /** `picks`: one index per ask, null for none. */
@@ -51,7 +52,7 @@ export function parseTurnCard(json: unknown): TurnCard | null {
     const list = listOf(json['asks']);
     if (list === undefined || list.length === 0 || list.length > ASKS_MAX) return null;
     const asks = list.flatMap((item) => parseAsk(item) ?? []);
-    return asks.length === list.length ? { kind, asks } : null;
+    return asks.length === list.length ? { kind, asks, ...(json['more'] === true ? { more: true } : {}) } : null;
   }
   if (kind !== 'next') return null;
   const done = json['done'];

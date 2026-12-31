@@ -93,9 +93,9 @@ export function parseTurnRead(output: string): TurnCard | null | Error {
   const json = parseJson(/^```(?:json)?\s*\n([\s\S]*)\n\s*```$/.exec(text)?.[1] ?? text);
   const verdict = isRecord(json) ? json['verdict'] : undefined;
   if (isRecord(json) && verdict === 'waiting') {
-    const asks = listOf(json['questions']).flatMap((item) => readAsk(item) ?? []).slice(0, ASKS_MAX);
+    const found = listOf(json['questions']).flatMap((item) => readAsk(item) ?? []);
     const none: TurnCard = { kind: 'questions', asks: [{ question: NO_QUESTION, options: [] }] };
-    return parseTurnCard({ kind: 'questions', asks }) ?? none;
+    return parseTurnCard({ kind: 'questions', asks: found.slice(0, ASKS_MAX), more: found.length > ASKS_MAX }) ?? none;
   }
   if (isRecord(json) && verdict === 'next') {
     const done = cut(safeWords(oneLine(json['done'])), DONE_MAX);

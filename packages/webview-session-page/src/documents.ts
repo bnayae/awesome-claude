@@ -52,6 +52,8 @@ export interface TurnDoc {
   readonly id: number;
   /** Empty for a next step, and while nothing is known but the question: the text box answers it. */
   readonly asks: readonly TurnAsk[];
+  /** Claude asked more than `asks` holds. */
+  readonly more?: true;
   /** A stage is done and work is left. An empty suggestion: Claude named no step. */
   readonly next?: { readonly done: string; readonly suggestion: string };
   /** False: the mod of the session takes no reply, so the page offers to copy it. */
@@ -272,7 +274,7 @@ function turnAskDoc({ id, turnQuestion: { text, card, reply }, canSend }: OpenTu
     return { open: true, question: done, turn: { id, asks: [], next: { done, suggestion }, ...rest } };
   }
   const asks = card?.asks ?? [];
-  return { open: true, question: asks[0]?.question ?? text, turn: { id, asks, ...rest } };
+  return { open: true, question: asks[0]?.question ?? text, turn: { id, asks, ...(card?.more === true ? { more: true } : {}), ...rest } };
 }
 
 /** The open Herd ask, else the end of the turn, else the session's waiting question (read-only), else closed. */

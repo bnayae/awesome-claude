@@ -67,6 +67,11 @@ describe('parseTurnCard', () => {
     for (const card of [one, two, next, { kind: 'next', done: 'Done.' }]) expect(parseTurnCard(JSON.parse(JSON.stringify(card)))).toStrictEqual(card);
   });
 
+  test('the mark that Claude asked more stays; any other value of it is dropped', () => {
+    expect(parseTurnCard({ ...questions(ask()), more: true })).toStrictEqual({ ...questions(ask()), more: true });
+    for (const more of [false, 1, 'true', null]) expect(parseTurnCard({ ...questions(ask()), more })).toStrictEqual(questions(ask()));
+  });
+
   test('other fields are dropped', () => {
     expect(parseTurnCard({ ...questions({ ...ask(), extra: 1 }), extra: 2 })).toStrictEqual(questions(ask()));
   });

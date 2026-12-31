@@ -1302,6 +1302,15 @@ describe('the card of a turn end', () => {
     expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [1, 0], text: 'use pnpm' }]);
   });
 
+  test('a message with more questions than the card shows says so, under the last one', () => {
+    show(two);
+    expect(byId('ask').textContent).not.toContain('Claude asked more');
+    show({ ...two, more: true });
+    expect(byId('askTurn').lastElementChild?.textContent).toBe('Claude asked more. See the chat.');
+    show(two);
+    expect(byId('ask').textContent).not.toContain('Claude asked more');
+  });
+
   test('two questions: a second click on an option takes it back', () => {
     show(two);
     option('Yes').click();

@@ -338,7 +338,7 @@ td.activity .act { margin-left: 0; }
 //   tasks/<id>   {id, title, group, status, note, order, updatedAt}   (updatedAt is not shown)
 //   asks/current {open, question, detail, command, options[], reply?, replyLabel?, link?, answerOn?, answer, answeredAt}
 //   reply false hides the reply box; replyLabel replaces its label; link (http or https) shows under the detail.
-//   turn {id, asks: [{question, options[]}], next?: {done, suggestion}, canSend, reply?: "sending"|"failed"|"unknown"} (optional, only Herd's
+//   turn {id, asks: [{question, options[]}], more?: true (Claude asked more than `asks` holds), next?: {done, suggestion}, canSend, reply?: "sending"|"failed"|"unknown"} (optional, only Herd's
 //     local page fills it): the end of a turn. The card then has the options of each ask, or the next step in the text box. It calls the
 //     doc ref's reply(id, picks, text) and dismiss(id); with canSend false it copies replyText(picks, text), which is null for a reply
 //     that cannot be sent. A db without these three: `turn` is ignored.
@@ -967,7 +967,7 @@ function setLive(on, text) {
       if (next.reply === "failed") form.mayHaveArrived = false;
     }
     if (next.reply === "unknown") form.mayHaveArrived = true;
-    const asksKey = JSON.stringify(next.asks);
+    const asksKey = JSON.stringify([next.asks, next.more === true]);
     if (form.asksKey !== asksKey) { form.asksKey = asksKey; form.picks = next.asks.map(() => null); form.sentByClick = false; if (isSameTurn) form.clicksFrom = performance.now() + NEW_OPTIONS_MS; }
     if (isNew || turnBox.dataset.key !== next.id + asksKey) {
       turnBox.dataset.key = next.id + asksKey;
@@ -989,6 +989,7 @@ function setLive(on, text) {
         }
         return part;
       }));
+      if (next.more === true) turnBox.append(el("div", "ask-status", "Claude asked more. See the chat."));
     }
     readOnly = false;
     ask.classList.remove("answered");
