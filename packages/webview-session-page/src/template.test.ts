@@ -1230,17 +1230,58 @@ describe('the card of a turn end', () => {
     expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [1], text: '' }]);
   });
 
-  test('one question: typed text goes along with the option, and alone with Send', async () => {
+  test('one question: typed text alone goes with Send', async () => {
     show(one);
     expect(send().disabled).toBe(true);
-    type('but slowly');
-    expect(send().disabled).toBe(false);
+    type('Neither');
     send().click();
     await settle();
-    show(one, { reply: 'failed' });
+    expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [null], text: 'Neither' }]);
+  });
+
+  test('one question with a draft: a click on an option only selects, and Send sends both', async () => {
+    show(one);
+    expect(send().classList.contains('secondary')).toBe(true);
+    type('In-ses');
+    expect(pressed()).toEqual(['false', 'false']);
+    expect(send().classList.contains('secondary')).toBe(false);
+    expect(byId('askReplyLabel').textContent).toBe('Or write your own answer');
     option('In-session').click();
     await settle();
-    expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [null], text: 'but slowly' }, { type: 'turn-reply', turn: NOW, picks: [1], text: 'but slowly' }]);
+    expect(sent).toEqual([]);
+    expect(pressed()).toEqual(['false', 'true']);
+    expect(byId('askReplyLabel').textContent).toBe('Sent with the option you selected');
+    type('In-session, slowly');
+    expect(pressed()).toEqual(['false', 'true']);
+    send().click();
+    await settle();
+    expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [1], text: 'In-session, slowly' }]);
+    show(one, { reply: 'failed' });
+    type('In-session, very slowly');
+    expect(pressed()).toEqual(['false', 'true']);
+  });
+
+  test.each(['', '  '])('one question: a box cleared to "%s" lets a click send at once again', async (empty) => {
+    show(one);
+    type('draft');
+    option('In-session').click();
+    type(empty);
+    expect(byId('askReplyLabel').textContent).toBe('Or write your own answer');
+    option('Subagent-driven').click();
+    await settle();
+    expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [0], text: empty }]);
+  });
+
+  test.each([['one question', one], ['two questions', two]] as const)('%s with a command in the box: a click selects, and nothing can be sent', async (_name, card) => {
+    show(card);
+    type('/clear');
+    option('In-session').click();
+    expect(option('In-session').getAttribute('aria-pressed')).toBe('true');
+    expect(send().disabled).toBe(true);
+    expect(status()).toBe('It must not start with /.');
+    send().click();
+    await settle();
+    expect(sent).toEqual([]);
   });
 
   test('two questions: a click selects and sends nothing; Send sends both picks and the text', async () => {
@@ -1289,6 +1330,29 @@ describe('the card of a turn end', () => {
     expect(textArea('askText').value).toBe('In-ses');
     expect(document.activeElement).toBe(textArea('askText'));
     expect(send().disabled).toBe(false);
+  });
+
+  test('options that arrive on an open card take no click for a moment; those of a new card do', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      show();
+      show(one);
+      option('In-session').click();
+      vi.advanceTimersByTime(599);
+      option('In-session').click();
+      await settle();
+      expect(sent).toEqual([]);
+      vi.advanceTimersByTime(1);
+      option('In-session').click();
+      await settle();
+      expect(sent).toHaveLength(1);
+      show(one, { turn: NOW + 1 });
+      option('In-session').click();
+      await settle();
+      expect(sent).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('another turn starts empty', () => {
@@ -1386,7 +1450,7 @@ describe('the card of a turn end', () => {
     show(one, { reply: 'failed' });
     expect(pressed()).toEqual(['false', 'true']);
     type('Neither');
-    expect(pressed()).toEqual([null, null]);
+    expect(pressed()).toEqual(['false', 'false']);
     send().click();
     await settle();
     expect(sent.at(-1)).toEqual({ type: 'turn-reply', turn: NOW, picks: [null], text: 'Neither' });
@@ -1413,6 +1477,46 @@ describe('the card of a turn end', () => {
       await vi.advanceTimersByTimeAsync(200);
       expect(isOff(option('In-session'))).toBe(false);
       expect(status()).toBe(UNKNOWN);
+      // The service was only slow.
+      show(one, { reply: 'sending' });
+      expect([send(), ...options()].every(isOff)).toBe(true);
+      expect(status()).toBe('Sending…');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test.each(['the service', 'the time'])('a reply that may have arrived, as %s says: a later one that cannot go out keeps the warning', async (by) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      show(one);
+      option('In-session').click();
+      if (by === 'the time') await vi.advanceTimersByTimeAsync(5_100);
+      else show(one, { reply: 'unknown' });
+      expect(status()).toBe(UNKNOWN);
+      sendOk = false;
+      option('In-session').click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(isOff(option('In-session'))).toBe(false);
+      expect(status()).toBe(UNKNOWN);
+      type('Neither');
+      expect(status()).toBe(UNKNOWN);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a retry with no word from the service warns, also after an edit; a failure that the service then tells ends the warning', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      show(one, { reply: 'failed' });
+      option('In-session').click();
+      await vi.advanceTimersByTimeAsync(5_100);
+      type('Neither');
+      expect(status()).toBe(UNKNOWN);
+      show(one, { reply: 'sending' });
+      show(one, { reply: 'failed' });
+      expect(status()).toBe(FAILED);
     } finally {
       vi.useRealTimers();
     }
@@ -1503,6 +1607,32 @@ describe('the card of a turn end', () => {
     await settle();
     expect(status()).toBe('Could not dismiss it. Try again.');
     expect(isOff(dismiss())).toBe(false);
+  });
+
+  test('a Dismiss that the service does not take says so', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      show(next);
+      dismiss().click();
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect([isOff(dismiss()), status()]).toEqual([true, '']);
+      await vi.advanceTimersByTimeAsync(200);
+      expect([isOff(dismiss()), status()]).toEqual([false, 'Could not dismiss it. Try again.']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('the box of a next step asks for the step; every other card asks for an answer', () => {
+    const hint = (): string => textArea('askText').placeholder;
+    show({ kind: 'next', done: 'The spec is written.' });
+    expect(hint()).toBe('What should Claude do next?');
+    show(one, { turn: NOW + 1 });
+    expect(hint()).toBe('Your answer…');
+    show(next, { turn: NOW + 2 });
+    expect(hint()).toBe('What should Claude do next?');
+    herd.receive(page({ ask: choiceAsk }));
+    expect(hint()).toBe('Your answer…');
   });
 
   test('a page question after a next step has its own card, with nothing of the one before', async () => {

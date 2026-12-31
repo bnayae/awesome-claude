@@ -848,6 +848,9 @@ function setLive(on, text) {
   const askDismiss = document.getElementById("askDismiss");
   const askCmd = document.getElementById("askCmd");
   const REPLY_AGAIN_MS = 5000;
+  // A click that was on its way when the options came must not send one.
+  const NEW_OPTIONS_MS = 600;
+  const ANSWER_HINT = askText.placeholder;
   const REPLY_FAILED = "Could not send. Try again, or answer in the chat.";
   const REPLY_UNKNOWN = "It may not have arrived. Check the chat before you send it again.";
   // The card is a live region: text that did not change is not written, so it is not read again.
@@ -855,15 +858,17 @@ function setLive(on, text) {
   // Not `disabled`: that would drop the keyboard focus.
   const setOff = (b, off) => { if (off) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled"); };
   const isSending = () => turnForm.busy !== null || turn.reply === "sending";
-  // A click on an option sends it, when there is one question and a way to send. Else a click selects.
-  const sendsAtOnce = () => turn.canSend && turn.asks.length === 1;
   const turnText = () => turnForm.text ?? (turn.next ? turn.next.suggestion : "");
+  // A click on an option sends it, when there is one question, a way to send and no text. Else a click selects.
+  const sendsAtOnce = () => turn.canSend && turn.asks.length === 1 && turnText().trim() === "";
 
   function drawTurn() {
     const { asks, next, canSend, reply } = turn;
     const { picks, note, copy } = turnForm;
     const sending = isSending(), atOnce = sendsAtOnce(), text = turnText();
-    const cannotSend = askRef.replyText(picks, text) === null;
+    // After an option Claude would not run the command, but the owner may think so.
+    const isCommand = text.trim().startsWith("/");
+    const cannotSend = isCommand || askRef.replyText(picks, text) === null;
     turnBox.querySelectorAll("button").forEach(b => {
       const ask = Number(b.dataset.ask), at = Number(b.dataset.option);
       const isPicked = picks[ask] === at;
@@ -873,9 +878,10 @@ function setLive(on, text) {
       b.disabled = atOnce && askRef.replyText([at], text) === null;
       setOff(b, sending);
     });
-    setText(document.getElementById("askReplyLabel"), next ? "Next step" : asks.some(a => a.options.length > 0) ? "Or write your own answer" : "Write your answer");
+    setText(document.getElementById("askReplyLabel"), next ? "Next step" : asks.length === 1 && picks[0] !== null && text.trim() ? "Sent with the option you selected" : asks.some(a => a.options.length > 0) ? "Or write your own answer" : "Write your answer");
     if (askText.value !== text) askText.value = text;
     askText.readOnly = sending;
+    askText.placeholder = next ? "What should Claude do next?" : ANSWER_HINT;
     setText(askSend, canSend ? next ? "Go" : "Send" : "Copy the answer");
     askSend.classList.toggle("secondary", atOnce && asks[0].options.length > 0);
     askSend.disabled = cannotSend;
@@ -887,27 +893,30 @@ function setLive(on, text) {
     setText(askCmd, copy ?? "");
     setText(document.getElementById("askStatus"), turnForm.busy === "dismiss" ? "" : sending ? "Sending…"
       : note ? note
-      : cannotSend && text.trim().startsWith("/") ? "It must not start with /."
+      : isCommand ? "It must not start with /."
       : cannotSend && text.trim() ? "It cannot be sent. It may be too long."
-      : reply === "failed" ? REPLY_FAILED : reply === "unknown" ? REPLY_UNKNOWN : "");
+      : turnForm.mayHaveArrived ? REPLY_UNKNOWN : reply === "failed" ? REPLY_FAILED : "");
   }
 
   // `work` sends. The card is off until the service tells how it goes, or for a short time: the service refuses without a word.
-  async function turnWork(kind, work, failed, silent) {
+  async function turnWork(kind, work) {
     const form = turnForm;
     form.busy = kind; form.note = ""; form.copy = null; form.run += 1;
     const run = form.run;
-    const end = note => {
+    const end = isSilent => {
       if (form.run !== run || form.busy === null) return;
-      form.busy = null; form.note = note;
+      form.busy = null;
+      if (isSilent && kind === "send") form.mayHaveArrived = true;
+      // A failure now says nothing about an earlier reply.
+      form.note = kind === "dismiss" ? "Could not dismiss it. Try again." : form.mayHaveArrived ? REPLY_UNKNOWN : REPLY_FAILED;
       if (turn && turnForm === form) drawTurn();
     };
     drawTurn();
-    try { await work(); setTimeout(() => end(silent), REPLY_AGAIN_MS); } catch { end(failed); }
+    try { await work(); setTimeout(() => end(true), REPLY_AGAIN_MS); } catch { end(false); }
   }
   function sendTurn() {
     const { id } = turn, picks = [...turnForm.picks], text = turnText();
-    void turnWork("send", () => askRef.reply(id, picks, text), REPLY_FAILED, REPLY_UNKNOWN);
+    void turnWork("send", () => askRef.reply(id, picks, text));
   }
   async function copyTurn() {
     const form = turnForm, text = askRef.replyText(form.picks, turnText());
@@ -921,17 +930,18 @@ function setLive(on, text) {
     if (!isCopied) document.getSelection().selectAllChildren(askCmd);
   }
   function pickOption(ask, at) {
-    if (isSending()) return;
+    if (isSending() || performance.now() < turnForm.clicksFrom) return;
     const { picks } = turnForm;
-    if (sendsAtOnce()) { picks[ask] = at; sendTurn(); return; }
+    if (sendsAtOnce()) { picks[ask] = at; turnForm.sentByClick = true; sendTurn(); return; }
+    turnForm.sentByClick = false;
     picks[ask] = picks[ask] === at ? null : at;
     turnForm.note = ""; turnForm.copy = null;
     drawTurn();
   }
   askText.addEventListener("input", () => {
     if (!turn) return;
-    // The option that did not arrive is only a mark there: the owner now writes another answer.
-    if (sendsAtOnce()) turnForm.picks = [null];
+    // The click on this option sent it, and it did not arrive: the owner now writes another answer.
+    if (turnForm.sentByClick) { turnForm.picks = [null]; turnForm.sentByClick = false; }
     turnForm.text = askText.value; turnForm.note = ""; turnForm.copy = null;
     drawTurn();
   });
@@ -943,17 +953,22 @@ function setLive(on, text) {
   askDismiss.addEventListener("click", () => {
     if (!turn || isSending()) return;
     const { id } = turn;
-    void turnWork("dismiss", () => askRef.dismiss(id), "Could not dismiss it. Try again.", "");
+    void turnWork("dismiss", () => askRef.dismiss(id));
   });
 
   function showTurn(next, question) {
-    const isNew = !turn;
+    const isNew = !turn, isSameTurn = !isNew && turn.id === next.id;
     turn = next;
-    if (!turnForm || turnForm.id !== next.id) turnForm = { id: next.id, asksKey: "", picks: [], text: null, note: "", copy: null, busy: null, run: 0, reply: next.reply };
+    if (!turnForm || turnForm.id !== next.id) turnForm = { id: next.id, asksKey: "", picks: [], text: null, note: "", copy: null, busy: null, run: 0, reply: next.reply, mayHaveArrived: false, sentByClick: false, clicksFrom: 0 };
     const form = turnForm;
-    if (form.reply !== next.reply) { form.reply = next.reply; form.busy = null; form.note = ""; }
+    if (form.reply !== next.reply) {
+      form.reply = next.reply; form.busy = null; form.note = "";
+      // The service says `failed` only when no reply of this turn can have arrived.
+      if (next.reply === "failed") form.mayHaveArrived = false;
+    }
+    if (next.reply === "unknown") form.mayHaveArrived = true;
     const asksKey = JSON.stringify(next.asks);
-    if (form.asksKey !== asksKey) { form.asksKey = asksKey; form.picks = next.asks.map(() => null); }
+    if (form.asksKey !== asksKey) { form.asksKey = asksKey; form.picks = next.asks.map(() => null); form.sentByClick = false; if (isSameTurn) form.clicksFrom = performance.now() + NEW_OPTIONS_MS; }
     if (isNew || turnBox.dataset.key !== next.id + asksKey) {
       turnBox.dataset.key = next.id + asksKey;
       turnBox.replaceChildren(...next.asks.map((a, ask) => {
@@ -998,6 +1013,7 @@ function setLive(on, text) {
     turnBox.hidden = true; turnBox.replaceChildren();
     askDismiss.hidden = true;
     askText.readOnly = false;
+    askText.placeholder = ANSWER_HINT;
     askSend.textContent = "Send reply";
     askSend.classList.add("secondary");
     setOff(askSend, false);
