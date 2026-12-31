@@ -1330,6 +1330,48 @@ describe('the card of a turn end', () => {
     expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [], text: 'In-session' }]);
   });
 
+  describe('while a rule may answer', () => {
+    const counting = (id = 'w1'): void => { show(undefined, { over: { autoWait: { id, openedAt: NOW, endsAt: NOW + 90_000 } } }); };
+    const hold = (waitId: string): PageClientMessage => ({ type: 'auto-hold', waitId });
+
+    test('the first text in the box leaves the question to the owner, once for each wait', async () => {
+      counting();
+      for (const blank of ['', ' ', '\n ']) type(blank);
+      expect(sent).toEqual([]);
+      type('I');
+      type('In');
+      type('');
+      type('In-session');
+      await settle();
+      expect(sent).toEqual([hold('w1')]);
+      show(undefined, { over: {} });
+      type('In-session, slowly');
+      expect(sent).toHaveLength(1);
+      counting('w2');
+      type('In-session, very slowly');
+      expect(sent).toEqual([hold('w1'), hold('w2')]);
+      expect(textArea('askText').value).toBe('In-session, very slowly');
+    });
+
+    test('a hold that did not go out is tried again with the next text', async () => {
+      counting();
+      sendOk = false;
+      type('I');
+      await settle();
+      sendOk = true;
+      type('In');
+      expect(sent).toEqual([hold('w1')]);
+    });
+  });
+
+  test('typing with no countdown holds nothing', () => {
+    show(next);
+    type('Write the tests first.');
+    show(one, { turn: NOW + 1 });
+    type('Neither');
+    expect(sent).toEqual([]);
+  });
+
   test('options that arrive later leave the typed text and the focus', () => {
     show();
     type('In-ses');

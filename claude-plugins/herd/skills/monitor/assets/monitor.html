@@ -370,7 +370,7 @@ td.activity .act { margin-left: 0; }
 //   auto/untrusted {files: [{path, scope, hash, rules: [{id, when, how?, waitSeconds?, sensitivity?}]}]}: each file with a Trust button. The button calls
 //     the doc ref's trust(path, hash) with the path and hash as shown. No files, or a db without trust(): no box.
 //   auto/wait {id, openedAt, endsAt, nowMs} or null, times in ms, nowMs the service clock: a rule may answer the question on the
-//     card at endsAt. The card then shows a ring and "I'll answer", which calls the doc ref's hold(id). A db without hold(): no line.
+//     card at endsAt. The card then shows a ring and "I'll answer", which calls the doc ref's hold(id). Text in the box of a `turn` card calls it too. A db without hold(): no line.
 // The summary card (count, bar, legend) shows only while the list has tasks.
 // State order, labels, state icons, the note mark, the wait mark and its label, the agent kind badges, the guessed word,
 // the done word, the finished agents words, the exit word, the no-task heading, the agents heading, the task state of each agent state,
@@ -938,8 +938,18 @@ function setLive(on, text) {
     turnForm.note = ""; turnForm.copy = null;
     drawTurn();
   }
+  // The wait that the owner's text ended.
+  let heldByText = null;
+  // An answer of a rule would close the card over the draft.
+  async function holdForText() {
+    if (!wait || heldByText === wait.id || askText.value.trim() === "") return;
+    const { id } = wait;
+    heldByText = id;
+    try { await waitRef.hold(id); } catch { if (heldByText === id) heldByText = null; }
+  }
   askText.addEventListener("input", () => {
     if (!turn) return;
+    void holdForText();
     // The click on this option sent it, and it did not arrive: the owner now writes another answer.
     if (turnForm.sentByClick) { turnForm.picks = [null]; turnForm.sentByClick = false; }
     turnForm.text = askText.value; turnForm.note = ""; turnForm.copy = null;
