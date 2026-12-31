@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Herd 1.11.0 (extension) and Claude plugin 1.11.0
 
 Update the extension and the plugin together, then restart your open Claude sessions. The Herd page can answer a session only after its restart. Until then, it offers to copy the answer.
 
@@ -16,6 +16,7 @@ New:
 Known limits:
 - A prompt that you type in the chat just after Herd handed over your answer from the page reaches Claude next to it. Claude then gets both.
 - An answer of a rule that Herd handed over just before you pressed "Dismiss" or typed in the box still reaches Claude.
+- The page loses a reply that did not arrive when you type another prompt in the chat first, close the session, or reload the page.
 - The question dialog, plan approval and permission prompts are still read-only on the page. Answer them in the session.
 
 Breaking: none. The service protocol stays 5.
