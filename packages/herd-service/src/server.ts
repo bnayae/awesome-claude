@@ -465,6 +465,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     autoSensitivity: (sessionId, { itemId, sensitivity }) => {
       auto.setSensitivity(sessionId, itemId, sensitivity);
     },
+    turnReply: (sessionId, reply) => {
+      auto.reply(sessionId, reply);
+    },
+    turnDismiss: (sessionId, turn) => {
+      auto.dismiss(sessionId, turn);
+    },
   });
   const pageShell = (sessionId: string): string => {
     if (pageTemplate === undefined) return fallbackShell(sessionId);
@@ -722,6 +728,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     decide: options.decideAuto,
     rulesFor,
     belowCap: belowLoopCap,
+    replied: (sessionId, at) => {
+      applyEvent({ event: 'UserPromptSubmit', sessionId, cwd: state.agents[sessionId]?.cwd ?? '' }, at);
+    },
     ownerPrompted: (sessionId) => {
       if (isKnown(sessionId)) promptSeen.add(sessionId);
     },
@@ -1086,7 +1095,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         // The mod of the session asks for a prompt to submit. Without a nonce it could not check the text.
         const raw = parseJson(body);
         const sessionId = isRecord(raw) ? raw['sessionId'] : undefined;
-        const { failed, done, pending, tells } = isRecord(raw) ? raw : {};
+        const { failed, done, pending, tells, kinds } = isRecord(raw) ? raw : {};
         const nonce = nonceOf(req);
         if (typeof sessionId !== 'string' || sessionId === '' || nonce === undefined) {
           send(res, 400);
@@ -1097,6 +1106,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           done: typeof done === 'string' ? done : undefined,
           pending: typeof pending === 'string' ? pending : undefined,
           tells: tells === true,
+          takesReplies: Array.isArray(kinds) && kinds.includes('owner'),
         });
         if (prompt === null) send(res, 200, { undoable });
         else send(res, 200, { undoable, [prompt.kind]: { answerId: prompt.answerId, text: prompt.text }, sig: signPrompt(answerKey, nonce, sessionId, prompt) });

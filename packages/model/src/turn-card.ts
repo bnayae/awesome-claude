@@ -19,7 +19,7 @@ export interface TurnReply {
   readonly text: string;
 }
 
-const ASKS_MAX = 4;
+export const ASKS_MAX = 4;
 const OPTIONS_MAX = 6;
 const QUESTION_MAX = 300;
 const OPTION_MAX = 80;

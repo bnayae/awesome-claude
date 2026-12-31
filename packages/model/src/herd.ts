@@ -738,18 +738,22 @@ export function applyTurnReply(state: HerdState, sessionId: string, stoppedAt: n
 
 /**
  * The owner wants no next step after the turn that ended at `stoppedAt`. A counted session goes back to history as it
- * was. A deferred end stays deferred. The stamp goes, so nothing late finds this turn end. The wait is not added
- * to the timeline. The same state when no `next` card shows.
+ * was, with the wait on its timeline. It stays while it has running work, or a permission prompt or dialog over the
+ * card. The stamp goes, so nothing late finds this turn end. The same state when no `next` card shows.
  */
-export function applyTurnDismiss(state: HerdState, sessionId: string, stoppedAt: number): HerdState {
+export function applyTurnDismiss(state: HerdState, sessionId: string, stoppedAt: number, now: number): HerdState {
   const agent = state.agents[sessionId];
   const marker = turnQuestionAt(state, sessionId, stoppedAt);
   if (agent === undefined || marker?.card?.kind !== 'next') return state;
-  const { turnQuestion: _marker, stoppedAt: _stopped, ...rest } = agent;
-  // A subagent's permission prompt can sit over the card. It still waits.
-  if (!marker.counted && agent.question !== marker.text) return put(state, rest);
+  const { turnQuestion: _marker, stoppedAt: _stopped, ...rest } = { ...agent, timeline: addWaiting(agent.timeline, stoppedAt, now) };
   const { question: _question, waitingSince: _since, dialogQuestion: _dialog, ...idle } = rest;
-  if (!marker.counted) return put(state, idle);
+  // Another question can sit over the card. It still waits, with its own start.
+  const isCovered = agent.question !== marker.text || agent.dialogQuestion === true;
+  const left = isCovered ? rest : idle;
+  if (!marker.counted) return put(state, left);
+  // As in `newTurn`: a counted turn is over, so what runs now counts from here. The session ends with its last work.
+  if (hasRunningWork(state, sessionId)) return { ...put(state, { ...left, turnStartedAt: now }), turnEnded: { ...state.turnEnded, [sessionId]: true } };
+  if (isCovered) return put(state, { ...left, turnStartedAt: now });
   const dropped = dropSession(state, sessionId);
   return { ...dropped, history: insertHistory(dropped.history, { ...idle, endedAt: marker.endedAt }).slice(0, HISTORY_LIMIT) };
 }
@@ -906,12 +910,15 @@ export function applyAutoLevel(state: HerdState, sessionId: string, itemId: stri
   return replaceSession(state, { ...session, autoStops: session.autoStops.map((item) => (item.id === itemId ? withLevel(item, change) : item)) });
 }
 
-/** Says whether the mod of a session, running or in history, can send an undo. The same state when nothing changed. */
-export function applyUndoReady(state: HerdState, sessionId: string, ready: boolean): HerdState {
+/**
+ * Says whether the mod of a session, running or in history, can send an undo, and also a reply of the owner. The same
+ * state when nothing changed.
+ */
+export function applyUndoReady(state: HerdState, sessionId: string, ready: boolean, takesReplies = false): HerdState {
   const session = findSession(state, sessionId);
-  if (session === undefined || (session.undoReady === true) === ready) return state;
-  const { undoReady: _ready, ...rest } = session;
-  return replaceSession(state, ready ? { ...rest, undoReady: true } : rest);
+  if (session === undefined || ((session.undoReady === true) === ready && (session.replyReady === true) === (ready && takesReplies))) return state;
+  const { undoReady: _ready, replyReady: _replies, ...rest } = session;
+  return replaceSession(state, ready ? { ...rest, undoReady: true, ...(takesReplies ? { replyReady: true } : {}) } : rest);
 }
 
 function findSession(state: HerdState, sessionId: string): Agent | undefined {

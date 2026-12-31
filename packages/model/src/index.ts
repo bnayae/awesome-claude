@@ -11,7 +11,7 @@ export { modView, type ModUi, type ModViewModel } from './mod-view.js';
 export { addUsage, parseUsageDays, USAGE_KEEP_DAYS, usageKeyOf, type UsageDays } from './usage.js';
 export { isMonitorUrl } from './monitor-url.js';
 export { ANSWER_MAX, parseAskAnswer, parseAskSpec, type Ask, type AskAnswer, type AskSpec } from './ask.js';
-export { parseAnswerId, parseOpenChoice, parsePageClientMessage, parsePageServerMessage, parseProfileSetting, parseSessionSensitivity, parseUndoRequest, type PageClientMessage, type PageServerMessage, type SensitivityRequest, type UndoRequest } from './page-protocol.js';
+export { parseAnswerId, parseOpenChoice, parsePageClientMessage, parsePageServerMessage, parseProfileSetting, parseSessionSensitivity, parseUndoRequest, type PageClientMessage, type PageServerMessage, type SensitivityRequest, type TurnReplyRequest, type UndoRequest } from './page-protocol.js';
 export { applyTaskChange, GROUP_SEPARATOR, isFinished, keepPastGroups, markTaskWork, parseTaskItems, TASK_STATES, taskCounts, taskWaits, WAITING_TASK_STATES, type PastGroup, type SessionTask, type StateChange, type TaskChange, type TaskItem, type TaskState } from './task-list.js';
 export { isHerdJob, linkAgent, type TaskLink } from './agent-link.js';
 export { bandTasks, taskPicture, type BandTasks,type PictureAgent, type PictureMilestone, type PictureTask, type TaskPicture } from './task-picture.js';

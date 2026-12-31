@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { parsePageClientMessage, type Agent, type HerdState, type PageServerMessage, type SensitivityRequest, type UndoRequest, type UntrustedRuleFile } from '@herd/model';
+import { parsePageClientMessage, type Agent, type HerdState, type PageServerMessage, type SensitivityRequest, type TurnReplyRequest, type UndoRequest, type UntrustedRuleFile } from '@herd/model';
 import type { WebSocket } from 'ws';
 import { cookieTicket, hostAllowed, originAllowed, SESSION_ID, ticketValid } from './page-access.js';
 import type { PageFonts } from './page-shell.js';
@@ -146,6 +146,9 @@ export interface PageHandlers {
   readonly autoUndo: (sessionId: string, undo: UndoRequest) => void;
   readonly autoClose: (sessionId: string, answerId: string) => void;
   readonly autoSensitivity: (sessionId: string, change: SensitivityRequest) => void;
+  /** The owner answers the question, or approves the next step, of this turn end. */
+  readonly turnReply: (sessionId: string, reply: TurnReplyRequest) => void;
+  readonly turnDismiss: (sessionId: string, turn: number) => void;
 }
 
 /** Page sockets, each bound to one session. Kept apart from the service clients: no idle hold, no full state. */
@@ -169,6 +172,8 @@ export function createPageClients(handlers: PageHandlers) {
         else if (message?.type === 'auto-undo') handlers.autoUndo(sessionId, message);
         else if (message?.type === 'auto-close') handlers.autoClose(sessionId, message.answerId);
         else if (message?.type === 'auto-sensitivity') handlers.autoSensitivity(sessionId, message);
+        else if (message?.type === 'turn-reply') handlers.turnReply(sessionId, message);
+        else if (message?.type === 'turn-dismiss') handlers.turnDismiss(sessionId, message.turn);
       });
       ws.on('close', () => {
         sockets.delete(ws);

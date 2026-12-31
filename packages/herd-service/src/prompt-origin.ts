@@ -14,6 +14,13 @@ export interface PromptOrigins {
    * false for, this gives what was known then, once.
    */
   typed(sessionId: string, text: string): Missed | undefined;
+  /** The owner sent this text, and its hook did not come yet. */
+  isTyped(sessionId: string, text: string): boolean;
+  /**
+   * Herd knows by other means that the last prompt, which holds this text and more, was the owner's. Gives what was known
+   * then, once, when `isOwner` gave false for it.
+   */
+  holds(sessionId: string, text: string): Missed | undefined;
   /**
    * Call it once for each prompt. With the mod there, false for one that it did not tell of; without it, `ifUnknown` (true).
    * `count`: the automatic answers before this prompt.
@@ -99,6 +106,13 @@ export function createPromptOrigins(now: () => number, schedule: GateDeps['sched
       const one: Typed = { text: reported(text), cancel: schedule(TYPED_MS, () => { forget(sessionId, one); }) };
       hear(sessionId, [...typedIn(sessionId), one]);
       for (const old of typedIn(sessionId).slice(0, -TYPED_MAX)) forget(sessionId, old);
+    },
+    isTyped: (sessionId, text) => typedIn(sessionId).some((one) => one.text === reported(text)),
+    holds: (sessionId, text) => {
+      const last = missed.get(sessionId);
+      if (last?.text.includes(reported(text)) !== true) return undefined;
+      forgetMissed(sessionId);
+      return { count: last.count };
     },
     isOwner: (sessionId, prompt, ifUnknown = true, count = 0) => {
       forgetMissed(sessionId);

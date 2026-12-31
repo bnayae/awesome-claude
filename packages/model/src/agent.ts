@@ -184,4 +184,6 @@ export interface Agent {
   readonly autoWait?: AutoWait;
   /** Herd's mod runs in the session, so an undo can be sent. Without it a view offers to copy the message. Sessions only; in memory, never saved. */
   readonly undoReady?: true;
+  /** That mod also takes a reply of the owner to a turn end. Without it a view offers to copy the reply. Sessions only; in memory, never saved. */
+  readonly replyReady?: true;
 }

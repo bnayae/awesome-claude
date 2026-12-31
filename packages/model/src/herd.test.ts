@@ -1255,6 +1255,26 @@ describe('the card of a turn end', () => {
     const shown = applyTurnCard(stopped, 's1', next, STOP);
     for (const event of ['UserPromptSubmit', 'Stop', 'SessionEnd'] as const) expect(JSON.stringify(ev({ event, ...b }, shown, LATER))).not.toContain('Write the plan.');
   });
+  test('the card stays under a permission prompt, and shows again when that is denied', () => {
+    const shown = applyTurnCard(stopped, 's1', questions, STOP);
+    const asked = ev({ event: 'PermissionRequest', ...b, toolName: 'Bash', toolInput: { command: 'ls' } }, shown, LATER);
+    expect(asked.agents['s1']).toMatchObject({ question: 'Allow Bash: ls?', turnQuestion: { card: questions } });
+    const denied = ev({ event: 'PermissionDenied', ...b, toolName: 'Bash', toolInput: {} }, asked, LATER);
+    expect(denied.agents['s1']).toMatchObject({ question: TEXT, waitingSince: STOP, turnQuestion: { card: questions } });
+  });
+  test('the card goes when the turn fails, when Claude works again and when an ask opens', () => {
+    const shown = applyTurnCard(stopped, 's1', next, STOP);
+    const cases = [
+      ev({ event: 'StopFailure', ...b, error: 'x' }, shown, LATER),
+      ev({ event: 'PreToolUse', ...b, toolName: 'Read', toolInput: {} }, shown, LATER),
+      applyAskOpen(shown, 's1', { id: 'k1', spec: { kind: 'text', question: 'Name?' }, openedAt: LATER }, LATER),
+    ];
+    for (const state of cases) {
+      expect(state?.agents['s1'] ?? state?.history[0]).toMatchObject({ id: 's1' });
+      expect(JSON.stringify(state)).not.toContain('Write the plan.');
+      expect(JSON.stringify(state)).not.toContain('turnQuestion');
+    }
+  });
 
   describe('applyTurnReply', () => {
     test('changes only the reply of this turn end', () => {
@@ -1277,14 +1297,15 @@ describe('the card of a turn end', () => {
       const other: HookEvent = { event: 'SessionStart', sessionId: 's2', cwd: '/r/api' };
       const shown = applyTurnCard(stopped, 's1', next, STOP);
       const busy = ev({ ...other, event: 'Stop' }, ev(other, { ...shown, pids: { s1: 7 } }, T0 + 2000), T0 + 3000);
-      const s = applyTurnDismiss(busy, 's1', STOP);
+      const s = applyTurnDismiss(busy, 's1', STOP, LATER);
       expect(s.agents['s1']).toBeUndefined();
       expect(s.sources['s1']).toBeUndefined();
       expect(s.pids).toEqual({ s1: 7 });
       // Newest end first.
       expect(s.history.map((h) => h.id)).toEqual(['s2', 's1']);
       const { stoppedAt: _stamp, ...before } = stopped.history[0] ?? {};
-      expect(s.history[1]).toEqual(before);
+      // The wait is on the timeline, as when a prompt ends it.
+      expect(s.history[1]).toEqual({ ...before, timeline: { working: [], waiting: [[minuteOf(STOP), minuteOf(LATER)]] } });
       expect(s.history[1]?.endedAt).toBe(STOP);
       expect(s.today).toEqual(busy.today);
       const entry = s.history[1];
@@ -1294,7 +1315,7 @@ describe('the card of a turn end', () => {
       expect(applyTurnCard(s, 's1', questions, STOP)).toBe(s);
     });
     test('a deferred end stays deferred, without the question', () => {
-      const s = applyTurnDismiss(applyTurnCard(deferred, 's1', next, DEFERRED_STOP), 's1', DEFERRED_STOP);
+      const s = applyTurnDismiss(applyTurnCard(deferred, 's1', next, DEFERRED_STOP), 's1', DEFERRED_STOP, LATER);
       for (const field of ['question', 'waitingSince', 'turnQuestion', 'stoppedAt', 'endedAt']) expect(s.agents['s1']).not.toHaveProperty(field);
       expect(s.turnEnded['s1']).toBe(true);
       expect(s.today).toEqual(deferred.today);
@@ -1304,16 +1325,40 @@ describe('the card of a turn end', () => {
     });
     test("a subagent's permission prompt over the card stays", () => {
       const asked = ev({ event: 'PermissionRequest', ...sub, toolName: 'Bash', toolInput: { command: 'ls' } }, applyTurnCard(deferred, 's1', next, DEFERRED_STOP), LATER);
-      const s = applyTurnDismiss(asked, 's1', DEFERRED_STOP);
-      expect(s.agents['s1']).toMatchObject({ question: 'Allow Bash: ls?', waitingSince: LATER });
+      const s = applyTurnDismiss(asked, 's1', DEFERRED_STOP, LATER);
+      expect(s.agents['s1']).toMatchObject({ question: 'Allow Bash: ls?', waitingSince: LATER, timeline: { waiting: [[minuteOf(DEFERRED_STOP), minuteOf(LATER)]] } });
       expect(s.agents['s1']).not.toHaveProperty('turnQuestion');
+    });
+    test('a counted session with running work stays, with its subagents, and ends with that work', () => {
+      const working = ev({ event: 'SubagentStart', ...sub }, applyTurnCard(stopped, 's1', next, STOP), LATER);
+      const s = applyTurnDismiss(working, 's1', STOP, LATER);
+      expect(s.agents['s1/a1']).toBe(working.agents['s1/a1']);
+      for (const field of ['question', 'waitingSince', 'turnQuestion', 'stoppedAt', 'endedAt']) expect(s.agents['s1']).not.toHaveProperty(field);
+      expect(s.agents['s1']?.timeline?.waiting).toEqual([[minuteOf(STOP), minuteOf(LATER)]]);
+      expect(s.history).toEqual(working.history);
+      expect(s.today).toEqual(working.today);
+      const ended = ev({ event: 'SubagentStop', ...sub }, s, LATER + 5000);
+      expect(ended.agents['s1']).toBeUndefined();
+      // Neither the first turn nor the wait counts again as run time: the subagent and the work after the card are 5 s each.
+      expect(ended.today.agentMs).toBe(working.today.agentMs + 10_000);
+    });
+    test.each([
+      ['a permission prompt', { event: 'PermissionRequest', ...b, toolName: 'Bash', toolInput: { command: 'ls' } }, 'Allow Bash: ls?'],
+      ['a question dialog', { event: 'PermissionRequest', ...b, toolName: 'AskUserQuestion', toolInput: {}, dialogQuestion: 'Which color?' }, 'Which color?'],
+    ] as const)('%s over the card of a counted session stays, and so does the session', (_name, event, question) => {
+      const asked = ev(event, applyTurnCard(stopped, 's1', next, STOP), LATER);
+      const s = applyTurnDismiss(asked, 's1', STOP, LATER);
+      expect(s.agents['s1']).toMatchObject({ question, waitingSince: LATER });
+      for (const field of ['turnQuestion', 'stoppedAt', 'endedAt']) expect(s.agents['s1']).not.toHaveProperty(field);
+      expect(s.history).toEqual([]);
+      expect(ev({ event: 'PermissionDenied', ...b, toolName: 'Bash', toolInput: {} }, s, LATER).agents['s1']).not.toHaveProperty('question');
     });
     test('changes nothing on a question, with no card, or for another turn end', () => {
       const plain = applyTurnQuestion(stopped, 's1', 'Go on?', STOP);
       const asked = applyTurnCard(stopped, 's1', questions, STOP);
       const shown = applyTurnCard(stopped, 's1', next, STOP);
-      for (const state of [plain, asked, stopped, EMPTY_HERD]) expect(applyTurnDismiss(state, 's1', STOP)).toBe(state);
-      expect(applyTurnDismiss(shown, 's1', STOP + 1)).toBe(shown);
+      for (const state of [plain, asked, stopped, EMPTY_HERD]) expect(applyTurnDismiss(state, 's1', STOP, LATER)).toBe(state);
+      expect(applyTurnDismiss(shown, 's1', STOP + 1, LATER)).toBe(shown);
     });
   });
 });
@@ -1595,6 +1640,16 @@ describe('undo of an automatic answer', () => {
       expect(applyUndoReady(state, 's1', false)).toBe(state);
     }
     expect(applyUndoReady(running, 's2', true)).toBe(running);
+  });
+
+  test('the mod can also take replies of the owner: it says so each time', () => {
+    const undoOnly = applyUndoReady(running, 's1', true);
+    expect(undoOnly.agents['s1']).not.toHaveProperty('replyReady');
+    const both = applyUndoReady(undoOnly, 's1', true, true);
+    expect(both.agents['s1']).toMatchObject({ undoReady: true, replyReady: true });
+    expect(applyUndoReady(both, 's1', true, true)).toBe(both);
+    expect(applyUndoReady(both, 's1', true)).toEqual(undoOnly);
+    expect(applyUndoReady(both, 's1', false)).toEqual(running);
   });
 
   test("a prompt that Herd sent starts a turn, but is not the owner's", () => {
