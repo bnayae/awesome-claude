@@ -1,6 +1,6 @@
 // The `db` the claude.ai task page template reads, fed from Herd's page socket instead of claude.ai.
 import { isUndoText, replyPrompt, type AutoSensitivity, type PageClientMessage, type PageServerMessage } from '@herd/model';
-import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, autoWaitDoc, metaDoc, openTurn, taskDocs, type AgentDoc, type AskDoc, type AutoContinuesDoc, type AutoUntrustedDoc, type AutoWaitDoc, type MetaDoc, type OpenTurn, type TaskDoc } from './documents.js';
+import { agentDocs, answerFor, askDoc, autoContinuesDoc, autoUntrustedDoc, autoWaitDoc, chatAnswerIds, metaDoc, openTurn, taskDocs, type AgentDoc, type AskDoc, type AutoContinuesDoc, type AutoUntrustedDoc, type AutoWaitDoc, type LostReplyDoc, type MetaDoc, type OpenTurn, type TaskDoc } from './documents.js';
 
 export type DbErrorCode = 'herd-offline' | 'herd-untracked' | 'no-ask' | 'bad-answer';
 
@@ -69,6 +69,22 @@ export interface WaitRef extends DocRef<AutoWaitDoc | null> {
   hold(waitId: string): Promise<void>;
 }
 
+export interface LostReplyRef extends DocRef<LostReplyDoc | null> {
+  /** The owner has seen it. */
+  close(): void;
+}
+
+/** A reply that this page sent, until it is known how it went. */
+interface SentReply {
+  readonly turn: number;
+  /** The prompt that it becomes. */
+  readonly text: string;
+  /** The answers of rules that showed before it. */
+  readonly known: readonly string[];
+  /** The service had it. */
+  readonly isTaken: boolean;
+}
+
 export interface Query<T> {
   onSnapshot(next: (snapshot: QuerySnapshot<T>) => void, error?: OnError): Unsubscribe;
 }
@@ -87,6 +103,7 @@ export interface Db {
   doc(path: 'auto/continues'): ContinuesRef;
   doc(path: 'auto/untrusted'): UntrustedRef;
   doc(path: 'auto/wait'): WaitRef;
+  doc(path: 'asks/lost'): LostReplyRef;
   doc(path: string): DocRef<NoDoc>;
   collection(name: 'tasks'): Collection<TaskDoc>;
   collection(name: 'agents'): Collection<AgentDoc>;
@@ -173,6 +190,8 @@ export function createDb(transport: Transport): HerdDb {
   const continues = new Channel<AutoContinuesDoc, DocSnapshot<AutoContinuesDoc>>(docSnapshot);
   const untrusted = new Channel<AutoUntrustedDoc, DocSnapshot<AutoUntrustedDoc>>(docSnapshot);
   const wait = new Channel<AutoWaitDoc | null, DocSnapshot<AutoWaitDoc | null>>(docSnapshot);
+  const lost = new Channel<LostReplyDoc | null, DocSnapshot<LostReplyDoc | null>>(docSnapshot);
+  let sentReply: SentReply | null = null;
   let message: PageServerMessage | null = null;
   /** Why the tasks listeners got an error; cleared by the next message with a session. */
   let failure: DbError | undefined;
@@ -198,6 +217,35 @@ export function createDb(transport: Transport): HerdDb {
     const shown = shownTurn();
     return shown === undefined ? null : replyPrompt(shown.turnQuestion.card, { picks, text });
   }
+  /**
+   * Finds a reply whose place a rule's answer took. A prompt of the owner takes the count of automatic answers away, so a new
+   * answer with a count means that none came after it. The answer can show some time after its card went.
+   */
+  function checkSentReply(session: PageServerMessage['session']): void {
+    if (sentReply === null) return;
+    if (session?.stoppedAt === sentReply.turn && session.turnQuestion !== undefined) {
+      if (session.turnQuestion.reply === 'sending') sentReply = { ...sentReply, isTaken: true };
+      // The card itself says that it failed.
+      else if (sentReply.isTaken) sentReply = null;
+      return;
+    }
+    const { text, known } = sentReply;
+    // From the next turn end on, a new answer is one to another question.
+    if (session === null || session.stoppedAt !== undefined) {
+      sentReply = null;
+      return;
+    }
+    if ((session.autoSincePrompt ?? 0) === 0 || chatAnswerIds(session).every((id) => known.includes(id))) return;
+    sentReply = null;
+    lost.set({ text });
+  }
+  /** The service may be gone for good, so a reply on its way is not `sending` any more. The next message says how it is. */
+  function showUnsure(): void {
+    const shown = ask.current;
+    if (shown?.open !== true || shown.turn === undefined) return;
+    const { turn } = shown;
+    if (turn.reply === 'sending' || sentReply?.turn === turn.id) ask.set({ ...shown, turn: { ...turn, reply: 'unknown', canSend: false } });
+  }
   const askRef: AskRef = {
     onSnapshot: (next, error) => ask.add({ next, error }, undefined),
     update,
@@ -205,7 +253,13 @@ export function createDb(transport: Transport): HerdDb {
     reply: (turn, picks, text) => {
       const shown = shownTurn();
       if (shown?.id !== turn || !shown.canSend) return Promise.reject(new DbError('no-ask'));
-      return replyText(picks, text) === null ? Promise.reject(new DbError('bad-answer')) : deliver({ type: 'turn-reply', turn, picks, text });
+      const prompt = replyText(picks, text);
+      if (prompt === null) return Promise.reject(new DbError('bad-answer'));
+      if (message?.session) sentReply = { turn, text: prompt, known: chatAnswerIds(message.session), isTaken: false };
+      return deliver({ type: 'turn-reply', turn, picks, text }).catch((error: unknown) => {
+        sentReply = null;
+        throw error;
+      });
     },
     dismiss: (turn) => (shownTurn()?.id === turn ? deliver({ type: 'turn-dismiss', turn }) : Promise.reject(new DbError('no-ask'))),
     replyText,
@@ -225,6 +279,10 @@ export function createDb(transport: Transport): HerdDb {
     onSnapshot: (next, error) => wait.add({ next, error }, undefined),
     hold: (waitId) => deliver({ type: 'auto-hold', waitId }),
   };
+  const lostRef: LostReplyRef = {
+    onSnapshot: (next, error) => lost.add({ next, error }, undefined),
+    close: () => { lost.set(null); },
+  };
   const tasksCollection: Collection<TaskDoc> = { orderBy: () => ({ onSnapshot: (next, error) => tasks.add({ next, error }, failure) }) };
   const agentsCollection: Collection<AgentDoc> = { orderBy: () => ({ onSnapshot: (next, error) => agents.add({ next, error }, undefined) }) };
 
@@ -233,13 +291,15 @@ export function createDb(transport: Transport): HerdDb {
   function doc(path: 'auto/continues'): ContinuesRef;
   function doc(path: 'auto/untrusted'): UntrustedRef;
   function doc(path: 'auto/wait'): WaitRef;
+  function doc(path: 'asks/lost'): LostReplyRef;
   function doc(path: string): DocRef<NoDoc>;
-  function doc(path: string): AskRef | DocRef<MetaDoc> | ContinuesRef | UntrustedRef | WaitRef | DocRef<NoDoc> {
+  function doc(path: string): AskRef | DocRef<MetaDoc> | ContinuesRef | UntrustedRef | WaitRef | LostReplyRef | DocRef<NoDoc> {
     if (path === 'asks/current') return askRef;
     if (path === 'meta/page') return metaRef;
     if (path === 'auto/continues') return continuesRef;
     if (path === 'auto/untrusted') return untrustedRef;
     if (path === 'auto/wait') return waitRef;
+    if (path === 'asks/lost') return lostRef;
     return noDoc;
   }
   function collection(name: 'tasks'): Collection<TaskDoc>;
@@ -255,6 +315,7 @@ export function createDb(transport: Transport): HerdDb {
     db: { doc, collection },
     receive(next) {
       message = next;
+      checkSentReply(next.session);
       // Before the card: a card that changes keeps no line of a wait that is over.
       wait.set(autoWaitDoc(next));
       const askNow = askDoc(next);
@@ -273,6 +334,7 @@ export function createDb(transport: Transport): HerdDb {
     offline() {
       fail('herd-offline');
       wait.set(null);
+      showUnsure();
       meta.set({ ...(meta.current ?? { title: '' }), subtitle: OFFLINE_SUBTITLE });
     },
   };

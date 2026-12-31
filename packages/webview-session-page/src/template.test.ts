@@ -1586,6 +1586,115 @@ describe('the card of a turn end', () => {
     expect(new Set(seen.map((r) => r.target))).toEqual(new Set([byId('askStatus')]));
   });
 
+  describe('a reply that surely or perhaps did not arrive when its card goes', () => {
+    const LOST = 'A rule answered this question first. Your reply may not have arrived. Check the chat before you send it again.';
+    const lost = (): HTMLElement => byId('replyLost');
+    const given = (id: string, over: Partial<AutoContinue> = {}): AutoContinue =>
+      ({ id, at: NOW, kind: 'chat', ruleId: 'a', scope: 'user', question: 'Which build?', answer: 'In-session', why: '', ...over });
+    /** The card is gone, and Claude works. */
+    const gone = (over: Partial<Agent> = {}): void => { herd.receive(page({ session: agent({ replyReady: true, ...over }) })); };
+    async function sending(text = 'Neither', over: Partial<Agent> = {}): Promise<void> {
+      show(one, { over });
+      type(text);
+      send().click();
+      await settle();
+      show(one, { reply: 'sending', over });
+    }
+
+    test("a rule's answer took its place: the text stays, to copy, until the owner closes it", async () => {
+      await sending('Neither <b>one</b>', { autoContinues: [given('old')] });
+      gone({ autoContinues: [given('old'), given('new')], autoSincePrompt: 1 });
+      expect(byId('ask').hidden).toBe(true);
+      expect(lost().hidden).toBe(false);
+      expect(byId('replyLostSay').textContent).toBe(LOST);
+      expect(byId('replyLostText').textContent).toBe('Neither <b>one</b>');
+      buttonOf('replyLostCopy').click();
+      await settle();
+      expect(copies).toEqual(['Neither <b>one</b>']);
+      show(two, { turn: NOW + 1 });
+      expect(lost().hidden).toBe(false);
+      buttonOf('replyLostClose').click();
+      expect(lost().hidden).toBe(true);
+      gone();
+      expect(lost().hidden).toBe(true);
+    });
+
+    test('the options that were picked are in the text too', async () => {
+      show(two);
+      option('Yes').click();
+      type('use pnpm');
+      send().click();
+      await settle();
+      gone({ autoContinues: [given('new')], autoSincePrompt: 1 });
+      expect(byId('replyLostText').textContent).toBe(`${start.question} Yes\n\nuse pnpm`);
+    });
+
+    test('the answer of the rule shows only after its card went', async () => {
+      await sending();
+      gone({ autoSincePrompt: 1 });
+      expect(lost().hidden).toBe(true);
+      gone({ autoContinues: [given('new')], autoSincePrompt: 2 });
+      expect(lost().hidden).toBe(false);
+    });
+
+    test('a browser that refuses the clipboard selects the text', async () => {
+      clipboard(() => Promise.reject(new Error('refused')));
+      await sending();
+      gone({ autoContinues: [given('new')], autoSincePrompt: 1 });
+      buttonOf('replyLostCopy').click();
+      await settle();
+      expect(document.getSelection()?.toString()).toBe('Neither');
+    });
+
+    test.each<[string, readonly Partial<Agent>[]]>([
+      ['it went in', [{}]],
+      ['it went in after older answers of rules', [{ autoContinues: [given('old')] }]],
+      ['a rule answers a dialog later in the same turn', [{}, { autoContinues: [given('new', { kind: 'dialog' })], autoSincePrompt: 1 }]],
+      ['a rule answers the next question from the chat', [{}, { stoppedAt: NOW + 9 }, { autoContinues: [given('new')], autoSincePrompt: 1 }]],
+      ['an answer of a rule that was taken for lost is told late, and the reply went in after it', [{}, { autoContinues: [given('new')] }]],
+    ])('no false alarm: %s', async (_name, steps) => {
+      await sending('Neither', { autoContinues: [given('old')] });
+      for (const step of steps) {
+        gone(step);
+        expect([byId('ask').hidden, lost().hidden]).toEqual([true, true]);
+      }
+    });
+
+    test('no reply was sent: a draft that a rule was faster than is no lost reply', () => {
+      show(one);
+      type('Neither');
+      gone({ autoContinues: [given('new')], autoSincePrompt: 1 });
+      expect(lost().hidden).toBe(true);
+    });
+
+    test('the service is gone while it sends: the card keeps the text, to copy, and says to check the chat', async () => {
+      await sending();
+      herd.offline();
+      expect(byId('ask').hidden).toBe(false);
+      expect(status()).toBe(UNKNOWN);
+      expect([textArea('askText').value, textArea('askText').readOnly, send().textContent, isOff(send())]).toEqual(['Neither', false, 'Copy the answer', false]);
+      send().click();
+      await settle();
+      expect(copies).toEqual(['Neither']);
+    });
+
+    test('only the connection was gone: the card sends on, and closes when the reply went in', async () => {
+      await sending();
+      herd.offline();
+      show(one, { reply: 'sending' });
+      expect([status(), send().textContent]).toEqual(['Sending…', 'Send']);
+      gone();
+      expect([byId('ask').hidden, lost().hidden]).toEqual([true, true]);
+    });
+
+    test('with no reply on its way, a lost service changes nothing on the card', () => {
+      show(one);
+      type('Neither');
+      herd.offline();
+      expect([status(), send().textContent]).toEqual(['', 'Send']);
+    });
+  });
+
   test.each(['/clear', '  /clear'])('the text "%s" sends nothing and says why', async (text) => {
     show(one);
     type(text);

@@ -3048,15 +3048,22 @@ describe("the owner's reply from the page", () => {
       expect(read.ends).toHaveLength(1);
     });
 
-    test('the answer that the mod has went in: the reply does not', async () => {
+    // The page tells a reply that did not go in by these fields: the new answer, with a count and no turn end.
+    test.each([['before', false], ['after', true]])('the answer that the mod has went in, and it says so %s the turn works: the reply does not', async (_name, worksFirst) => {
       const page = await counting();
       const turn = now;
       expect((await polls(30)).at(-1)).toHaveProperty('answer');
       await page.send(reply(turn, [], 'Take blue.'));
       await hook('UserPromptSubmit', { prompt: REASON });
+      if (worksFirst) {
+        await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 'toolu_ls' });
+        const working = await session();
+        for (const field of ['turnQuestion', 'stoppedAt', 'autoContinues']) expect(working).not.toHaveProperty(field);
+      }
       expect(await owner()).toBeUndefined();
-      expect(await session()).toMatchObject({ autoSincePrompt: 1 });
-      expect(await session()).not.toHaveProperty('turnQuestion');
+      const after = await session();
+      expect(after).toMatchObject({ autoSincePrompt: 1, autoContinues: [{ kind: 'chat' }] });
+      for (const field of ['turnQuestion', 'stoppedAt']) expect(after).not.toHaveProperty(field);
     });
   });
 

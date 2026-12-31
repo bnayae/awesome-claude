@@ -387,6 +387,14 @@ export function autoWaitDoc({ session, ask, nowMs }: PageServerMessage): AutoWai
   return wait === undefined ? null : { ...wait, nowMs };
 }
 
+/** `asks/lost`: a reply from this page whose card a rule's answer closed. It lives in this page only. */
+export interface LostReplyDoc {
+  readonly text: string;
+}
+
+/** The answers that rules gave to questions from the chat. */
+export const chatAnswerIds = ({ autoContinues = [] }: Agent): readonly string[] => autoContinues.flatMap((item) => (item.id !== undefined && item.kind === 'chat' ? [item.id] : []));
+
 /** The answer a text from the page gives to `spec`, or null when it does not answer it. */
 export function answerFor(spec: AskSpec, text: string): AskAnswer | null {
   if (text.trim() === '' || text.length > ANSWER_MAX) return null;

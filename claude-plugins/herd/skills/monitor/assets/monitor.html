@@ -168,6 +168,7 @@ textarea { font: inherit; font-size: .9rem; width: 100%; min-height: 64px; box-s
 /* The whole step shows, however long it is. */
 .next-step textarea { field-sizing: content; }
 textarea[readonly] { opacity: .6; }
+.lost-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow-y: auto; font-size: .92rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
 .needs-item { display: grid; gap: 2px; }
 .needs-item + .needs-item { margin-top: 8px; }
 .ask.answered { border-color: var(--ok); }
@@ -294,6 +295,13 @@ td.activity .act { margin-left: 0; }
     </div>
   </div>
 
+  <!-- A reply from this page whose card a rule's answer closed (only Herd's local page fills it). -->
+  <div class="notice" id="replyLost" hidden>
+    <div id="replyLostSay" role="status"></div>
+    <div class="lost-text" id="replyLostText"></div>
+    <div class="ask-opts ask-send"><button class="btn secondary" id="replyLostCopy" type="button">Copy your reply</button><button class="auto-hold" id="replyLostClose" type="button">Close</button></div>
+  </div>
+
   <!-- A task is blocked but no question is open: say so, so a blocked row never waits unseen. Read-only. -->
   <div class="ask" id="needs" hidden aria-live="polite">
     <div class="ask-head"><span class="pulse"></span><span>Needs you</span></div>
@@ -342,6 +350,8 @@ td.activity .act { margin-left: 0; }
 //     local page fills it): the end of a turn. The card then has the options of each ask, or the next step in the text box. It calls the
 //     doc ref's reply(id, picks, text) and dismiss(id); with canSend false it copies replyText(picks, text), which is null for a reply
 //     that cannot be sent. A db without these three: `turn` is ignored.
+//   asks/lost {text} or null (optional, only Herd's local page fills it): a reply to a `turn` card that a rule's answer closed first. It shows
+//     in its own box, to copy, until "Close", which calls the doc ref's close(). A db without close(): no box.
 //   answerOn "herd" or "chat": the question is answered elsewhere; the card is read-only and the page never writes `answer`.
 //   meta/page    {subtitle, title?, project?, summary?, notice?}   (optional; subtitle, title and project override the ones baked into the page)
 //   meta/page.notice {text, command?} (optional, Herd fills it): an orange advice box under the header.
@@ -1080,6 +1090,24 @@ function setLive(on, text) {
       : answered ? "Your answer: " + a.answer : "";
     document.title = answered ? BASE_TITLE : "● Waiting for you · " + BASE_TITLE;
   }, () => {});
+
+  const lostRef = db.doc("asks/lost");
+  const lostBox = document.getElementById("replyLost");
+  const lostSay = document.getElementById("replyLostSay");
+  const lostText = document.getElementById("replyLostText");
+  const REPLY_LOST = "A rule answered this question first. Your reply may not have arrived. Check the chat before you send it again.";
+  lostRef.onSnapshot(snap => {
+    const lost = snap.exists ? snap.data() : null;
+    const shows = typeof lostRef.close === "function" && !!lost && typeof lost.text === "string";
+    lostBox.hidden = !shows;
+    lostText.textContent = shows ? lost.text : "";
+    lostSay.textContent = shows ? REPLY_LOST : "";
+  }, () => {});
+  document.getElementById("replyLostClose").addEventListener("click", () => lostRef.close());
+  document.getElementById("replyLostCopy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(lostText.textContent); lostSay.textContent = "Copied. Check the chat before you send it again."; }
+    catch { document.getSelection().selectAllChildren(lostText); lostSay.textContent = "Press Ctrl+C or ⌘C to copy it."; }
+  });
 
   db.doc("meta/page").onSnapshot(snap => {
     const m = snap.exists ? (snap.data() || {}) : {};
