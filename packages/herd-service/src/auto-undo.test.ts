@@ -8,12 +8,15 @@ let timers: { at: number; run: () => void }[];
 let items: Record<string, AutoContinue>;
 let marks: [string, AnswerMark][];
 let present: boolean[];
+/** Whether the mod takes replies of the owner, as told last. */
+let takesReplies: boolean;
 let logged: string[];
 let undos: Undos;
 /** What the pause was told. */
 let pause: string[];
 /** The prompts that were applied to the session, by the time given for them. */
 let applied: number[];
+let kinds: string[];
 
 const item = (id: string): AutoContinue => ({ id, at: 0, kind: 'dialog', ruleId: 'r', scope: 'local', question: 'Which storage?', answer: 'One JSON file', why: '' });
 
@@ -23,9 +26,11 @@ beforeEach(() => {
   items = { a1: item('a1'), a2: item('a2') };
   marks = [];
   present = [];
+  takesReplies = false;
   logged = [];
   pause = [];
   applied = [];
+  kinds = [];
   undos = createUndos({
     now: () => nowMs,
     schedule: (ms, run) => {
@@ -39,7 +44,10 @@ beforeEach(() => {
       const { undoing: _undoing, ...rest } = items[answerId] ?? item(answerId);
       items[answerId] = mark === 'kept' ? rest : { ...rest, [mark]: true };
     },
-    present: (_sessionId, on) => { if (present.at(-1) !== on) present.push(on); },
+    present: (_sessionId, on, replies) => {
+      if (present.at(-1) !== on) present.push(on);
+      takesReplies = replies;
+    },
     record: (_sessionId, { id }) => { logged.push(id); },
     pauses: {
       start: (_sessionId, id) => { pause.push(`start ${id}`); },
@@ -63,7 +71,7 @@ function advance(ms: number): void {
 
 const TEXT = 'Stop. Ask me again.';
 /** The hook reports a prompt of the session. */
-const lands = (text: string, sessionId = 's1'): string => undos.arrived(sessionId, text, (at) => { applied.push(at); });
+const lands = (text: string, sessionId = 's1'): string => undos.arrived(sessionId, text, (at, kind) => { applied.push(at); kinds.push(kind); });
 /** The prompt of the mod went in, and the mod asks again: its submit went well. */
 const goesIn = (text: string): void => {
   expect(lands(text)).toBe('held');
@@ -71,7 +79,7 @@ const goesIn = (text: string): void => {
 };
 const chat = (over: Partial<ChatAnswer> = {}): ChatAnswer & { readonly got: string[] } => {
   const got: string[] = [];
-  return { answerId: 'c1', text: 'Answered by a rule.', mayGo: () => true, arrived: () => { got.push('arrived'); }, lost: () => { got.push('lost'); }, got, ...over };
+  return { answerId: 'c1', text: 'Answered by a rule.', mayGo: () => true, arrived: () => { got.push('arrived'); }, lost: () => { got.push('lost'); }, dropped: () => { got.push('dropped'); }, got, ...over };
 };
 
 describe('an undo', () => {
@@ -358,7 +366,7 @@ describe('a chat answer whose end is not known counts all the same, once', () =>
     undos.take('s1');
     undos.failed('s1', 'c1');
     advance(10 * S);
-    expect(given.got).toEqual([]);
+    expect(given.got).toEqual(['dropped']);
   });
 });
 
@@ -548,7 +556,243 @@ describe('a chat answer', () => {
     lands(answer.text);
     undos.failed('s1', 'c1');
     expect(undos.take('s1')).toBeNull();
-    expect([answer.got, applied]).toEqual([[], []]);
+    expect([answer.got, applied]).toEqual([['dropped'], []]);
+  });
+});
+
+describe('a rule answer that surely did not go out says so once', () => {
+  test('the check before it goes out says no', () => {
+    const answer = chat({ mayGo: () => false });
+    undos.take('s1');
+    undos.sendAnswer('s1', answer);
+    undos.take('s1');
+    undos.take('s1');
+    expect(answer.got).toEqual(['dropped']);
+  });
+
+  test('the submit failed twice', () => {
+    const answer = chat();
+    undos.take('s1');
+    undos.sendAnswer('s1', answer);
+    undos.take('s1');
+    undos.failed('s1', 'c1');
+    expect(answer.got).toEqual([]);
+    undos.take('s1');
+    undos.failed('s1', 'c1');
+    expect(answer.got).toEqual(['dropped']);
+  });
+
+  test('not for one that is lost: Claude may have it', () => {
+    const answer = chat();
+    undos.take('s1');
+    undos.sendAnswer('s1', answer);
+    undos.take('s1');
+    advance(10 * S);
+    expect(answer.got).toEqual(['lost']);
+  });
+});
+
+test.each(['waits', 'is with the mod'])('an undo takes the place of a rule answer that %s, or the session ends: the question is not left to the owner', (where) => {
+  for (const end of [(): void => { undos.request('s1', 'a1', TEXT); undos.failed('s1', 'c1'); }, (): void => { undos.ended('s1'); }]) {
+    const answer = chat();
+    undos.take('s1');
+    undos.sendAnswer('s1', answer);
+    if (where !== 'waits') undos.take('s1');
+    end();
+    expect(answer.got).not.toContain('dropped');
+  }
+});
+
+describe('a reply of the owner', () => {
+  const YES = 'Yes';
+  const reply = (over: Partial<ChatAnswer> = {}): ReturnType<typeof chat> => chat({ answerId: 'o1', text: YES, ...over });
+  const take = (pending?: string): unknown => undos.take('s1', pending, true);
+  /** The mod has it. */
+  const out = (over: Partial<ChatAnswer> = {}): ReturnType<typeof chat> => {
+    const letter = reply(over);
+    take();
+    undos.sendOwner('s1', letter);
+    expect(take()).toEqual({ kind: 'owner', answerId: 'o1', text: YES });
+    return letter;
+  };
+
+  test('goes out once, and its prompt is told to be of the owner', () => {
+    const letter = out();
+    expect(takesReplies).toBe(true);
+    expect(take('o1')).toBeNull();
+    expect(lands(YES)).toBe('held');
+    expect([letter.got, applied]).toEqual([[], []]);
+    take();
+    expect([letter.got, applied, kinds]).toEqual([['arrived'], [nowMs], ['owner']]);
+    expect(lands(YES)).toBe('no');
+    expect([marks, pause, logged]).toEqual([[], [], []]);
+  });
+
+  test('the report of the mod is first: the hook is still known, once', () => {
+    const letter = out();
+    undos.done('s1', 'o1');
+    expect(letter.got).toEqual(['arrived']);
+    expect(lands(YES)).toBe('owner');
+    expect(lands(YES)).toBe('no');
+    expect(letter.got).toEqual(['arrived']);
+  });
+
+  test('its hook never comes: a minute later the same words of somebody else are not the reply', () => {
+    out();
+    undos.done('s1', 'o1');
+    advance(59 * S);
+    expect(lands(YES)).toBe('owner');
+    out();
+    undos.done('s1', 'o1');
+    advance(60 * S);
+    expect(lands(YES)).toBe('no');
+  });
+
+  test('old replies take no place from an undo that the owner copied', () => {
+    undos.request('s1', 'a1', TEXT);
+    for (let i = 0; i < 10; i += 1) {
+      out();
+      undos.done('s1', 'o1');
+      advance(60 * S);
+    }
+    expect(lands(TEXT)).toBe('now');
+  });
+
+  test.each([['stays', true], ['went away', false]])('one that was lost is forgotten a minute later, when the mod %s', (_name, stays) => {
+    const letter = out();
+    for (let i = 0; i < 12 && letter.got.length === 0; i += 1) {
+      advance(5 * S);
+      if (stays) take();
+    }
+    expect(letter.got).toEqual(['lost']);
+    for (let i = 0; i < 15; i += 1) {
+      advance(5 * S);
+      if (stays) take();
+    }
+    // A late report finds it only while it is kept.
+    undos.done('s1', 'o1');
+    expect(letter.got).toEqual(['lost']);
+  });
+
+  test('one whose hook never came, and the mod goes away: an answer of a rule that waits since is kept', () => {
+    out();
+    undos.done('s1', 'o1');
+    advance(10 * S);
+    expect(present.at(-1)).toBe(false);
+    undos.sendAnswer('s1', chat());
+    advance(60 * S);
+    expect(take()).toMatchObject({ kind: 'answer', answerId: 'c1' });
+  });
+
+  test('says if the hook was seen before', () => {
+    const seen: boolean[] = [];
+    const arrived = (_at: number, isSeen: boolean): void => { seen.push(isSeen); };
+    out({ arrived });
+    undos.done('s1', 'o1');
+    lands(YES);
+    out({ arrived });
+    lands(YES);
+    undos.done('s1', 'o1');
+    expect(seen).toEqual([false, true]);
+  });
+
+  test('a mod that does not know the kind never gets it, also when it knew it before', () => {
+    const letter = reply();
+    take();
+    undos.sendOwner('s1', letter);
+    expect(undos.take('s1')).toBeNull();
+    expect(takesReplies).toBe(false);
+    expect(letter.got).toEqual(['dropped']);
+    expect(take()).toBeNull();
+  });
+
+  test('is no automatic answer', () => {
+    out();
+    expect(undos.busy('s1')).toBe(true);
+    expect([undos.answersOut('s1'), undos.answerDue('s1')]).toEqual([0, false]);
+  });
+
+  test('two failed submits: it is dropped, once', () => {
+    const letter = out();
+    undos.failed('s1', 'o1');
+    expect(letter.got).toEqual([]);
+    expect(take()).toMatchObject({ kind: 'owner' });
+    lands(YES);
+    undos.failed('s1', 'o1');
+    expect(take()).toBeNull();
+    expect([letter.got, applied]).toEqual([['dropped'], []]);
+  });
+
+  test('the mod goes away: one that waits is dropped, one that it has is lost', () => {
+    const waiting = reply();
+    take();
+    undos.sendOwner('s1', waiting);
+    advance(10 * S);
+    expect(waiting.got).toEqual(['dropped']);
+    const sent = out();
+    advance(10 * S);
+    expect(sent.got).toEqual(['lost']);
+    expect(takesReplies).toBe(false);
+  });
+
+  test('an undo takes its place, whether it waits or is with the mod', () => {
+    const waiting = reply();
+    take();
+    undos.sendOwner('s1', waiting);
+    undos.request('s1', 'a1', TEXT);
+    expect(waiting.got).toEqual(['dropped']);
+    expect(take()).toMatchObject({ kind: 'undo' });
+    goesIn(TEXT);
+    const sent = out();
+    undos.request('s1', 'a2', 'Second.');
+    expect(take('o1')).toMatchObject({ kind: 'undo', answerId: 'a2' });
+    undos.failed('s1', 'o1');
+    expect(sent.got).toEqual(['dropped']);
+  });
+
+  test('takes the place of the answer of a rule that waits, and that one is not tried again', () => {
+    const waiting = chat();
+    take();
+    undos.sendAnswer('s1', waiting);
+    undos.sendOwner('s1', reply());
+    expect(take()).toMatchObject({ kind: 'owner' });
+    lands(YES);
+    take();
+    const sent = chat();
+    undos.sendAnswer('s1', sent);
+    expect(take()).toMatchObject({ kind: 'answer' });
+    undos.sendOwner('s1', reply());
+    // Claude may have it, so the reply waits for the word of the mod.
+    expect(take('c1')).toBeNull();
+    undos.failed('s1', 'c1');
+    expect(take()).toMatchObject({ kind: 'owner' });
+    expect([waiting.got, sent.got]).toEqual([[], []]);
+  });
+
+  test('another prompt that only holds its words is not taken for it', () => {
+    const letter = out();
+    expect(lands('Yesterday it worked.')).toBe('no');
+    advance(5 * S);
+    take('o1');
+    expect(letter.got).toEqual([]);
+  });
+
+  test('the owner typed the same words in the chat: that prompt is not the reply', () => {
+    const letter = out();
+    expect(undos.arrived('s1', YES, (at) => { applied.push(at); }, true)).toBe('no');
+    undos.failed('s1', 'o1');
+    expect([letter.got, applied]).toEqual([[], []]);
+  });
+
+  test('the same, and the mod tells of it only after the hook: the prompt that was held is applied at once', () => {
+    out();
+    expect(undos.wasTyped('s1', YES)).toBe(false);
+    lands(YES);
+    expect(undos.wasTyped('s1', 'No')).toBe(false);
+    expect(undos.wasTyped('s1', YES)).toBe(true);
+    expect(applied).toEqual([nowMs]);
+    undos.failed('s1', 'o1');
+    expect(applied).toHaveLength(1);
   });
 });
 

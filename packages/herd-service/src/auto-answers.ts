@@ -9,7 +9,9 @@ import {
   applyAutoWait,
   applyAutoWaitEnd,
   applyStopClose,
+  applyTurnDismiss,
   applyTurnQuestion,
+  applyTurnReply,
   applyUndoReady,
   findAnswer,
   isDialogTool,
@@ -17,6 +19,7 @@ import {
   isRecord,
   isTaskNotification,
   parseDialogItems,
+  replyPrompt,
   ruleSensitivity,
   str,
   type Agent,
@@ -35,6 +38,9 @@ import {
   type HookEventName,
   type ScopedRule,
   type ToolInput,
+  type TurnQuestion,
+  type TurnReplyRequest,
+  type TurnReplyState,
 } from '@herd/model';
 import { AUTO_DECIDE_TIMEOUT_MS, type DecideAuto } from './auto-decide.js';
 import { createGates, type GateDeps, type GateEnd, type GateInput } from './auto-gate.js';
@@ -42,7 +48,7 @@ import { createLevels, isSameText, type LevelsDeps } from './auto-levels.js';
 import { createUndos, type Outgoing, type Undos } from './auto-undo.js';
 import { isAskCommand } from './ask-command.js';
 import { isUnanswered, pause, readBeforeAsk, readBeforeCall, readBeforeStop, wasDone, type ToolCall, type TurnText } from './before-call.js';
-import { createPromptOrigins } from './prompt-origin.js';
+import { createPromptOrigins, type Missed } from './prompt-origin.js';
 import { readRuleFile } from './rule-file-read.js';
 import { createUndoPauses } from './undo-pause.js';
 
@@ -85,7 +91,9 @@ export interface AutoAnswersDeps {
   readonly stillStopped: (sessionId: string, stoppedAt: number) => boolean;
   /** The last prompt of the session was the owner's, although its event did not say so. */
   readonly ownerPrompted: (sessionId: string) => void;
-  /** The check that shows a chat question when no rule is there to answer it. */
+  /** Claude has the owner's reply from the page, and no hook told it yet: applies a prompt of the owner. */
+  readonly replied: (sessionId: string, at: number) => void;
+  /** Reads the turn for the owner: a question gets its card, and finished work may have a next step. Call it once per `Stop`, when no rule answers. */
   readonly checkTurnEnd: (sessionId: string, stoppedAt: number, message: string) => void;
   /** The sessions that were paused by an undo in the last run of the service, and what stores a change. Must not throw. */
   readonly pausedSessions: readonly string[];
@@ -105,6 +113,8 @@ export interface ModReport {
   readonly pending?: string | undefined;
   /** It tells of each prompt of the owner (`typed`). An older mod does not. */
   readonly tells?: boolean;
+  /** It knows the kind `owner`. */
+  readonly takesReplies?: boolean;
 }
 
 /** A `Stop` that was applied at `at`, and the rules that may answer its message. */
@@ -136,6 +146,17 @@ export interface AutoAnswers {
   hold(sessionId: string, waitId: string): void;
   /** `text` goes to Claude, and from then on no rule answers until the owner has answered one question. */
   undo: Undos['request'];
+  /**
+   * The owner's reply from the page to the question or the next step of the turn end `turn`. It goes to Claude as a prompt
+   * of the owner. Nothing happens when that card is not open, when a reply is on its way, when the mod cannot take one, or
+   * when it gives no prompt. Only a message of the session page may call this: no rule and no timer.
+   */
+  reply(sessionId: string, reply: TurnReplyRequest): void;
+  /**
+   * The owner does not answer the question, or wants no next step, after the turn end `turn`. Nothing goes to Claude, and no
+   * rule answers it later. Nothing happens when a reply is on its way.
+   */
+  dismiss(sessionId: string, turn: number): void;
   /** Closes the card of an answer, or of a question that a rule left to the owner. False when there is none. */
   close(sessionId: string, itemId: string): boolean;
   /** Changes the level of the rule behind an answer or a stop of this session. The item then shows the level, or why it did not change. */
@@ -153,7 +174,7 @@ export interface AutoAnswers {
   pageAnswered(sessionId: string, askId: string): void;
   /** The question dialog of the session closed. An older script does not name its call. */
   dialogClosed(sessionId: string, toolUseId: string | undefined): void;
-  /** The message of the `Stop` of that time asks the owner something. */
+  /** The message of the `Stop` of that time asks the owner something. A next step does not. */
   turnAsks(sessionId: string, stoppedAt: number): void;
   /** What Claude must hear about the last answered dialog or plan. Given once. */
   takeNote(sessionId: string): string | undefined;
@@ -348,8 +369,8 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     mark: (sessionId, answerId, mark) => {
       update(applyAnswerMark(state(), sessionId, answerId, mark));
     },
-    present: (sessionId, on) => {
-      update(applyUndoReady(state(), sessionId, on));
+    present: (sessionId, on, takesReplies) => {
+      update(applyUndoReady(state(), sessionId, on, takesReplies));
       // Its hook is over, so nobody is left who could give the answer.
       if (!on && isViaMod(sessionId)) gates.ownerActed(sessionId);
     },
@@ -439,7 +460,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     sensitivity: ruleSensitivity(rule),
   });
 
-  /** The question at the end of an applied `Stop`. Null when it stays with the owner: then it shows. */
+  /** The question at the end of an applied `Stop`. Null when it stays with the owner: then it shows, and the turn is read. */
   const gateChat = async (turn: ChatTurn, show: (question: string) => void, gone?: AbortSignal): Promise<AnswerEnd | null> => {
     const { event: { sessionId, cwd }, message, rules, at } = turn;
     const question = { kind: 'chat', lastMessage: message } as const;
@@ -447,10 +468,8 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     if (stopped || !deps.stillStopped(sessionId, at)) return null;
     if (end.kind === 'answer') return end;
     if (end.question !== undefined) show(end.question);
-    else if (end.done !== true) {
-      release(sessionId, at);
-      deps.checkTurnEnd(sessionId, at, message);
-    }
+    release(sessionId, at);
+    deps.checkTurnEnd(sessionId, at, message);
     showStop(sessionId, cwd, 'chat', end.question ?? '', end);
     return null;
   };
@@ -493,6 +512,7 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       if (current === undefined) levels.check(sessionId, item.id);
       deps.record(sessionId, cwd, item, 'answer');
     };
+    unread.set(sessionId, { at: turn.at, message: turn.message });
     undos.sendAnswer(sessionId, {
       answerId: planned.id,
       text: chatReason(end),
@@ -503,14 +523,36 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
         isCounted = true;
         update(applyAutoCount(state(), sessionId, 1));
       },
+      dropped: () => { readLate(sessionId, turn.at); },
     });
+  };
+
+  /** The question or the next step of this turn end shows, and waits for the owner. */
+  const openTurn = (sessionId: string, turn: number): TurnQuestion | undefined => (deps.stillStopped(sessionId, turn) ? state().agents[sessionId]?.turnQuestion : undefined);
+  /** The last prompt was the owner's, and counted as another's. */
+  const correct = (sessionId: string, { count: before }: Missed): void => {
+    update(applyAutoCount(state(), sessionId, -before));
+    deps.ownerPrompted(sessionId);
+    pauses.wasOwner(sessionId);
+  };
+
+  /** The turn whose question a rule was to answer through the mod, so that nobody read it for the owner. */
+  const unread = new Map<string, Pick<ChatTurn, 'at' | 'message'>>();
+  /** No answer went in, so the owner needs the options of the question. Once per turn. */
+  const readLate = (sessionId: string, at: number): void => {
+    const turn = unread.get(sessionId);
+    const open = openTurn(sessionId, at);
+    if (turn?.at !== at || open === undefined || open.card !== undefined) return;
+    unread.delete(sessionId);
+    deps.checkTurnEnd(sessionId, at, turn.message);
   };
 
   /** The mod has something to wait for in this session. */
   const isAwaited = (sessionId: string): boolean => {
     const session = sessionOf(sessionId);
     const canUndo = session?.closedAt === undefined && session?.autoContinues?.some((item) => item.id !== undefined && item.undone !== true) === true;
-    return canUndo || undos.busy(sessionId) || isViaMod(sessionId);
+    const canReply = session?.replyReady === true && session.turnQuestion !== undefined;
+    return canUndo || canReply || undos.busy(sessionId) || isViaMod(sessionId);
   };
 
   return {
@@ -600,6 +642,8 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       const kind = gates.openKind(sessionId);
       if (kind !== undefined && endsGate(kind, event)) gates.ownerActed(sessionId);
       if (event.agentId === undefined) {
+        // Before the queue is told of the end of the session.
+        if (MOVED_ON.has(event.event)) unread.delete(sessionId);
         if (endsUndo(event)) undos.workDone(sessionId);
         if (event.event === 'StopFailure') undos.workFailed(sessionId);
         if (event.event === 'SessionEnd') {
@@ -643,6 +687,47 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       }
       return result;
     },
+    reply: (sessionId, { turn, picks, text: typed }) => {
+      const open = openTurn(sessionId, turn);
+      if (open === undefined || open.reply === 'sending' || sessionOf(sessionId)?.replyReady !== true) return;
+      const text = replyPrompt(open.card, { picks, text: typed });
+      if (text === null) return;
+      // As with "I'll answer": no rule may answer this question any more.
+      gates.ownerActed(sessionId);
+      const ends = (as: TurnReplyState): void => { update(applyTurnReply(state(), sessionId, turn, as)); };
+      update(applyTurnReply(state(), sessionId, turn, 'sending'));
+      undos.sendOwner(sessionId, {
+        answerId: randomUUID(),
+        text,
+        mayGo: () => openTurn(sessionId, turn) !== undefined,
+        arrived: (at, isSeen) => {
+          // The prompt of the hook does all that a prompt of the owner does.
+          if (isSeen) return;
+          if (openTurn(sessionId, turn) !== undefined) {
+            deps.replied(sessionId, at);
+            return;
+          }
+          // Another plugin added to the text, so the hook's prompt was not known.
+          const missed = origins.holds(sessionId, text);
+          if (missed !== undefined) correct(sessionId, missed);
+        },
+        lost: () => { ends('unknown'); },
+        dropped: () => {
+          // Claude may still have an earlier reply.
+          ends(open.reply === 'unknown' ? 'unknown' : 'failed');
+          // It may have taken the place of the answer of a rule.
+          readLate(sessionId, turn);
+        },
+      });
+    },
+    dismiss: (sessionId, turn) => {
+      const open = openTurn(sessionId, turn);
+      if (open === undefined || open.reply === 'sending') return;
+      gates.ownerActed(sessionId);
+      // The next prompt does not answer it.
+      pauses.movedOn(sessionId);
+      update(applyTurnDismiss(state(), sessionId, turn, now()));
+    },
     close: (sessionId, itemId) => {
       const isAnswer = findAnswer(state(), sessionId, itemId) !== undefined;
       const next = isAnswer ? applyAnswerMark(state(), sessionId, itemId, 'closed') : applyStopClose(state(), sessionId, itemId);
@@ -653,21 +738,20 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
     setSensitivity: (sessionId, itemId, sensitivity) => {
       levels.set(sessionId, itemId, sensitivity);
     },
-    nextPrompt: (sessionId, { failed, done, pending, tells = false }) => {
+    nextPrompt: (sessionId, { failed, done, pending, tells = false, takesReplies = false }) => {
       if (tells) origins.heard(sessionId);
       if (failed !== undefined) undos.failed(sessionId, failed);
       if (done !== undefined) undos.done(sessionId, done);
-      const prompt = undos.take(sessionId, pending);
+      const prompt = undos.take(sessionId, pending, takesReplies);
       return { undoable: isAwaited(sessionId), prompt };
     },
     isNeeded: () => undos.presentSessions().some((sessionId) => isAwaited(sessionId) || gates.openKind(sessionId) !== undefined),
     typed: (sessionId, text) => {
+      // The hook was first, and the words were those of the reply on its way.
+      if (undos.wasTyped(sessionId, text)) return;
       const missed = origins.typed(sessionId, text);
-      if (missed === undefined) return;
       // The hook was first, so the prompt counted as another's.
-      update(applyAutoCount(state(), sessionId, -missed.count));
-      deps.ownerPrompted(sessionId);
-      pauses.wasOwner(sessionId);
+      if (missed !== undefined) correct(sessionId, missed);
     },
     received: (event, at, apply) => {
       const { sessionId } = event;
@@ -678,10 +762,11 @@ export function createAutoAnswers(deps: AutoAnswersDeps): AutoAnswers {
       }
       const prompt = event.prompt ?? '';
       const byHerd: HookEvent = { ...event, byHerd: true };
-      const arrival = undos.arrived(sessionId, prompt, (heldUntil) => { apply(byHerd, heldUntil); });
+      const arrival = undos.arrived(sessionId, prompt, (heldUntil, kind) => { apply(kind === 'owner' ? event : byHerd, heldUntil); }, origins.isTyped(sessionId, prompt));
       if (arrival === 'no') return isTaskNotification(prompt) || origins.isOwner(sessionId, prompt, !undos.answerDue(sessionId), sessionOf(sessionId)?.autoSincePrompt) ? event : { ...event, byOther: true };
       if (pauses.isOn(sessionId)) gates.ownerActed(sessionId);
-      return arrival === 'held' ? null : byHerd;
+      if (arrival === 'held') return null;
+      return arrival === 'owner' ? event : byHerd;
     },
     pageAnswered: (sessionId, askId) => { pauses.answered(sessionId, askId); },
     turnAsks: (sessionId, stoppedAt) => { pauses.asks(sessionId, String(stoppedAt)); },

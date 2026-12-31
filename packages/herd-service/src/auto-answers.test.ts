@@ -1,8 +1,8 @@
 import { createHash, createHmac } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { answerViews, isHerdState, isRecord, type Agent, type AutoContinue, type AutoDecision, type AutoKind, type AutoQuestion, type AutoSensitivity, type AutoStop, type HerdState, type HookEvent, type ScopedRule } from '@herd/model';
+import { answerViews, isHerdState, isRecord, type Agent, type AutoContinue, type AutoDecision, type AutoKind, type AutoQuestion, type AutoSensitivity, type AutoStop, type HerdState, type HookEvent, type ScopedRule, type TurnCard } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { WebSocket } from 'ws';
 import { endsGate, questionOf } from './auto-answers.js';
@@ -13,6 +13,7 @@ import { createTrustStore, hashFile } from './auto-trust-store.js';
 import { connect, type HerdClient } from './client.js';
 import { readServiceInfo, type ServiceInfo } from './discovery.js';
 import { startServer, type RunningServer, type ServerOptions } from './server.js';
+import type { TurnEnd } from './turn-reader.js';
 import { rawText } from './ws-text.js';
 
 // Every test here goes through the real routes. The clock and the timers of the gate are fakes, so no test waits for a window.
@@ -88,6 +89,14 @@ const replyOf = (kind: AutoKind, planText = 'Paint the wall.'): unknown => {
       return { answer: { kind: 'choice', choice: 'Green', rule: { id: 'zebra-rule', scope: 'project' } } };
   }
 };
+/** What the turn reader gives for a message that asks this. */
+const asking = (question: string): TurnCard => ({ kind: 'questions', asks: [{ question, options: ['Red', 'Blue'] }] });
+const NEXT: TurnCard = { kind: 'next', done: 'The wall is painted.', suggestion: 'Paint the door.' };
+/** A turn reader that gives `card`, and what it was asked. */
+function reader(card: TurnCard | null | Error = asking('Paint it?')): { readonly over: Partial<ServerOptions>; readonly ends: TurnEnd[] } {
+  const ends: TurnEnd[] = [];
+  return { over: { readTurnEnd: (end) => { ends.push(end); return Promise.resolve(card); } }, ends };
+}
 const hookBody = (event: string, over: object = {}): object => ({ session_id: 's1', cwd: CWD, hook_event_name: event, ...over });
 /** The request of each kind. `extra` goes into the text of the question. */
 const requestOf = (kind: AutoKind, extra = ''): readonly [string, object] => {
@@ -139,7 +148,7 @@ async function start(over: Partial<ServerOptions> = {}, engine = true): Promise<
     pollMs: 60_000,
     idleStopMs: Number.POSITIVE_INFINITY,
     permissionWaitMs: 2_000,
-    judgeDelayMs: 0,
+    readDelayMs: 0,
     now: () => now,
     schedule: (ms, run) => {
       const timer = { at: now + ms, run };
@@ -865,22 +874,93 @@ describe('a question on the page', () => {
 });
 
 describe('a question in the chat', () => {
-  /** A turn-end check that says `verdict` and counts its calls. */
-  function turnEnd(verdict: string | null = 'Paint it?'): { readonly over: Partial<ServerOptions>; readonly count: () => number } {
-    let count = 0;
-    return { over: { judgeTurnEnd: () => { count += 1; return Promise.resolve(verdict); } }, count: () => count };
-  }
-
   test('a message that asks nothing shows nothing', async () => {
     agent = () => Promise.resolve({ kind: 'done' });
-    const check = turnEnd();
-    await start(check.over);
+    const read = reader(null);
+    await start(read.over);
     expect(await ask('chat').done).toEqual({});
     const state = await snapshot();
     expect(state.agents['s1']).toBeUndefined();
     expect(state.today.shipped).toBe(1);
-    expect(check.count()).toBe(0);
+    expect(read.ends).toHaveLength(1);
     await nothingCounted();
+  });
+
+  test('a finished turn may still have a next step: its card opens no wait, and no rule sees it', async () => {
+    agent = () => Promise.resolve({ kind: 'done' });
+    const read = reader(NEXT);
+    await start(read.over);
+    const seen = await watch();
+    expect(await ask('chat').done).toEqual({});
+    await until(async () => (await session()).turnQuestion !== undefined);
+    expect(await session()).toMatchObject({ question: 'Next step: Paint the door.', turnQuestion: { card: NEXT } });
+    await advance(700 * S);
+    expect(await session()).toMatchObject({ question: 'Next step: Paint the door.' });
+    expect(calls).toHaveLength(1);
+    expect(read.ends).toHaveLength(1);
+    // The one wait was that of the rule check, before the card.
+    expect(seen().split('\n').filter((text) => text.includes('"card"') && text.includes('"autoWait"'))).toEqual([]);
+    await nothingCounted();
+  });
+
+  test('a next step with no rule in scope opens no wait either', async () => {
+    rules = [];
+    await start(reader(NEXT).over);
+    expect(await ask('chat').done).toEqual({});
+    await until(async () => (await session()).turnQuestion !== undefined);
+    rules = [rule(5)];
+    await advance(700 * S);
+    expect(calls).toEqual([]);
+    await nothingCounted();
+  });
+
+  test('a rule that answers: the turn is not read', async () => {
+    const read = reader();
+    await start(read.over);
+    const held = ask('chat');
+    await opened();
+    await advance(30 * S);
+    expect(await replyTo(held)).toEqual(replyOf('chat'));
+    await advance(700 * S);
+    expect(read.ends).toEqual([]);
+  });
+
+  test('a rule check that leaves the question to the owner: the card is added to it, and its text stays', async () => {
+    agent = () => Promise.resolve({ kind: 'owner', question: 'Which color do you want?' });
+    const read = reader(asking('Red or blue?'));
+    await start(read.over);
+    expect(await ask('chat').done).toEqual({});
+    await until(async () => (await session()).turnQuestion?.card !== undefined);
+    expect(await session()).toMatchObject({ question: 'Which color do you want?', turnQuestion: { text: 'Which color do you want?', card: asking('Red or blue?') } });
+    expect(read.ends).toEqual([{ message: 'I have two colors. Which color do you want?', tasks: [] }]);
+    await nothingCounted();
+  });
+
+  test("I'll answer: the turn is read once, and the question gets its card", async () => {
+    const read = reader();
+    await start(read.over);
+    const held = ask('chat');
+    await opened();
+    expect(read.ends).toEqual([]);
+    await post('/auto-hold', { sessionId: 's1', waitId: (await session()).autoWait?.id });
+    expect(await held.done).toEqual({});
+    await until(async () => (await session()).turnQuestion?.card !== undefined);
+    expect((await session()).question).toBe('Which color do you want?');
+    await advance(700 * S);
+    expect(read.ends).toHaveLength(1);
+    await nothingCounted();
+  });
+
+  test.each([['finds nothing', null], ['fails', new Error('boom')], ['finds a next step', NEXT]])('a question that the rule check shows stays when the reader %s', async (_name, card) => {
+    agent = () => Promise.resolve({ kind: 'owner', question: 'Which color do you want?' });
+    const read = reader(card);
+    await start(read.over);
+    expect(await ask('chat').done).toEqual({});
+    await until(() => read.ends.length === 1);
+    await snapshot();
+    expect((await session()).question).toBe('Which color do you want?');
+    expect((await session()).turnQuestion).not.toHaveProperty('card');
+    expect(logs).toEqual(card instanceof Error ? ['turn-end check failed: boom'] : []);
   });
 
   test('a covered question shows its card with the rest of the window, once the agent has decided', async () => {
@@ -913,36 +993,35 @@ describe('a question in the chat', () => {
     expect((await session()).autoContinues).toMatchObject([{ answer: 'Approved' }]);
   });
 
-  test('with no decision, the turn-end check shows the question', async () => {
+  test('with no decision, the turn reader shows the question', async () => {
     agent = () => Promise.resolve(new Error('timed out'));
-    const check = turnEnd();
-    await start(check.over);
+    const read = reader();
+    await start(read.over);
     expect(await ask('chat').done).toEqual({});
     await until(async () => (await session()).question === 'Paint it?');
-    expect(check.count()).toBe(1);
+    expect(read.ends).toHaveLength(1);
   });
 
-  test('a hook that goes away: a decided question stays on the card, else the turn-end check runs', async () => {
-    const check = turnEnd();
-    await start(check.over);
+  test('a hook that goes away: a decided question stays on the card, and the turn is read once', async () => {
+    const read = reader();
+    await start(read.over);
     const covered = ask('chat');
     await opened();
     covered.drop();
     await until(async () => !(await waits()));
     expect((await session()).question).toBe('Which color do you want?');
-    expect(check.count()).toBe(0);
+    expect(read.ends).toHaveLength(1);
     await hook('UserPromptSubmit', { prompt: 'go on' });
     agent = () => new Promise(() => undefined);
     const undecided = ask('chat');
     await opened(2);
     undecided.drop();
     await until(async () => (await session()).question === 'Paint it?');
-    expect(check.count()).toBe(1);
+    expect(read.ends).toHaveLength(2);
   });
 
   test('these Stops get no agent call, and are applied', async () => {
-    const check = turnEnd(null);
-    await start({ ...check.over, helperCwd: '/helper' });
+    await start({ ...reader(null).over, helperCwd: '/helper' });
     const stop = (over: object): Promise<unknown> => post('/auto', hookBody('Stop', { last_assistant_message: 'Go on?', ...over })).then((res) => res.json());
     expect(await stop({ agent_id: 'a1' })).toEqual({});
     expect(await stop({ last_assistant_message: ' \n ' })).toEqual({});
@@ -957,15 +1036,15 @@ describe('a question in the chat', () => {
   });
 
   test('a newer Stop drops the answer of the older one', async () => {
-    const check = turnEnd(null);
-    await start(check.over);
+    const read = reader(null);
+    await start(read.over);
     const first = ask('chat');
     await opened();
     await advance(10 * S);
     rules = [];
     expect(await ask('chat').done).toEqual({});
     expect(await first.done).toEqual({});
-    expect(check.count()).toBe(1);
+    expect(read.ends).toHaveLength(1);
     await advance(700 * S);
     await nothingCounted();
   });
@@ -1643,7 +1722,7 @@ async function next(over: object = {}): Promise<unknown> {
   return (await post('/auto-undo/next', { sessionId: 's1', ...over })).json();
 }
 const UNDO = 'Stop. I do not agree. Ask me again.';
-const signed = (kind: 'undo' | 'answer', answerId: string, text: string): object => ({ [kind]: { answerId, text }, sig: sign(`${kind}:${JSON.stringify(['s1', answerId, text])}`) });
+const signed = (kind: 'undo' | 'answer' | 'owner', answerId: string, text: string): object => ({ [kind]: { answerId, text }, sig: sign(`${kind}:${JSON.stringify(['s1', answerId, text])}`) });
 const lastAnswer = async (id = 's1'): Promise<AutoContinue> => {
   const item = (await session(id)).autoContinues?.at(-1);
   if (item?.id === undefined) throw new Error('no automatic answer');
@@ -1984,7 +2063,7 @@ describe('after an undo, automation is off until the owner answers a question th
 
   const stop = (over: Partial<ServerOptions> = {}): Promise<unknown> => post('/auto', hookBody('Stop', { last_assistant_message: 'Which paint?', ...over }));
   test('a chat question ends it when the owner answers it', async () => {
-    await start({ judgeTurnEnd: () => Promise.resolve('Which paint?') });
+    await start(reader(asking('Which paint?')).over);
     await undone();
     await stop();
     await until(async () => (await session()).question === 'Which paint?');
@@ -1993,20 +2072,21 @@ describe('after an undo, automation is off until the owner answers a question th
   });
 
   test('a chat question ends it too when the check comes after the answer', async () => {
-    let say: (question: string) => void = () => undefined;
-    await start({ judgeTurnEnd: () => new Promise((done) => { say = done; }) });
+    let say: (card: TurnCard) => void = () => undefined;
+    await start({ readTurnEnd: () => new Promise((done) => { say = done; }) });
     await undone();
     await stop();
     await ownerPrompt('Red.');
-    say('Which paint?');
+    say(asking('Which paint?'));
     await snapshot();
     await automated();
   });
 
-  test('a turn that ends with no question, and the next prompt, do not end it', async () => {
-    await start({ judgeTurnEnd: () => Promise.resolve(null) });
+  test.each([['no question', null], ['a next step', NEXT]])('a turn that ends with %s, and the next prompt, do not end it', async (_name, card) => {
+    await start(reader(card).over);
     await undone();
     await stop();
+    if (card !== null) await until(async () => (await session()).turnQuestion !== undefined);
     await ownerPrompt('Go on.');
     await paused();
   });
@@ -2541,6 +2621,23 @@ describe('a chat question while the mod is there', () => {
     for (const field of ['question', 'stoppedAt']) expect(after).not.toHaveProperty(field);
   });
 
+  test('the turn is read when the owner takes the question, not when a rule answers', async () => {
+    const read = reader();
+    await start(read.over);
+    await next();
+    await stop();
+    await opened();
+    await handedOut();
+    expect(read.ends).toEqual([]);
+    await hook('UserPromptSubmit', { prompt: REASON });
+    await stop();
+    await opened(2);
+    await post('/auto-hold', { sessionId: 's1', waitId: (await session()).autoWait?.id });
+    await until(async () => (await session()).turnQuestion?.card !== undefined);
+    expect(read.ends).toHaveLength(1);
+    expect((await session()).question).toBe(SHOWN.chat);
+  });
+
   test("I'll answer ends the wait", async () => {
     await asked();
     await post('/auto-hold', { sessionId: 's1', waitId: (await session()).autoWait?.id });
@@ -2572,6 +2669,573 @@ describe('a chat question while the mod is there', () => {
     await stop();
     expect(await waits()).toBe(false);
     expect(calls).toHaveLength(5);
+  });
+});
+
+describe("the owner's reply from the page", () => {
+  /** A mod that tells of the owner's prompts and takes replies. */
+  const K = { tells: true, kinds: ['undo', 'answer', 'owner'] };
+  const look = (over: object = {}): Promise<unknown> => next({ ...K, ...over });
+  const TWO: TurnCard = { kind: 'questions', asks: [{ question: 'Red or blue?', options: ['Red', 'Blue'] }, { question: 'Start?', options: ['Yes', 'No'] }] };
+
+  interface Page {
+    /** Resolves once the service has handled the message. */
+    readonly send: (message: object) => Promise<void>;
+  }
+  async function pageOf(id = 's1'): Promise<Page> {
+    const body: unknown = await (await fetch(`http://127.0.0.1:${String(info.port)}/snapshot`, { headers: { 'x-herd-token': info.token } })).json();
+    const pages = isRecord(body) && isRecord(body['pages']) ? body['pages'] : {};
+    const ticket = new URL(String(pages[id])).searchParams.get('t') ?? '';
+    const socket = new WebSocket(`ws://127.0.0.1:${String(info.port)}/m/${id}/ws`, { headers: { origin: `http://127.0.0.1:${String(info.port)}`, cookie: `herd_page=${ticket}` } });
+    clients.push({ close: () => { socket.terminate(); } });
+    await new Promise((done) => socket.once('open', done));
+    return {
+      send: async (message) => {
+        socket.send(JSON.stringify(message));
+        const handled = new Promise((done) => socket.once('pong', done));
+        socket.ping();
+        await handled;
+      },
+    };
+  }
+  const stops = (over: object = {}): Promise<Response> => post('/auto', hookBody('Stop', { last_assistant_message: 'The end. ZEBRA?', ...over }));
+  const shown = async (id = 's1'): Promise<void> => until(async () => (await session(id)).turnQuestion?.card !== undefined);
+  /** The turn ended with this card, and the mod takes replies. */
+  async function carded(card: TurnCard = asking('Paint it?'), over: Partial<ServerOptions> = {}): Promise<{ readonly page: Page; readonly turn: number }> {
+    rules = [];
+    await start({ ...reader(card).over, ...over });
+    return again();
+  }
+  async function again(): Promise<{ readonly page: Page; readonly turn: number }> {
+    await look();
+    now += S;
+    await stops();
+    await shown();
+    return { page: await pageOf(), turn: now };
+  }
+  const reply = (turn: number, picks: readonly (number | null)[], text = ''): object => ({ type: 'turn-reply', turn, picks, text });
+  /** The prompt that the mod gets now. */
+  async function owner(over: object = {}): Promise<{ readonly answerId: string; readonly text: string } | undefined> {
+    const given = await look(over);
+    const prompt = isRecord(given) ? given['owner'] : undefined;
+    if (!isRecord(prompt)) return undefined;
+    const { answerId, text } = prompt;
+    if (typeof answerId !== 'string' || typeof text !== 'string') throw new Error('a bad prompt');
+    expect(given).toEqual({ undoable: true, ...signed('owner', answerId, text) });
+    return { answerId, text };
+  }
+  const replyState = async (): Promise<string | undefined> => (await session()).turnQuestion?.reply;
+
+  test('it goes to the mod once, built from the card of the service, and shows as sending until Claude has it', async () => {
+    const { page, turn } = await carded(TWO);
+    expect(await session()).toMatchObject({ undoReady: true, replyReady: true });
+    expect(await look()).toEqual({ undoable: true });
+    await page.send({ ...reply(turn, [1, null], 'And tests.'), options: ['ZEBRA'], prompt: 'ZEBRA', sessionId: 's2' });
+    expect(await replyState()).toBe('sending');
+    const sent = await owner();
+    expect(sent?.text).toBe('Red or blue? Blue\n\nAnd tests.');
+    expect(await owner({ pending: sent?.answerId })).toBeUndefined();
+    await ownerPrompt(sent?.text ?? '');
+    // The hook of another plugin may still refuse it.
+    expect(await replyState()).toBe('sending');
+    await look({ done: sent?.answerId });
+    const after = await session();
+    expect(after.task).toMatch(/^Red or blue\? Blue\s+And tests\.$/);
+    for (const field of ['question', 'turnQuestion', 'stoppedAt', 'autoContinues']) expect(after).not.toHaveProperty(field);
+    expect((await snapshot()).agents['s1']).toBeDefined();
+    expect(await look()).toEqual({ undoable: false });
+    await page.send(reply(turn, [0, null]));
+    expect(await owner()).toBeUndefined();
+  });
+
+  test('a next step: the text of the field goes out', async () => {
+    const { page, turn } = await carded(NEXT);
+    await page.send(reply(turn, [], 'Paint the window.'));
+    expect((await owner())?.text).toBe('Paint the window.');
+  });
+
+  test('a question that has no card takes a typed text only', async () => {
+    agent = () => Promise.resolve({ kind: 'owner', question: 'Which color do you want?' });
+    await start(reader(null).over);
+    await look();
+    await stops();
+    await until(async () => (await session()).turnQuestion !== undefined);
+    const page = await pageOf();
+    await page.send(reply(now, [0]));
+    expect(await replyState()).toBeUndefined();
+    await page.send(reply(now, [], 'Blue.'));
+    expect((await owner())?.text).toBe('Blue.');
+  });
+
+  test.each<[string, (turn: number) => object]>([
+    ['of another turn', (turn) => reply(turn - 1, [0])],
+    ['with nothing in it', (turn) => reply(turn, [null], ' ')],
+    ['with an option that is not on the card', (turn) => reply(turn, [2])],
+    ['with too many picks', (turn) => reply(turn, [0, 0])],
+    ['that is a command', (turn) => reply(turn, [], '/clear')],
+    ['that is too long', (turn) => reply(turn, [], 'x'.repeat(4_001))],
+  ])('a reply %s is not taken', async (_name, message) => {
+    const { page, turn } = await carded();
+    await page.send(message(turn));
+    expect(await replyState()).toBeUndefined();
+    expect(await owner()).toBeUndefined();
+  });
+
+  test('a session that ended with no question takes nothing', async () => {
+    rules = [];
+    await start(reader(null).over);
+    await look();
+    await stops();
+    const page = await pageOf();
+    await page.send(reply(now, [], 'Do more.'));
+    expect(await owner()).toBeUndefined();
+    expect((await snapshot()).agents['s1']).toBeUndefined();
+  });
+
+  test('two clicks and a second page send one prompt', async () => {
+    const { page, turn } = await carded();
+    const other = await pageOf();
+    await Promise.all([page.send(reply(turn, [0])), page.send(reply(turn, [1])), other.send(reply(turn, [1]))]);
+    const sent = await owner();
+    expect(['Red', 'Blue']).toContain(sent?.text);
+    await other.send(reply(turn, [1]));
+    await ownerPrompt(sent?.text ?? '');
+    await look({ done: sent?.answerId });
+    for (let i = 0; i < 5; i += 1) expect(await owner()).toBeUndefined();
+  });
+
+  test('a click while a reply is on its way is gone: it does not go out when the first one fails', async () => {
+    const { page, turn } = await carded();
+    await page.send(reply(turn, [0]));
+    await page.send(reply(turn, [1]));
+    const sent = await owner();
+    expect(sent?.text).toBe('Red');
+    await owner({ failed: sent?.answerId });
+    expect(await owner({ failed: sent?.answerId })).toBeUndefined();
+    expect(await owner()).toBeUndefined();
+    expect(await replyState()).toBe('failed');
+  });
+
+  test('a page reaches only its own session, also when the other one stopped at the same time', async () => {
+    const { page, turn } = await carded();
+    await hook('SessionStart', { session_id: 's2' });
+    await next({ ...K, sessionId: 's2' });
+    await stops({ session_id: 's2' });
+    await shown('s2');
+    expect((await session('s2')).stoppedAt).toBe(turn);
+    await page.send({ ...reply(turn, [0]), sessionId: 's2' });
+    expect((await session('s2')).turnQuestion).not.toHaveProperty('reply');
+    expect(await next({ ...K, sessionId: 's2' })).toEqual({ undoable: true });
+    expect((await owner())?.text).toBe('Red');
+  });
+
+  test('no route and no view can send one', async () => {
+    const { turn } = await carded();
+    for (const route of ['/turn-reply', '/auto-reply', '/turn-dismiss']) expect((await post(route, { sessionId: 's1', ...reply(turn, [0]) })).status).toBe(404);
+    const view = new WebSocket(`ws://127.0.0.1:${String(info.port)}/?token=${info.token}`);
+    clients.push({ close: () => { view.terminate(); } });
+    await new Promise((done) => view.once('open', done));
+    for (const message of [{ type: 'hello', role: 'view' }, { sessionId: 's1', ...reply(turn, [0]) }]) view.send(JSON.stringify(message));
+    const handled = new Promise((done) => view.once('pong', done));
+    view.ping();
+    await handled;
+    expect(await replyState()).toBeUndefined();
+    expect(await owner()).toBeUndefined();
+  });
+
+  test.each([['asking', asking('Paint it?')], ['next step', NEXT]])('no rule and no timer sends one on a card that is %s', async (_name, card) => {
+    await start(reader(card).over);
+    await look();
+    for (const answer of [FITS.chat, { kind: 'done' } as const]) {
+      agent = () => Promise.resolve(answer);
+      await stops();
+      for (let i = 0; i < 100; i += 1) {
+        await advance(S);
+        expect(await look()).not.toHaveProperty('owner');
+      }
+    }
+  });
+
+  test.each([['names no kinds', {}], ['names others', { kinds: ['undo', 'answer'] }], ['names no list', { kinds: 'owner' }]])('a mod that %s gets none, and the session does not offer it', async (_name, over) => {
+    rules = [];
+    await start(reader().over);
+    await next(over);
+    await stops();
+    await shown();
+    expect(await session()).toMatchObject({ undoReady: true });
+    expect(await session()).not.toHaveProperty('replyReady');
+    const page = await pageOf();
+    await page.send(reply(now, [0]));
+    expect(await replyState()).toBeUndefined();
+    expect(await next(over)).toEqual({ undoable: false });
+    expect(await owner()).toBeUndefined();
+  });
+
+  test('the owner types in the chat before the mod takes it: only that prompt counts', async () => {
+    const { page, turn } = await carded();
+    await page.send(reply(turn, [0]));
+    await post('/auto-prompt', { sessionId: 's1', text: 'Blue.' });
+    await ownerPrompt('Blue.');
+    expect(await owner()).toBeUndefined();
+    expect(await session()).toMatchObject({ task: 'Blue.' });
+    expect(await session()).not.toHaveProperty('turnQuestion');
+  });
+
+  test('the owner types the same words in the chat while the mod has it: they do not go in twice', async () => {
+    const { page, turn } = await carded();
+    await page.send(reply(turn, [0]));
+    const sent = await owner();
+    await post('/auto-prompt', { sessionId: 's1', text: 'Red' });
+    await ownerPrompt('Red');
+    expect(await session()).not.toHaveProperty('turnQuestion');
+    expect(await owner({ failed: sent?.answerId })).toBeUndefined();
+  });
+
+  test('the same, and the mod tells of them only after the hook', async () => {
+    const { page, turn } = await carded();
+    await page.send(reply(turn, [0]));
+    const sent = await owner();
+    await ownerPrompt('Red');
+    await post('/auto-prompt', { sessionId: 's1', text: 'Red' });
+    expect(await session()).not.toHaveProperty('turnQuestion');
+    expect(await owner({ failed: sent?.answerId })).toBeUndefined();
+  });
+
+  describe('it counts as a prompt of the owner', () => {
+    const REDRAWN = 'Red Be brief.';
+    test.each<[string, (id: string) => Promise<void>]>([
+      ['its hook, then the report', async (id) => { await ownerPrompt('Red'); await look({ done: id }); }],
+      ['the report, then its hook', async (id) => { await look({ done: id }); await ownerPrompt('Red'); }],
+      ['the report, and no hook', async (id) => { await look({ done: id }); }],
+      ['the hook with a text that another plugin changed, then the report', async (id) => { await ownerPrompt(REDRAWN); await look({ done: id }); }],
+      ['the report, then such a hook', async (id) => { await look({ done: id }); await ownerPrompt(REDRAWN); }],
+    ])('%s: the count starts again, an undo pause ends, and the question goes', async (_name, comes) => {
+      await start(reader().over);
+      await undone();
+      rules = [];
+      expect((await session()).autoSincePrompt).toBe(1);
+      const { page, turn } = await again();
+      await page.send(reply(turn, [0]));
+      await comes((await owner())?.answerId ?? '');
+      const after = await session();
+      for (const field of ['autoSincePrompt', 'turnQuestion', 'question', 'stoppedAt']) expect(after).not.toHaveProperty(field);
+      expect(logLines()).toHaveLength(2);
+      rules = [rule(30)];
+      await automated();
+    });
+
+    test('rules may answer from then on in a session whose prompts the service did not see', async () => {
+      await start(reader().over);
+      const other = { session_id: 's2' };
+      await hook('SessionStart', other);
+      await next({ ...K, sessionId: 's2' });
+      await stops(other);
+      await shown('s2');
+      const page = await pageOf('s2');
+      await page.send(reply(now, [0]));
+      await next({ ...K, sessionId: 's2' });
+      await hook('UserPromptSubmit', { ...other, prompt: 'Red' });
+      await next({ ...K, sessionId: 's2' });
+      await stops(other);
+      await until(async () => (await session('s2')).autoWait !== undefined);
+    });
+  });
+
+  test('two failed submits: the question is still open and says so, and it can be sent again', async () => {
+    const { page, turn } = await carded();
+    await page.send(reply(turn, [0]));
+    const sent = await owner();
+    expect(await owner({ failed: sent?.answerId })).toEqual(sent);
+    expect(await replyState()).toBe('sending');
+    expect(await owner({ failed: sent?.answerId })).toBeUndefined();
+    expect(await session()).toMatchObject({ question: 'Paint it?', turnQuestion: { reply: 'failed', card: asking('Paint it?') } });
+    await page.send(reply(turn, [1]));
+    expect(await replyState()).toBe('sending');
+    expect((await owner())?.text).toBe('Blue');
+  });
+
+  test.each([['before it took the reply, so it failed', false, 'failed'], ['after it, so Claude may have it', true, 'unknown']])('the mod goes away %s: the card is open again, and the page offers no reply', async (_name, isTaken, state) => {
+    const { page, turn } = await carded();
+    await page.send(reply(turn, [0]));
+    if (isTaken) await owner();
+    await advance(11 * S);
+    expect(await session()).toMatchObject({ question: 'Paint it?', turnQuestion: { reply: state } });
+    for (const field of ['undoReady', 'replyReady']) expect(await session()).not.toHaveProperty(field);
+    await page.send(reply(turn, [1]));
+    expect(await replyState()).toBe(state);
+    await look();
+    await page.send(reply(turn, [1]));
+    expect(await replyState()).toBe('sending');
+    const again = await owner();
+    expect(again?.text).toBe('Blue');
+    await owner({ failed: again?.answerId });
+    await owner({ failed: again?.answerId });
+    // That the second one failed says nothing about the first.
+    expect(await replyState()).toBe(state);
+  });
+
+  describe('while a rule may answer', () => {
+    async function counting(): Promise<Page> {
+      await start(reader().over);
+      await look();
+      await post(...requestOf('chat'));
+      await opened();
+      return pageOf();
+    }
+    const polls = async (seconds: number): Promise<unknown[]> => {
+      const got: unknown[] = [];
+      for (let i = 0; i < seconds; i += 1) {
+        await advance(S);
+        got.push(await look());
+      }
+      return got;
+    };
+
+    test('it ends the countdown, and no rule answers', async () => {
+      const page = await counting();
+      const turn = now;
+      await polls(10);
+      await page.send(reply(turn, [], 'Take blue.'));
+      expect(await waits()).toBe(false);
+      const sent = await owner();
+      expect(sent?.text).toBe('Take blue.');
+      await ownerPrompt('Take blue.');
+      expect((await polls(100)).some((got) => isRecord(got) && 'answer' in got)).toBe(false);
+      await nothingCounted();
+    });
+
+    test('a reply that is not taken leaves the countdown', async () => {
+      const page = await counting();
+      await page.send(reply(now, [], '/clear'));
+      await page.send(reply(now - 1, [], 'Blue.'));
+      expect(await waits()).toBe(true);
+    });
+
+    test('it goes out in place of the answer that the mod did not take yet', async () => {
+      const page = await counting();
+      const turn = now;
+      await polls(29);
+      await advance(S);
+      await page.send(reply(turn, [], 'Take blue.'));
+      expect((await owner())?.text).toBe('Take blue.');
+      await ownerPrompt('Take blue.');
+      expect((await polls(100)).some((got) => isRecord(got) && 'answer' in got)).toBe(false);
+      await nothingCounted();
+    });
+
+    test.each([['did not take yet', 29], ['could not submit', 30]])('the reply took the place of an answer that the mod %s, and then failed too: the turn is read once', async (_name, seconds) => {
+      const read = reader();
+      await start(read.over);
+      await look();
+      await post(...requestOf('chat'));
+      await opened();
+      const turn = now;
+      const page = await pageOf();
+      const given = (await polls(seconds)).at(-1);
+      if (seconds === 29) await advance(S);
+      await page.send(reply(turn, [], 'Take blue.'));
+      const sent = await owner(isRecord(given) && isRecord(given['answer']) ? { failed: given['answer']['answerId'] } : {});
+      expect(sent?.text).toBe('Take blue.');
+      await owner({ failed: sent?.answerId });
+      expect(read.ends).toEqual([]);
+      await owner({ failed: sent?.answerId });
+      await until(async () => (await session()).turnQuestion?.card !== undefined);
+      expect(await replyState()).toBe('failed');
+      await page.send(reply(turn, [], 'Take red.'));
+      const second = await owner();
+      await owner({ failed: second?.answerId });
+      await owner({ failed: second?.answerId });
+      expect(read.ends).toHaveLength(1);
+    });
+
+    // The page tells a reply that did not go in by these fields: the new answer, with a count and no turn end.
+    test.each([['before', false], ['after', true]])('the answer that the mod has went in, and it says so %s the turn works: the reply does not', async (_name, worksFirst) => {
+      const page = await counting();
+      const turn = now;
+      expect((await polls(30)).at(-1)).toHaveProperty('answer');
+      await page.send(reply(turn, [], 'Take blue.'));
+      await hook('UserPromptSubmit', { prompt: REASON });
+      if (worksFirst) {
+        await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 'toolu_ls' });
+        const working = await session();
+        for (const field of ['turnQuestion', 'stoppedAt', 'autoContinues']) expect(working).not.toHaveProperty(field);
+      }
+      expect(await owner()).toBeUndefined();
+      const after = await session();
+      expect(after).toMatchObject({ autoSincePrompt: 1, autoContinues: [{ kind: 'chat' }] });
+      for (const field of ['turnQuestion', 'stoppedAt']) expect(after).not.toHaveProperty(field);
+    });
+  });
+
+  test('no file and no log holds the text, sent or failed', async () => {
+    const { page, turn } = await carded(asking('Paint it?'), { statsDebounceMs: 0 });
+    await page.send(reply(turn, [], 'QUAGGA'));
+    const first = await owner();
+    await owner({ failed: first?.answerId });
+    await owner({ failed: first?.answerId });
+    await page.send(reply(turn, [], 'QUAGGA two'));
+    const sent = await owner();
+    await hook('UserPromptSubmit', { prompt: 'QUAGGA two', transcript_path: '/no/file' });
+    await look({ done: sent?.answerId });
+    expect((await session()).task).toBe('QUAGGA two');
+    await stops();
+    await hook('SessionEnd');
+    await server?.stop();
+    const files = readdirSync(home, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => readFileSync(path.join(entry.parentPath, entry.name), 'utf8'));
+    expect(files.length).toBeGreaterThan(0);
+    expect(`${files.join('\n')}${logs.join('\n')}`).not.toContain('QUAGGA');
+  });
+
+  describe('dismiss', () => {
+    test('of a next step makes the session idle, and the mod has nothing to wait for', async () => {
+      const { page, turn } = await carded(NEXT);
+      await page.send({ type: 'turn-dismiss', turn: turn - 1 });
+      expect((await session()).turnQuestion).toBeDefined();
+      now += 120 * S;
+      await look();
+      await page.send({ type: 'turn-dismiss', turn });
+      const state = await snapshot();
+      expect(state.agents['s1']).toBeUndefined();
+      expect(state.history[0]).toMatchObject({ id: 's1', endedAt: turn, timeline: { waiting: [[turn / 60_000, now / 60_000].map(Math.floor)] } });
+      expect(await look()).toEqual({ undoable: false });
+      await page.send(reply(turn, [], 'Go.'));
+      expect(await owner()).toBeUndefined();
+    });
+
+    test('of questions makes the session idle too, sends nothing, and the next turn end is read again', async () => {
+      const { page, turn } = await carded();
+      await page.send({ type: 'turn-dismiss', turn });
+      const state = await snapshot();
+      expect(state.agents['s1']).toBeUndefined();
+      expect(state.history[0]).toMatchObject({ id: 's1', endedAt: turn });
+      expect(await look()).toEqual({ undoable: false });
+      await ownerPrompt('Now the door.');
+      expect((await again()).turn).toBeGreaterThan(turn);
+      expect(await session()).toMatchObject({ question: 'Paint it?' });
+    });
+
+    test('while a rule may answer: the countdown ends, no rule answers this turn end, and nobody reads it', async () => {
+      const read = reader();
+      await start(read.over);
+      await look();
+      await post(...requestOf('chat'));
+      await opened();
+      const turn = now;
+      const page = await pageOf();
+      await page.send({ type: 'turn-dismiss', turn });
+      for (let i = 0; i < 100; i += 1) {
+        await advance(S);
+        expect(await look()).toEqual({ undoable: false });
+      }
+      expect((await snapshot()).agents['s1']).toBeUndefined();
+      expect(read.ends).toEqual([]);
+      await nothingCounted();
+    });
+
+    test('the same where Herd does not run in the session: the hook ends with no answer', async () => {
+      const read = reader();
+      await start(read.over);
+      const held = ask('chat');
+      await opened();
+      const page = await pageOf();
+      await page.send({ type: 'turn-dismiss', turn: now });
+      expect(await held.done).toEqual({});
+      expect((await snapshot()).agents['s1']).toBeUndefined();
+      expect(read.ends).toEqual([]);
+      await nothingCounted();
+    });
+
+    test('an answer of a rule that the mod did not take yet does not go out', async () => {
+      await start(reader().over);
+      await look();
+      await post(...requestOf('chat'));
+      await opened();
+      const turn = now;
+      const page = await pageOf();
+      for (let i = 0; i < 29; i += 1) {
+        await advance(S);
+        await look();
+      }
+      await advance(S);
+      await page.send({ type: 'turn-dismiss', turn });
+      expect(await look()).toEqual({ undoable: false });
+      await nothingCounted();
+    });
+
+    test('is no answer: a pause after an undo goes on', async () => {
+      await start(reader().over);
+      await undone();
+      const { page, turn } = await again();
+      await page.send({ type: 'turn-dismiss', turn });
+      await post('/auto-prompt', { sessionId: 's1', text: 'Now the door.' });
+      await ownerPrompt('Now the door.');
+      await paused();
+    });
+
+    test.each([['questions', asking('Paint it?')], ['a next step', NEXT]])('of %s changes nothing while a reply is on its way: Claude may have it', async (_name, card) => {
+      const { page, turn } = await carded(card);
+      await page.send(reply(turn, [], 'Go.'));
+      await page.send({ type: 'turn-dismiss', turn });
+      expect(await replyState()).toBe('sending');
+    });
+  });
+});
+
+describe('an answer of a rule that surely did not go out: the turn is read once, so that the owner gets the options', () => {
+  /** The window is over, and `given` is what the mod got with its last look. */
+  async function over(seconds: number): Promise<{ readonly ends: TurnEnd[]; readonly given: unknown }> {
+    const read = reader();
+    await start(read.over);
+    await next();
+    await post(...requestOf('chat'));
+    await opened();
+    let given: unknown;
+    for (let i = 0; i < seconds; i += 1) {
+      await advance(S);
+      given = await next();
+    }
+    expect(read.ends).toEqual([]);
+    return { ends: read.ends, given };
+  }
+  const idOf = (given: unknown): unknown => (isRecord(given) && isRecord(given['answer']) ? given['answer']['answerId'] : undefined);
+
+  test('the rule was turned off on the way', async () => {
+    const { ends } = await over(29);
+    await advance(S);
+    rules = [];
+    expect(await next()).toEqual({ undoable: false });
+    await until(async () => (await session()).turnQuestion?.card !== undefined);
+    await next();
+    expect(ends).toHaveLength(1);
+    expect((await session()).question).toBe(SHOWN.chat);
+  });
+
+  test('the mod went away before it took the answer', async () => {
+    const { ends } = await over(29);
+    await advance(11 * S);
+    await until(async () => (await session()).turnQuestion?.card !== undefined);
+    expect(ends).toHaveLength(1);
+  });
+
+  test('the submit failed twice', async () => {
+    const { ends, given } = await over(30);
+    await next({ failed: idOf(given) });
+    expect(ends).toEqual([]);
+    await next({ failed: idOf(given) });
+    await until(async () => (await session()).turnQuestion?.card !== undefined);
+    await next();
+    expect(ends).toHaveLength(1);
+  });
+
+  test.each<[string, () => Promise<unknown>]>([
+    ['the owner typed', () => hook('UserPromptSubmit', { prompt: 'Blue.' })],
+    ['the mod went away with it, so Claude may have it', () => advance(11 * S)],
+  ])('not when %s', async (_name, change) => {
+    const { ends, given } = await over(30);
+    await change();
+    await next({ failed: idOf(given) });
+    await next();
+    expect(ends).toEqual([]);
   });
 });
 

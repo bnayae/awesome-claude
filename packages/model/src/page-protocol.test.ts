@@ -181,3 +181,23 @@ describe('auto-sensitivity page message', () => {
     for (const bad of [message, { ...full, sessionId: '' }, { ...full, sensitivity: 'loose' }, { ...full, root: '/r' }, null, []]) expect(parseSessionSensitivity(bad)).toBeNull();
   });
 });
+
+describe('turn reply and dismiss page messages', () => {
+  const reply = { type: 'turn-reply', turn: 5, picks: [0, null], text: 'And tests.' };
+  test('take only the turn, the picks and the text: a session id or a text of an option from the page is dropped', () => {
+    expect(parsePageClientMessage({ ...reply, sessionId: 's2', options: ['Red'], prompt: 'x' })).toEqual(reply);
+    expect(parsePageClientMessage({ ...reply, picks: [], text: '' })).toEqual({ ...reply, picks: [], text: '' });
+    expect(parsePageClientMessage({ ...reply, picks: [0, 1, 2, 3] })).toEqual({ ...reply, picks: [0, 1, 2, 3] });
+    expect(parsePageClientMessage({ type: 'turn-dismiss', turn: 5, sessionId: 's2' })).toEqual({ type: 'turn-dismiss', turn: 5 });
+  });
+  test.each<[object]>([[{ turn: undefined }], [{ turn: '5' }], [{ turn: 1.5 }], [{ turn: null }]])('with %j both are refused', (over) => {
+    expect(parsePageClientMessage({ ...reply, ...over })).toBeNull();
+    expect(parsePageClientMessage({ type: 'turn-dismiss', ...over })).toBeNull();
+  });
+  test.each([
+    [{ picks: undefined }], [{ picks: 0 }], [{ picks: { 0: 0 } }], [{ picks: [0, 0, 0, 0, 0] }], [{ picks: ['Red'] }], [{ picks: [0.5] }], [{ picks: [-1] }], [{ picks: [undefined] }],
+    [{ text: undefined }], [{ text: 7 }],
+  ])('the reply with %j is refused', (over) => {
+    expect(parsePageClientMessage({ ...reply, ...over })).toBeNull();
+  });
+});

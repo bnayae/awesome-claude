@@ -28,7 +28,7 @@ export interface UndoPauses {
   prompt(sessionId: string, isOwner: boolean): void;
   /** The last prompt was the owner's: `prompt` was told otherwise. */
   wasOwner(sessionId: string): void;
-  /** Claude works again, so a prompt from now on does not answer the last question. */
+  /** Claude works again, or the owner dismissed the question, so a prompt from now on does not answer the last question. */
   movedOn(sessionId: string): void;
   ended(sessionId: string): void;
 }

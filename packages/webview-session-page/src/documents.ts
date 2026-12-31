@@ -1,7 +1,7 @@
 // Pure mapping from a Herd page message to the documents the claude.ai task page template reads.
 import {
   AGENT_STATE_LABEL, AGENT_STATE_PAGE_NOTE, ANSWER_MAX, answerViews, cardAutoWait, CHART, deriveState, groupActivity, projectLine, sessionActivity, sessionEnd, splitSubject, taskActivity, taskEnd, taskPicture, taskWaits,
-  type ActivityLevels, type Agent, type AgentState, type AnswerView, type AskAnswer, type AskSpec, type PageServerMessage, type PictureAgent, type SessionTask, type TaskPicture, type TaskState, type AutoWait, type UntrustedRuleFile,
+  type ActivityLevels, type Agent, type AgentState, type AnswerView, type AskAnswer, type AskSpec, type PageServerMessage, type PictureAgent, type SessionTask, type TaskPicture, type TaskState, type AutoWait, type TurnAsk, type TurnQuestion, type TurnReplyState, type UntrustedRuleFile,
 } from '@herd/model';
 
 /** A bar chart of tool calls: one level (0 to 1) per bar, oldest first, over the span `from` to `to` (ISO). No `to`: the span ends now. */
@@ -46,6 +46,21 @@ export interface AskOption {
   readonly label: string;
 }
 
+/** The end of a turn that waits for the owner: the card's buttons and text box go to Claude as the owner's prompt. */
+export interface TurnDoc {
+  /** The session's `stoppedAt`. */
+  readonly id: number;
+  /** Empty for a next step, and while nothing is known but the question: the text box answers it. */
+  readonly asks: readonly TurnAsk[];
+  /** Claude asked more than `asks` holds. */
+  readonly more?: true;
+  /** A stage is done and work is left. An empty suggestion: Claude named no step. */
+  readonly next?: { readonly done: string; readonly suggestion: string };
+  /** False: the mod of the session takes no reply, so the page offers to copy it. */
+  readonly canSend: boolean;
+  readonly reply?: TurnReplyState;
+}
+
 /** `asks/current`. The optional fields are the ones the template reads; an absent field keeps the template's default. */
 export type AskDoc =
   | { readonly open: false }
@@ -60,6 +75,8 @@ export type AskDoc =
       readonly link?: string;
       /** `chat`: the card is read-only; the question is answered in the Claude chat. */
       readonly answerOn?: 'chat';
+      /** The question is the one at the end of a turn, or the card is a next step. */
+      readonly turn?: TurnDoc;
     };
 
 /** One row of `agents/<id>`: a subagent or background shell job of the session. Only the local Herd page fills it. */
@@ -236,10 +253,36 @@ export function agentDocs(message: PageServerMessage): AgentDoc[] {
   return placed.map(({ agent, taskId }, order) => agentDoc(agent, taskId, order));
 }
 
-/** The open Herd ask, else the session's waiting question (read-only), else closed. */
+export interface OpenTurn {
+  readonly id: number;
+  readonly turnQuestion: TurnQuestion;
+  readonly canSend: boolean;
+}
+
+/** The turn end that the card shows. None while the card is about something else: an open ask, a dialog or a permission prompt. */
+export function openTurn({ ask, session }: PageServerMessage): OpenTurn | undefined {
+  if (ask !== null || session === null) return undefined;
+  const { question, dialogQuestion, turnQuestion, stoppedAt, replyReady } = session;
+  if (turnQuestion === undefined || stoppedAt === undefined || dialogQuestion === true || question !== turnQuestion.text) return undefined;
+  return { id: stoppedAt, turnQuestion, canSend: replyReady === true };
+}
+
+function turnAskDoc({ id, turnQuestion: { text, card, reply }, canSend }: OpenTurn): AskDoc {
+  const rest = { canSend, ...(reply === undefined ? {} : { reply }) };
+  if (card?.kind === 'next') {
+    const { done, suggestion = '' } = card;
+    return { open: true, question: done, turn: { id, asks: [], next: { done, suggestion }, ...rest } };
+  }
+  const asks = card?.asks ?? [];
+  return { open: true, question: asks[0]?.question ?? text, turn: { id, asks, ...(card?.more === true ? { more: true } : {}), ...rest } };
+}
+
+/** The open Herd ask, else the end of the turn, else the session's waiting question (read-only), else closed. */
 export function askDoc(message: PageServerMessage): AskDoc {
   const ask = message.ask;
   if (ask === null) {
+    const turn = openTurn(message);
+    if (turn !== undefined) return turnAskDoc(turn);
     const question = message.session?.question;
     return question === undefined ? { open: false } : { open: true, question, answerOn: 'chat' };
   }
@@ -343,6 +386,14 @@ export function autoWaitDoc({ session, ask, nowMs }: PageServerMessage): AutoWai
   const wait = cardAutoWait(session, ask);
   return wait === undefined ? null : { ...wait, nowMs };
 }
+
+/** `asks/lost`: a reply from this page whose card a rule's answer closed. It lives in this page only. */
+export interface LostReplyDoc {
+  readonly text: string;
+}
+
+/** The answers that rules gave to questions from the chat. */
+export const chatAnswerIds = ({ autoContinues = [] }: Agent): readonly string[] => autoContinues.flatMap((item) => (item.id !== undefined && item.kind === 'chat' ? [item.id] : []));
 
 /** The answer a text from the page gives to `spec`, or null when it does not answer it. */
 export function answerFor(spec: AskSpec, text: string): AskAnswer | null {

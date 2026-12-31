@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { AGENT_KIND_BADGE, AGENT_STATE_GLYPH, AGENTS_HEADING, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink, type UntrustedRuleFile } from '@herd/model';
+import { AGENT_KIND_BADGE, AGENT_STATE_GLYPH, AGENTS_HEADING, CHART, CHART_TEXT, chartCssVars, chartLabel, GLYPH, GUESSED_WORD, NOTE_MARK, PICTURE_AGENT_STATE, PAGE_TOKEN_MARKERS, pageTokenCss, pageTokenScript, TASK_STATE_GLYPH, TASK_STATE_LABEL, TASK_STATE_ORDER, TASK_STATE_TONE, TIME_FIXTURES, WAIT_LABEL, type Ask, type MinuteDetail, type Agent, type PageClientMessage, type SessionTask, type ShellJob, type TaskLink, type TurnCard, type TurnReplyState, type UntrustedRuleFile } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ANSWER_WORDS, AUTO_SENSITIVITIES, AUTO_WAIT_DEFAULT_S, AUTO_WAIT_WORDS, DOCS_WORDS, HERD_DOCS, SENSITIVITY_WORDS, undoText, UNDO_TEXT_MAX, type AutoContinue, type AutoStop, type OldAutoContinue } from '@herd/model';
 import template from '../../../claude-plugins/herd/skills/monitor/assets/monitor.html?raw';
@@ -1176,6 +1176,675 @@ describe('automation', () => {
   });
 });
 
+describe('the card of a turn end', () => {
+  const build = { question: 'Subagent-driven or in-session build?', options: ['Subagent-driven', 'In-session'] };
+  const start = { question: 'Create the worktree and start?', options: ['Yes', 'No'] };
+  const one: TurnCard = { kind: 'questions', asks: [build] };
+  const two: TurnCard = { kind: 'questions', asks: [build, start] };
+  const next: TurnCard = { kind: 'next', done: 'The spec is written.', suggestion: 'Write the plan.' };
+  const FAILED = 'Could not send. Try again, or answer in the chat.';
+  const UNKNOWN = 'It may not have arrived. Check the chat before you send it again.';
+  interface Shown { readonly turn?: number; readonly reply?: TurnReplyState; readonly canSend?: boolean; readonly over?: Partial<Agent> }
+  const show = (card?: TurnCard, { turn = NOW, reply, canSend = true, over = {} }: Shown = {}): void => {
+    const turnQuestion = { text: 'Which build?', endedAt: turn, counted: true, ...(card === undefined ? {} : { card }), ...(reply === undefined ? {} : { reply }) };
+    herd.receive(page({ session: agent({ question: 'Which build?', stoppedAt: turn, turnQuestion, ...(canSend ? { replyReady: true } : {}), ...over }) }));
+  };
+  const buttonOf = (id: string): HTMLButtonElement => {
+    const found = byId(id);
+    if (!(found instanceof HTMLButtonElement)) throw new Error(`#${id} is not a button`);
+    return found;
+  };
+  const send = (): HTMLButtonElement => buttonOf('askSend');
+  const dismiss = (): HTMLButtonElement => buttonOf('askDismiss');
+  const options = (): HTMLButtonElement[] => [...byId('askTurn').querySelectorAll('button')];
+  const option = (label: string): HTMLButtonElement => {
+    const found = options().find((b) => b.textContent === label);
+    if (found === undefined) throw new Error(`no option ${label}`);
+    return found;
+  };
+  const pressed = (): (string | null)[] => options().map((b) => b.getAttribute('aria-pressed'));
+  const isOff = (b: HTMLButtonElement): boolean => b.disabled || b.getAttribute('aria-disabled') === 'true';
+  const type = (value: string): void => {
+    textArea('askText').value = value;
+    textArea('askText').dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const status = (): string => byId('askStatus').textContent;
+  const copies: string[] = [];
+  const clipboard = (writeText: (text: string) => Promise<void>): void => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } }); };
+  beforeEach(() => {
+    copies.length = 0;
+    clipboard((text) => { copies.push(text); return Promise.resolve(); });
+  });
+
+  test('one question: a button for each option and a text box; a click on an option sends it', async () => {
+    show(one);
+    expect(byId('askHead').textContent).toBe('Waiting for you');
+    expect(byId('askQ').textContent).toBe(build.question);
+    expect(options().map((b) => b.textContent)).toEqual(build.options);
+    expect(byId('askReply').hidden).toBe(false);
+    expect(byId('askReplyLabel').textContent).toBe('Or write your own answer');
+    expect(status()).toBe('');
+    expect(document.title).toBe('● Waiting for you · Fix login');
+    option('In-session').click();
+    await settle();
+    expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [1], text: '' }]);
+  });
+
+  test('one question: typed text alone goes with Send', async () => {
+    show(one);
+    expect(send().disabled).toBe(true);
+    type('Neither');
+    send().click();
+    await settle();
+    expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [null], text: 'Neither' }]);
+  });
+
+  test('one question with a draft: a click on an option only selects, and Send sends both', async () => {
+    show(one);
+    expect(send().classList.contains('secondary')).toBe(true);
+    type('In-ses');
+    expect(pressed()).toEqual(['false', 'false']);
+    expect(send().classList.contains('secondary')).toBe(false);
+    expect(byId('askReplyLabel').textContent).toBe('Or write your own answer');
+    option('In-session').click();
+    await settle();
+    expect(sent).toEqual([]);
+    expect(pressed()).toEqual(['false', 'true']);
+    expect(byId('askReplyLabel').textContent).toBe('Sent with the option you selected');
+    type('In-session, slowly');
+    expect(pressed()).toEqual(['false', 'true']);
+    send().click();
+    await settle();
+    expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [1], text: 'In-session, slowly' }]);
+    show(one, { reply: 'failed' });
+    type('In-session, very slowly');
+    expect(pressed()).toEqual(['false', 'true']);
+  });
+
+  test.each(['', '  '])('one question: a box cleared to "%s" lets a click send at once again', async (empty) => {
+    show(one);
+    type('draft');
+    option('In-session').click();
+    type(empty);
+    expect(byId('askReplyLabel').textContent).toBe('Or write your own answer');
+    option('Subagent-driven').click();
+    await settle();
+    expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [0], text: empty }]);
+  });
+
+  test.each([['one question', one], ['two questions', two]] as const)('%s with a command in the box: a click selects, and nothing can be sent', async (_name, card) => {
+    show(card);
+    type('/clear');
+    option('In-session').click();
+    expect(option('In-session').getAttribute('aria-pressed')).toBe('true');
+    expect(send().disabled).toBe(true);
+    expect(status()).toBe('It must not start with /.');
+    send().click();
+    await settle();
+    expect(sent).toEqual([]);
+  });
+
+  test('two questions: a click selects and sends nothing; Send sends both picks and the text', async () => {
+    show(two);
+    expect([byId('askQ').textContent, byId('askTurn').querySelector('.ask-q')?.textContent]).toEqual([build.question, start.question]);
+    expect([...byId('askTurn').querySelectorAll('[role="group"]')].map((g) => document.getElementById(g.getAttribute('aria-labelledby') ?? '')?.textContent)).toEqual([build.question, start.question]);
+    expect(pressed()).toEqual(['false', 'false', 'false', 'false']);
+    expect(send().disabled).toBe(true);
+    option('Subagent-driven').click();
+    option('In-session').click();
+    option('Yes').click();
+    expect(pressed()).toEqual(['false', 'true', 'true', 'false']);
+    expect(send().disabled).toBe(false);
+    expect(sent).toEqual([]);
+    type('use pnpm');
+    send().click();
+    await settle();
+    expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [1, 0], text: 'use pnpm' }]);
+  });
+
+  test('a message with more questions than the card shows says so, under the last one', () => {
+    show(two);
+    expect(byId('ask').textContent).not.toContain('Claude asked more');
+    show({ ...two, more: true });
+    expect(byId('askTurn').lastElementChild?.textContent).toBe('Claude asked more. See the chat.');
+    show(two);
+    expect(byId('ask').textContent).not.toContain('Claude asked more');
+  });
+
+  test('two questions: a second click on an option takes it back', () => {
+    show(two);
+    option('Yes').click();
+    option('Yes').click();
+    expect(pressed()).toEqual(['false', 'false', 'false', 'false']);
+    expect(send().disabled).toBe(true);
+  });
+
+  test('no card yet: only the text box, and it sends', async () => {
+    show();
+    expect(byId('askQ').textContent).toBe('Which build?');
+    expect(options()).toEqual([]);
+    expect(byId('askReplyLabel').textContent).toBe('Write your answer');
+    type('In-session');
+    send().click();
+    await settle();
+    expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [], text: 'In-session' }]);
+  });
+
+  describe('while a rule may answer', () => {
+    const counting = (id = 'w1'): void => { show(undefined, { over: { autoWait: { id, openedAt: NOW, endsAt: NOW + 90_000 } } }); };
+    const hold = (waitId: string): PageClientMessage => ({ type: 'auto-hold', waitId });
+
+    test('the first text in the box leaves the question to the owner, once for each wait', async () => {
+      counting();
+      for (const blank of ['', ' ', '\n ']) type(blank);
+      expect(sent).toEqual([]);
+      type('I');
+      type('In');
+      type('');
+      type('In-session');
+      await settle();
+      expect(sent).toEqual([hold('w1')]);
+      show(undefined, { over: {} });
+      type('In-session, slowly');
+      expect(sent).toHaveLength(1);
+      counting('w2');
+      type('In-session, very slowly');
+      expect(sent).toEqual([hold('w1'), hold('w2')]);
+      expect(textArea('askText').value).toBe('In-session, very slowly');
+    });
+
+    test('a hold that did not go out is tried again with the next text', async () => {
+      counting();
+      sendOk = false;
+      type('I');
+      await settle();
+      sendOk = true;
+      type('In');
+      expect(sent).toEqual([hold('w1')]);
+    });
+  });
+
+  test('typing with no countdown holds nothing', () => {
+    show(next);
+    type('Write the tests first.');
+    show(one, { turn: NOW + 1 });
+    type('Neither');
+    expect(sent).toEqual([]);
+  });
+
+  test('options that arrive later leave the typed text and the focus', () => {
+    show();
+    type('In-ses');
+    textArea('askText').focus();
+    show(two);
+    expect(options()).toHaveLength(4);
+    expect(textArea('askText').value).toBe('In-ses');
+    expect(document.activeElement).toBe(textArea('askText'));
+    expect(send().disabled).toBe(false);
+  });
+
+  test('options that arrive on an open card take no click for a moment; those of a new card do', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      show();
+      show(one);
+      option('In-session').click();
+      vi.advanceTimersByTime(599);
+      option('In-session').click();
+      await settle();
+      expect(sent).toEqual([]);
+      vi.advanceTimersByTime(1);
+      option('In-session').click();
+      await settle();
+      expect(sent).toHaveLength(1);
+      show(one, { turn: NOW + 1 });
+      option('In-session').click();
+      await settle();
+      expect(sent).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('another turn starts empty', () => {
+    show(two);
+    option('Yes').click();
+    type('use pnpm');
+    show(two, { turn: NOW + 1 });
+    expect(textArea('askText').value).toBe('');
+    expect(pressed()).toEqual(['false', 'false', 'false', 'false']);
+  });
+
+  test('a permission prompt over the question is read-only; the text and picks are back after it', () => {
+    show(two);
+    option('Yes').click();
+    type('use pnpm');
+    show(two, { over: { question: 'Allow Bash?' } });
+    expect(byId('askQ').textContent).toBe('Allow Bash?');
+    expect([byId('askTurn').hidden, byId('askReply').hidden]).toEqual([true, true]);
+    expect(status()).toBe('Answer it in the Claude chat.');
+    show(two);
+    expect(textArea('askText').value).toBe('use pnpm');
+    expect(pressed()).toEqual(['false', 'false', 'true', 'false']);
+    expect(status()).toBe('');
+  });
+
+  test('with no way to send it is copied: an option selects, and the button copies the whole answer', async () => {
+    show(one, { canSend: false });
+    expect(send().textContent).toBe('Copy the answer');
+    option('In-session').click();
+    expect(pressed()).toEqual(['false', 'true']);
+    type('but slowly');
+    send().click();
+    await settle();
+    expect(copies).toEqual(['In-session\n\nbut slowly']);
+    expect(status()).toBe('Paste it into Claude\'s chat.');
+    expect(sent).toEqual([]);
+  });
+
+  test('a browser that refuses the clipboard shows the answer, selected', async () => {
+    clipboard(() => Promise.reject(new Error('refused')));
+    show(two, { canSend: false });
+    option('Yes').click();
+    send().click();
+    await settle();
+    expect(status()).toBe('Press Ctrl+C or ⌘C to copy it.');
+    expect(byId('askCmd').hidden).toBe(false);
+    expect(byId('askCmd').textContent).toBe(`${start.question} Yes`);
+    expect(document.getSelection()?.toString()).toBe(`${start.question} Yes`);
+    option('Yes').click();
+    expect(byId('askCmd').hidden).toBe(true);
+  });
+
+  test('sending: every control is off, the focus stays, and nothing says that it was sent', async () => {
+    show(two);
+    option('Yes').click();
+    send().focus();
+    send().click();
+    send().click();
+    await settle();
+    expect(status()).toBe('Sending…');
+    show(two, { reply: 'sending' });
+    expect([send(), ...options()].every(isOff)).toBe(true);
+    expect(textArea('askText').readOnly).toBe(true);
+    expect(document.activeElement).toBe(send());
+    expect(status()).toBe('Sending…');
+    option('No').click();
+    send().click();
+    await settle();
+    expect(sent).toHaveLength(1);
+    expect(byId('ask').textContent).not.toMatch(/\bsent\b/i);
+  });
+
+  test.each([['failed', FAILED], ['unknown', UNKNOWN]] as const)('%s: the controls work again, with the text and the picks', async (reply, words) => {
+    show(two);
+    option('Yes').click();
+    type('use pnpm');
+    send().click();
+    await settle();
+    show(two, { reply: 'sending' });
+    show(two, { reply });
+    expect(status()).toBe(words);
+    expect([send(), ...options()].some(isOff)).toBe(false);
+    expect(textArea('askText').readOnly).toBe(false);
+    expect(textArea('askText').value).toBe('use pnpm');
+    expect(pressed()).toEqual(['false', 'false', 'true', 'false']);
+    send().click();
+    await settle();
+    expect(sent).toHaveLength(2);
+  });
+
+  test('one question: the option that failed stays marked, until the owner writes another answer', async () => {
+    show(one);
+    option('In-session').click();
+    await settle();
+    show(one, { reply: 'failed' });
+    expect(pressed()).toEqual(['false', 'true']);
+    type('Neither');
+    expect(pressed()).toEqual(['false', 'false']);
+    send().click();
+    await settle();
+    expect(sent.at(-1)).toEqual({ type: 'turn-reply', turn: NOW, picks: [null], text: 'Neither' });
+  });
+
+  test('a lost connection says so at once and keeps the text', async () => {
+    show(one);
+    type('Neither');
+    sendOk = false;
+    send().click();
+    await settle();
+    expect(status()).toBe(FAILED);
+    expect(textArea('askText').value).toBe('Neither');
+    expect(isOff(send())).toBe(false);
+  });
+
+  test('a reply that the service does not take opens the card again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      show(one);
+      option('In-session').click();
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(isOff(option('In-session'))).toBe(true);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(isOff(option('In-session'))).toBe(false);
+      expect(status()).toBe(UNKNOWN);
+      // The service was only slow.
+      show(one, { reply: 'sending' });
+      expect([send(), ...options()].every(isOff)).toBe(true);
+      expect(status()).toBe('Sending…');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test.each(['the service', 'the time'])('a reply that may have arrived, as %s says: a later one that cannot go out keeps the warning', async (by) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      show(one);
+      option('In-session').click();
+      if (by === 'the time') await vi.advanceTimersByTimeAsync(5_100);
+      else show(one, { reply: 'unknown' });
+      expect(status()).toBe(UNKNOWN);
+      sendOk = false;
+      option('In-session').click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(isOff(option('In-session'))).toBe(false);
+      expect(status()).toBe(UNKNOWN);
+      type('Neither');
+      expect(status()).toBe(UNKNOWN);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a retry with no word from the service warns, also after an edit; a failure that the service then tells ends the warning', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      show(one, { reply: 'failed' });
+      option('In-session').click();
+      await vi.advanceTimersByTimeAsync(5_100);
+      type('Neither');
+      expect(status()).toBe(UNKNOWN);
+      show(one, { reply: 'sending' });
+      show(one, { reply: 'failed' });
+      expect(status()).toBe(FAILED);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a push that changes no word writes no word again, so a screen reader says each state once', () => {
+    show(two, { reply: 'failed' });
+    const seen: MutationRecord[] = [];
+    const watch = new MutationObserver((records) => { seen.push(...records); });
+    watch.observe(byId('ask'), { subtree: true, childList: true, characterData: true });
+    show(two, { reply: 'failed', canSend: true, over: { toolCalls: 9 } });
+    type('use pnpm');
+    show(two, { reply: 'sending' });
+    seen.push(...watch.takeRecords());
+    watch.disconnect();
+    expect(new Set(seen.map((r) => r.target))).toEqual(new Set([byId('askStatus')]));
+  });
+
+  describe('a reply that surely or perhaps did not arrive when its card goes', () => {
+    const LOST = 'A rule answered before you did. Your reply may not have arrived. Check the chat before you send it again.';
+    const lost = (): HTMLElement => byId('replyLost');
+    const given = (id: string, over: Partial<AutoContinue> = {}): AutoContinue =>
+      ({ id, at: NOW, kind: 'chat', ruleId: 'a', scope: 'user', question: 'Which build?', answer: 'In-session', why: '', ...over });
+    /** The card is gone, and Claude works. */
+    const gone = (over: Partial<Agent> = {}): void => { herd.receive(page({ session: agent({ replyReady: true, ...over }) })); };
+    async function sending(text = 'Neither', over: Partial<Agent> = {}): Promise<void> {
+      show(one, { over });
+      type(text);
+      send().click();
+      await settle();
+      show(one, { reply: 'sending', over });
+    }
+
+    test("a rule's answer took its place: the text stays, to copy, until the owner closes it", async () => {
+      await sending('Neither <b>one</b>', { autoContinues: [given('old')] });
+      gone({ autoContinues: [given('old'), given('new')], autoSincePrompt: 1 });
+      expect(byId('ask').hidden).toBe(true);
+      expect(lost().hidden).toBe(false);
+      expect(byId('replyLostSay').textContent).toBe(LOST);
+      expect(byId('replyLostText').textContent).toBe('Neither <b>one</b>');
+      buttonOf('replyLostCopy').click();
+      await settle();
+      expect(copies).toEqual(['Neither <b>one</b>']);
+      show(two, { turn: NOW + 1 });
+      expect(lost().hidden).toBe(false);
+      buttonOf('replyLostClose').click();
+      expect(lost().hidden).toBe(true);
+      gone();
+      expect(lost().hidden).toBe(true);
+    });
+
+    test('the options that were picked are in the text too', async () => {
+      show(two);
+      option('Yes').click();
+      type('use pnpm');
+      send().click();
+      await settle();
+      gone({ autoContinues: [given('new')], autoSincePrompt: 1 });
+      expect(byId('replyLostText').textContent).toBe(`${start.question} Yes\n\nuse pnpm`);
+    });
+
+    test('the answer of the rule shows only after its card went', async () => {
+      await sending();
+      gone({ autoSincePrompt: 1 });
+      expect(lost().hidden).toBe(true);
+      gone({ autoContinues: [given('new')], autoSincePrompt: 2 });
+      expect(lost().hidden).toBe(false);
+    });
+
+    test('a browser that refuses the clipboard selects the text', async () => {
+      clipboard(() => Promise.reject(new Error('refused')));
+      await sending();
+      gone({ autoContinues: [given('new')], autoSincePrompt: 1 });
+      buttonOf('replyLostCopy').click();
+      await settle();
+      expect(document.getSelection()?.toString()).toBe('Neither');
+    });
+
+    test.each<[string, readonly Partial<Agent>[]]>([
+      ['it went in', [{}]],
+      ['it went in after older answers of rules', [{ autoContinues: [given('old')] }]],
+      ['a rule answers a dialog later in the same turn', [{}, { autoContinues: [given('new', { kind: 'dialog' })], autoSincePrompt: 1 }]],
+      ['a rule answers the next question from the chat', [{}, { stoppedAt: NOW + 9 }, { autoContinues: [given('new')], autoSincePrompt: 1 }]],
+      ['an answer of a rule that was taken for lost is told late, and the reply went in after it', [{}, { autoContinues: [given('new')] }]],
+    ])('no false alarm: %s', async (_name, steps) => {
+      await sending('Neither', { autoContinues: [given('old')] });
+      for (const step of steps) {
+        gone(step);
+        expect([byId('ask').hidden, lost().hidden]).toEqual([true, true]);
+      }
+    });
+
+    test('no reply was sent: a draft that a rule was faster than is no lost reply', () => {
+      show(one);
+      type('Neither');
+      gone({ autoContinues: [given('new')], autoSincePrompt: 1 });
+      expect(lost().hidden).toBe(true);
+    });
+
+    test('the service is gone while it sends: the card keeps the text, to copy, and says to check the chat', async () => {
+      await sending();
+      herd.offline();
+      expect(byId('ask').hidden).toBe(false);
+      expect(status()).toBe(UNKNOWN);
+      expect([textArea('askText').value, textArea('askText').readOnly, send().textContent, isOff(send())]).toEqual(['Neither', false, 'Copy the answer', false]);
+      send().click();
+      await settle();
+      expect(copies).toEqual(['Neither']);
+    });
+
+    test('only the connection was gone: the card sends on, and closes when the reply went in', async () => {
+      await sending();
+      herd.offline();
+      show(one, { reply: 'sending' });
+      expect([status(), send().textContent]).toEqual(['Sending…', 'Send']);
+      gone();
+      expect([byId('ask').hidden, lost().hidden]).toEqual([true, true]);
+    });
+
+    test('with no reply on its way, a lost service changes nothing on the card', () => {
+      show(one);
+      type('Neither');
+      herd.offline();
+      expect([status(), send().textContent]).toEqual(['', 'Send']);
+    });
+  });
+
+  test.each(['/clear', '  /clear'])('the text "%s" sends nothing and says why', async (text) => {
+    show(one);
+    type(text);
+    expect(status()).toBe('It must not start with /.');
+    send().click();
+    await settle();
+    expect(sent).toEqual([]);
+    type('clear');
+    expect(status()).toBe('');
+  });
+
+  test('a text that is too long says so', () => {
+    show();
+    type('x'.repeat(UNDO_TEXT_MAX + 1));
+    expect(send().disabled).toBe(true);
+    expect(status()).toBe('It cannot be sent. It may be too long.');
+  });
+
+  test('a next step: what is done, the step in a field, Go and Dismiss', async () => {
+    show(next);
+    expect(byId('askHead').textContent).toBe('Stage done');
+    expect(byId('askQ').textContent).toBe('The spec is written.');
+    expect(byId('askReplyLabel').textContent).toBe('Next step');
+    expect(byId('askReplyLabel').getAttribute('for')).toBe('askText');
+    expect(textArea('askText').value).toBe('Write the plan.');
+    expect([send().textContent, dismiss().textContent, dismiss().hidden]).toEqual(['Go', 'Dismiss', false]);
+    expect(byId('ask').classList.contains('next-step')).toBe(true);
+    expect(document.title).toBe('● Next step · Fix login');
+    show(next, { over: { name: 'Fix signup' } });
+    expect(document.title).toBe('● Next step · Fix signup');
+    send().click();
+    await settle();
+    expect(sent).toEqual([{ type: 'turn-reply', turn: NOW, picks: [], text: 'Write the plan.' }]);
+  });
+
+  test('a next step: an edit stays in the same turn and goes with a new one', () => {
+    show(next);
+    type('Write the tests first.');
+    show(next, { reply: 'failed' });
+    expect(textArea('askText').value).toBe('Write the tests first.');
+    type('');
+    show(next, { reply: 'unknown' });
+    expect(textArea('askText').value).toBe('');
+    expect(send().disabled).toBe(true);
+    show(next, { turn: NOW + 1 });
+    expect(textArea('askText').value).toBe('Write the plan.');
+  });
+
+  test('a next step with no suggestion waits for one', () => {
+    show({ kind: 'next', done: 'The spec is written.' });
+    expect(textArea('askText').value).toBe('');
+    expect(send().disabled).toBe(true);
+  });
+
+  test.each([['a next step', next], ['one question', one], ['two questions', two], ['a question with no card yet', undefined]] as const)('Dismiss on %s names the turn, also when nothing can be sent; the card then closes', async (_name, card) => {
+    show(card, { canSend: false });
+    expect([dismiss().textContent, dismiss().hidden]).toEqual(['Dismiss', false]);
+    dismiss().click();
+    dismiss().click();
+    await settle();
+    expect(sent).toEqual([{ type: 'turn-dismiss', turn: NOW }]);
+    herd.receive(page());
+    expect(byId('ask').hidden).toBe(true);
+    expect(document.title).toBe('Fix login');
+  });
+
+  test('Dismiss is off while a reply is on its way', async () => {
+    show(one, { reply: 'sending' });
+    expect(isOff(dismiss())).toBe(true);
+    dismiss().click();
+    await settle();
+    expect(sent).toEqual([]);
+  });
+
+  test('a Dismiss with no connection says so', async () => {
+    show(next);
+    sendOk = false;
+    dismiss().click();
+    await settle();
+    expect(status()).toBe('Could not dismiss it. Try again.');
+    expect(isOff(dismiss())).toBe(false);
+  });
+
+  test('a Dismiss that the service does not take says so', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      show(next);
+      dismiss().click();
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect([isOff(dismiss()), status()]).toEqual([true, '']);
+      await vi.advanceTimersByTimeAsync(200);
+      expect([isOff(dismiss()), status()]).toEqual([false, 'Could not dismiss it. Try again.']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('the box of a next step asks for the step; every other card asks for an answer', () => {
+    const hint = (): string => textArea('askText').placeholder;
+    show({ kind: 'next', done: 'The spec is written.' });
+    expect(hint()).toBe('What should Claude do next?');
+    show(one, { turn: NOW + 1 });
+    expect(hint()).toBe('Your answer…');
+    show(next, { turn: NOW + 2 });
+    expect(hint()).toBe('What should Claude do next?');
+    herd.receive(page({ ask: choiceAsk }));
+    expect(hint()).toBe('Your answer…');
+  });
+
+  test('a page question after a next step has its own card, with nothing of the one before', async () => {
+    show(next, { reply: 'sending' });
+    expect([byId('askD').hidden, byId('askOpts').hidden]).toEqual([true, true]);
+    herd.receive(page({ ask: choiceAsk }));
+    expect([byId('askD').hidden, byId('askOpts').hidden]).toEqual([false, false]);
+    expect(byId('ask').classList.contains('next-step')).toBe(false);
+    expect([byId('askTurn').hidden, dismiss().hidden, textArea('askText').value, textArea('askText').readOnly, send().textContent, isOff(send()), status()]).toEqual([true, true, '', false, 'Send reply', false, '']);
+    type('/tmp is fine');
+    expect(status()).toBe('');
+    send().click();
+    await settle();
+    expect(sent).toEqual([{ type: 'ask-answer', askId: 'k1', answer: { kind: 'choice', other: '/tmp is fine' } }]);
+  });
+
+  test('text with markup adds no element', () => {
+    const bad = '<img src=x onerror=alert(1)>';
+    show({ kind: 'questions', asks: [{ question: bad, options: [bad] }, { question: `${bad}2`, options: ['Yes'] }] });
+    expect(option(bad).textContent).toBe(bad);
+    show({ kind: 'next', done: bad, suggestion: bad }, { turn: NOW + 1 });
+    expect(byId('askQ').textContent).toBe(bad);
+    expect(textArea('askText').value).toBe(bad);
+    expect(document.querySelectorAll('img')).toHaveLength(0);
+  });
+
+  test('a db that takes no reply, as on claude.ai, ignores the turn', async () => {
+    document.body.innerHTML = bodyMarkup();
+    const doc = { open: true, question: 'Which DB?', options: [{ label: 'A' }], turn: { id: NOW, asks: [build], canSend: true } };
+    const none = { onSnapshot: () => () => undefined };
+    const db = { doc: (path: string) => (path === 'asks/current' ? { onSnapshot: (on: (s: object) => void) => { on({ exists: true, data: () => doc }); } } : none), collection: () => ({ orderBy: () => none }) };
+    Object.assign(window, { claude: { use: () => Promise.resolve(db) } });
+    runScript();
+    await settle();
+    expect([...byId('askOpts').querySelectorAll('button')].map((b) => b.textContent)).toEqual(['A']);
+    expect([byId('askTurn').hidden, dismiss().hidden, send().textContent]).toEqual([true, true, 'Send reply']);
+  });
+
+  test('the next step has a colour of its own', () => {
+    expect(template).toContain('.ask.next-step { border-color: var(--run); }');
+  });
+});
+
 describe('the countdown line', () => {
   const autoWait = { id: 'w1', openedAt: NOW, endsAt: NOW + 90_000 };
   const dialog = (over: Partial<Agent> = {}): Agent => agent({ question: 'Which color?', dialogQuestion: true, waitingSince: NOW, autoWait, ...over });
@@ -1222,13 +1891,22 @@ describe('the countdown line', () => {
     expect(byId('askStatus').textContent).toBe('Answer it in the Claude chat.');
   });
 
-  test.each<[string, Partial<Agent>]>([
-    ['plan', { question: 'Approve the plan?', dialogQuestion: true, waitingSince: NOW }],
-    ['decided chat question', { question: 'Tabs or spaces?', turnQuestion: { text: 'Tabs or spaces?', endedAt: NOW, counted: true }, stoppedAt: NOW, waitingSince: NOW }],
-  ])('a %s has its card with the line, no choices, and says where to answer', (_name, over) => {
-    herd.receive(page({ session: agent({ ...over, autoWait }) }));
+  test('a decided chat question has its card with the line and a text box; the line keeps its room when a reply ends the wait', () => {
+    const chat = (over: Partial<Agent>, reply?: 'sending'): Agent => agent({ question: 'Tabs or spaces?', replyReady: true, stoppedAt: NOW, waitingSince: NOW, turnQuestion: { text: 'Tabs or spaces?', endedAt: NOW, counted: true, ...(reply === undefined ? {} : { reply }) }, ...over });
+    herd.receive(page({ session: chat({ autoWait }) }));
+    expect(byId('askQ').textContent).toBe('Tabs or spaces?');
+    expect(isShown()).toBe(true);
+    expect(byId('askReply').hidden).toBe(false);
+    expect(byId('askStatus').textContent).toBe('');
+    herd.receive(page({ session: chat({}, 'sending') }));
+    expect(isShown()).toBe(false);
+    expect(line().hidden).toBe(false);
+  });
+
+  test('a plan has its card with the line, no choices, and says where to answer', () => {
+    herd.receive(page({ session: agent({ question: 'Approve the plan?', dialogQuestion: true, waitingSince: NOW, autoWait }) }));
     expect(byId('ask').hidden).toBe(false);
-    expect(byId('askQ').textContent).toBe(over.question);
+    expect(byId('askQ').textContent).toBe('Approve the plan?');
     expect(isShown()).toBe(true);
     expect(byId('askOpts').children).toHaveLength(0);
     expect(byId('askReply').hidden).toBe(true);

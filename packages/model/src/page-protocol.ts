@@ -3,6 +3,7 @@ import type { Ask } from './ask.js';
 import { isUndoText } from './auto-card.js';
 import { isSensitivity, isWaitSeconds, type AutoSensitivity, type UntrustedRuleFile } from './auto-rules.js';
 import { isRecord, num, str, type JsonRecord } from './guards.js';
+import { ASKS_MAX, type TurnReply } from './turn-card.js';
 
 /** What the service pushes to a monitor page. */
 export type PageServerMessage = {
@@ -32,7 +33,15 @@ export type PageClientMessage =
   /** Closes the card of an automatic answer, or of a question left for the owner, in every view. The answer stays. */
   | { readonly type: 'auto-close'; readonly answerId: string }
   /** Changes the level of the rule behind an answer or a stop. The service finds the rule: the page cannot name one. */
-  | ({ readonly type: 'auto-sensitivity' } & SensitivityRequest);
+  | ({ readonly type: 'auto-sensitivity' } & SensitivityRequest)
+  /** The owner's reply to the turn end `turn`, the session's `stoppedAt`. The service takes the options from its own card. */
+  | ({ readonly type: 'turn-reply' } & TurnReplyRequest)
+  /** The owner does not answer the question, or wants no next step, after the turn end `turn`. */
+  | { readonly type: 'turn-dismiss'; readonly turn: number };
+
+export interface TurnReplyRequest extends TurnReply {
+  readonly turn: number;
+}
 
 /** The new level for the rule of one item. */
 export interface SensitivityRequest {
@@ -72,6 +81,22 @@ export function parseSessionSensitivity(json: unknown): ({ readonly sessionId: s
   const sessionId = isRecord(json) ? (str(json, 'sessionId') ?? '') : '';
   const request = parseSensitivity(json, ['type', 'sessionId', 'itemId', 'sensitivity']);
   return sessionId === '' || request === null ? null : { sessionId, ...request };
+}
+
+function parseTurn(json: JsonRecord): number | null {
+  const turn = num(json, 'turn');
+  return turn !== undefined && Number.isSafeInteger(turn) ? turn : null;
+}
+
+const isPick = (value: unknown): value is number | null => value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
+
+/** The service checks the picks and the text against its card (`replyPrompt`). */
+function parseTurnReply(json: JsonRecord): TurnReplyRequest | null {
+  const turn = parseTurn(json);
+  const text = str(json, 'text');
+  const picks: unknown = json['picks'];
+  if (turn === null || text === undefined || !Array.isArray(picks) || picks.length > ASKS_MAX || !picks.every(isPick)) return null;
+  return { turn, picks, text };
 }
 
 /** A SHA-256 hex digest. */
@@ -150,6 +175,14 @@ export function parsePageClientMessage(json: unknown): PageClientMessage | null 
   if (type === 'auto-sensitivity') {
     const request = parseSensitivity(json, ['type', 'itemId', 'sensitivity']);
     return request === null ? null : { type, ...request };
+  }
+  if (type === 'turn-reply') {
+    const reply = parseTurnReply(json);
+    return reply === null ? null : { type, ...reply };
+  }
+  if (type === 'turn-dismiss') {
+    const turn = parseTurn(json);
+    return turn === null ? null : { type, turn };
   }
   return null;
 }

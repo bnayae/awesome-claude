@@ -1,6 +1,6 @@
 type Env = Readonly<Record<string, string | undefined>>;
 
-/** HERD_SUMMARY=off turns off both Haiku calls: the prompt summary and the turn-end judge. */
+/** HERD_SUMMARY=off turns off both Haiku calls: the prompt summary and the turn reader. */
 export function summaryEnabled(env: Env): boolean {
   return env['HERD_SUMMARY'] !== 'off';
 }

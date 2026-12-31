@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Exec } from '@herd/claude-cli';
-import { isRecord, parseAgent, parsePageServerMessage, sessionSummary, type Agent, type AutoChangeAnswer, type AutoRulesView, type HerdState, type HookEvent, type PageServerMessage } from '@herd/model';
+import { isRecord, parseAgent, parsePageServerMessage, sessionSummary, type Agent, type AutoChangeAnswer, type AutoRulesView, type HerdState, type HookEvent, type PageServerMessage, type TurnCard } from '@herd/model';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { createRuleAdmin, type RuleAdmin } from './auto-rules-admin.js';
 import type { RuleScan } from './auto-rules-store.js';
@@ -18,7 +18,7 @@ import { buildShell, shellPolicy } from './page-shell.js';
 import { startServer, type ChromeEnv, type RunningServer } from './server.js';
 import type { Summarize } from './summarizer.js';
 import { loadSettings, saveSettings, SETTINGS_VERSION } from './settings-store.js';
-import type { JudgeTurnEnd } from './turn-judge.js';
+import type { ReadTurnEnd, TurnEnd } from './turn-reader.js';
 import { rawText } from './ws-text.js';
 
 let home: string;
@@ -2150,17 +2150,19 @@ describe('turn-end question', () => {
     let t = Date.now();
     return () => (t += 1);
   };
-  /** A fake judge whose calls end when the test says so. */
-  function deferred(): { judge: JudgeTurnEnd; messages: string[]; settle: (i: number, verdict: string | null | Error) => void; fail: (i: number) => void } {
-    const messages: string[] = [];
-    const waiting: { resolve: (v: string | null | Error) => void; reject: (e: Error) => void }[] = [];
+  const asks = (question: string): TurnCard => ({ kind: 'questions', asks: [{ question, options: ['Yes', 'No'] }] });
+  /** A fake reader whose calls end when the test says so. */
+  function deferred(): { read: ReadTurnEnd; ends: TurnEnd[]; messages: () => string[]; settle: (i: number, card: TurnCard | null | Error) => void; fail: (i: number) => void } {
+    const ends: TurnEnd[] = [];
+    const waiting: { resolve: (card: TurnCard | null | Error) => void; reject: (e: Error) => void }[] = [];
     return {
-      messages,
-      judge: (message) => new Promise((resolve, reject) => {
-        messages.push(message);
+      ends,
+      messages: () => ends.map(({ message }) => message),
+      read: (end) => new Promise((resolve, reject) => {
+        ends.push(end);
         waiting.push({ resolve, reject });
       }),
-      settle: (i, verdict) => { waiting[i]?.resolve(verdict); },
+      settle: (i, card) => { waiting[i]?.resolve(card); },
       fail: (i) => { waiting[i]?.reject(new Error('boom')); },
     };
   }
@@ -2169,49 +2171,86 @@ describe('turn-end question', () => {
     server = undefined;
   }
 
-  test('a Stop with a message is judged once, with that message', async () => {
+  test('a Stop with a message is read once, with that message', async () => {
     const fake = deferred();
-    await start({ judgeTurnEnd: fake.judge, judgeDelayMs: 0 });
+    await start({ readTurnEnd: fake.read, readDelayMs: 0 });
     begin();
     server?.emit(stop('Approve the spec?'));
-    expect(fake.messages).toEqual(['Approve the spec?']);
+    expect(fake.messages()).toEqual(['Approve the spec?']);
     await later();
-    expect(fake.messages).toEqual(['Approve the spec?']);
+    expect(fake.messages()).toEqual(['Approve the spec?']);
   });
 
-  test('a waiting verdict shows the session as Needs you', async () => {
+  test('a questions card shows the session as Needs you, and reaches the state', async () => {
     const fake = deferred();
-    const info = await start({ judgeTurnEnd: fake.judge, judgeDelayMs: 0 });
+    const info = await start({ readTurnEnd: fake.read, readDelayMs: 0 });
     begin();
     server?.emit(stop('Approve the spec?'));
-    fake.settle(0, 'Approve the spec?');
+    fake.settle(0, asks('Approve the spec?'));
     await later();
     const state = await snapshot(info);
-    expect(state.agents['s1']?.question).toBe('Approve the spec?');
+    expect(state.agents['s1']).toMatchObject({ question: 'Approve the spec?', turnQuestion: { card: asks('Approve the spec?') } });
     expect(state.history.some((h) => h.id === 's1')).toBe(false);
   });
 
-  test('a done verdict and an Error leave the session idle', async () => {
-    for (const verdict of [null, new Error('boom')]) {
+  test('the reader gets the titles and the states of the task list, and nothing else of it', async () => {
+    const fake = deferred();
+    const info = await start({ readTurnEnd: fake.read, readDelayMs: 0 });
+    begin();
+    const items = [{ id: '1', title: 'Write the spec', status: 'done' }, { id: '2', title: 'Write the plan', status: 'blocked', note: 'a private note' }];
+    expect((await post(info, '/tasks', { sessionId: 's1', tasks: items })).status).toBe(204);
+    server?.emit(stop('The spec is written.'));
+    expect(fake.ends).toEqual([{ message: 'The spec is written.', tasks: [{ title: 'Write the spec', state: 'done' }, { title: 'Write the plan', state: 'blocked' }] }]);
+  });
+
+  test('a next step shows the session as Needs you, with its card', async () => {
+    const fake = deferred();
+    const info = await start({ readTurnEnd: fake.read, readDelayMs: 0 });
+    begin();
+    server?.emit(stop('The spec is written. The plan comes next.'));
+    const card: TurnCard = { kind: 'next', done: 'The spec is written.', suggestion: 'Write the plan.' };
+    fake.settle(0, card);
+    await later();
+    expect((await snapshot(info)).agents['s1']).toMatchObject({ question: 'Next step: Write the plan.', turnQuestion: { card } });
+  });
+
+  test('no file holds the message or the card', async () => {
+    const fake = deferred();
+    await start({ readTurnEnd: fake.read, readDelayMs: 0, statsDebounceMs: 0 });
+    begin();
+    server?.emit(stop('The QUAGGA spec is written.'));
+    fake.settle(0, { kind: 'next', done: 'QUAGGA done.', suggestion: 'QUAGGA plan.' });
+    await later();
+    server?.emit({ event: 'SessionEnd', sessionId: 's1', cwd: '/r/api' });
+    await restart();
+    const files = readdirSync(home, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+    const texts = files.map((entry) => readFileSync(path.join(entry.parentPath, entry.name), 'utf8'));
+    // The session is in the history file.
+    expect(texts.some((text) => text.includes('"s1"'))).toBe(true);
+    expect(texts.join('')).not.toContain('QUAGGA');
+  });
+
+  test('finished work and an Error leave the session idle', async () => {
+    for (const result of [null, new Error('boom')]) {
       const lines: string[] = [];
       const fake = deferred();
-      const info = await start({ judgeTurnEnd: fake.judge, judgeDelayMs: 0, log: (line) => { lines.push(line); } });
+      const info = await start({ readTurnEnd: fake.read, readDelayMs: 0, log: (line) => { lines.push(line); } });
       begin();
       server?.emit(stop('Approve the spec?'));
-      fake.settle(0, verdict);
+      fake.settle(0, result);
       await later();
       const state = await snapshot(info);
       expect(state.agents['s1']).toBeUndefined();
       expect(state.history[0]?.id).toBe('s1');
-      if (verdict instanceof Error) expect(lines).toContain('turn-end check failed: boom');
+      if (result instanceof Error) expect(lines).toContain('turn-end check failed: boom');
       await restart();
     }
   });
 
-  test('a rejected judge call is logged and does not crash', async () => {
+  test('a rejected reader call is logged and does not crash', async () => {
     const lines: string[] = [];
     const fake = deferred();
-    const info = await start({ judgeTurnEnd: fake.judge, judgeDelayMs: 0, log: (line) => { lines.push(line); } });
+    const info = await start({ readTurnEnd: fake.read, readDelayMs: 0, log: (line) => { lines.push(line); } });
     begin();
     server?.emit(stop('Approve the spec?'));
     fake.fail(0);
@@ -2224,29 +2263,29 @@ describe('turn-end question', () => {
   test('no log line holds the message text', async () => {
     const lines: string[] = [];
     const fake = deferred();
-    await start({ judgeTurnEnd: fake.judge, judgeDelayMs: 0, log: (line) => { lines.push(line); } });
+    await start({ readTurnEnd: fake.read, readDelayMs: 0, log: (line) => { lines.push(line); } });
     begin();
     server?.emit(stop('Approve the spec?'));
-    fake.settle(0, 'Approve the spec?');
+    fake.settle(0, asks('Approve the spec?'));
     await later();
     server?.emit({ event: 'UserPromptSubmit', sessionId: 's1', cwd: '/r/api', prompt: 'yes' });
     server?.emit(stop('Approve the spec?'));
     fake.settle(1, new Error('boom'));
     await later();
-    expect(fake.messages).toHaveLength(2);
+    expect(fake.messages()).toHaveLength(2);
     expect(lines.filter((line) => line.includes('Approve the spec?'))).toEqual([]);
   });
 
-  test('these Stops are not judged', async () => {
-    // No judge: the Stop is applied and nothing throws.
-    const plain = await start({ judgeDelayMs: 0 });
+  test('these Stops are not read', async () => {
+    // No reader: the Stop is applied and nothing throws.
+    const plain = await start({ readDelayMs: 0 });
     begin();
     server?.emit(stop('Approve the spec?'));
     expect((await snapshot(plain)).history[0]?.id).toBe('s1');
     await restart();
 
     const fake = deferred();
-    const info = await start({ judgeTurnEnd: fake.judge, judgeDelayMs: 0, helperCwd: '/helper' });
+    const info = await start({ readTurnEnd: fake.read, readDelayMs: 0, helperCwd: '/helper' });
     begin();
     server?.emit(stop('Approve the spec?', { agentId: 'a1' }));
     server?.emit(stop());
@@ -2262,68 +2301,68 @@ describe('turn-end question', () => {
     expect((await snapshot(info)).agents['s1']?.ask).toBeDefined();
     server?.emit(stop('Approve the spec?'));
     await later();
-    expect(fake.messages).toEqual([]);
+    expect(fake.messages()).toEqual([]);
   });
 
-  test('a verdict after a new prompt is dropped', async () => {
+  test('a card after a new prompt is dropped', async () => {
     const fake = deferred();
-    const info = await start({ judgeTurnEnd: fake.judge, judgeDelayMs: 0 });
+    const info = await start({ readTurnEnd: fake.read, readDelayMs: 0 });
     begin();
     server?.emit(stop('Approve the spec?'));
     server?.emit({ event: 'UserPromptSubmit', sessionId: 's1', cwd: '/r/api', prompt: 'yes' });
-    expect(fake.messages).toEqual(['Approve the spec?']);
-    fake.settle(0, 'Q?');
+    expect(fake.messages()).toEqual(['Approve the spec?']);
+    fake.settle(0, asks('Q?'));
     await later();
     expect((await snapshot(info)).agents['s1']?.question).toBeUndefined();
   });
 
-  test('of two Stops in a row the second message is judged and the first verdict is dropped', async () => {
+  test('of two Stops in a row the second message is read and the first card is dropped', async () => {
     const fake = deferred();
-    const info = await start({ judgeTurnEnd: fake.judge, judgeDelayMs: 0, now: stepping() });
+    const info = await start({ readTurnEnd: fake.read, readDelayMs: 0, now: stepping() });
     begin();
     server?.emit(stop('The spec is written.'));
     server?.emit(stop('Do you approve the spec?'));
-    expect(fake.messages).toEqual(['The spec is written.', 'Do you approve the spec?']);
-    fake.settle(0, 'Old?');
+    expect(fake.messages()).toEqual(['The spec is written.', 'Do you approve the spec?']);
+    fake.settle(0, asks('Old?'));
     await later();
     const before = await snapshot(info);
     expect(before.agents['s1']).toBeUndefined();
     expect(before.history[0]?.id).toBe('s1');
-    fake.settle(1, 'Do you approve the spec?');
+    fake.settle(1, asks('Do you approve the spec?'));
     await later();
     expect((await snapshot(info)).agents['s1']?.question).toBe('Do you approve the spec?');
   });
 
-  test('a raw Stop posted to /hook is judged', async () => {
+  test('a raw Stop posted to /hook is read', async () => {
     const fake = deferred();
-    const info = await start({ judgeTurnEnd: fake.judge, judgeDelayMs: 0 });
+    const info = await start({ readTurnEnd: fake.read, readDelayMs: 0 });
     await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'SessionStart' });
     await post(info, '/hook', { session_id: 's1', cwd: '/r/api', hook_event_name: 'Stop', last_assistant_message: 'Approve the spec?' });
-    expect(fake.messages).toEqual(['Approve the spec?']);
+    expect(fake.messages()).toEqual(['Approve the spec?']);
   });
 
-  test('a session that closes within the wait is not judged', async () => {
+  test('a session that closes within the wait is not read', async () => {
     const closed = deferred();
-    await start({ judgeTurnEnd: closed.judge, judgeDelayMs: 50 });
+    await start({ readTurnEnd: closed.read, readDelayMs: 50 });
     begin();
     server?.emit(stop('Approve the spec?'));
     server?.emit({ event: 'SessionEnd', sessionId: 's1', cwd: '/r/api' });
     await later(150);
-    expect(closed.messages).toEqual([]);
+    expect(closed.messages()).toEqual([]);
     await restart();
 
     const open = deferred();
-    await start({ judgeTurnEnd: open.judge, judgeDelayMs: 50 });
+    await start({ readTurnEnd: open.read, readDelayMs: 50 });
     begin();
     server?.emit(stop('Approve the spec?'));
-    expect(open.messages).toEqual([]);
+    expect(open.messages()).toEqual([]);
     await later(150);
-    expect(open.messages).toEqual(['Approve the spec?']);
+    expect(open.messages()).toEqual(['Approve the spec?']);
   });
 
-  test('stopping the service aborts a running judge call', async () => {
+  test('stopping the service aborts a running reader call', async () => {
     const signals: AbortSignal[] = [];
-    await start({ judgeDelayMs: 0, judgeTurnEnd: (_message, signal) => {
+    await start({ readDelayMs: 0, readTurnEnd: (_end, signal) => {
       if (signal !== undefined) signals.push(signal);
       return new Promise(() => undefined);
     } });
@@ -2336,13 +2375,13 @@ describe('turn-end question', () => {
     expect(signals[0]?.aborted).toBe(true);
   });
 
-  test('stopping the service clears a waiting judge call', async () => {
+  test('stopping the service clears a waiting reader call', async () => {
     const fake = deferred();
-    await start({ judgeTurnEnd: fake.judge, judgeDelayMs: 50 });
+    await start({ readTurnEnd: fake.read, readDelayMs: 50 });
     begin();
     server?.emit(stop('Approve the spec?'));
     await restart();
     await later(150);
-    expect(fake.messages).toEqual([]);
+    expect(fake.messages()).toEqual([]);
   });
 });

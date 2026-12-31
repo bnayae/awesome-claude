@@ -17,7 +17,7 @@ import { startFakeSource } from './fake-source.js';
 import { prepareHome } from './legacy-home.js';
 import { startServer } from './server.js';
 import { claudeSummarizer } from './summarizer.js';
-import { claudeTurnJudge } from './turn-judge.js';
+import { claudeTurnReader } from './turn-reader.js';
 
 /** Haiku gave a wrong answer in the question set of the agent. Sonnet gave none. */
 const AUTO_MODEL = 'sonnet';
@@ -69,8 +69,8 @@ async function main(): Promise<void> {
     idleStopMs: fake ? Number.POSITIVE_INFINITY : Number(process.env['HERD_IDLE_STOP_MS'] ?? '') || 10 * 60_000,
     permissionWaitMs: Number(process.env['HERD_PERMISSION_WAIT_MS'] ?? 120_000),
     helperCwd: helperReal,
-    // HERD_SUMMARY=off turns off both Haiku calls: the prompt summary and the turn-end judge.
-    ...(summaryEnabled(process.env) ? { summarize: claudeSummarizer(claude, helperReal), judgeTurnEnd: claudeTurnJudge(claude, helperReal) } : {}),
+    // HERD_SUMMARY=off turns off both Haiku calls: the prompt summary and the turn reader.
+    ...(summaryEnabled(process.env) ? { summarize: claudeSummarizer(claude, helperReal), readTurnEnd: claudeTurnReader(claude, helperReal) } : {}),
     ...auto,
     ruleAdmin,
     pageAsset: () => sessionPageScript,

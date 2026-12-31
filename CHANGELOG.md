@@ -1,5 +1,26 @@
 # Changelog
 
+## Herd 1.11.0 (extension) and Claude plugin 1.11.0
+
+Update the extension and the plugin together, then restart your open Claude sessions. The Herd page can answer a session only after its restart. Until then, it offers to copy the answer.
+
+New:
+- Session page: answer a question from the chat on the page. The card has a button for each option that Claude offered, and a text box. It shows up to 4 questions of one message, and says when Claude asked more. With one question and an empty box, a click on an option sends it at once. With text in the box, or with two or more questions, a click selects, and "Send" sends all of it as one prompt. Claude gets it as your own prompt.
+- Session page: a stage that ended with work left now shows as Needs you, with a "Stage done" card. It suggests the next step when that is clear. You can edit the text. "Go" sends it. No rule and no timer sends a next step.
+- Session page: "Dismiss" on the card of a question or a next step closes it. Claude gets nothing, the session shows as idle, and no rule answers that question later.
+- Session page: typing an answer to a question from the chat stops the countdown of a rule, as "I'll answer" does.
+- When an answer does not go through, the card says so. "Could not send" means that Claude did not get it. "It may not have arrived" means that Herd does not know: check the chat before you send it again. When a rule's answer reaches Claude before your reply, the page keeps your reply in a box, to copy. When the Herd service stops while the card sends, the card keeps it.
+- Where Herd does not run inside the session, as in `claude -p`, the card offers to copy the answer.
+- New data sent: the turn-end check now also sends up to 30 task titles of the session's task list, with their states, to Anthropic's Haiku model. In a session with automation rules, it now also runs after each automation check in which no rule answered. A long answer from the page also goes to the prompt summary, as a long typed prompt does. `HERD_SUMMARY=off` stops all of it.
+
+Known limits:
+- A prompt that you type in the chat just after Herd handed over your answer from the page reaches Claude next to it. Claude then gets both.
+- An answer of a rule that Herd handed over just before you pressed "Dismiss" or typed in the box still reaches Claude.
+- The page loses a reply that did not arrive when you type another prompt in the chat first, close the session, or reload the page.
+- The question dialog, plan approval and permission prompts are still read-only on the page. Answer them in the session.
+
+Breaking: none. The service protocol stays 5.
+
 ## Herd 1.10.0 (extension) and Claude plugin 1.10.0
 
 Update the extension and the plugin together, then restart your open Claude sessions.

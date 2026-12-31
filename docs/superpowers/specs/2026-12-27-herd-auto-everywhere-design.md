@@ -46,12 +46,15 @@ Tested on 2026-12-27 with Claude Code 2.1.358 and a small test plugin in a scrat
 | :- | :- |
 | A `PermissionRequest` hook answers a question dialog (`AskUserQuestion`) after 10 s | The dialog opened at once. The hook's answer then closed it, and Claude went on. |
 | The person answers while the hook still runs | The person's answer counted. The late hook answer was ignored. |
-| The hook approves a plan (`ExitPlanMode`) after 10 s | The plan dialog opened at once, then closed. The session changed to "accept edits" mode. |
+| The hook approves a plan (`ExitPlanMode`) after 10 s | The plan dialog opened at once, then closed. The session changed to "accept edits" mode. **Corrected on 2026-12-31:** see below. |
 | A question with no terminal, through the SDK host protocol | The host got the dialog, then a message to cancel it. Claude went on. |
 | Undo while Claude works: a mod stops the turn and sends a prompt | Claude stopped, removed the 2 files it had made, and asked again. The dialog waited for the person. |
 | Undo after Claude finished | The prompt started a new turn. Same result. |
 | Undo through the host protocol | Same result. |
 | A `PreToolUse` hook answers | It works too, but the dialog stays hidden while the hook runs. Not used. |
+
+**Corrected on 2026-12-31:** approving a plan does not always turn on "accept edits". It goes back to the mode from before
+plan mode. See `2026-12-31-herd-dialog-probes.md`.
 
 - An earlier test of `PermissionRequest` did not close the dialogs. It left out the `updatedInput` field, which the
   hook docs say these two tools need.
@@ -185,6 +188,7 @@ Claude goes on with it                                       Undo
   See `2026-12-29-herd-auto-sensitivity-design.md`. Where the two differ, that one wins.
 - A question that only a person can answer, such as a password or a fact that is not in the context.
 - **Plan approval needs a rule that names plans,** because it also turns on "accept edits".
+  **Corrected on 2026-12-31:** it goes back to the mode from before plan mode, which can be "accept edits". The rule stays.
 
 ### 5. The demo
 

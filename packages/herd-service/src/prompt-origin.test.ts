@@ -121,3 +121,21 @@ describe('the owner\'s prompt that the mod tells of after its hook', () => {
     expect(timers.size).toBe(0);
   });
 });
+
+test('a text that the owner sent is known until its hook comes', () => {
+  expect(origins.isTyped('s1', 'go')).toBe(false);
+  origins.typed('s1', ' go\n');
+  expect(origins.isTyped('s1', 'go')).toBe(true);
+  expect(origins.isTyped('s2', 'go')).toBe(false);
+  origins.isOwner('s1', 'go');
+  expect(origins.isTyped('s1', 'go')).toBe(false);
+});
+
+test('the last prompt, when it holds a text that was the owner\'s, gives its count once', () => {
+  origins.heard('s1');
+  expect(origins.holds('s1', 'Red')).toBeUndefined();
+  origins.isOwner('s1', 'Red Be brief.', true, 3);
+  expect(origins.holds('s1', 'Blue')).toBeUndefined();
+  expect(origins.holds('s1', 'Red')).toEqual({ count: 3 });
+  expect(origins.holds('s1', 'Red')).toBeUndefined();
+});

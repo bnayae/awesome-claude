@@ -55,11 +55,15 @@ interface Answers {
 }
 
 /**
- * Words of Claude inside a message that counts as the owner's. They cannot end their quote, hide a character, or name a
- * file: Claude Code reads the file of an `@path` in a prompt.
+ * Words of a model inside a message that counts as the owner's. They cannot hide a character, or name a file: Claude
+ * Code reads the file of an `@path` in a prompt. A double quote becomes a single one, so they cannot end a quote.
  */
+export function safeWords(text: string): string {
+  return text.trim().split(/\r?\n/).map(drawableText).join('\n').replace(/["\u201C-\u201F]/g, "'").replace(/@(?=\S)/g, '@ ');
+}
+
 function quote(text: string): string {
-  const safe = text.trim().split(/\r?\n/).map(drawableText).join('\n').replace(/["\u201C-\u201F]/g, "'").replace(/@(?=\S)/g, '@ ');
+  const safe = safeWords(text);
   // The cut must not leave half a surrogate pair.
   return `"${safe.length > QUOTE_MAX ? `${safe.slice(0, QUOTE_MAX).replace(/[\uD800-\uDBFF]$/, '')}…` : safe}"`;
 }

@@ -4,6 +4,7 @@ import type { PastGroup, SessionTask } from './task-list.js';
 import type { AutoStopReason } from './auto-question.js';
 import type { AutoScope, AutoSensitivity } from './auto-rules.js';
 import type { Timeline } from './timeline.js';
+import type { TurnCard } from './turn-card.js';
 
 /** A background shell job (`Bash` with `run_in_background: true`) of a session. */
 export interface ShellJob {
@@ -30,6 +31,12 @@ export interface AgentCall {
   readonly at: number;
 }
 
+/**
+ * `sending`: on its way to Claude. `failed`: it surely did not get there. `unknown`: Claude may have it, but nothing says so.
+ * After the last two the owner can answer again.
+ */
+export type TurnReplyState = 'sending' | 'failed' | 'unknown';
+
 /** A chat question the session waits on: the question of its last message, after its turn ended. */
 export interface TurnQuestion {
   readonly text: string;
@@ -37,6 +44,10 @@ export interface TurnQuestion {
   readonly endedAt: number;
   /** The turn's end is already in today's counts. */
   readonly counted: boolean;
+  /** What the owner can answer with one click. Absent until the turn was read, or when that failed. */
+  readonly card?: TurnCard;
+  /** How the owner's answer goes. */
+  readonly reply?: TurnReplyState;
 }
 
 /** An open question that automation may answer. It must never tell which rule fits, or the answer. */
@@ -179,4 +190,6 @@ export interface Agent {
   readonly autoWait?: AutoWait;
   /** Herd's mod runs in the session, so an undo can be sent. Without it a view offers to copy the message. Sessions only; in memory, never saved. */
   readonly undoReady?: true;
+  /** That mod also takes a reply of the owner to a turn end. Without it a view offers to copy the reply. Sessions only; in memory, never saved. */
+  readonly replyReady?: true;
 }

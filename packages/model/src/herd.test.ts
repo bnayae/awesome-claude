@@ -2,7 +2,8 @@ import { describe, expect, test } from 'vitest';
 import type { Ask } from './ask.js';
 import { buildView } from './view.js';
 import { deriveState } from './state.js';
-import { applyAgentsPoll, applyAnswerMark, applyAskClose, applyAskOpen, applyAutoAnswer, applyAutoContinue, applyAutoCount, applyAutoLevel, applyAutoStop, applyAutoWait, applyAutoWaitEnd, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyStopClose, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnQuestion, applyUndoReady, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt, findAnswer } from './herd.js';
+import type { TurnCard } from './turn-card.js';
+import { applyAgentsPoll, applyAnswerMark, applyAskClose, applyAskOpen, applyAutoAnswer, applyAutoContinue, applyAutoCount, applyAutoLevel, applyAutoStop, applyAutoWait, applyAutoWaitEnd, applyCommits, applyHookEvent, applyMonitorLink, applyRebuild, applyShellJobEnd, applyShellJobId, applyStopClose, applyTaskGuide, applyTaskItems, applyTaskReport, applyTaskSummary, applyTurnCard, applyTurnDismiss, applyTurnQuestion, applyTurnReply, applyUndoReady, EMPTY_HERD, hasRunningWork, isHerdState, pictureMissing, pruneStale, type HerdState, type PlaceResolver, type PolledAgent, type Rebuilt, findAnswer } from './herd.js';
 import type { Agent, AutoContinue, AutoStop, AutoWait, ShellJob } from './agent.js';
 import type { HookEvent } from './hook-event.js';
 import type { TaskChange } from './task-list.js';
@@ -1196,6 +1197,178 @@ describe('chat question', () => {
   });
 });
 
+describe('the card of a turn end', () => {
+  const STOP = T0 + 1000;
+  const DEFERRED_STOP = T0 + 2000;
+  const LATER = T0 + 60_000;
+  const sub = { ...b, agentId: 'a1', agentType: 'Plan' } as const;
+  const stopped = run([{ event: 'SessionStart', ...b }, { event: 'Stop', ...b }]);
+  /** `Stop` while a subagent runs: the end is deferred. */
+  const deferred = run([{ event: 'SessionStart', ...b }, { event: 'SubagentStart', ...sub }, { event: 'Stop', ...b }]);
+  const questions: TurnCard = { kind: 'questions', asks: [{ question: 'Red or blue?', options: ['Red', 'Blue'] }, { question: 'Start?', options: ['Yes', 'No'] }] };
+  const next: TurnCard = { kind: 'next', done: 'The spec is written.', suggestion: 'Write the plan.' };
+  const TEXT = 'Red or blue? (+1 more)';
+  /** The state without the card on the marker. */
+  const cardless = (state: HerdState): HerdState => {
+    const agent = state.agents['s1'];
+    if (agent?.turnQuestion === undefined) throw new Error('no chat question');
+    const { card: _card, ...turnQuestion } = agent.turnQuestion;
+    return { ...state, agents: { ...state.agents, s1: { ...agent, turnQuestion } } };
+  };
+
+  test.each([['questions', questions, TEXT], ['next', next, 'Next step: Write the plan.']] as const)('a %s card shows an ended and a deferred session as a chat question does, and stays on it', (_name, card, text) => {
+    for (const [state, at] of [[stopped, STOP], [deferred, DEFERRED_STOP]] as const) {
+      const shown = applyTurnCard(state, 's1', card, at);
+      expect(shown.agents['s1']).toMatchObject({ question: text, turnQuestion: { text, card } });
+      expect(cardless(shown)).toEqual(applyTurnQuestion(state, 's1', text, at));
+    }
+  });
+  test('a question that shows already gets its card, and its text does not change', () => {
+    const shown = applyTurnReply(applyTurnQuestion(stopped, 's1', 'Which color?', STOP), 's1', STOP, 'sending');
+    const s = applyTurnCard(shown, 's1', questions, STOP);
+    expect(s.agents['s1']).toEqual({ ...shown.agents['s1'], turnQuestion: { text: 'Which color?', endedAt: STOP, counted: true, reply: 'sending', card: questions } });
+    expect(applyTurnCard(shown, 's1', next, STOP)).toBe(shown);
+    expect(applyTurnCard(shown, 's1', questions, STOP + 1)).toBe(shown);
+    expect(applyTurnCard(s, 's1', { kind: 'questions', asks: [{ question: 'Other?', options: [] }] }, STOP)).toBe(s);
+  });
+  test('a card changes nothing when its turn end is not the newest, or the session does not wait for a chat answer', () => {
+    const asked = applyAskOpen(deferred, 's1', { id: 'k1', spec: { kind: 'text', question: 'Name?' }, openedAt: T0 }, LATER);
+    if (asked === null) throw new Error('ask did not open');
+    const askedAfterStop = ev({ event: 'Stop', ...b }, asked, STOP);
+    const cases: readonly HerdState[] = [
+      ev({ event: 'UserPromptSubmit', ...b }, stopped, LATER),
+      ev({ event: 'SessionEnd', ...b }, stopped, LATER),
+      run([{ event: 'SessionStart', ...b }, { event: 'StopFailure', ...b, error: 'x' }]),
+      asked,
+      askedAfterStop,
+      deferred,
+      EMPTY_HERD,
+    ];
+    for (const state of cases) for (const card of [questions, next]) expect(applyTurnCard(state, 's1', card, STOP)).toBe(state);
+  });
+  test('the card and the reply stay when the last work of a deferred turn ends', () => {
+    const shown = applyTurnReply(applyTurnCard(deferred, 's1', next, DEFERRED_STOP), 's1', DEFERRED_STOP, 'failed');
+    const s = ev({ event: 'SubagentStop', ...sub }, shown, LATER);
+    expect(s.agents['s1']?.turnQuestion).toEqual({ text: 'Next step: Write the plan.', endedAt: LATER, counted: true, card: next, reply: 'failed' });
+  });
+  test('the card goes with the question at a prompt, a new Stop and the end of the session', () => {
+    const shown = applyTurnCard(stopped, 's1', next, STOP);
+    for (const event of ['UserPromptSubmit', 'Stop', 'SessionEnd'] as const) expect(JSON.stringify(ev({ event, ...b }, shown, LATER))).not.toContain('Write the plan.');
+  });
+  test('the card stays under a permission prompt, and shows again when that is denied', () => {
+    const shown = applyTurnCard(stopped, 's1', questions, STOP);
+    const asked = ev({ event: 'PermissionRequest', ...b, toolName: 'Bash', toolInput: { command: 'ls' } }, shown, LATER);
+    expect(asked.agents['s1']).toMatchObject({ question: 'Allow Bash: ls?', turnQuestion: { card: questions } });
+    const denied = ev({ event: 'PermissionDenied', ...b, toolName: 'Bash', toolInput: {} }, asked, LATER);
+    expect(denied.agents['s1']).toMatchObject({ question: TEXT, waitingSince: STOP, turnQuestion: { card: questions } });
+  });
+  test('the card goes when the turn fails, when Claude works again and when an ask opens', () => {
+    const shown = applyTurnCard(stopped, 's1', next, STOP);
+    const cases = [
+      ev({ event: 'StopFailure', ...b, error: 'x' }, shown, LATER),
+      ev({ event: 'PreToolUse', ...b, toolName: 'Read', toolInput: {} }, shown, LATER),
+      applyAskOpen(shown, 's1', { id: 'k1', spec: { kind: 'text', question: 'Name?' }, openedAt: LATER }, LATER),
+    ];
+    for (const state of cases) {
+      expect(state?.agents['s1'] ?? state?.history[0]).toMatchObject({ id: 's1' });
+      expect(JSON.stringify(state)).not.toContain('Write the plan.');
+      expect(JSON.stringify(state)).not.toContain('turnQuestion');
+    }
+  });
+
+  describe('applyTurnReply', () => {
+    test('changes only the reply of this turn end', () => {
+      const shown = applyTurnCard(stopped, 's1', questions, STOP);
+      const sending = applyTurnReply(shown, 's1', STOP, 'sending');
+      expect(sending).toEqual({ ...shown, agents: { s1: { ...shown.agents['s1'], turnQuestion: { text: TEXT, endedAt: STOP, counted: true, card: questions, reply: 'sending' } } } });
+      for (const reply of ['failed', 'unknown'] as const) expect(applyTurnReply(sending, 's1', STOP, reply).agents['s1']?.turnQuestion?.reply).toBe(reply);
+      expect(applyTurnReply(sending, 's1', STOP, 'sending')).toBe(sending);
+    });
+    test('changes nothing for another turn end, or with no chat question', () => {
+      const shown = applyTurnCard(stopped, 's1', questions, STOP);
+      expect(applyTurnReply(shown, 's1', STOP + 1, 'sending')).toBe(shown);
+      for (const state of [stopped, deferred, EMPTY_HERD]) expect(applyTurnReply(state, 's1', STOP, 'sending')).toBe(state);
+      expect(applyTurnReply(deferred, 's1', DEFERRED_STOP, 'sending')).toBe(deferred);
+    });
+  });
+
+  describe('applyTurnDismiss', () => {
+    test('sends the session back to history as idle, with its old end, and counts nothing', () => {
+      const other: HookEvent = { event: 'SessionStart', sessionId: 's2', cwd: '/r/api' };
+      const shown = applyTurnCard(stopped, 's1', next, STOP);
+      const busy = ev({ ...other, event: 'Stop' }, ev(other, { ...shown, pids: { s1: 7 } }, T0 + 2000), T0 + 3000);
+      const s = applyTurnDismiss(busy, 's1', STOP, LATER);
+      expect(s.agents['s1']).toBeUndefined();
+      expect(s.sources['s1']).toBeUndefined();
+      expect(s.pids).toEqual({ s1: 7 });
+      // Newest end first.
+      expect(s.history.map((h) => h.id)).toEqual(['s2', 's1']);
+      const { stoppedAt: _stamp, ...before } = stopped.history[0] ?? {};
+      // The wait is on the timeline, as when a prompt ends it.
+      expect(s.history[1]).toEqual({ ...before, timeline: { working: [], waiting: [[minuteOf(STOP), minuteOf(LATER)]] } });
+      expect(s.history[1]?.endedAt).toBe(STOP);
+      expect(s.today).toEqual(busy.today);
+      const entry = s.history[1];
+      if (entry === undefined) throw new Error('no entry');
+      expect(deriveState(entry, STOP + 2000, undefined, true)).toBe('idle');
+      // A late card finds no turn end.
+      expect(applyTurnCard(s, 's1', questions, STOP)).toBe(s);
+    });
+    test('a deferred end stays deferred, without the question', () => {
+      const s = applyTurnDismiss(applyTurnCard(deferred, 's1', next, DEFERRED_STOP), 's1', DEFERRED_STOP, LATER);
+      for (const field of ['question', 'waitingSince', 'turnQuestion', 'stoppedAt', 'endedAt']) expect(s.agents['s1']).not.toHaveProperty(field);
+      expect(s.turnEnded['s1']).toBe(true);
+      expect(s.today).toEqual(deferred.today);
+      const ended = ev({ event: 'SubagentStop', ...sub }, s, LATER);
+      expect(ended.agents['s1']).toBeUndefined();
+      expect(ended.history[0]).toMatchObject({ id: 's1', endedAt: LATER });
+    });
+    test("a subagent's permission prompt over the card stays", () => {
+      const asked = ev({ event: 'PermissionRequest', ...sub, toolName: 'Bash', toolInput: { command: 'ls' } }, applyTurnCard(deferred, 's1', next, DEFERRED_STOP), LATER);
+      const s = applyTurnDismiss(asked, 's1', DEFERRED_STOP, LATER);
+      expect(s.agents['s1']).toMatchObject({ question: 'Allow Bash: ls?', waitingSince: LATER, timeline: { waiting: [[minuteOf(DEFERRED_STOP), minuteOf(LATER)]] } });
+      expect(s.agents['s1']).not.toHaveProperty('turnQuestion');
+    });
+    test('a counted session with running work stays, with its subagents, and ends with that work', () => {
+      const working = ev({ event: 'SubagentStart', ...sub }, applyTurnCard(stopped, 's1', next, STOP), LATER);
+      const s = applyTurnDismiss(working, 's1', STOP, LATER);
+      expect(s.agents['s1/a1']).toBe(working.agents['s1/a1']);
+      for (const field of ['question', 'waitingSince', 'turnQuestion', 'stoppedAt', 'endedAt']) expect(s.agents['s1']).not.toHaveProperty(field);
+      expect(s.agents['s1']?.timeline?.waiting).toEqual([[minuteOf(STOP), minuteOf(LATER)]]);
+      expect(s.history).toEqual(working.history);
+      expect(s.today).toEqual(working.today);
+      const ended = ev({ event: 'SubagentStop', ...sub }, s, LATER + 5000);
+      expect(ended.agents['s1']).toBeUndefined();
+      // Neither the first turn nor the wait counts again as run time: the subagent and the work after the card are 5 s each.
+      expect(ended.today.agentMs).toBe(working.today.agentMs + 10_000);
+    });
+    test.each([
+      ['a permission prompt', { event: 'PermissionRequest', ...b, toolName: 'Bash', toolInput: { command: 'ls' } }, 'Allow Bash: ls?'],
+      ['a question dialog', { event: 'PermissionRequest', ...b, toolName: 'AskUserQuestion', toolInput: {}, dialogQuestion: 'Which color?' }, 'Which color?'],
+    ] as const)('%s over the card of a counted session stays, and so does the session', (_name, event, question) => {
+      const asked = ev(event, applyTurnCard(stopped, 's1', next, STOP), LATER);
+      const s = applyTurnDismiss(asked, 's1', STOP, LATER);
+      expect(s.agents['s1']).toMatchObject({ question, waitingSince: LATER });
+      for (const field of ['turnQuestion', 'stoppedAt', 'endedAt']) expect(s.agents['s1']).not.toHaveProperty(field);
+      expect(s.history).toEqual([]);
+      expect(ev({ event: 'PermissionDenied', ...b, toolName: 'Bash', toolInput: {} }, s, LATER).agents['s1']).not.toHaveProperty('question');
+    });
+    test('a question goes as a next step does, also one whose card did not come yet', () => {
+      const idle = applyTurnDismiss(applyTurnCard(stopped, 's1', next, STOP), 's1', STOP, LATER);
+      for (const shown of [applyTurnCard(stopped, 's1', questions, STOP), applyTurnQuestion(stopped, 's1', 'Go on?', STOP)]) {
+        const s = applyTurnDismiss(shown, 's1', STOP, LATER);
+        expect(s).toEqual(idle);
+        expect(applyTurnCard(s, 's1', questions, STOP)).toBe(s);
+      }
+    });
+    test('changes nothing with no question, or for another turn end', () => {
+      const shown = applyTurnCard(stopped, 's1', next, STOP);
+      for (const state of [stopped, EMPTY_HERD]) expect(applyTurnDismiss(state, 's1', STOP, LATER)).toBe(state);
+      expect(applyTurnDismiss(shown, 's1', STOP + 1, LATER)).toBe(shown);
+    });
+  });
+});
+
 describe('dialog question', () => {
   const dialog = { event: 'PermissionRequest', ...b, toolName: 'AskUserQuestion', toolInput: {}, dialogQuestion: 'Approve the spec?' } as const;
   const note = { event: 'Notification', ...b, notificationType: 'permission_prompt', message: 'Claude needs your permission' } as const;
@@ -1473,6 +1646,16 @@ describe('undo of an automatic answer', () => {
       expect(applyUndoReady(state, 's1', false)).toBe(state);
     }
     expect(applyUndoReady(running, 's2', true)).toBe(running);
+  });
+
+  test('the mod can also take replies of the owner: it says so each time', () => {
+    const undoOnly = applyUndoReady(running, 's1', true);
+    expect(undoOnly.agents['s1']).not.toHaveProperty('replyReady');
+    const both = applyUndoReady(undoOnly, 's1', true, true);
+    expect(both.agents['s1']).toMatchObject({ undoReady: true, replyReady: true });
+    expect(applyUndoReady(both, 's1', true, true)).toBe(both);
+    expect(applyUndoReady(both, 's1', true)).toEqual(undoOnly);
+    expect(applyUndoReady(both, 's1', false)).toEqual(running);
   });
 
   test("a prompt that Herd sent starts a turn, but is not the owner's", () => {

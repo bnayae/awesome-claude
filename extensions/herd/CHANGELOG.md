@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.11.0
+
+- With the Claude plugin, the session page answers questions from the chat. It has a button for each option that Claude offered, and a text box. Claude gets your answer as your own prompt.
+- Session page: when a stage ends with work left, the session shows as Needs you, with a "Stage done" card. You can edit the suggested next step and press "Go". Nothing goes to Claude without your click.
+- Session page: "Dismiss" closes the card of a question or a next step. Typing an answer stops the countdown of an automation rule.
+- The turn-end check now also sends up to 30 task titles with their states to Anthropic's Haiku model. Set `HERD_SUMMARY=off` in the service's environment to stop this and all other model calls.
+- Update the Claude plugin to 1.11.0 with the extension, then restart your open Claude sessions.
+
 ## 1.10.0
 
 - With the Claude plugin, automation rules can answer Claude's questions for you. The strip and the session page show a countdown, "Automation may answer" and an "I'll answer" button. See the [plugin README](https://github.com/bnayae/awesome-claude/tree/main/claude-plugins/herd#automation-rules-answer-a-question-by-itself).
