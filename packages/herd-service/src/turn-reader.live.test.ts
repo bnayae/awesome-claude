@@ -7,7 +7,7 @@ import { gateFaults, problem, summary, type Run } from './fixtures/turn-score.js
 import { claudeTurnReader, READER_TIMEOUT_MS, type ReadTurnEnd } from './turn-reader.js';
 
 /**
- * Calls the real model. Runs only with HERD_JUDGE_LIVE=1.
+ * Calls the real model. Runs only with HERD_LIVE=1.
  * HERD_READER_CASES picks a part while someone works on the prompt: `tuned`, `held-out`, or case ids with commas between.
  * Vitest hides the table of a passing run from a coding agent: add `--disable-console-intercept`.
  */
@@ -18,7 +18,7 @@ const CALLS_AT_ONCE = 4;
 const isPicked = ({ id, heldOut }: TurnEndCase): boolean =>
   PICKED === 'all' || (PICKED === 'tuned' && heldOut !== true) || (PICKED === 'held-out' && heldOut === true) || PICKED.split(',').includes(id);
 
-describe.runIf(process.env['HERD_JUDGE_LIVE'] === '1')('the reader on real Haiku', () => {
+describe.runIf(process.env['HERD_LIVE'] === '1')('the reader on real Haiku', () => {
   let dir: string;
   let read: ReadTurnEnd;
   beforeAll(() => {
